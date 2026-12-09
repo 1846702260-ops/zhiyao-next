@@ -80,6 +80,13 @@ build/zhiyao/
 - 若 Bundle ID 被占用：三处要一起改（两个 app target 的 `PRODUCT_BUNDLE_IDENTIFIER`、
   对应 entitlements 的 App Group、`ShareInbox.swift` 的 `group`）；`check-brand.py` 会兜住。
 
+## 4b. 可审核：文案替换的完整台账
+
+`tooling/ios/_apply-brand-strings.py` 是**一次性**替换脚本，保留在库内是为审计：
+它把 46 处替换逐条写成 `(文件, 原文, 新文, 期望次数)`，任何一处没按预期命中就整体
+不写入并报错。复核时不必读 diff 猜意图，直接看这张表即可。它**不参与构建**，也不被
+`zhiyao-build.sh` 调用。
+
 ## 5. 不擅自做 / 未验证
 
 - 不启用仓库 Actions、不云构建、不付费外呼（任务书硬约束）。
