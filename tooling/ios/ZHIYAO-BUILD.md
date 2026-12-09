@@ -90,19 +90,71 @@ tooling/ios/zhiyao-build.sh
 
 任意平台（含 Linux）可只跑门禁：`tooling/ios/zhiyao-build.sh --gate-only`。
 
-## 2b. 手动 workflow（写了，但没启用）
+## 2b. 手动 workflow
 
 `.github/workflows/ios-unsigned.yml`：单 job、`workflow_dispatch` 手动触发、
 `permissions: contents: read`、`timeout-minutes: 60`、`runs-on: macos-26`、
 `DEVELOPER_DIR` 与 `FLUTTER_VERSION` 同上游锁定。
 
 - **没有** `push` / `schedule` / `release` 触发，没有 matrix，没有 secrets，没有生产凭据
-- 仓库 Actions 当前**关闭**；文件存在不等于启用，也不会自动跑
+- 仓库 Actions 当前**关闭**（`GET /repos/…/actions/permissions` → `{"enabled": false}`，
+  运行数 0）；文件存在不等于启用，也不会自动跑
 - 构建逻辑全在 `tooling/ios/zhiyao-build.sh`，云端与本地跑同一条命令
-- 要构建必须传 `ref`（建议填具体 commit，别填分支名，以免漂移）；
-  最终构建必须来自 D/E **唯一集成 HEAD**
+
+**为什么 main 上也有这个文件**：GitHub 的 `workflow_dispatch` 要求默认分支存在同名
+workflow，UI 才给得出 "Run workflow" 按钮。所以 main 单独放了一份（只这一个 yml，
+不含任何业务代码），与被构建的候选分支逐字节一致，合成时不会冲突。被构建的代码
+来自 `inputs.ref`，**不是 main**。
+
+**ref 是硬校验**：必须是 40 位小写十六进制 commit SHA（分支名会在排队期间漂移，
+产物就不可复现）；checkout 后还会 `git rev-parse HEAD` 比对，不一致直接失败。
+
+**Flutter 身份校验**：用官方 `releases_macos.json` 里 3.47.7 的 framework revision
+`abaf9c523780a608bd46686fd5e53740a07077f8` 校验解压后的 SDK（`git -C … rev-parse HEAD`）。
+官方不提供 zip 的 sha256，早前写的 `FLUTTER_SHA256` 是臆造值，会让 `shasum -c` 必然失败，已删除。
+
+**pipefail**：Build 步骤显式 `set -o pipefail`。原来 `if ! bash … | tee` 取的是 `tee`
+的退出码，构建失败会被吞成成功，artifact 缺失却不报错。
 
 **未启用、未 dispatch**，等主人批准（费用与 runner 可用性未核，见 §5）。
+
+## 2c. 在 Linux 上先跑通非 Xcode 部分（E 实测配方）
+
+裁决要求"不要用纯字符串检查替代编译"。以下是**已在 Linux 实跑过**的步骤，
+D 侧可直接复用，用来在上 macOS 之前把 Dart 侧问题修干净，省构建轮次。
+
+```bash
+# 1) 装与上游锁定的 SDK（隔离目录，不动系统 /opt/flutter）
+cd /opt/sdk
+curl -sSL -O https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.7-stable.tar.xz
+tar xf flutter_linux_3.47.7-stable.tar.xz
+git -C flutter rev-parse HEAD    # 应为 abaf9c523780a608bd46686fd5e53740a07077f8
+
+export PATH=/opt/sdk/flutter/bin:$PATH
+export PUB_CACHE=/opt/pubcache   # 隔离包缓存，别污染 ~/.pub-cache
+export CI=true                   # 关掉交互与遥测提示
+
+# 2) 依赖与本地化
+cd app && flutter pub get
+flutter gen-l10n
+git status --porcelain -- lib/l10n/gen   # 必须为空，否则提交生成结果
+
+# 3) 真编译检查（这就是"实际编译记录"）
+flutter analyze --no-fatal-infos
+
+# 4) 跑测试要带字体，否则全部 loading 失败（不是代码问题）
+apt-get install -y fonts-noto-cjk fonts-noto-cjk-extra
+export DSH_TEST_FONT_DIR=/usr/share/fonts/opentype/noto
+flutter test test/update/ --reporter compact
+```
+
+实测结果（`e9381c2`，即 D `c18a7d8` + E 修复的集成树）：
+`pub get` 成功；`gen-l10n` 后 0 差异；`flutter analyze` → **No issues found**（14.9s）。
+
+`DSH_TEST_FONT_DIR` 是 `test/support/test_fonts.dart` 读的环境变量，默认
+`/usr/share/fonts/noto-cjk`。Debian/Ubuntu 的 `fonts-noto-cjk` 只装 Regular+Bold，
+`NotoSansCJK-Light.ttc` 在 `fonts-noto-cjk-extra` 里且落在 `opentype/noto`，
+所以直接指向那个目录，不要改测试代码。
 
 ## 3. 产物
 
@@ -147,9 +199,13 @@ build/zhiyao/
 - 不启用仓库 Actions、不云构建、不付费外呼（任务书硬约束）。
 - **实际费用与 runner 可用性未核**：macOS runner 按 10× 倍率计费，单次预计 15–25 分钟
   （含 Rust 与 iSH 首次编译，冷缓存下可能更久），需主人自行核对免费额度或接受计费。
-- 本机（Linux）**无 Xcode，未编译**：`swift` 仅做语法/一致性静态检查；真实编译与归档
-  只能在 macOS 上完成。
+- **已实测（Linux，真实 SDK 3.47.7 / Dart 3.13.5）**：`pub get`、`gen-l10n`
+  （提交后 0 差异）、`flutter analyze` → No issues found、`check-brand.py` 32/32。
+- **未实测**：Xcode 编译 / `actool` / `xcodebuild archive` / 代码签名 / IPA 产出——
+  Linux 没有 Xcode，这些只能在 macOS 上完成。`check-archive.sh` 的产物级断言
+  （bundle id、显示名、zh-Hans、xcent）一次都没在 macOS 上跑过。
 - 图标未经 `actool` 编译、`Assets.car` 与 `CFBundleIcons` 只在真实产物里成立。
 - 显示名方案 B 的**运行时表现未验**：`zh-Hans` 覆盖是否按预期生效，只能在真机/模拟器上
   看桌面与分享面板的实际文字。
+- Rust / iSH / meson 版本组合能否真编过：照上游 `ios-compile.yml` 抄的，未自测。
 - 真机签名 / LiveContainer 导入 / 真机核心流程：`未验`，需 macOS + 设备。
