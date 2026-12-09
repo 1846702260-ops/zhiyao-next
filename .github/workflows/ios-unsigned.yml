@@ -9,13 +9,17 @@
 #
 # 构建逻辑全在 tooling/ios/zhiyao-build.sh 里，本地 macOS 跑同一条命令即可，
 # 结果应当一致；这个 workflow 不额外做任何只有云端才做的事。
+#
+# 本文件放在 main 只为让 workflow_dispatch 有入口（GitHub 要求默认分支存在同名
+# workflow 才可在 UI 手动触发）；被构建的代码来自 inputs.ref 指定的 commit，
+# 不是 main。main 上除本文件外不引入任何未编译业务代码。
 name: 知遥 iOS unsigned IPA (manual)
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: '要构建的 commit（必须是 D/E 唯一集成 HEAD，别用分支名以免漂移）'
+        description: '要构建的 40 位 commit SHA（D/E 唯一集成 HEAD；不接受分支名，避免漂移）'
         required: true
         type: string
 
@@ -34,16 +38,44 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       FLUTTER_VERSION: 3.47.7
-      FLUTTER_SHA256: dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e
+      # Flutter 官方 releases_macos.json 里 3.47.7 的 framework revision。
+      # 不是归档文件的 sha256 —— 拿它校验解压后 SDK 的真实身份。
+      FLUTTER_REVISION: abaf9c523780a608bd46686fd5e53740a07077f8
     steps:
+      # ref 必须是完整 40 位 SHA：分支名会在排队期间漂移，产物就不可复现。
+      - name: Validate ref is a full commit SHA
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error title=bad ref::ref 必须是 40 位小写十六进制 commit SHA，收到：$REF"
+            exit 1
+          fi
+          echo "ref ok: $REF"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 1
           persist-credentials: false
 
+      # checkout 后核对真拿到了那个 commit，而不是被解析成别的引用。
+      - name: Confirm checked-out commit matches the ref
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          got="$(git rev-parse HEAD)"
+          echo "HEAD=$got"
+          if [ "$got" != "$REF" ]; then
+            echo "::error title=ref mismatch::要求构建 $REF，实际 checkout 到 $got"
+            exit 1
+          fi
+
       - name: Show the toolchain
         run: |
+          set -euo pipefail
           sw_vers
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -52,6 +84,7 @@ jobs:
       # 版本与上游 ios-compile.yml 一致（iSH 的 meson 构建对版本敏感）。
       - name: Install the iSH build tools
         run: |
+          set -euo pipefail
           brew install llvm lld
           python3 -m venv "$RUNNER_TEMP/ish-tools"
           "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
@@ -64,17 +97,30 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/flutter-ios-sdk
-          key: ${{ runner.os }}-${{ runner.arch }}-flutter-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_SHA256 }}
+          key: ${{ runner.os }}-${{ runner.arch }}-flutter-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_REVISION }}
 
       - name: Install Flutter
         if: steps.flutter-sdk.outputs.cache-hit != 'true'
         run: |
+          set -euo pipefail
           archive="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
           curl -fsSL -o "$RUNNER_TEMP/$archive" \
             "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
-          echo "$FLUTTER_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
           mkdir -p ~/flutter-ios-sdk
           unzip -q "$RUNNER_TEMP/$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d ~/flutter-ios-sdk
+
+      # 无论命中缓存还是新解压，都核对 SDK 身份：git revision 必须等于官方值。
+      - name: Verify Flutter SDK identity
+        run: |
+          set -euo pipefail
+          sdk="$HOME/flutter-ios-sdk/flutter"
+          got="$(git -C "$sdk" rev-parse HEAD)"
+          echo "flutter revision: $got"
+          if [ "$got" != "$FLUTTER_REVISION" ]; then
+            echo "::error title=flutter identity::期望 $FLUTTER_REVISION，实际 $got"
+            exit 1
+          fi
+          "$sdk/bin/flutter" --version
 
       - name: Save Flutter SDK
         if: steps.flutter-sdk.outputs.cache-hit != 'true'
@@ -88,8 +134,13 @@ jobs:
 
       # 一条命令：品牌门禁 -> prepare-engine -> iSH guest -> pub get -> gen-l10n
       #           -> archive + 产物断言 -> IPA + SHA256 + 标识回读校验
+      #
+      # pipefail 必须有：走 tee 时若不加，构建失败会被 tee 的 0 退出码掩盖，
+      # job 会显示成功但 artifact 缺失。
       - name: Build the unsigned IPA
+        shell: bash
         run: |
+          set -euo pipefail
           log="$(mktemp)"
           if ! bash tooling/ios/zhiyao-build.sh 2>&1 | tee "$log"; then
             tail -n 20 "$log" | cut -c1-600 | sed -e 's/%/%25/g' -e 's/^/::error title=zhiyao-build::/'

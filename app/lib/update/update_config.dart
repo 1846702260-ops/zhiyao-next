@@ -18,19 +18,34 @@
 ///   replaces the public GitHub accelerator list (empty string = none).
 library;
 
-/// GitHub repository the releases live in.
-const updateRepo = 'ccch1mneyyy/dsh-go';
+/// 知遥 Next（N1 收口）：上游仓库**不作为默认更新源**。
+///
+/// 原值 `ccch1mneyyy/dsh-go` 会让客户端自动拉取并安装上游原版包——
+/// 这既是上游自动控制，也会把二创覆盖回原版。
+/// 现改为构建期显式配置；未配置时为空串，所有 GitHub 回退路径
+/// （REST API / releases 页 / asset 下载）必须判空后**明确不可用**，
+/// 不得静默回落到上游。
+const updateRepo = String.fromEnvironment('ZY_UPDATE_REPO', defaultValue: '');
+
+/// 是否配置了可用的 GitHub 更新来源。
+bool get updateRepoConfigured => updateRepo.trim().isNotEmpty;
 
 /// `releases/latest` of the REST API: tag, notes, assets with sizes and
 /// SHA-256 digests. Unauthenticated: 60 requests per hour per IP.
-final githubLatestApi = Uri.parse('https://api.github.com/repos/$updateRepo/releases/latest');
+final githubLatestApi = updateRepoConfigured
+    ? Uri.parse('https://api.github.com/repos/$updateRepo/releases/latest')
+    : null;
 
 /// The latest release's page, for "open in browser".
-final githubReleasesPage = Uri.parse('https://github.com/$updateRepo/releases/latest');
+final githubReleasesPage = updateRepoConfigured
+    ? Uri.parse('https://github.com/$updateRepo/releases/latest')
+    : null;
 
 /// A file attached to the latest release. github.com redirects to the asset
 /// CDN; not rate limited like the API and reachable through download mirrors.
-Uri githubLatestAsset(String name) => Uri.parse('https://github.com/$updateRepo/releases/latest/download/$name');
+Uri? githubLatestAsset(String name) => updateRepoConfigured
+    ? Uri.parse('https://github.com/$updateRepo/releases/latest/download/$name')
+    : null;
 
 /// A file attached to the release tagged [tag].
 Uri githubReleaseAsset(String tag, String name) =>
@@ -38,12 +53,15 @@ Uri githubReleaseAsset(String tag, String name) =>
 
 /// The share host (services/share-worker). It serves the beta channel under
 /// `/beta/`; public files come from [updateDownloadOrigin].
-const updateMirrorOrigin = 'https://go.chimneys.ai';
+/// 知遥 Next（N1）：上游镜像/下载源属上游托管，二创**默认不连接**。
+/// 改为构建期可配置；未配置时为空串，调用方须按「更新不可用」如实显示，
+/// 而不是回落到上游、也不要假成功。
+const updateMirrorOrigin = String.fromEnvironment('ZY_UPDATE_MIRROR', defaultValue: '');
 
 /// Our public copy of the release files (an R2 bucket): `/update.json`, the
 /// latest public manifest with absolute asset URLs, and
 /// `/download/<version>/<file>` for every file of every release.
-const updateDownloadOrigin = 'https://dl.chimneys.ai';
+const updateDownloadOrigin = String.fromEnvironment('ZY_UPDATE_ORIGIN', defaultValue: '');
 
 /// Standalone preview track (`DSH Run`, package `...dsh_app.run`): serves its
 /// own manifest at `/run/update.json` and files under `/run/<version>/`.
@@ -260,8 +278,12 @@ class UpdateSources {
     final manifests = [
       if (feed case final feed?) UpdateEndpoint(id: 'feed', kind: EndpointKind.manifest, url: feed, mirrorId: null),
       for (final mirror in mirrors)
-        if (mirror.rewrite(githubLatestAsset(updateManifestName)) case final url?)
-          UpdateEndpoint(id: 'manifest:${mirror.id}', kind: EndpointKind.manifest, url: url, mirrorId: mirror.id),
+        // 未配置 updateRepo 时 githubLatestAsset 返回 null：没有仓库就没有
+        // releases/latest/download 这个地址，此时不产生该 endpoint，
+        // 而不是把 null 传给要非空 Uri 的 rewrite。
+        if (githubLatestAsset(updateManifestName) case final asset?)
+          if (mirror.rewrite(asset) case final url?)
+            UpdateEndpoint(id: 'manifest:${mirror.id}', kind: EndpointKind.manifest, url: url, mirrorId: mirror.id),
     ];
     return [
       if (channel case final channel?)
@@ -274,7 +296,9 @@ class UpdateSources {
         ),
       ...manifests.where((e) => !e.isAccelerator),
       if (useGithubApi)
-        UpdateEndpoint(id: 'api', kind: EndpointKind.githubApi, url: githubLatestApi, mirrorId: UpdateMirror.github.id),
+        // githubLatestApi 同样是 Uri?：仓库没配就没有 api.github.com 这条路。
+        if (githubLatestApi case final api?)
+          UpdateEndpoint(id: 'api', kind: EndpointKind.githubApi, url: api, mirrorId: UpdateMirror.github.id),
       ..._preferFirst(manifests.where((e) => e.isAccelerator).toList(), (e) => e.id == preferred),
     ];
   }

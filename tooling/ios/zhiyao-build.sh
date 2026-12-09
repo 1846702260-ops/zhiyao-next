@@ -62,14 +62,39 @@ echo "== flutter pub get =="
 ( cd "$ROOT/app" && flutter pub get )
 
 # 4b. 本地化生成物。ARB 是文案真源，lib/l10n/gen/ 是生成物；只改 ARB 不重生成，
-#     打出来的包里还是旧文案（D 侧自述"本机无 flutter，gen-l10n 未复跑"）。
+#     打出来的包里还是旧文案。所以这一步真跑生成，然后看仓库是否被改动。
+#
+#     两种漂移必须分开报，否则 macOS 上白烧一轮才知道哪里错：
+#       - 实质漂移：getter 实现/字符串值变了 -> 打出来的文案就是错的，必须修
+#       - 仅注释漂移：只有 /// 里的 "in zh, this message translates to" 陈旧
+#         （ARB 中文值改了但没重生成抽象类的 doc 注释）。运行时文案取自
+#         app_localizations_zh.dart，不受影响，但仍要求提交，免得下次更难分辨。
 echo "== flutter gen-l10n =="
 ( cd "$ROOT/app" && flutter gen-l10n )
-if [ -n "$(git -C "$ROOT" status --porcelain -- app/lib/l10n/gen)" ]; then
-  git -C "$ROOT" status --porcelain -- app/lib/l10n/gen >&2
-  echo "::error:: app/lib/l10n/gen 与 ARB 不同步（上面是被改动的文件）：请提交重生成结果再构建" >&2
+
+GEN_PATHS="app/lib/l10n/gen"
+if [ -n "$(git -C "$ROOT" status --porcelain -- "$GEN_PATHS")" ]; then
+  git -C "$ROOT" status --porcelain -- "$GEN_PATHS" >&2
+  substantive=0
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    n=$(git -C "$ROOT" diff -U0 -- "$f" \
+        | grep -E '^[+-]' \
+        | grep -vE '^(\+\+\+|---)' \
+        | grep -vE '^[+-][[:space:]]*///' \
+        | wc -l | tr -d ' ')
+    substantive=$((substantive + n))
+  done < <(git -C "$ROOT" diff --name-only -- "$GEN_PATHS")
+
+  if [ "$substantive" -ne 0 ]; then
+    echo "::error title=l10n-drift::app/lib/l10n/gen 与 ARB 实质不同步（${substantive} 行非注释差异）。打出来的文案会是旧的，必须修。" >&2
+  else
+    echo "::error title=l10n-comment-drift::app/lib/l10n/gen 仅注释漂移（运行时文案正确，但生成物已陈旧）。一条命令可修：git -C . commit -am 'gen-l10n'" >&2
+  fi
+  echo "  修复：cd app && flutter gen-l10n（或 tool/l10n_merge.py），提交 app/lib/l10n/gen 后重跑。" >&2
   exit 1
 fi
+echo "   gen 与 ARB 一致"
 
 # 5. archive + 打 unsigned IPA（原版 check-archive.sh 全程用 RUNNER_TEMP）
 echo "== archive 并产出 IPA（check-archive.sh）=="

@@ -4,7 +4,10 @@
 
 /// The share host (services/share-worker). A link is
 /// `$shareHostOrigin/c/<id>#k=<key>`; the key never reaches the server.
-const shareHostOrigin = 'https://go.chimneys.ai';
+/// 知遥 Next（N1）：托管分享属上游服务，默认不连接；
+/// 未配置时分享功能如实显示不可用，不静默失败、不回落上游。
+const shareHostOrigin =
+    String.fromEnvironment('ZY_SHARE_HOST', defaultValue: '');
 
 /// Links from before the domain migration use the same Worker and bucket.
 const legacyShareHostOrigin = 'https://go.dshtui.com';

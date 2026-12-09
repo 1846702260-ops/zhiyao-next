@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../state/app_info.dart';
@@ -16,15 +15,33 @@ import 'usage_ledger.dart';
 /// (HTTPS, or plain HTTP on loopback for a test server). It also turns the
 /// statistics on in a debug or profile build.
 const _endpointOverride = String.fromEnvironment('DSH_USAGE_ENDPOINT');
+const _endpointOverrideNext = String.fromEnvironment('DSH_USAGE_ENDPOINT_NEXT');
 
-/// The share host's endpoint (services/share-worker), contracts v1 to v3.
-final defaultUsageEndpoint = Uri.parse('https://go.chimneys.ai/api/usage/v1');
+/// 知遥 Next（N1）：上游默认端点为 `https://go.chimneys.ai/api/usage/v1`。
+/// 该主机属上游托管，二创默认不连接——没有主人自建/自托管端点时**置空**，
+/// 调用方据此显式不可用，而不是回落到上游静默上报。
+const String _defaultUsageEndpointRaw = String.fromEnvironment(
+  'ZY_USAGE_ENDPOINT',
+  defaultValue: '',
+);
 
-/// [defaultUsageEndpoint], or the build's override when it is usable.
-Uri get usageEndpoint => usageEndpointFrom(_endpointOverride) ?? defaultUsageEndpoint;
+/// 当前构建的统计端点：只有显式配置且合法时才非空。
+/// 未配置返回 null —— 上层必须当作"不可用"处理，禁止发送。
+/// 知遥 Next（N1 收口）：端点来源统一。
+/// 旧 `DSH_USAGE_ENDPOINT` 仅作为**显式指定**被认可（与 ZY_ 等价），
+/// `active` 与 `usageEndpoint` 必须用**同一个**判据，否则会出现
+/// 「active=true 但发不出去」或「有端点却不上报」的不一致。
+Uri? get _configuredEndpoint => usageEndpointFrom(_defaultUsageEndpointRaw) ??
+    usageEndpointFrom(_endpointOverride) ??
+    usageEndpointFrom(_endpointOverrideNext);
+
+/// 当前构建的统计端点：只有显式配置且合法时才非空。
+/// 未配置返回 null —— 上层必须当作"不可用"处理，禁止发送。
+Uri? get usageEndpoint => _configuredEndpoint;
 
 Uri? get usageV4Endpoint {
   final endpoint = usageEndpoint;
+  if (endpoint == null) return null;
   return endpoint.path.endsWith('/v1')
       ? endpoint.replace(path: '${endpoint.path.substring(0, endpoint.path.length - 1)}4')
       : null;
@@ -38,11 +55,28 @@ Uri? usageEndpointFrom(String text) {
   return uri.scheme == 'https' || (uri.scheme == 'http' && loopback) ? uri : null;
 }
 
-/// Whether this build counts and reports at all: release builds, and builds
-/// pointed at a test endpoint. Debug runs and tests stay out of the numbers
-/// (tests switch it on where they check it).
+/// Whether this build counts and reports at all.
+///
+/// 知遥 Next（N1 隐私净化）：上游原实现为
+///   `kReleaseMode || usageEndpointFrom(_endpointOverride) != null`
+/// 即**发布版无条件上报**，用户关闭统计开关也拦不住（Android 日活仍发）。
+///
+/// 现改为**默认关闭**：只有构建时显式给了可用的 override 端点，才可能上报；
+/// 且运行时还必须由主人显式开启（见 UsageStats.setEnabled）。
+/// 未配置时一律不上报，而不是"静默成功"。
 abstract final class UsageBuild {
-  static bool active = kReleaseMode || usageEndpointFrom(_endpointOverride) != null;
+  /// 构建期是否**具备**上报能力：必须显式配置了合法端点。
+  /// 与 [usageEndpoint] 同源，杜绝判据不一致。
+  static bool active = _configuredEndpoint != null;
+
+  /// 运行时是否**已获授权外发**：默认 false，须主人显式开启。
+  ///
+  /// 知遥 Next（N1 收口）：把「本地记账」与「外发上报」彻底分开——
+  /// 记账始终可以进行（数据留给主人），外发必须**构建期有端点 + 运行时显式授权**。
+  static bool egressAuthorized = false;
+
+  /// 两者同时成立才真的外发。
+  static bool get maySend => active && egressAuthorized;
 }
 
 /// One POST; a seam so tests never touch the network.

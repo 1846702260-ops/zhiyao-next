@@ -6,9 +6,22 @@ class SocialInviteCode {
   const SocialInviteCode._(this.fishId, this.publicKey, this.signingKey, this.token);
 
   final String fishId, publicKey, signingKey, token;
+  /// 解析白名单：**保留**对上游邀请链接的识别能力（兼容协议，不破坏既有分享）。
   static const hosts = {'go.chimneys.ai', 'go.dshtui.com'};
 
-  Uri get link => Uri.https('go.chimneys.ai', '/f').replace(fragment: 'v1.$fishId.$publicKey.$signingKey.$token');
+  /// 知遥 Next（N1 收口）：生成链接时使用主人配置的源；
+  /// 未配置返回 null，调用方须按「分享不可用」处理，**不默认指向上游**。
+  static Uri? inviteLinkFor(String fishId, String publicKey, String signingKey, String token) {
+    const configured = String.fromEnvironment('ZY_ISLAND_ORIGIN', defaultValue: '');
+    final raw = configured.trim();
+    if (raw.isEmpty) return null;
+    final origin = Uri.tryParse(raw);
+    if (origin == null || origin.host.isEmpty) return null;
+    return Uri(scheme: 'https', host: origin.host, path: '/f')
+        .replace(fragment: 'v1.$fishId.$publicKey.$signingKey.$token');
+  }
+
+  Uri? get link => inviteLinkFor(fishId, publicKey, signingKey, token);
 
   factory SocialInviteCode.create(SocialIdentity self) =>
       SocialInviteCode._(self.fishId, self.publicKey, self.signingKey, randomSocialId());

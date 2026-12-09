@@ -180,7 +180,13 @@ class MarketCatalog {
 
 /// Fetched once per app session (kept in memory); `ref.invalidate` reloads.
 final marketCatalogProvider = FutureProvider<MarketCatalog>((ref) async {
-  final index = await ref.watch(marketIndexFetcherProvider)(Uri.parse(dshfindIndexUrl));
+  // 知遥 Next（N1 收口）：未配置索引地址时**不发起任何请求**，
+  // 直接给出「市场未接通」的明确状态，而不是去 fetch 一个空 Uri。
+  final raw = dshfindIndexUrl.trim();
+  if (raw.isEmpty) {
+    throw StateError('plugin_market_unconfigured');
+  }
+  final index = await ref.watch(marketIndexFetcherProvider)(Uri.parse(raw));
   return MarketCatalog(index);
 }, retry: (_, _) => null);
 
@@ -190,11 +196,14 @@ final marketCatalogProvider = FutureProvider<MarketCatalog>((ref) async {
 /// one pinned version per plugin, and the DSH Go sidecar (`dsh-go.json`)
 /// beside it, read from [officialMarketBases]. Wherever it was read, the
 /// index is the Worker's (this URL resolves its links).
-const officialIndexUrl = 'https://go.chimneys.ai/market/index.json';
+/// 知遥 Next（N1）：上游官方市场默认不连接；由构建期配置决定，未配置为空。
+const officialIndexUrl =
+    String.fromEnvironment('ZY_MARKET_INDEX', defaultValue: '');
 
 /// Where both files are read, in turn: the public bucket the Worker's cron
 /// writes (no Worker request), then the Worker.
-const officialMarketBases = ['https://dl.chimneys.ai/market/', 'https://go.chimneys.ai/market/'];
+/// 上游市场基址；未配置时为空列表（市场显示为不可用，不静默失败）。
+const officialMarketBases = <String>[];
 
 /// How long the copy on the phone is used without asking the server.
 const officialMarketFresh = Duration(hours: 6);
@@ -242,7 +251,10 @@ Future<void> _writeOfficialCopy(_OfficialCopy copy) async {
 }
 
 Future<MarketCatalog> _officialCatalog(String index, MarketSidecar sidecar) async {
-  final url = Uri.parse(officialIndexUrl);
+  // 未配置官方索引时不解析/不请求。
+  final raw = officialIndexUrl.trim();
+  if (raw.isEmpty) throw StateError('official_market_unconfigured');
+  final url = Uri.parse(raw);
   return MarketCatalog(await Isolate.run(() => parseMarketIndexText(index, url)), listings: sidecar.plugins);
 }
 
@@ -302,7 +314,10 @@ Future<MarketCatalog> fetchOfficialMarket({MarketFileFetcher get = fetchMarketFi
   }
   if (copy != null) return _officialCatalog(copy.index, parseMarketSidecarText(copy.sidecar));
   if (_notPublished(failure)) {
-    return MarketCatalog(MarketIndex(url: Uri.parse(officialIndexUrl), title: LocalizedText.plain('go.chimneys.ai')));
+    final raw = officialIndexUrl.trim();
+    if (raw.isEmpty) throw StateError('official_market_unconfigured');
+    final host = Uri.parse(raw).host;
+    return MarketCatalog(MarketIndex(url: Uri.parse(raw), title: LocalizedText.plain(host)));
   }
   throw failure!;
 }

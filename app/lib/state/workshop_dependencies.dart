@@ -21,7 +21,8 @@ import 'appearance_state.dart';
 /// Our own deployment unless the build names another; an empty value builds
 /// without a Workshop. Never an implicit third-party host.
 final workshopOriginProvider = Provider<Uri?>((ref) {
-  const configured = String.fromEnvironment('DSH_WORKSHOP_ORIGIN', defaultValue: 'https://go.chimneys.ai');
+  // 知遥 Next（N1）：上游工坊源默认不连接，未配置为空。
+  const configured = String.fromEnvironment('ZY_WORKSHOP_ORIGIN', defaultValue: '');
   if (configured.isEmpty) return null;
   final parsed = Uri.tryParse(configured);
   if (parsed == null) workshopInvalid('workshop_untrusted_origin');

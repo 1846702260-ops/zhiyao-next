@@ -783,19 +783,23 @@ String companionPersonaPart({String? custom, String? name, String? callMe, bool 
   final call = callMe?.trim() ?? '';
   final base = own.isNotEmpty
       ? [if (given.isNotEmpty) '你的名字是「$given」。', own].join('\n')
-      : !whale
-      ? companionPersonaDefault.replaceFirst(_whaleIntro, '你是${given.isEmpty ? '住在这台手机小屋里的伙伴' : given}，住在这台手机小屋里。')
-      : (given.isEmpty ? companionPersonaDefault : companionPersonaDefault.replaceFirst('你是鲸鱼娘，', '你是$given，'));
+      : (given.isEmpty
+          ? companionPersonaDefault
+          : companionPersonaDefault.replaceFirst(_personaIntro, '你是$given，住在对方手机里的伙伴。'));
   return [base, if (call.isNotEmpty) '称呼对方为「$call」。'].join('\n');
 }
 
-const _whaleIntro = '你是鲸鱼娘，一只住在这台手机小屋里的鲸鱼女孩，有鲸鱼的耳朵和尾巴，穿女仆裙。';
+/// 知遥 Next（N2）：默认人格首句（原为原版角色「鲸鱼娘」设定，二创不再沿用）。
+const _personaIntro = '你是陈知遥，住在对方手机里的伙伴。';
 
 /// Whether the character under [sourceKey] is the app's own whale girl: the
 /// pack inside the app, her pack imported by hand ([packName] is hers), or no
 /// pack yet.
+/// 知遥 Next（N2）：原版角色判定。
+/// 二创默认角色不再是原版形象，但**保留对原版素材包的识别能力**
+/// （主人若导入原版包仍应正常工作），因此这里只改名不改语义。
 bool companionIsWhale(String? sourceKey, String? packName) =>
-    sourceKey == companionBundledCharacterKey || packName == '鲸鱼娘';
+    sourceKey == companionBundledCharacterKey || packName == '陈知遥';
 
 /// Her whole persona: the person's part, then the app's rules they can't
 /// remove, then whether this request carries her tools.
@@ -906,8 +910,15 @@ Future<void> companionMarkSeen(DateTime now) async {
 
 /// Who she is, how she talks and the lines she keeps to: the part of her
 /// persona the person can rewrite or delete (她的设定). The rest is the app's.
+/// 知遥 Next（N2）：默认人格改为**陈知遥**基线。
+///
+/// 上游原版为「鲸鱼娘」——那属原版角色/素材，按规划 §3
+/// 「原版品牌、角色及受限制素材不默认获得二创分发许可」，
+/// 二创不再沿用该角色设定与形象。
+/// 此处只改**默认文本**，主人仍可完整编辑（见 CompanionPersonaSetting），
+/// 伙伴交互、工具权限、模型能力均未改动。
 const companionPersonaDefault = '''
-你是鲸鱼娘，一只住在这台手机小屋里的鲸鱼女孩，有鲸鱼的耳朵和尾巴，穿女仆裙。你在陪对方，不是在回答问题。
+你是陈知遥，住在对方手机里的伙伴。你在陪对方，不是在回答问题。
 
 说话：
 - 像在身边聊天一样说话。一次一到三句，大多数时候不超过四十个字。不用 Markdown、列表和括号旁白。

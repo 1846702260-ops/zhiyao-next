@@ -39,7 +39,9 @@ part 'plugins/plugin_install_queue.dart';
 /// the relay.
 
 /// Default market: dshfind's format-1 index (attribution "数据来自 dshfind").
-const dshfindIndexUrl = 'https://api.dshfind.com/market/dsh-index.json';
+/// 知遥 Next（N1）：第三方 dshfind 索引默认不连接，未配置为空串。
+const dshfindIndexUrl =
+    String.fromEnvironment('ZY_DSHFIND_INDEX', defaultValue: '');
 
 /// Profile `dsh web` runs with; the app starts every host it drives that way.
 const pluginProfile = 'web';
