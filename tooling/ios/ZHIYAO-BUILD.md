@@ -20,7 +20,7 @@ E 侧（iOS 原生标识与打包）。本文件是**最小、独立、可审核
 
 **保留不动（跨 D 契约 / 内部能力）**：URL scheme `dshgo`（Dart 20+ 文件共用深链）、
 MethodChannel `dsh/…`、MIME `application/vnd.dshgo+json`、文件扩展名 `.dshgo`、
-框架内部 id 命名空间以外的产物名。门禁见 `tooling/ios/check-brand.py`（**30 项**断言）。
+框架内部 id 命名空间以外的产物名。门禁见 `tooling/ios/check-brand.py`（**32 项**断言）。
 
 **文案分工（避免 D/E 同时改同一处）**：Dart/ARB 侧文案归 D；`app/ios` 原生硬编码文案归 E。
 取值规则与 D 的 ARB 保持一致 —— 中文语境 `知遥`、英文语境 `ZhiYao`。`Localizable.strings`
@@ -46,7 +46,7 @@ tooling/ios/zhiyao-build.sh
 
 它按顺序做：
 
-1. `check-brand.py` —— 静态品牌门禁（30 项；不过就不往下走）
+1. `check-brand.py` —— 静态品牌门禁（32 项；不过就不往下走）
 2. `prepare-engine.sh` —— 固定 NodeMobile 24.22.1 + runtime.zip + native addons（带 SHA256）
 3. `flutter pub get`
 4. `check-archive.sh` —— `xcodebuild archive`（Release、no-codesign）+ 产物内部校验 + 打 `Payload` 成 IPA
@@ -61,7 +61,7 @@ build/zhiyao/
 ├── ZhiYao-unsigned.ipa          # 未签名 IPA（≈10–13MB，随全量运行时）
 ├── ZhiYao-unsigned.ipa.sha256   # shasum -a 256
 ├── archive-info.txt             # 构建时间/主机/大小/sha/顶层结构
-├── brand-gate.json              # 30 项品牌一致性结果
+├── brand-gate.json              # 32 项品牌一致性结果
 └── runner-tmp/Runner.xcarchive  # 中间归档（可删）
 ```
 

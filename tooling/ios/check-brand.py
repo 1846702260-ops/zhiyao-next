@@ -10,6 +10,10 @@
   3. 所有 entitlements / Swift 里的 App Group 都等于 "group.<BRAID_BASE>"
   4. 所有 keychain / marker / prefix 等内部标识以 BRAID_BASE 为根（不残留旧域）
   5. 三个 Info.plist 的 CFBundleDisplayName == 显示名
+  5b. iOS 原生文案（swift/m/h/strings）不残留上游品牌 "DSH Go"
+  5c. Localizable.strings 的 key 均有 Swift 调用点（改文案不丢译文）
+  5d. InfoPlist.strings 不覆盖 CFBundleDisplayName（防"改了却不生效"）
+  5e. AppShortcuts.strings 用 ${applicationName} 占位
   6. 主图标与三个 alternate 图标都存在、1024x1024、无 alpha
   7. iOS 侧不再出现旧 bundle id（排除 Android 注释）
   8. URL scheme 仍保留（跨 Dart 契约，本脚本只断言"存在"，不改）
@@ -136,6 +140,22 @@ def main():
     check("Localizable.strings 的 key 均有 Swift 调用点", not orphan, "孤立 key: %s" % orphan)
     for k in ("ZhiYao is working", "Ask ZhiYao"):
         check("本地化 key %r 存在且已本地化" % k, k in keys, "keys=%s" % keys)
+
+    # 5d. 陷阱守卫：zh-Hans.lproj/InfoPlist.strings 若写了 CFBundleDisplayName，
+    #     会静默覆盖 Info.plist（改了 Info.plist 却不生效）。当前取值策略是单一真源。
+    ip_strings = IOS / "Runner" / "zh-Hans.lproj" / "InfoPlist.strings"
+    if ip_strings.exists():
+        t = read(ip_strings)
+        check("InfoPlist.strings 不覆盖 CFBundleDisplayName（单一真源）",
+              "CFBundleDisplayName" not in t,
+              "发现覆盖项，Info.plist 的显示名将失效")
+    # 5e. Siri 快捷短语必须用 ${applicationName} 占位，不能硬编码品牌名
+    sc = IOS / "Runner" / "zh-Hans.lproj" / "AppShortcuts.strings"
+    if sc.exists():
+        t = read(sc)
+        check("AppShortcuts.strings 使用 ${applicationName} 占位", "${applicationName}" in t,
+              "未使用占位符，改名后 Siri 短语会留旧品牌")
+
 
     # 6. 图标
     icons = {
