@@ -189,8 +189,11 @@ class SocialClient {
   }
 }
 
+/// 知遥 Next（N1）：社交/分享源未配置时 origin 为空 Uri，
+/// 上层须按「未接通」处理；不回落上游。
 final socialClientProvider = Provider<SocialClient>((ref) {
   final client = http.Client();
   ref.onDispose(client.close);
-  return SocialClient(origin: ref.watch(whaleIslandOriginProvider), httpClient: client);
+  final origin = ref.watch(whaleIslandOriginProvider) ?? Uri();
+  return SocialClient(origin: origin, httpClient: client);
 });

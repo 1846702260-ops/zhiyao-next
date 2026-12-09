@@ -38,12 +38,15 @@ Uri githubReleaseAsset(String tag, String name) =>
 
 /// The share host (services/share-worker). It serves the beta channel under
 /// `/beta/`; public files come from [updateDownloadOrigin].
-const updateMirrorOrigin = 'https://go.chimneys.ai';
+/// 知遥 Next（N1）：上游镜像/下载源属上游托管，二创**默认不连接**。
+/// 改为构建期可配置；未配置时为空串，调用方须按「更新不可用」如实显示，
+/// 而不是回落到上游、也不要假成功。
+const updateMirrorOrigin = String.fromEnvironment('ZY_UPDATE_MIRROR', defaultValue: '');
 
 /// Our public copy of the release files (an R2 bucket): `/update.json`, the
 /// latest public manifest with absolute asset URLs, and
 /// `/download/<version>/<file>` for every file of every release.
-const updateDownloadOrigin = 'https://dl.chimneys.ai';
+const updateDownloadOrigin = String.fromEnvironment('ZY_UPDATE_ORIGIN', defaultValue: '');
 
 /// Standalone preview track (`DSH Run`, package `...dsh_app.run`): serves its
 /// own manifest at `/run/update.json` and files under `/run/<version>/`.

@@ -119,10 +119,11 @@ android {
     defaultConfig {
         applicationId = "io.github.ccch1mneyyy.dsh_app"
         if (variantSuffix.isNotEmpty()) applicationIdSuffix = variantSuffix
+        // 知遥 Next（N2）：应用显示名改为知遥 / ZhiYao（保留各构建变体后缀语义）
         manifestPlaceholders["appLabel"] = when {
-            runBuild -> "DSH Run"
-            sideBuild -> "DSH Go 测试"
-            else -> "DSH Go"
+            runBuild -> "ZhiYao Run"
+            sideBuild -> "ZhiYao 测试"
+            else -> "ZhiYao"
         }
         // java.nio.file (symlinks while unpacking the rootfs) needs API 26.
         minSdk = 26

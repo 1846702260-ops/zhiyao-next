@@ -17,14 +17,22 @@ import 'usage_ledger.dart';
 /// statistics on in a debug or profile build.
 const _endpointOverride = String.fromEnvironment('DSH_USAGE_ENDPOINT');
 
-/// The share host's endpoint (services/share-worker), contracts v1 to v3.
-final defaultUsageEndpoint = Uri.parse('https://go.chimneys.ai/api/usage/v1');
+/// 知遥 Next（N1）：上游默认端点为 `https://go.chimneys.ai/api/usage/v1`。
+/// 该主机属上游托管，二创默认不连接——没有主人自建/自托管端点时**置空**，
+/// 调用方据此显式不可用，而不是回落到上游静默上报。
+const String _defaultUsageEndpointRaw = String.fromEnvironment(
+  'ZY_USAGE_ENDPOINT',
+  defaultValue: '',
+);
 
-/// [defaultUsageEndpoint], or the build's override when it is usable.
-Uri get usageEndpoint => usageEndpointFrom(_endpointOverride) ?? defaultUsageEndpoint;
+/// 当前构建的统计端点：只有显式配置且合法时才非空。
+/// 未配置返回 null —— 上层必须当作"不可用"处理，禁止发送。
+Uri? get usageEndpoint => usageEndpointFrom(_endpointOverride) ??
+    usageEndpointFrom(_defaultUsageEndpointRaw);
 
 Uri? get usageV4Endpoint {
   final endpoint = usageEndpoint;
+  if (endpoint == null) return null;
   return endpoint.path.endsWith('/v1')
       ? endpoint.replace(path: '${endpoint.path.substring(0, endpoint.path.length - 1)}4')
       : null;
@@ -38,11 +46,18 @@ Uri? usageEndpointFrom(String text) {
   return uri.scheme == 'https' || (uri.scheme == 'http' && loopback) ? uri : null;
 }
 
-/// Whether this build counts and reports at all: release builds, and builds
-/// pointed at a test endpoint. Debug runs and tests stay out of the numbers
-/// (tests switch it on where they check it).
+/// Whether this build counts and reports at all.
+///
+/// 知遥 Next（N1 隐私净化）：上游原实现为
+///   `kReleaseMode || usageEndpointFrom(_endpointOverride) != null`
+/// 即**发布版无条件上报**，用户关闭统计开关也拦不住（Android 日活仍发）。
+///
+/// 现改为**默认关闭**：只有构建时显式给了可用的 override 端点，才可能上报；
+/// 且运行时还必须由主人显式开启（见 UsageStats.setEnabled）。
+/// 未配置时一律不上报，而不是"静默成功"。
 abstract final class UsageBuild {
-  static bool active = kReleaseMode || usageEndpointFrom(_endpointOverride) != null;
+  /// True only when the build explicitly points at a usage endpoint.
+  static bool active = usageEndpointFrom(_endpointOverride) != null;
 }
 
 /// One POST; a seam so tests never touch the network.

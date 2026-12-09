@@ -60,7 +60,7 @@ class UsageStatsState {
 // Seams: tests set the clock, the network, the phone and the app's front.
 final usageClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 final usageHttpProvider = Provider<UsageHttp>((ref) => const IoUsageHttp());
-final usageEndpointProvider = Provider<Uri>((ref) => usageEndpoint);
+final usageEndpointProvider = Provider<Uri?>((ref) => usageEndpoint);
 final usageV4EndpointProvider = Provider<Uri?>((ref) => usageV4Endpoint);
 final usageDeviceProvider = Provider<Future<UsageDevice> Function()>((ref) => const UsageDeviceChannel().read);
 final usageLanguageProvider = Provider<String Function()>(
@@ -133,9 +133,16 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   DateTime _now() => ref.read(usageClockProvider)();
   bool get _v4Platform => ref.read(operatingSystemProvider) == 'android';
 
-  /// Android's daily activity: counted for every install, whatever the switch
-  /// says. With the switch off only the foreground flags go out.
-  bool get observesDaily => UsageBuild.active && _v4Platform;
+  /// Android's daily activity.
+  ///
+  /// 知遥 Next（N1）：上游原实现为「每次安装都计，不管开关怎么说」
+  /// （`UsageBuild.active && _v4Platform`），即**主人关掉统计后仍每日上报日活**，
+  /// 只把内容缩减为前台标志位。这是任务书点名的必须断开项。
+  ///
+  /// 现改为：必须构建期有合法端点（UsageBuild.active）**且**主人运行时显式开启
+  /// （state.collecting）。关闭后不再有任何日活外发。
+  bool get observesDaily =>
+      UsageBuild.active && _v4Platform && state.collecting;
 
   /// Model usage and operation results: the full statistics are on.
   bool get observesChatLogUsage => observesDaily && state.collecting;
@@ -646,6 +653,8 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     final iid = _currentIid(now);
     final http = ref.read(usageHttpProvider);
     final endpoint = ref.read(usageEndpointProvider);
+    // 知遥 Next（N1）：无配置端点 = 显式不可用，禁止发送。
+    if (endpoint == null) return;
     final lang = ref.read(usageLanguageProvider)();
     for (final day in due) {
       final record = _ledger.days[day];
