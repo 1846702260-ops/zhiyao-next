@@ -284,9 +284,14 @@ class UpdateSources {
       // 知遥 Next（N1 收口）：githubLatestAsset 未配置时为 null，
       // 需先判空再交给 rewrite（其参数为非空 Uri）。
       for (final mirror in mirrors)
-        if ((githubLatestAsset(updateManifestName) case final asset?) &&
-            (mirror.rewrite(asset) case final url?))
-          UpdateEndpoint(id: 'manifest:${mirror.id}', kind: EndpointKind.manifest, url: url, mirrorId: mirror.id),
+        if (githubLatestAsset(updateManifestName) case final asset?)
+          if (mirror.rewrite(asset) case final url?)
+            UpdateEndpoint(
+              id: 'manifest:${mirror.id}',
+              kind: EndpointKind.manifest,
+              url: url,
+              mirrorId: mirror.id,
+            ),
     ];
     return [
       if (channel case final channel?)
