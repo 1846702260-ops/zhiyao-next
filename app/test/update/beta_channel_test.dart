@@ -16,6 +16,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support.dart';
 
+/// 知遥 Next（N1）：产品默认不再内置上游源；
+/// 本组用例验证的是「已配置上游」时的行为，故显式声明。
+const _upstreamOrigin = 'https://go.chimneys.ai';
+/// 原版公共下载源（dl.chimneys.ai），与镜像/通道（go.chimneys.ai）不同域。
+const _upstreamDownload = 'https://dl.chimneys.ai';
 const _token = 'dshc_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG';
 const _auth = 'Bearer $_token';
 const _feed = 'https://go.chimneys.ai/beta/update.json';
@@ -61,12 +66,19 @@ void _expectTokenOnlyOnChannel(FakeHttp http) {
 }
 
 void main() {
-  final sources = buildUpdateSources(channelToken: _token);
+  // 知遥 Next（N1）：产品默认不再内置上游 mirror/download 源；
+  // 本文件验证的是「已配置上游」时的完整端点列表与鉴权行为，
+  // 故显式给出 mirror，保持原语义不变。
+  final sources = buildUpdateSources(
+    channelToken: _token,
+    channelOrigin: _upstreamOrigin,
+    mirror: _upstreamDownload,
+  );
 
   group('channel', () {
     test('the same manifest uses each official channel host and its token', () {
       for (final origin in ['https://go.dshtui.com', 'https://go.chimneys.ai']) {
-        final sources = buildUpdateSources(channelToken: _token, channelOrigin: origin);
+        final sources = buildUpdateSources(channelToken: _token, channelOrigin: origin, mirror: _upstreamDownload);
         final release = parseUpdateManifest(jsonDecode(_manifest()), base: sources.channel!.manifest);
         final download = sources.downloadUrls([release.apks[ApkFlavor.arm64]!.url]).single;
         expect(download.url.toString(), '$origin/beta/1.2.0/$_apk');
