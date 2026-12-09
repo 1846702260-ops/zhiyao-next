@@ -1,0 +1,110 @@
+# 知遥（ZY）iOS 未签名 IPA —— 手动单 job 构建
+#
+# 只在人手点 "Run workflow" 时跑：没有 push / schedule / release 触发，没有 matrix，
+# 没有生产凭据，也不碰发布。仓库 Actions 当前是关闭状态，这个文件只是把
+# "怎么构建" 写成可审核的一处，不代表已启用。
+#
+# 版本按原版锁定（app/ios/README.md、docs/upstream-workflows-frozen/ios-compile.yml）：
+#   Xcode 26.6 / Flutter 3.47.7 / NodeMobile 24.22.1（由 prepare-engine.sh 校验 SHA256）
+#
+# 构建逻辑全在 tooling/ios/zhiyao-build.sh 里，本地 macOS 跑同一条命令即可，
+# 结果应当一致；这个 workflow 不额外做任何只有云端才做的事。
+name: 知遥 iOS unsigned IPA (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: '要构建的 commit（必须是 D/E 唯一集成 HEAD，别用分支名以免漂移）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zhiyao-ios-unsigned
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    name: archive
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      FLUTTER_VERSION: 3.47.7
+      FLUTTER_SHA256: dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Show the toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      # iSH guest 用的工具链：Xcode 不带 ld.lld，也不带 meson/ninja。
+      # 版本与上游 ios-compile.yml 一致（iSH 的 meson 构建对版本敏感）。
+      - name: Install the iSH build tools
+        run: |
+          brew install llvm lld
+          python3 -m venv "$RUNNER_TEMP/ish-tools"
+          "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
+          echo "$RUNNER_TEMP/ish-tools/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+
+      - name: Restore Flutter SDK
+        id: flutter-sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/flutter-ios-sdk
+          key: ${{ runner.os }}-${{ runner.arch }}-flutter-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_SHA256 }}
+
+      - name: Install Flutter
+        if: steps.flutter-sdk.outputs.cache-hit != 'true'
+        run: |
+          archive="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
+          echo "$FLUTTER_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          mkdir -p ~/flutter-ios-sdk
+          unzip -q "$RUNNER_TEMP/$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d ~/flutter-ios-sdk
+
+      - name: Save Flutter SDK
+        if: steps.flutter-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/flutter-ios-sdk
+          key: ${{ steps.flutter-sdk.outputs.cache-primary-key }}
+
+      - name: Put Flutter on PATH
+        run: echo "$HOME/flutter-ios-sdk/flutter/bin" >> "$GITHUB_PATH"
+
+      # 一条命令：品牌门禁 -> prepare-engine -> iSH guest -> pub get -> gen-l10n
+      #           -> archive + 产物断言 -> IPA + SHA256 + 标识回读校验
+      - name: Build the unsigned IPA
+        run: |
+          log="$(mktemp)"
+          if ! bash tooling/ios/zhiyao-build.sh 2>&1 | tee "$log"; then
+            tail -n 20 "$log" | cut -c1-600 | sed -e 's/%/%25/g' -e 's/^/::error title=zhiyao-build::/'
+            exit 1
+          fi
+
+      - name: Keep the unsigned IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zhiyao-unsigned-ipa
+          path: |
+            build/zhiyao/ZhiYao-unsigned.ipa
+            build/zhiyao/ZhiYao-unsigned.ipa.sha256
+            build/zhiyao/archive-info.txt
+            build/zhiyao/brand-gate.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -23,21 +23,53 @@ if [[ "${1:-}" == "--gate-only" ]]; then
 fi
 
 # 2. 前置检查（只在要真正出包时）
+#    完整引擎不是"下个包"就够：Native addon 由 Xcode 编，phone runner 要 Rust，
+#    iSH guest 要 llvm/lld + meson/ninja。缺一样就编不出完整包，提前说清楚。
 miss=0
-for c in xcodebuild flutter ditto otool lipo; do
+for c in xcodebuild flutter ditto otool lipo unzip; do
   command -v "$c" >/dev/null 2>&1 || { printf '::error:: 缺少 %s（需要 macOS + Xcode + Flutter）\n' "$c" >&2; miss=1; }
 done
 [[ -x /usr/libexec/PlistBuddy ]] || { echo "::error:: 缺少 /usr/libexec/PlistBuddy" >&2; miss=1; }
 [[ "$(uname -s)" == "Darwin" ]] || { echo "::error:: 本脚本只能在 macOS 上出包（本机 $(uname -s)）" >&2; miss=1; }
+command -v cargo >/dev/null 2>&1 || { echo "::error:: 缺少 cargo（phone self runner 要 Rust；装 rustup 后会按 rust-toolchain.toml 锁定）" >&2; miss=1; }
+# iSH guest 的工具链：Xcode 不带 ld.lld，也不带 meson/ninja
+if command -v brew >/dev/null 2>&1; then
+  for p in llvm lld; do
+    d="$(brew --prefix "$p" 2>/dev/null)" && [ -d "$d/bin" ] && export PATH="$d/bin:$PATH"
+  done
+fi
+for c in ld.lld meson ninja; do
+  command -v "$c" >/dev/null 2>&1 || { printf '::error:: 缺少 %s（iSH guest 需要：brew install llvm lld meson ninja）\n' "$c" >&2; miss=1; }
+done
 [[ "$miss" -eq 0 ]] || exit 2
 
-# 3. 准备引擎（NodeMobile + runtime.zip + native addons），固定版本与 SHA256
+# 3. 准备引擎（NodeMobile + runtime.zip + native addon 源码），固定版本与 SHA256
 echo "== 准备引擎（prepare-engine.sh）=="
 bash "$ROOT/tooling/ios/prepare-engine.sh"
+
+# 3b. 编译 iSH guest。注意"可选 guest"是运行时可选（LocalPaths.noGuest），不是构建时可省：
+#     check-archive.sh 硬性要求 DshGuest/DshGuestBridge 在包内，不编就直接失败。
+echo "== 编译 iSH guest（build-guest-addon.sh iphoneos）=="
+GUEST_OUT="$ROOT/app/ios/Engine/build/iphoneos/guest"
+bash "$ROOT/tooling/ios/build-guest-addon.sh" iphoneos "$GUEST_OUT"
+for name in DshGuest DshGuestBridge; do
+  [[ -f "$GUEST_OUT/$name.framework/$name" ]] \
+    || { echo "::error:: 缺 $name.framework/$name（guest 未编好，archive 会拒）" >&2; exit 1; }
+done
 
 # 4. Flutter 依赖
 echo "== flutter pub get =="
 ( cd "$ROOT/app" && flutter pub get )
+
+# 4b. 本地化生成物。ARB 是文案真源，lib/l10n/gen/ 是生成物；只改 ARB 不重生成，
+#     打出来的包里还是旧文案（D 侧自述"本机无 flutter，gen-l10n 未复跑"）。
+echo "== flutter gen-l10n =="
+( cd "$ROOT/app" && flutter gen-l10n )
+if [ -n "$(git -C "$ROOT" status --porcelain -- app/lib/l10n/gen)" ]; then
+  git -C "$ROOT" status --porcelain -- app/lib/l10n/gen >&2
+  echo "::error:: app/lib/l10n/gen 与 ARB 不同步（上面是被改动的文件）：请提交重生成结果再构建" >&2
+  exit 1
+fi
 
 # 5. archive + 打 unsigned IPA（原版 check-archive.sh 全程用 RUNNER_TEMP）
 echo "== archive 并产出 IPA（check-archive.sh）=="
@@ -45,20 +77,50 @@ export RUNNER_TEMP="${RUNNER_TEMP:-$OUTDIR/runner-tmp}"
 mkdir -p "$RUNNER_TEMP"
 bash "$ROOT/tooling/ios/check-archive.sh"
 
-# 6. 收产物、改成知遥名、出 SHA256 与归档信息
-SRC="$RUNNER_TEMP/DSH-Go-unsigned.ipa"
+# 6. 收产物、出 SHA256 与归档信息
+SRC="$RUNNER_TEMP/ZhiYao-unsigned.ipa"
 DEST="$OUTDIR/ZhiYao-unsigned.ipa"
-[[ -f "$SRC" ]] || { echo "::error:: 没找到产物 $SRC" >&2; exit 1; }
+[[ -f "$SRC" ]] || { echo "::error:: 没找到产物 $SRC（check-archive.sh 应写出 ZhiYao-unsigned.ipa）" >&2; exit 1; }
 cp -f "$SRC" "$DEST"
 ( cd "$OUTDIR" && shasum -a 256 "$(basename "$DEST")" > ZhiYao-unsigned.ipa.sha256 )
 
-# 归档结构（顶层 + Payload 内关键项），便于对照审核
+# 6b. 交付物本体校验：从 IPA 里把标识读回来。check-archive.sh 查的是 archive 内部，
+#     这里查的是真正要交出去的那个文件——签名工具和 SideStore 都只认它。
+echo "== IPA 产物校验 =="
+CHK="$RUNNER_TEMP/ipa-check"
+rm -rf "$CHK"; mkdir -p "$CHK"
+unzip -q "$DEST" -d "$CHK"
+IPA_APP="$CHK/Payload/Runner.app"
+[[ -d "$IPA_APP" ]] || { echo "::error:: IPA 里没有 Payload/Runner.app" >&2; exit 1; }
+ipid() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null; }
+[[ "$(ipid "$IPA_APP" CFBundleIdentifier)" == "io.github.1846702260-ops.zhiyao" ]] \
+  || { echo "::error:: IPA 内 bundle id 是 '$(ipid "$IPA_APP" CFBundleIdentifier)'，不是知遥命名空间" >&2; exit 1; }
+[[ "$(ipid "$IPA_APP" CFBundleDisplayName)" == "ZhiYao" ]] \
+  || { echo "::error:: IPA 内默认显示名不是 ZhiYao" >&2; exit 1; }
+[[ -f "$IPA_APP/zh-Hans.lproj/InfoPlist.strings" ]] \
+  || { echo "::error:: IPA 缺 zh-Hans.lproj/InfoPlist.strings，中文名会回落 ZhiYao" >&2; exit 1; }
+for appex in "$IPA_APP"/PlugIns/*.appex; do
+  [[ -d "$appex" ]] || continue
+  case "$(ipid "$appex" CFBundleIdentifier)" in
+    io.github.1846702260-ops.zhiyao.*) ;;
+    *) echo "::error:: 扩展 $(basename "$appex") 的 bundle id 不在知遥命名空间下" >&2; exit 1 ;;
+  esac
+done
+echo "   bundle id / 显示名 / zh-Hans / 扩展：全部符合"
+
+# 7. 归档信息：大小只记录、不设门槛。原版完整运行时（NodeMobile + runtime.zip +
+#    原生扩展 + guest）本身就大，主人提供的原版 IPA 约 137MB；壳的大小不是验收项。
 {
   echo "built_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "host: $(uname -sm)"
   echo "ipa: $(basename "$DEST")"
   echo "bytes: $(stat -f%z "$DEST" 2>/dev/null || stat -c%s "$DEST")"
   echo "sha256: $(cut -d' ' -f1 "$OUTDIR/ZhiYao-unsigned.ipa.sha256")"
+  echo "xcode: $(xcodebuild -version 2>/dev/null | head -1)"
+  echo "flutter: $(flutter --version 2>/dev/null | head -1)"
+  echo "engine node-mobile: $(sed -n 's/^NODE_VERSION=//p' "$ROOT/tooling/ios/prepare-engine.sh" | head -1) (pinned, prepare-engine.sh)"
+  echo "--- 体积构成（仅记录，不作门槛）---"
+  du -sh "$CHK/Payload/Runner.app/Frameworks"/*.framework 2>/dev/null | head -20
   echo "--- unzip -l (top) ---"
   unzip -l "$DEST" | sed -n '1,30p'
 } > "$OUTDIR/archive-info.txt"

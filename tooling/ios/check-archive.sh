@@ -51,6 +51,40 @@ for name in LICENSE.txt SOURCE.txt iSH-LICENSE.md iSH-LICENSE.IOS iSH-build.patc
 done
 note 'archive size' "$(du -sh "$app" | cut -f1), top level: $(ls "$app" | grep -vE '\.(png|car|nib|storyboardc|lproj)$' | head -30 | tr '\n' ' ')"
 
+# Identity, read back from the built Info.plist rather than the source: a target that missed the
+# rename shows up here. Display name follows #132 7563233103: default ZhiYao, zh-Hans 知遥.
+BRAID='io.github.1846702260-ops.zhiyao'
+plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null; }
+app_id="$(plist_get "$app" CFBundleIdentifier)"
+[ "$app_id" = "$BRAID" ] || fail "Runner bundle id is '$app_id', not $BRAID"
+app_name="$(plist_get "$app" CFBundleDisplayName)"
+[ "$app_name" = 'ZhiYao' ] || fail "Runner default display name is '$app_name', not ZhiYao"
+zh_strings="$app/zh-Hans.lproj/InfoPlist.strings"
+if [ -f "$zh_strings" ]; then
+  zh_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$zh_strings" 2>/dev/null)"
+  [ "$zh_name" = '知遥' ] || fail "zh-Hans display name is '$zh_name', not 知遥"
+else
+  fail 'no zh-Hans.lproj/InfoPlist.strings: the Chinese name would fall back to ZhiYao'
+fi
+for appex in "$app"/PlugIns/*.appex; do
+  [ -d "$appex" ] || continue
+  ext_id="$(plist_get "$appex" CFBundleIdentifier)"
+  case "$ext_id" in
+    "$BRAID".*) ;;
+    *) fail "$(basename "$appex") bundle id is '$ext_id', not under $BRAID." ;;
+  esac
+  ext_name="$(plist_get "$appex" CFBundleDisplayName)"
+  [ "$ext_name" = '知遥' ] || fail "$(basename "$appex") display name is '$ext_name', not 知遥"
+done
+# Entitlements survive into the archive only when it expands them; check the App Group if it did.
+xcent="$app/archived-expanded-entitlements.xcent"
+if [ -f "$xcent" ]; then
+  /usr/bin/plutil -p "$xcent" 2>/dev/null | grep -Fq "group.$BRAID" \
+    || fail "archive entitlements do not carry App Group group.$BRAID"
+  note 'archive entitlements' 'App Group present'
+fi
+note 'archive identity' "$app_id / $app_name / zh-Hans: ${zh_name:-missing}"
+
 # The Rust library is linked into Runner, not a loose executable or dylib. The
 # read-only C ABI identity is referenced by Swift and survives Release stripping.
 phone_identity='dsh-phone-core:1;idevice=3854a5df4a5a6dee71ffce4d8befc2ea356a8065'
@@ -114,8 +148,8 @@ done
 # an Apple ID) still has to sign it before it installs.
 mkdir -p "$RUNNER_TEMP/ipa/Payload"
 cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
-(cd "$RUNNER_TEMP/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$RUNNER_TEMP/DSH-Go-unsigned.ipa")
-note 'archive ipa' "$(du -h "$RUNNER_TEMP/DSH-Go-unsigned.ipa" | cut -f1), unsigned, in the ios-unsigned-ipa artifact"
+(cd "$RUNNER_TEMP/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$RUNNER_TEMP/ZhiYao-unsigned.ipa")
+note 'archive ipa' "$(du -h "$RUNNER_TEMP/ZhiYao-unsigned.ipa" | cut -f1), unsigned, in the zhiyao-unsigned-ipa artifact"
 
 note 'archive' "$( [ "$failed" -eq 0 ] && echo 'looks whole' || echo 'see the errors')"
 exit "$failed"

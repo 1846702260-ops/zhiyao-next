@@ -56,7 +56,7 @@ final class IOSPhoneClipboard {
     let id: UUID
     let focus: Focus
   }
-  private static let markerType = "ai.chimneys.zhiyao.phone-paste-lease"
+  private static let markerType = "io.github.1846702260-ops.zhiyao.phone-paste-lease"
   private static let textType = "public.utf8-plain-text"
   private final class Lease {
     let id = UUID()

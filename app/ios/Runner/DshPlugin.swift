@@ -218,7 +218,7 @@ private final class LinksChannel {
 /// The home screen's quick actions. 新对话 and 语音输入 are declared in Info.plist, the
 /// latest conversations are set from Dart, and the system shows four in all.
 private final class ShortcutsChannel {
-  private static let prefix = "ai.chimneys.zhiyao."
+  private static let prefix = "io.github.1846702260-ops.zhiyao."
   private static let recentShown = 2
 
   private let channel: FlutterMethodChannel

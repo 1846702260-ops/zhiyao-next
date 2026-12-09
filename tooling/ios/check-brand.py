@@ -9,10 +9,10 @@
   2. 每个扩展 target 的 bundle id 以 "<BRAID_BASE>." 开头
   3. 所有 entitlements / Swift 里的 App Group 都等于 "group.<BRAID_BASE>"
   4. 所有 keychain / marker / prefix 等内部标识以 BRAID_BASE 为根（不残留旧域）
-  5. 三个 Info.plist 的 CFBundleDisplayName == 显示名
+  5. 显示名方案 B：Runner 默认 ZhiYao + zh-Hans 覆盖知遥；扩展单一 知遥
+  5d. zh-Hans/InfoPlist.strings 必须把 CFBundleDisplayName 覆盖为 知遥
   5b. iOS 原生文案（swift/m/h/strings）不残留上游品牌 "DSH Go"
   5c. Localizable.strings 的 key 均有 Swift 调用点（改文案不丢译文）
-  5d. InfoPlist.strings 不覆盖 CFBundleDisplayName（防"改了却不生效"）
   5e. AppShortcuts.strings 用 ${applicationName} 占位
   6. 主图标与三个 alternate 图标都存在、1024x1024、无 alpha
   7. iOS 侧不再出现旧 bundle id（排除 Android 注释）
@@ -33,9 +33,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 IOS = ROOT / "app" / "ios"
 
-BRAID_BASE = "ai.chimneys.zhiyao"
+BRAID_BASE = "io.github.1846702260-ops.zhiyao"
 APP_GROUP = "group." + BRAID_BASE
-DISPLAY_NAME = "知遥"
+DISPLAY_NAME_DEFAULT = "ZhiYao"   # Info.plist 默认值（英文/未本地化环境）
+DISPLAY_NAME_ZH = "知遥"              # zh-Hans 本地化覆盖（中文环境）
 URL_SCHEME = "dshgo"          # 跨 Dart 契约，保留
 OLD_ID = "io.github.ccch1mneyyy.dshgo"
 
@@ -113,10 +114,17 @@ def main():
           all(OLD_ID not in read(p) for p in [IOS / "Runner" / "Info.plist"]),
           "Info.plist 仍含旧 id")
 
-    # 5. 显示名
-    for rel in ("Runner/Info.plist", "ShareExtension/Info.plist", "CompanionWidget/Info.plist"):
+    # 5. 显示名（方案 B，按 #132 7563233103 裁决）
+    #    主 app：Info.plist 默认 ZhiYao，中文环境由 zh-Hans/InfoPlist.strings 覆盖为 知遥
+    #    扩展：未注册任何 lproj 资源，保持单一值 知遥（中文场景与主 app 一致）
+    runner_plist = plistlib.loads((IOS / "Runner" / "Info.plist").read_bytes())
+    check("Runner/Info.plist 默认显示名 = %s" % DISPLAY_NAME_DEFAULT,
+          runner_plist.get("CFBundleDisplayName") == DISPLAY_NAME_DEFAULT,
+          "实际: %r" % runner_plist.get("CFBundleDisplayName"))
+    for rel in ("ShareExtension/Info.plist", "CompanionWidget/Info.plist"):
         d = plistlib.loads((IOS / rel).read_bytes())
-        check("%s 显示名 = %s" % (rel, DISPLAY_NAME), d.get("CFBundleDisplayName") == DISPLAY_NAME,
+        check("%s 显示名 = %s（扩展无 lproj 资源）" % (rel, DISPLAY_NAME_ZH),
+              d.get("CFBundleDisplayName") == DISPLAY_NAME_ZH,
               "实际: %r" % d.get("CFBundleDisplayName"))
 
     # 5b. 用户可见文案：Swift / ObjC / 本地化表里不得残留上游品牌 "DSH Go"
@@ -141,14 +149,19 @@ def main():
     for k in ("ZhiYao is working", "Ask ZhiYao"):
         check("本地化 key %r 存在且已本地化" % k, k in keys, "keys=%s" % keys)
 
-    # 5d. 陷阱守卫：zh-Hans.lproj/InfoPlist.strings 若写了 CFBundleDisplayName，
-    #     会静默覆盖 Info.plist（改了 Info.plist 却不生效）。当前取值策略是单一真源。
+    # 5d. 方案 B 的核心：中文显示名必须由 zh-Hans/InfoPlist.strings 覆盖提供。
+    #     该文件已在 pbxproj 注册（PBXFileReference），写 CFBundleDisplayName 会
+    #     覆盖 Info.plist 的默认值 —— 方案 B 正是要这个覆盖，且值必须为 知遥。
     ip_strings = IOS / "Runner" / "zh-Hans.lproj" / "InfoPlist.strings"
-    if ip_strings.exists():
+    if not ip_strings.exists():
+        check("zh-Hans/InfoPlist.strings 存在", False, "方案 B 需要它承载中文显示名")
+    else:
         t = read(ip_strings)
-        check("InfoPlist.strings 不覆盖 CFBundleDisplayName（单一真源）",
-              "CFBundleDisplayName" not in t,
-              "发现覆盖项，Info.plist 的显示名将失效")
+        m = re.search(r'"?CFBundleDisplayName"?\s*=\s*"([^"]*)"\s*;', t)
+        check("InfoPlist.strings 覆盖 CFBundleDisplayName = %s" % DISPLAY_NAME_ZH,
+              bool(m) and m.group(1) == DISPLAY_NAME_ZH,
+              "实际: %r" % (m.group(1) if m else "未设置"))
+
     # 5e. Siri 快捷短语必须用 ${applicationName} 占位，不能硬编码品牌名
     sc = IOS / "Runner" / "zh-Hans.lproj" / "AppShortcuts.strings"
     if sc.exists():

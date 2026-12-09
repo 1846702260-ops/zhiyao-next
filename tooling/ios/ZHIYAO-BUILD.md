@@ -9,34 +9,60 @@ E 侧（iOS 原生标识与打包）。本文件是**最小、独立、可审核
 
 | 项 | 原值 | 知遥值 |
 | --- | --- | --- |
-| 主 Bundle ID | `io.github.ccch1mneyyy.dshgo` | `ai.chimneys.zhiyao` |
-| 四个扩展 ID | `…dshgo.{ShareExtension,CompanionWidget,PhoneRunner,RunnerTests}` | `ai.chimneys.zhiyao.{同名}`（均以主 id 开头） |
-| App Group | `group.io.github.ccch1mneyyy.dshgo` | `group.ai.chimneys.zhiyao` |
-| Keychain companion | `$(AppIdentifierPrefix)…dshgo.companion-widget` | `$(AppIdentifierPrefix)ai.chimneys.zhiyao.companion-widget` |
-| 显示名 | `DSH Go` | `知遥` |
+| 主 Bundle ID | `io.github.ccch1mneyyy.dshgo` | `io.github.1846702260-ops.zhiyao` |
+| 四个扩展 ID | `…dshgo.{ShareExtension,CompanionWidget,PhoneRunner,RunnerTests}` | `io.github.1846702260-ops.zhiyao.{同名}`（均以主 id 开头） |
+| App Group | `group.io.github.ccch1mneyyy.dshgo` | `group.io.github.1846702260-ops.zhiyao` |
+| Keychain companion | `$(AppIdentifierPrefix)…dshgo.companion-widget` | `$(AppIdentifierPrefix)io.github.1846702260-ops.zhiyao.companion-widget` |
+| 显示名（默认） | `DSH Go` | `ZhiYao` |
+| 显示名（zh-Hans） | `DSH Go` | `知遥`（`zh-Hans.lproj/InfoPlist.strings` 覆盖） |
+| 扩展显示名 | `DSH Go` | `知遥`（扩展没有注册任何 lproj 资源，只能单一值） |
 | CFBundleName | `dsh_app` | `zhiyao` |
 | 用户可见文案（iOS 原生硬编码） | `DSH Go`（20 文件 46 处） | 中文句内 `知遥` / 英文句 `ZhiYao` |
 | 图标（4 套 appiconset + 4 套 launch） | 原作者鲸鱼 | 原创占位"知遥"（待主人正式素材替换） |
 
+**命名空间为什么是 `io.github.1846702260-ops`**：按 #132 `7563233103` 裁决，不采用
+`ai.chimneys`（我们不拥有该域名），因此用**不声称拥有域名**的 GitHub owner 形式。
+它不是注册域名，只是反 DNS 风格的唯一前缀。
+
+**显示名方案 B**（同裁决）：`Info.plist` 默认 `ZhiYao`，中文环境由
+`Runner/zh-Hans.lproj/InfoPlist.strings` 的 `"CFBundleDisplayName" = "知遥";` 覆盖。
+该文件本来就在 pbxproj 里注册过（`PBXFileReference`，`zh-Hans.lproj/InfoPlist.strings`），
+加一条 key 即可，不需要改工程结构。
+
+> 扩展（ShareExtension / CompanionWidget）**没有**任何 `*.lproj` 资源注册，也没注册
+> `InfoPlist.strings`。给它们加本地化要动 pbxproj 的 `PBXVariantGroup` + `Resources`
+> 阶段，本机无法编译验证，手写错误会直接让构建失败 —— 故扩展保持单一值 `知遥`。
+> 结果：中文环境下主 app 与扩展都显示"知遥"（一致）；英文环境下主 app 显示 `ZhiYao`、
+> 扩展仍显示"知遥"（已知差异，如实登记，不假称已本地化）。
+
 **保留不动（跨 D 契约 / 内部能力）**：URL scheme `dshgo`（Dart 20+ 文件共用深链）、
-MethodChannel `dsh/…`、MIME `application/vnd.dshgo+json`、文件扩展名 `.dshgo`、
-框架内部 id 命名空间以外的产物名。门禁见 `tooling/ios/check-brand.py`（**32 项**断言）。
+MethodChannel `dsh/…`、MIME `application/vnd.dshgo+json`、文件扩展名 `.dshgo`。
+门禁见 `tooling/ios/check-brand.py`（**32 项**断言）。
 
 **文案分工（避免 D/E 同时改同一处）**：Dart/ARB 侧文案归 D；`app/ios` 原生硬编码文案归 E。
-取值规则与 D 的 ARB 保持一致 —— 中文语境 `知遥`、英文语境 `ZhiYao`。`Localizable.strings`
+取值规则与 D 的 ARB 一致 —— 中文语境 `知遥`、英文语境 `ZhiYao`。`Localizable.strings`
 的 key 已随 Swift 调用点同步改（`"ZhiYao is working"` / `"Ask ZhiYao"` / `"Ask ZhiYao ${text}"`），
 否则运行时取不到译文、只会回落英文 key。
 保留 `DSH` 一词（引擎/协议名，如权限说明"Connects to DSH hosts"），只改品牌名 `DSH Go`。
 
 > 图标是**临时占位**：主人将亲自提供正式图标与启动动画；本方案保留 `Assets.xcassets`
-> 的替换入口（四个 `*.appiconset` 各一张 1024 PNG，替换即生效）。
+> 的替换入口（四个 `*.appiconset` 各一张 1024 PNG，替换即生效）。不为此停工。
 
 ## 1. 前置（macOS）
 
-- macOS + Xcode 26（CI 用 26.6）；`xcode-select --install` 后确认 `xcodebuild -version`
-- Flutter 3.47.x（`flutter --version`）
-- Python 3.11+（`prepare-engine.sh` 要求）
-- 首次出包需网络（下载固定 NodeMobile / runtime 组合，`prepare-engine.sh` 自带 SHA256 校验）
+完整引擎不只靠"下个包"：native addon 由 Xcode 编，phone runner 要 Rust，
+iSH guest 要 llvm/lld + meson/ninja。
+
+| 组件 | 版本 / 要求 | 用途 |
+| --- | --- | --- |
+| macOS + Xcode | **26.6**（`/Applications/Xcode_26.6.app`） | 唯一能跑 Xcode 的地方 |
+| Flutter | **3.47.7**（SHA256 `dd9da574…`） | 与 `app/ios/README.md`、上游 `ios-compile.yml` 一致 |
+| Python | 3.11+ | `prepare-engine.sh` |
+| Rust（rustup） | 按 `rust-toolchain.toml` 锁定 | `build-phone-self-runner.sh` 编 CoreDevice 库 |
+| `brew install llvm lld` + meson 1.7.2 / ninja 1.11.1.4 | — | iSH guest（`DshGuest` / `DshGuestBridge`） |
+| 网络（首次） | — | 下载固定 NodeMobile 24.22.1 + runtime 组合，`prepare-engine.sh` 自带 SHA256 校验 |
+
+`zhiyao-build.sh` 会在第 2 步逐项检查上面这些，缺哪个直接报出该装什么，不会半路失败。
 
 ## 2. 一条命令
 
@@ -47,23 +73,52 @@ tooling/ios/zhiyao-build.sh
 它按顺序做：
 
 1. `check-brand.py` —— 静态品牌门禁（32 项；不过就不往下走）
-2. `prepare-engine.sh` —— 固定 NodeMobile 24.22.1 + runtime.zip + native addons（带 SHA256）
-3. `flutter pub get`
-4. `check-archive.sh` —— `xcodebuild archive`（Release、no-codesign）+ 产物内部校验 + 打 `Payload` 成 IPA
-5. 收产物为人名：`build/zhiyao/ZhiYao-unsigned.ipa` + `.sha256` + `archive-info.txt`
+2. 工具链前置检查（Xcode / Flutter / Rust / iSH 工具 / PlistBuddy / macOS）
+3. `prepare-engine.sh` —— 固定 NodeMobile 24.22.1 + `runtime.zip` + native addon 源码（带 SHA256）
+4. `build-guest-addon.sh iphoneos` —— 编 `DshGuest` / `DshGuestBridge`
+   （**"可选 guest"是运行时可选，不是构建时可省**；`check-archive.sh` 硬性要求这两个
+   framework 在包内，不编就直接失败）
+5. `flutter pub get` → `flutter gen-l10n`
+   —— 生成后若 `app/lib/l10n/gen` 有改动，说明入库的生成物与 ARB 不同步，**立即失败**
+   并列出被改的文件（只改 ARB 不重生成，打出来的包里还是旧文案）
+6. `check-archive.sh` —— `xcodebuild archive`（Release、no-codesign）+ 产物内部断言
+   （引擎五个 framework、`dsh-phone-core` 身份串、Dart snapshot、`kernel_blob.bin` 禁入、
+   NativeAssets 清单、dyld 依赖、框架外无散落 `.dylib/.so/.node`）
+7. 收产物并**从 IPA 里把标识读回**：bundle id、默认显示名、`zh-Hans/InfoPlist.strings`、
+   每个 `.appex` 的 id —— 这是真正交出去的那个文件，签名工具和 SideStore 只认它
+8. 写 `archive-info.txt`（含 Xcode/Flutter/NodeMobile 版本与各 framework 体积，**仅记录**）
 
 任意平台（含 Linux）可只跑门禁：`tooling/ios/zhiyao-build.sh --gate-only`。
+
+## 2b. 手动 workflow（写了，但没启用）
+
+`.github/workflows/ios-unsigned.yml`：单 job、`workflow_dispatch` 手动触发、
+`permissions: contents: read`、`timeout-minutes: 60`、`runs-on: macos-26`、
+`DEVELOPER_DIR` 与 `FLUTTER_VERSION` 同上游锁定。
+
+- **没有** `push` / `schedule` / `release` 触发，没有 matrix，没有 secrets，没有生产凭据
+- 仓库 Actions 当前**关闭**；文件存在不等于启用，也不会自动跑
+- 构建逻辑全在 `tooling/ios/zhiyao-build.sh`，云端与本地跑同一条命令
+- 要构建必须传 `ref`（建议填具体 commit，别填分支名，以免漂移）；
+  最终构建必须来自 D/E **唯一集成 HEAD**
+
+**未启用、未 dispatch**，等主人批准（费用与 runner 可用性未核，见 §5）。
 
 ## 3. 产物
 
 ```
 build/zhiyao/
-├── ZhiYao-unsigned.ipa          # 未签名 IPA（≈10–13MB，随全量运行时）
+├── ZhiYao-unsigned.ipa          # 未签名 IPA（大小见下）
 ├── ZhiYao-unsigned.ipa.sha256   # shasum -a 256
-├── archive-info.txt             # 构建时间/主机/大小/sha/顶层结构
+├── archive-info.txt             # 时间/主机/Xcode/Flutter/NodeMobile/大小构成/sha
 ├── brand-gate.json              # 32 项品牌一致性结果
 └── runner-tmp/Runner.xcarchive  # 中间归档（可删）
 ```
+
+**体积不设门槛**：包内是完整运行时（NodeMobile + `runtime.zip` + 五个引擎 framework +
+可选 guest），本来就不小。主人提供的原版 IPA 约 **137MB**，仅作量级参考。
+`archive-info.txt` 记录各部分体积供比对，但**没有任何"必须小于 N MB"的断言** ——
+不会为了数字好看去裁引擎。`build/` 已在 `.gitignore`，产物不入库。
 
 **未签名**：LiveContainer / SideStore / AltStore 或 Xcode 仍需按各自证书重签后再装；
 真机核心流程（启动 / 模型对话 / 工具 / 伙伴入口）需在真机实测，不能以模拟器等同真机。
@@ -77,8 +132,8 @@ build/zhiyao/
   （分享入口）与跨扩展共享会不可用 —— 这属"能力降级"，不是"编译失败"。按任务书
   "不能用破坏扩展能力换取编译通过"，本方案**保留** ShareExtension 与三份 entitlements，
   是否在免费签名下去掉分享入口由主人按实际签名结果决定，不在此擅自裁剪。
-- 若 Bundle ID 被占用：三处要一起改（两个 app target 的 `PRODUCT_BUNDLE_IDENTIFIER`、
-  对应 entitlements 的 App Group、`ShareInbox.swift` 的 `group`）；`check-brand.py` 会兜住。
+- 若 Bundle ID 被占用：三处要一起改（`PRODUCT_BUNDLE_IDENTIFIER`、entitlements 的
+  App Group、`ShareInbox.swift` 的 `group`）；`check-brand.py` 会兜住。
 
 ## 4b. 可审核：文案替换的完整台账
 
@@ -90,7 +145,11 @@ build/zhiyao/
 ## 5. 不擅自做 / 未验证
 
 - 不启用仓库 Actions、不云构建、不付费外呼（任务书硬约束）。
-- 本机（Linux）**无 Xcode，未编译**：`swift` 仅做语法/一致性静态检查；真实编译与归档只能
-  在 macOS 上由上面脚本完成。
+- **实际费用与 runner 可用性未核**：macOS runner 按 10× 倍率计费，单次预计 15–25 分钟
+  （含 Rust 与 iSH 首次编译，冷缓存下可能更久），需主人自行核对免费额度或接受计费。
+- 本机（Linux）**无 Xcode，未编译**：`swift` 仅做语法/一致性静态检查；真实编译与归档
+  只能在 macOS 上完成。
 - 图标未经 `actool` 编译、`Assets.car` 与 `CFBundleIcons` 只在真实产物里成立。
+- 显示名方案 B 的**运行时表现未验**：`zh-Hans` 覆盖是否按预期生效，只能在真机/模拟器上
+  看桌面与分享面板的实际文字。
 - 真机签名 / LiveContainer 导入 / 真机核心流程：`未验`，需 macOS + 设备。

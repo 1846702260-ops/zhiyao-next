@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 DEVICE=""
 PAIRING=""
 TEAM=""
-APP_BUNDLE="ai.chimneys.zhiyao"
+APP_BUNDLE="io.github.1846702260-ops.zhiyao"
 usage() {
   printf 'Usage: %s --device UDID [--pairing RP_PAIRING.plist] [--team TEAM_ID] [--app-bundle-id ID]\n' "$0"
 }
