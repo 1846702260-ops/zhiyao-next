@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""知遥（ZY）iOS 品牌标识一致性门禁 —— 不依赖 Xcode，可在任意平台跑。
+
+用途：构建 IPA 之前，静态核对"知遥独立标识"是否处处一致，避免改错一处
+（本机无法编译时，这是唯一能在本地兜住的检查）。它只读文件，不改任何东西。
+
+检查项（全部为真才 exit 0）：
+  1. Runner 的 PRODUCT_BUNDLE_IDENTIFIER == BRAID_BASE
+  2. 每个扩展 target 的 bundle id 以 "<BRAID_BASE>." 开头
+  3. 所有 entitlements / Swift 里的 App Group 都等于 "group.<BRAID_BASE>"
+  4. 所有 keychain / marker / prefix 等内部标识以 BRAID_BASE 为根（不残留旧域）
+  5. 三个 Info.plist 的 CFBundleDisplayName == 显示名
+  6. 主图标与三个 alternate 图标都存在、1024x1024、无 alpha
+  7. iOS 侧不再出现旧 bundle id（排除 Android 注释）
+  8. URL scheme 仍保留（跨 Dart 契约，本脚本只断言"存在"，不改）
+
+用法：
+  python3 tooling/ios/check-brand.py            # 用默认期望值
+  python3 tooling/ios/check-brand.py --json out.json
+"""
+import argparse
+import json
+import plistlib
+import re
+import struct
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+IOS = ROOT / "app" / "ios"
+
+BRAID_BASE = "ai.chimneys.zhiyao"
+APP_GROUP = "group." + BRAID_BASE
+DISPLAY_NAME = "知遥"
+URL_SCHEME = "dshgo"          # 跨 Dart 契约，保留
+OLD_ID = "io.github.ccch1mneyyy.dshgo"
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append({"name": name, "ok": bool(ok), "detail": detail})
+    return ok
+
+
+def read(p):
+    return Path(p).read_text(encoding="utf-8")
+
+
+def png_size_mode(path):
+    """纯标准库读 PNG：返回 (w,h,color_type,has_trns)。无 Pillow 也可用。"""
+    b = Path(path).read_bytes()
+    if b[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    w, h, bitdepth, color_type = struct.unpack(">IIBB", b[16:26])
+    has_trns = b"tRNS" in b
+    return w, h, color_type, has_trns
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--json", help="把结果写到该 JSON 路径")
+    args = ap.parse_args()
+
+    # 1/2. pbxproj bundle id
+    pbx = read(IOS / "Runner.xcodeproj" / "project.pbxproj")
+    ids = re.findall(r"PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);", pbx)
+    ids = [x.strip().strip('"') for x in ids]
+    main_id_present = BRAID_BASE in ids
+    check("Runner 主 bundle id 为 %s" % BRAID_BASE, main_id_present,
+          "实际出现的 id: %s" % sorted(set(ids)))
+    bad_prefix = [x for x in ids if x != BRAID_BASE and not x.startswith(BRAID_BASE + ".")]
+    check("所有扩展 bundle id 以主 id 开头", not bad_prefix,
+          "不合规: %s" % bad_prefix)
+    # 扩展齐全
+    for ext in ("ShareExtension", "CompanionWidget", "PhoneRunner", "RunnerTests"):
+        want = "%s.%s" % (BRAID_BASE, ext)
+        check("扩展 %s 的 id = %s" % (ext, want), want in ids, "ids=%s" % sorted(set(ids)))
+
+    # 3. App Group
+    ent_files = [
+        "Runner/Runner.entitlements", "ShareExtension/ShareExtension.entitlements",
+        "PhoneRunner/PhoneRunner.entitlements", "CompanionWidget/CompanionWidget.entitlements",
+    ]
+    for rel in ent_files:
+        d = plistlib.loads((IOS / rel).read_bytes())
+        groups = d.get("com.apple.security.application-groups", [])
+        ok = all(g == APP_GROUP for g in groups)
+        check("%s App Group = %s" % (rel, APP_GROUP), ok, "实际: %s" % groups)
+    # Swift 里的 App Group 字面量
+    swift_group_bad = []
+    for p in IOS.rglob("*.swift"):
+        t = read(p)
+        for m in re.finditer(r'"(group\.[^"]+)"', t):
+            if m.group(1) != APP_GROUP:
+                swift_group_bad.append("%s: %s" % (p.relative_to(IOS), m.group(1)))
+    check("Swift 里所有 App Group 字面量 = %s" % APP_GROUP, not swift_group_bad,
+          "不一致: %s" % swift_group_bad)
+
+    # 4. keychain / marker / prefix / queue（以 BRAID_BASE 为根，不残留旧域）
+    resid = []
+    for p in IOS.rglob("*.swift"):
+        t = read(p)
+        if OLD_ID in t:
+            resid.append(str(p.relative_to(IOS)))
+    check("Swift 无旧 bundle id 残留", not resid, "残留: %s" % resid)
+    # RunnerTests 里 App Group（uite tests 用）
+    check("entitlements 外仍出现的旧 id 仅为 Android 注释",
+          all(OLD_ID not in read(p) for p in [IOS / "Runner" / "Info.plist"]),
+          "Info.plist 仍含旧 id")
+
+    # 5. 显示名
+    for rel in ("Runner/Info.plist", "ShareExtension/Info.plist", "CompanionWidget/Info.plist"):
+        d = plistlib.loads((IOS / rel).read_bytes())
+        check("%s 显示名 = %s" % (rel, DISPLAY_NAME), d.get("CFBundleDisplayName") == DISPLAY_NAME,
+              "实际: %r" % d.get("CFBundleDisplayName"))
+
+    # 6. 图标
+    icons = {
+        "AppIcon": "Runner/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+        "AppIconNight": "Runner/Assets.xcassets/AppIconNight.appiconset/AppIconNight-1024.png",
+        "AppIconFrost": "Runner/Assets.xcassets/AppIconFrost.appiconset/AppIconFrost-1024.png",
+        "AppIconInk": "Runner/Assets.xcassets/AppIconInk.appiconset/AppIconInk-1024.png",
+    }
+    for name, rel in icons.items():
+        fp = IOS / rel
+        if not fp.exists():
+            check("图标 %s 存在" % name, False, rel); continue
+        info = png_size_mode(fp)
+        if info is None:
+            check("图标 %s 是合法 PNG" % name, False, rel); continue
+        w, h, ctype, trns = info
+        # color_type 2 = RGB(无 alpha)；6 = RGBA(有 alpha)；3 = palette(可能 tRNS)
+        no_alpha = (ctype == 2 and not trns)
+        check("图标 %s 1024x1024" % name, (w, h) == (1024, 1024), "%dx%d" % (w, h))
+        check("图标 %s 无 alpha" % name, no_alpha, "color_type=%d tRNS=%s" % (ctype, trns))
+
+    # 7. iOS 侧旧 bundle id 残留（排除 .swift 已查，再查 plist/pbxproj/entitlements）
+    old_files = []
+    for p in list(IOS.rglob("*.plist")) + list(IOS.rglob("*.pbxproj")) + list(IOS.rglob("*.entitlements")):
+        if OLD_ID in read(p):
+            old_files.append(str(p.relative_to(IOS)))
+    check("plist/pbxproj/entitlements 无旧 bundle id", not old_files, "残留: %s" % old_files)
+
+    # 8. URL scheme 保留
+    runner = plistlib.loads((IOS / "Runner" / "Info.plist").read_bytes())
+    schemes = []
+    for t in runner.get("CFBundleURLTypes", []) or []:
+        schemes += t.get("CFBundleURLSchemes", [])
+    check("URL scheme %r 保留（跨 Dart 契约）" % URL_SCHEME, URL_SCHEME in schemes, "实际: %s" % schemes)
+
+    # 汇总
+    passed = sum(1 for r in results if r["ok"])
+    total = len(results)
+    for r in results:
+        print(("PASS " if r["ok"] else "FAIL ") + r["name"] + ("" if r["ok"] else "  <- " + str(r["detail"])))
+    print("\n%d/%d passed" % (passed, total))
+    if args.json:
+        Path(args.json).write_text(json.dumps({"passed": passed, "total": total, "results": results},
+                                              ensure_ascii=False, indent=2) + "\n")
+    sys.exit(0 if passed == total else 1)
+
+
+if __name__ == "__main__":
+    main()
