@@ -115,6 +115,28 @@ def main():
         check("%s 显示名 = %s" % (rel, DISPLAY_NAME), d.get("CFBundleDisplayName") == DISPLAY_NAME,
               "实际: %r" % d.get("CFBundleDisplayName"))
 
+    # 5b. 用户可见文案：Swift / ObjC / 本地化表里不得残留上游品牌 "DSH Go"
+    #     （D 侧只改 Flutter ARB，iOS 原生硬编码文案归 E 侧，曾是漏项）
+    OLD_BRAND = "DSH Go"
+    brand_resid = []
+    for pat in ("*.swift", "*.m", "*.h", "*.strings"):
+        for p in IOS.rglob(pat):
+            t = read(p)
+            if OLD_BRAND in t:
+                n = t.count(OLD_BRAND)
+                brand_resid.append("%s(%d)" % (p.relative_to(IOS), n))
+    check("iOS 原生文案无旧品牌 %r 残留" % OLD_BRAND, not brand_resid,
+          "残留: %s" % brand_resid)
+
+    # 5c. 本地化表 key 必须与 Swift 调用点字面量一致，否则改文案时丢译文
+    strings = read(IOS / "Runner" / "zh-Hans.lproj" / "Localizable.strings")
+    keys = re.findall(r'^"((?:[^"\\]|\\.)*)"\s*=', strings, re.M)
+    swift_all = "\n".join(read(p) for p in IOS.rglob("*.swift"))
+    orphan = [k for k in keys if k.split("${")[0].strip() and k.split("${")[0].strip() not in swift_all]
+    check("Localizable.strings 的 key 均有 Swift 调用点", not orphan, "孤立 key: %s" % orphan)
+    for k in ("ZhiYao is working", "Ask ZhiYao"):
+        check("本地化 key %r 存在且已本地化" % k, k in keys, "keys=%s" % keys)
+
     # 6. 图标
     icons = {
         "AppIcon": "Runner/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
