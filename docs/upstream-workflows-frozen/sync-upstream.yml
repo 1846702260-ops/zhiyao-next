@@ -1,0 +1,51 @@
+name: Sync upstream dsh-Go
+
+# 每天北京时间 10:00 自动同步一次上游源码（cron 为 UTC）
+# 也可在 Actions 页面手动点 Run workflow 立即同步
+on:
+  schedule:
+    - cron: "0 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout 本仓库
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 拉取上游最新源码
+        run: |
+          git remote add upstream https://github.com/ccch1mneyyy/dsh-Go.git || true
+          git fetch --depth 1 upstream main
+
+      - name: 内容镜像同步（保留本地历史）
+        run: |
+          git config user.name "sync-bot"
+          git config user.email "sync-bot@users.noreply.github.com"
+          # 用上游树覆盖工作区，但不改动本地提交历史
+          git read-tree --reset -u FETCH_HEAD
+          # 保护本工作流文件不被覆盖
+          git checkout HEAD -- .github/workflows/sync-upstream.yml 2>/dev/null || true
+          git add -A
+          if git diff --cached --quiet; then
+            echo "NO_CHANGES=1" >> "$GITHUB_ENV"
+            echo "无变更，跳过提交"
+          else
+            UPSTREAM_SHA=$(git rev-parse FETCH_HEAD)
+            git commit -m "sync: upstream ${UPSTREAM_SHA:0:7} $(date -u +%Y-%m-%d) [skip ci]"
+          fi
+
+      - name: 推送变更
+        if: env.NO_CHANGES != '1'
+        run: |
+          git push origin main
