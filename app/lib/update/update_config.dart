@@ -18,19 +18,34 @@
 ///   replaces the public GitHub accelerator list (empty string = none).
 library;
 
-/// GitHub repository the releases live in.
-const updateRepo = 'ccch1mneyyy/dsh-go';
+/// 知遥 Next（N1 收口）：上游仓库**不作为默认更新源**。
+///
+/// 原值 `ccch1mneyyy/dsh-go` 会让客户端自动拉取并安装上游原版包——
+/// 这既是上游自动控制，也会把二创覆盖回原版。
+/// 现改为构建期显式配置；未配置时为空串，所有 GitHub 回退路径
+/// （REST API / releases 页 / asset 下载）必须判空后**明确不可用**，
+/// 不得静默回落到上游。
+const updateRepo = String.fromEnvironment('ZY_UPDATE_REPO', defaultValue: '');
+
+/// 是否配置了可用的 GitHub 更新来源。
+bool get updateRepoConfigured => updateRepo.trim().isNotEmpty;
 
 /// `releases/latest` of the REST API: tag, notes, assets with sizes and
 /// SHA-256 digests. Unauthenticated: 60 requests per hour per IP.
-final githubLatestApi = Uri.parse('https://api.github.com/repos/$updateRepo/releases/latest');
+final githubLatestApi = updateRepoConfigured
+    ? Uri.parse('https://api.github.com/repos/$updateRepo/releases/latest')
+    : null;
 
 /// The latest release's page, for "open in browser".
-final githubReleasesPage = Uri.parse('https://github.com/$updateRepo/releases/latest');
+final githubReleasesPage = updateRepoConfigured
+    ? Uri.parse('https://github.com/$updateRepo/releases/latest')
+    : null;
 
 /// A file attached to the latest release. github.com redirects to the asset
 /// CDN; not rate limited like the API and reachable through download mirrors.
-Uri githubLatestAsset(String name) => Uri.parse('https://github.com/$updateRepo/releases/latest/download/$name');
+Uri? githubLatestAsset(String name) => updateRepoConfigured
+    ? Uri.parse('https://github.com/$updateRepo/releases/latest/download/$name')
+    : null;
 
 /// A file attached to the release tagged [tag].
 Uri githubReleaseAsset(String tag, String name) =>

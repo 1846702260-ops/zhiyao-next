@@ -11,8 +11,20 @@ import 'dart:io';
 import '../transport/peer_connection.dart' show RemoteIceServer;
 import '../util/bytes.dart';
 
-/// Default hosted Server (李国宝's deployment).
-final Uri defaultRemoteServer = Uri.parse('https://dsh.r2049.cn');
+/// 知遥 Next（N1 收口）：上游托管中继**不再作为默认值**。
+///
+/// 原为李国宝的 `https://dsh.r2049.cn`——二创不应默认把用户的会话
+/// 中继到第三方部署。改为构建期显式配置；未配置时为 null，
+/// 上层须要求用户显式填写（自托管或经授权的中继），
+/// **SSH / 直连 / 用户自填中继功能保持不变**。
+const String _configuredRemoteServer = String.fromEnvironment(
+  'ZY_REMOTE_SERVER',
+  defaultValue: '',
+);
+
+/// 默认中继服务器；未配置为 null（须用户显式选择）。
+final Uri? defaultRemoteServer =
+    _configuredRemoteServer.trim().isEmpty ? null : Uri.parse(_configuredRemoteServer.trim());
 
 /// Normalizes a user-entered Server address to an origin without a trailing
 /// slash. HTTPS is required except for loopback / private-network hosts

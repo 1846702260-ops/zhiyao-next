@@ -177,9 +177,10 @@ class SocialOuting {
 class SocialInvite {
   const SocialInvite({required this.link, required this.expiresAt});
 
-  /// `https://go.chimneys.ai/f#v1.…`; a scanned or pasted copy goes back to
-  /// [CompanionSocialController.acceptInvite].
-  final Uri link;
+  /// 邀请链接；**未配置社交源时为 null**，上层须显示「未接通」。
+  /// 已配置时形如 `<源>/f#v1.…`；扫码或粘贴回来的副本回到
+  /// [CompanionSocialController.acceptInvite]。
+  final Uri? link;
   final DateTime expiresAt;
 }
 

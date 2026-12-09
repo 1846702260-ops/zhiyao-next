@@ -473,7 +473,9 @@ class _RelayServerActions {
 
   Future<void> useServer(String server) async {
     final origin = DshRemoteRelayBackend.normalizeServer(server);
-    final selection = origin == defaultRelayServer ? null : origin;
+    // 未配置默认中继时，任何显式地址都应被选中（不能与空串比较）。
+    final selection =
+        defaultRelayServer.isNotEmpty && origin == defaultRelayServer ? null : origin;
     final operation = ++_operation;
     await ref.read(relayServerProvider.notifier)._set(selection);
     if (_owns(operation, selection)) ref.invalidate(relayAccountProvider);
@@ -482,7 +484,9 @@ class _RelayServerActions {
   Future<void> loginWithPassword({required String server, required String email, required String password}) async {
     ref.read(readListCredentialEpochProvider.notifier).advance();
     final origin = DshRemoteRelayBackend.normalizeServer(server);
-    final selection = origin == defaultRelayServer ? null : origin;
+    // 未配置默认中继时，任何显式地址都应被选中（不能与空串比较）。
+    final selection =
+        defaultRelayServer.isNotEmpty && origin == defaultRelayServer ? null : origin;
     final operation = ++_operation;
     await ref.read(relayServerProvider.notifier)._set(selection);
     // Persistence may yield to another server action, including A -> B -> A.
@@ -500,7 +504,9 @@ class _RelayServerActions {
   }
 }
 
-const defaultRelayServer = 'https://dsh.r2049.cn';
+/// 知遥 Next（N1 收口）：默认中继不再指向第三方部署。
+/// 未配置为空串，界面须要求用户显式填写（自托管或经授权的中继）。
+const defaultRelayServer = String.fromEnvironment('ZY_RELAY_SERVER', defaultValue: '');
 
 final relayServerProvider = NotifierProvider<RelayServerController, String?>(RelayServerController.new);
 

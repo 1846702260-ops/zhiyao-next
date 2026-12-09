@@ -40,7 +40,9 @@ abstract final class AppInfo {
   static const authorGithubUrl = 'https://github.com/ccch1mneyyy';
 
   static const deepseekPlatform = 'https://platform.deepseek.com/api_keys';
-  static const remoteConsole = 'https://dsh.r2049.cn/app';
+  /// 知遥 Next（N1 收口）：远程控制台默认不指向第三方部署，
+  /// 未配置为空（界面须显示「未配置」，不能打开外部站点）。
+  static const remoteConsole = String.fromEnvironment('ZY_REMOTE_CONSOLE', defaultValue: '');
 
   /// DSH Remote's upstream, credited under the DSH Remote card as its GitHub
   /// handle and name.

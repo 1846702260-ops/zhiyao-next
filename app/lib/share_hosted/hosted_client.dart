@@ -46,6 +46,10 @@ class HostedShareClient {
     : _client = client ?? http.Client(),
       _clock = clock ?? DateTime.now;
 
+  /// 知遥 Next（N1 收口）：未配置托管分享源时**明确不可用**，
+  /// 调用方据此显示「未接通」，不得向空地址发请求。
+  bool get configured => origin.trim().isNotEmpty;
+
   final http.Client _client;
   final String origin;
   final DateTime Function() _clock;

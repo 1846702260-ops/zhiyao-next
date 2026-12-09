@@ -15,7 +15,12 @@ import 'share_models.dart';
 /// The static landing page (site/share/), served by the share host next to
 /// hosted conversation links (docs/design/share-links.md). App Links would
 /// also need the manifest and an assetlinks.json on that domain.
-const shareLandingUrl = '$shareHostOrigin/share/';
+/// 知遥 Next（N1 收口）：未配置托管分享源时为空串，
+/// 调用方必须按「分享链接不可用」处理，不得拼出相对路径。
+const shareLandingUrl = shareHostOrigin == '' ? '' : '$shareHostOrigin/share/';
+
+/// 托管分享是否已配置。
+bool get shareLandingConfigured => shareLandingUrl.isNotEmpty;
 
 /// Previous landing addresses that the app still reads.
 const legacyShareLandingUrls = ['$legacyShareHostOrigin/share/', 'https://ccch1mneyyy.github.io/dsh-go/share/'];

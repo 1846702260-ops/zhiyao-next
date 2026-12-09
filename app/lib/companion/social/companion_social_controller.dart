@@ -373,6 +373,8 @@ class RealCompanionSocialController extends CompanionSocialController {
     final code = SocialInviteCode.create(_self);
     final until = _now.add(SocialStore.inviteLifetime);
     _db.issueInvite(code.token, until);
+    // 知遥 Next（N1 收口）：未配置社交源时 link 为 null，
+    // 由 UI 显示「未接通」，不生成指向空/上游的链接。
     return SocialInvite(link: code.link, expiresAt: until);
   }, forCurrentCompanion: true);
 

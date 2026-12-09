@@ -382,7 +382,11 @@ class RemoteAccount {
     this.compactHistory = false,
     this.directTimeout = const Duration(seconds: 8),
     this.iceServersTimeout = const Duration(seconds: 10),
-  }) : serverUrl = normalizeServerUrl(serverUrl ?? defaultRemoteServer),
+  }) : serverUrl = normalizeServerUrl(
+           serverUrl ??
+               defaultRemoteServer ??
+               (throw ArgumentError('未配置默认服务端，请显式提供 serverUrl')),
+         ),
        _secrets = secrets,
        _socketConnector = socketConnector {
     api = RemoteServerApi(this.serverUrl, httpClient: httpClient);

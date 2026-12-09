@@ -16,6 +16,7 @@ import 'usage_ledger.dart';
 /// (HTTPS, or plain HTTP on loopback for a test server). It also turns the
 /// statistics on in a debug or profile build.
 const _endpointOverride = String.fromEnvironment('DSH_USAGE_ENDPOINT');
+const _endpointOverrideNext = String.fromEnvironment('DSH_USAGE_ENDPOINT_NEXT');
 
 /// 知遥 Next（N1）：上游默认端点为 `https://go.chimneys.ai/api/usage/v1`。
 /// 该主机属上游托管，二创默认不连接——没有主人自建/自托管端点时**置空**，
@@ -27,8 +28,17 @@ const String _defaultUsageEndpointRaw = String.fromEnvironment(
 
 /// 当前构建的统计端点：只有显式配置且合法时才非空。
 /// 未配置返回 null —— 上层必须当作"不可用"处理，禁止发送。
-Uri? get usageEndpoint => usageEndpointFrom(_endpointOverride) ??
-    usageEndpointFrom(_defaultUsageEndpointRaw);
+/// 知遥 Next（N1 收口）：端点来源统一。
+/// 旧 `DSH_USAGE_ENDPOINT` 仅作为**显式指定**被认可（与 ZY_ 等价），
+/// `active` 与 `usageEndpoint` 必须用**同一个**判据，否则会出现
+/// 「active=true 但发不出去」或「有端点却不上报」的不一致。
+Uri? get _configuredEndpoint => usageEndpointFrom(_defaultUsageEndpointRaw) ??
+    usageEndpointFrom(_endpointOverride) ??
+    usageEndpointFrom(_endpointOverrideNext);
+
+/// 当前构建的统计端点：只有显式配置且合法时才非空。
+/// 未配置返回 null —— 上层必须当作"不可用"处理，禁止发送。
+Uri? get usageEndpoint => _configuredEndpoint;
 
 Uri? get usageV4Endpoint {
   final endpoint = usageEndpoint;
@@ -56,8 +66,18 @@ Uri? usageEndpointFrom(String text) {
 /// 且运行时还必须由主人显式开启（见 UsageStats.setEnabled）。
 /// 未配置时一律不上报，而不是"静默成功"。
 abstract final class UsageBuild {
-  /// True only when the build explicitly points at a usage endpoint.
-  static bool active = usageEndpointFrom(_endpointOverride) != null;
+  /// 构建期是否**具备**上报能力：必须显式配置了合法端点。
+  /// 与 [usageEndpoint] 同源，杜绝判据不一致。
+  static bool active = _configuredEndpoint != null;
+
+  /// 运行时是否**已获授权外发**：默认 false，须主人显式开启。
+  ///
+  /// 知遥 Next（N1 收口）：把「本地记账」与「外发上报」彻底分开——
+  /// 记账始终可以进行（数据留给主人），外发必须**构建期有端点 + 运行时显式授权**。
+  static bool egressAuthorized = false;
+
+  /// 两者同时成立才真的外发。
+  static bool get maySend => active && egressAuthorized;
 }
 
 /// One POST; a seam so tests never touch the network.

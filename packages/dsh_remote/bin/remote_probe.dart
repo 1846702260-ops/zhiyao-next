@@ -67,7 +67,12 @@ Future<void> main(List<String> args) async {
     );
     return;
   }
-  final server = _option(args, '--server') ?? defaultRemoteServer.toString();
+  // 知遥 Next（N1 收口）：未配置默认中继时须显式给 --server。
+  final server = _option(args, '--server') ?? defaultRemoteServer?.toString();
+  if (server == null) {
+    stderr.writeln('未配置默认服务端，请显式指定 --server。');
+    exit(2);
+  }
   final statePath = _option(args, '--state');
   final email = _option(args, '--email');
   final hostSelector = _option(args, '--host');

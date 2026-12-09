@@ -180,7 +180,13 @@ class MarketCatalog {
 
 /// Fetched once per app session (kept in memory); `ref.invalidate` reloads.
 final marketCatalogProvider = FutureProvider<MarketCatalog>((ref) async {
-  final index = await ref.watch(marketIndexFetcherProvider)(Uri.parse(dshfindIndexUrl));
+  // 知遥 Next（N1 收口）：未配置索引地址时**不发起任何请求**，
+  // 直接给出「市场未接通」的明确状态，而不是去 fetch 一个空 Uri。
+  final raw = dshfindIndexUrl.trim();
+  if (raw.isEmpty) {
+    throw StateError('plugin_market_unconfigured');
+  }
+  final index = await ref.watch(marketIndexFetcherProvider)(Uri.parse(raw));
   return MarketCatalog(index);
 }, retry: (_, _) => null);
 
@@ -245,7 +251,10 @@ Future<void> _writeOfficialCopy(_OfficialCopy copy) async {
 }
 
 Future<MarketCatalog> _officialCatalog(String index, MarketSidecar sidecar) async {
-  final url = Uri.parse(officialIndexUrl);
+  // 未配置官方索引时不解析/不请求。
+  final raw = officialIndexUrl.trim();
+  if (raw.isEmpty) throw StateError('official_market_unconfigured');
+  final url = Uri.parse(raw);
   return MarketCatalog(await Isolate.run(() => parseMarketIndexText(index, url)), listings: sidecar.plugins);
 }
 
@@ -305,7 +314,10 @@ Future<MarketCatalog> fetchOfficialMarket({MarketFileFetcher get = fetchMarketFi
   }
   if (copy != null) return _officialCatalog(copy.index, parseMarketSidecarText(copy.sidecar));
   if (_notPublished(failure)) {
-    return MarketCatalog(MarketIndex(url: Uri.parse(officialIndexUrl), title: LocalizedText.plain('go.chimneys.ai')));
+    final raw = officialIndexUrl.trim();
+    if (raw.isEmpty) throw StateError('official_market_unconfigured');
+    final host = Uri.parse(raw).host;
+    return MarketCatalog(MarketIndex(url: Uri.parse(raw), title: LocalizedText.plain(host)));
   }
   throw failure!;
 }

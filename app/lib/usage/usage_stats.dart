@@ -32,7 +32,9 @@ export 'usage_ledger.dart' show UsageCount;
 export 'usage_v4_ledger.dart' show UsageTokenSource, UsageOperation, UsageOutcome;
 
 class UsageStatsState {
-  const UsageStatsState({this.loaded = false, this.enabled = true, this.noticed = false, this.v4Noticed = false});
+  /// 知遥 Next（N1 收口）：默认 **enabled = false**。
+  /// 上游原为 true（"开箱即报"）；二创默认不外发，须主人显式开启。
+  const UsageStatsState({this.loaded = false, this.enabled = false, this.noticed = false, this.v4Noticed = false});
 
   final bool loaded;
 
@@ -45,9 +47,13 @@ class UsageStatsState {
   /// The person has seen the Android v4 notice (the upgrade toast).
   final bool v4Noticed;
 
-  /// The full statistics: switched on. Android daily activity is counted
-  /// either way (see [UsageStatsController.observesDaily]).
-  bool get collecting => loaded && enabled;
+  /// 知遥 Next（N1 收口）：**本地记账**是否进行 = 状态已载入即可。
+  /// 与外发开关解耦——主人关掉上报不代表要丢弃自己的本地用量记录。
+  bool get collecting => loaded;
+
+  /// 是否**允许外发**：必须显式开启（默认关）。
+  /// 记账在 [collecting]，外发看这里，两者不再绑在一起。
+  bool get egressing => loaded && enabled;
 
   UsageStatsState copyWith({bool? loaded, bool? enabled, bool? noticed, bool? v4Noticed}) => UsageStatsState(
     loaded: loaded ?? this.loaded,
@@ -142,15 +148,16 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   /// 现改为：必须构建期有合法端点（UsageBuild.active）**且**主人运行时显式开启
   /// （state.collecting）。关闭后不再有任何日活外发。
   bool get observesDaily =>
-      UsageBuild.active && _v4Platform && state.collecting;
+      UsageBuild.active && _v4Platform && state.egressing;
 
   /// Model usage and operation results: the full statistics are on.
-  bool get observesChatLogUsage => observesDaily && state.collecting;
+  bool get observesChatLogUsage => observesDaily && state.egressing;
 
   @override
   UsageStatsState build() {
     _loaded = _load();
-    if (UsageBuild.active) _watch();
+    // 知遥 Next（N1 收口）：本地记账始终启用，与外发授权解耦。
+    _watch();
     return const UsageStatsState();
   }
 
@@ -407,7 +414,8 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   void plugins(int installed) => _record((ledger, now) => ledger.plugins(installed, now));
 
   void _record(void Function(UsageLedger ledger, DateTime now) change) {
-    if (!UsageBuild.active) return;
+    // 知遥 Next（N1 收口）：本地记账不依赖外发能力——数据属于主人，
+    // 即使未配置端点也照常记，只是不发出去。
     // The day it happened, even if the ledger is still being read.
     final at = _now();
     unawaited(
@@ -440,6 +448,9 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   Future<void> setEnabled(bool enabled) async {
     await _loaded;
     if (!ref.mounted) return;
+    // 知遥 Next（N1 收口）：主人开关 = 显式外发授权，两者必须同步，
+    // 否则会出现「开关打开但 maySend 仍 false」或反之的不一致。
+    UsageBuild.egressAuthorized = enabled;
     final local = !enabled && _v4Platform && UsageBuild.active ? ref.read(localConnectionProvider).value?.client : null;
     state = state.copyWith(enabled: enabled, noticed: true);
     String? daily;
@@ -475,10 +486,10 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   /// The app came to the front: today is a day in use, and the days before
   /// that haven't gone out yet go now.
   Future<void> foreground() async {
-    if (!UsageBuild.active) return;
+    // 知遥 Next（N1 收口）：本地记账始终执行；外发由下方 maySend 把关。
     await _loaded;
     if (!ref.mounted) return;
-    final full = state.collecting;
+    final full = state.egressing;
     if (full) {
       _ledger.touch(_now());
       _save();
@@ -588,6 +599,8 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     final endpoint = ref.read(usageV4EndpointProvider);
     final due = ledger.due(now);
     await _saveV4();
+    // 知遥 Next（N1 收口）：v4 同样要求显式外发授权。
+    if (!UsageBuild.egressAuthorized) return;
     if (!live() || endpoint == null || due.isEmpty || _v4ClosedDay == today) return;
     if (_v4Failed case final failed? when !now.isBefore(failed) && now.difference(failed) < retryGap) return;
     final cached = _device;
@@ -596,7 +609,7 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     final http = ref.read(usageHttpProvider);
     for (final day in due) {
       // Switched off, the day goes as a daily-activity report: the base row only.
-      final body = ledger.days[day]!.seal(day, device, dailyOnly: !state.collecting);
+      final body = ledger.days[day]!.seal(day, device, dailyOnly: !state.egressing);
       ledger.sealedThrough = day;
       await _saveV4();
       if (!live()) return;
@@ -653,8 +666,8 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     final iid = _currentIid(now);
     final http = ref.read(usageHttpProvider);
     final endpoint = ref.read(usageEndpointProvider);
-    // 知遥 Next（N1）：无配置端点 = 显式不可用，禁止发送。
-    if (endpoint == null) return;
+    // 知遥 Next（N1 收口）：无配置端点，或主人未显式授权外发 → 禁止发送。
+    if (endpoint == null || !UsageBuild.egressAuthorized) return;
     final lang = ref.read(usageLanguageProvider)();
     for (final day in due) {
       final record = _ledger.days[day];
