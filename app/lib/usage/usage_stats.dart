@@ -165,7 +165,10 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!ref.mounted) return;
-      final enabled = prefs.getBool(enabledKey) ?? true;
+      // 知遥 Next（N1 收口）：默认 **false**（上游为 true，开箱即报）。
+      // 授权只来自主人明确的持久同意，不默认上报。
+      final enabled = prefs.getBool(enabledKey) ?? false;
+      UsageBuild.egressAuthorized = enabled;
       DateTime? time(String key) => switch (prefs.getInt(key)) {
         final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
         null => null,
@@ -173,7 +176,9 @@ class UsageStatsController extends Notifier<UsageStatsState> {
       // The v4 daily activity survives the switch: only its other rows are off.
       _v4 = UsageV4Ledger.decode(prefs.getString(v4LedgerKey));
       _v4Saved = _v4.encode();
-      if (enabled) {
+      // 知遥 Next（N1 收口）：本地账本**始终加载**，与是否外发无关；
+      // 主人关掉上报不应丢掉自己的本地用量记录。
+      {
         _ledger = UsageLedger.decode(prefs.getString(daysKey));
         _iid = prefs.getString(iidKey);
         _iidSince = time(iidSinceKey);
@@ -442,9 +447,10 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     unawaited(foreground());
   }
 
-  /// 发送匿名使用统计. Off drops the full statistics and their local data at
-  /// once; Android's daily activity keeps going, carrying just the foreground
-  /// flags (see [observesDaily]).
+  /// 开关是否**外发**匿名使用统计。
+  ///
+  /// 知遥 Next（N1 收口）：关闭只停外发，**本地账本与本地统计一律保留**；
+  /// 也不再存在「关掉后 Android 仍报日活」的行为（见 [observesDaily]）。
   Future<void> setEnabled(bool enabled) async {
     await _loaded;
     if (!ref.mounted) return;
@@ -453,19 +459,15 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     UsageBuild.egressAuthorized = enabled;
     final local = !enabled && _v4Platform && UsageBuild.active ? ref.read(localConnectionProvider).value?.client : null;
     state = state.copyWith(enabled: enabled, noticed: true);
-    String? daily;
+    // 知遥 Next（N1 收口）：关闭上报**只停止外发**，不销毁本地数据。
+    // 上游原实现会 `_ledger = UsageLedger()` 并 `prefs.remove(daysKey…)`，
+    // 等于把主人自己的用量记录一起删掉——与「本地记账与外发分离」矛盾。
+    // 现保留账本与 device/iid 锚点，仅清掉待发标记，避免关掉后仍补发。
     if (!enabled) {
       _cancelSaveTimers();
-      _ledger = UsageLedger();
-      _iid = null;
-      _iidSince = null;
       _failedAt = null;
       _closedDay = null;
-      _device = null;
-      _saved = null;
       _v4 = _v4.onlyDaily();
-      daily = _v4.encode();
-      _v4Saved = daily;
       _v4Failed = null;
       _v4ClosedDay = null;
       if (local != null) unawaited(_syncEngineUsage(local, false));
@@ -474,10 +476,11 @@ class UsageStatsController extends Notifier<UsageStatsState> {
       await prefs.setBool(enabledKey, enabled);
       await prefs.setBool(noticedKey, true);
       if (!enabled) {
-        for (final key in [daysKey, iidKey, iidSinceKey, failedAtKey, closedDayKey]) {
-          await prefs.remove(key);
-        }
-        if (daily != null) await prefs.setString(v4LedgerKey, daily);
+        // 只删「待重试/已闭日」这类外发状态，**保留 daysKey/iidKey/v4LedgerKey**。
+        await prefs.remove(failedAtKey);
+        await prefs.remove(closedDayKey);
+        await prefs.setString(v4LedgerKey, _v4.encode());
+        _v4Saved = _v4.encode();
       }
     });
     if (enabled) unawaited(foreground());
