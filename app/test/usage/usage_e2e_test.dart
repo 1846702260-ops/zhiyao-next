@@ -45,6 +45,8 @@ void main() {
 
   setUp(() async {
     UsageBuild.active = true;
+    // 知遥 Next（N1）：外发需显式授权（默认 false）。
+    UsageBuild.egressAuthorized = true;
     received = [];
     replies = [];
     now = DateTime(2026, 10, 28, 9);
@@ -106,7 +108,11 @@ void main() {
   }
 
   test('one POST per past day, plain JSON, no cookie, nothing extra; a 500 is tried again', () async {
-    final c = await start({UsageStatsController.noticedKey: true});
+    // 知遥 Next（N1）：外发须显式授权（enabledKey），仅 noticed 不再等于开启。
+    final c = await start({
+      UsageStatsController.noticedKey: true,
+      UsageStatsController.enabledKey: true,
+    });
     final usage = c.read(usageStatsProvider.notifier);
     usage
       ..count(UsageCount.turns)
@@ -187,7 +193,11 @@ void main() {
   });
 
   test('turned off, the server hears nothing', () async {
-    final c = await start({UsageStatsController.noticedKey: true});
+    // 知遥 Next（N1）：外发须显式授权（enabledKey），仅 noticed 不再等于开启。
+    final c = await start({
+      UsageStatsController.noticedKey: true,
+      UsageStatsController.enabledKey: true,
+    });
     final usage = c.read(usageStatsProvider.notifier);
     usage.count(UsageCount.turns);
     await settle();

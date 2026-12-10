@@ -59,6 +59,11 @@ const testDevice = UsageDevice(app: '0.9.9', build: 10301000, sdk: 34, abi: 'arm
 
 /// Everything usage statistics reach for, faked: [clock], [http], the
 /// phone, and the app coming to the front through [onResumes].
+/// 测试用统计端点：代表「主人已配置自托管端点」。
+/// 用 loopback，符合产品对端点的合法性要求（https 或 loopback http）。
+const String testUsageEndpointRaw = 'http://127.0.0.1:9/api/usage/v1';
+final Uri testUsageEndpoint = Uri.parse(testUsageEndpointRaw);
+
 List<Override> usageOverrides({
   required DateTime Function() clock,
   required UsageHttp http,
@@ -68,9 +73,15 @@ List<Override> usageOverrides({
   UsageDevice device = testDevice,
   String lang = 'zh',
   LocalRuntimeState? runtime,
+  /// 知遥 Next（N1）：产品不再内置上游端点，未配置即禁止外发。
+  /// 验证外发行为的用例在此显式给出一个测试端点；
+  /// 传 null 即「未配置」，用于验证不外发。
+  Uri? endpoint,
 }) => [
   usageClockProvider.overrideWithValue(clock),
   usageHttpProvider.overrideWithValue(http),
+  usageEndpointProvider.overrideWithValue(endpoint ?? testUsageEndpoint),
+  usageV4EndpointProvider.overrideWithValue(endpoint ?? testUsageEndpoint),
   usageDeviceProvider.overrideWithValue(() async => device),
   usageLanguageProvider.overrideWithValue(() => lang),
   usageResumesProvider.overrideWithValue((onResume) {

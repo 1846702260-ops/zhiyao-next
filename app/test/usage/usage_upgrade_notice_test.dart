@@ -84,6 +84,8 @@ void main() {
   final wasActive = UsageBuild.active;
   setUp(() {
     UsageBuild.active = true;
+    // 知遥 Next（N1）：外发需显式授权（默认 false）。
+    UsageBuild.egressAuthorized = true;
     http = FakeUsageHttp();
     now = DateTime(2026, 10, 30, 9);
     resume = null;

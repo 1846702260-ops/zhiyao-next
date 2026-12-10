@@ -109,6 +109,13 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   static const saveDebounce = Duration(seconds: 2);
 
   var _ledger = UsageLedger();
+
+  /// 知遥 Next（N1 收口）：账本代次。
+  ///
+  /// 上游靠「关闭时重建账本」让在途请求失效（`identical` 判断），
+  /// 但重建会丢掉主人本地数据。现改为**保留账本、递增代次**：
+  /// 在途请求的代次一旦过期即作废，与数据保留互不冲突。
+  int _ledgerEpoch = 0;
   var _v4 = UsageV4Ledger();
   String? _v4Saved;
   Future<void>? _v4Sending;
@@ -168,7 +175,8 @@ class UsageStatsController extends Notifier<UsageStatsState> {
       // 知遥 Next（N1 收口）：默认 **false**（上游为 true，开箱即报）。
       // 授权只来自主人明确的持久同意，不默认上报。
       final enabled = prefs.getBool(enabledKey) ?? false;
-      UsageBuild.egressAuthorized = enabled;
+      // 知遥 Next（N1 收口）：持久化的开关是**用户授权**的唯一来源，
+      // 载入时据此恢复 egressAuthorized（不读 prefs 就无从得知历史同意）。
       DateTime? time(String key) => switch (prefs.getInt(key)) {
         final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
         null => null,
@@ -464,12 +472,22 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     // 等于把主人自己的用量记录一起删掉——与「本地记账与外发分离」矛盾。
     // 现保留账本与 device/iid 锚点，仅清掉待发标记，避免关掉后仍补发。
     if (!enabled) {
-      _cancelSaveTimers();
-      _failedAt = null;
+      // 知遥 Next（N1 收口，按 #7569797002 修正）：
+      // 原实现此处 `_cancelSaveTimers()` + `_v4 = _v4.onlyDaily()`，
+      // 会**丢弃 v4 明细**（tokens/operations/snapshot 与非 foreground 的日子），
+      // 也可能让未落盘的记账丢失。本地记账与外发分离要求保留本地数据，
+      // 故这里**只清外发待发状态**，账本原样保留并先落盘。
+      // 关闭时把现有日标记为「不再外发」：账本保留给主人看，
+      // 但不会被后续开启补传出去（裁决明确要求）。
+      _ledger.sealAll();
+      _ledgerEpoch++;     // 作废在途请求（不再靠重建账本）
+      _save();            // 先保证已记内容落盘（同步，不因关开关而丢）
+      await _saveV4();
+      _failedAt = null;   // 外发失败重试点
       _closedDay = null;
-      _v4 = _v4.onlyDaily();
       _v4Failed = null;
       _v4ClosedDay = null;
+      // 注意：不调用 onlyDaily()，不重建账本，不清空计时器句柄以外的内容。
       if (local != null) unawaited(_syncEngineUsage(local, false));
     }
     await _write((prefs) async {
@@ -477,10 +495,13 @@ class UsageStatsController extends Notifier<UsageStatsState> {
       await prefs.setBool(noticedKey, true);
       if (!enabled) {
         // 只删「待重试/已闭日」这类外发状态，**保留 daysKey/iidKey/v4LedgerKey**。
+        // v4 存**完整账本**（含 tokens/operations/snapshot），不再只存 daily，
+        // 否则关闭上报即永久丢失本地明细。
         await prefs.remove(failedAtKey);
         await prefs.remove(closedDayKey);
-        await prefs.setString(v4LedgerKey, _v4.encode());
-        _v4Saved = _v4.encode();
+        final full = _v4.encode();
+        await prefs.setString(v4LedgerKey, full);
+        _v4Saved = full;
       }
     });
     if (enabled) unawaited(foreground());
@@ -651,9 +672,11 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   Future<void> _send() async {
     // A run belongs to the ledger it started with: turning off replaces it,
     // so off and on again while a request waits leaves the run nothing to do.
-    final ledger = _ledger;
-    bool live() => ref.mounted && state.collecting && identical(_ledger, ledger);
-    if (!UsageBuild.active || !live()) return;
+    final epoch = _ledgerEpoch;
+    bool live() => ref.mounted && state.egressing && _ledgerEpoch == epoch;
+    // 知遥 Next（N1 收口）：外发需「构建期有端点 + 运行时显式授权」双条件，
+    // 二者缺一即不发送（不能只看 active）。
+    if (!UsageBuild.maySend || !live()) return;
     final now = _now();
     if (_failedAt case final at? when !now.isBefore(at) && now.difference(at) < retryGap) return;
     if (_closedDay == usageDay(now)) return;

@@ -255,6 +255,16 @@ class UsageLedger {
   /// The share host won't take it (or it would refuse it): never tried again.
   void drop(String day) => days.remove(day);
 
+  /// 知遥 Next（N1 收口）：把现有各日标记为「不再外发」。
+  ///
+  /// 关闭上报时用：**账本保留**（本地数据属于主人），但这些日子不会再被
+  /// 补传出去——满足「不得将未授权期间的旧账本补传」。
+  void sealAll() {
+    for (final record in days.values) {
+      if (record.tries < usageMaxTries) record.tries = usageMaxTries;
+    }
+  }
+
   /// It didn't: one try used, the day given up after [usageMaxTries].
   void failed(String day) {
     final record = days[day];

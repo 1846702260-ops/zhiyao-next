@@ -109,25 +109,27 @@ void main() {
       });
     }
 
-    testWidgets('on by default; seeing it marks the person as told', (tester) async {
+    // 知遥 Next（N1 收口）：默认**关闭**（上游为开箱即报）。
+    testWidgets('off by default; seeing it marks the person as told', (tester) async {
       await _pumpWelcome(tester);
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
       final state = _container(tester).read(usageStatsProvider);
-      expect(state.enabled, isTrue);
+      expect(state.enabled, isFalse, reason: '默认不外发');
       expect(state.noticed, isTrue);
-      expect(tester.widget<Switch>(find.byKey(_switch)).value, isTrue);
+      expect(tester.widget<Switch>(find.byKey(_switch)).value, isFalse);
       expect((await tester.runAsync(_stored))![UsageStatsController.noticedKey], isTrue);
     });
 
-    testWidgets('one tap anywhere on the row turns it off, and back on', (tester) async {
+    testWidgets('one tap anywhere on the row turns it on, and back off', (tester) async {
       await _pumpWelcome(tester);
+      // 默认关闭 → 点一下开启。
       await tester.tap(find.text(appL10n.usageNoticeBody));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
-      expect(_container(tester).read(usageStatsProvider).enabled, isFalse);
-      expect(tester.widget<Switch>(find.byKey(_switch)).value, isFalse);
-      expect((await tester.runAsync(_stored))![UsageStatsController.enabledKey], isFalse);
+      expect(_container(tester).read(usageStatsProvider).enabled, isTrue);
+      expect(tester.widget<Switch>(find.byKey(_switch)).value, isTrue);
+      expect((await tester.runAsync(_stored))![UsageStatsController.enabledKey], isTrue);
 
       await tester.tap(find.byKey(_switch));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
