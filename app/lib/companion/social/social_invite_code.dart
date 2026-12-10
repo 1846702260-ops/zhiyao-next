@@ -2,6 +2,16 @@ import 'dart:math';
 
 import 'social_identity.dart';
 
+/// 社交/邀请链接的源。恢复原版已验证入口（按 #7576758523）：社交是主人
+/// 主动发起的功能（配对、发消息、生成邀请链接），保留；构建期可用
+/// `--dart-define=ZY_SOCIAL_ORIGIN=` 置空停用。
+///
+/// 与鲸鱼岛的 `ZY_ISLAND_ORIGIN` 分开：岛号总数/pulse 属自动请求，仍默认关闭。
+const socialOrigin = String.fromEnvironment(
+  'ZY_SOCIAL_ORIGIN',
+  defaultValue: 'https://go.chimneys.ai',
+);
+
 class SocialInviteCode {
   const SocialInviteCode._(this.fishId, this.publicKey, this.signingKey, this.token);
 
@@ -9,11 +19,10 @@ class SocialInviteCode {
   /// 解析白名单：**保留**对上游邀请链接的识别能力（兼容协议，不破坏既有分享）。
   static const hosts = {'go.chimneys.ai', 'go.dshtui.com'};
 
-  /// 知遥 Next（N1 收口）：生成链接时使用主人配置的源；
-  /// 未配置返回 null，调用方须按「分享不可用」处理，**不默认指向上游**。
+  /// 知遥 Next（N1 收口，按 #7576758523）：恢复原版邀请链接入口。
+  /// 构建期可用 `--dart-define=ZY_SOCIAL_ORIGIN=` 置空改为不生成链接。
   static Uri? inviteLinkFor(String fishId, String publicKey, String signingKey, String token) {
-    const configured = String.fromEnvironment('ZY_ISLAND_ORIGIN', defaultValue: '');
-    final raw = configured.trim();
+    final raw = socialOrigin.trim();
     if (raw.isEmpty) return null;
     final origin = Uri.tryParse(raw);
     if (origin == null || origin.host.isEmpty) return null;

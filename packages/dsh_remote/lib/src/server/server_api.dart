@@ -11,18 +11,17 @@ import 'dart:io';
 import '../transport/peer_connection.dart' show RemoteIceServer;
 import '../util/bytes.dart';
 
-/// 知遥 Next（N1 收口）：上游托管中继**不再作为默认值**。
+/// 知遥 Next（N1 收口，按 #7576758523）：恢复原版已验证的托管中继入口。
 ///
-/// 原为李国宝的 `https://dsh.r2049.cn`——二创不应默认把用户的会话
-/// 中继到第三方部署。改为构建期显式配置；未配置时为 null，
-/// 上层须要求用户显式填写（自托管或经授权的中继），
-/// **SSH / 直连 / 用户自填中继功能保持不变**。
+/// 中继只在主人**主动**连接远程（扫码/登录/选定服务器）时使用；密码与
+/// Noise IK 信任机制不变，SSH / 直连 / 自填中继同样保留。构建期可用
+/// `--dart-define=ZY_REMOTE_SERVER=` 置空，改为必须显式填写。
 const String _configuredRemoteServer = String.fromEnvironment(
   'ZY_REMOTE_SERVER',
-  defaultValue: '',
+  defaultValue: 'https://dsh.r2049.cn',
 );
 
-/// 默认中继服务器；未配置为 null（须用户显式选择）。
+/// 默认中继服务器；显式置空时为 null（须用户显式选择）。
 final Uri? defaultRemoteServer =
     _configuredRemoteServer.trim().isEmpty ? null : Uri.parse(_configuredRemoteServer.trim());
 

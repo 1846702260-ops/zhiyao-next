@@ -504,9 +504,11 @@ class _RelayServerActions {
   }
 }
 
-/// 知遥 Next（N1 收口）：默认中继不再指向第三方部署。
-/// 未配置为空串，界面须要求用户显式填写（自托管或经授权的中继）。
-const defaultRelayServer = String.fromEnvironment('ZY_RELAY_SERVER', defaultValue: '');
+/// 知遥 Next（N1 收口，按 #7576758523）：恢复原版已验证的远程中继入口。
+/// 中继只在主人主动连接远程（扫码/登录/选定服务器）时使用，E2E 与信任
+/// 机制不变；构建期可用 `--dart-define=ZY_RELAY_SERVER=` 置空改为自填。
+const defaultRelayServer =
+    String.fromEnvironment('ZY_RELAY_SERVER', defaultValue: 'https://dsh.r2049.cn');
 
 final relayServerProvider = NotifierProvider<RelayServerController, String?>(RelayServerController.new);
 

@@ -7,9 +7,9 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
-import '../../whale_island/whale_island_client.dart';
 import 'social_card_codec.dart';
 import 'social_identity.dart';
+import 'social_invite_code.dart';
 import 'social_mail.dart';
 import 'social_types.dart';
 
@@ -189,11 +189,12 @@ class SocialClient {
   }
 }
 
-/// 知遥 Next（N1）：社交/分享源未配置时 origin 为空 Uri，
-/// 上层须按「未接通」处理；不回落上游。
+/// 知遥 Next（N1 收口，按 #7576758523）：社交是主人主动发起的功能，
+/// 恢复原版源；与鲸鱼岛的自动统计（岛号总数/pulse）分开，后者仍默认关闭。
 final socialClientProvider = Provider<SocialClient>((ref) {
   final client = http.Client();
   ref.onDispose(client.close);
-  final origin = ref.watch(whaleIslandOriginProvider) ?? Uri();
+  final raw = socialOrigin.trim();
+  final origin = raw.isEmpty ? Uri() : Uri.parse(raw);
   return SocialClient(origin: origin, httpClient: client);
 });

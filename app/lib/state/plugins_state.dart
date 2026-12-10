@@ -39,9 +39,12 @@ part 'plugins/plugin_install_queue.dart';
 /// the relay.
 
 /// Default market: dshfind's format-1 index (attribution "数据来自 dshfind").
-/// 知遥 Next（N1）：第三方 dshfind 索引默认不连接，未配置为空串。
-const dshfindIndexUrl =
-    String.fromEnvironment('ZY_DSHFIND_INDEX', defaultValue: '');
+/// 知遥 Next（N1 收口，按 #7576758523）：恢复原版第三方市场索引，主人打开
+/// 市场页时才读取；构建期可用 `--dart-define=ZY_DSHFIND_INDEX=` 置空停用。
+const dshfindIndexUrl = String.fromEnvironment(
+  'ZY_DSHFIND_INDEX',
+  defaultValue: 'https://api.dshfind.com/market/dsh-index.json',
+);
 
 /// Profile `dsh web` runs with; the app starts every host it drives that way.
 const pluginProfile = 'web';

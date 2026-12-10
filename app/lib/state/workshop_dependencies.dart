@@ -21,8 +21,14 @@ import 'appearance_state.dart';
 /// Our own deployment unless the build names another; an empty value builds
 /// without a Workshop. Never an implicit third-party host.
 final workshopOriginProvider = Provider<Uri?>((ref) {
-  // 知遥 Next（N1）：上游工坊源默认不连接，未配置为空。
-  const configured = String.fromEnvironment('ZY_WORKSHOP_ORIGIN', defaultValue: '');
+  // 知遥 Next（N1 收口，按 #7576758523）：恢复原版已验证入口，不再是
+  // 「未配置即不可用」。工坊只在主人打开工坊页时建连（[workshopClientProvider]
+  // 由页面 watch 触发），不存在后台自动拉取；构建期仍可用
+  // `--dart-define=ZY_WORKSHOP_ORIGIN=` 覆盖或显式置空（置空 = 不提供工坊）。
+  const configured = String.fromEnvironment(
+    'ZY_WORKSHOP_ORIGIN',
+    defaultValue: 'https://go.chimneys.ai',
+  );
   if (configured.isEmpty) return null;
   final parsed = Uri.tryParse(configured);
   if (parsed == null) workshopInvalid('workshop_untrusted_origin');
