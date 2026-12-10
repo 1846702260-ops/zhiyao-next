@@ -52008,6 +52008,12 @@ abstract class L10n {
   /// **'上报匿名功能统计（不含对话、文件和账号）。关闭后 Android 仅统计基础日活。'**
   String get usageStatsAndroidFooter;
 
+  /// No description provided for @usageStatsNoEndpoint.
+  ///
+  /// In zh, this message translates to:
+  /// **'此构建未配置统计端点，不会向任何服务器发送数据。'**
+  String get usageStatsNoEndpoint;
+
   /// No description provided for @viewArtifactSaved.
   ///
   /// In zh, this message translates to:

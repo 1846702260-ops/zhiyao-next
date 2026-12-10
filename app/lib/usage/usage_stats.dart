@@ -200,6 +200,10 @@ class UsageStatsController extends Notifier<UsageStatsState> {
         noticed: prefs.getBool(noticedKey) ?? false,
         v4Noticed: prefs.getBool(v4NoticeKey) ?? false,
       );
+      // 知遥 Next（N1 收口，按 #7575167641）：冷启动必须把持久化的授权
+      // 恢复到外发闸门，否则「开关是开的、却一条也不发」——主人授权后
+      // 重启就失效，等于静默不生效。
+      UsageBuild.egressAuthorized = enabled && UsageBuild.active;
     } catch (_) {
       // No preferences backend: nothing kept, so nothing collected.
       if (ref.mounted) state = state.copyWith(loaded: true);
@@ -466,26 +470,35 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     // 否则会出现「开关打开但 maySend 仍 false」或反之的不一致。
     UsageBuild.egressAuthorized = enabled;
     final local = !enabled && _v4Platform && UsageBuild.active ? ref.read(localConnectionProvider).value?.client : null;
+    final wasEnabled = state.enabled;
     state = state.copyWith(enabled: enabled, noticed: true);
     // 知遥 Next（N1 收口）：关闭上报**只停止外发**，不销毁本地数据。
     // 上游原实现会 `_ledger = UsageLedger()` 并 `prefs.remove(daysKey…)`，
     // 等于把主人自己的用量记录一起删掉——与「本地记账与外发分离」矛盾。
     // 现保留账本与 device/iid 锚点，仅清掉待发标记，避免关掉后仍补发。
-    if (!enabled) {
-      // 知遥 Next（N1 收口，按 #7569797002 修正）：
-      // 原实现此处 `_cancelSaveTimers()` + `_v4 = _v4.onlyDaily()`，
-      // 会**丢弃 v4 明细**（tokens/operations/snapshot 与非 foreground 的日子），
-      // 也可能让未落盘的记账丢失。本地记账与外发分离要求保留本地数据，
-      // 故这里**只清外发待发状态**，账本原样保留并先落盘。
-      // 关闭时把现有日标记为「不再外发」：账本保留给主人看，
-      // 但不会被后续开启补传出去（裁决明确要求）。
-      _ledger.sealAll();
-      // v4 没有「试过几次就放弃」的字段（明细不能删），用外发起点日同样切断：
-      // 当日及更早的 v4 待发日不再外发，明细留在本地账本里。
-      _v4.egressFrom = usageV4Day(_now());
+    if (enabled != wasEnabled) {
+      // 知遥 Next（N1 收口，按 #7575167641）：外发起点只增不减，切断永不回退。
+      //
+      // - 关掉：起点推到**明天**，今天及更早的日子一律不外发（含关闭当天）。
+      // - 重新打开：起点取「已有起点」与今天的较大者，绝不回退，所以关闭
+      //   期间（含同一天里关掉又打开）记下的日子不会被补传。
+      // - 首次打开：起点 = 今天，之前未授权时累积的日子不补传。
+      // 账本本身一条不删，主人自己的本地记录仍在。
+      //
+      // 为什么不用 `sealAll()`：它给每天记满失败次数，下一次 `due()` 的
+      // removeWhere 会把这些日**直接删掉**，与「本地统计保留」冲突。
+      // v1 与 v4 统一用同名的 `egressFrom`（v4 本来就有）。
+      final now = _now();
+      String later(String? a, String b) => a == null || a.compareTo(b) < 0 ? b : a;
+      final v1 = enabled ? usageDay(now) : usageDay(now.add(const Duration(days: 1)));
+      final v4 = enabled ? usageV4Day(now) : usageV4Day(now.add(const Duration(days: 1)));
+      _ledger.egressFrom = later(_ledger.egressFrom, v1);
+      _v4.egressFrom = later(_v4.egressFrom, v4);
       _ledgerEpoch++;     // 作废在途请求（不再靠重建账本）
-      _save();            // 先保证已记内容落盘（同步，不因关开关而丢）
+      _save();            // 先保证已记内容落盘（不因切开关而丢）
       await _saveV4();
+    }
+    if (!enabled) {
       _failedAt = null;   // 外发失败重试点
       _closedDay = null;
       _v4Failed = null;

@@ -29811,6 +29811,10 @@ class L10nEn extends L10n {
       'Sends anonymous feature stats (no chats, files, or accounts). When off, Android collects daily active counts only.';
 
   @override
+  String get usageStatsNoEndpoint =>
+      'This build has no statistics endpoint configured, so nothing is sent to any server.';
+
+  @override
   String viewArtifactSaved(String value) {
     return 'Saved to $value';
   }

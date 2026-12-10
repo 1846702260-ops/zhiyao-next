@@ -166,7 +166,8 @@ class UsageDayRecord {
 
 /// The days kept on the phone until each has gone out (or is given up).
 class UsageLedger {
-  UsageLedger({Map<String, UsageDayRecord>? days, this.lastPlugins = 0}) : days = days ?? {};
+  UsageLedger({Map<String, UsageDayRecord>? days, this.lastPlugins = 0, this.egressFrom})
+    : days = days ?? {};
 
   /// From [encode]; empty for anything unreadable.
   factory UsageLedger.decode(String? text) {
@@ -176,6 +177,7 @@ class UsageLedger {
       if (json is! Map<String, Object?>) return UsageLedger();
       final days = json['days'];
       final plugins = json['lastPlugins'];
+      final egress = json['egressFrom'];
       final ledger = UsageLedger(
         days: {
           if (days is Map<String, Object?>)
@@ -183,6 +185,7 @@ class UsageLedger {
               if (_parseDay(key) != null && value is Map<String, Object?>) key: UsageDayRecord.fromJson(value),
         },
         lastPlugins: plugins is int && plugins >= 0 ? plugins : 0,
+        egressFrom: egress is String && _parseDay(egress) != null ? egress : null,
       );
       return ledger;
     } on FormatException {
@@ -196,9 +199,17 @@ class UsageLedger {
   /// from it.
   int lastPlugins;
 
+  /// 知遥 Next（N1 收口，按 #7575167641）：外发起点日（`yyyy-MM-dd`）。
+  ///
+  /// 主人关掉上报（或首次授权）时置为当日：本地明细一条不删，但当日及
+  /// 更早的待发日不再外发，重新开启后也不会被补传。`null` 表示不设下限。
+  /// 与 v4 账本的同名字段同一语义。
+  String? egressFrom;
+
   String encode() => jsonEncode({
     'days': {for (final MapEntry(:key, :value) in days.entries) key: value.toJson()},
     'lastPlugins': lastPlugins,
+    if (egressFrom != null) 'egressFrom': egressFrom,
   });
 
   UsageDayRecord _today(DateTime now) => days.putIfAbsent(usageDay(now), () => UsageDayRecord(plugins: lastPlugins));
@@ -244,9 +255,10 @@ class UsageLedger {
       final day = _parseDay(key);
       return day == null || day.isBefore(oldest) || record.tries >= usageMaxTries;
     });
+    final from = egressFrom;
     return [
       for (final key in days.keys)
-        if (_parseDay(key)!.isBefore(today)) key,
+        if (_parseDay(key)!.isBefore(today) && (from == null || key.compareTo(from) >= 0)) key,
     ]..sort();
   }
 
@@ -255,16 +267,6 @@ class UsageLedger {
 
   /// The share host won't take it (or it would refuse it): never tried again.
   void drop(String day) => days.remove(day);
-
-  /// 知遥 Next（N1 收口）：把现有各日标记为「不再外发」。
-  ///
-  /// 关闭上报时用：**账本保留**（本地数据属于主人），但这些日子不会再被
-  /// 补传出去——满足「不得将未授权期间的旧账本补传」。
-  void sealAll() {
-    for (final record in days.values) {
-      if (record.tries < usageMaxTries) record.tries = usageMaxTries;
-    }
-  }
 
   /// It didn't: one try used, the day given up after [usageMaxTries].
   void failed(String day) {

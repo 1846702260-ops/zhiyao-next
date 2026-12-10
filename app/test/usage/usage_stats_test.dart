@@ -56,6 +56,7 @@ Future<ProviderContainer> start({
   PhoneChannel? phone,
   UsageDevice phoneFacts = testDevice,
   String? platform,
+  bool endpointConfigured = true,
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   final container = ProviderContainer(
@@ -67,6 +68,7 @@ Future<ProviderContainer> start({
         engine: engine,
         phone: phone,
         device: phoneFacts,
+        endpointConfigured: endpointConfigured,
       ),
       if (platform != null) operatingSystemProvider.overrideWithValue(platform),
     ],
@@ -298,6 +300,55 @@ void main() {
     // A cold start remembers it is off.
     final again = await start(prefs: Map<String, Object>.from(await stored()));
     expect(again.read(usageStatsProvider).enabled, isFalse);
+  });
+
+  // 知遥 Next（N1 收口，按 #7575167641）：没有配置端点 = 明确不可用、零外发，
+  // 但本地记账照常（数据留给主人）。
+  test('no endpoint: not one request, even with the switch on; local counting goes on', () async {
+    UsageBuild.active = false;
+    now = DateTime(2026, 11, 1, 9);
+    final c = await start(prefs: authorised, endpointConfigured: false);
+    expect(c.read(usageStatsProvider).enabled, isTrue);
+    await c.count(UsageCount.turns, 3);
+    now = DateTime(2026, 11, 2, 9);
+    await c.comeBack();
+    await c.usage.send();
+    expect(http.requests, isEmpty, reason: '未配置端点不得外发');
+    expect((await stored()).containsKey(UsageStatsController.daysKey), isTrue, reason: '本地记账照常');
+  });
+
+  // 知遥 Next（N1 收口，按 #7575167641）：未授权期间——尤其同一天里关掉又打开——
+  // 记下的明细，重新授权后不得补传；本地记录一条不丢。
+  test('off and on again the same day: nothing counted while off goes out (v1 and v4)', () async {
+    now = DateTime(2026, 11, 1, 9);
+    final c = await start(prefs: authorised, platform: 'android');
+    await c.count(UsageCount.turns, 2);
+    now = DateTime(2026, 11, 2, 9);
+    await c.comeBack();
+    expect(http.days.toSet(), {'2026-11-01'}, reason: 'v1 与 v4 各一条');
+    final sentBefore = http.requests.length;
+
+    // 同一天：关掉，再记 5 次，再打开。
+    await c.usage.setEnabled(false);
+    await settle();
+    await c.count(UsageCount.turns, 5);
+    await c.usage.setEnabled(true);
+    await settle();
+
+    // 次日：关闭那天记下的一条都不补传（v1 与 v4 同一判据）。
+    now = DateTime(2026, 11, 3, 9);
+    await c.comeBack();
+    expect(http.requests, hasLength(sentBefore), reason: '关闭期间记的日不外发');
+
+    // 本地记录仍在。
+    final ledger = UsageLedger.decode((await stored())[UsageStatsController.daysKey] as String?);
+    expect(ledger.days['2026-11-02']?.counts[UsageCount.turns], 5, reason: '本地统计保留');
+
+    // 重新授权后新产生的日，照常发。
+    await c.count(UsageCount.turns, 1);
+    now = DateTime(2026, 11, 4, 9);
+    await c.comeBack();
+    expect(http.days.last, '2026-11-03');
   });
 
   test('the install id is kept 89 days and replaced on the 90th', () async {

@@ -15,6 +15,7 @@ import 'package:dsh_app/ui/onboarding/usage_notice_row.dart';
 import 'package:dsh_app/ui/onboarding/welcome_page.dart';
 import 'package:dsh_app/ui/settings/usage_stats_section.dart';
 import 'package:dsh_app/ui/settings/privacy_page.dart';
+import 'package:dsh_app/usage/usage_net.dart';
 import 'package:dsh_app/usage/usage_stats.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -59,8 +60,25 @@ Future<Map<String, Object?>> _stored() async {
   return {for (final k in prefs.getKeys()) k: prefs.get(k)};
 }
 
+/// Lets the controller's async work land, then clears the one exception the
+/// test host always raises: the native side of `dsh/runtime/events` is not
+/// there in `flutter test`. It is not part of what these cases assert.
+Future<void> _settle(WidgetTester tester) async {
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+  await tester.pump();
+  tester.takeException();
+}
+
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  // 这些用例断的是「有外发能力时」的征询 UI；产品默认构建不带端点（active=false），
+  // 由「未配置端点」的用例单独守。这里显式给一个可用的构建态。
+  final wasActive = UsageBuild.active;
+  setUp(() {
+    UsageBuild.active = true;
+    UsageBuild.egressAuthorized = false;
+    SharedPreferences.setMockInitialValues({});
+  });
+  tearDown(() => UsageBuild.active = wasActive);
 
   testWidgets('welcome, in English (light)', (tester) async {
     await tester.runAsync(loadGoldenFonts);
@@ -112,8 +130,7 @@ void main() {
     // 知遥 Next（N1 收口）：默认**关闭**（上游为开箱即报）。
     testWidgets('off by default; seeing it marks the person as told', (tester) async {
       await _pumpWelcome(tester);
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
+      await _settle(tester);
       final state = _container(tester).read(usageStatsProvider);
       expect(state.enabled, isFalse, reason: '默认不外发');
       expect(state.noticed, isTrue);
@@ -125,16 +142,24 @@ void main() {
       await _pumpWelcome(tester);
       // 默认关闭 → 点一下开启。
       await tester.tap(find.text(appL10n.usageNoticeBody));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
+      await _settle(tester);
       expect(_container(tester).read(usageStatsProvider).enabled, isTrue);
       expect(tester.widget<Switch>(find.byKey(_switch)).value, isTrue);
       expect((await tester.runAsync(_stored))![UsageStatsController.enabledKey], isTrue);
 
       await tester.tap(find.byKey(_switch));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-      expect(_container(tester).read(usageStatsProvider).enabled, isTrue);
+      await _settle(tester);
+      expect(
+        _container(tester).read(usageStatsProvider).enabled,
+        isFalse,
+        reason: '开关上的一点就是关掉，不能被整行的 onTap 抵消',
+      );
+      expect(tester.widget<Switch>(find.byKey(_switch)).value, isFalse);
+      expect(
+        (await tester.runAsync(_stored))![UsageStatsController.daysKey],
+        isNotNull,
+        reason: '关闭只断外发，本地账本保留',
+      );
     });
 
     testWidgets('reads as one switch to a screen reader', (tester) async {
@@ -154,26 +179,32 @@ void main() {
       overrides: engine.engineOverrides(DshClient.withCarrier(engine.FakeSettingsHost())),
     );
 
-    testWidgets('the page counts as being told; the switch turns it all off', (tester) async {
+    testWidgets('the page counts as being told; the switch authorises and revokes', (tester) async {
       await pumpPrivacy(tester);
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
+      await _settle(tester);
       final container = ProviderScope.containerOf(tester.element(find.byType(PrivacyPage)));
       expect(container.read(usageStatsProvider).noticed, isTrue);
       final tile = find.widgetWithText(InkWell, appL10n.usageStatsTitle);
-      expect(tester.widget<Switch>(find.descendant(of: tile, matching: find.byType(Switch))).value, isTrue);
+      // 默认关闭：这里是授权入口，一进来必须是关的。
+      expect(tester.widget<Switch>(find.descendant(of: tile, matching: find.byType(Switch))).value, isFalse);
       expect(find.text(appL10n.usageStatsFooter), findsOneWidget);
 
+      // 打开 = 授权外发。
       await tester.tap(tile);
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
+      await _settle(tester);
+      expect(container.read(usageStatsProvider).enabled, isTrue);
+      expect(tester.widget<Switch>(find.descendant(of: tile, matching: find.byType(Switch))).value, isTrue);
+
+      // 记一笔，再关掉：只断外发，本地账本和安装锚点都留下。
+      container.read(usageStatsProvider.notifier).count(UsageCount.turns);
+      await _settle(tester);
+      await tester.tap(tile);
+      await _settle(tester);
       expect(container.read(usageStatsProvider).enabled, isFalse);
       expect(tester.widget<Switch>(find.descendant(of: tile, matching: find.byType(Switch))).value, isFalse);
       final stored = (await tester.runAsync(_stored))!;
       expect(stored[UsageStatsController.enabledKey], isFalse);
-      for (final key in [UsageStatsController.iidKey, UsageStatsController.daysKey]) {
-        expect(stored.containsKey(key), isFalse, reason: key);
-      }
+      expect(stored[UsageStatsController.daysKey], isNotNull, reason: '本地统计保留');
     });
 
     testWidgets('a cold start shows it off once it was turned off', (tester) async {
@@ -182,10 +213,36 @@ void main() {
         UsageStatsController.noticedKey: true,
       });
       await pumpPrivacy(tester);
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
+      await _settle(tester);
       final tile = find.widgetWithText(InkWell, appL10n.usageStatsTitle);
       expect(tester.widget<Switch>(find.descendant(of: tile, matching: find.byType(Switch))).value, isFalse);
+    });
+  });
+
+  // 知遥 Next（N1 收口，按 #7575167641）：未配置端点 = 明确不可用且无外发。
+  group('no endpoint in this build', () {
+    setUp(() => UsageBuild.active = false);
+
+    testWidgets('the welcome row asks nothing: there is nowhere to send', (tester) async {
+      await _pumpWelcome(tester);
+      await _settle(tester);
+      expect(find.byKey(_row), findsNothing);
+      expect(UsageBuild.maySend, isFalse);
+    });
+
+    testWidgets('settings says so, with the switch locked off', (tester) async {
+      await engine.pumpPage(
+        tester,
+        const PrivacyPage(),
+        overrides: engine.engineOverrides(DshClient.withCarrier(engine.FakeSettingsHost())),
+      );
+      await _settle(tester);
+      expect(find.text(appL10n.usageStatsNoEndpoint), findsOneWidget);
+      final tile = find.widgetWithText(InkWell, appL10n.usageStatsTitle);
+      final toggle = tester.widget<Switch>(find.descendant(of: tile, matching: find.byType(Switch)));
+      expect(toggle.value, isFalse);
+      expect(toggle.onChanged, isNull);
+      expect(UsageBuild.maySend, isFalse);
     });
   });
 

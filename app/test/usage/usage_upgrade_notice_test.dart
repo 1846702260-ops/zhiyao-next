@@ -84,8 +84,8 @@ void main() {
   final wasActive = UsageBuild.active;
   setUp(() {
     UsageBuild.active = true;
-    // 知遥 Next（N1）：外发需显式授权（默认 false）。
-    UsageBuild.egressAuthorized = true;
+    // 知遥 Next（N1）：默认未授权；要发就得先有 prefs 里的 enabled 或显式打开。
+    UsageBuild.egressAuthorized = false;
     http = FakeUsageHttp();
     now = DateTime(2026, 10, 30, 9);
     resume = null;
@@ -169,32 +169,51 @@ void main() {
     expect(find.byKey(_notice), findsNothing);
   });
 
-  testWidgets('counting is on from the start; the toast only tells', (tester) async {
+  testWidgets('counting happens locally from the start; nothing leaves until the switch is on', (tester) async {
     await _pumpHome(tester);
     final usage = _container(tester).read(usageStatsProvider.notifier);
     usage.count(UsageCount.turns);
     usage.count(UsageCount.turns);
+    // 本地写入有 2s 去抖：等它落盘，才谈得上「保留」。
+    await tester.pump(const Duration(seconds: 2));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump();
-    expect((await _stored(tester)).containsKey(UsageStatsController.daysKey), isTrue);
+    expect(
+      (await _stored(tester)).containsKey(UsageStatsController.daysKey),
+      isTrue,
+      reason: '本地记账始终进行，与外发授权无关',
+    );
 
     await _wait(tester);
     expect(find.text(appL10n.usageUpgradeNotice), findsOneWidget);
+
+    // 默认未授权：日子照记，请求一条都没有。
     usage.count(UsageCount.turns);
     await tester.pump();
     now = DateTime(2026, 10, 31, 9);
     await _comeBack(tester);
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump();
-    expect(http.days, ['2026-10-30']);
+    expect(http.requests, isEmpty, reason: '未授权时一条都不外发');
+
+    // 显式授权后才发；授权前累积的日子不补传，授权当天记的次日才走。
+    await usage.setEnabled(true);
+    usage.count(UsageCount.turns);
+    now = DateTime(2026, 10, 31, 12);
+    await _comeBack(tester);
+    now = DateTime(2026, 11, 1, 9);
+    await _comeBack(tester);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+    expect(http.days, ['2026-10-31'], reason: '只有授权后产生的那一天');
     expect(
       (http.requests.single['counts']! as Map)['turns'],
-      3,
-      reason: 'the toast does not decide when counting starts',
+      1,
+      reason: '授权前的 3 次不外发，也不并进这一天',
     );
   });
 
-  testWidgets('关闭: off at once, nothing kept, and not one request after', (tester) async {
+  testWidgets('关闭: off at once, the local ledger stays, and not one request after', (tester) async {
     await _pumpHome(tester);
     await _wait(tester);
     await tester.tap(find.text(appL10n.usageUpgradeOff));
@@ -203,10 +222,11 @@ void main() {
     expect(find.byKey(_notice), findsNothing);
     final state = _container(tester).read(usageStatsProvider);
     expect(state.enabled, isFalse);
+    expect(UsageBuild.egressAuthorized, isFalse);
     final stored = await _stored(tester);
     expect(stored[UsageStatsController.enabledKey], isFalse);
-    expect(stored.containsKey(UsageStatsController.iidKey), isFalse);
 
+    // 关掉之后本地照记：账本照常产生，只是一条都不外发。
     final usage = _container(tester).read(usageStatsProvider.notifier);
     for (var d = 31; d <= 33; d++) {
       now = DateTime(2026, 10, 30, 9).add(Duration(days: d - 30));
@@ -216,10 +236,17 @@ void main() {
       await usage.send();
     }
     expect(http.requests, isEmpty);
-    expect((await _stored(tester)).containsKey(UsageStatsController.daysKey), isFalse);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+    expect(
+      (await _stored(tester)).containsKey(UsageStatsController.daysKey),
+      isTrue,
+      reason: '关闭期间仍继续本地记账，不删记录',
+    );
   });
 
-  testWidgets('了解 opens 设置 › 隐私与分享 at the switch', (tester) async {
+  testWidgets('了解 opens 设置 › 隐私与分享 at the switch, without authorising anything', (tester) async {
     await _pumpHome(tester);
     await _wait(tester);
     await tester.tap(find.text(appL10n.usageUpgradeLearn));
@@ -228,7 +255,9 @@ void main() {
     }
     expect(find.byType(PrivacyPage), findsOneWidget);
     expect(tester.widget<SpotFocus>(find.byType(SpotFocus)).target, 'usage-stats');
-    expect(_container(tester).read(usageStatsProvider).enabled, isTrue);
+    // 只是把人带到开关前：看一眼不等于同意。
+    expect(_container(tester).read(usageStatsProvider).enabled, isFalse);
+    expect(UsageBuild.egressAuthorized, isFalse);
   });
 
   testWidgets('not over another page: it waits until the home is back', (tester) async {

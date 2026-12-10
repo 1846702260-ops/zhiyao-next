@@ -28344,6 +28344,9 @@ class L10nZh extends L10n {
   String get usageStatsAndroidFooter => '上报匿名功能统计（不含对话、文件和账号）。关闭后 Android 仅统计基础日活。';
 
   @override
+  String get usageStatsNoEndpoint => '此构建未配置统计端点，不会向任何服务器发送数据。';
+
+  @override
   String viewArtifactSaved(String value) {
     return '已存到 $value';
   }

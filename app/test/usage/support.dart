@@ -75,13 +75,14 @@ List<Override> usageOverrides({
   LocalRuntimeState? runtime,
   /// 知遥 Next（N1）：产品不再内置上游端点，未配置即禁止外发。
   /// 验证外发行为的用例在此显式给出一个测试端点；
-  /// 传 null 即「未配置」，用于验证不外发。
+  /// [endpointConfigured] 为 false 即「未配置」，用于验证不外发。
   Uri? endpoint,
+  bool endpointConfigured = true,
 }) => [
   usageClockProvider.overrideWithValue(clock),
   usageHttpProvider.overrideWithValue(http),
-  usageEndpointProvider.overrideWithValue(endpoint ?? testUsageEndpoint),
-  usageV4EndpointProvider.overrideWithValue(endpoint ?? testUsageEndpoint),
+  usageEndpointProvider.overrideWithValue(endpointConfigured ? (endpoint ?? testUsageEndpoint) : null),
+  usageV4EndpointProvider.overrideWithValue(endpointConfigured ? (endpoint ?? testUsageEndpoint) : null),
   usageDeviceProvider.overrideWithValue(() async => device),
   usageLanguageProvider.overrideWithValue(() => lang),
   usageResumesProvider.overrideWithValue((onResume) {
