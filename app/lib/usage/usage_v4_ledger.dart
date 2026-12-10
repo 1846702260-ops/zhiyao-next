@@ -194,11 +194,11 @@ class UsageV4Ledger {
   Map<String, dynamic> engineWatermark = {};
   String? sealedThrough;
 
-  /// 知遥 Next（N1 收口）：外发起点日（`yyyy-MM-dd`）。
+  /// 知遥 Next（N1 收口，按 #7575167641）：从这一天起才允许外发。
   ///
-  /// 主人关掉上报时置为当日：**本地账本原样保留**（明细不裁剪），只把当日及
-  /// 更早的待发日从外发队列切断。重新开启后这里产生的日仍会正常上报，而
-  /// 未授权期间留在账本里的旧日不会被补传。`null` 表示不设下限（默认）。
+  /// 只增不减：关掉时推到「明天」，重新打开时取「已有起点 / 今天」的较大者。
+  /// **本地账本原样保留**（明细不裁剪），但未授权期间（含关闭当天、同日关→开）
+  /// 记下的日子不会被后开的授权补传。`null` 表示不设下限（默认）。
   String? egressFrom;
 
   /// The full statistics are switching off: a copy that keeps only what daily
@@ -327,7 +327,7 @@ class UsageV4Ledger {
     'latestDay': _latestDay,
     'exitCursor': exitCursor,
     'sealedThrough': sealedThrough,
-    'egressFrom': egressFrom,
+    'egressFrom': ?egressFrom,
     'engineWatermark': engineWatermark,
     'days': days.map((key, value) => MapEntry(key, value.json)),
   });
