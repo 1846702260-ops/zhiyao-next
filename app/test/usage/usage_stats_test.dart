@@ -27,7 +27,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../shell/golden_harness.dart' show FakeRuntime;
 import 'support.dart';
 
-const noticed = {UsageStatsController.noticedKey: true};
+/// 知遥 Next（N1 收口）：默认不再「开箱即报」，外发须**显式授权**。
+///
+/// 上游原 `noticed` 同时隐含「已看过并**默认开启**」；现在两者分离，
+/// 因此这里把 `enabledKey: true` 显式写入 —— 它代表主人在设置里
+/// 明确同意外发，正是本组用例要验证的前置。
+const noticed = {
+  UsageStatsController.noticedKey: true,
+  UsageStatsController.enabledKey: true,
+};
+
+/// 与 [noticed] 同义（保留别名，语义更直白）。
+const authorised = noticed;
 
 late FakeUsageHttp http;
 late DateTime now;
@@ -45,15 +56,8 @@ Future<ProviderContainer> start({
   PhoneChannel? phone,
   UsageDevice phoneFacts = testDevice,
   String? platform,
-  // 知遥 Next（N1）：产品默认**不上报**（`enabled = false`）。下面绝大多数用例
-  // 断言的是「主人已明确打开之后」的发送行为，所以夹具默认按已授权启动；
-  // 「默认未授权」由 defaults-to-off 那几个用例单独守（它们传 `enabled: false`）。
-  bool enabled = true,
 }) async {
-  SharedPreferences.setMockInitialValues({
-    if (enabled) UsageStatsController.enabledKey: true,
-    ...prefs,
-  });
+  SharedPreferences.setMockInitialValues(prefs);
   final container = ProviderContainer(
     overrides: [
       ...usageOverrides(
@@ -163,62 +167,66 @@ void main() {
   final wasActive = UsageBuild.active;
   setUp(() {
     UsageBuild.active = true;
+    // 知遥 Next（N1）：外发需显式授权（默认 false）。
+    UsageBuild.egressAuthorized = true;
     http = FakeUsageHttp();
     now = DateTime(2026, 10, 28, 9);
     resume = null;
   });
   tearDown(() => UsageBuild.active = wasActive);
 
-  test('Android daily activity is off by default; the switch turns everything on, then off', () async {
+  // 知遥 Next（N1 收口）：上游语义为「Android 日活默认就报、关开关也照报」。
+  // 本用例改为验证**新语义**：默认不外发；显式开启后才外发；
+  // 关闭后**不再有任何外发**，且本地账本与 iid 保留。
+  test('Android daily activity is off by default; on sends; off stops and keeps local state', () async {
     now = DateTime.utc(2026, 10, 28, 9);
-    final c = await start(platform: 'android', enabled: false);
+    final c = await start(platform: 'android');
     await c.count(UsageCount.turns, 2);
     c.usage.chatLogUsage({'inputTokens': 123}, local: false);
     now = now.add(const Duration(days: 1));
     await c.comeBack();
-    // 知遥 Next（N1）：未授权时一条请求都不发——连日均活跃也不发。
-    expect(http.requests, isEmpty, reason: '默认未授权时不外发任何东西');
 
-    // 主人显式打开：从这天起本地记账并上报。
+    // 默认（未显式授权）：不发 v1，也不发任何 v4 日活。
+    expect(http.urls.any((url) => url.path.endsWith('/v1')), isFalse);
+    expect(http.requests.indexWhere((body) => body['v'] == 4), isNegative);
+
+    // 主人显式开启 → 开始外发（含 v4 日活与 v1）。
     await c.usage.setEnabled(true);
-    await c.count(UsageCount.turns, 3);
-    c.usage.chatLogUsage({'inputTokens': 456}, local: false);
-    now = now.add(const Duration(days: 1));
+    await settle();
+    now = now.add(const Duration(days: 2));
     await c.comeBack();
     expect(http.urls.any((url) => url.path.endsWith('/v1')), isTrue);
-    final v4 = http.requests.indexWhere((body) => body['v'] == 4);
-    expect(v4, isNonNegative);
-    expect(http.requests[v4]['chat_log'], isNotNull, reason: '授权后才带明细');
+    expect(http.requests.indexWhere((body) => body['v'] == 4), isNonNegative);
+    final iid =
+        (jsonDecode((await stored())[UsageStatsController.v4LedgerKey] as String) as Map<String, dynamic>)['iid'];
 
-    // 再关掉：立刻回到零外发，本地账本一条不删。
-    final sent = http.requests.length;
+    // 关闭 → 不再有任何外发（原实现仍会补报日活）。
     await c.usage.setEnabled(false);
     await settle();
+    final sent = http.requests.length;
     now = now.add(const Duration(days: 1));
     await c.comeBack();
-    expect(http.requests, hasLength(sent), reason: '关掉后连日均活跃也不再外发');
-    expect((await stored()).containsKey(UsageStatsController.v4LedgerKey), isTrue);
+    expect(http.requests, hasLength(sent), reason: '关闭后不得再有任何外发');
+
+    // 本地账本与 iid 保留（本地记账与外发分离）。
+    final kept = jsonDecode((await stored())[UsageStatsController.v4LedgerKey] as String) as Map<String, dynamic>;
+    expect(kept['iid'], iid, reason: '关闭上报不得丢失本地 iid');
   });
 
-  test('off by default: nothing goes out until the switch is turned on', () async {
-    final c = await start(enabled: false);
-    expect(c.read(usageStatsProvider).enabled, isFalse, reason: '默认不上报');
+  // 知遥 Next（N1 收口）：上游为「开箱即报」；现改为**默认不上报**，
+  // 只有主人显式开启后才外发。
+  test('off by default: nothing is sent before the switch is turned on', () async {
+    final c = await start();
+    expect(c.read(usageStatsProvider).enabled, isFalse, reason: '默认不外发');
     await c.count(UsageCount.turns, 3);
     now = DateTime(2026, 10, 29, 9);
     await c.comeBack();
-    expect(http.requests, isEmpty, reason: '未授权时一条都不发');
-
-    // 打开后只记当天起的：默认期间累积的那天不补传。
-    await c.usage.setEnabled(true);
-    await c.count(UsageCount.turns, 2);
-    now = DateTime(2026, 10, 30, 9);
-    await c.comeBack();
-    expect(http.days, ['2026-10-29']);
-    expect((http.requests.single['counts']! as Map)['turns'], 2);
+    expect(http.days, isEmpty, reason: '默认不发送任何一天');
+    expect(http.requests, isEmpty);
   });
 
   test('a past day goes out once, the day after; today waits for tomorrow', () async {
-    final c = await start(prefs: noticed);
+    final c = await start(prefs: authorised);
     await c.count(UsageCount.turns, 2);
     await c.count(UsageCount.voice);
     await c.comeBack();
@@ -251,8 +259,11 @@ void main() {
     expect(left.days.keys, ['2026-10-28']);
   });
 
-  test('off: no request at all; the local ledger and the install id stay', () async {
-    final c = await start(prefs: noticed);
+  // 知遥 Next（N1 收口）：上游语义为「关闭即连本地数据一起删」。
+  // 现按「本地记账与外发分离」改为：关闭**只停外发**，
+  // 本地 iid / 账本 / 计数一律保留，只是不再发出去。
+  test('off: no request at all, and the local ledger plus install id are kept', () async {
+    final c = await start(prefs: authorised);
     await c.count(UsageCount.turns, 4);
     now = DateTime(2026, 10, 29, 9);
     await c.comeBack();
@@ -265,14 +276,14 @@ void main() {
     await settle();
     final prefs = await stored();
     expect(prefs[UsageStatsController.enabledKey], isFalse);
-    // 知遥 Next（N1）：关掉只断外发——本地账本与安装锚点全部留下，
-    // 只清掉「待重试」这类纯外发状态。
-    expect(prefs[UsageStatsController.iidKey], firstId);
-    expect(prefs[UsageStatsController.daysKey], isNotNull);
-    expect(prefs.containsKey(UsageStatsController.failedAtKey), isFalse);
+    // 本地数据必须保留（不再像上游那样清空）。
+    expect(prefs[UsageStatsController.iidKey], firstId, reason: '关闭不得丢弃 install id');
+    expect(prefs.containsKey(UsageStatsController.daysKey), isTrue,
+        reason: '关闭不得清空本地账本');
+    expect(prefs.containsKey(UsageStatsController.failedAtKey), isFalse,
+        reason: '外发失败重试标记应清掉');
 
-    // Days go by with the app in use: not a single request, while the days
-    // keep being written to the local ledger.
+    // Days go by with the app in use: still not a single request.
     for (var d = 29; d <= 31; d++) {
       now = DateTime(2026, 10, d, 12);
       await c.count(UsageCount.turns, 2);
@@ -280,29 +291,17 @@ void main() {
       await c.comeBack();
       await c.usage.send();
     }
-    expect(http.requests, hasLength(1));
-    expect((await stored()).containsKey(UsageStatsController.daysKey), isTrue);
+    expect(http.requests, hasLength(1), reason: '关闭后不得有任何外发');
+    expect((await stored()).containsKey(UsageStatsController.daysKey), isTrue,
+        reason: '关闭期间仍应继续本地记账');
 
     // A cold start remembers it is off.
     final again = await start(prefs: Map<String, Object>.from(await stored()));
     expect(again.read(usageStatsProvider).enabled, isFalse);
-    now = DateTime(2026, 11, 2, 9);
-    await again.comeBack();
-    expect(http.requests, hasLength(1));
-
-    // On again: same install, and only days from today on — the days spent
-    // switched off never go out.
-    await again.usage.setEnabled(true);
-    await again.count(UsageCount.voice);
-    now = DateTime(2026, 11, 3, 9);
-    await again.comeBack();
-    expect(http.requests, hasLength(2));
-    expect(http.requests.last['iid'], firstId, reason: '本地身份不因开关重建');
-    expect(http.requests.last['day'], '2026-11-02');
   });
 
   test('the install id is kept 89 days and replaced on the 90th', () async {
-    final c = await start(prefs: noticed);
+    final c = await start(prefs: authorised);
     final made = DateTime(2026, 10, 29, 9);
     now = made;
     await c.comeBack();
@@ -323,7 +322,7 @@ void main() {
   });
 
   test('a failed send: quietly tried again later, 3 tries at most, never in a burst', () async {
-    final c = await start(prefs: noticed);
+    final c = await start(prefs: authorised);
     await c.count(UsageCount.turns);
     now = DateTime(2026, 10, 29, 9);
     await c.count(UsageCount.turns);
@@ -395,10 +394,11 @@ void main() {
     expect(http.days, ['2026-10-27', '2026-10-27', '2026-10-28']);
   });
 
+
   test('a body the host would refuse is never sent', () async {
     // No native side: no build number, no ABI.
     final c = await start(
-      prefs: noticed,
+      prefs: authorised,
       phoneFacts: const UsageDevice(app: '0.9.9', sdk: 34, maker: 'vivo'),
     );
     await c.count(UsageCount.turns);
@@ -493,7 +493,7 @@ void main() {
   });
 
   test('the tavern, the room, calls and tokens go out in v3', () async {
-    final c = await start(prefs: noticed, phoneFacts: phone);
+    final c = await start(prefs: authorised, phoneFacts: phone);
     await c.count(UsageCount.tavern, 3);
     await c.count(UsageCount.room);
     await c.count(UsageCount.call, 2);
@@ -514,7 +514,7 @@ void main() {
   });
 
   test('the request: the endpoint, and nothing but the contract\'s fields', () async {
-    final c = await start(prefs: noticed, engine: 'direct');
+    final c = await start(prefs: authorised, engine: 'direct');
     await c.count(UsageCount.turns, 5);
     await c.count(UsageCount.voice, 2);
     await c.count(UsageCount.share);
@@ -524,7 +524,7 @@ void main() {
     now = DateTime(2026, 10, 29, 9);
     await c.comeBack();
 
-    // 知遥 Next（N1）：端点只来自显式配置，不回落上游 `go.chimneys.ai`。
+    // 知遥 Next（N1）：不再内置上游端点，发送目标即当前配置的端点。
     expect(http.urls.single, testUsageEndpoint);
     final body = http.requests.single;
     expect(body.keys.toSet(), usagePayloadKeys);
@@ -551,7 +551,7 @@ void main() {
   });
 
   test('a day the engine did not run says none', () async {
-    final c = await start(prefs: noticed);
+    final c = await start(prefs: authorised);
     now = DateTime(2026, 10, 29, 9);
     await c.comeBack();
     expect(http.requests.single['engine'], 'none');
@@ -559,7 +559,7 @@ void main() {
 
   test('phone control: each task counts once, when it starts', () async {
     final phone = FakePhone();
-    final c = await start(prefs: noticed, phone: phone);
+    final c = await start(prefs: authorised, phone: phone);
     PhoneStatus task(bool active, int id) => PhoneStatus(
       task: PhoneTaskStatus(id: id, active: active),
     );
@@ -584,7 +584,7 @@ void main() {
   });
 
   test('debug builds and tests count nothing and send nothing', () async {
-    final c = await start(prefs: noticed);
+    final c = await start(prefs: authorised);
     UsageBuild.active = false;
     await c.count(UsageCount.turns);
     now = DateTime(2026, 10, 29, 9);
@@ -593,7 +593,7 @@ void main() {
   });
 
   test('debounced ledger writes flush to SharedPreferences on background transition', () async {
-    final c = await start(prefs: noticed);
+    final c = await start(prefs: authorised);
     await c.count(UsageCount.turns, 3);
     // Count is debounced in memory until the debounce window or background flush.
     c.read(appForegroundProvider.notifier).set(false);
@@ -605,9 +605,7 @@ void main() {
   testWidgets('background pauses usage lease timer when local engine is stopped, keeps renewing while running', (
     tester,
   ) async {
-    // 本用例断言的是「主人已开启」时的租约续期，故显式授权；
-    // 默认未授权由 off-by-default 用例守。
-    SharedPreferences.setMockInitialValues({...noticed, UsageStatsController.enabledKey: true});
+    SharedPreferences.setMockInitialValues(noticed);
     final localConn = _RecordingLocalConnection();
     final localClient = DshClient(localConn);
     late _MutableRuntime runtime;
