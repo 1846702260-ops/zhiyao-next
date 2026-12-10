@@ -479,7 +479,17 @@ class UsageStatsController extends Notifier<UsageStatsState> {
       // 故这里**只清外发待发状态**，账本原样保留并先落盘。
       // 关闭时把现有日标记为「不再外发」：账本保留给主人看，
       // 但不会被后续开启补传出去（裁决明确要求）。
+      //
+      // v1：sealAll() 把各日 tries 置为上限。
+      // v4：写 egressFrom = 今天 —— 从今天起才允许外发，
+      //     今天之前的明细（含同日已记部分）不会被后开的授权补传。
       _ledger.sealAll();
+      // 取「最晚」：多次开关时以最近一次关闭日为准，
+      // 保证该日之前的一切都不会被补传。
+      final closedOn = usageV4Day(_now());
+      if (_v4.egressFrom == null || closedOn.compareTo(_v4.egressFrom!) > 0) {
+        _v4.egressFrom = closedOn;
+      }
       _ledgerEpoch++;     // 作废在途请求（不再靠重建账本）
       _save();            // 先保证已记内容落盘（同步，不因关开关而丢）
       await _saveV4();

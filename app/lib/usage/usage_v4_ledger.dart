@@ -194,6 +194,12 @@ class UsageV4Ledger {
   Map<String, dynamic> engineWatermark = {};
   String? sealedThrough;
 
+  /// 知遥 Next（N1 收口）：从这一天起才允许外发。
+  ///
+  /// 主人关闭上报时把当前日写入；重新开启后，**早于该日的记录不再补传**
+  /// ——满足「未授权期间的明细不得被后开的授权补传」，且账本与明细全部保留。
+  String? egressFrom;
+
   /// The full statistics are switching off: a copy that keeps only what daily
   /// activity needs — the install id, the first-foreground mark, and each
   /// pending day's foreground flags.
@@ -306,7 +312,12 @@ class UsageV4Ledger {
     if (_latestDay == null || today.compareTo(_latestDay!) > 0) _latestDay = today;
     final oldest = usageV4Day(now.subtract(const Duration(days: usageBackfillDays)));
     days.removeWhere((day, _) => day.compareTo(oldest) < 0);
-    return days.keys.where((day) => day.compareTo(today) < 0).toList()..sort();
+    return days.keys
+        .where((day) => day.compareTo(today) < 0)
+        // 未授权期间的日子不外发（含「同一天」：egressFrom 当日之前一律不发）。
+        .where((day) => egressFrom == null || day.compareTo(egressFrom!) >= 0)
+        .toList()
+      ..sort();
   }
 
   String encode() => jsonEncode({
@@ -316,6 +327,7 @@ class UsageV4Ledger {
     'latestDay': _latestDay,
     'exitCursor': exitCursor,
     'sealedThrough': sealedThrough,
+    if (egressFrom != null) 'egressFrom': egressFrom,
     'engineWatermark': engineWatermark,
     'days': days.map((key, value) => MapEntry(key, value.json)),
   });
@@ -331,6 +343,7 @@ class UsageV4Ledger {
       ledger._latestDay = data['latestDay'] as String?;
       ledger.exitCursor = data['exitCursor'] as int? ?? 0;
       ledger.sealedThrough = data['sealedThrough'] as String?;
+      ledger.egressFrom = data['egressFrom'] as String?;
       ledger.engineWatermark = data['engineWatermark'] as Map<String, dynamic>? ?? {};
       final days = data['days'] as Map<String, dynamic>;
       for (final entry in days.entries) {

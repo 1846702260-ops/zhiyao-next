@@ -111,4 +111,38 @@ void main() {
     expect(newest.first, isFalse);
     expect(newest.iid, isNot(ledger.days[key]!.iid));
   });
+  _egressFromSuite();
+}
+
+// 知遥 Next（N1 收口）：未授权期间（含同日）的明细不得被后开的授权补传。
+void _egressFromSuite() {
+  test('egressFrom: 关闭日之前的明细不外发，账本仍完整保留', () {
+    final l = UsageV4Ledger();
+    final d28 = DateTime(2026, 10, 28, 9);
+
+    // 26/27 两天记了东西（模拟未授权期间就已在本地记账）。
+    l.days['2026-10-26'] = UsageV4Day('iid1', foreground: true);
+    l.days['2026-10-27'] = UsageV4Day('iid1', foreground: true);
+
+    // 27 日关闭 → egressFrom = 27 日。
+    l.egressFrom = '2026-10-27';
+
+    // 28 日应有资格外发；26 日（早于 egressFrom）不得补传。
+    final due = l.due(d28);
+    expect(due, isNot(contains('2026-10-26')), reason: '关闭日之前的不得补传');
+    expect(due, contains('2026-10-27'), reason: '关闭当日及之后可外发');
+
+    // 明细仍然完整保留（本地数据不丢）。
+    expect(l.days.containsKey('2026-10-26'), isTrue);
+    expect(l.days['2026-10-26']!.foreground, isTrue);
+  });
+
+  test('egressFrom 能持久化并在 decode 后继续生效', () {
+    final l = UsageV4Ledger()
+      ..days['2026-10-26'] = UsageV4Day('iid1', foreground: true)
+      ..egressFrom = '2026-10-27';
+    final back = UsageV4Ledger.decode(l.encode());
+    expect(back.egressFrom, '2026-10-27');
+    expect(back.due(DateTime(2026, 10, 28, 9)), isNot(contains('2026-10-26')));
+  });
 }
