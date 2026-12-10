@@ -22,7 +22,12 @@ import 'appearance_state.dart';
 /// without a Workshop. Never an implicit third-party host.
 final workshopOriginProvider = Provider<Uri?>((ref) {
   // 知遥 Next（N1）：上游工坊源默认不连接，未配置为空。
-  const configured = String.fromEnvironment('ZY_WORKSHOP_ORIGIN', defaultValue: '');
+  // 知遥 Next：恢复原版工坊源（用户主动进入工坊时才请求）。
+  // 按 2026-12-10 隐私边界裁决，主题包浏览/下载属主动选择，不得一刀切置空。
+  const configured = String.fromEnvironment(
+    'ZY_WORKSHOP_ORIGIN',
+    defaultValue: 'https://go.chimneys.ai',
+  );
   if (configured.isEmpty) return null;
   final parsed = Uri.tryParse(configured);
   if (parsed == null) workshopInvalid('workshop_untrusted_origin');

@@ -18,14 +18,27 @@
 ///   replaces the public GitHub accelerator list (empty string = none).
 library;
 
-/// 知遥 Next（N1 收口）：上游仓库**不作为默认更新源**。
+/// 原版 GitHub 仓库坐标。
 ///
-/// 原值 `ccch1mneyyy/dsh-go` 会让客户端自动拉取并安装上游原版包——
-/// 这既是上游自动控制，也会把二创覆盖回原版。
-/// 现改为构建期显式配置；未配置时为空串，所有 GitHub 回退路径
-/// （REST API / releases 页 / asset 下载）必须判空后**明确不可用**，
-/// 不得静默回落到上游。
-const updateRepo = String.fromEnvironment('ZY_UPDATE_REPO', defaultValue: '');
+/// 按 2026-12-10 隐私边界裁决恢复：用于**查看原版发布信息**、社区素材、
+/// 作者署名与分享链接等用户主动访问的入口。
+/// **更新安装仍只走知遥自身包源**（`updateDownloadOrigin` / `updateMirrorOrigin`），
+/// 原版更新不会自动覆盖知遥——见 [UpdateMirror.github] 仅在显式配置时参与。
+const updateRepo = String.fromEnvironment(
+  'ZY_UPDATE_REPO',
+  defaultValue: 'ccch1mneyyy/dsh-go',
+);
+
+/// 更新**安装**是否允许走原版 GitHub 发布。
+///
+/// 知遥 Next：**默认 false**。按 2026-12-10 裁决「更新仍须使用知遥自身包源，
+/// 原版更新不能自动覆盖知遥；允许查看原版发布信息」——
+/// 因此 [updateRepo] 可用于查看 release 页面/发布信息，
+/// 但**不参与自动检查与下载**，除非构建期显式开启。
+const allowUpstreamUpdateFeed = bool.fromEnvironment(
+  'ZY_ALLOW_UPSTREAM_UPDATE',
+  defaultValue: false,
+);
 
 /// 是否配置了可用的 GitHub 更新来源。
 bool get updateRepoConfigured => updateRepo.trim().isNotEmpty;
@@ -283,15 +296,18 @@ class UpdateSources {
       if (feed case final feed?) UpdateEndpoint(id: 'feed', kind: EndpointKind.manifest, url: feed, mirrorId: null),
       // 知遥 Next（N1 收口）：githubLatestAsset 未配置时为 null，
       // 需先判空再交给 rewrite（其参数为非空 Uri）。
-      for (final mirror in mirrors)
-        if (githubLatestAsset(updateManifestName) case final asset?)
-          if (mirror.rewrite(asset) case final url?)
-            UpdateEndpoint(
-              id: 'manifest:${mirror.id}',
-              kind: EndpointKind.manifest,
-              url: url,
-              mirrorId: mirror.id,
-            ),
+      // 知遥 Next：原版 GitHub 发布**默认不参与自动更新**（只可查看发布信息）。
+      // 仅当构建期显式开启 allowUpstreamUpdateFeed 时才纳入检查。
+      if (allowUpstreamUpdateFeed)
+        for (final mirror in mirrors)
+          if (githubLatestAsset(updateManifestName) case final asset?)
+            if (mirror.rewrite(asset) case final url?)
+              UpdateEndpoint(
+                id: 'manifest:${mirror.id}',
+                kind: EndpointKind.manifest,
+                url: url,
+                mirrorId: mirror.id,
+              ),
     ];
     return [
       if (channel case final channel?)
@@ -305,7 +321,7 @@ class UpdateSources {
       ...manifests.where((e) => !e.isAccelerator),
       // 知遥 Next（N1 收口）：未配置更新仓库时 githubLatestApi 为 null，
       // 此时不产生 API 端点（而不是把 null 传给非空 url）。
-      if (useGithubApi && githubLatestApi != null)
+      if (useGithubApi && allowUpstreamUpdateFeed && githubLatestApi != null)
         UpdateEndpoint(
           id: 'api',
           kind: EndpointKind.githubApi,

@@ -196,14 +196,19 @@ final marketCatalogProvider = FutureProvider<MarketCatalog>((ref) async {
 /// one pinned version per plugin, and the DSH Go sidecar (`dsh-go.json`)
 /// beside it, read from [officialMarketBases]. Wherever it was read, the
 /// index is the Worker's (this URL resolves its links).
-/// 知遥 Next（N1）：上游官方市场默认不连接；由构建期配置决定，未配置为空。
-const officialIndexUrl =
-    String.fromEnvironment('ZY_MARKET_INDEX', defaultValue: '');
+/// 知遥 Next：**恢复原版默认市场**（用户主动进入才请求）。
+///
+/// 按藏主 2026-12-10 隐私边界裁决：市场浏览/下载属用户主动选择的原版服务，
+/// 不得一刀切置空。仅构建期显式覆盖时才换源。
+const officialIndexUrl = String.fromEnvironment(
+  'ZY_MARKET_INDEX',
+  defaultValue: 'https://go.chimneys.ai/market/index.json',
+);
 
 /// Where both files are read, in turn: the public bucket the Worker's cron
 /// writes (no Worker request), then the Worker.
-/// 上游市场基址；未配置时为空列表（市场显示为不可用，不静默失败）。
-const officialMarketBases = <String>[];
+/// 原版市场基址（dl 优先，go 兜底）。用户主动浏览时才请求。
+const officialMarketBases = ['https://dl.chimneys.ai/market/', 'https://go.chimneys.ai/market/'];
 
 /// How long the copy on the phone is used without asking the server.
 const officialMarketFresh = Duration(hours: 6);

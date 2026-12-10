@@ -15,7 +15,10 @@ class SocialStore {
       CREATE TABLE IF NOT EXISTS settings (
         id INTEGER PRIMARY KEY CHECK(id=1), pace TEXT NOT NULL DEFAULT 'manual',
         days INTEGER NOT NULL DEFAULT 2, cap INTEGER DEFAULT 1,
-        pulse INTEGER NOT NULL DEFAULT 1, hidden INTEGER NOT NULL DEFAULT 0,
+        // 知遥 Next：pulse（自动在线状态上报）**默认关闭**（原版 DEFAULT 1）。
+        // 按 2026-12-10 隐私边界裁决，自动/后台上报必须默认关；
+        // 社交功能本身保留，用户可主动开启。
+        pulse INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
         card TEXT, wire TEXT, draft TEXT, revision INTEGER NOT NULL DEFAULT 0,
         hosting_revision INTEGER NOT NULL DEFAULT 0, hosting_dirty INTEGER NOT NULL DEFAULT 0
       );

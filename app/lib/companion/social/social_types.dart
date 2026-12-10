@@ -207,7 +207,8 @@ class CompanionSocialState {
     this.homecoming,
     this.visitFailure,
     this.pace = const SocialPace(),
-    this.sharePulse = true,
+    // 知遥 Next：与存储层保持一致，默认不自动上报在线状态。
+    this.sharePulse = false,
     this.hidden = false,
   });
 

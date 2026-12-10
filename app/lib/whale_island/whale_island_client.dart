@@ -12,10 +12,15 @@ import 'package:http/http.dart' as http;
 
 import 'whale_island_dna.dart';
 
-/// 知遥 Next（N1）：鲸鱼岛属上游服务与素材，二创默认不连接。
-/// （另注：鲸鱼等原版素材不默认获得二创分发许可，见规划 §3）
-const defaultWhaleIslandOrigin =
-    String.fromEnvironment('ZY_ISLAND_ORIGIN', defaultValue: '');
+/// 鲸鱼岛/社交源（原版默认）。
+///
+/// 按 2026-12-10 隐私边界裁决：社交功能保留，用户主动发起时才请求；
+/// **仅自动 pulse 默认关闭**（见 social_store 的 pulse DEFAULT 0）。
+/// （原版角色素材的分发授权另按规划 §3 处理，与是否连接服务无关。）
+const defaultWhaleIslandOrigin = String.fromEnvironment(
+  'ZY_ISLAND_ORIGIN',
+  defaultValue: 'https://go.chimneys.ai',
+);
 
 enum WhaleIslandClaimError {
   unauthorized('unauthorized'),
