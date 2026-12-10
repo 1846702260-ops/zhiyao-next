@@ -15,7 +15,7 @@ class SocialStore {
       CREATE TABLE IF NOT EXISTS settings (
         id INTEGER PRIMARY KEY CHECK(id=1), pace TEXT NOT NULL DEFAULT 'manual',
         days INTEGER NOT NULL DEFAULT 2, cap INTEGER DEFAULT 1,
-        pulse INTEGER NOT NULL DEFAULT 1, hidden INTEGER NOT NULL DEFAULT 0,
+        pulse INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
         card TEXT, wire TEXT, draft TEXT, revision INTEGER NOT NULL DEFAULT 0,
         hosting_revision INTEGER NOT NULL DEFAULT 0, hosting_dirty INTEGER NOT NULL DEFAULT 0
       );

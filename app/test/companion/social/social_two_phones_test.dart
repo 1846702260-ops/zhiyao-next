@@ -2417,6 +2417,8 @@ void main() {
 
   test('heartbeat is anonymous, consults persisted cadence and stops while sharing is disabled', () async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    // 知遥 Next：默认不分享心跳（pulse 默认 0），这条用例测的是开启后的节奏。
+    await guest.actions.setSharePulse(true);
     Future<OceanPulse?> openRoom() async {
       final sub = guest.container.listen(oceanPulseProvider, (_, _) {});
       try {
@@ -2462,6 +2464,7 @@ void main() {
 
   test('leaving foreground clears a watched pulse; closing the room cancels its next refresh', () async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await guest.actions.setSharePulse(true);
     final cleared = Completer<void>();
     final sub = guest.container.listen(oceanPulseProvider, (_, next) {
       if (next.hasValue && next.value == null && !cleared.isCompleted) cleared.complete();

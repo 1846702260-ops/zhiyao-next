@@ -112,7 +112,15 @@ void main() {
     expect(store.pendingMail().single.id, confirmation);
   });
 
+  test('a fresh store shares no heartbeat by default', () {
+    expect(store.snapshot(_at).sharePulse, isFalse);
+    expect(store.snapshot(_at).hidden, isFalse);
+    expect(store.snapshot(_at).pace.pace, VisitPace.manual);
+  });
+
   test('pulse reservation survives restart, honors visibility and recovers after a backwards clock', () {
+    // 知遥 Next：默认关闭心跳分享，这里显式打开再验证节奏与去重。
+    store.setSharePulse(true);
     final rev = store.revision;
     const interval = SocialStore.pulseInterval;
     expect(store.reservePulse(_at), Duration.zero);
@@ -556,6 +564,7 @@ void main() {
   });
 
   test('card refresh and repeat reads leave the visible revision unchanged', () {
+    store.setSharePulse(true);
     store.addNeighbor(_friend, _wire, _at);
     final start = store.revision;
     expect(store.updateNeighbor(_friend, _wire), isFalse);

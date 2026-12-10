@@ -207,7 +207,7 @@ class CompanionSocialState {
     this.homecoming,
     this.visitFailure,
     this.pace = const SocialPace(),
-    this.sharePulse = true,
+    this.sharePulse = false,
     this.hidden = false,
   });
 

@@ -174,6 +174,8 @@ void main() {
     addTearDown(container.dispose);
     final room = container.listen(companionSocialProvider, (_, _) {});
     addTearDown(room.close);
+    // 知遥 Next：默认不分享心跳，这条用例测的是分享时不再轮询信箱。
+    await container.read(companionSocialProvider.notifier).setSharePulse(true);
     await controller.settle();
     final beforeOpening = inboxGets;
 

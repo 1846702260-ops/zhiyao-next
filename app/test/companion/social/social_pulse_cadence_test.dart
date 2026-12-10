@@ -6,7 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 void main() {
   late SocialStore store;
   setUp(() {
-    store = SocialStore(sqlite3.openInMemory());
+    store = SocialStore(sqlite3.openInMemory())..setSharePulse(true);
     addTearDown(store.close);
   });
 
