@@ -176,7 +176,7 @@ class UsageLedger {
       if (json is! Map<String, Object?>) return UsageLedger();
       final days = json['days'];
       final plugins = json['lastPlugins'];
-      return UsageLedger(
+      final ledger = UsageLedger(
         days: {
           if (days is Map<String, Object?>)
             for (final MapEntry(:key, :value) in days.entries)
@@ -184,6 +184,8 @@ class UsageLedger {
         },
         lastPlugins: plugins is int && plugins >= 0 ? plugins : 0,
       );
+      ledger.egressFrom = json['egressFrom'] as String?;
+      return ledger;
     } on FormatException {
       return UsageLedger();
     }
@@ -195,9 +197,16 @@ class UsageLedger {
   /// from it.
   int lastPlugins;
 
+  /// 知遥 Next（N1 收口）：外发起点日（`yyyy-MM-dd`）。
+  ///
+  /// 主人关掉上报时置为当日：本地记录原样保留，但当日及更早的待发日不再
+  /// 外发，重新开启后也不会被补传。`null` 表示不设下限。
+  String? egressFrom;
+
   String encode() => jsonEncode({
     'days': {for (final MapEntry(:key, :value) in days.entries) key: value.toJson()},
     'lastPlugins': lastPlugins,
+    'egressFrom': egressFrom,
   });
 
   UsageDayRecord _today(DateTime now) => days.putIfAbsent(usageDay(now), () => UsageDayRecord(plugins: lastPlugins));
@@ -243,9 +252,10 @@ class UsageLedger {
       final day = _parseDay(key);
       return day == null || day.isBefore(oldest) || record.tries >= usageMaxTries;
     });
+    final from = egressFrom;
     return [
       for (final key in days.keys)
-        if (_parseDay(key)!.isBefore(today)) key,
+        if (_parseDay(key)!.isBefore(today) && (from == null || key.compareTo(from) >= 0)) key,
     ]..sort();
   }
 

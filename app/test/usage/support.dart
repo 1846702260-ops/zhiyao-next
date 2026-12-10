@@ -57,6 +57,10 @@ class NoPhone extends PhoneChannel {
 
 const testDevice = UsageDevice(app: '0.9.9', build: 10301000, sdk: 34, abi: 'arm64-v8a', maker: 'vivo');
 
+/// 测试端点：只在用例里出现，产品默认不配置。
+final testUsageEndpoint = Uri.parse('https://usage.test/api/usage/v1');
+final testUsageV4Endpoint = Uri.parse('https://usage.test/api/usage/v4');
+
 /// Everything usage statistics reach for, faked: [clock], [http], the
 /// phone, and the app coming to the front through [onResumes].
 List<Override> usageOverrides({
@@ -90,4 +94,10 @@ List<Override> usageOverrides({
     ),
   ),
   phoneChannelProvider.overrideWithValue(phone ?? NoPhone()),
+  // 知遥 Next（N1）：产品默认**不带任何端点**（没有主人自建端点就不外发），
+  // 构建常量在测试里恒为空。用例断言的是「端点已配置且主人已授权」时的协议行为，
+  // 所以这里给一个环回测试端点；「默认无端点即不发」由 defaults 用例单独守。
+  // 放在末尾：前面几项的位置被个别用例按下标替换，不能被挤动。
+  usageEndpointProvider.overrideWithValue(testUsageEndpoint),
+  usageV4EndpointProvider.overrideWithValue(testUsageV4Endpoint),
 ];

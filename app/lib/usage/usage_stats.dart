@@ -133,6 +133,13 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   Future<void> _writes = Future.value();
   Future<void>? _sending;
 
+  /// 知遥 Next（N1 收口）：外发代次。
+  ///
+  /// 上游靠「关掉时换掉 `_ledger` 实例」让挂起的发送失效；现在账本不换了
+  /// （本地明细要留下），改用代次：关掉的瞬间递增，正在等待的请求返回后
+  /// 就不再继续降级重发或发下一天，整轮立即作废。
+  int _egress = 0;
+
   /// What was last written, so an unchanged ledger isn't written again.
   (String, String?, DateTime?, DateTime?, String?)? _saved;
 
@@ -165,7 +172,10 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!ref.mounted) return;
-      final enabled = prefs.getBool(enabledKey) ?? true;
+      // 知遥 Next（N1 收口）：默认 **false**（上游为 true，开箱即报）。
+      // 授权只来自主人明确的持久同意，不默认上报。
+      final enabled = prefs.getBool(enabledKey) ?? false;
+      UsageBuild.egressAuthorized = enabled;
       DateTime? time(String key) => switch (prefs.getInt(key)) {
         final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
         null => null,
@@ -173,7 +183,9 @@ class UsageStatsController extends Notifier<UsageStatsState> {
       // The v4 daily activity survives the switch: only its other rows are off.
       _v4 = UsageV4Ledger.decode(prefs.getString(v4LedgerKey));
       _v4Saved = _v4.encode();
-      if (enabled) {
+      // 知遥 Next（N1 收口）：本地账本**始终加载**，与是否外发无关；
+      // 主人关掉上报不应丢掉自己的本地用量记录。
+      {
         _ledger = UsageLedger.decode(prefs.getString(daysKey));
         _iid = prefs.getString(iidKey);
         _iidSince = time(iidSinceKey);
@@ -442,9 +454,10 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     unawaited(foreground());
   }
 
-  /// 发送匿名使用统计. Off drops the full statistics and their local data at
-  /// once; Android's daily activity keeps going, carrying just the foreground
-  /// flags (see [observesDaily]).
+  /// 开关是否**外发**匿名使用统计。
+  ///
+  /// 知遥 Next（N1 收口）：关闭只停外发，**本地账本与本地统计一律保留**；
+  /// 也不再存在「关掉后 Android 仍报日活」的行为（见 [observesDaily]）。
   Future<void> setEnabled(bool enabled) async {
     await _loaded;
     if (!ref.mounted) return;
@@ -452,34 +465,43 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     // 否则会出现「开关打开但 maySend 仍 false」或反之的不一致。
     UsageBuild.egressAuthorized = enabled;
     final local = !enabled && _v4Platform && UsageBuild.active ? ref.read(localConnectionProvider).value?.client : null;
+    // 先把手上待写的改动落盘，再改开关：关掉时若只取消计时器，
+    // 最后一段本地用量就永远写不进磁盘（这正是「不丢未落盘记录」要守的点）。
+    _flushSaves();
+    final wasEnabled = state.enabled;
     state = state.copyWith(enabled: enabled, noticed: true);
-    String? daily;
+    // 知遥 Next（N1 收口）：关闭上报**只断开外发**，不销毁本地数据。
+    // 上游原实现会 `_ledger = UsageLedger()`、`prefs.remove(daysKey…)`，
+    // 并把 v4 账本裁成 `onlyDaily()`，等于把主人自己的明细一起删掉。
+    // 现改为：账本整份保留，只用 `egressFrom` 把当日及更早的待发日切断。
+    // 关掉时切一次，重新打开时再切一次——关掉期间本地记账照常进行，
+    // 那些日同样属于「未授权」，不能在打开后补传出去。
+    final today = _now();
     if (!enabled) {
-      _cancelSaveTimers();
-      _ledger = UsageLedger();
-      _iid = null;
-      _iidSince = null;
       _failedAt = null;
       _closedDay = null;
-      _device = null;
-      _saved = null;
-      _v4 = _v4.onlyDaily();
-      daily = _v4.encode();
-      _v4Saved = daily;
       _v4Failed = null;
       _v4ClosedDay = null;
+      // 挂起中的那一轮立即作废（见 [_egress]）。
+      _egress++;
       if (local != null) unawaited(_syncEngineUsage(local, false));
+    }
+    if (!enabled || !wasEnabled) {
+      _ledger.egressFrom = usageDay(today);
+      _v4.egressFrom = usageV4Day(today);
     }
     await _write((prefs) async {
       await prefs.setBool(enabledKey, enabled);
       await prefs.setBool(noticedKey, true);
       if (!enabled) {
-        for (final key in [daysKey, iidKey, iidSinceKey, failedAtKey, closedDayKey]) {
-          await prefs.remove(key);
-        }
-        if (daily != null) await prefs.setString(v4LedgerKey, daily);
+        // 只删「待重试/已闭日」这类外发状态，**保留 daysKey/iidKey/v4LedgerKey**。
+        await prefs.remove(failedAtKey);
+        await prefs.remove(closedDayKey);
       }
     });
+    // 账本不再被裁剪：这里写回的是完整明细 + 切断标记。
+    _save();
+    await _saveV4();
     if (enabled) unawaited(foreground());
   }
 
@@ -593,7 +615,8 @@ class UsageStatsController extends Notifier<UsageStatsState> {
 
   Future<void> _sendV4() async {
     final ledger = _v4;
-    bool live() => ref.mounted && identical(ledger, _v4) && observesDaily;
+    final gen = _egress;
+    bool live() => ref.mounted && gen == _egress && identical(ledger, _v4) && observesDaily;
     final now = _now();
     final today = usageV4Day(now);
     final endpoint = ref.read(usageV4EndpointProvider);
@@ -646,10 +669,12 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   Future<void> send() => _sending ??= _send().whenComplete(() => _sending = null);
 
   Future<void> _send() async {
-    // A run belongs to the ledger it started with: turning off replaces it,
-    // so off and on again while a request waits leaves the run nothing to do.
+    // A run belongs to the ledger and the egress generation it started with:
+    // switching off bumps the generation, so a request still in flight leaves
+    // the run nothing to do (no lower contract, no next day).
     final ledger = _ledger;
-    bool live() => ref.mounted && state.collecting && identical(_ledger, ledger);
+    final gen = _egress;
+    bool live() => ref.mounted && gen == _egress && state.collecting && identical(_ledger, ledger);
     if (!UsageBuild.active || !live()) return;
     final now = _now();
     if (_failedAt case final at? when !now.isBefore(at) && now.difference(at) < retryGap) return;

@@ -74,8 +74,13 @@ void main() {
     }
   }
 
-  Future<ProviderContainer> start(Map<String, Object> prefs) async {
-    SharedPreferences.setMockInitialValues(prefs);
+  Future<ProviderContainer> start(Map<String, Object> prefs, {bool enabled = true}) async {
+    // 知遥 Next（N1）：默认不上报。这些用例走的是「已授权」的真实 socket 协议，
+    // 故夹具按已授权起；「默认不发」由 defaults 用例守。
+    SharedPreferences.setMockInitialValues({
+      if (enabled) UsageStatsController.enabledKey: true,
+      ...prefs,
+    });
     final container = ProviderContainer(
       overrides: [
         usageClockProvider.overrideWithValue(() => now),

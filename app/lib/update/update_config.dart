@@ -136,9 +136,13 @@ class UpdateMirror {
   /// release files only has tagged releases' files (not `releases/latest`).
   Uri? rewrite(Uri url) {
     if (url.host != 'github.com') return null;
+    // 知遥 Next（N1 收口）：未配置仓库时 updateRepo 为空串，
+    // split('/') 只得到 1 个元素，访问 repo[1] 会抛 RangeError。
+    // 未配置即不重写任何地址。
+    final repo = updateRepo.split('/');
+    if (repo.length < 2 || repo[0].isEmpty || repo[1].isEmpty) return null;
     if (releases case final base?) {
       final segments = url.pathSegments;
-      final repo = updateRepo.split('/');
       final tagged =
           segments.length == 6 &&
           segments[0] == repo[0] &&
@@ -277,13 +281,17 @@ class UpdateSources {
   List<UpdateEndpoint> metadataEndpoints({String? preferred}) {
     final manifests = [
       if (feed case final feed?) UpdateEndpoint(id: 'feed', kind: EndpointKind.manifest, url: feed, mirrorId: null),
+      // 知遥 Next（N1 收口）：githubLatestAsset 未配置时为 null，
+      // 需先判空再交给 rewrite（其参数为非空 Uri）。
       for (final mirror in mirrors)
-        // 未配置 updateRepo 时 githubLatestAsset 返回 null：没有仓库就没有
-        // releases/latest/download 这个地址，此时不产生该 endpoint，
-        // 而不是把 null 传给要非空 Uri 的 rewrite。
         if (githubLatestAsset(updateManifestName) case final asset?)
           if (mirror.rewrite(asset) case final url?)
-            UpdateEndpoint(id: 'manifest:${mirror.id}', kind: EndpointKind.manifest, url: url, mirrorId: mirror.id),
+            UpdateEndpoint(
+              id: 'manifest:${mirror.id}',
+              kind: EndpointKind.manifest,
+              url: url,
+              mirrorId: mirror.id,
+            ),
     ];
     return [
       if (channel case final channel?)
@@ -295,10 +303,15 @@ class UpdateSources {
           headers: channel.headers,
         ),
       ...manifests.where((e) => !e.isAccelerator),
-      if (useGithubApi)
-        // githubLatestApi 同样是 Uri?：仓库没配就没有 api.github.com 这条路。
-        if (githubLatestApi case final api?)
-          UpdateEndpoint(id: 'api', kind: EndpointKind.githubApi, url: api, mirrorId: UpdateMirror.github.id),
+      // 知遥 Next（N1 收口）：未配置更新仓库时 githubLatestApi 为 null，
+      // 此时不产生 API 端点（而不是把 null 传给非空 url）。
+      if (useGithubApi && githubLatestApi != null)
+        UpdateEndpoint(
+          id: 'api',
+          kind: EndpointKind.githubApi,
+          url: githubLatestApi!,
+          mirrorId: UpdateMirror.github.id,
+        ),
       ..._preferFirst(manifests.where((e) => e.isAccelerator).toList(), (e) => e.id == preferred),
     ];
   }

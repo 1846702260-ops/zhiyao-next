@@ -798,10 +798,10 @@ void main() {
 
   test('an unissued token produces an invalid refusal that can be dismissed', () async {
     final invite = (await host.actions.createInvite())!;
-    // SocialInvite.link 是 Uri?（share worker 未配置时为空）。本用例要伪造
-    // 一个 token 被改过的邀请，必须先确认链接真的存在。
-    final link = invite.link!;
-    final parts = link.fragment.split('.');
+    // 知遥 Next（N1）：未配置社交源时 link 为 null；该用例需要真实链接才成立。
+    final link = invite.link;
+    expect(link, isNotNull, reason: '该用例要求已配置社交源（ZY_ISLAND_ORIGIN）');
+    final parts = link!.fragment.split('.');
     final token = base64Url.decode(base64Url.normalize(parts[4]));
     token[0] ^= 1;
     parts[4] = encodeSocialBase64(token);
