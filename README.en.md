@@ -9,7 +9,9 @@
 > (in-app *About → fork notice*).
 > Upstream brand art and mascots (Deepy, Whale girl, Pink fish) are **not** covered by AGPL-3.0 and are
 > **no longer bundled** by this fork — see [ASSETS.md](ASSETS.md).
-> iOS ships as a manual unsigned build, `Dsh-ZhiYao-1.8.2-EC0.1-unsigned.ipa`; Chinese overview in [README.md](README.md).
+> iOS ships as a manual unsigned build, `Dsh-ZhiYao-1.8.2-EC0.1-unsigned.ipa`, published in the private
+> [releases repo](https://github.com/1846702260-ops/zhiyao-next-releases/releases) (login required; unsigned, re-sign before installing);
+> Chinese overview in [README.md](README.md).
 
 
 <br>
@@ -185,7 +187,7 @@ The local engine uses compatible PRoot startup by default. Direct startup is off
 
 Model requests go to the provider you configure. During phone-control tasks, relevant screen text may be sent to the model, and vision-capable models may receive screenshots. Read the app's permission disclosure before enabling the feature.
 
-“Send anonymous usage statistics” is on by default. You can turn it off during onboarding or in Settings → Privacy and sharing. See [Troubleshooting](docs/guide/en/11-faq.md) for the fields collected and what happens when it is disabled. Review content before sharing it; recipients can save a copy of a shared link or file's contents.
+In this fork, “Send anonymous usage statistics” is **off by default**; turn it on during onboarding or in Settings → Privacy and sharing if you want to help improve the app. See [Troubleshooting](docs/guide/en/11-faq.md) for the fields collected and what happens when it is disabled. Review content before sharing it; recipients can save a copy of a shared link or file's contents.
 
 ## Risks and disclaimer
 
