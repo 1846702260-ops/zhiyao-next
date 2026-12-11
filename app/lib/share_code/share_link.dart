@@ -1,4 +1,4 @@
-// Share links (docs/design/share-codes.md).
+// Share links (docs/design/sharing.md).
 //
 //   dshgo://share/<kind>?p=<code>                app link, code inline
 //   dshgo://share/profile?gist=<id>&c=<sum>      a profile too large to inline
@@ -13,7 +13,7 @@ import '../share_hosted/hosted_config.dart' show legacyShareHostOrigin, shareHos
 import 'share_models.dart';
 
 /// The static landing page (site/share/), served by the share host next to
-/// hosted conversation links (docs/design/share-links.md). App Links would
+/// hosted conversation links (docs/design/sharing.md). App Links would
 /// also need the manifest and an assetlinks.json on that domain.
 /// 知遥 Next（N1 收口）：未配置托管分享源时为空串，
 /// 调用方必须按「分享链接不可用」处理，不得拼出相对路径。

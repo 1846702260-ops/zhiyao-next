@@ -209,8 +209,14 @@ def main():
     check("AppInfo.name = Dsh ZhiYao", "static const name = 'Dsh ZhiYao';" in app_info)
     check("AppInfo.shortName/wordmark = 知遥",
           "static const shortName = '知遥';" in app_info and "static const wordmark = shortName;" in app_info)
-    check("展示版本 = 1.8.1-EC0.1", "defaultValue: '1.8.1-EC0.1'" in app_info)
-    check("原生数字版本仍为 1.8.1+2（不带展示后缀）", "defaultValue: '1.8.1+2'" in app_info)
+    check("展示版本 = 1.8.2-EC0.1", "defaultValue: '1.8.2-EC0.1'" in app_info)
+    check("原生数字版本仍为 1.8.2+2（不带展示后缀）", "defaultValue: '1.8.2+2'" in app_info)
+    check("pubspec 版本与 AppInfo 一致（1.8.2+2）", "version: 1.8.2+2" in read(ROOT / "app" / "pubspec.yaml"))
+    # 官方渠道页必须说清「这是二创构建，不是官方渠道发的」，否则等于冒充官方
+    channels = read(ROOT / "app" / "lib" / "ui" / "onboarding" / "official_channels_page.dart")
+    check("官方渠道页有本仓二创说明", "shellOfficialForkNote" in channels,
+          "缺 shellOfficialForkNote：二创身份未声明")
+    check("官方渠道页指向原作官方坐标", "AppInfo.officialRepoUrl" in channels and "AppInfo.officialWebsiteUrl" in channels)
     check("启动动画字标与正式名解耦",
           "launchWordmark = 'DSH Go'" in app_info, "启动动画若跟随正式名会溢出/破版")
 

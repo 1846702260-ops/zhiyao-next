@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
@@ -18,8 +19,10 @@ import 'android_features.dart';
 import 'app_info.dart';
 import 'connection_state.dart';
 import 'market_sidecar.dart';
+import 'market_stats.dart';
 
 export 'market_sidecar.dart';
+export 'market_stats.dart' show MarketSort;
 import 'read_list_cache.dart';
 import 'read_list_identity.dart';
 import 'runtime_capabilities_state.dart';
@@ -38,13 +41,13 @@ part 'plugins/plugin_install_queue.dart';
 /// it works on hosts without the experimental `pluginMarket` bundle and over
 /// the relay.
 
-/// Default market: dshfind's format-1 index (attribution "数据来自 dshfind").
-/// 知遥 Next（N1 收口，按 #7576758523）：恢复原版第三方市场索引，主人打开
-/// 市场页时才读取；构建期可用 `--dart-define=ZY_DSHFIND_INDEX=` 置空停用。
-const dshfindIndexUrl = String.fromEnvironment(
-  'ZY_DSHFIND_INDEX',
-  defaultValue: 'https://api.dshfind.com/market/dsh-index.json',
-);
+/// Default community discovery index: DSH Market Pro (MIT, Bruce Van).
+/// 知遥 Next：两个社区索引都是「打开市场页才读」的，不随启动请求；
+/// 用户在页内可切换来源（[CommunityMarketSource]），不默认上传任何个人内容。
+const dshMarketProIndexUrl = 'https://dsh-market-pro.com/index.json';
+
+/// Alternate community discovery index: dshfind's format-1 index.
+const dshfindIndexUrl = 'https://api.dshfind.com/market/dsh-index.json';
 
 /// Profile `dsh web` runs with; the app starts every host it drives that way.
 const pluginProfile = 'web';

@@ -119,7 +119,7 @@ void main() {
       testWidgets('author profiles fit 360dp at 1.3x in $locale $brightness', (tester) async {
         await pump(tester, locale: locale, brightness: brightness, scale: 1.3);
         final english = locale == AppLocale.en;
-        expect(find.text('1.8.1-EC0.1 (2)'), findsOneWidget);
+        expect(find.text('1.8.2-EC0.1 (2)'), findsOneWidget);
         expect(find.byKey(const ValueKey('settings-star')), findsOneWidget);
 
         final authorHeading = find.text(english ? 'Original author of DSH Go' : 'DSH Go 原作者');
@@ -352,7 +352,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('stargazer-verify-primary')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
-    expect(find.text('第 42 号鲸屿'), findsOneWidget);
+    expect(find.textContaining('第 42 号鲸屿 · @flyingfish_dev'), findsOneWidget);
     expect(store.writes.last.finished, isTrue);
 
     // Close stage -> the AboutPage row now carries the island number.

@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -163,8 +164,17 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   @override
   UsageStatsState build() {
     _loaded = _load();
-    // 知遥 Next（N1 收口）：本地记账始终启用，与外发授权解耦。
-    _watch();
+    // 本地记账的防抖写盘可以被**任何**一次操作触发（不限于 [_watch] 那条
+    // 外发路径），所以取消必须无条件挂上：否则页面销毁后 2 s 的防抖计时器
+    // 留在那儿，测试会报「widget 树已销毁仍有定时器」。
+    ref.onDispose(_cancelSaveTimers);
+    // 知遥 Next（N1 收口）：本地记账与外发授权解耦。
+    //
+    // 上游只在 [UsageBuild.active]（构建期配了端点）时监听引擎状态；本仓的本地
+    // 记账也要引擎启停事件，所以条件放宽到「发行构建或配了端点」。测试与调试
+    // 构建两边都不成立：那里没有 `dsh/runtime/events` 的原生实现，监听会立刻
+    // 抛平台异常，而这两类构建也不需要后台记账。
+    if (UsageBuild.active || kReleaseMode) _watch();
     return const UsageStatsState();
   }
 
@@ -527,6 +537,9 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   /// that haven't gone out yet go now.
   Future<void> foreground() async {
     // 知遥 Next（N1 收口）：本地记账始终执行；外发由下方 maySend 把关。
+    // 与 [build] 同一闸门：测试与调试构建既没有原生引擎通道，也不该留悬挂
+    // 定时器，直接返回（上游这里只看端点，因为它的记账完全属于外发路径）。
+    if (!(UsageBuild.active || kReleaseMode)) return;
     await _loaded;
     if (!ref.mounted) return;
     final full = state.egressing;
@@ -594,6 +607,9 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   }
 
   void _scheduleSave() {
+    // 已销毁就不再排盘：异步记账可能在 dispose 之后才回来，那时新建的定时器
+    // 没有 dispose 钩子可取消，测试里会表现成「widget 树已销毁仍有定时器」。
+    if (!ref.mounted) return;
     if (_saveTimer != null) return;
     _saveTimer = Timer(saveDebounce, () {
       _saveTimer = null;
@@ -602,6 +618,7 @@ class UsageStatsController extends Notifier<UsageStatsState> {
   }
 
   void _scheduleV4Save() {
+    if (!ref.mounted) return;
     if (_v4SaveTimer != null) return;
     _v4SaveTimer = Timer(saveDebounce, () {
       _v4SaveTimer = null;

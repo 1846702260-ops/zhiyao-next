@@ -10,18 +10,18 @@ import '../l10n/l10n.dart';
 /// 展示版本 = 「上游正式版本-EC二创版本」；原生数字版本仍走 [version]，
 /// 不把展示后缀塞进 iOS 数字字段，也不破坏 semver 解析。
 abstract final class AppInfo {
-  /// The numeric version the platform stores: `1.8.1+2`.
-  /// `CFBundleShortVersionString` stays `1.8.1`, `CFBundleVersion` is the build number (2).
-  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '1.8.1+2');
+  /// The numeric version the platform stores: `1.8.2+2`.
+  /// `CFBundleShortVersionString` stays `1.8.2`, `CFBundleVersion` is the build number (2).
+  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '1.8.2+2');
 
-  /// The version people see: upstream release + fork revision, e.g. `1.8.1-EC0.1`.
+  /// The version people see: upstream release + fork revision, e.g. `1.8.2-EC0.1`.
   /// Display only: never parsed as semver, never used for signing or channel checks.
   static const displayVersion = String.fromEnvironment(
     'ZY_DISPLAY_VERSION',
-    defaultValue: '1.8.1-EC0.1',
+    defaultValue: '1.8.2-EC0.1',
   );
 
-  /// "Dsh ZhiYao (1.8.1-EC0.1)" — about page, diagnostics header, release notes.
+  /// "Dsh ZhiYao (1.8.2-EC0.1)" — about page, diagnostics header, release notes.
   static String get versionLabel => '$name ($displayVersion)';
 
   /// The app's formal name, as the phone shows it and everywhere in the app.
@@ -49,6 +49,19 @@ abstract final class AppInfo {
   /// This fork.
   static const forkOwner = '1846702260-ops';
   static const forkProjectUrl = 'https://github.com/1846702260-ops/zhiyao-next';
+  /// This fork's iOS builds. The release repo is private, so opening the link
+  /// needs a GitHub login with access — the About page says so.
+  static const forkReleasesRepo = '$forkOwner/zhiyao-next-releases';
+  static const forkReleasesUrl = 'https://github.com/$forkOwner/zhiyao-next-releases/releases';
+
+  /// The upstream author's own profiles. The anti-piracy page lists them so a
+  /// person can check the real channel; they are not this fork's accounts, and
+  /// this fork does not run any.
+  static const authorBilibiliName = 'ccchimneyyy';
+  static const authorBilibiliUrl = 'https://b23.tv/9WBns6Y';
+  static const authorXHandle = '@cccch1mneyyyy';
+  static const authorXUrl = 'https://x.com/cccch1mneyyyy';
+  static const authorGithubUrl = 'https://github.com/$author';
 
   /// Required wording: the app is built on DSH but is not an official DeepSeek product.
   /// Shown on the About and licence pages.
@@ -56,6 +69,21 @@ abstract final class AppInfo {
 
   /// The line under the wordmark (welcome page, about page).
   static String get slogan => appL10n.appSlogan;
+
+  /// Where the *upstream* project publishes and where it points people: the
+  /// onboarding 「官方渠道」 page shows these, so a fork must not put its own
+  /// coordinates here — this is the original author's channel, not ours. Our
+  /// own source and releases are [forkProjectUrl] / [forkReleasesUrl].
+  ///
+  /// Written out on purpose: this fork has **no default update source**
+  /// (`updateRepo` / `updateMirrorOrigin` are empty unless a build passes them,
+  /// so a fork never auto-updates itself back to the upstream package), and
+  /// that setting must not blank the anti-piracy page.
+  static const officialRepo = 'ccch1mneyyy/dsh-go';
+  static const officialRepoHost = 'github.com/$officialRepo';
+  static const officialRepoUrl = 'https://github.com/$officialRepo';
+  static const officialWebsiteHost = 'go.chimneys.ai';
+  static const officialWebsiteUrl = 'https://$officialWebsiteHost';
 
   static const deepseekPlatform = 'https://platform.deepseek.com/api_keys';
   /// 知遥 Next（N1 收口，按 #7576758523）：恢复原版远程控制台入口。

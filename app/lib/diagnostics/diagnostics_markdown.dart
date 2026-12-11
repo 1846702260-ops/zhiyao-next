@@ -105,7 +105,7 @@ void _environment(StringBuffer b, DiagnosticsSnapshot s) {
   final manifest = s.native.manifest;
   b
     ..writeln('## 环境')
-    // 展示版本在前（1.8.1-EC0.1），随后是平台记录的原生数字版本。
+    // 展示版本在前（1.8.2-EC0.1），随后是平台记录的原生数字版本。
     ..writeln('- App：${_join([AppInfo.displayVersion, app['versionName'], app['versionCode']?.toString()])}')
     ..writeln('- 设备：${_join([device['manufacturer'], device['brand'], device['model'], _android(device)], mono: true)}')
     ..writeln('- 设备资源：${_join([_mb(device['memoryMb'], '内存'), _mb(device['freeStorageMb'], '剩余存储')])}')

@@ -151,7 +151,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zhiyao-unsigned-ipa
-          # 文件名带展示版本（Dsh-ZhiYao-1.8.1-EC0.1-unsigned.ipa），
+          # 文件名带展示版本（Dsh-ZhiYao-1.8.2-EC0.1-unsigned.ipa），
           # 用通配符，升级时不必改 workflow。
           path: |
             build/zhiyao/*.ipa

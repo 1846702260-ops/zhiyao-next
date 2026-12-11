@@ -3,38 +3,75 @@
 手机上的 DeepSeek Harness 客户端。本仓是 [DSH Go](https://github.com/ccch1mneyyy/dsh-Go) 的二创版本，
 正式名 **Dsh ZhiYao**，中文环境显示「知遥」。
 
-- 展示版本：`1.8.1-EC0.1`（原生版本仍为 `1.8.1+2`，`CFBundleShortVersionString` / `versionName` 不带展示后缀）
-- 上游：https://github.com/ccch1mneyyy/dsh-Go
-- 许可证：AGPL-3.0（见 [LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md)
-- 本仓：https://github.com/1846702260-ops/zhiyao-next
+| | |
+|---|---|
+| 展示版本 | `1.8.2-EC0.1`（原生 `1.8.2+2`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
+| 上游正式版 | [DSH Go `v1.8.2`](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.8.2)（`2a5a8514`，2026-12-10） |
+| 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md) |
+| 本仓 | https://github.com/1846702260-ops/zhiyao-next |
+| iOS 发行 | 私有仓 [zhiyao-next-releases](https://github.com/1846702260-ops/zhiyao-next-releases/releases) |
 
-## 与上游的关系
+## 用途与范围
 
-本仓基于 DSH Go 源码二次开发，用于个人学习、技术探索与 DIY 实践，**不是**原作者发布的版本，**也不是**
-DeepSeek 官方客户端。原作者的署名、上游项目链接、AGPL-3.0 版权声明与第三方许可全部保留：
-见 App 内「关于」页的「二创说明」。
+本仓用于个人学习、技术探索与 DIY 实践：在上游 DSH Go 的基础上做定制化改造（品牌、界面、
+中文文案、构建链），并自行出 iOS 未签名包。
 
-## 素材边界
+**这不是原作者发布的版本，也不是 DeepSeek 官方客户端。** 原作者的署名、上游项目链接、
+AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → 二创说明」与「官方渠道」页
+（后者只列原作官方渠道，本仓源码与发行不冒充官方）。
 
-上游的品牌标识与吉祥物（Deepy 小鲸鱼、鲸娘、小粉鱼）**不在 AGPL-3.0 授权范围内**，版权归
-ccch1mneyyy（DSH-TUI）。因此：
+## 下载 iOS 包
 
-- 这些素材**不随本仓的发行包分发**：`app/pubspec.yaml` 不再打包 `assets/pets/deepy-whale|whale-girl|pink-fish`，
-  也不再打包鲸娘贴纸 `assets/star/`；
-- 宠物系统保留：内置一只本仓自有的中性宠物，用户也可以导入自己的宠物包；
-- 求 Star 弹窗改用代码绘制的插图，不再使用上游贴纸。
+发行包放在**私有**仓的 Releases，需要 GitHub 登录且对该仓有权限：
+
+- 发行仓：https://github.com/1846702260-ops/zhiyao-next-releases
+- 资产：`Dsh-ZhiYao-1.8.2-EC0.1-unsigned.ipa` + 同名 `.sha256`
+- 形态：**未签名** IPA。安装前需自行用开发者证书重签（Sideloadly / Xcode / TrollStore 等），
+  签名证书与描述文件不进仓库、也不随包提供
+- 校验：下载后用 `.sha256` 比对，或 `shasum -a 256 Dsh-ZhiYao-*.ipa`
+
+构建产物同时会作为该次 Actions run 的 artifact 保留一段时间；持久下载以 Release 为准，
+不发版覆盖旧资产。
+
+## 源码与版本对应
+
+版本规则：展示版本 = `上游正式版本-EC二创版本`，原生数字字段只写上游正式版本与构建号。
+每个发行版在发行说明里写明对应源码 commit。
+
+| 发行版本 | 源码 |
+|---|---|
+| `1.8.2-EC0.1` | 本仓分支 `e/integration-182`（整合上游 `v1.8.2` + EC0.1 品牌整改） |
+| `1.8.1-EC0.1`（源码候选，未出包） | `e/ec01-brand` @ `c4355e7` |
+| `1.8.1`（首个可装包） | `main` @ `9b0ac08` |
+
+`main` 是日常主线；发行源码若尚未合并回 `main`，上表会写明分支与 commit，以表为准。
+
+## 与上游的差异（摘要）
+
+- 品牌：正式名 Dsh ZhiYao、中文「知遥」；上游品牌图形与吉祥物不随包分发（见下）
+- 素材：`assets/pets/deepy-whale|whale-girl|pink-fish` 与鲸娘贴纸 `assets/star/` 不打包；
+  内置一只本仓自有的中性宠物 `spark`（`app/tool/make_spark_pet.py` 程序绘制），
+  宠物系统与用户自建宠物包导入保留
+- 图标：使用本仓自制主图标，保留上游的四套图标切换机制
+- 求 Star 弹窗：代码绘制插图，不用上游贴纸；星标验证仍只认上游 stargazers，入口跳上游项目页
+- 隐私：不默认上传个人内容与遥测；自动接待、串门记忆等对外分享按用户明确选择开启
 
 完整清单与残留说明见 [ASSETS.md](ASSETS.md)。
 
-## iOS 未签名包
+## 构建
 
-iOS 构建走手动 workflow（`.github/workflows/ios-unsigned.yml`，仅 `workflow_dispatch`），产物：
+iOS（未签名，需 macOS + Xcode）：
 
+```bash
+# 本地：先装 Flutter 3.x，再
+bash tooling/ios/zhiyao-build.sh          # 产物 build/zhiyao/Dsh-ZhiYao-<展示版本>-unsigned.ipa
+python3 tooling/ios/check-brand.py        # 品牌/素材/命名门禁
 ```
-Dsh-ZhiYao-1.8.1-EC0.1-unsigned.ipa
-```
 
-未签名，需自行用开发者证书重签后安装；真机行为以实测为准。构建脚本与品牌门禁在 `tooling/ios/`。
+云端：`.github/workflows/ios-unsigned.yml`，仅 `workflow_dispatch`，`macos-26` 单 job。
+构建前会校验引擎与 SDK 版本、跑品牌门禁，产物含 `.sha256` 与 `archive-info.txt`。
+
+Android 与上游一致（`docs/release.md`）；本仓不发布 Android 包。
 
 ## 其它文档
 
