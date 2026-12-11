@@ -12390,10 +12390,11 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get whaleIslandCardLitPendingSubtitle => 'The warm lamp is lit · Sync your global island number';
+  String get whaleIslandCardLitPendingSubtitle =>
+      'The warm lamp is lit · Sync the island number issued by upstream DSH Go';
 
   @override
-  String get whaleIslandOneTapStarCta => 'Star on GitHub & claim your island';
+  String get whaleIslandOneTapStarCta => 'Star upstream DSH Go & claim your island number';
 
   @override
   String whaleIslandVerifyNowSignedIn(String login) {
@@ -12409,7 +12410,7 @@ class L10nEn extends L10n {
 
   @override
   String get whaleIslandReturnGuideSignIn =>
-      'Once you\'ve starred, connect GitHub in one step to claim your unique number';
+      'Once you\'ve starred the upstream, connect GitHub in one step to claim the number it issues';
 
   @override
   String whaleIslandDaysTogether(int days) {
@@ -12477,10 +12478,10 @@ class L10nEn extends L10n {
   String get whaleIslandSettingsEntryTitle => 'Whale Island · 3D Diorama';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => 'Star to claim your own number';
+  String get whaleIslandSettingsEntryUnlit => 'Star the upstream to claim a number';
 
   @override
-  String get whaleIslandEntryValueUnlit => 'Star to claim';
+  String get whaleIslandEntryValueUnlit => 'Star upstream';
 
   @override
   String whaleIslandSettingsEntryLit(int serial) {

@@ -11732,10 +11732,10 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取你的全球鲸屿编号';
+  String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取原作 DSH Go 发放的鲸屿编号';
 
   @override
-  String get whaleIslandOneTapStarCta => '一键前往点 Star，领取我的专属鲸屿';
+  String get whaleIslandOneTapStarCta => '去原作 DSH Go 点 Star，领取鲸屿编号';
 
   @override
   String whaleIslandVerifyNowSignedIn(String login) {
@@ -11749,7 +11749,7 @@ class L10nZh extends L10n {
   String get whaleIslandReturnGuideSignedIn => '点完 Star 切回应用，将自动为你核验并刻上专属编号';
 
   @override
-  String get whaleIslandReturnGuideSignIn => '点完 Star 回来后，一步连接 GitHub 即可领取全球唯一编号';
+  String get whaleIslandReturnGuideSignIn => '点完原作 Star 回来后，一步连接 GitHub 即可领取原作发放的编号';
 
   @override
   String whaleIslandDaysTogether(int days) {
@@ -11809,10 +11809,10 @@ class L10nZh extends L10n {
   String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => '点 Star 领取专属编号';
+  String get whaleIslandSettingsEntryUnlit => '去原作点 Star 领取编号';
 
   @override
-  String get whaleIslandEntryValueUnlit => '点 Star 领取';
+  String get whaleIslandEntryValueUnlit => '去原作点 Star';
 
   @override
   String whaleIslandSettingsEntryLit(int serial) {

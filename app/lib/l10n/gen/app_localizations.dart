@@ -21789,13 +21789,13 @@ abstract class L10n {
   /// No description provided for @whaleIslandCardLitPendingSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'暖灯已亮 · 同步领取你的全球鲸屿编号'**
+  /// **'暖灯已亮 · 同步领取原作 DSH Go 发放的鲸屿编号'**
   String get whaleIslandCardLitPendingSubtitle;
 
   /// No description provided for @whaleIslandOneTapStarCta.
   ///
   /// In zh, this message translates to:
-  /// **'一键前往点 Star，领取我的专属鲸屿'**
+  /// **'去原作 DSH Go 点 Star，领取鲸屿编号'**
   String get whaleIslandOneTapStarCta;
 
   /// No description provided for @whaleIslandVerifyNowSignedIn.
@@ -21819,7 +21819,7 @@ abstract class L10n {
   /// No description provided for @whaleIslandReturnGuideSignIn.
   ///
   /// In zh, this message translates to:
-  /// **'点完 Star 回来后，一步连接 GitHub 即可领取全球唯一编号'**
+  /// **'点完原作 Star 回来后，一步连接 GitHub 即可领取原作发放的编号'**
   String get whaleIslandReturnGuideSignIn;
 
   /// No description provided for @whaleIslandDaysTogether.
@@ -21927,13 +21927,13 @@ abstract class L10n {
   /// No description provided for @whaleIslandSettingsEntryUnlit.
   ///
   /// In zh, this message translates to:
-  /// **'点 Star 领取专属编号'**
+  /// **'去原作点 Star 领取编号'**
   String get whaleIslandSettingsEntryUnlit;
 
   /// No description provided for @whaleIslandEntryValueUnlit.
   ///
   /// In zh, this message translates to:
-  /// **'点 Star 领取'**
+  /// **'去原作点 Star'**
   String get whaleIslandEntryValueUnlit;
 
   /// No description provided for @whaleIslandSettingsEntryLit.

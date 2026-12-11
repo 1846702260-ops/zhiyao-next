@@ -6954,8 +6954,8 @@
       }
     }
   },
-  "whaleIslandCardLitPendingSubtitle": "暖灯已亮 · 同步领取你的全球鲸屿编号",
-  "whaleIslandOneTapStarCta": "一键前往点 Star，领取我的专属鲸屿",
+  "whaleIslandCardLitPendingSubtitle": "暖灯已亮 · 同步领取原作 DSH Go 发放的鲸屿编号",
+  "whaleIslandOneTapStarCta": "去原作 DSH Go 点 Star，领取鲸屿编号",
   "whaleIslandVerifyNowSignedIn": "已点过 Star？立即核验 @{login}",
   "@whaleIslandVerifyNowSignedIn": {
     "placeholders": {
@@ -6966,7 +6966,7 @@
   },
   "whaleIslandVerifyNowConnect": "已点过 Star？连接 GitHub 立即领取",
   "whaleIslandReturnGuideSignedIn": "点完 Star 切回应用，将自动为你核验并刻上专属编号",
-  "whaleIslandReturnGuideSignIn": "点完 Star 回来后，一步连接 GitHub 即可领取全球唯一编号",
+  "whaleIslandReturnGuideSignIn": "点完原作 Star 回来后，一步连接 GitHub 即可领取原作发放的编号",
   "whaleIslandDaysTogether": "同行 {days} 天",
   "@whaleIslandDaysTogether": {
     "placeholders": {
@@ -7008,8 +7008,8 @@
     }
   },
   "whaleIslandSettingsEntryTitle": "鲸屿 · 专属 3D 小屋",
-  "whaleIslandSettingsEntryUnlit": "点 Star 领取专属编号",
-  "whaleIslandEntryValueUnlit": "点 Star 领取",
+  "whaleIslandSettingsEntryUnlit": "去原作点 Star 领取编号",
+  "whaleIslandEntryValueUnlit": "去原作点 Star",
   "whaleIslandSettingsEntryLit": "第 {serial} 号鲸屿 · 进入 360° 盒庭",
   "@whaleIslandSettingsEntryLit": {
     "placeholders": {

@@ -11,19 +11,22 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/app_info.dart';
 import '../../state/easter_egg_state.dart';
+import '../../state/star_prompt.dart' show starLinkOpenerProvider;
 import '../../state/stargazer_verify_state.dart';
 import '../../state/workshop_account_state.dart';
 import '../../whale_island/whale_island_client.dart'
     show WhaleIslandClaimError, formatWhaleIslandSerialDigits, whaleIslandTotalClaimedProvider;
 import '../../whale_island/whale_island_dna.dart';
 import '../whale_island/whale_island_stage_sheet.dart';
-import '../star/star_prompt_dialog.dart' show openStarProject;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
@@ -269,13 +272,32 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
     }
   }
 
+  /// The Whale Island serial comes from the upstream project's own star
+  /// programme, and its verifier checks that repository's stargazers. So this
+  /// button must open `ccch1mneyyy/dsh-go`, not this fork's repo: pointing it at
+  /// 知遥's own repo would promise a number the upstream will never issue
+  /// (#7619866717: the upstream service must be named honestly).
   Future<void> _onOneTapStar() async {
     Feel.tap();
     setState(() => _awaitingGitHubStarReturn = true);
-    await openStarProject(
-      ProviderScope.containerOf(context, listen: false),
-      ScaffoldMessenger.maybeOf(context),
-    );
+    final url = Uri.parse(AppInfo.upstreamProjectUrl);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      if (await ref.read(starLinkOpenerProvider)(url)) return;
+    } catch (_) {
+      // Fall through to the clipboard, as the about-page links do.
+    }
+    var copied = true;
+    try {
+      await Clipboard.setData(ClipboardData(text: url.toString()));
+    } catch (_) {
+      copied = false;
+    }
+    if (messenger?.mounted ?? false) {
+      messenger!.showSnackBar(
+        SnackBar(content: Text(copied ? appL10n.shellBrowserUrlCopied : appL10n.stateBrowserOpenFailed)),
+      );
+    }
   }
 
   Future<void> _handleReturnFromGitHub() async {
