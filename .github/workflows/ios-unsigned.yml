@@ -147,15 +147,20 @@ jobs:
             exit 1
           fi
 
+      # 上传前先把目录打出来：artifact 里少了什么，日志能直接看见。
+      - name: List the build output
+        run: ls -la build/zhiyao
+
       - name: Keep the unsigned IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zhiyao-unsigned-ipa
-          path: |
-            build/zhiyao/ZhiYao-unsigned.ipa
-            build/zhiyao/ZhiYao-unsigned.ipa.sha256
-            build/zhiyao/archive-info.txt
-            build/zhiyao/brand-gate.json
+          # 文件名带展示版本（Dsh-ZhiYao-1.8.2-EC0.1-unsigned.ipa），
+          # 用通配符，升级时不必改 workflow。
+          # 整目录上传：只写 *.ipa 时，v4 的 glob 在部分 run 里只匹配到文本产物
+          # （run 48857165019 只上传了 2 个小文件，IPA 没进 artifact），
+          # 直接用目录最稳。
+          path: build/zhiyao/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
