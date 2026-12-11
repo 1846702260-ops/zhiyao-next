@@ -119,11 +119,11 @@ android {
     defaultConfig {
         applicationId = "io.github.ccch1mneyyy.dsh_app"
         if (variantSuffix.isNotEmpty()) applicationIdSuffix = variantSuffix
-        // 二创命名（#7620163468）：正式名 Dsh ZhiYao Go；中文环境由 iOS/Android 本地化显示「知遥」。
+        // 二创命名（#7624127225）：正式名 Dsh ZhiYao；中文环境由 iOS/Android 本地化显示「知遥」。
         manifestPlaceholders["appLabel"] = when {
-            runBuild -> "Dsh ZhiYao Go Run"
-            sideBuild -> "Dsh ZhiYao Go 测试"
-            else -> "Dsh ZhiYao Go"
+            runBuild -> "Dsh ZhiYao Run"
+            sideBuild -> "Dsh ZhiYao 测试"
+            else -> "Dsh ZhiYao"
         }
         // java.nio.file (symlinks while unpacking the rootfs) needs API 26.
         minSdk = 26

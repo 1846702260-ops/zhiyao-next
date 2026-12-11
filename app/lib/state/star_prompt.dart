@@ -35,7 +35,7 @@ final starPromptGateProvider = Provider<bool>((ref) => starPromptEnabled);
 
 /// Where 「去 GitHub 点 Star」 goes: this fork's own repository. Starring the
 /// upstream project would credit the wrong repository (#7619866717): the app is
-/// Dsh ZhiYao Go, and its star belongs to 1846702260-ops/zhiyao-next.
+/// Dsh ZhiYao, and its star belongs to 1846702260-ops/zhiyao-next.
 final starProjectPage = Uri.parse(AppInfo.forkProjectUrl);
 
 /// The numbers behind the prompt, with their reasons in the design note.

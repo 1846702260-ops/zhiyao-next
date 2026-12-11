@@ -111,7 +111,8 @@ const _halfHour = Duration(minutes: 30);
 /// Half an hour in: due.
 const _due = StarPromptRecord(used: _halfHour);
 
-final _github = Uri.parse('https://github.com/ccch1mneyyy/dsh-go');
+// The prompt's Star goes to this fork's repository (#7619866717), not upstream.
+final _github = Uri.parse('https://github.com/1846702260-ops/zhiyao-next');
 
 String _title(int hours) => lookupL10n(AppLocale.zhCN).starPromptTitle(hours);
 
@@ -274,10 +275,7 @@ Future<_Bench> _pumpDialog(
     ),
   );
   await tester.pump();
-  // Decoded for real (FakeAsync never finishes a decode), as the host does before it opens.
-  await tester.runAsync(
-    () => precacheImage(const AssetImage(StarPromptDialog.asset), tester.element(find.byType(Scaffold))),
-  );
+  // The picture is code drawn now: nothing to decode ahead of the dialog.
   await tester.tap(find.text('打开'));
   await tester.pump();
   return bench;
@@ -342,12 +340,12 @@ void main() {
     test('the first line tells the real time: half an hour, then whole hours', () {
       final zh = lookupL10n(AppLocale.zhCN);
       final en = lookupL10n(AppLocale.en);
-      expect(zh.starPromptTitle(0), '本鱼已经在 DSH Go 里陪你半个小时啦⁠~');
-      expect(zh.starPromptTitle(1), '本鱼已经在 DSH Go 里陪你一个小时啦⁠~');
-      expect(zh.starPromptTitle(5), '本鱼已经在 DSH Go 里陪你 5 个小时啦⁠~');
-      expect(en.starPromptTitle(0), 'I’ve kept you company in DSH Go for half an hour now~');
-      expect(en.starPromptTitle(1), 'I’ve kept you company in DSH Go for an hour now~');
-      expect(en.starPromptTitle(6), 'I’ve kept you company in DSH Go for 6 hours now~');
+      expect(zh.starPromptTitle(0), '本鱼已经在 知遥 里陪你半个小时啦⁠~');
+      expect(zh.starPromptTitle(1), '本鱼已经在 知遥 里陪你一个小时啦⁠~');
+      expect(zh.starPromptTitle(5), '本鱼已经在 知遥 里陪你 5 个小时啦⁠~');
+      expect(en.starPromptTitle(0), 'I’ve kept you company in ZhiYao for half an hour now~');
+      expect(en.starPromptTitle(1), 'I’ve kept you company in ZhiYao for an hour now~');
+      expect(en.starPromptTitle(6), 'I’ve kept you company in ZhiYao for 6 hours now~');
     });
 
     test('keeps through JSON; the earlier prompt’s record keeps only whether it was finished', () {
@@ -392,7 +390,7 @@ void main() {
       await bench.settle();
       expect(bench.showing, isTrue);
       expect(find.text(_title(0)), findsOneWidget);
-      expect(find.text('本鱼已经在 DSH Go 里陪你半个小时啦⁠~'), findsOneWidget);
+      expect(find.text('本鱼已经在 知遥 里陪你半个小时啦⁠~'), findsOneWidget);
       expect(bench.store.record, const StarPromptRecord(used: _halfHour, shows: 1, askedAt: _halfHour));
     });
 
@@ -531,7 +529,7 @@ void main() {
           }
           expect(bench.showing, isFalse);
         }
-        expect(find.text('本鱼已经在 DSH Go 里陪你 20 个小时啦⁠~'), findsNothing);
+        expect(find.text('本鱼已经在 知遥 里陪你 20 个小时啦⁠~'), findsNothing);
         expect(bench.store.record!.shows, StarPromptRules.maxShows);
         expect(bench.store.record!.finished, isFalse);
         final reads = bench.clock.reads;
@@ -574,10 +572,7 @@ void main() {
         expect(find.text(zh.starMonthTitle), findsOneWidget);
         expect(find.text(zh.starMonthBody), findsOneWidget);
         expect(find.text(zh.starMonthPlea), findsOneWidget);
-        expect(
-          find.byWidgetPredicate((w) => w is StarPicture && w.asset == StarPromptDialog.monthAsset),
-          findsOneWidget,
-        );
+        expect(find.byType(StarPicture), findsOneWidget);
         expect(bench.store.record!.month, isTrue);
         await bench.tap('star-later');
         await bench.use(const Duration(minutes: 1));
@@ -846,8 +841,8 @@ void main() {
     });
   });
 
-  group('设置 › 关于 DSH Go', () {
-    testWidgets('给 DSH Go 点个 star opens GitHub and ends the prompt', (tester) async {
+  group('设置 › 关于 知遥', () {
+    testWidgets('给 知遥 点个 star opens GitHub and ends the prompt', (tester) async {
       usePhoneSurface(tester);
       final bench = _Bench(tester, MemoryStarStore(_due), TestClock());
       await tester.pumpWidget(
@@ -865,7 +860,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final row = find.widgetWithText(SettingsTile, '给 DSH Go 点个 star');
+      final row = find.widgetWithText(SettingsTile, '给 知遥 点个 star');
       await tester.scrollUntilVisible(row, 300, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
       await tester.tap(row);
@@ -958,7 +953,7 @@ void main() {
       await _pumpDialog(tester, width: 360, height: 780, scale: 1.3, locale: const Locale('en'), hours: 6);
       await tester.pumpAndSettle();
       fits(tester);
-      expect(find.text('I’ve kept you company in DSH Go for 6 hours now~'), findsOneWidget);
+      expect(find.text('I’ve kept you company in ZhiYao for 6 hours now~'), findsOneWidget);
     });
 
     testWidgets('animations on: the whale bobs in and comes to rest at full size', (tester) async {

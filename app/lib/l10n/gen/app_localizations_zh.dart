@@ -3079,6 +3079,9 @@ class L10nZh extends L10n {
   String get botsPetSettings => '宠物设置';
 
   @override
+  String get botsPetSpark => '小星';
+
+  @override
   String get botsPetDeepy => 'Deepy 小鲸鱼';
 
   @override
@@ -11452,7 +11455,7 @@ class L10nZh extends L10n {
   String get hubTableTintNoneHint => '只剩网格线，最轻';
 
   @override
-  String get hubAbout => '关于 Dsh ZhiYao Go';
+  String get hubAbout => '关于 Dsh ZhiYao';
 
   @override
   String get hubAboutAuthor => 'DSH Go 原作者';
@@ -11474,13 +11477,13 @@ class L10nZh extends L10n {
 
   @override
   String get hubAboutForkBody =>
-      'Dsh ZhiYao Go（知遥）基于开源项目 DSH Go 二次开发，旨在个人学习、技术探索与 DIY 实践，非原作者或 DeepSeek 官方版本。感谢原作者及开源社区的贡献。本项目遵循 AGPL-3.0，保留原作版权与第三方许可。';
+      'Dsh ZhiYao（知遥）基于开源项目 DSH Go 二次开发，旨在个人学习、技术探索与 DIY 实践，非原作者或 DeepSeek 官方版本。感谢原作者及开源社区的贡献。本项目遵循 AGPL-3.0，保留原作版权与第三方许可。';
 
   @override
   String get hubAboutForkUpstream => '原作 · DSH Go（ccch1mneyyy）';
 
   @override
-  String get hubAboutForkThis => '二创 · Dsh ZhiYao Go（1846702260-ops）';
+  String get hubAboutForkThis => '二创 · Dsh ZhiYao（1846702260-ops）';
 
   @override
   String get hubAboutNewVersion => '有新版本';

@@ -1,4 +1,4 @@
-// About Dsh ZhiYao Go: app information, the fork notice with the two project
+// About Dsh ZhiYao: app information, the fork notice with the two project
 // links, the original author's credit, then slogan and disclaimer.
 //
 // No personal-profile list: the upstream author's site/Bilibili/X feeds are not

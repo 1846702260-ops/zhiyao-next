@@ -133,7 +133,7 @@ void main() {
         expect(forkBody, findsOneWidget);
         expect(find.text(english ? 'Upstream · DSH Go (ccch1mneyyy)' : '原作 · DSH Go（ccch1mneyyy）'), findsOneWidget);
         expect(
-          find.text(english ? 'Fork · Dsh ZhiYao Go (1846702260-ops)' : '二创 · Dsh ZhiYao Go（1846702260-ops）'),
+          find.text(english ? 'Fork · Dsh ZhiYao (1846702260-ops)' : '二创 · Dsh ZhiYao（1846702260-ops）'),
           findsOneWidget,
         );
         for (final gone in ['chimneys.ai', 'ccchimneyyy', '@cccch1mneyyyy', '@ccch1mneyyy']) {

@@ -155,10 +155,12 @@ class PetSettingsPage extends ConsumerWidget {
   /// Who made the chosen pet, as its pack says (docs/design/pets.md §9), and
   /// how to bring your own.
   static String _source(L10n l10n, String id, PetPack? pack) {
-    final made = !isUserPet(id)
-        ? l10n.botsPetSource
-        : [?pack?.author, ?pack?.license].where((s) => s.trim().isNotEmpty).join(' · ');
-    return [if (made.isNotEmpty) made, l10n.botsPetImportHint].join('\n');
+    // The pack says who made it — for the built-in one that is this project, not
+    // the upstream mascot source it used to be. A pack without either field falls
+    // back to the old "from upstream" line.
+    final made = [?pack?.author, ?pack?.license].where((s) => s.trim().isNotEmpty).join(' · ');
+    return [if (made.isNotEmpty) made else if (!isUserPet(id)) l10n.botsPetSource, l10n.botsPetImportHint]
+        .join('\n');
   }
 
   static String _clock(DateTime t) => '${t.hour}:${t.minute.toString().padLeft(2, '0')}';

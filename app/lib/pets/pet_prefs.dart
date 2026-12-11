@@ -13,10 +13,16 @@ import 'pet_library.dart';
 import 'pet_state.dart';
 
 /// The pets that ship with the app, in picker order.
-const builtInPets = ['deepy-whale', 'whale-girl', 'pink-fish'];
+///
+/// One, and it is ours: `tool/make_spark_pet.py` draws it. The upstream mascot
+/// packs (deepy-whale / whale-girl / pink-fish) are not redistributable with a
+/// fork (ASSETS.md), so they are neither bundled nor listed here. A preference
+/// saved before this change names one of them: [_load] then treats it as
+/// "nothing explicit" and falls back to [defaultPetId].
+const builtInPets = ['spark'];
 
 /// The default pet.
-const defaultPetId = 'deepy-whale';
+const defaultPetId = 'spark';
 
 /// Explicit choice for the existing Android overlay. Pixel remains the default.
 enum PetOverlayRenderer {

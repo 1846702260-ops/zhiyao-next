@@ -78,7 +78,7 @@ void main() {
     expect(c.read(petPrefsProvider).packId, defaultPetId);
   });
 
-  for (final chosen in [noPetId, 'whale-girl']) {
+  for (final chosen in [noPetId, defaultPetId]) {
     test('a pet choice already made stays: $chosen', () async {
       final c = await container(prefs: {PetPrefsController.keys.pack: chosen});
       await c.read(accessSetupProvider.notifier).choose({AccessFeature.pet});
@@ -87,6 +87,16 @@ void main() {
       expect(await storedPack(), chosen);
     });
   }
+
+  test('a mascot id saved before EC0.1 falls back to the built-in pet', () async {
+    // deepy-whale / whale-girl / pink-fish are no longer bundled (ASSETS.md), so
+    // an old preference names a pack that cannot load; it reads as "not chosen".
+    final c = await container(prefs: {PetPrefsController.keys.pack: 'whale-girl'});
+    await c.read(accessSetupProvider.notifier).choose({AccessFeature.pet});
+    await c.read(accessSetupProvider.notifier).apply(readingsWith(offPhone, overlay: true));
+    expect(c.read(petPrefsProvider).packId, defaultPetId);
+    expect(await storedPack(), defaultPetId);
+  });
 
   test('not picked: the light phone keeps its default (no pet), nothing stored', () async {
     final c = await container();

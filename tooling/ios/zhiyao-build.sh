@@ -8,7 +8,7 @@
 #   tooling/ios/zhiyao-build.sh --gate-only # 只跑静态品牌门禁（任意平台，不需 Xcode）
 #
 # 前置（macOS + Xcode）：见 tooling/ios/ZHIYAO-BUILD.md。
-# 产物：build/zhiyao/Dsh-ZhiYao-Go-<上游版本>-EC<二创版本>-unsigned.ipa + .sha256 + archive-info.txt
+# 产物：build/zhiyao/Dsh-ZhiYao-<上游版本>-EC<二创版本>-unsigned.ipa + .sha256 + archive-info.txt
 #       展示版本只进文件名与关于页，不进 iOS 数字字段（CFBundleShortVersionString 仍 1.8.1）。
 set -euo pipefail
 
@@ -18,7 +18,7 @@ mkdir -p "$OUTDIR"
 
 # 展示版本：「上游正式版本-EC二创版本」。可用环境变量覆盖，不自动归零。
 DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-1.8.1-EC0.1}"
-IPA_NAME="Dsh-ZhiYao-Go-${DISPLAY_VERSION}-unsigned.ipa"
+IPA_NAME="Dsh-ZhiYao-${DISPLAY_VERSION}-unsigned.ipa"
 
 # 1. 静态品牌门禁（任何时候都能跑，先兜住标识一致性）
 echo "== 品牌一致性门禁 =="
@@ -125,10 +125,10 @@ IPA_APP="$CHK/Payload/Runner.app"
 ipid() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null; }
 [[ "$(ipid "$IPA_APP" CFBundleIdentifier)" == "io.github.1846702260-ops.zhiyao" ]] \
   || { echo "::error:: IPA 内 bundle id 是 '$(ipid "$IPA_APP" CFBundleIdentifier)'，不是知遥命名空间" >&2; exit 1; }
-[[ "$(ipid "$IPA_APP" CFBundleDisplayName)" == "Dsh ZhiYao Go" ]] \
-  || { echo "::error:: IPA 内默认显示名是 '$(ipid "$IPA_APP" CFBundleDisplayName)'，不是 Dsh ZhiYao Go" >&2; exit 1; }
+[[ "$(ipid "$IPA_APP" CFBundleDisplayName)" == "Dsh ZhiYao" ]] \
+  || { echo "::error:: IPA 内默认显示名是 '$(ipid "$IPA_APP" CFBundleDisplayName)'，不是 Dsh ZhiYao" >&2; exit 1; }
 [[ -f "$IPA_APP/zh-Hans.lproj/InfoPlist.strings" ]] \
-  || { echo "::error:: IPA 缺 zh-Hans.lproj/InfoPlist.strings，中文名会回落 Dsh ZhiYao Go" >&2; exit 1; }
+  || { echo "::error:: IPA 缺 zh-Hans.lproj/InfoPlist.strings，中文名会回落 Dsh ZhiYao" >&2; exit 1; }
 for appex in "$IPA_APP"/PlugIns/*.appex; do
   [[ -d "$appex" ]] || continue
   case "$(ipid "$appex" CFBundleIdentifier)" in

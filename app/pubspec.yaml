@@ -181,11 +181,11 @@ flutter:
     # Glass-gradient feature tiles (lib/ui/common/feature_tile.dart), 288px WebP.
     # The vector styles' SVG masters in assets/tiles/ are not bundled.
     - assets/tiles/glassy/
-    - assets/pets/deepy-whale/
-    - assets/pets/whale-girl/
-    - assets/pets/pink-fish/
-    # The star prompt's whale girl (lib/ui/star/star_prompt_dialog.dart), 576px WebP.
-    - assets/star/
+    # The one built-in pet: our own, drawn by tool/make_spark_pet.py. The upstream
+    # mascot packs (deepy-whale / whale-girl / pink-fish) are NOT bundled: their art
+    # is outside AGPL-3.0 and a fork must not redistribute it (ASSETS.md). The pet
+    # system stays, and brought packs still import.
+    - assets/pets/spark/
     - assets/islands/
     # 声音与触感 (lib/feel/feel.dart), made by tool/make_feel_sounds.py.
     - assets/sounds/

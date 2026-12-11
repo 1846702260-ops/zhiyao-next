@@ -1,11 +1,12 @@
-// The star prompt's dialog (docs/design/star-prompt.md §3): the whale girl
-// holding out her star, how long she has kept the person company, why a star
-// helps, then 「去 GitHub 点 Star」 and, quieter under it, 「已经点过啦」 and
-// 「下次再说」. Back or a tap outside is 「下次再说」.
+// The star prompt's dialog (docs/design/star-prompt.md §3): a star picture (code
+// drawn, not the upstream whale-girl sticker — see ASSETS.md), how long the app
+// has kept the person company, why a star helps, then 「去 GitHub 点 Star」 and,
+// quieter under it, 「已经点过啦」 and 「下次再说」. Back or a tap outside is
+// 「下次再说」.
 //
 // ```
 // ╭──────────────────────────────────╮
-// │            ( 鲸娘 )              │  192 at most, a soft glow of the palette behind
+// │             ( ☆ )                │  192 at most, a soft glow of the palette behind
 // │  本鱼已经在 DSH Go 里陪你半个小时啦~ │  titleLarge · centred
 // │   这是一个免费开源的项目，如果它……   │  bodyMedium · onSurfaceVariant
 // │      拜托你啦~ 这真的很重要！！      │  bodyMedium w600 · primary
@@ -18,6 +19,7 @@
 // ```
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -112,18 +114,8 @@ class StarPromptDialog extends StatelessWidget {
     _ => (l10n.starPromptBody5, l10n.starPromptPlea5),
   };
 
-  /// The picture: 576 px, the 192 dp it is drawn at most, at 3×.
-  static const asset = 'assets/star/star_whale.webp';
-
-  /// The one-month sticker: 720 px, its 240 dp at 3× (it carries words, so
-  /// it is drawn larger).
-  static const monthAsset = 'assets/star/star_month1.webp';
+  /// The one-month ask may draw the picture a little larger.
   static const monthPictureMax = 240.0;
-
-  /// The one-month sticker's words are Chinese: other languages keep the
-  /// whale girl with her star.
-  static String monthAssetFor(BuildContext context) =>
-      Localizations.localeOf(context).languageCode == 'zh' ? monthAsset : asset;
 
   /// The picture's side: 30 % of the height the dialog may take, within these.
   static const pictureMax = 192.0;
@@ -160,9 +152,7 @@ class StarPromptDialog extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(
-                  child: StarPicture(side: side, asset: month ? monthAssetFor(context) : asset),
-                ),
+                Center(child: StarPicture(side: side)),
                 const SizedBox(height: 14),
                 Semantics(
                   header: true,
@@ -386,15 +376,14 @@ class BalancedText extends StatelessWidget {
   }
 }
 
-/// The whale girl and her star on a soft glow of the palette, [side] square,
-/// never cropped. She rises in with a little bob; with animations off she is
-/// simply there.
+/// A star on a soft glow of the palette, [side] square. Drawn in code: the
+/// upstream whale-girl sticker is not licensed for redistribution (ASSETS.md),
+/// so the ask shows our own plain star instead. It rises in with a little bob;
+/// with animations off it is simply there.
 class StarPicture extends StatelessWidget {
-  const StarPicture({super.key, required this.side, this.asset = StarPromptDialog.asset});
+  const StarPicture({super.key, required this.side});
 
   final double side;
-
-  final String asset;
 
   /// The bob's length.
   static const entrance = Duration(milliseconds: 560);
@@ -415,7 +404,13 @@ class StarPicture extends StatelessWidget {
               gradient: RadialGradient(colors: [glow, glow.withValues(alpha: 0)], stops: const [0.3, 1]),
             ),
           ),
-          Image.asset(asset, fit: BoxFit.contain, excludeFromSemantics: true),
+          CustomPaint(
+            painter: _StarBadgePainter(
+              star: scheme.primary,
+              tip: scheme.tertiary,
+              ring: scheme.primary.withValues(alpha: 0.22),
+            ),
+          ),
         ],
       ),
     );
@@ -437,4 +432,64 @@ class StarPicture extends StatelessWidget {
       child: picture,
     );
   }
+}
+
+/// One five-pointed star, a thin orbit, and three sparkles — pure geometry, no
+/// upstream art. Sized from the box so it survives any [StarPicture.side].
+class _StarBadgePainter extends CustomPainter {
+  const _StarBadgePainter({required this.star, required this.tip, required this.ring});
+
+  final Color star;
+  final Color tip;
+  final Color ring;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final unit = size.shortestSide;
+    final r = unit * 0.30;
+
+    // The orbit.
+    canvas.drawCircle(c, unit * 0.44, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = unit * 0.012
+      ..color = ring);
+
+    // The star, with a soft halo behind it.
+    final path = Path();
+    for (var i = 0; i < 10; i++) {
+      final ang = -math.pi / 2 + i * math.pi / 5;
+      final rad = i.isEven ? r : r * 0.46;
+      final p = c + Offset(math.cos(ang) * rad, math.sin(ang) * rad);
+      i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+    }
+    path.close();
+
+    canvas.drawPath(path, Paint()
+      ..color = star.withValues(alpha: 0.22)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, unit * 0.06));
+    canvas.drawPath(path, Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [tip, star],
+      ).createShader(Rect.fromCircle(center: c, radius: r)));
+
+    // Sparkles: tiny four-pointed crosses.
+    for (final (dx, dy, s) in const [(-0.34, -0.30, 0.055), (0.36, -0.18, 0.040), (0.22, 0.36, 0.048)]) {
+      final o = c + Offset(unit * dx, unit * dy);
+      final k = unit * s;
+      final cross = Path()
+        ..moveTo(o.dx, o.dy - k)
+        ..quadraticBezierTo(o.dx, o.dy, o.dx + k, o.dy)
+        ..quadraticBezierTo(o.dx, o.dy, o.dx, o.dy + k)
+        ..quadraticBezierTo(o.dx, o.dy, o.dx - k, o.dy)
+        ..quadraticBezierTo(o.dx, o.dy, o.dx, o.dy - k)
+        ..close();
+      canvas.drawPath(cross, Paint()..color = star.withValues(alpha: 0.85));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StarBadgePainter old) => old.star != star || old.tip != tip || old.ring != ring;
 }

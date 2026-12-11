@@ -9,7 +9,7 @@
   2. 每个扩展 target 的 bundle id 以 "<BRAID_BASE>." 开头
   3. 所有 entitlements / Swift 里的 App Group 都等于 "group.<BRAID_BASE>"
   4. 所有 keychain / marker / prefix 等内部标识以 BRAID_BASE 为根（不残留旧域）
-  5. 显示名方案 B：Runner 默认 Dsh ZhiYao Go + zh-Hans 覆盖知遥；扩展单一 知遥
+  5. 显示名方案 B：Runner 默认 Dsh ZhiYao + zh-Hans 覆盖知遥；扩展单一 知遥
   5d. zh-Hans/InfoPlist.strings 必须把 CFBundleDisplayName 覆盖为 知遥
   5b. iOS 原生文案（swift/m/h/strings）不残留上游品牌 "DSH Go"
   5c. Localizable.strings 的 key 均有 Swift 调用点（改文案不丢译文）
@@ -35,7 +35,7 @@ IOS = ROOT / "app" / "ios"
 
 BRAID_BASE = "io.github.1846702260-ops.zhiyao"
 APP_GROUP = "group." + BRAID_BASE
-DISPLAY_NAME_DEFAULT = "Dsh ZhiYao Go"   # Info.plist 默认值（英文/未本地化环境）
+DISPLAY_NAME_DEFAULT = "Dsh ZhiYao"      # Info.plist 默认值（英文/未本地化环境）
 DISPLAY_NAME_ZH = "知遥"              # zh-Hans 本地化覆盖（中文环境）
 URL_SCHEME = "dshgo"          # 跨 Dart 契约，保留
 OLD_ID = "io.github.ccch1mneyyy.dshgo"
@@ -115,7 +115,7 @@ def main():
           "Info.plist 仍含旧 id")
 
     # 5. 显示名（方案 B，按 #132 7563233103 裁决）
-    #    主 app：Info.plist 默认 Dsh ZhiYao Go，中文环境由 zh-Hans/InfoPlist.strings 覆盖为 知遥
+    #    主 app：Info.plist 默认 Dsh ZhiYao，中文环境由 zh-Hans/InfoPlist.strings 覆盖为 知遥
     #    扩展：未注册任何 lproj 资源，保持单一值 知遥（中文场景与主 app 一致）
     runner_plist = plistlib.loads((IOS / "Runner" / "Info.plist").read_bytes())
     check("Runner/Info.plist 默认显示名 = %s" % DISPLAY_NAME_DEFAULT,
@@ -204,9 +204,9 @@ def main():
         schemes += t.get("CFBundleURLSchemes", [])
     check("URL scheme %r 保留（跨 Dart 契约）" % URL_SCHEME, URL_SCHEME in schemes, "实际: %s" % schemes)
 
-    # 9. Dart 侧命名与版本（#7620163468 最终命名裁决）
+    # 9. Dart 侧命名与版本（#7624127225 最终命名裁决，正式名去 Go）
     app_info = read(ROOT / "app" / "lib" / "state" / "app_info.dart")
-    check("AppInfo.name = Dsh ZhiYao Go", "static const name = 'Dsh ZhiYao Go';" in app_info)
+    check("AppInfo.name = Dsh ZhiYao", "static const name = 'Dsh ZhiYao';" in app_info)
     check("AppInfo.shortName/wordmark = 知遥",
           "static const shortName = '知遥';" in app_info and "static const wordmark = shortName;" in app_info)
     check("展示版本 = 1.8.1-EC0.1", "defaultValue: '1.8.1-EC0.1'" in app_info)
@@ -225,6 +225,21 @@ def main():
           "AppInfo.upstreamProjectUrl" in about and "AppInfo.forkProjectUrl" in about)
     check("关于页无个人社媒链接",
           "authorWebsiteUrl" not in about and "authorBilibiliUrl" not in about and "authorXUrl" not in about)
+
+    # 11. 素材边界（#7624127225）：上游品牌/吉祥物不随发行包分发
+    pubspec = read(ROOT / "app" / "pubspec.yaml")
+    for banned in ("assets/pets/deepy-whale/", "assets/pets/whale-girl/", "assets/pets/pink-fish/", "assets/star/"):
+        check("pubspec 不打包 %s" % banned, banned not in pubspec,
+              "上游吉祥物素材不在 AGPL 内，衍生发行必须移出（ASSETS.md）")
+    check("pubspec 打包自有的中性宠物 assets/pets/spark/", "assets/pets/spark/" in pubspec)
+    spark = ROOT / "app" / "assets" / "pets" / "spark"
+    check("内置宠物包文件齐全", (spark / "pack.json").exists() and (spark / "idle.png").exists(),
+          "缺 pack.json 或 idle.png（跑 app/tool/make_spark_pet.py 重建）")
+    pet_prefs = read(ROOT / "app" / "lib" / "pets" / "pet_prefs.dart")
+    check("默认宠物 = 自有 spark", "defaultPetId = 'spark';" in pet_prefs)
+    check("内置宠物列表只剩自有 spark", "const builtInPets = ['spark'];" in pet_prefs)
+    dialog = read(ROOT / "app" / "lib" / "ui" / "star" / "star_prompt_dialog.dart")
+    check("求 Star 插图不再引用上游贴纸", "assets/star/" not in dialog and "Image.asset(" not in dialog)
 
     # 汇总
     passed = sum(1 for r in results if r["ok"])

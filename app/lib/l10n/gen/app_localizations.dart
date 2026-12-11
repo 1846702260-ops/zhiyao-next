@@ -5738,6 +5738,12 @@ abstract class L10n {
   /// **'宠物设置'**
   String get botsPetSettings;
 
+  /// No description provided for @botsPetSpark.
+  ///
+  /// In zh, this message translates to:
+  /// **'小星'**
+  String get botsPetSpark;
+
   /// No description provided for @botsPetDeepy.
   ///
   /// In zh, this message translates to:
@@ -21267,7 +21273,7 @@ abstract class L10n {
   /// No description provided for @hubAbout.
   ///
   /// In zh, this message translates to:
-  /// **'关于 Dsh ZhiYao Go'**
+  /// **'关于 Dsh ZhiYao'**
   String get hubAbout;
 
   /// No description provided for @hubAboutAuthor.
@@ -21309,7 +21315,7 @@ abstract class L10n {
   /// No description provided for @hubAboutForkBody.
   ///
   /// In zh, this message translates to:
-  /// **'Dsh ZhiYao Go（知遥）基于开源项目 DSH Go 二次开发，旨在个人学习、技术探索与 DIY 实践，非原作者或 DeepSeek 官方版本。感谢原作者及开源社区的贡献。本项目遵循 AGPL-3.0，保留原作版权与第三方许可。'**
+  /// **'Dsh ZhiYao（知遥）基于开源项目 DSH Go 二次开发，旨在个人学习、技术探索与 DIY 实践，非原作者或 DeepSeek 官方版本。感谢原作者及开源社区的贡献。本项目遵循 AGPL-3.0，保留原作版权与第三方许可。'**
   String get hubAboutForkBody;
 
   /// No description provided for @hubAboutForkUpstream.
@@ -21321,7 +21327,7 @@ abstract class L10n {
   /// No description provided for @hubAboutForkThis.
   ///
   /// In zh, this message translates to:
-  /// **'二创 · Dsh ZhiYao Go（1846702260-ops）'**
+  /// **'二创 · Dsh ZhiYao（1846702260-ops）'**
   String get hubAboutForkThis;
 
   /// No description provided for @hubAboutNewVersion.

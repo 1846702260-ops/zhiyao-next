@@ -3263,6 +3263,9 @@ class L10nEn extends L10n {
   String get botsPetSettings => 'Pet settings';
 
   @override
+  String get botsPetSpark => 'Spark';
+
+  @override
   String get botsPetDeepy => 'Deepy';
 
   @override
@@ -12096,7 +12099,7 @@ class L10nEn extends L10n {
   String get hubTableTintNoneHint => 'Grid lines only, the lightest';
 
   @override
-  String get hubAbout => 'About Dsh ZhiYao Go';
+  String get hubAbout => 'About Dsh ZhiYao';
 
   @override
   String get hubAboutAuthor => 'Original author of DSH Go';
@@ -12118,13 +12121,13 @@ class L10nEn extends L10n {
 
   @override
   String get hubAboutForkBody =>
-      'Dsh ZhiYao Go (知遥) is a fork of the open-source DSH Go, made for personal learning, technical exploration and DIY practice. It is not the original author\'s release and not an official DeepSeek app. Thanks to the original author and the open-source community. This project follows AGPL-3.0 and keeps the upstream copyright and third-party licences.';
+      'Dsh ZhiYao (知遥) is a fork of the open-source DSH Go, made for personal learning, technical exploration and DIY practice. It is not the original author\'s release and not an official DeepSeek app. Thanks to the original author and the open-source community. This project follows AGPL-3.0 and keeps the upstream copyright and third-party licences.';
 
   @override
   String get hubAboutForkUpstream => 'Upstream · DSH Go (ccch1mneyyy)';
 
   @override
-  String get hubAboutForkThis => 'Fork · Dsh ZhiYao Go (1846702260-ops)';
+  String get hubAboutForkThis => 'Fork · Dsh ZhiYao (1846702260-ops)';
 
   @override
   String get hubAboutNewVersion => 'Update available';
@@ -31025,10 +31028,10 @@ class L10nEn extends L10n {
   String get viewShareProjectQr => 'Project QR code';
 
   @override
-  String get viewShareBrandLine => 'Dsh ZhiYao Go on your phone · Scan to get it';
+  String get viewShareBrandLine => 'Dsh ZhiYao on your phone · Scan to get it';
 
   @override
-  String get viewShareBrandLineNoQr => 'Dsh ZhiYao Go on your phone';
+  String get viewShareBrandLineNoQr => 'Dsh ZhiYao on your phone';
 
   @override
   String viewShareSteps(int count) {

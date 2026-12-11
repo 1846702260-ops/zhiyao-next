@@ -28,9 +28,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 export '../chat/support/harness.dart' show testApp, usePhoneView, testTheme;
 
-/// A shipped pack, from `assets/pets/<id>/pack.json`.
-PetPack diskPack(String id) =>
-    PetPack.parse(jsonDecode(File('assets/pets/$id/pack.json').readAsStringSync()) as Map<String, Object?>);
+/// A pet pack read from `assets/pets/<id>/` on disk.
+///
+/// `dir` matters: the built-in mascot packs are no longer bundled (ASSETS.md —
+/// a fork must not redistribute their art), so the tests that still exercise
+/// them load their sheets from the source tree instead of the asset bundle.
+PetPack diskPack(String id) => PetPack.parse(
+  jsonDecode(File('assets/pets/$id/pack.json').readAsStringSync()) as Map<String, Object?>,
+  dir: 'assets/pets/$id',
+);
 
 final deepy = diskPack('deepy-whale');
 final girl = diskPack('whale-girl');

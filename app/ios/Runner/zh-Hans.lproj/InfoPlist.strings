@@ -1,5 +1,5 @@
 /* Info.plist in Chinese; English is in Info.plist itself. */
-/* 知遥 Next（N2）：默认英文显示名 ZhiYao（Info.plist），中文系统显示「知遥」。 */
+/* 知遥 Next（N2）：默认英文显示名 Dsh ZhiYao（Info.plist），中文系统显示「知遥」(#7624127225)。 */
 "CFBundleDisplayName" = "知遥";
 "NSLocalNetworkUsageDescription" = "连接你选择的知遥主机；启用端上手机操控时，也用于连接这台 iPhone 自身的开发者服务。";
 "NSRemindersFullAccessUsageDescription" = "你批准本机引擎的请求时，读取或修改提醒事项。";
