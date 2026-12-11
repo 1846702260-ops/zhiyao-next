@@ -115,7 +115,7 @@ class EasterEggTicketDialog extends ConsumerWidget {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    '— ${AppInfo.author} · ${AppInfo.authorWebsiteHost}',
+                    '— ${AppInfo.upstreamName} · ${AppInfo.author}',
                     textAlign: TextAlign.center,
                     style: AppType.tabular(
                       (theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12)).copyWith(

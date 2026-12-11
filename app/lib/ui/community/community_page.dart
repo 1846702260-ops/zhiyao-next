@@ -101,7 +101,7 @@ class _Overview extends StatelessWidget {
           ),
         ),
       ),
-      title: const Text(AppInfo.name),
+      title: const Text(AppInfo.upstreamName),
       subtitle: Text(tagline ?? l10n.botsOpenSource),
       onTap: () => unawaited(openCommunityLink(context, dshGoProjectUrl)),
     );

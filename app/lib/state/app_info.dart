@@ -5,39 +5,54 @@ import '../l10n/l10n.dart';
 /// There is no package_info plugin in the dependency set, so the version is a
 /// constant kept in sync with `pubspec.yaml` (checked by tooling tests). Release builds can
 /// override it with `--dart-define=DSH_APP_VERSION=1.2.0+7`.
+///
+/// 二创命名（#7620163468）：正式名称 `Dsh ZhiYao Go`，中文简称「知遥」。
+/// 展示版本 = 「上游正式版本-EC二创版本」；原生数字版本仍走 [version]，
+/// 不把展示后缀塞进 iOS 数字字段，也不破坏 semver 解析。
 abstract final class AppInfo {
-  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '1.8.1+1');
+  /// The numeric version the platform stores: `1.8.1+2`.
+  /// `CFBundleShortVersionString` stays `1.8.1`, `CFBundleVersion` is the build number (2).
+  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '1.8.1+2');
 
-  /// "1.0.0 (1)" for display.
-  static String get displayVersion {
-    final parts = version.split('+');
-    return parts.length == 2 ? '${parts[0]} (${parts[1]})' : version;
-  }
+  /// The version people see: upstream release + fork revision, e.g. `1.8.1-EC0.1`.
+  /// Display only: never parsed as semver, never used for signing or channel checks.
+  static const displayVersion = String.fromEnvironment(
+    'ZY_DISPLAY_VERSION',
+    defaultValue: '1.8.1-EC0.1',
+  );
 
-  /// The app's name as the phone shows it: launcher, Recents, notifications, system
-  /// settings, the licence page. Matches `android:label` in AndroidManifest.xml.
-  static const name = 'DSH Go';
+  /// "Dsh ZhiYao Go (1.8.1-EC0.1)" — about page, diagnostics header, release notes.
+  static String get versionLabel => '$name ($displayVersion)';
 
-  /// The in-app wordmark: the drawer's lockup, the welcome page and the brand mark's
-  /// spoken label.
-  static const wordmark = 'DSH';
+  /// The app's formal name, as the phone shows it and everywhere in the app.
+  static const name = 'Dsh ZhiYao Go';
+
+  /// The Chinese short name: the launcher in zh-Hans and the in-app wordmark.
+  static const shortName = '知遥';
+
+  /// The in-app wordmark: plain text only, no upstream glyph, no invented logo.
+  static const wordmark = shortName;
+
+  /// The upstream launch animation's letters. That design is settled and stays as it
+  /// is (#7619866717), so it keeps its own string instead of following [name].
+  static const launchWordmark = 'DSH Go';
+
+  /// The upstream project this fork is built on, and its author. The author wrote
+  /// DSH Go — never "the author of 知遥".
+  static const upstreamName = 'DSH Go';
+  static const author = 'ccch1mneyyy';
+  static const upstreamProjectUrl = 'https://github.com/ccch1mneyyy/dsh-Go';
+
+  /// This fork.
+  static const forkOwner = '1846702260-ops';
+  static const forkProjectUrl = 'https://github.com/1846702260-ops/zhiyao-next';
 
   /// Required wording: the app is built on DSH but is not an official DeepSeek product.
   /// Shown on the About and licence pages.
   static String get disclaimer => appL10n.stateAppDisclaimer;
 
-  /// The line under the brand mark (welcome page, 关于 dsh-go).
+  /// The line under the wordmark (welcome page, about page).
   static String get slogan => appL10n.appSlogan;
-
-  /// The original DSH Go author and their personal profiles, not project pages.
-  static const author = 'ccch1mneyyy';
-  static const authorWebsiteHost = 'chimneys.ai';
-  static const authorWebsiteUrl = 'https://chimneys.ai';
-  static const authorBilibiliName = 'ccchimneyyy';
-  static const authorBilibiliUrl = 'https://b23.tv/9WBns6Y';
-  static const authorXHandle = '@cccch1mneyyyy';
-  static const authorXUrl = 'https://x.com/cccch1mneyyyy';
-  static const authorGithubUrl = 'https://github.com/ccch1mneyyy';
 
   static const deepseekPlatform = 'https://platform.deepseek.com/api_keys';
   /// 知遥 Next（N1 收口，按 #7576758523）：恢复原版远程控制台入口。

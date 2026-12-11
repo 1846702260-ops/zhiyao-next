@@ -11,7 +11,6 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/onboarding/onboarding_scaffold.dart';
 import 'package:dsh_app/ui/onboarding/runtime_setup_page.dart';
-import 'package:dsh_app/ui/shell/brand_mark.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_filter_bar.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:dsh_app/ui/shell/page_frame.dart';
@@ -22,7 +21,6 @@ import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'brand_support.dart';
 import 'golden_harness.dart';
 
 const _eps = 0.01;
@@ -54,7 +52,8 @@ void main() {
     testWidgets('text on the 20 line, edges on the 10 line', (tester) async {
       await _pumpDrawer(tester);
       final drawer = tester.getRect(find.byType(SessionsDrawer));
-      final lockup = tester.getRect(find.byType(BrandLockup));
+      // 抽屉顶行是纯文字字标（知遥），不再是上游的鲸鱼 + DSH 锁定组合。
+      final lockup = tester.getRect(find.byKey(const ValueKey('wordmark')));
       final newChat = tester.getRect(find.byType(NewChatButton));
       final search = tester.getRect(
         find.descendant(of: find.byType(SessionSearchBar), matching: find.byType(GlassSurface)),
@@ -75,8 +74,8 @@ void main() {
       // The pill and the lockup share a centre line.
       expect(newChat.center.dy, _near(lockup.center.dy));
       expect(newChat.height, _near(36));
-      // The lockup itself: glyph centred on the word's cap height, sized and spaced by it.
-      await expectBrandLockup(tester, find.byType(BrandLockup));
+      // The wordmark itself: plain text, on the 20 line, with the pill's centre.
+      expect(tester.widget<Text>(find.byKey(const ValueKey('wordmark'))).data, '知遥');
     });
 
     testWidgets('identity bar: avatar on the 20 line, 全部功能 and 设置 equal, ending on the 10 line', (tester) async {

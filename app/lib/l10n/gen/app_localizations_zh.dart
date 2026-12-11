@@ -11452,10 +11452,10 @@ class L10nZh extends L10n {
   String get hubTableTintNoneHint => '只剩网格线，最轻';
 
   @override
-  String get hubAbout => '关于 知遥';
+  String get hubAbout => '关于 Dsh ZhiYao Go';
 
   @override
-  String get hubAboutAuthor => '知遥 原作者';
+  String get hubAboutAuthor => 'DSH Go 原作者';
 
   @override
   String get hubAboutWebsite => '个人网站';
@@ -11468,6 +11468,19 @@ class L10nZh extends L10n {
 
   @override
   String get hubAboutGithub => 'GitHub 主页';
+
+  @override
+  String get hubAboutForkTitle => '二创说明';
+
+  @override
+  String get hubAboutForkBody =>
+      'Dsh ZhiYao Go（知遥）基于开源项目 DSH Go 二次开发，旨在个人学习、技术探索与 DIY 实践，非原作者或 DeepSeek 官方版本。感谢原作者及开源社区的贡献。本项目遵循 AGPL-3.0，保留原作版权与第三方许可。';
+
+  @override
+  String get hubAboutForkUpstream => '原作 · DSH Go（ccch1mneyyy）';
+
+  @override
+  String get hubAboutForkThis => '二创 · Dsh ZhiYao Go（1846702260-ops）';
 
   @override
   String get hubAboutNewVersion => '有新版本';
@@ -11607,10 +11620,10 @@ class L10nZh extends L10n {
   String get easterEggBadgeVoyagerTitle => '远海造访者';
 
   @override
-  String get easterEggBadgeVoyagerDesc => '造访过 chimneys.ai 海岸，或连接过远方主机';
+  String get easterEggBadgeVoyagerDesc => '造访过原作 DSH Go 项目页，或连接过远方主机';
 
   @override
-  String get easterEggBadgeVoyagerHint => '线索：点开上方 chimneys.ai 逛逛，或连接一台远程主机';
+  String get easterEggBadgeVoyagerHint => '线索：点开上方「原作 · DSH Go」逛逛，或连接一台远程主机';
 
   @override
   String get stargazerBadgeTitle => '星海同行者';
@@ -29477,10 +29490,10 @@ class L10nZh extends L10n {
   String get viewShareProjectQr => '项目主页二维码';
 
   @override
-  String get viewShareBrandLine => '手机上的 DSH · 扫码获取';
+  String get viewShareBrandLine => '手机上的知遥 · 扫码获取';
 
   @override
-  String get viewShareBrandLineNoQr => '手机上的 DSH';
+  String get viewShareBrandLineNoQr => '手机上的知遥';
 
   @override
   String viewShareSteps(int count) {

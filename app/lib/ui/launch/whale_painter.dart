@@ -28,7 +28,7 @@ class WhaleScene {
       _style = (text ?? const TextStyle()).merge(
         AppType.wordmark(size: WhaleMotion.wordmarkSize, color: dark ? LaunchColors.paper : LaunchColors.ink),
       ) {
-    _letters = [for (final ch in AppInfo.name.split('')) _letter(ch, _style)..layout()];
+    _letters = [for (final ch in AppInfo.launchWordmark.split('')) _letter(ch, _style)..layout()];
     _sheened = List.filled(_letters.length, null);
   }
 
@@ -59,9 +59,9 @@ class WhaleScene {
       foreground: Paint()
         ..shader = ui.Gradient.linear(Offset(at - 26, 0), Offset(at + 26, 0), [word, light, word], const [0, 0.5, 1]),
     );
-    final letter = _sheened[i] ??= _letter(AppInfo.name[i], style);
+    final letter = _sheened[i] ??= _letter(AppInfo.launchWordmark[i], style);
     return letter
-      ..text = TextSpan(text: AppInfo.name[i], style: style)
+      ..text = TextSpan(text: AppInfo.launchWordmark[i], style: style)
       ..layout();
   }
 
@@ -389,7 +389,7 @@ class WhalePainter extends CustomPainter {
     for (var i = 0; i < letters.length; i++) {
       final letter = letters[i];
       final at = _W.letters + i * _W.letterGap;
-      if (AppInfo.name[i] != ' ') {
+      if (AppInfo.launchWordmark[i] != ' ') {
         rings.add((x + letter.width / 2, at));
         final p = span(t, (at, at + 460));
         if (p > 0) {

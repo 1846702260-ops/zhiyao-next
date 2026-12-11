@@ -21267,13 +21267,13 @@ abstract class L10n {
   /// No description provided for @hubAbout.
   ///
   /// In zh, this message translates to:
-  /// **'关于 知遥'**
+  /// **'关于 Dsh ZhiYao Go'**
   String get hubAbout;
 
   /// No description provided for @hubAboutAuthor.
   ///
   /// In zh, this message translates to:
-  /// **'知遥 原作者'**
+  /// **'DSH Go 原作者'**
   String get hubAboutAuthor;
 
   /// No description provided for @hubAboutWebsite.
@@ -21299,6 +21299,30 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'GitHub 主页'**
   String get hubAboutGithub;
+
+  /// No description provided for @hubAboutForkTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'二创说明'**
+  String get hubAboutForkTitle;
+
+  /// No description provided for @hubAboutForkBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'Dsh ZhiYao Go（知遥）基于开源项目 DSH Go 二次开发，旨在个人学习、技术探索与 DIY 实践，非原作者或 DeepSeek 官方版本。感谢原作者及开源社区的贡献。本项目遵循 AGPL-3.0，保留原作版权与第三方许可。'**
+  String get hubAboutForkBody;
+
+  /// No description provided for @hubAboutForkUpstream.
+  ///
+  /// In zh, this message translates to:
+  /// **'原作 · DSH Go（ccch1mneyyy）'**
+  String get hubAboutForkUpstream;
+
+  /// No description provided for @hubAboutForkThis.
+  ///
+  /// In zh, this message translates to:
+  /// **'二创 · Dsh ZhiYao Go（1846702260-ops）'**
+  String get hubAboutForkThis;
 
   /// No description provided for @hubAboutNewVersion.
   ///
@@ -21561,13 +21585,13 @@ abstract class L10n {
   /// No description provided for @easterEggBadgeVoyagerDesc.
   ///
   /// In zh, this message translates to:
-  /// **'造访过 chimneys.ai 海岸，或连接过远方主机'**
+  /// **'造访过原作 DSH Go 项目页，或连接过远方主机'**
   String get easterEggBadgeVoyagerDesc;
 
   /// No description provided for @easterEggBadgeVoyagerHint.
   ///
   /// In zh, this message translates to:
-  /// **'线索：点开上方 chimneys.ai 逛逛，或连接一台远程主机'**
+  /// **'线索：点开上方「原作 · DSH Go」逛逛，或连接一台远程主机'**
   String get easterEggBadgeVoyagerHint;
 
   /// No description provided for @stargazerBadgeTitle.
@@ -53901,13 +53925,13 @@ abstract class L10n {
   /// No description provided for @viewShareBrandLine.
   ///
   /// In zh, this message translates to:
-  /// **'手机上的 DSH · 扫码获取'**
+  /// **'手机上的知遥 · 扫码获取'**
   String get viewShareBrandLine;
 
   /// No description provided for @viewShareBrandLineNoQr.
   ///
   /// In zh, this message translates to:
-  /// **'手机上的 DSH'**
+  /// **'手机上的知遥'**
   String get viewShareBrandLineNoQr;
 
   /// No description provided for @viewShareSteps.

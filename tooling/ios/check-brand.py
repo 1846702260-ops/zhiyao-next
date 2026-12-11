@@ -9,7 +9,7 @@
   2. 每个扩展 target 的 bundle id 以 "<BRAID_BASE>." 开头
   3. 所有 entitlements / Swift 里的 App Group 都等于 "group.<BRAID_BASE>"
   4. 所有 keychain / marker / prefix 等内部标识以 BRAID_BASE 为根（不残留旧域）
-  5. 显示名方案 B：Runner 默认 ZhiYao + zh-Hans 覆盖知遥；扩展单一 知遥
+  5. 显示名方案 B：Runner 默认 Dsh ZhiYao Go + zh-Hans 覆盖知遥；扩展单一 知遥
   5d. zh-Hans/InfoPlist.strings 必须把 CFBundleDisplayName 覆盖为 知遥
   5b. iOS 原生文案（swift/m/h/strings）不残留上游品牌 "DSH Go"
   5c. Localizable.strings 的 key 均有 Swift 调用点（改文案不丢译文）
@@ -35,7 +35,7 @@ IOS = ROOT / "app" / "ios"
 
 BRAID_BASE = "io.github.1846702260-ops.zhiyao"
 APP_GROUP = "group." + BRAID_BASE
-DISPLAY_NAME_DEFAULT = "ZhiYao"   # Info.plist 默认值（英文/未本地化环境）
+DISPLAY_NAME_DEFAULT = "Dsh ZhiYao Go"   # Info.plist 默认值（英文/未本地化环境）
 DISPLAY_NAME_ZH = "知遥"              # zh-Hans 本地化覆盖（中文环境）
 URL_SCHEME = "dshgo"          # 跨 Dart 契约，保留
 OLD_ID = "io.github.ccch1mneyyy.dshgo"
@@ -115,7 +115,7 @@ def main():
           "Info.plist 仍含旧 id")
 
     # 5. 显示名（方案 B，按 #132 7563233103 裁决）
-    #    主 app：Info.plist 默认 ZhiYao，中文环境由 zh-Hans/InfoPlist.strings 覆盖为 知遥
+    #    主 app：Info.plist 默认 Dsh ZhiYao Go，中文环境由 zh-Hans/InfoPlist.strings 覆盖为 知遥
     #    扩展：未注册任何 lproj 资源，保持单一值 知遥（中文场景与主 app 一致）
     runner_plist = plistlib.loads((IOS / "Runner" / "Info.plist").read_bytes())
     check("Runner/Info.plist 默认显示名 = %s" % DISPLAY_NAME_DEFAULT,
@@ -203,6 +203,28 @@ def main():
     for t in runner.get("CFBundleURLTypes", []) or []:
         schemes += t.get("CFBundleURLSchemes", [])
     check("URL scheme %r 保留（跨 Dart 契约）" % URL_SCHEME, URL_SCHEME in schemes, "实际: %s" % schemes)
+
+    # 9. Dart 侧命名与版本（#7620163468 最终命名裁决）
+    app_info = read(ROOT / "app" / "lib" / "state" / "app_info.dart")
+    check("AppInfo.name = Dsh ZhiYao Go", "static const name = 'Dsh ZhiYao Go';" in app_info)
+    check("AppInfo.shortName/wordmark = 知遥",
+          "static const shortName = '知遥';" in app_info and "static const wordmark = shortName;" in app_info)
+    check("展示版本 = 1.8.1-EC0.1", "defaultValue: '1.8.1-EC0.1'" in app_info)
+    check("原生数字版本仍为 1.8.1+2（不带展示后缀）", "defaultValue: '1.8.1+2'" in app_info)
+    check("启动动画字标与正式名解耦",
+          "launchWordmark = 'DSH Go'" in app_info, "启动动画若跟随正式名会溢出/破版")
+
+    # 10. UI 品牌残留：抽屉、欢迎页、关于页不得再把上游鲸鱼当作本应用标识
+    drawer = read(ROOT / "app" / "lib" / "ui" / "shell" / "drawer_top_line.dart")
+    check("抽屉顶行用纯文字字标", "BrandLockup" not in drawer and "BrandMark" not in drawer)
+    welcome = read(ROOT / "app" / "lib" / "ui" / "onboarding" / "welcome_page.dart")
+    check("欢迎页不再画上游品牌图形", "BrandMark" not in welcome)
+    about = read(ROOT / "app" / "lib" / "ui" / "settings" / "about_page.dart")
+    check("关于页不再画上游品牌图形", "BrandMark" not in about and "BrandLockup" not in about)
+    check("关于页含原作与二创两条链接",
+          "AppInfo.upstreamProjectUrl" in about and "AppInfo.forkProjectUrl" in about)
+    check("关于页无个人社媒链接",
+          "authorWebsiteUrl" not in about and "authorBilibiliUrl" not in about and "authorXUrl" not in about)
 
     # 汇总
     passed = sum(1 for r in results if r["ok"])

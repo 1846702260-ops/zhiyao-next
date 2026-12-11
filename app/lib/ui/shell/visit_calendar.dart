@@ -24,7 +24,6 @@ import '../common/pressable.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../star/star_prompt_dialog.dart' show openStarProject;
-import 'brand_mark.dart';
 
 Future<void> showVisitCalendar(BuildContext context) =>
     showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const VisitCalendar());
@@ -327,8 +326,6 @@ class _Milestone extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const BrandMark(size: 16),
-                          const SizedBox(width: 8),
                           Flexible(
                             child: Text(text, style: TextStyle(fontSize: 13, color: scheme.onSurface)),
                           ),

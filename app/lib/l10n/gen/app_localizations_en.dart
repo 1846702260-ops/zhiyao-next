@@ -12096,10 +12096,10 @@ class L10nEn extends L10n {
   String get hubTableTintNoneHint => 'Grid lines only, the lightest';
 
   @override
-  String get hubAbout => 'About ZhiYao';
+  String get hubAbout => 'About Dsh ZhiYao Go';
 
   @override
-  String get hubAboutAuthor => 'Original author of ZhiYao';
+  String get hubAboutAuthor => 'Original author of DSH Go';
 
   @override
   String get hubAboutWebsite => 'Personal website';
@@ -12112,6 +12112,19 @@ class L10nEn extends L10n {
 
   @override
   String get hubAboutGithub => 'GitHub profile';
+
+  @override
+  String get hubAboutForkTitle => 'About this fork';
+
+  @override
+  String get hubAboutForkBody =>
+      'Dsh ZhiYao Go (知遥) is a fork of the open-source DSH Go, made for personal learning, technical exploration and DIY practice. It is not the original author\'s release and not an official DeepSeek app. Thanks to the original author and the open-source community. This project follows AGPL-3.0 and keeps the upstream copyright and third-party licences.';
+
+  @override
+  String get hubAboutForkUpstream => 'Upstream · DSH Go (ccch1mneyyy)';
+
+  @override
+  String get hubAboutForkThis => 'Fork · Dsh ZhiYao Go (1846702260-ops)';
 
   @override
   String get hubAboutNewVersion => 'Update available';
@@ -12262,10 +12275,10 @@ class L10nEn extends L10n {
   String get easterEggBadgeVoyagerTitle => 'Horizon Voyager';
 
   @override
-  String get easterEggBadgeVoyagerDesc => 'Visited the chimneys.ai shore or linked a distant host';
+  String get easterEggBadgeVoyagerDesc => 'Visited the upstream DSH Go project page, or linked a distant host';
 
   @override
-  String get easterEggBadgeVoyagerHint => 'Clue: Visit chimneys.ai above, or add a remote host';
+  String get easterEggBadgeVoyagerHint => 'Clue: Open 「Upstream · DSH Go」 above, or add a remote host';
 
   @override
   String get stargazerBadgeTitle => 'Stargazer';
@@ -31011,10 +31024,10 @@ class L10nEn extends L10n {
   String get viewShareProjectQr => 'Project QR code';
 
   @override
-  String get viewShareBrandLine => 'DSH on your phone · Scan to get it';
+  String get viewShareBrandLine => 'Dsh ZhiYao Go on your phone · Scan to get it';
 
   @override
-  String get viewShareBrandLineNoQr => 'DSH on your phone';
+  String get viewShareBrandLineNoQr => 'Dsh ZhiYao Go on your phone';
 
   @override
   String viewShareSteps(int count) {

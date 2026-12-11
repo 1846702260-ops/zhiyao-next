@@ -1,4 +1,4 @@
-// The drawer's top line: the whale and how many days you have come by, the
+// The drawer's top line: the wordmark and how many days you have come by, the
 // calendar's 「一共」, rolling up when today's bubble is lit (visit_calendar.dart).
 // Every day the app was opened counts, whether or not the calendar was looked
 // at; today counts once its bubble is lit, so on the very first day, until then,
@@ -6,22 +6,24 @@
 // bubble is still to light.
 //
 // Only your own count, which never goes down: nothing here is anyone else's.
+// The wordmark is plain text (知遥): the upstream whale glyph is not ours to
+// wear as this app's brand (#7619866717).
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/app_info.dart';
 import '../../state/visit_days_state.dart';
 import '../common/pressable.dart';
 import '../common/sliding_number.dart';
 import '../theme/theme.dart';
-import 'brand_mark.dart';
 import 'visit_calendar.dart';
 
 class DrawerTopLine extends ConsumerWidget {
   const DrawerTopLine({super.key, this.height = 19});
 
-  /// As [BrandLockup.height].
+  /// The line's size; the word is set at 0.95 × this.
   final double height;
 
   @override
@@ -36,7 +38,11 @@ class DrawerTopLine extends ConsumerWidget {
     final size = height * 0.95;
     final Widget line;
     if (days == 0) {
-      line = BrandLockup(key: const ValueKey('brand'), height: height);
+      line = Text(
+        AppInfo.wordmark,
+        key: const ValueKey('wordmark'),
+        style: AppType.wordmark(size: size, color: scheme.onSurface),
+      );
     } else {
       // The words around the figures, in the language's own order.
       final words = l10n.visitTopLine(days);
@@ -44,21 +50,16 @@ class DrawerTopLine extends ConsumerWidget {
       final small = TextStyle(fontSize: size * 0.74, color: scheme.onSurfaceVariant);
       final before = words.substring(0, at).trim();
       final after = words.substring(at + '$days'.length).trim();
-      line = BrandLockup(
+      line = Row(
         key: const ValueKey('days'),
-        height: height,
-        // Figures stand on the cap band, as 「DSH」 does.
-        label: '0',
-        word: Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            if (before.isNotEmpty) ...[Text(before, style: small), SizedBox(width: size * 0.3)],
-            SlidingNumber(days, style: AppType.wordmark(size: size, color: scheme.onSurface)),
-            if (after.isNotEmpty) ...[SizedBox(width: size * 0.3), Text(after, style: small)],
-          ],
-        ),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          if (before.isNotEmpty) ...[Text(before, style: small), SizedBox(width: size * 0.3)],
+          SlidingNumber(days, style: AppType.wordmark(size: size, color: scheme.onSurface)),
+          if (after.isNotEmpty) ...[SizedBox(width: size * 0.3), Text(after, style: small)],
+        ],
       );
     }
     return Pressable(

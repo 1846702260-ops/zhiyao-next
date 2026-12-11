@@ -1,5 +1,9 @@
-// About DSH Go: app information, the original author and personal profiles,
-// then the brand mark, slogan and unofficial-app disclaimer.
+// About Dsh ZhiYao Go: app information, the fork notice with the two project
+// links, the original author's credit, then slogan and disclaimer.
+//
+// No personal-profile list: the upstream author's site/Bilibili/X feeds are not
+// shown (#7619866717). The upstream project and its author stay credited, and the
+// author is never called "the author of 知遥".
 
 import 'dart:async';
 
@@ -12,8 +16,6 @@ import '../../l10n/l10n.dart';
 import '../../state/app_info.dart';
 import '../../state/easter_egg_state.dart';
 import '../../state/star_prompt.dart' show starLinkOpenerProvider;
-import '../../state/update_state.dart';
-import '../shell/brand_mark.dart';
 import '../shell/page_frame.dart';
 import '../star/star_prompt_dialog.dart' show openStarProject;
 import '../theme/app_icons.dart';
@@ -23,11 +25,11 @@ import 'easter_egg_sheet.dart';
 import 'settings_widgets.dart';
 import 'stargazer_plaque.dart';
 
-/// The installed version as the app shows it: `0.9.6 (10271234)`.
+/// The version as this fork shows it: `1.8.1-EC0.1` with the native build in
+/// parentheses, `1.8.1-EC0.1 (2)`. The native fields stay numeric (1.8.1 / 2).
 String installedVersionLabel(WidgetRef ref) {
-  // What Android reports as installed (the compiled-in constant until it does).
-  final installed = ref.watch(appUpdateProvider.select((s) => s.current));
-  return installed.build == null ? installed.name : '${installed.name} (${installed.build})';
+  final build = AppInfo.version.split('+');
+  return build.length == 2 ? '${AppInfo.displayVersion} (${build[1]})' : AppInfo.displayVersion;
 }
 
 class AboutPage extends ConsumerWidget {
@@ -63,50 +65,48 @@ class AboutPage extends ConsumerWidget {
                 context: context,
                 applicationName: AppInfo.name,
                 applicationVersion: version,
-                applicationIcon: const Padding(padding: EdgeInsets.all(12), child: BrandMark(size: 56, tile: true)),
                 applicationLegalese: AppInfo.disclaimer,
               ),
             ),
           ],
         ),
         SettingsSection(
-          title: l10n.hubAboutAuthor,
+          title: l10n.hubAboutForkTitle,
           children: [
-            const _AuthorKnockTile(),
-            _authorLink(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: Text(
+                l10n.hubAboutForkBody,
+                style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary, height: 1.6),
+              ),
+            ),
+            _projectLink(
               context,
               ref,
-              'about-author-website',
-              l10n.hubAboutWebsite,
-              AppInfo.authorWebsiteHost,
-              AppInfo.authorWebsiteUrl,
+              'about-fork-upstream',
+              l10n.hubAboutForkUpstream,
+              AppInfo.upstreamName,
+              AppInfo.upstreamProjectUrl,
               onVisited: () => ref.read(easterEggProvider.notifier).markHorizonVisited(),
             ),
-            _authorLink(
+            _projectLink(
               context,
               ref,
-              'about-author-bilibili',
-              l10n.hubAboutBilibili,
-              AppInfo.authorBilibiliName,
-              AppInfo.authorBilibiliUrl,
-            ),
-            _authorLink(context, ref, 'about-author-x', l10n.hubAboutX, AppInfo.authorXHandle, AppInfo.authorXUrl),
-            _authorLink(
-              context,
-              ref,
-              'about-author-github',
-              l10n.hubAboutGithub,
-              '@${AppInfo.author}',
-              AppInfo.authorGithubUrl,
+              'about-fork-this',
+              l10n.hubAboutForkThis,
+              AppInfo.forkOwner,
+              AppInfo.forkProjectUrl,
             ),
           ],
+        ),
+        SettingsSection(
+          title: l10n.hubAboutAuthor,
+          children: [const _AuthorKnockTile()],
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
           child: Column(
             children: [
-              BrandMark(size: 18, color: colors.textDisabled),
-              const SizedBox(height: 10),
               Text(
                 AppInfo.slogan,
                 textAlign: TextAlign.center,
@@ -125,7 +125,7 @@ class AboutPage extends ConsumerWidget {
     );
   }
 
-  Widget _authorLink(
+  Widget _projectLink(
     BuildContext context,
     WidgetRef ref,
     String key,
@@ -142,12 +142,12 @@ class AboutPage extends ConsumerWidget {
       trailing: Icon(AppIcons.openExternal, size: 18, color: DshColors.of(context).textTertiary),
       onTap: () {
         onVisited?.call();
-        unawaited(_openAuthorLink(context, ref, Uri.parse(url)));
+        unawaited(_openProjectLink(context, ref, Uri.parse(url)));
       },
     ),
   );
 
-  Future<void> _openAuthorLink(BuildContext context, WidgetRef ref, Uri url) async {
+  Future<void> _openProjectLink(BuildContext context, WidgetRef ref, Uri url) async {
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {

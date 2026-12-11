@@ -20,7 +20,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../phone/phone_channel.dart' show PhoneTaskStatus;
 import '../pets/pet_signals.dart' show petFocusProvider, petPendingProvider;
-import '../update/update_config.dart' show updateRepo;
+import 'app_info.dart';
 import 'draft_store.dart';
 import 'notify_state.dart' show appForegroundProvider, chatOnScreenProvider;
 import 'phone_state.dart' show phoneChannelProvider;
@@ -33,9 +33,10 @@ const starPromptEnabled = bool.fromEnvironment('DSH_STAR_PROMPT');
 /// The switch as the app reads it (tests turn it on).
 final starPromptGateProvider = Provider<bool>((ref) => starPromptEnabled);
 
-/// Where 「去 GitHub 点 Star」 goes: the public repository's page (its releases
-/// are the app's updates).
-final starProjectPage = Uri.https('github.com', '/$updateRepo');
+/// Where 「去 GitHub 点 Star」 goes: this fork's own repository. Starring the
+/// upstream project would credit the wrong repository (#7619866717): the app is
+/// Dsh ZhiYao Go, and its star belongs to 1846702260-ops/zhiyao-next.
+final starProjectPage = Uri.parse(AppInfo.forkProjectUrl);
 
 /// The numbers behind the prompt, with their reasons in the design note.
 abstract final class StarPromptRules {

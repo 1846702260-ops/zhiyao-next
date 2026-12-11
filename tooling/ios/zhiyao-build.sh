@@ -8,12 +8,17 @@
 #   tooling/ios/zhiyao-build.sh --gate-only # 只跑静态品牌门禁（任意平台，不需 Xcode）
 #
 # 前置（macOS + Xcode）：见 tooling/ios/ZHIYAO-BUILD.md。
-# 产物：build/zhiyao/ZhiYao-unsigned.ipa + .sha256 + archive-info.txt
+# 产物：build/zhiyao/Dsh-ZhiYao-Go-<上游版本>-EC<二创版本>-unsigned.ipa + .sha256 + archive-info.txt
+#       展示版本只进文件名与关于页，不进 iOS 数字字段（CFBundleShortVersionString 仍 1.8.1）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 OUTDIR="$ROOT/build/zhiyao"
 mkdir -p "$OUTDIR"
+
+# 展示版本：「上游正式版本-EC二创版本」。可用环境变量覆盖，不自动归零。
+DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-1.8.1-EC0.1}"
+IPA_NAME="Dsh-ZhiYao-Go-${DISPLAY_VERSION}-unsigned.ipa"
 
 # 1. 静态品牌门禁（任何时候都能跑，先兜住标识一致性）
 echo "== 品牌一致性门禁 =="
@@ -104,10 +109,10 @@ bash "$ROOT/tooling/ios/check-archive.sh"
 
 # 6. 收产物、出 SHA256 与归档信息
 SRC="$RUNNER_TEMP/ZhiYao-unsigned.ipa"
-DEST="$OUTDIR/ZhiYao-unsigned.ipa"
+DEST="$OUTDIR/$IPA_NAME"
 [[ -f "$SRC" ]] || { echo "::error:: 没找到产物 $SRC（check-archive.sh 应写出 ZhiYao-unsigned.ipa）" >&2; exit 1; }
 cp -f "$SRC" "$DEST"
-( cd "$OUTDIR" && shasum -a 256 "$(basename "$DEST")" > ZhiYao-unsigned.ipa.sha256 )
+( cd "$OUTDIR" && shasum -a 256 "$(basename "$DEST")" > "$IPA_NAME.sha256" )
 
 # 6b. 交付物本体校验：从 IPA 里把标识读回来。check-archive.sh 查的是 archive 内部，
 #     这里查的是真正要交出去的那个文件——签名工具和 SideStore 都只认它。
@@ -120,10 +125,10 @@ IPA_APP="$CHK/Payload/Runner.app"
 ipid() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null; }
 [[ "$(ipid "$IPA_APP" CFBundleIdentifier)" == "io.github.1846702260-ops.zhiyao" ]] \
   || { echo "::error:: IPA 内 bundle id 是 '$(ipid "$IPA_APP" CFBundleIdentifier)'，不是知遥命名空间" >&2; exit 1; }
-[[ "$(ipid "$IPA_APP" CFBundleDisplayName)" == "ZhiYao" ]] \
-  || { echo "::error:: IPA 内默认显示名不是 ZhiYao" >&2; exit 1; }
+[[ "$(ipid "$IPA_APP" CFBundleDisplayName)" == "Dsh ZhiYao Go" ]] \
+  || { echo "::error:: IPA 内默认显示名是 '$(ipid "$IPA_APP" CFBundleDisplayName)'，不是 Dsh ZhiYao Go" >&2; exit 1; }
 [[ -f "$IPA_APP/zh-Hans.lproj/InfoPlist.strings" ]] \
-  || { echo "::error:: IPA 缺 zh-Hans.lproj/InfoPlist.strings，中文名会回落 ZhiYao" >&2; exit 1; }
+  || { echo "::error:: IPA 缺 zh-Hans.lproj/InfoPlist.strings，中文名会回落 Dsh ZhiYao Go" >&2; exit 1; }
 for appex in "$IPA_APP"/PlugIns/*.appex; do
   [[ -d "$appex" ]] || continue
   case "$(ipid "$appex" CFBundleIdentifier)" in
@@ -140,7 +145,7 @@ echo "   bundle id / 显示名 / zh-Hans / 扩展：全部符合"
   echo "host: $(uname -sm)"
   echo "ipa: $(basename "$DEST")"
   echo "bytes: $(stat -f%z "$DEST" 2>/dev/null || stat -c%s "$DEST")"
-  echo "sha256: $(cut -d' ' -f1 "$OUTDIR/ZhiYao-unsigned.ipa.sha256")"
+  echo "sha256: $(cut -d' ' -f1 "$OUTDIR/$IPA_NAME.sha256")"
   echo "xcode: $(xcodebuild -version 2>/dev/null | head -1)"
   echo "flutter: $(flutter --version 2>/dev/null | head -1)"
   echo "engine node-mobile: $(sed -n 's/^NODE_VERSION=//p' "$ROOT/tooling/ios/prepare-engine.sh" | head -1) (pinned, prepare-engine.sh)"
@@ -152,7 +157,7 @@ echo "   bundle id / 显示名 / zh-Hans / 扩展：全部符合"
 
 echo "== 完成 =="
 echo "IPA:    $DEST"
-echo "SHA256: $(cut -d' ' -f1 "$OUTDIR/ZhiYao-unsigned.ipa.sha256")"
+echo "SHA256: $(cut -d' ' -f1 "$OUTDIR/$IPA_NAME.sha256")"
 echo "大小:   $(stat -f%z "$DEST" 2>/dev/null || stat -c%s "$DEST") 字节"
 echo "归档:   $OUTDIR/archive-info.txt"
 echo "注意：这是未签名 IPA；LiveContainer/SideStore/AltStore 或 Xcode 仍需按各自的证书重签后再装。"

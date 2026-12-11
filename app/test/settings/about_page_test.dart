@@ -40,11 +40,10 @@ class _StarStore implements StarPromptStore {
   Future<void> write(StarPromptRecord record) async => writes.add(record);
 }
 
-const _profiles = [
-  ('about-author-website', 'https://chimneys.ai'),
-  ('about-author-bilibili', 'https://b23.tv/9WBns6Y'),
-  ('about-author-x', 'https://x.com/cccch1mneyyyy'),
-  ('about-author-github', 'https://github.com/ccch1mneyyy'),
+// 二创说明的两条项目链接（个人社媒列表已按 #7619866717 移除）。
+const _links = [
+  ('about-fork-upstream', 'https://github.com/ccch1mneyyy/dsh-Go'),
+  ('about-fork-this', 'https://github.com/1846702260-ops/zhiyao-next'),
 ];
 
 void main() {
@@ -120,23 +119,28 @@ void main() {
       testWidgets('author profiles fit 360dp at 1.3x in $locale $brightness', (tester) async {
         await pump(tester, locale: locale, brightness: brightness, scale: 1.3);
         final english = locale == AppLocale.en;
-        expect(find.text('1.0.2 (42)'), findsOneWidget);
+        expect(find.text('1.8.1-EC0.1 (2)'), findsOneWidget);
         expect(find.byKey(const ValueKey('settings-star')), findsOneWidget);
 
         final authorHeading = find.text(english ? 'Original author of DSH Go' : 'DSH Go 原作者');
         await scrollIntoView(tester, authorHeading);
         expect(authorHeading, findsOneWidget);
         expect(find.text('ccch1mneyyy'), findsOneWidget);
-        expect(find.text('chimneys.ai'), findsOneWidget);
-        expect(find.text('ccchimneyyy'), findsOneWidget);
-        expect(find.text('@cccch1mneyyyy'), findsOneWidget);
-        expect(find.text('@ccch1mneyyy'), findsOneWidget);
-        expect(find.text(english ? 'Personal website' : '个人网站'), findsOneWidget);
-        expect(find.text(english ? 'Bilibili profile' : 'B站主页'), findsOneWidget);
-        expect(find.text(english ? 'X profile' : 'X 主页'), findsOneWidget);
-        expect(find.text(english ? 'GitHub profile' : 'GitHub 主页'), findsOneWidget);
 
-        for (final (key, _) in _profiles) {
+        // 二创说明：整段说明 + 原作/二创两条链接；原作者的个人社媒不再展示。
+        final forkBody = find.textContaining('AGPL-3.0');
+        await scrollIntoView(tester, forkBody);
+        expect(forkBody, findsOneWidget);
+        expect(find.text(english ? 'Upstream · DSH Go (ccch1mneyyy)' : '原作 · DSH Go（ccch1mneyyy）'), findsOneWidget);
+        expect(
+          find.text(english ? 'Fork · Dsh ZhiYao Go (1846702260-ops)' : '二创 · Dsh ZhiYao Go（1846702260-ops）'),
+          findsOneWidget,
+        );
+        for (final gone in ['chimneys.ai', 'ccchimneyyy', '@cccch1mneyyyy', '@ccch1mneyyy']) {
+          expect(find.text(gone), findsNothing, reason: '个人社媒列表应已移除: $gone');
+        }
+
+        for (final (key, _) in _links) {
           final row = find.byKey(ValueKey(key));
           await scrollIntoView(tester, row);
           expect(tester.getSize(row).height, greaterThanOrEqualTo(64));
@@ -153,23 +157,23 @@ void main() {
     }
   }
 
-  testWidgets('each profile opens its exact personal URL without finishing the star prompt', (tester) async {
+  testWidgets('each fork link opens its exact project URL without finishing the star prompt', (tester) async {
     await pump(tester);
-    for (final (key, _) in _profiles) {
+    for (final (key, _) in _links) {
       await tap(tester, key);
     }
-    expect(opened.map((uri) => uri.toString()), _profiles.map((profile) => profile.$2));
+    expect(opened.map((uri) => uri.toString()), _links.map((link) => link.$2));
     expect(store.writes, isEmpty);
   });
 
   testWidgets('the separate project star still opens the repository', (tester) async {
     await pump(tester);
     await tap(tester, 'settings-star');
-    expect(opened.map((uri) => uri.toString()), ['https://github.com/ccch1mneyyy/dsh-go']);
+    expect(opened.map((uri) => uri.toString()), ['https://github.com/1846702260-ops/zhiyao-next']);
     expect(store.writes.last.finished, isTrue);
   });
 
-  testWidgets('no browser copies the original B23 URL and reports it', (tester) async {
+  testWidgets('no browser copies the fork URL and reports it', (tester) async {
     String? clipboard;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') clipboard = (call.arguments as Map)['text'] as String?;
@@ -178,8 +182,8 @@ void main() {
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
     opener = (_) async => false;
     await pump(tester);
-    await tap(tester, 'about-author-bilibili');
-    expect(clipboard, 'https://b23.tv/9WBns6Y');
+    await tap(tester, 'about-fork-this');
+    expect(clipboard, 'https://github.com/1846702260-ops/zhiyao-next');
     expect(find.text('没能打开浏览器，网址已复制'), findsOneWidget);
     expect(store.writes, isEmpty);
   });
@@ -192,17 +196,17 @@ void main() {
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
     opener = (_) async => throw PlatformException(code: 'no-browser');
     await pump(tester, locale: AppLocale.en);
-    await tap(tester, 'about-author-x');
+    await tap(tester, 'about-fork-this');
     expect(find.text(lookupL10n(AppLocale.en).stateBrowserOpenFailed), findsOneWidget);
     expect(find.text(lookupL10n(AppLocale.en).shellBrowserUrlCopied), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('profiles are announced as actionable links', (tester) async {
+  testWidgets('fork links are announced as actionable links', (tester) async {
     final semantics = tester.ensureSemantics();
     try {
       await pump(tester, locale: AppLocale.en);
-      for (final (key, _) in _profiles) {
+      for (final (key, _) in _links) {
         final row = find.byKey(ValueKey(key));
         await scrollIntoView(tester, row);
         final node = tester.getSemantics(row);
@@ -253,14 +257,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('author-keepsake-pill')), findsOneWidget);
 
-    // Visiting chimneys.ai lights up the Horizon Voyager keepsake badge.
-    await tap(tester, 'about-author-website');
-    expect(opened.last.toString(), 'https://chimneys.ai');
+    // Opening the upstream project page lights up the Horizon Voyager keepsake badge.
+    await tap(tester, 'about-fork-upstream');
+    expect(opened.last.toString(), 'https://github.com/ccch1mneyyy/dsh-Go');
     await tester.ensureVisible(authorRow);
     await tester.tap(authorRow);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('easter-egg-cabinet-sheet')), findsOneWidget);
-    expect(find.text('造访过 chimneys.ai 海岸，或连接过远方主机'), findsOneWidget);
+    expect(find.text('造访过原作 DSH Go 项目页，或连接过远方主机'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

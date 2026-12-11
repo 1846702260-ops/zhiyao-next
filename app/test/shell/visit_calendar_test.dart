@@ -104,11 +104,11 @@ void main() {
       await tester.pumpWidget(_app(const Center(child: DrawerTopLine())));
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
-      expect(find.text('DSH'), findsOneWidget);
+      expect(find.text('知遥'), findsOneWidget);
       expect(find.byType(SlidingNumber), findsNothing);
     });
 
-    testWidgets('then the whale and how many days you have come by', (tester) async {
+    testWidgets('then how many days you have come by', (tester) async {
       final semantics = tester.ensureSemantics();
       SharedPreferences.setMockInitialValues({
         'visits.days': ['20261201', '20261208', '20261209'],
@@ -117,8 +117,8 @@ void main() {
       await tester.pumpWidget(_app(const Center(child: DrawerTopLine())));
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
-      expect(find.text('DSH'), findsNothing);
-      expect(find.byType(BrandMark), findsOneWidget);
+      expect(find.text('知遥'), findsNothing);
+      expect(find.byType(BrandMark), findsNothing);
       expect(find.text('来过'), findsOneWidget);
       expect(topDays(tester), 3);
       expect(find.bySemanticsLabel('来过 3 天\n来过的日子'), findsOneWidget);

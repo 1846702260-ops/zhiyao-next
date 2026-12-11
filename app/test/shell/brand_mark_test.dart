@@ -153,8 +153,9 @@ void main() {
           ),
         );
         await tester.pump();
-        final word = await expectBrandLockup(tester, find.byType(BrandLockup));
-        final tagline = tester.getRect(find.text('手机上的 DSH · 扫码获取'));
+        // 分享卡的品牌行是纯文字字标（知遥），不再是上游的鲸鱼 + 字标组合。
+        final word = tester.getRect(find.text('知遥').first);
+        final tagline = tester.getRect(find.text('手机上的知遥 · 扫码获取'));
         expect(tagline.left, closeTo(word.left, 0.01));
         expect(tagline.top, greaterThanOrEqualTo(word.bottom));
       });
