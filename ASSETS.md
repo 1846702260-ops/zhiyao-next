@@ -26,7 +26,8 @@ DSH Go 的源码以 AGPL-3.0 发布（见 [LICENSE](LICENSE)），但下面这�
 |---|---|---|
 | DeepSeek 官方鲸尾图标及其二创（聊天等待指示） | `app/assets/whale/` | 非 AGPL-3.0。保留用于指示「本应用连接的是 DeepSeek 服务」的指名性使用；替换等于重做聊天指示动画，本轮按最小处理未动。**待权利人/主人裁示是否替换。** |
 | 启动动画里的上游字标 `DSH Go` | `app/lib/state/app_info.dart` 的 `launchWordmark`（代码绘制，非图片素材） | 按 #7619866717 / #7624127225「暂不更换动画」保留，属于原作品牌展示。它不是图片素材，但同样不因暂缓更换而视为已获授权。**待裁示。** |
-| 桌面图标与启动图标 | `app/ios/Runner/Assets.xcassets/`、`app/android/app/src/main/res/mipmap-*/` | 按裁决「桌面图标/启动动画暂不改」保留；正式自有图标到位后整体替换。 |
+| 主图标（iOS 桌面/设置/通知用的默认图标） | `app/ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` | **已替换**：1.8.2-EC0.1 起用本项目自制的正式主图标（主人提供原图，只做等比与格式转换，未改构图）。版权归本项目，随源码以 AGPL-3.0 发布。 |
+| 备用图标（Night / Frost / Ink）与启动图标 | `AppIcon{Night,Frost,Ink}.appiconset/`、`LaunchIcon*.imageset/`、`LaunchImage.imageset/`；Android `app/android/app/src/main/res/mipmap-*/`、鸿蒙 `app/ohos/**/media/` | 仍是上游 DSH Go 的品牌图形，本轮按「只换主图标、不扩展变体」未替换；本仓只发 iOS 包，Android/鸿蒙图标不在发行范围内。 |
 
 `app/assets/companion/` 是伙伴小屋的 Live2D **运行时**（HTML/JS/CSS），不是角色模型；模型仍按下面的约定
 单独下载，不随包分发。

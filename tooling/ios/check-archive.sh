@@ -58,7 +58,7 @@ plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null
 app_id="$(plist_get "$app" CFBundleIdentifier)"
 [ "$app_id" = "$BRAID" ] || fail "Runner bundle id is '$app_id', not $BRAID"
 app_name="$(plist_get "$app" CFBundleDisplayName)"
-[ "$app_name" = 'ZhiYao' ] || fail "Runner default display name is '$app_name', not ZhiYao"
+[ "$app_name" = 'Dsh ZhiYao' ] || fail "Runner default display name is '$app_name', not Dsh ZhiYao"
 zh_strings="$app/zh-Hans.lproj/InfoPlist.strings"
 if [ -f "$zh_strings" ]; then
   zh_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$zh_strings" 2>/dev/null)"
