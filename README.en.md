@@ -2,28 +2,17 @@
   <a href="README.md">简体中文</a> · <b>English</b>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-en-dark.webp">
-    <img src="docs/assets/hero-en-light.webp" alt="DSH Go: DeepSeek Harness, in your pocket" width="100%">
-  </picture>
-</p>
+> **This repository is a fork: Dsh ZhiYao（知遥）.**
+> Formal name **Dsh ZhiYao**; Chinese short name 知遥; display version `1.8.2-EC0.1` (native `1.8.2+2`).
+> Based on [DSH Go](https://github.com/ccch1mneyyy/dsh-Go) (AGPL-3.0). This is not the original author's
+> release and not an official DeepSeek app: the upstream author, project link and licences stay credited
+> (in-app *About → fork notice*).
+> Upstream brand art and mascots (Deepy, Whale girl, Pink fish) are **not** covered by AGPL-3.0 and are
+> **no longer bundled** by this fork — see [ASSETS.md](ASSETS.md).
+> iOS ships as a manual unsigned build, `Dsh-ZhiYao-1.8.2-EC0.1-unsigned.ipa`, published in the private
+> [releases repo](https://github.com/1846702260-ops/zhiyao-next-releases/releases) (login required; unsigned, re-sign before installing);
+> Chinese overview in [README.md](README.md).
 
-<p align="center">
-  A mobile client for DeepSeek Harness. Android is released; iOS is in development and device testing, and currently needs a Mac build signed with your own team (<a href="app/ios/README.md">iOS project</a> · <a href="docs/architecture.md">architecture</a>).
-</p>
-
-<p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
-  <a href="LICENSE"><img alt="License AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-4B67B4?style=flat-square&labelColor=2B3245"></a>
-  <a href="https://forum.chimneys.ai"><img alt="Forum" src="https://img.shields.io/badge/forum-forum.chimneys.ai-4B67B4?style=flat-square&labelColor=2B3245"></a>
-  <a href="https://qm.qq.com/q/OEy2RqZnqY"><img alt="QQ group 1132118290" src="https://img.shields.io/badge/QQ%20group-1132118290-4B67B4?style=flat-square&logo=tencentqq&logoColor=white&labelColor=2B3245"></a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/319451"><img src="https://trendshift.io/api/badge/trendshift/repositories/319451/daily" alt="DSH Go: #1 on Trendshift's all-language daily ranking (2026-10-30)" width="250" height="55"></a><br>
-  <sub>#1 on Trendshift's all-language daily ranking · 2026-10-30</sub>
-</p>
 
 <br>
 
@@ -198,7 +187,7 @@ The local engine uses compatible PRoot startup by default. Direct startup is off
 
 Model requests go to the provider you configure. During phone-control tasks, relevant screen text may be sent to the model, and vision-capable models may receive screenshots. Read the app's permission disclosure before enabling the feature.
 
-“Send anonymous usage statistics” is on by default. You can turn it off during onboarding or in Settings → Privacy and sharing. See [Troubleshooting](docs/guide/en/11-faq.md) for the fields collected and what happens when it is disabled. Review content before sharing it; recipients can save a copy of a shared link or file's contents.
+In this fork, “Send anonymous usage statistics” is **off by default**; turn it on during onboarding or in Settings → Privacy and sharing if you want to help improve the app. See [Troubleshooting](docs/guide/en/11-faq.md) for the fields collected and what happens when it is disabled. Review content before sharing it; recipients can save a copy of a shared link or file's contents.
 
 ## Risks and disclaimer
 
@@ -254,7 +243,7 @@ Yes. The code is in this repository under [AGPL-3.0](LICENSE); `sdk/` and `examp
 
 ## Build from source
 
-The following workflow targets **Linux x86_64**. The toolchain script currently defaults to JDK 17, Flutter 3.47.7 and the Android SDK/NDK. The app requires Dart `^3.13.5`. Prepare Bash, Git, curl, tar, unzip, xz, Python 3, zstd (for unpacking zstd-compressed deb archives when Python does not provide `compression.zstd`), file and standard GNU utilities. Resolving Ubuntu package locks again also requires gpgv.
+The following workflow targets **Linux x86_64**. The toolchain script currently defaults to JDK 17, Flutter 3.47.7 and the Android SDK/NDK. The app requires Dart `^3.13.4`. Prepare Bash, Git, curl, tar, unzip, xz, Python 3, zstd (for unpacking zstd-compressed deb archives when Python does not provide `compression.zstd`), file and standard GNU utilities. Resolving Ubuntu package locks again also requires gpgv.
 
 Start with the complete source tree and project assets. Fonts, images and other files declared in `app/pubspec.yaml` are build inputs. The following script generates the runtime bundle.
 
@@ -294,16 +283,16 @@ DSH_BETA_TOKEN_FILE= bash tooling/build-apk.sh --dry-run -f all
 
 | Path | Contents |
 | --- | --- |
-| `app/` | Flutter interface, Android Kotlin code, and iOS Swift/WidgetKit code under development |
-| `packages/dsh_client/` | Dart client for the DSH Web API |
-| `packages/dsh_remote/` | Dart client for DSH Remote |
-| `runtime/` | Android Linux runtime assembly, iOS runtime specialization, engine patches and the app bridge |
+| `app/` | Flutter interface, plus Android (Kotlin), iOS (Swift/WidgetKit), and HarmonyOS (ArkTS) native hosts |
+| `packages/` | Pure-Dart packages: `dsh_client` (DSH Web API), `dsh_remote` (DSH Remote), `dsh_tavern` (tavern engine), and `dartssh2` (vendored patches) |
+| `runtime/` | Android/iOS/HarmonyOS runtime assembly, engine patches, the app bridge, and the host media plugin (`runtime/media/`) |
 | `sdk/plugin-kit/` | Native plugin authoring kit, used from the repository and not published to npm |
 | `examples/plugins/` | Example plugins |
-| `docs/guide/`, `docs/plugins/`, `docs/pets/`, `docs/live2d/` | User guides, plugin development, pet packs and Live2D companion authoring |
+| `market/` | Plugin market catalog and static compatibility scanner |
+| `docs/guide/`, `docs/plugins/`, `docs/pets/`, `docs/live2d/` | User guides, plugin development, pet packs and Live2D companion authoring (architecture map: [docs/architecture.md](docs/architecture.md)) |
 | `docs/assets/` | Showcase images, pet animations and community QR codes used on this page |
-| `tooling/` | Toolchain, Android APK/iOS development build, and diagnostic scripts |
-| `services/`, `site/`, `infra/` | Companion sharing service, website and deployment materials |
+| `tooling/` | Toolchain, Android/iOS/HarmonyOS build, gate, and diagnostic scripts |
+| `services/`, `site/`, `infra/` | Companion sharing/workshop Worker service, website and deployment materials |
 
 ## Contribute
 
