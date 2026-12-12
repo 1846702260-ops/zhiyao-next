@@ -96,7 +96,8 @@ void main() {
     );
     final groups = find.byType(SheetGroup);
     expect(groups, findsNWidgets(2));
-    expect(_labels(tester, groups.at(0)), ['复制', '选择文字', '引用', '分享']);
+    // EC0.2 起，一条有文字的消息最前面是「复制到共享记忆」（独立副本）。
+    expect(_labels(tester, groups.at(0)), ['复制到共享记忆', '复制', '选择文字', '引用', '分享']);
     expect(_labels(tester, groups.at(1)), ['重新回答', '从这里分叉']);
     // The preview drops Markdown marks.
     expect(find.textContaining('是超时重试多发了一次请求'), findsOneWidget);
@@ -118,7 +119,7 @@ void main() {
     );
     final groups = find.byType(SheetGroup);
     expect(groups, findsNWidgets(2));
-    expect(_labels(tester, groups.at(0)), ['复制', '选择文字']);
+    expect(_labels(tester, groups.at(0)), ['复制到共享记忆', '复制', '选择文字']);
     expect(_labels(tester, groups.at(1)), ['编辑后重发']);
   });
 
