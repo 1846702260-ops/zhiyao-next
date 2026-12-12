@@ -11563,13 +11563,13 @@ class L10nZh extends L10n {
   String get hubHardwareEnterSendsHint => '开启后，Shift+Enter 换行。屏幕键盘仍换行；Ctrl/⌘+Enter 始终可发送。';
 
   @override
-  String get hubQuickPanel => '左滑快捷入口';
+  String get hubQuickPanel => '快捷入口';
 
   @override
   String get hubQuickPanelSwipe => '左滑打开';
 
   @override
-  String get hubQuickPanelSwipeHint => '在对话里从右向左滑。代码块、表格这些能横向滚动的内容不受影响。';
+  String get hubQuickPanelSwipeHint => '在对话里从屏幕右边沿向左滑。代码块、表格这些能横向滚动的内容不受影响。';
 
   @override
   String get hubQuickPanelItems => '显示的入口';
@@ -13654,6 +13654,69 @@ class L10nZh extends L10n {
 
   @override
   String get modeStartup => '启动时进入';
+
+  @override
+  String get navOverview => '总览';
+
+  @override
+  String get navChat => '对话';
+
+  @override
+  String get navCompanion => '陪聊';
+
+  @override
+  String get navPages => '页面';
+
+  @override
+  String get navOverviewHost => '主机';
+
+  @override
+  String get navHostConnected => '已连接';
+
+  @override
+  String get navHostConnecting => '连接中';
+
+  @override
+  String get navHostOffline => '离线';
+
+  @override
+  String get navHostNotConnected => '未连接';
+
+  @override
+  String get navOverviewOfflineHint => '主机没连上时只显示已有信息，不重试、不自动连接。';
+
+  @override
+  String get navOverviewRecent => '最近会话';
+
+  @override
+  String get navOverviewRecentEmpty => '这台主机上还没有会话，先开一个。';
+
+  @override
+  String get navOverviewQuick => '常用入口';
+
+  @override
+  String get navOverviewQuickEmpty => '还没有常用入口，可在「设置 › 界面 › 快捷入口」里添加。';
+
+  @override
+  String get navCompanionRoomHint => '她的房间、她的主动开口，都在伙伴小屋里。';
+
+  @override
+  String get navCompanionPetHint => '角色、动画、大小与位置。';
+
+  @override
+  String get navCompanionInitiative => '主动发起';
+
+  @override
+  String get navCompanionInitiativeHint => '是否让她先开口、什么时候开口，在伙伴小屋里设置。本页不会自动触发消息、托管或心跳。';
+
+  @override
+  String get navQuickPillsAdd => '添加入口';
+
+  @override
+  String get navQuickPillsHint => '在「设置 › 界面 › 快捷入口」里增删和排序';
+
+  @override
+  String get navCompanionFooter => '这一页只是入口：不新建记忆、不建聊天存储、不自动在线、不调模型。';
 
   @override
   String get nearbyThisChat => '本对话';

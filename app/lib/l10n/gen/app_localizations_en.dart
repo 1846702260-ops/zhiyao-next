@@ -12210,14 +12210,14 @@ class L10nEn extends L10n {
       'When on, Shift+Enter inserts a new line. The on-screen keyboard keeps newlines; Ctrl/⌘+Enter always sends.';
 
   @override
-  String get hubQuickPanel => 'Swipe-left shortcuts';
+  String get hubQuickPanel => 'Shortcuts';
 
   @override
   String get hubQuickPanelSwipe => 'Open with a left swipe';
 
   @override
   String get hubQuickPanelSwipeHint =>
-      'Swipe right to left over the chat. Code blocks, tables and other content that scrolls sideways aren’t affected.';
+      'Swipe left from the screen’s right edge in the chat. Code blocks, tables and other content that scrolls sideways aren’t affected.';
 
   @override
   String get hubQuickPanelItems => 'What it lists';
@@ -14388,6 +14388,72 @@ class L10nEn extends L10n {
 
   @override
   String get modeStartup => 'Open on launch';
+
+  @override
+  String get navOverview => 'Overview';
+
+  @override
+  String get navChat => 'Chat';
+
+  @override
+  String get navCompanion => 'Companion';
+
+  @override
+  String get navPages => 'Pages';
+
+  @override
+  String get navOverviewHost => 'Host';
+
+  @override
+  String get navHostConnected => 'Connected';
+
+  @override
+  String get navHostConnecting => 'Connecting';
+
+  @override
+  String get navHostOffline => 'Offline';
+
+  @override
+  String get navHostNotConnected => 'Not connected';
+
+  @override
+  String get navOverviewOfflineHint =>
+      'With no host connection this page only shows what is already known: it does not retry or connect on its own.';
+
+  @override
+  String get navOverviewRecent => 'Recent chats';
+
+  @override
+  String get navOverviewRecentEmpty => 'No chats on this host yet. Start one.';
+
+  @override
+  String get navOverviewQuick => 'Shortcuts';
+
+  @override
+  String get navOverviewQuickEmpty => 'No shortcuts yet. Add them in Settings › Interface › Shortcuts.';
+
+  @override
+  String get navCompanionRoomHint => 'Her room, and when she speaks first, both live in the companion room.';
+
+  @override
+  String get navCompanionPetHint => 'Character, animation, size and position.';
+
+  @override
+  String get navCompanionInitiative => 'Speaking first';
+
+  @override
+  String get navCompanionInitiativeHint =>
+      'Whether she speaks first, and when, is set in the companion room. This page never sends a message, hosts or heartbeats on its own.';
+
+  @override
+  String get navQuickPillsAdd => 'Add entry';
+
+  @override
+  String get navQuickPillsHint => 'Add, remove and reorder in Settings › Interface › Shortcuts';
+
+  @override
+  String get navCompanionFooter =>
+      'This page is only a doorway: it creates no memories or chat storage, never goes online by itself and calls no model.';
 
   @override
   String get nearbyThisChat => 'This chat';

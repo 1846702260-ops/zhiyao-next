@@ -10,6 +10,7 @@ import 'package:dsh_app/state/features_state.dart' show PermissionOption, Permis
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/empty_actions.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart' show ModelChip;
+import 'package:dsh_app/ui/chat/widgets/attachments.dart' show AttachButton;
 import 'package:dsh_app/ui/chat/new_chat_options.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -253,23 +254,24 @@ void main() {
     expect(harness.controllers['fresh']!.sent, ['你好']);
   });
 
-  testWidgets('the model is picked from the header before typing and goes with the first message', (tester) async {
+  testWidgets('the model is picked from + before typing and goes with the first message', (tester) async {
     final host = _Host();
     final harness = ChatHarness(created: 'fresh', newChatCatalogs: true);
     await _pump(tester, harness, host);
-    // On a phone too: the new chat's header has room for the model chip.
-    expect(find.byType(ModelChip), findsOneWidget);
+    // 顶部不再挂模型胶囊：同一个选择从「＋」里的模型行进。
+    expect(find.byType(ModelChip), findsNothing);
     expect(find.byKey(const ValueKey('new-chat-model')), findsNothing);
 
-    await tester.tap(find.byType(ModelChip));
+    await tester.tap(find.byType(AttachButton));
     await pumpFrames(tester, 6);
+    await tester.tap(find.byKey(const ValueKey('plus-model')));
+    await pumpFrames(tester, 8);
     expect(find.text('选择模型'), findsOneWidget);
     await tester.tap(find.text('V41 Flash'));
     await pumpFrames(tester, 2);
     expect(_container(tester).read(pendingModelProvider)?.model, 'deepseek-flash');
     await tester.tapAt(const Offset(20, 120)); // dismiss the sheet
     await pumpFrames(tester, 4);
-    expect(find.descendant(of: find.byType(ModelChip), matching: find.textContaining('V41 Flash')), findsOneWidget);
 
     await _send(tester, '你好');
     expect(harness.controllers['fresh']!.models.single.model, 'deepseek-flash');

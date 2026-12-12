@@ -44,18 +44,19 @@ void main() {
     expect(chatBuilds, initialBuilds);
 
     // Dragging the drawer closed crosses >0 -> 0 without rebuilding chatBuilder.
-    await tester.drag(find.byType(HomeShell), const Offset(-260, 0));
+    // 起点在左边缘：现在只有边缘的 10% 才拉抽屉。
+    await tester.dragFrom(const Offset(14, 420), const Offset(-260, 0));
     await tester.pumpAndSettle();
     expect(chatBuilds, initialBuilds);
 
     // Dragging left to pull open QuickPanel crosses 0 -> >0 without rebuilding chatBuilder.
-    await tester.drag(find.byType(HomeShell), const Offset(-180, 0));
+    await tester.dragFrom(const Offset(376, 420), const Offset(-180, 0));
     await tester.pump();
     await tester.pumpAndSettle();
     expect(chatBuilds, initialBuilds);
 
     // Dragging right closes QuickPanel without rebuilding chatBuilder.
-    await tester.drag(find.byType(HomeShell), const Offset(220, 0));
+    await tester.dragFrom(const Offset(200, 420), const Offset(220, 0));
     await tester.pumpAndSettle();
     expect(chatBuilds, initialBuilds);
     expect(tester.takeException(), isNull);

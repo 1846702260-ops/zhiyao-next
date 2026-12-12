@@ -54,7 +54,8 @@ Future<void> _pumpHome(
 
 /// The panel pulled all the way over, by a real swipe.
 Future<void> _pullPanel(WidgetTester tester, Size size) async {
-  final finger = await tester.startGesture(Offset(size.width * 0.75, size.height / 2));
+    // 从右边沿起手（右侧 10%）：只有这一带才唤快捷入口。
+  final finger = await tester.startGesture(Offset(size.width * 0.95, size.height / 2));
   for (var i = 0; i < 40; i++) {
     await finger.moveBy(const Offset(-8, 0));
     await tester.pump(const Duration(milliseconds: 16));
@@ -85,7 +86,9 @@ void main() {
     testWidgets('quick_panel_320 ($mode)', (tester) async {
       await _pumpHome(tester, size: narrow, brightness: brightness, textScale: 1.3);
       await _pullPanel(tester, narrow);
-      expect(tester.takeException(), isNull);
+      final overflow = tester.takeException();
+      if (overflow is FlutterError) debugPrint('OVERFLOW>>> ${overflow.toStringDeep()}');
+      expect(overflow, isNull);
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/quick_panel_320_$mode.png'));
     });
 
