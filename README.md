@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| 展示版本 | `1.8.2-EC0.1`（原生 `1.8.2+2`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
+| 展示版本 | `1.8.2-EC0.2`（原生 `1.8.2+3`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
 | 上游正式版 | [DSH Go `v1.8.2`](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.8.2)（`2a5a8514`，2026-12-10） |
 | 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md) |
 | 本仓 | https://github.com/1846702260-ops/zhiyao-next |
