@@ -34044,6 +34044,186 @@ abstract class L10n {
   /// **'第 {index} 张'**
   String plugViewGalleryPicture(int index);
 
+  /// No description provided for @privateCloudTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'知遥账号与共享记忆'**
+  String get privateCloudTitle;
+
+  /// No description provided for @privateCloudServer.
+  ///
+  /// In zh, this message translates to:
+  /// **'私人服务器 HTTPS 地址'**
+  String get privateCloudServer;
+
+  /// No description provided for @privateCloudUser.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号'**
+  String get privateCloudUser;
+
+  /// No description provided for @privateCloudPassword.
+  ///
+  /// In zh, this message translates to:
+  /// **'密码'**
+  String get privateCloudPassword;
+
+  /// No description provided for @privateCloudDevice.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机名称'**
+  String get privateCloudDevice;
+
+  /// No description provided for @privateCloudLogin.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录'**
+  String get privateCloudLogin;
+
+  /// No description provided for @privateCloudLogout.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出本机'**
+  String get privateCloudLogout;
+
+  /// No description provided for @privateCloudSync.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新'**
+  String get privateCloudSync;
+
+  /// No description provided for @privateCloudError.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接失败，请检查服务器和网络后刷新'**
+  String get privateCloudError;
+
+  /// No description provided for @privateCloudConflict.
+  ///
+  /// In zh, this message translates to:
+  /// **'记录已被修改或删除，请刷新后重新编辑'**
+  String get privateCloudConflict;
+
+  /// No description provided for @privateCloudInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'请检查地址、账号、密码和设备名称'**
+  String get privateCloudInvalid;
+
+  /// No description provided for @privateCloudEnable.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许当前主机使用共享记忆'**
+  String get privateCloudEnable;
+
+  /// No description provided for @privateCloudHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启后，相关条目会随普通聊天发给此主机和模型，并保存在聊天记录中。撤销或删除仅影响后续发送。离线时跳过共享记忆。'**
+  String get privateCloudHint;
+
+  /// No description provided for @privateCloudWait.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先连接并信任目标主机'**
+  String get privateCloudWait;
+
+  /// No description provided for @privateCloudMemory.
+  ///
+  /// In zh, this message translates to:
+  /// **'长期记忆'**
+  String get privateCloudMemory;
+
+  /// No description provided for @privateCloudPreference.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户偏好'**
+  String get privateCloudPreference;
+
+  /// No description provided for @privateCloudTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务进度'**
+  String get privateCloudTask;
+
+  /// No description provided for @privateCloudDevices.
+  ///
+  /// In zh, this message translates to:
+  /// **'已登录设备'**
+  String get privateCloudDevices;
+
+  /// No description provided for @privateCloudHosts.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机授权的主机'**
+  String get privateCloudHosts;
+
+  /// No description provided for @privateCloudRemove.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get privateCloudRemove;
+
+  /// No description provided for @privateCloudRevoke.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤销授权'**
+  String get privateCloudRevoke;
+
+  /// No description provided for @privateCloudSave.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存到私人云'**
+  String get privateCloudSave;
+
+  /// No description provided for @privateCloudCancel.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消'**
+  String get privateCloudCancel;
+
+  /// No description provided for @privateCloudNew.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加条目'**
+  String get privateCloudNew;
+
+  /// No description provided for @privateCloudCopy.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制到共享记忆'**
+  String get privateCloudCopy;
+
+  /// No description provided for @privateCloudCopyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是独立副本，之后需要分别修改或删除。'**
+  String get privateCloudCopyHint;
+
+  /// No description provided for @privateCloudConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认此操作？'**
+  String get privateCloudConfirm;
+
+  /// No description provided for @privateCloudCurrent.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前设备'**
+  String get privateCloudCurrent;
+
+  /// No description provided for @privateCloudLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'清除此设备登录信息'**
+  String get privateCloudLocal;
+
+  /// No description provided for @privateCloudExpired.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录已失效，请重新登录'**
+  String get privateCloudExpired;
+
   /// No description provided for @pullRequestRowTitle.
   ///
   /// In zh, this message translates to:

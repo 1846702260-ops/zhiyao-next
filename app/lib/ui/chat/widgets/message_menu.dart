@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/app_sheet.dart';
+import '../../settings/private_memory_page.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -96,6 +97,17 @@ Future<MessageAction?> showMessageMenu(
       groups: [
         for (final forks in [false, true])
           [
+            if (!forks && text.trim().isNotEmpty)
+              MenuItem(
+                icon: AppIcons.bookmark,
+                label: appL10n.privateCloudCopy,
+                onTap: () {
+                  Navigator.pop(sheet);
+                  Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => PrivateMemoryPage(draft: text),
+                  ));
+                },
+              ),
             for (final action in ordered)
               if (action.forks == forks)
                 MenuItem(

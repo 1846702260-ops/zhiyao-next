@@ -18476,6 +18476,96 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get privateCloudTitle => '知遥账号与共享记忆';
+
+  @override
+  String get privateCloudServer => '私人服务器 HTTPS 地址';
+
+  @override
+  String get privateCloudUser => '账号';
+
+  @override
+  String get privateCloudPassword => '密码';
+
+  @override
+  String get privateCloudDevice => '本机名称';
+
+  @override
+  String get privateCloudLogin => '登录';
+
+  @override
+  String get privateCloudLogout => '退出本机';
+
+  @override
+  String get privateCloudSync => '刷新';
+
+  @override
+  String get privateCloudError => '连接失败，请检查服务器和网络后刷新';
+
+  @override
+  String get privateCloudConflict => '记录已被修改或删除，请刷新后重新编辑';
+
+  @override
+  String get privateCloudInvalid => '请检查地址、账号、密码和设备名称';
+
+  @override
+  String get privateCloudEnable => '允许当前主机使用共享记忆';
+
+  @override
+  String get privateCloudHint => '开启后，相关条目会随普通聊天发给此主机和模型，并保存在聊天记录中。撤销或删除仅影响后续发送。离线时跳过共享记忆。';
+
+  @override
+  String get privateCloudWait => '请先连接并信任目标主机';
+
+  @override
+  String get privateCloudMemory => '长期记忆';
+
+  @override
+  String get privateCloudPreference => '用户偏好';
+
+  @override
+  String get privateCloudTask => '任务进度';
+
+  @override
+  String get privateCloudDevices => '已登录设备';
+
+  @override
+  String get privateCloudHosts => '本机授权的主机';
+
+  @override
+  String get privateCloudRemove => '删除';
+
+  @override
+  String get privateCloudRevoke => '撤销授权';
+
+  @override
+  String get privateCloudSave => '保存到私人云';
+
+  @override
+  String get privateCloudCancel => '取消';
+
+  @override
+  String get privateCloudNew => '添加条目';
+
+  @override
+  String get privateCloudCopy => '复制到共享记忆';
+
+  @override
+  String get privateCloudCopyHint => '这是独立副本，之后需要分别修改或删除。';
+
+  @override
+  String get privateCloudConfirm => '确认此操作？';
+
+  @override
+  String get privateCloudCurrent => '当前设备';
+
+  @override
+  String get privateCloudLocal => '清除此设备登录信息';
+
+  @override
+  String get privateCloudExpired => '登录已失效，请重新登录';
+
+  @override
   String get pullRequestRowTitle => 'PR';
 
   @override

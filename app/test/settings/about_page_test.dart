@@ -119,7 +119,7 @@ void main() {
       testWidgets('author profiles fit 360dp at 1.3x in $locale $brightness', (tester) async {
         await pump(tester, locale: locale, brightness: brightness, scale: 1.3);
         final english = locale == AppLocale.en;
-        expect(find.text('1.8.2-EC0.1 (2)'), findsOneWidget);
+        expect(find.text('1.8.2-EC0.2 (3)'), findsOneWidget);
         expect(find.byKey(const ValueKey('settings-star')), findsOneWidget);
 
         final authorHeading = find.text(english ? 'Original author of DSH Go' : 'DSH Go 原作者');

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'private_memory_page.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -151,6 +152,12 @@ class SettingsScreen extends ConsumerWidget {
         SettingsSection(
           title: l10n.hubGroupAi,
           children: [
+            SettingsTile(
+              icon: AppIcons.bookmark,
+              tint: SettingsHues.ai,
+              title: l10n.privateCloudTitle,
+              onTap: () => _push(context, const PrivateMemoryPage()),
+            ),
             SettingsTile(
               icon: AppIcons.providers,
               tint: SettingsHues.ai,

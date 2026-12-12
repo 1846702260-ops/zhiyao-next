@@ -19425,6 +19425,97 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get privateCloudTitle => 'ZhiYao account and shared memory';
+
+  @override
+  String get privateCloudServer => 'Private HTTPS server';
+
+  @override
+  String get privateCloudUser => 'Account';
+
+  @override
+  String get privateCloudPassword => 'Password';
+
+  @override
+  String get privateCloudDevice => 'Device name';
+
+  @override
+  String get privateCloudLogin => 'Sign in';
+
+  @override
+  String get privateCloudLogout => 'Sign out';
+
+  @override
+  String get privateCloudSync => 'Refresh';
+
+  @override
+  String get privateCloudError => 'Connection failed. Check the server and refresh.';
+
+  @override
+  String get privateCloudConflict => 'Entry changed or deleted. Refresh before editing.';
+
+  @override
+  String get privateCloudInvalid => 'Check the address, account, password and device name.';
+
+  @override
+  String get privateCloudEnable => 'Allow shared memory on the current host';
+
+  @override
+  String get privateCloudHint =>
+      'Selected entries will be sent to this host and model and saved in ordinary chat history. Revocation and deletion affect future sends only. Offline chats skip shared memory.';
+
+  @override
+  String get privateCloudWait => 'Connect to a trusted host first';
+
+  @override
+  String get privateCloudMemory => 'Long-term memory';
+
+  @override
+  String get privateCloudPreference => 'Preferences';
+
+  @override
+  String get privateCloudTask => 'Task progress';
+
+  @override
+  String get privateCloudDevices => 'Signed-in devices';
+
+  @override
+  String get privateCloudHosts => 'Hosts authorized on this device';
+
+  @override
+  String get privateCloudRemove => 'Delete';
+
+  @override
+  String get privateCloudRevoke => 'Revoke';
+
+  @override
+  String get privateCloudSave => 'Save to private cloud';
+
+  @override
+  String get privateCloudCancel => 'Cancel';
+
+  @override
+  String get privateCloudNew => 'Add entry';
+
+  @override
+  String get privateCloudCopy => 'Copy to shared memory';
+
+  @override
+  String get privateCloudCopyHint => 'This copy must be edited or deleted separately.';
+
+  @override
+  String get privateCloudConfirm => 'Confirm this action?';
+
+  @override
+  String get privateCloudCurrent => 'This device';
+
+  @override
+  String get privateCloudLocal => 'Clear local sign-in';
+
+  @override
+  String get privateCloudExpired => 'Session expired. Sign in again.';
+
+  @override
   String get pullRequestRowTitle => 'PR';
 
   @override

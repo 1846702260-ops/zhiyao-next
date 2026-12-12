@@ -14,6 +14,8 @@ import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider;
+import 'private_memory.dart';
+import 'read_list_identity.dart';
 import 'run_pulse.dart';
 import 'sessions_state.dart';
 
@@ -1707,6 +1709,14 @@ class ChatController extends Notifier<ChatState> {
     bool Function()? deliveryAllowed,
   }) async {
     final client = operation.client;
+    _requireCurrent(operation);
+    final identity = ref.read(readListIdentityProvider);
+    final epoch = PrivateMemory.generation;
+    final notes = identity != null && text.trim().isNotEmpty &&
+            !text.trimLeft().startsWith('/') && deliveryAllowed == null &&
+            identical(ref.read(readListLiveConnectionProvider)?.client, client)
+        ? await PrivateMemory.contextFor(identity.digest, text)
+        : '';
     final images = [
       for (final a in attachments)
         if (a.isImage) PromptImage.fromBytes(a.bytes, mediaType: a.mediaType!, name: a.name),
@@ -1720,9 +1730,12 @@ class ChatController extends Notifier<ChatState> {
       final content = paths.isEmpty
           ? text
           : [if (text.isNotEmpty) text, '${appL10n.stateWorkspaceFilesHint}\n$paths'].join('\n\n');
+      final allowed = notes.isNotEmpty && epoch == PrivateMemory.generation &&
+          identity == ref.read(readListIdentityProvider) &&
+          identical(ref.read(readListLiveConnectionProvider)?.client, client);
       return client.prompt(
         sessionId,
-        content,
+        allowed ? '$notes$content' : content,
         images: images,
         fileReceiptIds: files.receipts,
         requestId: requestId,
