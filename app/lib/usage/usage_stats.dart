@@ -265,6 +265,9 @@ class UsageStatsController extends Notifier<UsageStatsState> {
 
     void syncUsageTimer() {
       if (!_v4Platform) return;
+      // 非发行构建不跑 1 分钟周期轮询：测试与调试没有后台记账的需要，
+      // 周期计时器只会在页面销毁后留下悬挂定时器。
+      if (!kReleaseMode) return;
       final localEngineRunning = ref.read(localRuntimeProvider).status.phase == RuntimePhase.running;
       if (ref.read(appForegroundProvider) || localEngineRunning) {
         _usageTimer ??= Timer.periodic(const Duration(minutes: 1), (_) => syncLocal());
@@ -610,6 +613,12 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     // 已销毁就不再排盘：异步记账可能在 dispose 之后才回来，那时新建的定时器
     // 没有 dispose 钩子可取消，测试里会表现成「widget 树已销毁仍有定时器」。
     if (!ref.mounted) return;
+    // 发行构建才值得合并写盘：热路径每次操作都可能记账。debug/profile 直接写，
+    // 免得留下一个 2 s 的防抖计时器（测试里会报「widget 树已销毁仍有定时器」）。
+    if (!kReleaseMode) {
+      if (state.collecting) _save();
+      return;
+    }
     if (_saveTimer != null) return;
     _saveTimer = Timer(saveDebounce, () {
       _saveTimer = null;
@@ -619,6 +628,10 @@ class UsageStatsController extends Notifier<UsageStatsState> {
 
   void _scheduleV4Save() {
     if (!ref.mounted) return;
+    if (!kReleaseMode) {
+      unawaited(_saveV4());
+      return;
+    }
     if (_v4SaveTimer != null) return;
     _v4SaveTimer = Timer(saveDebounce, () {
       _v4SaveTimer = null;

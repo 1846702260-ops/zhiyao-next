@@ -43,8 +43,16 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
     required this.onStart,
     required this.onDelta,
     required this.onEnd,
+    this.allowedFrom,
     super.debugOwner,
   });
+
+  /// 起点筛选：只在屏幕左侧约 10% 起手时才参与。抽屉已开时不受限 —— 收起它
+  /// 的手指可以从任何地方开始。为 null 时和从前一样，整屏都能拉开。
+  ///
+  /// 不是拖到一半再改判：起点不符合就当场退出竞技场，中间那 80% 的横滑留给
+  /// 翻页，边缘那 10% 留给抽屉，同一次拖动不会中途换动作。
+  final bool Function(Offset globalPosition)? allowedFrom;
 
   /// 抽屉当前是否已经打开(哪怕只开了一部分)。
   ///
@@ -95,6 +103,12 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
+    final gate = allowedFrom;
+    if (gate != null && !isOpen() && !gate(event.position)) {
+      // 起点不在这一侧：立刻退出，别占着中间那段的手指。
+      resolve(GestureDisposition.rejected);
+      return;
+    }
     _accum = Offset.zero;
     _accepted = false;
     _velocity = VelocityTracker.withKind(event.kind);
@@ -188,6 +202,7 @@ class QuickPanelDragRecognizer extends DrawerDragRecognizer {
     required super.onStart,
     required super.onDelta,
     required super.onEnd,
+    super.allowedFrom,
     super.debugOwner,
   });
 
@@ -202,4 +217,88 @@ class QuickPanelDragRecognizer extends DrawerDragRecognizer {
 
   @override
   String get debugDescription => 'quick panel drag';
+}
+
+/// 中间那 80% 的横滑：切相邻的一页（总览 ↔ 对话 ↔ 陪聊），到头不循环。
+///
+/// 和两侧的抽屉/面板一样，它只在**起点**符合时进场；方向判定等位移真的发生
+/// 之后才做。阈值取设备自己的 hit slop：手指下若有横向滚动的内容（代码块、
+/// 表格、图表），事件先给更靠里的识别器，它先赢，翻页不会把横滑抢走。
+///
+/// 竖滑一律让位给列表；抽屉打开时整条手势不装（见 HomeShell）。
+class PageSwipeRecognizer extends OneSequenceGestureRecognizer {
+  PageSwipeRecognizer({required this.shouldStart, required this.onSwipe, super.debugOwner});
+
+  /// 起点在中段才进场（边缘留给抽屉）。
+  final bool Function(Offset globalPosition) shouldStart;
+
+  /// 手势成立：[-1] 上一页、[+1] 下一页。
+  final ValueChanged<int> onSwipe;
+
+  Offset _accum = Offset.zero;
+  bool _accepted = false;
+  VelocityTracker? _velocity;
+
+  @override
+  String get debugDescription => 'page swipe';
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (!shouldStart(event.position)) {
+      resolve(GestureDisposition.rejected);
+      return;
+    }
+    _accum = Offset.zero;
+    _accepted = false;
+    _velocity = VelocityTracker.withKind(event.kind);
+    startTrackingPointer(event.pointer, event.transform);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    _velocity?.addPosition(event.timeStamp, event.localPosition);
+    if (event is PointerMoveEvent) {
+      if (_accepted) {
+        // 过线之后接着算总位移：松手时要按整段拖动（而不是只到阈值那一点）
+        // 决定翻不翻页。
+        _accum += event.delta;
+        return;
+      }
+      _accum += event.delta;
+      if (_accum.dy.abs() > _accum.dx.abs() && _accum.dy.abs() > kTouchSlop) {
+        resolve(GestureDisposition.rejected);
+        stopTrackingPointer(event.pointer);
+        return;
+      }
+      // 比内部横向内容晚一步表态：代码块、表格、横向快捷栏自己的滚动识别器
+      // 按各自的 slop 先赢，翻页就自动让开；没有这些东西挡着时才轮到翻页。
+      final slop = computeHitSlop(event.kind, gestureSettings) + kTouchSlop;
+      if (_accum.dx.abs() < slop) return;
+      _accepted = true;
+      resolve(GestureDisposition.accepted);
+      return;
+    }
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      if (_accepted) {
+        final vx = event is PointerCancelEvent ? 0.0 : _velocity?.getVelocity().pixelsPerSecond.dx ?? 0.0;
+        final dx = _accum.dx;
+        if (dx.abs() >= 44 || vx.abs() >= 320) onSwipe(dx > 0 ? -1 : 1);
+      }
+      stopTrackingPointer(event.pointer);
+      _accepted = false;
+    }
+  }
+
+  /// 被动获胜不算数：没有明确横向意图时什么都不做（点击、微动都放行）。
+  @override
+  void acceptGesture(int pointer) {}
+
+  @override
+  void rejectGesture(int pointer) {
+    stopTrackingPointer(pointer);
+    _accepted = false;
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {}
 }

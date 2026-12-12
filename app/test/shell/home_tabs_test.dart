@@ -1,0 +1,268 @@
+// 三页骨架、镜像抽屉与按起点分流的手势。
+//
+// 这些用例只钉住这一轮的行为边界：默认停在对话、抽屉里点得到三页、左右边缘
+// 各开各的抽屉、中间横滑只换相邻页且到头不循环、抽屉开着不翻页、两侧等宽。
+
+import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/quick_panel_state.dart';
+import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/companion/companion_home_page.dart';
+import 'package:dsh_app/ui/overview/overview_page.dart';
+import 'package:dsh_app/ui/shell/drawer/drawer_destination.dart';
+import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_app/ui/shell/quick_pills.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'golden_harness.dart';
+
+class _FakeQuick extends QuickPanelController {
+  _FakeQuick(this.initial);
+
+  final QuickPanelPrefs initial;
+
+  @override
+  QuickPanelPrefs build() => initial;
+}
+
+Future<VoidCallback> _pumpShell(
+  WidgetTester tester, {
+  Size size = const Size(390, 844),
+  double top = 59,
+  double bottom = 34,
+  List<dynamic> overrides = const [],
+  VoidCallback? onChatInit,
+}) async {
+  VoidCallback? opener;
+  tester.view.devicePixelRatio = 2;
+  tester.view.physicalSize = size * 2;
+  tester.view.padding = FakeViewPadding(top: top * 2, bottom: bottom * 2);
+  tester.view.viewPadding = FakeViewPadding(top: top * 2, bottom: bottom * 2);
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    goldenApp(
+      home: HomeShell(
+        chatBuilder: (open) {
+          onChatInit?.call();
+          opener = open;
+          return const SizedBox.expand(child: Center(child: Text('chat-body')));
+        },
+      ),
+      brightness: Brightness.light,
+      overrides: [
+        localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus))),
+        settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
+        sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
+        ...overrides.cast(),
+      ],
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  return opener!;
+}
+
+void main() {
+  testWidgets('默认停在对话；抽屉里点得到三页，切页不重建对话', (tester) async {
+    var inits = 0;
+    final open = await _pumpShellFor(tester, () => inits++);
+    await tester.pumpAndSettle();
+
+    expect(find.text('chat-body').hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('overview-page')).hitTestable(), findsNothing);
+
+    open();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-tab-overview')).hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('home-tab-overview')));
+    await tester.pumpAndSettle();
+    expect(find.byType(OverviewPage).hitTestable(), findsOneWidget);
+    expect(find.text('chat-body').hitTestable(), findsNothing);
+    expect(inits, 1, reason: '切页只换下标，不重建对话');
+
+    open();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-tab-companion')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CompanionHomePage).hitTestable(), findsOneWidget);
+    expect(inits, 1);
+  });
+
+  testWidgets('左边缘右滑开抽屉，右边缘左滑开快捷入口，中间横滑只翻页', (tester) async {
+    await _pumpShell(tester);
+
+    // 左边缘：抽屉。
+    await tester.dragFrom(const Offset(12, 420), const Offset(220, 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('brand')).hitTestable(), findsOneWidget);
+    expect(find.byType(OverviewPage).hitTestable(), findsNothing, reason: '边缘手势不翻页');
+
+    // 同一根手指推回去。
+    await tester.dragFrom(const Offset(300, 420), const Offset(-260, 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('brand')).hitTestable(), findsNothing);
+
+    // 右边缘：快捷入口。
+    await tester.dragFrom(const Offset(378, 420), const Offset(-220, 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-panel-plugins')).hitTestable(), findsOneWidget);
+    await tester.dragFrom(const Offset(100, 420), const Offset(260, 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-panel-plugins')).hitTestable(), findsNothing);
+
+    // 中间：下一相邻页（对话 → 陪聊）。
+    await tester.dragFrom(const Offset(250, 420), const Offset(-170, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(CompanionHomePage).hitTestable(), findsOneWidget);
+
+    // 再往左到头：仍停在陪聊，不循环。
+    await tester.dragFrom(const Offset(250, 420), const Offset(-170, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(CompanionHomePage).hitTestable(), findsOneWidget);
+
+    // 往右回对话，再回总览。
+    await tester.dragFrom(const Offset(200, 420), const Offset(170, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('chat-body').hitTestable(), findsOneWidget);
+    await tester.dragFrom(const Offset(200, 420), const Offset(170, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(OverviewPage).hitTestable(), findsOneWidget);
+    // 总览已是最左，再往右不动。
+    await tester.dragFrom(const Offset(200, 420), const Offset(170, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(OverviewPage).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('抽屉开着时中间横滑不翻页', (tester) async {
+    final open = await _pumpShell(tester);
+    open();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('brand')).hitTestable(), findsOneWidget);
+
+    await tester.dragFrom(const Offset(250, 500), const Offset(-170, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(OverviewPage).hitTestable(), findsNothing);
+    expect(find.byType(CompanionHomePage).hitTestable(), findsNothing);
+  });
+
+  testWidgets('两侧抽屉等宽，内沿落在灵动岛两沿（390×844，岛宽 125）', (tester) async {
+    final open = await _pumpShell(tester);
+    open();
+    await tester.pumpAndSettle();
+    final left = tester.getRect(find.byKey(const ValueKey('brand')));
+    expect(left.width, closeTo(195 + 62.5, 1.5), reason: '内沿落在岛右沿');
+
+    await tester.tapAt(const Offset(380, 200));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(378, 420), const Offset(-220, 0));
+    await tester.pumpAndSettle();
+    final row = tester.getRect(find.byKey(const ValueKey('quick-panel-plugins')));
+    // 面板内沿在 390 - 257.5 = 132.5；行的点按区再内缩 10。
+    expect(row.left, closeTo(132.5 + 10, 2));
+  });
+
+  testWidgets('没有灵动岛（顶部 32）时用对称比例降级', (tester) async {
+    final open = await _pumpShell(tester, top: 32, bottom: 24);
+    open();
+    await tester.pumpAndSettle();
+    final brand = tester.getRect(find.byKey(const ValueKey('brand')));
+    // 0.62 × 390 = 241.8，再抬到内容需要的 244：没有岛时用对称比例。
+    expect(brand.width, closeTo(244, 1.5));
+  });
+
+  testWidgets('快捷胶囊空态：只有「＋ 添加入口」', (tester) async {
+    await tester.pumpWidget(
+      goldenApp(
+        home: const _PillsHost(),
+        brightness: Brightness.light,
+        overrides: [quickPanelProvider.overrideWith(() => _FakeQuick(const QuickPanelPrefs(items: [])))],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-pills-add')), findsOneWidget);
+    expect(find.byKey(const ValueKey('quick-pill-plugins')), findsNothing);
+  });
+
+  testWidgets('快捷胶囊：有入口时逐颗列出，顺序与设置一致', (tester) async {
+    await tester.pumpWidget(
+      goldenApp(
+        home: const _PillsHost(),
+        brightness: Brightness.light,
+        overrides: [
+          quickPanelProvider.overrideWith(
+            () => _FakeQuick(const QuickPanelPrefs(items: [DrawerDestination.settings, DrawerDestination.plugins])),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-pill-settings')), findsOneWidget);
+    expect(find.byKey(const ValueKey('quick-pill-plugins')), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('quick-pill-settings'))).left <
+          tester.getRect(find.byKey(const ValueKey('quick-pill-plugins'))).left,
+      isTrue,
+    );
+    expect(find.byKey(const ValueKey('quick-pills-add')), findsOneWidget);
+  });
+}
+
+/// Shell with a probe chat that counts its own inits.
+Future<VoidCallback> _pumpShellFor(WidgetTester tester, VoidCallback onInit) async {
+  VoidCallback? opener;
+  tester.view.devicePixelRatio = 2;
+  tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+  tester.view.padding = const FakeViewPadding(top: 59 * 2, bottom: 34 * 2);
+  tester.view.viewPadding = const FakeViewPadding(top: 59 * 2, bottom: 34 * 2);
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    goldenApp(
+      home: HomeShell(
+        chatBuilder: (open) {
+          opener = open;
+          return _CountingChat(onInit: onInit);
+        },
+      ),
+      brightness: Brightness.light,
+      overrides: [
+        localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus))),
+        settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
+        sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
+      ],
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  return opener!;
+}
+
+class _CountingChat extends StatefulWidget {
+  const _CountingChat({required this.onInit});
+  final VoidCallback onInit;
+  @override
+  State<_CountingChat> createState() => _CountingChatState();
+}
+
+class _CountingChatState extends State<_CountingChat> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand(child: Center(child: Text('chat-body')));
+}
+
+class _PillsHost extends StatelessWidget {
+  const _PillsHost();
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(
+    body: Center(child: SizedBox(width: 320, child: QuickPillsBar(onOpen: _ignore))),
+  );
+}
+
+void _ignore(DrawerDestination _) {}

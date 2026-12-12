@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| 展示版本 | `1.8.2-EC0.1`（原生 `1.8.2+2`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
+| 展示版本 | `1.8.2-EC0.3`（原生 `1.8.2+4`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
 | 上游正式版 | [DSH Go `v1.8.2`](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.8.2)（`2a5a8514`，2026-12-10） |
 | 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md) |
 | 本仓 | https://github.com/1846702260-ops/zhiyao-next |
@@ -25,7 +25,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 发行包放在**私有**仓的 Releases，需要 GitHub 登录且对该仓有权限：
 
 - 发行仓：https://github.com/1846702260-ops/zhiyao-next-releases
-- 资产：`Dsh-ZhiYao-1.8.2-EC0.1-unsigned.ipa` + 同名 `.sha256`
+- 资产：`Dsh-ZhiYao-1.8.2-EC0.3-unsigned.ipa` + 同名 `.sha256`
 - 形态：**未签名** IPA。安装前需自行用开发者证书重签（Sideloadly / Xcode / TrollStore 等），
   签名证书与描述文件不进仓库、也不随包提供
 - 校验：下载后用 `.sha256` 比对，或 `shasum -a 256 Dsh-ZhiYao-*.ipa`
@@ -40,11 +40,15 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 | 发行版本 | 源码 |
 |---|---|
-| `1.8.2-EC0.1` | 本仓分支 `e/integration-182`（整合上游 `v1.8.2` + EC0.1 品牌整改） |
+| `1.8.2-EC0.3` | 分支 `release/ec0.3`（EC0.2 的账号/设备授权/长按保存/记忆卡复制/共享记忆 + 三页导航、镜像抽屉、快捷栏） |
+| `1.8.2-EC0.2` | 分支 `release/ec0.2` @ `efb455fb`（私有账号、已授权主机的共享记忆） |
+| `1.8.2-EC0.1` | 分支 `e/integration-182`（整合上游 `v1.8.2` + EC0.1 品牌整改）；已发包装配于 `b76eb9f3a` |
 | `1.8.1-EC0.1`（源码候选，未出包） | `e/ec01-brand` @ `c4355e7` |
 | `1.8.1`（首个可装包） | `main` @ `9b0ac08` |
 
-`main` 是日常主线；发行源码若尚未合并回 `main`，上表会写明分支与 commit，以表为准。
+默认分支 `main` 目前只保留上游基线快照与手动构建入口，不含 1.8.2 的业务改动；
+`1.8.2-EC0.3` 的完整源码在上表的 `release/ec0.3` 分支。发行源码若尚未合并回 `main`，
+上表的分支与 commit 为准。
 
 ## 与上游的差异（摘要）
 
@@ -60,7 +64,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 ## 构建
 
-iOS（未签名，需 macOS + Xcode）：
+iOS（未签名，需 macOS + Xcode；先切到对应发行的源码分支，例如 `git checkout e/integration-182`）：
 
 ```bash
 # 本地：先装 Flutter 3.x，再

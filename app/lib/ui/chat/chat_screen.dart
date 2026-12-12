@@ -119,6 +119,8 @@ import 'mention/mention_controller.dart';
 import 'mention/mention_picker.dart';
 import 'mention/mention_text_controller.dart';
 import 'model_sheet.dart';
+import '../shell/drawer/drawer_destination.dart';
+import '../shell/quick_pills.dart';
 import 'run_info.dart';
 import 'slash_palette.dart';
 import 'trajectory_sheet.dart';
@@ -174,10 +176,14 @@ String? _streamingText(ChatState s) => switch (s.items.lastOrNull) {
 /// 读 [currentSessionProvider];为 null 时是"新对话"空状态,第一次发送时
 /// 才建会话(create → select → send)。
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, this.onOpenDrawer, this.back, this.backdrop = true});
+  const ChatScreen({super.key, this.onOpenDrawer, this.onQuickEntry, this.back, this.backdrop = true});
 
   /// Opens the sessions drawer (the shell owns the drawer).
   final VoidCallback? onOpenDrawer;
+
+  /// 输入框上沿快捷胶囊的落点：和抽屉里的入口同一个去向。null（单独使用
+  /// ChatScreen 的页面、测试）时不显示这一排。
+  final ValueChanged<DrawerDestination>? onQuickEntry;
 
   /// Opened over another page (伙伴小屋): the header's 「‹」 returns to it.
   final HeaderBack? back;
@@ -1268,7 +1274,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         sessionId: ref.read(currentSessionProvider),
         generate: ref.read(mediaPluginProvider) != MediaPluginState.absent,
         call: true,
+        // 顶栏撤掉模型胶囊后，这里是它唯一的入口（输入框脚下那颗照旧）。
+        model: true,
       );
+      if (choice is ModelChoice) {
+        if (ownsDraft() && mounted) unawaited(_showModelSheet());
+        return;
+      }
       if (choice is CallChoice) {
         if (ownsDraft() && mounted) await _startCall(ownsDraft);
         return;
@@ -1681,12 +1693,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   }
 
   /// The header's 语音通话 key: a call with the conversation on screen.
-  void _callFromHeader() {
-    Feel.tick();
-    final scope = _draftScope;
-    unawaited(_startCall(() => mounted && identical(_draftScope, scope)));
-  }
-
   /// 「语音通话」 with this conversation (a new chat gets its conversation
   /// with the first thing said); [ownsDraft]: still the conversation it was asked from.
   Future<void> _startCall(bool Function() ownsDraft) async {
@@ -2313,24 +2319,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 Feel.tick();
                                 ref.read(currentSessionProvider.notifier).select(null);
                               },
-                        onCall: isChild ? null : _callFromHeader,
                         // The title pill opens the whole session's details (on a
                         // wide window it folds and unfolds the panel beside us).
                         onTitleTap: sessionId == null
                             ? null
                             : () => SessionDetailPage.open(context, sessionId, toggle: true),
-                        // A phone's conversation has no room for it beside its title: the
-                        // model is shown and picked at the composer's foot while typing.
-                        // A new chat's title is only 「新对话」, so the model takes the
-                        // header's right like on a wide window — picked before typing,
-                        // once there is an engine to send to.
-                        trailing: narrow && (sessionId != null || !connected)
-                            ? null
-                            : ModelChip(
-                                selection: sessionId == null ? pendingModel : chat?.model,
-                                onSelected: _modelTarget(),
-                                grouped: true,
-                              ),
+                        // 顶栏不再放模型胶囊和通话键：两者都从输入框的「＋」进
+                        // （通话本来就在，模型这一轮补进同一张面板）。新对话在
+                        // 输入框脚下仍有模型胶囊，打字时随时可换。
+                        trailing: null,
                       ),
                     ),
                   ),
@@ -2611,6 +2608,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                           ),
                                         ],
                                       ),
+                                    ),
+                                  ),
+                                // 输入框上沿的快捷胶囊：键盘弹起时收起（把位置
+                                // 让给输入、发送和「＋」），收起键盘再回来。
+                                if (!readOnly &&
+                                    widget.onQuickEntry != null &&
+                                    MediaQuery.viewInsetsOf(context).bottom == 0)
+                                  PetPerch(
+                                    kind: PerchKind.plugin,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: QuickPillsBar(onOpen: widget.onQuickEntry!),
                                     ),
                                   ),
                                 if (readOnly)

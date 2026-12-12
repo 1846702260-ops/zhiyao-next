@@ -21459,7 +21459,7 @@ abstract class L10n {
   /// No description provided for @hubQuickPanel.
   ///
   /// In zh, this message translates to:
-  /// **'左滑快捷入口'**
+  /// **'快捷入口'**
   String get hubQuickPanel;
 
   /// No description provided for @hubQuickPanelSwipe.
@@ -21471,7 +21471,7 @@ abstract class L10n {
   /// No description provided for @hubQuickPanelSwipeHint.
   ///
   /// In zh, this message translates to:
-  /// **'在对话里从右向左滑。代码块、表格这些能横向滚动的内容不受影响。'**
+  /// **'在对话里从屏幕右边沿向左滑。代码块、表格这些能横向滚动的内容不受影响。'**
   String get hubQuickPanelSwipeHint;
 
   /// No description provided for @hubQuickPanelItems.
@@ -25421,6 +25421,132 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'启动时进入'**
   String get modeStartup;
+
+  /// No description provided for @navOverview.
+  ///
+  /// In zh, this message translates to:
+  /// **'总览'**
+  String get navOverview;
+
+  /// No description provided for @navChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'对话'**
+  String get navChat;
+
+  /// No description provided for @navCompanion.
+  ///
+  /// In zh, this message translates to:
+  /// **'陪聊'**
+  String get navCompanion;
+
+  /// No description provided for @navPages.
+  ///
+  /// In zh, this message translates to:
+  /// **'页面'**
+  String get navPages;
+
+  /// No description provided for @navOverviewHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机'**
+  String get navOverviewHost;
+
+  /// No description provided for @navHostConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接'**
+  String get navHostConnected;
+
+  /// No description provided for @navHostConnecting.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接中'**
+  String get navHostConnecting;
+
+  /// No description provided for @navHostOffline.
+  ///
+  /// In zh, this message translates to:
+  /// **'离线'**
+  String get navHostOffline;
+
+  /// No description provided for @navHostNotConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'未连接'**
+  String get navHostNotConnected;
+
+  /// No description provided for @navOverviewOfflineHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机没连上时只显示已有信息，不重试、不自动连接。'**
+  String get navOverviewOfflineHint;
+
+  /// No description provided for @navOverviewRecent.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近会话'**
+  String get navOverviewRecent;
+
+  /// No description provided for @navOverviewRecentEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机上还没有会话，先开一个。'**
+  String get navOverviewRecentEmpty;
+
+  /// No description provided for @navOverviewQuick.
+  ///
+  /// In zh, this message translates to:
+  /// **'常用入口'**
+  String get navOverviewQuick;
+
+  /// No description provided for @navOverviewQuickEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有常用入口，可在「设置 › 界面 › 快捷入口」里添加。'**
+  String get navOverviewQuickEmpty;
+
+  /// No description provided for @navCompanionRoomHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'她的房间、她的主动开口，都在伙伴小屋里。'**
+  String get navCompanionRoomHint;
+
+  /// No description provided for @navCompanionPetHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'角色、动画、大小与位置。'**
+  String get navCompanionPetHint;
+
+  /// No description provided for @navCompanionInitiative.
+  ///
+  /// In zh, this message translates to:
+  /// **'主动发起'**
+  String get navCompanionInitiative;
+
+  /// No description provided for @navCompanionInitiativeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'是否让她先开口、什么时候开口，在伙伴小屋里设置。本页不会自动触发消息、托管或心跳。'**
+  String get navCompanionInitiativeHint;
+
+  /// No description provided for @navQuickPillsAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加入口'**
+  String get navQuickPillsAdd;
+
+  /// No description provided for @navQuickPillsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在「设置 › 界面 › 快捷入口」里增删和排序'**
+  String get navQuickPillsHint;
+
+  /// No description provided for @navCompanionFooter.
+  ///
+  /// In zh, this message translates to:
+  /// **'这一页只是入口：不新建记忆、不建聊天存储、不自动在线、不调模型。'**
+  String get navCompanionFooter;
 
   /// No description provided for @nearbyThisChat.
   ///

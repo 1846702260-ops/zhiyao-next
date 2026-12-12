@@ -71,7 +71,12 @@ class PetPrefs {
 
   /// Where a new pet stands: a quarter along its perch, clear of the
   /// jump-to-bottom key on the right.
-  static const defaultPosition = 0.25;
+  /// 默认站在栖位的右侧（输入框右上）：这一版把人形/宠物的默认位置从左挪到
+  /// 右，避开输入框左侧的「＋」与新加的快捷栏。用户拖过就按存下来的位置。
+  static const defaultPosition = 0.75;
+
+  /// 1.8.2 及以前默认在 0.25：老安装里没有显式改过位置的，一并跟到新默认。
+  static const legacyDefaultPosition = 0.25;
 
   /// The chosen pet, or [noPetId] (「不显示」).
   final String packId;
@@ -210,7 +215,7 @@ class PetPrefsController extends Notifier<PetPrefs> {
         size: PetSize.fromName(prefs.getString(keys.size)),
         customHeight: _customHeight(_readDouble(prefs, keys.customHeight)),
         quiet: prefs.getBool(keys.quiet) ?? false,
-        position: (_readDouble(prefs, keys.position) ?? PetPrefs.defaultPosition).clamp(0.0, 1.0),
+        position: _position(_readDouble(prefs, keys.position)),
         hiddenUntil: hidden == null ? null : DateTime.fromMillisecondsSinceEpoch(hidden),
         overlayRenderer: PetOverlayRenderer.fromName(prefs.getString(keys.renderer)),
         floatZoom: zoom,
@@ -221,6 +226,12 @@ class PetPrefsController extends Notifier<PetPrefs> {
       // No preferences backend (tests): defaults.
       if (ref.mounted) state = state.copyWith(loaded: true);
     }
+  }
+
+  /// 存下来的位置；老版本的默认值（0.25）视作「没选过」，跟到新默认。
+  static double _position(double? stored) {
+    final value = (stored ?? PetPrefs.defaultPosition).clamp(0.0, 1.0);
+    return (value - PetPrefs.legacyDefaultPosition).abs() < 0.001 ? PetPrefs.defaultPosition : value;
   }
 
   /// Applies once the stored values are in, so a late load can't undo a change.

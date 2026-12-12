@@ -341,14 +341,14 @@ void main() {
       // Non-adapted official-listed packages also appear under DSH Go 市场 「全部」.
       await tester.scrollUntilVisible(find.widgetWithText(MarketCard, '危险命令审批'), 200, scrollable: page);
       expect(inCard('危险命令审批', '更新'), findsOneWidget);
-      // Scope chips narrow to 官方 / 适配 DSH Go.
+      // Scope chips narrow to 官方 / 适配 知遥.
       await tester.drag(page, const Offset(0, 600));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, '官方'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(MarketCard, '生图生视频'), findsOneWidget);
       expect(find.widgetWithText(MarketCard, '天气'), findsNothing);
-      await tester.tap(find.widgetWithText(ChoiceChip, '适配 DSH Go'));
+      await tester.tap(find.widgetWithText(ChoiceChip, '适配 知遥'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(MarketCard, '天气'), findsOneWidget);
       expect(find.widgetWithText(MarketCard, '生图生视频'), findsNothing);
