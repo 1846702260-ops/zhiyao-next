@@ -31,6 +31,8 @@
 - 插件 SDK：Node.js 22.19 或更新版本。SDK 在 `sdk/plugin-kit/` 内使用，尚未发布到 npm。
 - 鸿蒙：OpenHarmony 公开 SDK（API 26）和 JDK 17 就能在 Linux 上编 ArkTS；Dart 产物由 Actions 在 macOS 上编。详见 [app/ohos/README.md](app/ohos/README.md)。
 
+内置运行时使用 DSH `0.3.0-rc.1`，Android 的 Node.js 为 `24.22.3`。运行时构建和 CI 按 `runtime/build-runtime.sh` 的 `DSH_VERSION` 选择 lock；`runtime/locks/dsh-0.2.1-rc.4/` 和 `runtime/locks/dsh-0.2.2-rc.1/` 保留作旧主机兼容测试基线。
+
 ## 修改范围
 
 让一个 PR 解决一个可以单独审阅的问题。修复时说明原来的行为、触发条件和改后的行为；避免夹带无关重命名、格式化和目录调整。
@@ -46,7 +48,7 @@
 
 以下命令从仓库根目录运行。按改动范围选择；在 PR 中写明实际执行的命令和结果。缺少设备、资源或依赖时，明确写“未运行”和原因。
 
-[CI](.github/workflows/ci.yml) 会在 PR 和 `main` 上跑这些检查：PR 跑通用检查和改动涉及的部分，合入 `main` 后跑全量，结果看 `CI OK`。CI 不碰真机和真实账号，这部分仍要单独验证。
+上游的 [CI](https://github.com/ccch1mneyyy/dsh-Go/blob/v1.9.0/.github/workflows/ci.yml) 会在 PR 和 `main` 上跑这些检查：PR 跑通用检查和改动涉及的部分，合入 `main` 后跑全量，结果看 `CI OK`。CI 不碰真机和真实账号，这部分仍要单独验证。
 
 PR 上的 Flutter 测试按目录打包运行（`app/tool/bundle_tests.py`）：一个目录的测试文件编译一次、共用一个进程，每个文件开始前把共用的状态复位。在包里失败的文件 CI 会单独再跑一次，以单独跑的结果为准；单独能过、在包里不过的文件，CI 会在警告里点名，把它加进 `app/test/bundle_solo.txt`。`main` 上仍然每个文件单独跑。
 

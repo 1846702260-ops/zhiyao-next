@@ -31,6 +31,8 @@ Follow [README.en.md](README.en.md) to prepare the toolchain and runtime. Ordina
 - Plugin SDK: use Node.js 22.19 or later. The SDK is used from `sdk/plugin-kit/` and is not published to npm.
 - HarmonyOS: the public OpenHarmony SDK (API 26) and JDK 17 compile the ArkTS on Linux; Actions builds the Dart code on macOS. See [app/ohos/README.md](app/ohos/README.md).
 
+The bundled runtime uses DSH `0.3.0-rc.1`, with Node.js `24.22.3` on Android. Runtime builds and CI select the lock from `DSH_VERSION` in `runtime/build-runtime.sh`; `runtime/locks/dsh-0.2.1-rc.4/` and `runtime/locks/dsh-0.2.2-rc.1/` remain as baselines for compatibility tests against older hosts.
+
 ## Keep changes focused
 
 Use one PR for one independently reviewable problem. Explain the old behavior, its trigger and the resulting behavior. Keep unrelated renames, formatting and directory moves out of the change.
@@ -46,7 +48,7 @@ Use one PR for one independently reviewable problem. Explain the old behavior, i
 
 Run these commands from the repository root. Select checks relevant to your change and record the commands and actual results in the PR. If a device, asset or dependency is unavailable, say what was not run and why.
 
-[CI](.github/workflows/ci.yml) runs these checks on PRs and `main`: a PR runs the general checks plus what it touches, a push to `main` runs everything, and `CI OK` is the result to read. CI has no devices or real accounts, so verify those separately.
+Upstream [CI](https://github.com/ccch1mneyyy/dsh-Go/blob/v1.9.0/.github/workflows/ci.yml) runs these checks on PRs and `main`: a PR runs the general checks plus what it touches, a push to `main` runs everything, and `CI OK` is the result to read. CI has no devices or real accounts, so verify those separately.
 
 On a PR the Flutter tests run as bundles, one per directory (`app/tool/bundle_tests.py`): a directory's test files are compiled once and share a process, and the shared state is reset before each file. CI runs a file that fails in its bundle once more by itself, and that result is the one that counts; a file that passes alone and fails in its bundle is named in a CI warning, and belongs in `app/test/bundle_solo.txt`. `main` still runs every file by itself.
 

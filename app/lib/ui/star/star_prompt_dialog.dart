@@ -1,4 +1,4 @@
-// The star prompt's dialog (docs/design/star-prompt.md §3): a star picture (code
+// The star prompt's dialog: a star picture (code
 // drawn, not the upstream whale-girl sticker — see ASSETS.md), how long the app
 // has kept the person company, why a star helps, then 「去 GitHub 点 Star」 and,
 // quieter under it, 「已经点过啦」 and 「下次再说」. Back or a tap outside is
