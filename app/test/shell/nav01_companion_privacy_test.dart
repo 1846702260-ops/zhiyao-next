@@ -50,6 +50,26 @@ class _Probe {
 }
 
 void main() {
+  testWidgets('旧库升级新增托管上限后，默认不联网', (tester) async {
+    final db = sqlite3.openInMemory();
+    db.execute('''CREATE TABLE settings (
+      id INTEGER PRIMARY KEY, pace TEXT NOT NULL DEFAULT 'manual', days INTEGER NOT NULL DEFAULT 2,
+      cap INTEGER DEFAULT 1, pulse INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
+      card TEXT, wire TEXT, draft TEXT, revision INTEGER NOT NULL DEFAULT 0,
+      hosting_revision INTEGER NOT NULL DEFAULT 0, hosting_dirty INTEGER NOT NULL DEFAULT 0);
+      INSERT INTO settings (id,days) VALUES (1,4);''');
+    final store = SocialStore(db);
+    addTearDown(store.close);
+    expect(store.hostDailyCap, 5);
+    expect(db.select('SELECT days,pulse FROM settings').single.values.toList(), [4, 0]);
+    final probe = _Probe();
+    final open = await _pumpShell(tester, probe: probe, store: store);
+    await _goTo(tester, open, 'companion');
+    await _backgroundAndBack(tester);
+    expect(probe.requests, isEmpty);
+    expect(probe.clientReads, 0);
+  });
+
   testWidgets('新装：走进陪聊、来回切前后台，都不发请求也不建库', (tester) async {
     final probe = _Probe();
     final store = SocialStore(sqlite3.openInMemory());
@@ -74,9 +94,7 @@ void main() {
     final probe = _Probe();
     final store = SocialStore(sqlite3.openInMemory())..setSharePulse(false);
     addTearDown(store.close);
-    final social = FakeSocialController(
-      const CompanionSocialState(ready: true, sharePulse: false, hidden: true),
-    );
+    final social = FakeSocialController(const CompanionSocialState(ready: true, sharePulse: false, hidden: true));
 
     final open = await _pumpShell(
       tester,
@@ -107,9 +125,7 @@ void main() {
     final phone = ProviderContainer(
       overrides: [
         ...probe.overrides(store: store),
-        socialPulseCadenceProvider.overrideWithValue(
-          SocialPulseCadence(() => binding.clock.now().difference(started)),
-        ),
+        socialPulseCadenceProvider.overrideWithValue(SocialPulseCadence(() => binding.clock.now().difference(started))),
       ],
     );
 
@@ -150,7 +166,9 @@ Future<VoidCallback> _pumpShell(
       ),
       brightness: Brightness.light,
       overrides: [
-        localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus))),
+        localRuntimeProvider.overrideWith(
+          () => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus)),
+        ),
         settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
         sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
         ...probe.overrides(store: store),

@@ -32,6 +32,11 @@ class _Client extends DshClient {
   @override
   DshMux get mux => _mux;
 
+  // This fake drives session snapshots only. Keep the separate control feed
+  // idle instead of opening an actual socket from Flutter's test binding.
+  @override
+  Stream<SessionControlUpdate> watchSessionControl() => Stream.multi((_) {});
+
   @override
   Stream<DshEvent> watch(String sessionId, {WatchOptions options = const WatchOptions()}) {
     final stream = StreamController<DshEvent>();

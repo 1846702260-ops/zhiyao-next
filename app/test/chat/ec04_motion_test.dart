@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/session_detail_state.dart';
+import 'package:dsh_app/ui/chat/dock/timeline_bar.dart';
 import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/widgets/assistant_message.dart';
@@ -16,7 +18,15 @@ import 'support/harness.dart';
 import 'support/sample_chat.dart';
 import 'turn_settle_test.dart' show state;
 
-ChatState _turn(int lines, {bool done = false, bool cancel = false}) {
+import 'support/timeline_fixture.dart';
+
+class _Panels extends SessionPanelsController {
+  _Panels(super.sessionId);
+  @override
+  SessionPanels build() => SessionPanels(timeline: timelineView());
+}
+
+ChatState _turn(int lines, {bool done = false, bool cancel = false, bool reading = false}) {
   final base = state(longHistory: true, steps: 1, running: !done);
   const checks = [
     '连接主机',
@@ -56,6 +66,14 @@ ChatState _turn(int lines, {bool done = false, bool cancel = false}) {
         : base.turns,
     items: [
       ...base.items.take(base.items.length - 1),
+      if (reading)
+        const ToolChatItem(
+          seq: 99,
+          callId: 'reading',
+          name: 'read_file',
+          arguments: '{"path":"/private/demo"}',
+          status: ToolStatus.running,
+        ),
       assistant(
         100,
         '$answer\n\n~~~dart\nfinal count = $lines;\n~~~\n\n已整理当前进度。',
@@ -80,13 +98,26 @@ void main() {
       await pets.warmSheets(tester, pack);
       final harness = ChatHarness(
         connected: false,
-        extra: pets.petOverrides(pack: pack, clock: pets.TestClock()),
+        extra: [
+          ...pets.petOverrides(pack: pack, clock: pets.TestClock()),
+          if (!cancel) sessionPanelsProvider.overrideWith2(_Panels.new),
+        ],
         session: 's1',
         states: {'s1': _turn(12, done: true)},
       );
       await tester.pumpWidget(
         testApp(
-          RepaintBoundary(key: key, child: const HomeShell()),
+          Builder(
+            builder: (context) {
+              // Use the loaded CJK face directly. The iOS test renderer resolves
+              // missing system glyphs to the box font before consulting fallback.
+              final theme = Theme.of(context);
+              return Theme(
+                data: theme.copyWith(textTheme: theme.textTheme.apply(fontFamily: cjkFamily)),
+                child: RepaintBoundary(key: key, child: const HomeShell()),
+              );
+            },
+          ),
           overrides: harness.overrides,
         ),
       );
@@ -138,6 +169,13 @@ void main() {
       expect(tester.element(title), same(titleElement));
       final reply = find.byWidgetPredicate((w) => w is AssistantMessage && w.item.rowKey == 'm1.20');
 
+      expect(find.byType(TimelineBar), cancel ? findsNothing : findsOneWidget);
+      harness.controllers['s1']!.emit(_turn(12, reading: true));
+      for (var i = 0; i < 30; i++) {
+        await frame();
+      }
+      expect(tester.widget<Text>(title).data, '正在读取文件');
+      expect(tester.getCenter(title).dy, y0);
       harness.controllers['s1']!.emit(_turn(12));
       for (var i = 0; i < 20; i++) {
         await frame();
