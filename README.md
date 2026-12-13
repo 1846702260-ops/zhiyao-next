@@ -66,6 +66,8 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 iOS（未签名，需 macOS + Xcode；先切到对应发行的源码分支，例如 `git checkout e/integration-182`）：
 
+默认 Android 运行时使用 DSH `0.3.0-rc.1` 和 Node.js `24.22.3`。版本入口在 `runtime/build-runtime.sh`，npm 依赖固定在 `runtime/locks/dsh-0.3.0-rc.1/`。
+
 ```bash
 # 本地：先装 Flutter 3.x，再
 bash tooling/ios/zhiyao-build.sh          # 产物 build/zhiyao/Dsh-ZhiYao-<展示版本>-unsigned.ipa
