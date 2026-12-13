@@ -486,6 +486,9 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       if (oldWidget.toTop?.onTap == _goToTop) oldWidget.toTop?.onTap = null;
       widget.toTop?.onTap = _goToTop;
     }
+    if (oldWidget.topInset != widget.topInset && !_pinned && _scroll.hasClients) {
+      (_scroll.position as _TopBoundedScrollPosition).keepLeadingEdge();
+    }
     if (oldWidget.bottomInset != widget.bottomInset && _pinned) _follow();
     // Rows call the callbacks through `widget` when tapped; only whether
     // each is there shapes what they show.
@@ -2514,12 +2517,28 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
   final double? Function() leadingBoundary;
   final double Function() prependCorrection;
 
+  // Opening the task strip can also change the height of the running
+  // turn below the first row. Follow the actual sliver boundary, not
+  // just the inset delta, while the reader is resting at the very top.
+  bool _keepLeading = false;
+  void keepLeadingEdge() {
+    _keepLeading = hasContentDimensions && _atLeadingEdge;
+  }
+
+  bool get _atLeadingEdge {
+    // iOS may still be settling a small overscroll at the leading edge.
+    // Never take control of an active drag or a fling through the history.
+    return extentBefore < 1 &&
+        (!isScrollingNotifier.value || (activity is BallisticScrollActivity && pixels <= minScrollExtent));
+  }
+
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
     // The slivers now have actual geometry. Retry this layout at the same
     // readable row, without estimating heights or ending a drag/fling.
     final correction = prependCorrection();
     if (correction.abs() > precisionErrorTolerance) {
+      _keepLeading = false;
       correctBy(correction);
       return false;
     }
@@ -2528,6 +2547,14 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
       if (leading != null && leading.isFinite && leading > 0) {
         minScrollExtent = leading;
         maxScrollExtent = math.max(leading, maxScrollExtent);
+      }
+    }
+    if (_keepLeading) {
+      if (!_atLeadingEdge) {
+        _keepLeading = false;
+      } else if ((pixels - minScrollExtent).abs() > precisionErrorTolerance) {
+        correctPixels(minScrollExtent);
+        return false;
       }
     }
     // ScrollPosition skips dimension correction on its first layout. Correct

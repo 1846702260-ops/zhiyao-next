@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agents_state.dart' show headerAgentsProvider;
 import '../../state/header_schedule_state.dart';
+import '../../state/settings_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../agents/header_agents.dart';
 import '../common/fluid_bits.dart';
@@ -56,7 +57,7 @@ class ChatHeader extends ConsumerStatefulWidget {
   const ChatHeader({
     super.key,
     required this.title,
-    this.workInset,
+    this.workPage = false,
     required this.status,
     this.sessionStatus,
     this.detail,
@@ -69,7 +70,7 @@ class ChatHeader extends ConsumerStatefulWidget {
     this.scrolledUnder,
   });
 
-  final double? workInset;
+  final bool workPage;
   final String title;
   final HeaderStatus status;
 
@@ -146,7 +147,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
     final themeStyle = DshThemeStyle.of(context);
     final headerButtonStyle = themeStyle.headerGlass(colors);
     final top = MediaQuery.paddingOf(context).top;
-    final barHeight = ChatHeader.barHeightOf(context) + (widget.workInset ?? 0);
+    final barHeight = widget.workPage ? ChatHeader.barHeight : ChatHeader.barHeightOf(context);
     final pillHeight = ChatHeader.pillHeightOf(context);
     final baseTitleStyle = theme.textTheme.titleSmall?.copyWith(fontSize: 15, height: 1.3);
     final titleStyle = baseTitleStyle == null ? null : themeStyle.headerTitleTextStyle(baseTitleStyle);
@@ -164,49 +165,13 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          child: widget.scrolledUnder == null
-              ? const SizedBox.shrink()
-              : ValueListenableBuilder<double>(
-                  valueListenable: widget.scrolledUnder!,
-                  builder: (context, t, child) {
-                    if (t <= 0) return const SizedBox.shrink();
-                    final fadeHeight = top + barHeight + 24;
-                    final feather = math.min(fadeHeight, 56.0);
-                    final blurHeight = math.min(fadeHeight, feather + 6.0);
-                    final blurTop = fadeHeight - blurHeight;
-                    return SizedBox(
-                      height: fadeHeight,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // Align ProgressiveBlur 1:1 with TopFade's visible feather zone
-                          // (+6dp tucked behind the solid status-bar veil) and keep it
-                          // outside Opacity so BackdropFilter samples the chat pass directly.
-                          Positioned(
-                            top: blurTop,
-                            left: 0,
-                            right: 0,
-                            height: blurHeight,
-                            child: ProgressiveBlur(
-                              key: const ValueKey('chat-top-progressive-blur'),
-                              direction: AxisDirection.up,
-                              height: blurHeight,
-                              maxSigma: 8,
-                              intensity: t,
-                            ),
-                          ),
-                          Opacity(opacity: t, child: child),
-                        ],
-                      ),
-                    );
-                  },
-                  child: TopFade(height: top + barHeight + 24, feather: math.min(top + barHeight + 24, 56.0)),
-                ),
-        ),
+        if (widget.scrolledUnder != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: ChatHeaderBackdrop(height: top + barHeight + 24, progress: widget.scrolledUnder!),
+          ),
         Padding(
           padding: EdgeInsets.fromLTRB(12, top, 12, 0),
           child: BackdropGroup(
@@ -214,7 +179,6 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
               key: const ValueKey('chat-header-bar'),
               height: barHeight,
               child: _HeaderRow(
-                inset: widget.workInset ?? 0,
                 titleFloor: titleFloor,
                 clockExtra: clockExtra,
                 children: [
@@ -239,48 +203,42 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                             ),
                           ),
                   ),
-                  Semantics(
-                    button: widget.onTitleTap != null,
-                    hint: widget.onTitleTap == null ? null : l10n.chatViewChatDetails,
-                    child: GlassSurface(
-                      tier: GlassTier.chrome,
-                      style: headerButtonStyle,
-                      stadium: true,
-                      grouped: true,
-                      onTap: widget.onTitleTap,
-                      // At least the 44 of the round key and the model
-                      // chip beside it; 16 on the left, and on the right 16
-                      // or the schedule clock, concentric with the end.
-                      child: ConstrainedBox(
-                        key: const ValueKey('chat-title-pill'),
-                        constraints: BoxConstraints(minHeight: pillHeight),
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: _pillPadding),
-                          // A new title or status, or the clock coming and
-                          // going, glides the pill to its new width instead
-                          // of snapping.
-                          child: SmoothSize(
-                            duration: AppMotion.of(context, AppMotion.standard),
-                            curve: AppMotion.std,
-                            alignment: Alignment.centerLeft,
-                            child: _PillContent(
-                              textFloor: titleFloor - _pillPadding * 2,
-                              text: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 4),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (widget.workInset != null)
-                                      Text(
-                                        widget.title,
-                                        key: const ValueKey('work-session-title'),
-                                        style: titleStyle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      )
-                                    else ...[
+                  if (widget.workPage)
+                    const SizedBox.shrink()
+                  else
+                    Semantics(
+                      button: widget.onTitleTap != null,
+                      hint: widget.onTitleTap == null ? null : l10n.chatViewChatDetails,
+                      child: GlassSurface(
+                        tier: GlassTier.chrome,
+                        style: headerButtonStyle,
+                        stadium: true,
+                        grouped: true,
+                        onTap: widget.onTitleTap,
+                        // At least the 44 of the round key and the model
+                        // chip beside it; 16 on the left, and on the right 16
+                        // or the schedule clock, concentric with the end.
+                        child: ConstrainedBox(
+                          key: const ValueKey('chat-title-pill'),
+                          constraints: BoxConstraints(minHeight: pillHeight),
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: _pillPadding),
+                            // A new title or status, or the clock coming and
+                            // going, glides the pill to its new width instead
+                            // of snapping.
+                            child: SmoothSize(
+                              duration: AppMotion.of(context, AppMotion.standard),
+                              curve: AppMotion.std,
+                              alignment: Alignment.centerLeft,
+                              child: _PillContent(
+                                textFloor: titleFloor - _pillPadding * 2,
+                                text: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
                                       _ChatHeaderTitle(widget.title, style: titleStyle),
                                       _StatusLine(
                                         status: Row(
@@ -321,24 +279,25 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                                         },
                                       ),
                                     ],
-                                  ],
+                                  ),
                                 ),
+                                end: HeaderScheduleCap(pillHeight: pillHeight),
                               ),
-                              end: HeaderScheduleCap(pillHeight: pillHeight),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
                   // The agents capsule, then the model chip (a subagent
                   // conversation has no model chip). Flexible: the chip
                   // takes the width this row gives it.
                   HeaderTrailingSlot(
-                    trailing: switch (widget.trailing) {
-                      final trailing? => Flexible(child: _ChipSlot(child: trailing)),
-                      null => null,
-                    },
+                    trailing: widget.workPage && scheduled
+                        ? HeaderScheduleCap(pillHeight: pillHeight)
+                        : switch (widget.trailing) {
+                            final trailing? => Flexible(child: _ChipSlot(child: trailing)),
+                            null => null,
+                          },
                   ),
                   // 语音通话, then 新对话: it mirrors the menu key and is gone on
                   // the new-chat screen. On a wide window the key that unfolds
@@ -454,22 +413,20 @@ class _RenderChipSlot extends RenderProxyBox {}
 /// The title pill sits 8 after the left key; the trailing pieces end at the
 /// 新对话 key (they carry their own 8s); everything centred on one line.
 class _HeaderRow extends MultiChildRenderObjectWidget {
-  const _HeaderRow({required this.inset, required this.titleFloor, required this.clockExtra, required super.children})
+  const _HeaderRow({required this.titleFloor, required this.clockExtra, required super.children})
     : assert(children.length == 4);
 
-  final double inset;
   final double titleFloor;
 
   /// How much the schedule clock widens the title pill; 0 without one.
   final double clockExtra;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderHeaderRow(titleFloor, clockExtra, inset);
+  RenderObject createRenderObject(BuildContext context) => _RenderHeaderRow(titleFloor, clockExtra);
 
   @override
   void updateRenderObject(BuildContext context, _RenderHeaderRow renderObject) {
     renderObject
-      ..inset = inset
       ..titleFloor = titleFloor
       ..clockExtra = clockExtra;
   }
@@ -481,13 +438,7 @@ class _RenderHeaderRow extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _HeaderRowParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _HeaderRowParentData> {
-  _RenderHeaderRow(this._titleFloor, this._clockExtra, this._inset);
-  double _inset;
-  set inset(double value) {
-    if (_inset == value) return;
-    _inset = value;
-    markNeedsLayout();
-  }
+  _RenderHeaderRow(this._titleFloor, this._clockExtra);
 
   static const _gap = HeaderTrailingSlot.gap;
 
@@ -586,10 +537,8 @@ class _RenderHeaderRow extends RenderBox
       BoxConstraints(maxWidth: math.max(0.0, room - trailing.size.width), maxHeight: height),
       parentUsesSize: true,
     );
-    void place(RenderBox child, double x) => (child.parentData! as _HeaderRowParentData).offset = Offset(
-      x,
-      (height - _inset - child.size.height) / 2 + (child == title ? _inset : 0),
-    );
+    void place(RenderBox child, double x) =>
+        (child.parentData! as _HeaderRowParentData).offset = Offset(x, (height - child.size.height) / 2);
     place(lead, 0);
     final lastStart = math.max(leadEnd, width - fresh.size.width - trailing.size.width - title.size.width);
     place(title, ((width - title.size.width) / 2).clamp(leadEnd, lastStart));
@@ -841,6 +790,53 @@ class _StatusLabel extends StatelessWidget {
       label: status.spoken ?? status.label,
       excludeSemantics: true,
       child: child,
+    );
+  }
+}
+
+/// Kept below the controls and pet, including when a task adds a second row.
+class ChatHeaderBackdrop extends ConsumerWidget {
+  const ChatHeaderBackdrop({super.key, required this.height, required this.progress});
+  final double height;
+  final ValueListenable<double> progress;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final enabled = ref.watch(settingsProvider.select((s) => s.headerBlur));
+    final feather = math.min(height, 56.0);
+    final band = math.min(height, feather + 6);
+    return IgnorePointer(
+      child: SizedBox(
+        height: height,
+        child: ValueListenableBuilder<double>(
+          valueListenable: progress,
+          child: TopFade(height: height, feather: feather),
+          builder: (context, t, child) {
+            if (t <= 0) return const SizedBox.shrink();
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                // Sample the chat pass directly, outside the contrast veil's opacity.
+                if (enabled)
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    height: band,
+                    child: ProgressiveBlur(
+                      key: const ValueKey('chat-top-progressive-blur'),
+                      direction: AxisDirection.up,
+                      height: band,
+                      maxSigma: 8,
+                      intensity: t,
+                    ),
+                  ),
+                Opacity(opacity: t, child: child),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

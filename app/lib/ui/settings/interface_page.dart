@@ -198,6 +198,12 @@ class InterfacePage extends ConsumerWidget {
               value: quickPanel.swipe,
               onChanged: (v) => unawaited(ref.read(quickPanelProvider.notifier).setSwipe(v)),
             ),
+            SettingsSwitchTile(
+              key: const ValueKey('quick-toolbar-up'),
+              title: l10n.navSwipeToolbar,
+              value: quickPanel.toolbar,
+              onChanged: (v) => unawaited(ref.read(quickPanelProvider.notifier).setToolbar(v)),
+            ),
             SettingsTile(
               key: const ValueKey('quick-panel-items'),
               title: l10n.hubQuickPanelItems,

@@ -37,7 +37,8 @@ Color petBubbleTone(BuildContext context, PetBubbleKind kind) {
 
 /// The capsule itself.
 class PetBubbleView extends StatelessWidget {
-  const PetBubbleView({super.key, required this.bubble, this.onTap});
+  const PetBubbleView({super.key, required this.bubble, this.onTap, this.showTitle = true});
+  final bool showTitle;
 
   final PetBubble bubble;
   final VoidCallback? onTap;
@@ -46,7 +47,7 @@ class PetBubbleView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final title = bubble.shortTitle;
+    final title = showTitle ? bubble.shortTitle : null;
     final verb = theme.textTheme.labelMedium!.copyWith(
       color: theme.colorScheme.onSurface,
       fontWeight: FontWeight.w600,
@@ -61,7 +62,7 @@ class PetBubbleView extends StatelessWidget {
       container: true,
       liveRegion: true,
       button: onTap != null,
-      label: bubble.text,
+      label: showTitle ? bubble.text : bubble.verb,
       excludeSemantics: true,
       onTap: onTap,
       child: ConstrainedBox(

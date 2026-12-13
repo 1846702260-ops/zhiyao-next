@@ -206,6 +206,39 @@ class _PetStageState extends ConsumerState<PetStage> {
   }
 }
 
+/// Reserve the same measured row for an alert from another conversation.
+/// Never float a second capsule across the current task or its first line.
+class PetHeaderSlot extends ConsumerWidget {
+  const PetHeaderSlot({super.key, required this.activity});
+  final Widget? activity;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stage = context.findAncestorStateOfType<_PetStageState>()!;
+    final fallback = activity ?? const SizedBox.shrink();
+    final bubble = ref.watch(petScopedStateProvider(PetScope.global).select((s) => s.bubble));
+    if (bubble == null) return fallback;
+    void dismiss() => ref.read(petMoodProvider(PetScope.global).notifier).dismissBubble(bubble.id);
+    return ValueListenableBuilder<PerchKind?>(
+      valueListenable: stage._registry.occupied,
+      builder: (context, kind, _) => kind != PerchKind.header
+          ? fallback
+          : _Swipe(
+              key: ValueKey(bubble.id),
+              onSwipeUp: dismiss,
+              child: PetBubbleView(
+                bubble: bubble,
+                showTitle: false,
+                onTap: () {
+                  dismiss();
+                  unawaited(stage._reveal(bubble.target, bubble.kind));
+                },
+              ),
+            ),
+    );
+  }
+}
+
 /// What the page's conversation is doing, for [_FocusReporter] (null: a new chat).
 final _pageFocusProvider = Provider.autoDispose.family<PetFocus?, String?>((ref, id) {
   if (id == null) return null;
@@ -489,7 +522,9 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
     final pack = _pack;
     ref
         .read(petHeadroomProvider.notifier)
-        .set(shown && spot?.kind != PerchKind.header && pack != null ? (pack.baseline - pack.contentBox.top) * _scale : 0);
+        .set(
+          shown && spot?.kind != PerchKind.header && pack != null ? (pack.baseline - pack.contentBox.top) * _scale : 0,
+        );
     // Keep watching while frames come (keyboard, strips rising).
     _polling = true;
     SchedulerBinding.instance.addPostFrameCallback(_poll);
@@ -982,7 +1017,8 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
       ),
     );
 
-    final bubble = shown && !_dragging ? pet.bubble : null;
+    // Header alerts share layout space with the activity strip.
+    final bubble = shown && !_dragging && spot.kind != PerchKind.header ? pet.bubble : null;
     const room = 160.0;
     // Over the head, and over what the state holds up (Deepy's 「!」, a
     // thought cloud): the higher of the body and the state's own art.
@@ -997,7 +1033,10 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
       builder: (context, head, child) => CompositedTransformFollower(
         link: spot.link,
         showWhenUnlinked: false,
-        offset: Offset(PetMetrics.bubbleMargin - spot.rect.left, spot.kind == PerchKind.header ? 0 : origin.dy + head - PetBubbleMetrics.lift - room),
+        offset: Offset(
+          PetMetrics.bubbleMargin - spot.rect.left,
+          spot.kind == PerchKind.header ? 0 : origin.dy + head - PetBubbleMetrics.lift - room,
+        ),
         child: child,
       ),
       child: SizedBox.fromSize(

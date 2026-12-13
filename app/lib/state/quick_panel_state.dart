@@ -8,13 +8,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'drawer_destination.dart';
 
 class QuickPanelPrefs {
-  const QuickPanelPrefs({this.swipe = true, this.items = defaultItems});
+  const QuickPanelPrefs({this.swipe = true, this.toolbar = true, this.items = defaultItems});
 
   /// What an install that never chose anything lists.
   static const defaultItems = [DrawerDestination.plugins, DrawerDestination.engine, DrawerDestination.settings];
 
   /// A left swipe over the chat opens the panel.
   final bool swipe;
+  final bool toolbar;
 
   /// What the panel lists, in order.
   final List<DrawerDestination> items;
@@ -22,11 +23,12 @@ class QuickPanelPrefs {
   /// There is a panel to pull: the swipe is on and it would list something.
   bool get available => swipe && items.isNotEmpty;
 
-  QuickPanelPrefs copyWith({bool? swipe, List<DrawerDestination>? items}) =>
-      QuickPanelPrefs(swipe: swipe ?? this.swipe, items: items ?? this.items);
+  QuickPanelPrefs copyWith({bool? swipe, bool? toolbar, List<DrawerDestination>? items}) =>
+      QuickPanelPrefs(toolbar: toolbar ?? this.toolbar, swipe: swipe ?? this.swipe, items: items ?? this.items);
 }
 
 class QuickPanelController extends Notifier<QuickPanelPrefs> {
+  static const toolbarKey = 'quick_toolbar_up';
   static const swipeKey = 'quick_panel_swipe';
   static const itemsKey = 'quick_panel_items';
 
@@ -44,6 +46,7 @@ class QuickPanelController extends Notifier<QuickPanelPrefs> {
       if (!ref.mounted) return;
       final stored = prefs.getStringList(itemsKey);
       state = QuickPanelPrefs(
+        toolbar: prefs.getBool(toolbarKey) ?? true,
         swipe: prefs.getBool(swipeKey) ?? true,
         // An id no destination answers to (one that was removed) is dropped.
         items: stored == null
@@ -65,6 +68,17 @@ class QuickPanelController extends Notifier<QuickPanelPrefs> {
       await (await SharedPreferences.getInstance()).setBool(swipeKey, on);
     } catch (_) {
       // Kept for this run only.
+    }
+  }
+
+  Future<void> setToolbar(bool on) async {
+    await _loaded;
+    if (!ref.mounted) return;
+    state = state.copyWith(toolbar: on);
+    try {
+      await (await SharedPreferences.getInstance()).setBool(toolbarKey, on);
+    } catch (_) {
+      // Keep the in-memory choice if preferences are unavailable.
     }
   }
 

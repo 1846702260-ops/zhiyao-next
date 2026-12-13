@@ -370,11 +370,14 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     return {
       PageSwipeRecognizer: GestureRecognizerFactoryWithHandlers<PageSwipeRecognizer>(
         () => PageSwipeRecognizer(
-          shouldStart: _fromMiddle,
+          shouldStart: (position) => _drawer.value == 0 && _quickPanel.value == 0 && _fromMiddle(position),
           onDrag: (dx) => _pages.currentState?.drag(dx),
           onRelease: () => _pages.currentState?.settle(),
           onSwipe: (step) {
-            if (_drawer.value > 0 || _quickPanel.value > 0) return;
+            if (_drawer.value > 0 || _quickPanel.value > 0) {
+              _pages.currentState?.settle();
+              return;
+            }
             ref.read(homeTabProvider.notifier).step(step);
           },
           debugOwner: this,
@@ -767,6 +770,7 @@ class _PageDeck extends StatefulWidget {
 class _PageDeckState extends State<_PageDeck> with SingleTickerProviderStateMixin {
   late final _motion = AnimationController.unbounded(vsync: this, value: widget.tab.index.toDouble());
   late int _target;
+  double? _dragOrigin;
 
   @override
   void initState() {
@@ -777,11 +781,15 @@ class _PageDeckState extends State<_PageDeck> with SingleTickerProviderStateMixi
   void drag(double dx) {
     final width = context.size!.width;
     if (width > 0 && !AppMotion.reduced(context)) {
-      _motion.value = _target - (dx / width).clamp(-1.0, 1.0);
+      // A second swipe can begin before the previous snap finishes.
+      // Continue from the painted position, not the first swipe's destination.
+      final origin = _dragOrigin ??= _motion.value;
+      _motion.value = (origin - dx / width).clamp(_target - 0.96, _target + 0.96);
     }
   }
 
   void settle() {
+    _dragOrigin = null;
     _motion.animateTo(
       _target.toDouble(),
       duration: AppMotion.of(context, AppMotion.standard),

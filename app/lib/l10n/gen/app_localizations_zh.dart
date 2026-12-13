@@ -14101,6 +14101,12 @@ class L10nZh extends L10n {
   String get modeStartup => '启动时进入';
 
   @override
+  String get navAppearanceEffects => '外观效果';
+
+  @override
+  String get navHeaderBlur => '顶栏渐进模糊';
+
+  @override
   String get navOverview => '总览';
 
   @override
@@ -14153,6 +14159,12 @@ class L10nZh extends L10n {
 
   @override
   String get navCompanionInitiativeHint => '是否让她先开口、什么时候开口，在伙伴小屋里设置。本页不会自动触发消息、托管或心跳。';
+
+  @override
+  String get navSwipeToolbar => '上滑显示快捷工具栏';
+
+  @override
+  String get navHoldToAdd => '长按 2 秒添加入口';
 
   @override
   String get navQuickPillsAdd => '添加入口';

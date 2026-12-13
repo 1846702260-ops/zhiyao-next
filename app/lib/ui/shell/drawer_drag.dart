@@ -6,8 +6,18 @@
 // drawer is closed is simply rejected and left to whatever else wants it: a
 // code block's scroll, or the 快捷入口 panel's [QuickPanelDragRecognizer].
 
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
+
+// Hit testing visits the toolbar before the shell. Exclude only that
+// pointer-down dispatch, without intercepting taps or text selection.
+final _toolbarPointers = <int>{};
+void claimToolbarPointer(PointerDownEvent event) {
+  _toolbarPointers.add(event.pointer);
+  scheduleMicrotask(() => _toolbarPointers.remove(event.pointer));
+}
 
 /// 抽屉拖动手势识别器:**同一根手指全程由抽屉持有,右滑拉开、左滑推回**。
 ///
@@ -104,7 +114,7 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
   @override
   void addAllowedPointer(PointerDownEvent event) {
     final gate = allowedFrom;
-    if (gate != null && !isOpen() && !gate(event.position)) {
+    if (_toolbarPointers.contains(event.pointer) || (gate != null && !isOpen() && !gate(event.position))) {
       // 起点不在这一侧：立刻退出，别占着中间那段的手指。
       resolve(GestureDisposition.rejected);
       return;
@@ -255,7 +265,7 @@ class PageSwipeRecognizer extends OneSequenceGestureRecognizer {
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
-    if (!shouldStart(event.position)) {
+    if (_toolbarPointers.contains(event.pointer) || !shouldStart(event.position)) {
       resolve(GestureDisposition.rejected);
       return;
     }

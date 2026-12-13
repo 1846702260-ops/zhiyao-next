@@ -14848,6 +14848,12 @@ class L10nEn extends L10n {
   String get modeStartup => 'Open on launch';
 
   @override
+  String get navAppearanceEffects => 'Appearance effects';
+
+  @override
+  String get navHeaderBlur => 'Progressive header blur';
+
+  @override
   String get navOverview => 'Overview';
 
   @override
@@ -14902,6 +14908,12 @@ class L10nEn extends L10n {
   @override
   String get navCompanionInitiativeHint =>
       'Whether she speaks first, and when, is set in the companion room. This page never sends a message, hosts or heartbeats on its own.';
+
+  @override
+  String get navSwipeToolbar => 'Swipe up to show quick tools';
+
+  @override
+  String get navHoldToAdd => 'Hold for 2 seconds to add an entry';
 
   @override
   String get navQuickPillsAdd => 'Add entry';

@@ -35,7 +35,8 @@ import 'whale_tail.dart';
 /// 只订阅 [runActivityOf] 的结果(值相等不重建)和 [RunPulse](换档、压缩
 /// 开始结束时才通知);走秒和文案轮换只重建文字那一段。
 class ActivityStripSlot extends ConsumerStatefulWidget {
-  const ActivityStripSlot({super.key, required this.sessionId, this.onTap, this.todoProgress = true});
+  const ActivityStripSlot({super.key, required this.sessionId, this.onTap, this.safeTitle, this.todoProgress = true});
+  final String? safeTitle;
 
   final String sessionId;
   final VoidCallback? onTap;
@@ -110,6 +111,33 @@ class _ActivityStripSlotState extends ConsumerState<ActivityStripSlot> with Sing
       builder: (context, _) {
         final compacting = pulse.compactingSince;
         final shown = compacting != null ? compactionActivity(ref.read(chatProvider(sessionId)), compacting) : activity;
+        final safeTitle = widget.safeTitle;
+        if (safeTitle != null) {
+          final source = shown ?? RunActivity(kind: ActivityKind.waiting, title: safeTitle);
+          // Preserve safe timing, hints and actions, never free-form host text.
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: ActivityStrip(
+              activity: RunActivity(
+                kind: source.kind,
+                title: compacting == null ? safeTitle : appL10n.activityCompacting,
+                since: source.since,
+                skew: source.skew,
+                turnStart: source.turnStart,
+                todoDone: source.todoDone,
+                todoTotal: source.todoTotal,
+                rateLimited: source.rateLimited,
+                toolsDone: source.toolsDone,
+              ),
+              speedLevel: pulse.level,
+              tokensPerSecond: () => pulse.tokensPerSecond,
+              onTap: widget.onTap,
+              todoProgress: widget.todoProgress,
+              whale: false,
+              operatingSystem: operatingSystem,
+            ),
+          );
+        }
         if (shown != null) {
           _last = shown;
           // 等你时最慢的一档(0),不停下。

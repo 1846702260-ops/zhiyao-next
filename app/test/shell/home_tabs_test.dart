@@ -31,6 +31,7 @@ class _FakeQuick extends QuickPanelController {
 
 Future<VoidCallback> _pumpShell(
   WidgetTester tester, {
+  bool animations = false,
   Brightness brightness = Brightness.light,
   Size size = const Size(390, 844),
   double top = 59,
@@ -46,6 +47,7 @@ Future<VoidCallback> _pumpShell(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     goldenApp(
+      animations: animations,
       home: HomeShell(
         chatBuilder: (open) {
           onChatInit?.call();
@@ -70,6 +72,73 @@ Future<VoidCallback> _pumpShell(
 }
 
 void main() {
+  for (final reduced in [false, true]) {
+    testWidgets('drawer, resume and keyboard respect reduced motion=$reduced', (tester) async {
+      final open = await _pumpShell(tester, animations: !reduced);
+      final work = find.text('chat-body', skipOffstage: false);
+      final start = tester.getTopLeft(work).dx;
+      open();
+      await tester.pump();
+      if (!reduced) {
+        await tester.pump(const Duration(milliseconds: 54));
+        expect(find.text('chat-body').hitTestable(), findsNothing);
+      }
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('home-tab-overview')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final middle = tester.getTopLeft(work).dx - start;
+      debugPrint('drawer frame 40ms reduced=$reduced dx=$middle');
+      expect(middle, reduced ? closeTo(-390, 0.1) : inExclusiveRange(-390, 0));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      for (final stage in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(stage);
+      }
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 440);
+      await tester.pump();
+      await tester.dragFrom(const Offset(130, 270), const Offset(135, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final resumed = tester.getTopLeft(work).dx - start;
+      debugPrint('resumed frame 40ms reduced=$reduced dx=$resumed');
+      expect(resumed, reduced ? closeTo(0, 0.1) : inExclusiveRange(-390, 0));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(tester.getTopLeft(work).dx, closeTo(start, 0.1));
+    });
+  }
+
+  testWidgets('rapid reversal continues from the visible frame', (tester) async {
+    await _pumpShell(tester, animations: true);
+    double x() => tester.getTopLeft(find.text('chat-body', skipOffstage: false)).dx;
+    final start = x();
+    final first = await tester.startGesture(const Offset(250, 400));
+    await first.moveBy(const Offset(-110, 0));
+    await tester.pump();
+    await first.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final before = x();
+    final second = await tester.startGesture(const Offset(130, 420));
+    await second.moveBy(const Offset(55, 0));
+    await tester.pump();
+    final after = x();
+    debugPrint('reversal dx before=${before - start} after=${after - start} delta=${after - before}');
+    await second.up();
+    await tester.pumpAndSettle();
+    expect(after - before, closeTo(55, 1));
+    expect(x(), closeTo(start, 1));
+  });
+
   testWidgets('one tick per page change and none on rebound, vertical drag or reselection', (tester) async {
     final open = await _pumpShell(tester);
     const channel = MethodChannel('dsh/feel');
@@ -243,7 +312,7 @@ void main() {
     expect(brand.width, closeTo(244, 1.5));
   });
 
-  testWidgets('快捷胶囊空态：只有「＋ 添加入口」', (tester) async {
+  testWidgets('快捷胶囊空态：不直接显示添加按钮', (tester) async {
     await tester.pumpWidget(
       goldenApp(
         home: const _PillsHost(),
@@ -252,7 +321,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('quick-pills-add')), findsOneWidget);
+    expect(find.byKey(const ValueKey('quick-pills-add')), findsNothing);
     expect(find.byKey(const ValueKey('quick-pill-plugins')), findsNothing);
   });
 
@@ -276,7 +345,7 @@ void main() {
           tester.getRect(find.byKey(const ValueKey('quick-pill-plugins'))).left,
       isTrue,
     );
-    expect(find.byKey(const ValueKey('quick-pills-add')), findsOneWidget);
+    expect(find.byKey(const ValueKey('quick-pills-add')), findsNothing);
   });
 }
 

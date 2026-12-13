@@ -26232,6 +26232,18 @@ abstract class L10n {
   /// **'启动时进入'**
   String get modeStartup;
 
+  /// No description provided for @navAppearanceEffects.
+  ///
+  /// In zh, this message translates to:
+  /// **'外观效果'**
+  String get navAppearanceEffects;
+
+  /// No description provided for @navHeaderBlur.
+  ///
+  /// In zh, this message translates to:
+  /// **'顶栏渐进模糊'**
+  String get navHeaderBlur;
+
   /// No description provided for @navOverview.
   ///
   /// In zh, this message translates to:
@@ -26339,6 +26351,18 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'是否让她先开口、什么时候开口，在伙伴小屋里设置。本页不会自动触发消息、托管或心跳。'**
   String get navCompanionInitiativeHint;
+
+  /// No description provided for @navSwipeToolbar.
+  ///
+  /// In zh, this message translates to:
+  /// **'上滑显示快捷工具栏'**
+  String get navSwipeToolbar;
+
+  /// No description provided for @navHoldToAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'长按 2 秒添加入口'**
+  String get navHoldToAdd;
 
   /// No description provided for @navQuickPillsAdd.
   ///
