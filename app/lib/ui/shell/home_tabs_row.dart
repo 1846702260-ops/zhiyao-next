@@ -12,9 +12,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
 class HomeTabsRow extends ConsumerWidget {
-  const HomeTabsRow({super.key, required this.onClose, this.bottom = false});
-
-  final bool bottom;
+  const HomeTabsRow({super.key, required this.onClose});
 
   /// Closes the drawer once a page is chosen.
   final VoidCallback onClose;
@@ -51,7 +49,7 @@ class HomeTabsRow extends ConsumerWidget {
                   button: true,
                   selected: tab == current,
                   child: InkWell(
-                    key: ValueKey('${bottom ? 'bottom' : 'home'}-tab-${tab.id}'),
+                    key: ValueKey('home-tab-${tab.id}'),
                     borderRadius: BorderRadius.circular(AppShape.md),
                     onTap: () {
                       ref.read(homeTabProvider.notifier).select(tab);

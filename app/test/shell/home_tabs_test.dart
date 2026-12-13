@@ -71,7 +71,7 @@ Future<VoidCallback> _pumpShell(
 
 void main() {
   testWidgets('one tick per page change and none on rebound, vertical drag or reselection', (tester) async {
-    await _pumpShell(tester);
+    final open = await _pumpShell(tester);
     const channel = MethodChannel('dsh/feel');
     final ticks = <Object?>[];
     Feel.debugReset(native: true);
@@ -83,7 +83,11 @@ void main() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
       Feel.debugReset();
     });
-    await tester.tap(find.byKey(const ValueKey('bottom-tab-chat')));
+    expect(find.byKey(const ValueKey('bottom-tab-chat')), findsNothing);
+    open();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-tab-chat')));
+    await tester.pumpAndSettle();
     await tester.dragFrom(const Offset(190, 410), const Offset(0, -120));
     final gesture = await tester.startGesture(const Offset(175, 410));
     await gesture.moveBy(const Offset(-39, 0));
@@ -96,7 +100,9 @@ void main() {
     await tester.dragFrom(const Offset(200, 410), const Offset(-150, 0));
     await tester.pumpAndSettle();
     expect(ticks, ['tick']);
-    await tester.tap(find.byKey(const ValueKey('bottom-tab-companion')));
+    open();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-tab-companion')));
     await tester.pumpAndSettle();
     expect(ticks, ['tick', 'tick']);
   });

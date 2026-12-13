@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/ui/chat/chat_list.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/widgets/assistant_message.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -70,15 +71,18 @@ void main() {
   for (final cancel in [false, true]) {
     testWidgets('EC04 cyclic gestures and stable reply, cancel=$cancel', (tester) async {
       usePhoneView(tester);
+      tester.view.physicalSize = const Size(720, 1560);
+      tester.view.viewPadding = const FakeViewPadding(top: 108, bottom: 68);
+      tester.view.padding = const FakeViewPadding(top: 108, bottom: 68);
       final key = GlobalKey();
-      if (const bool.fromEnvironment('CAPTURE')) Directory('build/ec04video').createSync(recursive: true);
+      if (const bool.fromEnvironment('CAPTURE')) Directory('build/layout190').createSync(recursive: true);
       final pack = pets.diskPack('spark');
       await pets.warmSheets(tester, pack);
       final harness = ChatHarness(
         connected: false,
         extra: pets.petOverrides(pack: pack, clock: pets.TestClock()),
         session: 's1',
-        states: {'s1': _turn(12)},
+        states: {'s1': _turn(12, done: true)},
       );
       await tester.pumpWidget(
         testApp(
@@ -96,22 +100,33 @@ void main() {
           final image = await boundary.toImage(pixelRatio: 1.5);
           final data = await image.toByteData(format: ui.ImageByteFormat.png);
           image.dispose();
-          File('build/ec04video/${number++}.png').writeAsBytesSync(data!.buffer.asUint8List());
+          File('build/layout190/${number++}.png').writeAsBytesSync(data!.buffer.asUint8List());
         });
       }
 
       final title = find.byKey(const ValueKey('work-session-title'));
       final titleElement = tester.element(title);
+      final menu = find.byKey(const ValueKey('chat-menu'));
+      final fresh = find.byKey(const ValueKey('chat-new-chat'));
+      final y0 = tester.getCenter(title).dy;
+      expect(tester.getCenter(menu).dy, 82);
+      expect(tester.getCenter(fresh).dy, 82);
+      expect(tester.widget<Text>(title).data, '会话接续与工作进度');
+      final composer = find.byType(Composer);
+      debugPrint('idle header=$y0 composerBottom=${tester.getBottomLeft(composer).dy}');
+      for (var i = 0; i < 20; i++) {
+        await frame();
+      }
       if (!cancel) {
         for (final (index, sign) in [-1, -1, -1, 1, 1, 1].indexed) {
-          final drag = await tester.startGesture(Offset(sign < 0 ? 315 : 75, 160));
+          final drag = await tester.startGesture(Offset(sign < 0 ? 305 : 55, 160));
           for (var i = 0; i < 9; i++) {
             await drag.moveBy(Offset(sign * 27.0, 0));
             await frame();
           }
           expect(
             tester.getTopLeft(find.byType(ChatList, skipOffstage: false)).dx,
-            closeTo([-243, 537, 147, 243, -537, -147][index], 0.1),
+            closeTo([-243, 477, 117, 243, -477, -117][index], 0.1),
           );
           debugPrint('drag $sign ${tester.getTopLeft(find.byType(ChatList, skipOffstage: false)).dx}');
           await drag.up();
@@ -123,6 +138,12 @@ void main() {
       expect(tester.element(title), same(titleElement));
       final reply = find.byWidgetPredicate((w) => w is AssistantMessage && w.item.rowKey == 'm1.20');
 
+      harness.controllers['s1']!.emit(_turn(12));
+      for (var i = 0; i < 20; i++) {
+        await frame();
+      }
+      expect(tester.widget<Text>(title).data, '正在回复');
+      expect(tester.getCenter(title).dy, y0);
       for (var n = 13; n <= 16; n++) {
         harness.controllers['s1']!.emit(_turn(n));
         for (var i = 0; i < 7; i++) {
@@ -148,6 +169,19 @@ void main() {
         expect(bottom[i], greaterThanOrEqualTo(bottom[i - 1] - 0.1));
       }
       expect(position.extentAfter, lessThan(1));
+      expect(tester.widget<Text>(title).data, '会话接续与工作进度');
+      expect(tester.getCenter(title).dy, y0);
+      for (final keyboard in [true, false]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard ? 520 : 0);
+        tester.view.padding = FakeViewPadding(top: 108, bottom: keyboard ? 0 : 68);
+        for (var i = 0; i < 24; i++) {
+          await frame();
+        }
+        final edge = tester.getBottomLeft(composer).dy;
+        debugPrint('keyboard=$keyboard composerBottom=$edge');
+        expect(edge, closeTo(keyboard ? 520 : 738, 1));
+        expect(tester.getCenter(title).dy, y0);
+      }
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   }

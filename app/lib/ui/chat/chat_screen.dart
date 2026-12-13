@@ -15,7 +15,7 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../agents/header_agents.dart' show HeaderBack, HeaderTitleText;
+import '../agents/header_agents.dart' show HeaderBack;
 import '../engine/file_sharing_actions.dart';
 import '../engine/root_maintenance_banner.dart';
 import '../../feel/feel.dart';
@@ -1876,6 +1876,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             chatProvider(sessionId).select(
               (s) => (
                 title: s.title,
+                activity: _workActivity(s),
                 running: s.running,
                 stopping: s.stopping,
                 streamLost: s.streamLost,
@@ -2124,10 +2125,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         : (pet.baseline - pet.contentBox.top) *
               petScale(pet, prefs.size, MediaQuery.devicePixelRatioOf(context), customHeight: prefs.customHeight);
     final headerHeight = ChatHeader.heightOf(context) + petHeight;
-    void details() {
-      if (sessionId != null) SessionDetailPage.open(context, sessionId, toggle: true);
-    }
-
     Widget backdrop(Widget child) {
       final framed = widget.backdrop ? WallpaperBackdrop(child: child) : child;
       return _toTop == null ? framed : PrimaryScrollController(controller: _toTop, child: framed);
@@ -2322,33 +2319,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       aside: false,
                       child: Stack(
                         children: [
-                          Padding(
-                            padding: EdgeInsets.only(top: petHeight),
-                            child: ChatHeader(
-                              footerTitle: true,
-                              scrolledUnder: sessionId == null ? null : _scrolledUnder,
-                              title: title,
-                              status: status,
-                              sessionStatus: local ? null : sessionStatus,
-                              detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
-                              onOpenDrawer: widget.onOpenDrawer,
-                              back: widget.back,
-                              onNewChat: sessionId == null || isChild || widget.back != null
-                                  ? null
-                                  : () {
-                                      Feel.tick();
-                                      ref.read(currentSessionProvider.notifier).select(null);
-                                    },
-                              // The title pill opens the whole session's details (on a
-                              // wide window it folds and unfolds the panel beside us).
-                              onTitleTap: sessionId == null
-                                  ? null
-                                  : () => SessionDetailPage.open(context, sessionId, toggle: true),
-                              // 顶栏不再放模型胶囊和通话键：两者都从输入框的「＋」进
-                              // （通话本来就在，模型这一轮补进同一张面板）。新对话在
-                              // 输入框脚下仍有模型胶囊，打字时随时可换。
-                              trailing: null,
-                            ),
+                          ChatHeader(
+                            workInset: petHeight,
+                            scrolledUnder: sessionId == null ? null : _scrolledUnder,
+                            title: chat?.activity ?? title,
+                            status: status,
+                            sessionStatus: local ? null : sessionStatus,
+                            detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
+                            onOpenDrawer: widget.onOpenDrawer,
+                            back: widget.back,
+                            onNewChat: sessionId == null || isChild || widget.back != null
+                                ? null
+                                : () {
+                                    Feel.tick();
+                                    ref.read(currentSessionProvider.notifier).select(null);
+                                  },
+                            // The title pill opens the whole session's details (on a
+                            // wide window it folds and unfolds the panel beside us).
+                            onTitleTap: sessionId == null
+                                ? null
+                                : () => SessionDetailPage.open(context, sessionId, toggle: true),
+                            // 顶栏不再放模型胶囊和通话键：两者都从输入框的「＋」进
+                            // （通话本来就在，模型这一轮补进同一张面板）。新对话在
+                            // 输入框脚下仍有模型胶囊，打字时随时可换。
+                            trailing: null,
                           ),
                           if (petHeight > 0)
                             Positioned(
@@ -2427,11 +2421,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     id: _Slot.composer,
                     child: SafeArea(
                       top: false,
-                      minimum: const EdgeInsets.only(bottom: 8),
+                      minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : 8),
                       child: Padding(
                         // A little air above the (transparent) gesture bar;
                         // 12 at the sides like the header's keys above.
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                        padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : 8),
                         child: Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
@@ -2756,20 +2750,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       ),
                                     ),
                                   ),
-                                Semantics(
-                                  button: sessionId != null,
-                                  child: GestureDetector(
-                                    key: const ValueKey('work-session-title'),
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: sessionId == null ? null : details,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 6),
-                                      child: Center(
-                                        child: HeaderTitleText(title, style: Theme.of(context).textTheme.labelMedium),
-                                      ),
-                                    ),
-                                  ),
-                                ),
                               ],
                             ),
                           ),
@@ -3275,4 +3255,28 @@ class _BelowHeader extends CustomClipper<Rect> {
 
   @override
   bool shouldReclip(_BelowHeader oldClipper) => height != oldClipper.height;
+}
+
+// Never interpolate tool names, arguments, paths or reasoning in the header.
+String? _workActivity(ChatState state) {
+  if (!state.running) return null;
+  if (state.stopping) return '正在停止';
+  if (state.openApproval != null) return '等待确认';
+  if (state.questions.isNotEmpty) return '等待回答';
+  final start = state.runningTurn?.startSeq;
+  if (start != null) {
+    for (final item in state.items.reversed) {
+      if (item is UserChatItem) break;
+      if (item is! ToolChatItem || item.status != ToolStatus.running || (item.seq ?? -1) < start) continue;
+      return switch (item.name.toLowerCase()) {
+        'read' || 'read_file' => '正在读取文件',
+        'write' || 'edit' || 'apply_patch' || 'write_file' => '正在修改文件',
+        'web_search' || 'search' => '正在搜索资料',
+        'web_fetch' || 'open_url' => '正在查看网页',
+        'shell' || 'exec_command' || 'bash' => '正在执行任务',
+        _ => '正在使用工具',
+      };
+    }
+  }
+  return '正在回复';
 }

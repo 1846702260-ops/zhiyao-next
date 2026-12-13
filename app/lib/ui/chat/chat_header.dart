@@ -56,7 +56,7 @@ class ChatHeader extends ConsumerStatefulWidget {
   const ChatHeader({
     super.key,
     required this.title,
-    this.footerTitle = false,
+    this.workInset,
     required this.status,
     this.sessionStatus,
     this.detail,
@@ -69,7 +69,7 @@ class ChatHeader extends ConsumerStatefulWidget {
     this.scrolledUnder,
   });
 
-  final bool footerTitle;
+  final double? workInset;
   final String title;
   final HeaderStatus status;
 
@@ -146,7 +146,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
     final themeStyle = DshThemeStyle.of(context);
     final headerButtonStyle = themeStyle.headerGlass(colors);
     final top = MediaQuery.paddingOf(context).top;
-    final barHeight = ChatHeader.barHeightOf(context);
+    final barHeight = ChatHeader.barHeightOf(context) + (widget.workInset ?? 0);
     final pillHeight = ChatHeader.pillHeightOf(context);
     final baseTitleStyle = theme.textTheme.titleSmall?.copyWith(fontSize: 15, height: 1.3);
     final titleStyle = baseTitleStyle == null ? null : themeStyle.headerTitleTextStyle(baseTitleStyle);
@@ -214,6 +214,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
               key: const ValueKey('chat-header-bar'),
               height: barHeight,
               child: _HeaderRow(
+                inset: widget.workInset ?? 0,
                 titleFloor: titleFloor,
                 clockExtra: clockExtra,
                 children: [
@@ -271,45 +272,55 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    if (!widget.footerTitle) _ChatHeaderTitle(widget.title, style: titleStyle),
-                                    _StatusLine(
-                                      status: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          StatusDot(tone: widget.status.tone, size: _dot),
-                                          const SizedBox(width: _dotGap),
-                                          Flexible(
-                                            child: _StatusLabel(
-                                              status: widget.status,
-                                              style: statusStyle?.copyWith(
-                                                color: widget.status.tone == StatusTone.warn
-                                                    ? dsh.warning
-                                                    : dsh.textTertiary,
+                                    if (widget.workInset != null)
+                                      Text(
+                                        widget.title,
+                                        key: const ValueKey('work-session-title'),
+                                        style: titleStyle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      )
+                                    else ...[
+                                      _ChatHeaderTitle(widget.title, style: titleStyle),
+                                      _StatusLine(
+                                        status: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            StatusDot(tone: widget.status.tone, size: _dot),
+                                            const SizedBox(width: _dotGap),
+                                            Flexible(
+                                              child: _StatusLabel(
+                                                status: widget.status,
+                                                style: statusStyle?.copyWith(
+                                                  color: widget.status.tone == StatusTone.warn
+                                                      ? dsh.warning
+                                                      : dsh.textTertiary,
+                                                ),
                                               ),
                                             ),
+                                          ],
+                                        ),
+                                        detail: switch ((widget.sessionStatus, widget.detail)) {
+                                          (final session?, _) => _StatusLabel(
+                                            status: session,
+                                            prefix: ' · ',
+                                            style: statusStyle?.copyWith(
+                                              color: session.tone == StatusTone.warn ? dsh.warning : dsh.textTertiary,
+                                            ),
                                           ),
-                                        ],
+                                          (_, final detail?) => FluidTextSwap(
+                                            value: detail,
+                                            child: Text(
+                                              ' · $detail',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: statusStyle?.copyWith(color: dsh.textTertiary),
+                                            ),
+                                          ),
+                                          _ => const SizedBox.shrink(),
+                                        },
                                       ),
-                                      detail: switch ((widget.sessionStatus, widget.detail)) {
-                                        (final session?, _) => _StatusLabel(
-                                          status: session,
-                                          prefix: ' · ',
-                                          style: statusStyle?.copyWith(
-                                            color: session.tone == StatusTone.warn ? dsh.warning : dsh.textTertiary,
-                                          ),
-                                        ),
-                                        (_, final detail?) => FluidTextSwap(
-                                          value: detail,
-                                          child: Text(
-                                            ' · $detail',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: statusStyle?.copyWith(color: dsh.textTertiary),
-                                          ),
-                                        ),
-                                        _ => const SizedBox.shrink(),
-                                      },
-                                    ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -443,20 +454,22 @@ class _RenderChipSlot extends RenderProxyBox {}
 /// The title pill sits 8 after the left key; the trailing pieces end at the
 /// 新对话 key (they carry their own 8s); everything centred on one line.
 class _HeaderRow extends MultiChildRenderObjectWidget {
-  const _HeaderRow({required this.titleFloor, required this.clockExtra, required super.children})
+  const _HeaderRow({required this.inset, required this.titleFloor, required this.clockExtra, required super.children})
     : assert(children.length == 4);
 
+  final double inset;
   final double titleFloor;
 
   /// How much the schedule clock widens the title pill; 0 without one.
   final double clockExtra;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderHeaderRow(titleFloor, clockExtra);
+  RenderObject createRenderObject(BuildContext context) => _RenderHeaderRow(titleFloor, clockExtra, inset);
 
   @override
   void updateRenderObject(BuildContext context, _RenderHeaderRow renderObject) {
     renderObject
+      ..inset = inset
       ..titleFloor = titleFloor
       ..clockExtra = clockExtra;
   }
@@ -468,7 +481,13 @@ class _RenderHeaderRow extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _HeaderRowParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _HeaderRowParentData> {
-  _RenderHeaderRow(this._titleFloor, this._clockExtra);
+  _RenderHeaderRow(this._titleFloor, this._clockExtra, this._inset);
+  double _inset;
+  set inset(double value) {
+    if (_inset == value) return;
+    _inset = value;
+    markNeedsLayout();
+  }
 
   static const _gap = HeaderTrailingSlot.gap;
 
@@ -567,8 +586,10 @@ class _RenderHeaderRow extends RenderBox
       BoxConstraints(maxWidth: math.max(0.0, room - trailing.size.width), maxHeight: height),
       parentUsesSize: true,
     );
-    void place(RenderBox child, double x) =>
-        (child.parentData! as _HeaderRowParentData).offset = Offset(x, (height - child.size.height) / 2);
+    void place(RenderBox child, double x) => (child.parentData! as _HeaderRowParentData).offset = Offset(
+      x,
+      (height - _inset - child.size.height) / 2 + (child == title ? _inset : 0),
+    );
     place(lead, 0);
     final lastStart = math.max(leadEnd, width - fresh.size.width - trailing.size.width - title.size.width);
     place(title, ((width - title.size.width) / 2).clamp(leadEnd, lastStart));

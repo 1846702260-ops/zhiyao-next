@@ -16,7 +16,6 @@ import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/home_tabs_state.dart';
-import 'home_tabs_row.dart';
 import '../../state/android_features.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
 import '../../state/quick_panel_state.dart';
@@ -525,19 +524,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                                 // 横滑留给内容自己的。
                                 if (!sidebar && !layout.panelShown) ..._pageGestures,
                               },
-                              child: Column(
-                                children: [
-                                  Expanded(
-                                    child: MediaQuery.removePadding(
-                                      context: context,
-                                      removeBottom: MediaQuery.viewInsetsOf(context).bottom == 0,
-                                      child: KeyedSubtree(key: _deckKey, child: deck),
-                                    ),
-                                  ),
-                                  if (!sidebar && !layout.panelShown && MediaQuery.viewInsetsOf(context).bottom == 0)
-                                    SafeArea(top: false, child: HomeTabsRow(bottom: true, onClose: () {})),
-                                ],
-                              ),
+                              child: KeyedSubtree(key: _deckKey, child: deck),
                             ),
                             sidebar: SessionsDrawer(
                               key: const ValueKey('persistent-sidebar'),
