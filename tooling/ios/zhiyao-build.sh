@@ -9,7 +9,7 @@
 #
 # 前置（macOS + Xcode）：见 tooling/ios/ZHIYAO-BUILD.md。
 # 产物：build/zhiyao/Dsh-ZhiYao-<上游版本>-EC<二创版本>-unsigned.ipa + .sha256 + archive-info.txt
-#       展示版本只进文件名与关于页，不进 iOS 数字字段（CFBundleShortVersionString 仍 1.8.1）。
+#       展示版本只进文件名与关于页，不进 iOS 数字字段（CFBundleShortVersionString 仍上游正式版本）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -17,7 +17,7 @@ OUTDIR="$ROOT/build/zhiyao"
 mkdir -p "$OUTDIR"
 
 # 展示版本：「上游正式版本-EC二创版本」。可用环境变量覆盖，不自动归零。
-DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-1.8.2-EC0.4}"
+DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-1.9.0-EC0.5}"
 IPA_NAME="Dsh-ZhiYao-${DISPLAY_VERSION}-unsigned.ipa"
 
 # 1. 静态品牌门禁（任何时候都能跑，先兜住标识一致性）

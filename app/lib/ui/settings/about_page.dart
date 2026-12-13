@@ -25,8 +25,8 @@ import 'easter_egg_sheet.dart';
 import 'settings_widgets.dart';
 import 'stargazer_plaque.dart';
 
-/// The version as this fork shows it: `1.8.2-EC0.4` with the native build in
-/// parentheses, `1.8.2-EC0.4 (5)`. The native fields stay numeric (1.8.2 / 5).
+/// The version as this fork shows it: `1.9.0-EC0.5` with the native build in
+/// parentheses, `1.9.0-EC0.5 (6)`. The native fields stay numeric (1.9.0 / 6).
 String installedVersionLabel(WidgetRef ref) {
   final build = AppInfo.version.split('+');
   return build.length == 2 ? '${AppInfo.displayVersion} (${build[1]})' : AppInfo.displayVersion;

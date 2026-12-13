@@ -5,8 +5,8 @@
 
 | | |
 |---|---|
-| 展示版本 | `1.8.2-EC0.3`（原生 `1.8.2+4`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
-| 上游正式版 | [DSH Go `v1.8.2`](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.8.2)（`2a5a8514`，2026-12-10） |
+| 展示版本 | `1.9.0-EC0.5`（原生 `1.9.0+6`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
+| 上游正式版 | [DSH Go `v1.9.0`](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.0)（`94dec667`，2026-12-13） |
 | 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md) |
 | 本仓 | https://github.com/1846702260-ops/zhiyao-next |
 | iOS 发行 | 私有仓 [zhiyao-next-releases](https://github.com/1846702260-ops/zhiyao-next-releases/releases) |
@@ -25,7 +25,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 发行包放在**私有**仓的 Releases，需要 GitHub 登录且对该仓有权限：
 
 - 发行仓：https://github.com/1846702260-ops/zhiyao-next-releases
-- 资产：`Dsh-ZhiYao-1.8.2-EC0.3-unsigned.ipa` + 同名 `.sha256`
+- 资产：`Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` + 同名 `.sha256`
 - 形态：**未签名** IPA。安装前需自行用开发者证书重签（Sideloadly / Xcode / TrollStore 等），
   签名证书与描述文件不进仓库、也不随包提供
 - 校验：下载后用 `.sha256` 比对，或 `shasum -a 256 Dsh-ZhiYao-*.ipa`
@@ -40,14 +40,16 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 | 发行版本 | 源码 |
 |---|---|
-| `1.8.2-EC0.3` | 分支 `release/ec0.3`（EC0.2 的账号/设备授权/长按保存/记忆卡复制/共享记忆 + 三页导航、镜像抽屉、快捷栏） |
+| `1.9.0-EC0.5` | 分支 `release/ec0.5`（整合上游 `v1.9.0` + EC0.4 的 UI/隐私定制 + 本轮真机反馈修正与定向回归） |
+| `1.8.2-EC0.4` | 分支 `d/ec04-ui` @ `daaee8b`（三页 UI、镜像抽屉、快捷栏、上游 1.8.2 整合） |
+| `1.8.2-EC0.3` | 分支 `release/ec0.3`（账号/设备授权、长按保存、记忆卡复制、共享记忆 + 三页导航、镜像抽屉、快捷栏） |
 | `1.8.2-EC0.2` | 分支 `release/ec0.2` @ `efb455fb`（私有账号、已授权主机的共享记忆） |
 | `1.8.2-EC0.1` | 分支 `e/integration-182`（整合上游 `v1.8.2` + EC0.1 品牌整改）；已发包装配于 `b76eb9f3a` |
 | `1.8.1-EC0.1`（源码候选，未出包） | `e/ec01-brand` @ `c4355e7` |
 | `1.8.1`（首个可装包） | `main` @ `9b0ac08` |
 
-默认分支 `main` 目前只保留上游基线快照与手动构建入口，不含 1.8.2 的业务改动；
-`1.8.2-EC0.3` 的完整源码在上表的 `release/ec0.3` 分支。发行源码若尚未合并回 `main`，
+默认分支 `main` 目前只保留上游基线快照与手动构建入口，不含 EC 线的业务改动；
+`1.9.0-EC0.5` 的完整源码在上表的 `release/ec0.5` 分支。发行源码若尚未合并回 `main`，
 上表的分支与 commit 为准。
 
 ## 与上游的差异（摘要）
@@ -64,7 +66,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 ## 构建
 
-iOS（未签名，需 macOS + Xcode；先切到对应发行的源码分支，例如 `git checkout e/integration-182`）：
+iOS（未签名，需 macOS + Xcode；先切到对应发行的源码分支，例如 `git checkout release/ec0.5`）：
 
 默认 Android 运行时使用 DSH `0.3.0-rc.1` 和 Node.js `24.22.3`。版本入口在 `runtime/build-runtime.sh`，npm 依赖固定在 `runtime/locks/dsh-0.3.0-rc.1/`。
 
