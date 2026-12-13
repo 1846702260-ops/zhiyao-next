@@ -1,5 +1,11 @@
 # AGENTS.md
 
+## 本分支适用范围
+
+- 本仓是 DSH Go 的非官方分支。开始改动前核对被指定的分支和基线 SHA；不要默认把正在维护的候选快进到 `main`。
+- 本仓现有 iOS 构建入口是手动的 `.github/workflows/ios-unsigned.yml`。不要把上游 CI、PR 自动关闭、Android 发版文档当成本仓已启用的流程，不自行触发构建或发行。
+- 公开说明保持简短，保留上游署名、许可证、第三方素材边界。不得把内部任务、私仓链接、凭据、签名资料或用户数据写进公开文档、提交或日志。
+
 dsh-Go 是 DeepSeek Harness 的手机应用：Flutter 原生界面 + 纯 Dart 客户端 + 打过补丁的 DSH 引擎运行时。Android 版在 PRoot 里运行 `dsh web`；鸿蒙版共用同一套 Dart，宿主是 ArkTS（`app/ohos/`），引擎跑在 App 进程内的 Node 里（`runtime/ohos/`，见 [docs/architecture.md §3B](docs/architecture.md)）。改动前先读 [CONTRIBUTING.md](CONTRIBUTING.md)（贡献与验证契约）与 [docs/architecture.md](docs/architecture.md)。
 
 ## 仓库布局
@@ -36,7 +42,7 @@ tooling/ohos/check-arkts.sh --sdk <OpenHarmony SDK> --hms-stubs    # 鸿蒙严�
 bash tooling/ohos/run-gates.sh --config <inputs.json> --out <dir>  # 鸿蒙全量门禁（tooling/ohos/GATES.zh.md）
 ```
 
-CI（`.github/workflows/ci.yml`）在 PR 上跑通用检查和改动涉及的部分，在 `main` 上跑全量，结果看 `CI OK`。它不碰真机和真实账号，绿了不等于手机上没问题。
+上游 CI 记载仅供参考；在本仓以实际存在的工作流及本次验证结果为准。组件或桌面测试不能替代真机。
 
 ## 硬规则
 
@@ -45,7 +51,7 @@ CI（`.github/workflows/ci.yml`）在 PR 上跑通用检查和改动涉及的部
 - 本仓库**暂不接受任何外部 Pull Request**（代码、文档、配置、模板都不收）。
 - **禁止合并任何外部 PR**：不得用 `gh pr merge`、GitHub API、网页合并、rebase 或 cherry-pick 把外部提交带进 `main`。
 - **禁止替用户创建 PR**，除非用户在当次对话里明确要求。
-- 收到外部 PR：关闭它并回复"暂不接受外部 PR，请改用 issue 提供建议"。入口检查（`.github/workflows/pr-gate.yml`）会自动关闭外部 PR；人工按同一政策处理，不要"先合并再说"。
+- 本仓不把上游入口检查当作已启用；维护者按实际授权处理外部 PR。
 - 不要因为某个 issue 有了实现，就自动把实现包装成 PR 合入。
 
 ### 源码、生成物与运行时补丁
@@ -78,7 +84,7 @@ CI（`.github/workflows/ci.yml`）在 PR 上跑通用检查和改动涉及的部
 
 ### Git 安全
 
-- **每次开工前先拉平基线**：`git fetch origin main` 后把当前分支同步到最新 `origin/main`（能快进就 `git merge --ff-only`），检查、改动和开 PR 都在最新基线上做。不在落后 `main` 的分支上直接叠加任务——否则容易重复实现 `main` 已经修好的东西，白改一遍。
+- **先核对指定基线**：读取远端、候选分支、完整 SHA 和任务边界；只有明确要求整合上游或更新基线时才改变基线。
 - 拉平前先处理未提交改动：自己的改动先备份（patch 或临时副本）再让分支快进；用户或其他任务的未提交改动不得丢弃、reset、stash 或覆盖，拉不平就停下来问。默认从最新 `origin/main` 建立隔离工作分支。
 - 工作提交并合并后，必须清理本次创建的临时工作树与分支；清理前确认提交已合入目标、没有未保存或未推送的成果。不强制删除含改动的工作树，不删除其他任务的分支。
 - 合并及清理后，再获取最新 `main`，在干净的主工作树内仅用 fast-forward 同步，并报告最终提交与未清理事项；主工作树有无关改动时保留并说明，不能为了制造“干净”而丢失工作。
@@ -122,7 +128,7 @@ CI（`.github/workflows/ci.yml`）在 PR 上跑通用检查和改动涉及的部
 
 ## 技能与流程
 
-- 内部 PR：走 `.agents/skills/pr`（流程、模板、验证记录）。
+- 内部 PR 按已授权的候选分支和必要验证处理；不要假定上游技能或工作流已安装。
 - 代码审查：走 `.agents/skills/review`（证据优先，只报本次改动引入的实质问题）。
 - 缺陷报告：`.agents/skills/bug`；安全审计：`.agents/skills/vuln-check`；大范围审计：`.agents/skills/audit`。
 

@@ -1,30 +1,12 @@
 # Contributing
 
-[中文](CONTRIBUTING.md) · [Project overview](README.en.md)
+[中文](CONTRIBUTING.md) · [Overview](README.en.md)
 
-## No external pull requests for now
-
-This repository currently **does not accept any external pull requests** (code, docs, configuration or templates).
-
-- External PRs are closed automatically by the intake check, see `.github/workflows/pr-gate.yml`.
-- For feature ideas, improvements or bug reports, please [open an issue](https://github.com/ccch1mneyyy/dsh-Go/issues/new/choose) with the use case and expected behavior.
-- Internal PRs by the maintainer (and maintainer agents) are unaffected.
-
-This is temporary; this page will be updated when external PRs reopen.
-
-## Welcome
-
-Contributions through issues are welcome — bug reports, documentation and translation improvements, tests, or plugin work. For larger changes to protocols, data formats or permissions, explain the problem and proposed approach before implementation so work can be coordinated.
-
-## Report an issue
-
-Use the repository's bug report or feature request template. Include the app version, Android version, host connection type and minimal repeatable steps. Add a screenshot or short recording for interface issues, after reviewing and redacting private information.
-
-For credential exposure, unauthorized access or actions, and other security issues, follow [SECURITY.en.md](SECURITY.en.md) for private reporting.
+This is an unofficial fork. External pull requests are not accepted for now; no automatic intake check is implied. Report fork-specific issues here using only non-sensitive details; send upstream issues to [DSH Go](https://github.com/ccch1mneyyy/dsh-Go). Follow [SECURITY.en.md](SECURITY.en.md) for sensitive reports. The following development notes are upstream reference, not this fork's release procedure.
 
 ## Set up development
 
-Follow [README.en.md](README.en.md) to prepare the toolchain and runtime. Ordinary app development does not require the maintainer's signing key, beta-channel token or production deployment credentials.
+Use the upstream [DSH Go documentation](https://github.com/ccch1mneyyy/dsh-Go) as a toolchain and runtime reference. Ordinary app development does not require the maintainer's signing key, beta-channel token or production deployment credentials.
 
 - Flutter/Dart: use the repository's Flutter version and the app's Dart SDK requirement.
 - Android: use JDK 17 and match the runtime ABI to the APK flavor.

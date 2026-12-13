@@ -2,29 +2,11 @@
 
 [English](CONTRIBUTING.en.md) · [项目首页](README.md)
 
-## 暂不接受外部 Pull Request
-
-本仓库目前**不接受任何外部 Pull Request**（代码、文档、配置、模板都不接收）。
-
-- 外部 PR 会被入口检查自动关闭，见 `.github/workflows/pr-gate.yml`。
-- 想提功能建议、改进想法或反馈问题：请[开 Issue](https://github.com/ccch1mneyyy/dsh-Go/issues/new/choose)，写清使用场景和期望的行为。
-- 维护者自己（及其代理）的内部 PR 不受影响。
-
-这是暂时限制，恢复接收外部 PR 时会更新本页。
-
-## 欢迎参与
-
-欢迎通过 Issue 反馈问题、改善文档和翻译、补充测试，或开发插件。影响协议、数据格式或权限行为的较大改动，先说明问题和方案，便于协调。
-
-## 提交问题
-
-使用仓库的 Bug 或功能建议模板。说明 App 版本、Android 版本、主机连接方式，以及可以重复的最小步骤。界面问题附截图或短视频；提交前检查并遮盖隐私信息。
-
-涉及凭据泄漏、越权访问、未授权操作或其他安全问题，请按 [SECURITY.md](SECURITY.md) 私密报告。
+本仓是非官方分支，暂不接收外部 PR，也不声称有自动关闭入口。仅本分支的问题在本仓反馈，勿带私人资料；上游问题请找 [DSH Go](https://github.com/ccch1mneyyy/dsh-Go)。安全问题按 [SECURITY.md](SECURITY.md) 私密报告。下方开发说明是上游技术参考，不是本分支的发版规则。
 
 ## 准备开发环境
 
-按 [README](README.md) 完成工具链与运行时准备。普通 App 开发不需要维护者的签名密钥、内测通道令牌或生产部署凭据。
+工具链与运行时说明以上游 [DSH Go](https://github.com/ccch1mneyyy/dsh-Go) 文档为参考。普通 App 开发不需要维护者的签名密钥、内测通道令牌或生产部署凭据。
 
 - Flutter/Dart：使用仓库对应的 Flutter 版本和 App 的 Dart SDK 要求。
 - Android：JDK 17，运行时 ABI 与 APK flavor 匹配。

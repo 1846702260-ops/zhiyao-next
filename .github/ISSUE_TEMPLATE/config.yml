@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 先翻一眼 README
+  - name: 查看上游 DSH Go 说明
     url: https://github.com/ccch1mneyyy/dsh-Go#readme
-    about: 安装、本机引擎、手机操控、远程主机这几块，README 和 docs/architecture.md 里基本都有
+    about: 原版安装与使用问题看上游；勿在公共 Issue 贴凭据、私有地址或真实用户数据
