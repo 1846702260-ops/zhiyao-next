@@ -489,7 +489,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
     final pack = _pack;
     ref
         .read(petHeadroomProvider.notifier)
-        .set(shown && pack != null ? (pack.baseline - pack.contentBox.top) * _scale : 0);
+        .set(shown && spot?.kind != PerchKind.header && pack != null ? (pack.baseline - pack.contentBox.top) * _scale : 0);
     // Keep watching while frames come (keyboard, strips rising).
     _polling = true;
     SchedulerBinding.instance.addPostFrameCallback(_poll);
@@ -559,6 +559,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
   /// Where the foot stands along [spot].
   double _footX(PerchSpot spot) {
     final (lo, hi) = _range(spot);
+    if (spot.kind == PerchKind.header) return spot.rect.width / 2;
     if (_dragging) return _dragFoot.clamp(lo, hi);
     final prefs = ref.read(petPrefsProvider);
     final share = _walking ? _walkFrom + (_walkTo - _walkFrom) * _walk.value : (_roamed ?? prefs.position);
@@ -996,13 +997,13 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
       builder: (context, head, child) => CompositedTransformFollower(
         link: spot.link,
         showWhenUnlinked: false,
-        offset: Offset(PetMetrics.bubbleMargin - spot.rect.left, origin.dy + head - PetBubbleMetrics.lift - room),
+        offset: Offset(PetMetrics.bubbleMargin - spot.rect.left, spot.kind == PerchKind.header ? 0 : origin.dy + head - PetBubbleMetrics.lift - room),
         child: child,
       ),
       child: SizedBox.fromSize(
         size: bubbleBox,
         child: CustomSingleChildLayout(
-          delegate: _BubbleLayout(centre),
+          delegate: _BubbleLayout(centre, below: spot.kind == PerchKind.header),
           child: PetBubbleSwitcher(
             child: bubble == null
                 ? null
@@ -1039,7 +1040,8 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
 
 /// Places the bubble over the pet's head, kept inside the page.
 class _BubbleLayout extends SingleChildLayoutDelegate {
-  _BubbleLayout(this.centre);
+  _BubbleLayout(this.centre, {required this.below});
+  final bool below;
 
   /// The pet's centre, in the box's coordinates.
   final double centre;
@@ -1050,11 +1052,11 @@ class _BubbleLayout extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size child) {
     final x = (centre - child.width / 2).clamp(0.0, math.max(0.0, size.width - child.width));
-    return Offset(x.roundToDouble(), size.height - child.height);
+    return Offset(x.roundToDouble(), below ? 0 : size.height - child.height);
   }
 
   @override
-  bool shouldRelayout(_BubbleLayout old) => old.centre != centre;
+  bool shouldRelayout(_BubbleLayout old) => old.centre != centre || old.below != below;
 }
 
 /// An upward flick sends the bubble away without opening anything.

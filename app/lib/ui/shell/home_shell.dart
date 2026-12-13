@@ -16,6 +16,7 @@ import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/home_tabs_state.dart';
+import 'home_tabs_row.dart';
 import '../../state/android_features.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
 import '../../state/quick_panel_state.dart';
@@ -157,8 +158,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
 
   /// 手机上两侧镜像：有岛的按岛沿对齐，没有岛的按 0.62 的对称比例；横过来或
   /// 更宽的窗口各用各的内容宽度，不硬拉成半屏。
-  bool _mirroredSides(BuildContext context) =>
-      _hasIsland || MediaQuery.sizeOf(context).width < 600;
+  bool _mirroredSides(BuildContext context) => _hasIsland || MediaQuery.sizeOf(context).width < 600;
 
   /// 有岛的手机上，两个抽屉等宽（镜像）；没有岛的手机竖屏退回对称比例。
   ///
@@ -192,6 +192,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   /// 手势所在的正文区（宽度、位置都按它算，不按整个窗口）：分栏时抽屉在
   /// 正文的边沿，而不是窗口的边沿。
   final _deckKey = GlobalKey();
+  final _pages = GlobalKey<_PageDeckState>();
 
   Rect? get _deckRect {
     final box = _deckKey.currentContext?.findRenderObject() as RenderBox?;
@@ -371,6 +372,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
       PageSwipeRecognizer: GestureRecognizerFactoryWithHandlers<PageSwipeRecognizer>(
         () => PageSwipeRecognizer(
           shouldStart: _fromMiddle,
+          onDrag: (dx) => _pages.currentState?.drag(dx),
+          onRelease: () => _pages.currentState?.settle(),
           onSwipe: (step) {
             if (_drawer.value > 0 || _quickPanel.value > 0) return;
             ref.read(homeTabProvider.notifier).step(step);
@@ -409,17 +412,19 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
         if (mounted) _quickPanel.value = 0;
       });
     }
-    final chat = widget.chatBuilder?.call(_onMenu) ??
+    final chat =
+        widget.chatBuilder?.call(_onMenu) ??
         ChatScreen(onOpenDrawer: _onMenu, backdrop: false, onQuickEntry: _openDestination);
     // 三页同时留在树上：切页只换 IndexedStack 的下标，草稿、滚动位置与进行中
     // 的回复都不重建。
     final tab = ref.watch(homeTabProvider);
     final deck = _PageDeck(
+      key: _pages,
       tab: tab,
       children: [
         OverviewPage(onOpen: _openDestination, onOpenSettings: () => showQuickPanelItems(context)),
-        chat,
         const CompanionHomePage(),
+        chat,
       ],
     );
     // The floating pet outside the app hears every pet state.
@@ -496,10 +501,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                       const BotAlertsHost(),
                       ListenableBuilder(
                         listenable: openSignals,
-                        builder: (context, child) => ExcludeSemantics(
-                          excluding: _drawerOpen.value || _quickPanelOpen.value,
-                          child: child!,
-                        ),
+                        builder: (context, child) =>
+                            ExcludeSemantics(excluding: _drawerOpen.value || _quickPanelOpen.value, child: child!),
                         child: _SideParallax(
                           drawer: _drawer,
                           drawerWidth: width,
@@ -509,7 +512,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                             layout: layout,
                             // Stored choices arriving at launch snap into place.
                             animate: prefs.loaded,
-                            body: RawGestureDetector(
+                            body: ShellGestures(
                               // translucent: join the hit chain without swallowing taps
                               // meant for the chat; wraps the whole chat column so empty
                               // areas still drag. Not 对话详情 beside it: its tabs swipe.
@@ -522,7 +525,19 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                                 // 横滑留给内容自己的。
                                 if (!sidebar && !layout.panelShown) ..._pageGestures,
                               },
-                              child: KeyedSubtree(key: _deckKey, child: deck),
+                              child: Column(
+                                children: [
+                                  Expanded(
+                                    child: MediaQuery.removePadding(
+                                      context: context,
+                                      removeBottom: MediaQuery.viewInsetsOf(context).bottom == 0,
+                                      child: KeyedSubtree(key: _deckKey, child: deck),
+                                    ),
+                                  ),
+                                  if (!sidebar && !layout.panelShown && MediaQuery.viewInsetsOf(context).bottom == 0)
+                                    SafeArea(top: false, child: HomeTabsRow(bottom: true, onClose: () {})),
+                                ],
+                              ),
                             ),
                             sidebar: SessionsDrawer(
                               key: const ValueKey('persistent-sidebar'),
@@ -702,7 +717,17 @@ class _DrawerOverlay extends StatelessWidget {
     final scrim = DshSurfaces.of(context).scrim;
     return AnimatedBuilder(
       animation: animation,
-      child: RepaintBoundary(child: drawer),
+      child: RepaintBoundary(
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          child: fromRight
+              ? ClipRRect(
+                  borderRadius: const BorderRadius.horizontal(left: Radius.circular(24)),
+                  child: ColoredBox(color: Theme.of(context).colorScheme.surface.withAlpha(255), child: drawer),
+                )
+              : drawer,
+        ),
+      ),
       builder: (context, drawer) {
         final progress = animation.value;
         return Stack(
@@ -712,6 +737,7 @@ class _DrawerOverlay extends StatelessWidget {
               child: IgnorePointer(
                 ignoring: progress == 0,
                 child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTap: onClose,
                   child: ColoredBox(color: scrim.withValues(alpha: scrim.a * progress)),
                 ),
@@ -741,16 +767,10 @@ class _DrawerOverlay extends StatelessWidget {
   }
 }
 
-/// 三页的容器：IndexedStack 让三页都留在树上，切页只换下标；换页时新的一页
-/// 从它所在的一侧滑进来一点、淡入，旧的一页不播退场（它本来就不在画）。
-///
-/// 只做 paint 级的位移与透明度：不重建页面，不重置滚动、草稿或流式回复。
+/// A continuous page coordinate keeps one mounted subtree per tab, even at the seam.
 class _PageDeck extends StatefulWidget {
-  const _PageDeck({required this.tab, required this.children});
-
+  const _PageDeck({super.key, required this.tab, required this.children});
   final HomeTab tab;
-
-  /// 总览、对话、陪聊，顺序与 [HomeTab] 一致。
   final List<Widget> children;
 
   @override
@@ -758,13 +778,37 @@ class _PageDeck extends StatefulWidget {
 }
 
 class _PageDeckState extends State<_PageDeck> with SingleTickerProviderStateMixin {
-  late final AnimationController _motion = AnimationController(vsync: this, duration: AppMotion.standard, value: 1);
+  late final _motion = AnimationController.unbounded(vsync: this, value: widget.tab.index.toDouble());
+  late int _target;
 
-  /// +1：新页从右边来；-1：从左边来。
-  int _dir = 1;
+  @override
+  void initState() {
+    super.initState();
+    _target = widget.tab.index;
+  }
 
-  /// 打开动效时的一点点横向滑入，最多屏宽的 16%。
-  static const _travel = 0.16;
+  void drag(double dx) {
+    final width = context.size!.width;
+    if (width > 0 && !AppMotion.reduced(context)) {
+      _motion.value = _target - (dx / width).clamp(-1.0, 1.0);
+    }
+  }
+
+  void settle() {
+    _motion.animateTo(
+      _target.toDouble(),
+      duration: AppMotion.of(context, AppMotion.standard),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  void didUpdateWidget(_PageDeck old) {
+    super.didUpdateWidget(old);
+    if (old.tab == widget.tab) return;
+    _target += old.tab.adjacent(1) == widget.tab ? 1 : -1;
+    settle();
+  }
 
   @override
   void dispose() {
@@ -773,37 +817,33 @@ class _PageDeckState extends State<_PageDeck> with SingleTickerProviderStateMixi
   }
 
   @override
-  void didUpdateWidget(_PageDeck old) {
-    super.didUpdateWidget(old);
-    if (old.tab == widget.tab) return;
-    _dir = widget.tab.index > old.tab.index ? 1 : -1;
-    if (AppMotion.reduced(context)) {
-      _motion.value = 1;
-    } else {
-      _motion.forward(from: 0);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduce = AppMotion.reduced(context);
-    return AnimatedBuilder(
-      animation: _motion,
-      builder: (context, child) {
-        final t = reduce ? 1.0 : Curves.easeOutCubic.transform(_motion.value);
-        return Opacity(
-          opacity: reduce ? 1 : 0.65 + 0.35 * t,
-          child: Transform.translate(
-            offset: Offset((1 - t) * _dir * MediaQuery.sizeOf(context).width * _travel, 0),
-            child: child,
+  Widget build(BuildContext context) => ClipRect(
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final (i, page) in widget.children.indexed)
+          AnimatedBuilder(
+            animation: _motion,
+            child: RepaintBoundary(child: page),
+            builder: (context, child) {
+              final shift = (i - _motion.value + 1.5) % 3 - 1.5;
+              final active = widget.tab.index == i;
+              return Offstage(
+                offstage: shift.abs() >= 1,
+                child: TickerMode(
+                  enabled: active || shift.abs() < 1,
+                  child: IgnorePointer(
+                    ignoring: !active,
+                    child: ExcludeSemantics(
+                      excluding: !active,
+                      child: FractionalTranslation(translation: Offset(shift, 0), child: child),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
-        );
-      },
-      child: IndexedStack(
-        index: widget.tab.index,
-        sizing: StackFit.expand,
-        children: widget.children,
-      ),
-    );
-  }
+      ],
+    ),
+  );
 }

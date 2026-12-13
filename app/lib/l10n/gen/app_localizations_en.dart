@@ -14393,10 +14393,10 @@ class L10nEn extends L10n {
   String get navOverview => 'Overview';
 
   @override
-  String get navChat => 'Chat';
+  String get navChat => 'Work';
 
   @override
-  String get navCompanion => 'Companion';
+  String get navCompanion => 'Chat';
 
   @override
   String get navPages => 'Pages';

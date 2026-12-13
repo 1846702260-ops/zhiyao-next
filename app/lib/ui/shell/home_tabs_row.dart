@@ -1,4 +1,4 @@
-// 抽屉里的三页入口：总览 / 对话 / 陪聊。
+// 抽屉里的三页入口：总览 / 聊天 / 工作。
 //
 // 手势能翻页，但入口必须在抽屉里点得到 —— 不靠手势是唯一的路。点一页就切过去
 // 并收起抽屉；已经在那一页时只收抽屉，不重开页面。
@@ -12,7 +12,9 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
 class HomeTabsRow extends ConsumerWidget {
-  const HomeTabsRow({super.key, required this.onClose});
+  const HomeTabsRow({super.key, required this.onClose, this.bottom = false});
+
+  final bool bottom;
 
   /// Closes the drawer once a page is chosen.
   final VoidCallback onClose;
@@ -49,7 +51,7 @@ class HomeTabsRow extends ConsumerWidget {
                   button: true,
                   selected: tab == current,
                   child: InkWell(
-                    key: ValueKey('home-tab-${tab.id}'),
+                    key: ValueKey('${bottom ? 'bottom' : 'home'}-tab-${tab.id}'),
                     borderRadius: BorderRadius.circular(AppShape.md),
                     onTap: () {
                       ref.read(homeTabProvider.notifier).select(tab);

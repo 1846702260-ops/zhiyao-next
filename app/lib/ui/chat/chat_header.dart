@@ -56,6 +56,7 @@ class ChatHeader extends ConsumerStatefulWidget {
   const ChatHeader({
     super.key,
     required this.title,
+    this.footerTitle = false,
     required this.status,
     this.sessionStatus,
     this.detail,
@@ -68,6 +69,7 @@ class ChatHeader extends ConsumerStatefulWidget {
     this.scrolledUnder,
   });
 
+  final bool footerTitle;
   final String title;
   final HeaderStatus status;
 
@@ -269,7 +271,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    _ChatHeaderTitle(widget.title, style: titleStyle),
+                                    if (!widget.footerTitle) _ChatHeaderTitle(widget.title, style: titleStyle),
                                     _StatusLine(
                                       status: Row(
                                         mainAxisSize: MainAxisSize.min,
@@ -568,7 +570,8 @@ class _RenderHeaderRow extends RenderBox
     void place(RenderBox child, double x) =>
         (child.parentData! as _HeaderRowParentData).offset = Offset(x, (height - child.size.height) / 2);
     place(lead, 0);
-    place(title, leadEnd);
+    final lastStart = math.max(leadEnd, width - fresh.size.width - trailing.size.width - title.size.width);
+    place(title, ((width - title.size.width) / 2).clamp(leadEnd, lastStart));
     place(fresh, width - fresh.size.width);
     place(trailing, width - fresh.size.width - trailing.size.width);
     size = constraints.constrain(Size(width, height));

@@ -25431,13 +25431,13 @@ abstract class L10n {
   /// No description provided for @navChat.
   ///
   /// In zh, this message translates to:
-  /// **'对话'**
+  /// **'工作'**
   String get navChat;
 
   /// No description provided for @navCompanion.
   ///
   /// In zh, this message translates to:
-  /// **'陪聊'**
+  /// **'聊天'**
   String get navCompanion;
 
   /// No description provided for @navPages.

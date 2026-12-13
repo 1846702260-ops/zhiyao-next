@@ -13659,10 +13659,10 @@ class L10nZh extends L10n {
   String get navOverview => '总览';
 
   @override
-  String get navChat => '对话';
+  String get navChat => '工作';
 
   @override
-  String get navCompanion => '陪聊';
+  String get navCompanion => '聊天';
 
   @override
   String get navPages => '页面';

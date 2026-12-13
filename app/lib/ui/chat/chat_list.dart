@@ -269,7 +269,16 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   /// Further than this is not a next line: a jump, as before.
   static const _glideReach = 240.0;
 
-  bool get _glidable => _fluid && !_snapNext;
+  // The action row and run strip exchange height while the turn settles.
+  // Follow their actual geometry in layout; a delayed glide would chase a
+  // transient extent even after the last token has arrived.
+  bool get _glidable => _fluid && !_snapNext && !_settlingCompletion;
+  bool _settlingCompletion = false;
+  Timer? _completionTimer;
+
+  // A streaming answer can move between slivers when its turn folds. Preserve
+  // the mounted Markdown and action animation for that same logical row.
+  final _liveReplies = <String, GlobalKey>{};
 
   void _startGlide() {
     _gliding = true;
@@ -457,6 +466,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       for (final item in _builtState?.items ?? const <ChatItem>[])
         if (item is ToolChatItem) item.callId,
     });
+    _completionTimer?.cancel();
     _glide.dispose();
     _scroll.dispose();
     _showJump.dispose();
@@ -735,6 +745,14 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
         }
       }
     }
+    if (previous?.running == true && !s.running && _pinned && !_userHasList) {
+      _stopGlide();
+      _settlingCompletion = true;
+      _completionTimer?.cancel();
+      _completionTimer = Timer(AppMotion.standard, () => _settlingCompletion = false);
+    } else if (s.running) {
+      _settlingCompletion = false;
+    }
     final changed = !identical(s, previous);
     final cwd = ref.read(chatProvider(widget.sessionId).notifier).header?.cwd;
     _builtState = s;
@@ -790,6 +808,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final prepended = previousOldest != null && _oldestRowSeq != null && _oldestRowSeq! < previousOldest;
     _rows = _rowCache.update(s, foldTurns: foldTurns, artifacts: artifacts, compactTools: compactTools);
     _index = _rowCache.index;
+    _liveReplies.removeWhere((key, _) => !_index.containsKey(key));
     // Only a draft streaming on keeps the other rows' widgets: anything else
     // may change what a row shows beyond its own item (running, pending,
     // later items, controller lookups).
@@ -1571,7 +1590,9 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
         ? regenerablePrompt(ref.read(chatProvider(widget.sessionId)), item)
         : null;
     final stamp = _Landing._replyStamp(item);
+    if (item.streaming) _liveReplies.putIfAbsent(item.key, () => GlobalKey());
     final message = AssistantMessage(
+      key: _liveReplies[item.key],
       item: item,
       showActions: showActions,
       onBranch: branchable ? () => _branch(item) : null,

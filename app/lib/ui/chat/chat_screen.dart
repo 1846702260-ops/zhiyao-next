@@ -15,7 +15,7 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../agents/header_agents.dart' show HeaderBack;
+import '../agents/header_agents.dart' show HeaderBack, HeaderTitleText;
 import '../engine/file_sharing_actions.dart';
 import '../engine/root_maintenance_banner.dart';
 import '../../feel/feel.dart';
@@ -85,6 +85,9 @@ import '../features/session_export_page.dart';
 import '../onboarding/local_install.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
+import '../pets/pet_sprite.dart';
+import '../../pets/pet_signals.dart' show currentPetPackProvider;
+import '../../pets/pet_prefs.dart' show petPrefsProvider;
 import '../plugins/native/composer_strip.dart' show ComposerStripSlot;
 import '../plugins/native/native_composer_bar.dart';
 import '../plugins/native/native_taps.dart' show NativeComposerHost, NativeComposerScope, runNativeAction;
@@ -2114,7 +2117,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       generate: readOnly ? null : generate,
       risk: !pillsBesideStrip,
     );
-    final headerHeight = typing ? MediaQuery.paddingOf(context).top + AppSpace.sm : ChatHeader.heightOf(context);
+    final pet = ref.watch(currentPetPackProvider);
+    final prefs = ref.watch(petPrefsProvider);
+    final petHeight = pet == null || !prefs.enabled
+        ? 0.0
+        : (pet.baseline - pet.contentBox.top) *
+              petScale(pet, prefs.size, MediaQuery.devicePixelRatioOf(context), customHeight: prefs.customHeight);
+    final headerHeight = ChatHeader.heightOf(context) + petHeight;
+    void details() {
+      if (sessionId != null) SessionDetailPage.open(context, sessionId, toggle: true);
+    }
 
     Widget backdrop(Widget child) {
       final framed = widget.backdrop ? WallpaperBackdrop(child: child) : child;
@@ -2134,7 +2146,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             ref: ref,
             child: PetStage(
               sessionId: sessionId,
-              aside: typing,
+              aside: false,
               child: CustomMultiChildLayout(
                 delegate: _ChatLayout(_veilHeight),
                 children: [
@@ -2215,20 +2227,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       if (n.depth == 0) _reportBottomOverflow(n.metrics);
                                       return false;
                                     },
-                                    child: ChatList(
-                                      key: ValueKey(sessionId),
-                                      sessionId: sessionId,
-                                      toTop: _toTop,
-                                      topInset: headerHeight,
-                                      bottomInset: _ChatLayout.overlap,
-                                      scrolledUnder: _scrolledUnder,
-                                      onWithdraw: _withdraw,
-                                      onSendNow: _sendNow,
-                                      onEditPrompt: _compose,
-                                      onResend: _resend,
-                                      onQuote: readOnly ? null : (passage) => _quote(sessionId, passage),
-                                      onToast: _composerToast,
-                                      onSwitchModel: readOnly ? null : _switchModel,
+                                    child: ClipRect(
+                                      clipper: _BelowHeader(headerHeight),
+                                      child: ChatList(
+                                        key: ValueKey(sessionId),
+                                        sessionId: sessionId,
+                                        toTop: _toTop,
+                                        topInset: headerHeight,
+                                        bottomInset: _ChatLayout.overlap,
+                                        scrolledUnder: _scrolledUnder,
+                                        onWithdraw: _withdraw,
+                                        onSendNow: _sendNow,
+                                        onEditPrompt: _compose,
+                                        onResend: _resend,
+                                        onQuote: readOnly ? null : (passage) => _quote(sessionId, passage),
+                                        onToast: _composerToast,
+                                        onSwitchModel: readOnly ? null : _switchModel,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -2304,30 +2319,45 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   LayoutId(
                     id: _Slot.header,
                     child: _HeaderAside(
-                      aside: typing,
-                      child: ChatHeader(
-                        scrolledUnder: sessionId == null ? null : _scrolledUnder,
-                        title: title,
-                        status: status,
-                        sessionStatus: local ? null : sessionStatus,
-                        detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
-                        onOpenDrawer: widget.onOpenDrawer,
-                        back: widget.back,
-                        onNewChat: sessionId == null || isChild || widget.back != null
-                            ? null
-                            : () {
-                                Feel.tick();
-                                ref.read(currentSessionProvider.notifier).select(null);
-                              },
-                        // The title pill opens the whole session's details (on a
-                        // wide window it folds and unfolds the panel beside us).
-                        onTitleTap: sessionId == null
-                            ? null
-                            : () => SessionDetailPage.open(context, sessionId, toggle: true),
-                        // 顶栏不再放模型胶囊和通话键：两者都从输入框的「＋」进
-                        // （通话本来就在，模型这一轮补进同一张面板）。新对话在
-                        // 输入框脚下仍有模型胶囊，打字时随时可换。
-                        trailing: null,
+                      aside: false,
+                      child: Stack(
+                        children: [
+                          Padding(
+                            padding: EdgeInsets.only(top: petHeight),
+                            child: ChatHeader(
+                              footerTitle: true,
+                              scrolledUnder: sessionId == null ? null : _scrolledUnder,
+                              title: title,
+                              status: status,
+                              sessionStatus: local ? null : sessionStatus,
+                              detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
+                              onOpenDrawer: widget.onOpenDrawer,
+                              back: widget.back,
+                              onNewChat: sessionId == null || isChild || widget.back != null
+                                  ? null
+                                  : () {
+                                      Feel.tick();
+                                      ref.read(currentSessionProvider.notifier).select(null);
+                                    },
+                              // The title pill opens the whole session's details (on a
+                              // wide window it folds and unfolds the panel beside us).
+                              onTitleTap: sessionId == null
+                                  ? null
+                                  : () => SessionDetailPage.open(context, sessionId, toggle: true),
+                              // 顶栏不再放模型胶囊和通话键：两者都从输入框的「＋」进
+                              // （通话本来就在，模型这一轮补进同一张面板）。新对话在
+                              // 输入框脚下仍有模型胶囊，打字时随时可换。
+                              trailing: null,
+                            ),
+                          ),
+                          if (petHeight > 0)
+                            Positioned(
+                              top: MediaQuery.paddingOf(context).top + petHeight,
+                              left: 0,
+                              right: 0,
+                              child: const PetPerch(kind: PerchKind.header, child: SizedBox(height: 1)),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -2726,6 +2756,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       ),
                                     ),
                                   ),
+                                Semantics(
+                                  button: sessionId != null,
+                                  child: GestureDetector(
+                                    key: const ValueKey('work-session-title'),
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: sessionId == null ? null : details,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 6),
+                                      child: Center(
+                                        child: HeaderTitleText(title, style: Theme.of(context).textTheme.labelMedium),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -3220,4 +3264,15 @@ class _ChatScaler extends TextScaler {
 
   @override
   int get hashCode => Object.hash(base, factor);
+}
+
+class _BelowHeader extends CustomClipper<Rect> {
+  const _BelowHeader(this.height);
+  final double height;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(0, height.clamp(0, size.height), size.width, size.height);
+
+  @override
+  bool shouldReclip(_BelowHeader oldClipper) => height != oldClipper.height;
 }

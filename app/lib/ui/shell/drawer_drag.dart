@@ -134,6 +134,8 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
         stopTrackingPointer(event.pointer);
         return;
       }
+      // Give nested horizontal scrollables first claim inside an open drawer.
+      if (isOpen() && _accum.dx.abs() <= computeHitSlop(event.kind, gestureSettings)) return;
       if (_accum.dx.abs() < _slop) return;
       // 横向意图成立。抽屉已开时左右都归抽屉(右继续拉开、左推回),
       // 关着时只认向右 —— 向左是横向滚动或快捷入口面板的方向,让给它们。
@@ -219,7 +221,7 @@ class QuickPanelDragRecognizer extends DrawerDragRecognizer {
   String get debugDescription => 'quick panel drag';
 }
 
-/// 中间那 80% 的横滑：切相邻的一页（总览 ↔ 对话 ↔ 陪聊），到头不循环。
+/// 中间那 80% 的横滑：循环切换总览、聊天、工作。
 ///
 /// 和两侧的抽屉/面板一样，它只在**起点**符合时进场；方向判定等位移真的发生
 /// 之后才做。阈值取设备自己的 hit slop：手指下若有横向滚动的内容（代码块、
@@ -227,13 +229,22 @@ class QuickPanelDragRecognizer extends DrawerDragRecognizer {
 ///
 /// 竖滑一律让位给列表；抽屉打开时整条手势不装（见 HomeShell）。
 class PageSwipeRecognizer extends OneSequenceGestureRecognizer {
-  PageSwipeRecognizer({required this.shouldStart, required this.onSwipe, super.debugOwner});
+  PageSwipeRecognizer({
+    required this.shouldStart,
+    required this.onSwipe,
+    this.onDrag,
+    this.onRelease,
+    super.debugOwner,
+  });
 
   /// 起点在中段才进场（边缘留给抽屉）。
   final bool Function(Offset globalPosition) shouldStart;
 
   /// 手势成立：[-1] 上一页、[+1] 下一页。
   final ValueChanged<int> onSwipe;
+
+  final ValueChanged<double>? onDrag;
+  final VoidCallback? onRelease;
 
   Offset _accum = Offset.zero;
   bool _accepted = false;
@@ -262,6 +273,7 @@ class PageSwipeRecognizer extends OneSequenceGestureRecognizer {
         // 过线之后接着算总位移：松手时要按整段拖动（而不是只到阈值那一点）
         // 决定翻不翻页。
         _accum += event.delta;
+        onDrag?.call(_accum.dx);
         return;
       }
       _accum += event.delta;
@@ -272,17 +284,22 @@ class PageSwipeRecognizer extends OneSequenceGestureRecognizer {
       }
       // 比内部横向内容晚一步表态：代码块、表格、横向快捷栏自己的滚动识别器
       // 按各自的 slop 先赢，翻页就自动让开；没有这些东西挡着时才轮到翻页。
-      final slop = computeHitSlop(event.kind, gestureSettings) + kTouchSlop;
-      if (_accum.dx.abs() < slop) return;
+      final slop = computeHitSlop(event.kind, gestureSettings);
+      if (_accum.dx.abs() <= slop || _accum.dy.abs() > _accum.dx.abs()) return;
       _accepted = true;
       resolve(GestureDisposition.accepted);
+      if (_accepted) onDrag?.call(_accum.dx);
       return;
     }
     if (event is PointerUpEvent || event is PointerCancelEvent) {
       if (_accepted) {
         final vx = event is PointerCancelEvent ? 0.0 : _velocity?.getVelocity().pixelsPerSecond.dx ?? 0.0;
         final dx = _accum.dx;
-        if (dx.abs() >= 44 || vx.abs() >= 320) onSwipe(dx > 0 ? -1 : 1);
+        if (event is PointerUpEvent && (dx.abs() >= 44 || vx.abs() >= 320)) {
+          onSwipe(dx > 0 ? -1 : 1);
+        } else {
+          onRelease?.call();
+        }
       }
       stopTrackingPointer(event.pointer);
       _accepted = false;
@@ -295,10 +312,23 @@ class PageSwipeRecognizer extends OneSequenceGestureRecognizer {
 
   @override
   void rejectGesture(int pointer) {
+    if (_accepted) onRelease?.call();
     stopTrackingPointer(pointer);
     _accepted = false;
   }
 
   @override
   void didStopTrackingLastPointer(int pointer) {}
+}
+
+/// Let selectable message bodies join the same arena before SelectionArea's
+/// horizontal recognizer. Nested code/table scrollables still register first.
+class ShellGestures extends RawGestureDetector {
+  const ShellGestures({required super.gestures, required super.child, super.behavior, super.key});
+
+  static Widget insideSelection(BuildContext context, Widget child, {required bool enabled}) {
+    final shell = context.findAncestorWidgetOfExactType<ShellGestures>();
+    if (shell == null) return child;
+    return RawGestureDetector(gestures: enabled ? shell.gestures : const {}, excludeFromSemantics: true, child: child);
+  }
 }

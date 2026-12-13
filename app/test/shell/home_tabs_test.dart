@@ -1,7 +1,7 @@
 // 三页骨架、镜像抽屉与按起点分流的手势。
 //
 // 这些用例只钉住这一轮的行为边界：默认停在对话、抽屉里点得到三页、左右边缘
-// 各开各的抽屉、中间横滑只换相邻页且到头不循环、抽屉开着不翻页、两侧等宽。
+// 各开各的抽屉、中间横滑只换相邻页且首尾循环、抽屉开着不翻页、两侧等宽。
 
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
@@ -10,9 +10,12 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart';
 import 'package:dsh_app/ui/overview/overview_page.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_destination.dart';
+import 'package:dsh_app/ui/shell/drawer/drawer_filter_bar.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:dsh_app/ui/shell/quick_pills.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:dsh_app/feel/feel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'golden_harness.dart';
@@ -28,6 +31,7 @@ class _FakeQuick extends QuickPanelController {
 
 Future<VoidCallback> _pumpShell(
   WidgetTester tester, {
+  Brightness brightness = Brightness.light,
   Size size = const Size(390, 844),
   double top = 59,
   double bottom = 34,
@@ -49,9 +53,11 @@ Future<VoidCallback> _pumpShell(
           return const SizedBox.expand(child: Center(child: Text('chat-body')));
         },
       ),
-      brightness: Brightness.light,
+      brightness: brightness,
       overrides: [
-        localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus))),
+        localRuntimeProvider.overrideWith(
+          () => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus)),
+        ),
         settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
         sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
         ...overrides.cast(),
@@ -64,6 +70,73 @@ Future<VoidCallback> _pumpShell(
 }
 
 void main() {
+  testWidgets('one tick per page change and none on rebound, vertical drag or reselection', (tester) async {
+    await _pumpShell(tester);
+    const channel = MethodChannel('dsh/feel');
+    final ticks = <Object?>[];
+    Feel.debugReset(native: true);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'haptic') ticks.add(call.arguments);
+      return null;
+    });
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      Feel.debugReset();
+    });
+    await tester.tap(find.byKey(const ValueKey('bottom-tab-chat')));
+    await tester.dragFrom(const Offset(190, 410), const Offset(0, -120));
+    final gesture = await tester.startGesture(const Offset(175, 410));
+    await gesture.moveBy(const Offset(-39, 0));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(ticks, isEmpty);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(ticks, isEmpty);
+    expect(find.text('chat-body').hitTestable(), findsOneWidget);
+    await tester.dragFrom(const Offset(200, 410), const Offset(-150, 0));
+    await tester.pumpAndSettle();
+    expect(ticks, ['tick']);
+    await tester.tap(find.byKey(const ValueKey('bottom-tab-companion')));
+    await tester.pumpAndSettle();
+    expect(ticks, ['tick', 'tick']);
+  });
+
+  for (final mode in Brightness.values) {
+    testWidgets('320pt large text drawer filters and panel barrier $mode', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final open = await _pumpShell(tester, size: const Size(320, 844), brightness: mode);
+      open();
+      await tester.pumpAndSettle();
+      final filters = find.byType(DrawerFilterBar);
+      final x = tester.getTopLeft(filters).dx;
+      final running = find.descendant(of: filters, matching: find.text('运行中')).first;
+      final origin = tester.getCenter(running);
+      final drag = await tester.startGesture(origin);
+      for (var i = 0; i < 22; i++) {
+        await drag.moveBy(const Offset(-7, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      final unread = find.descendant(of: filters, matching: find.textContaining('未读')).first;
+      expect(unread.hitTestable(), findsOneWidget);
+      expect(tester.getTopRight(unread).dx, lessThan(tester.getTopRight(filters).dx));
+      expect(tester.getTopLeft(filters).dx, closeTo(x, 0.1));
+      await tester.dragFrom(const Offset(170, 500), const Offset(-230, 0));
+      await tester.pumpAndSettle();
+      final right = await tester.startGesture(const Offset(314, 450));
+      await right.moveBy(const Offset(-115, 0));
+      await tester.pump();
+      expect(find.text('chat-body').hitTestable(), findsNothing);
+      await right.moveBy(const Offset(-120, 0));
+      await right.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('quick-panel-plugins')).hitTestable(), findsOneWidget);
+      expect(find.text('chat-body').hitTestable(), findsNothing);
+    });
+  }
+
   testWidgets('默认停在对话；抽屉里点得到三页，切页不重建对话', (tester) async {
     var inits = 0;
     final open = await _pumpShellFor(tester, () => inits++);
@@ -112,27 +185,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('quick-panel-plugins')).hitTestable(), findsNothing);
 
-    // 中间：下一相邻页（对话 → 陪聊）。
-    await tester.dragFrom(const Offset(250, 420), const Offset(-170, 0));
-    await tester.pumpAndSettle();
-    expect(find.byType(CompanionHomePage).hitTestable(), findsOneWidget);
-
-    // 再往左到头：仍停在陪聊，不循环。
-    await tester.dragFrom(const Offset(250, 420), const Offset(-170, 0));
-    await tester.pumpAndSettle();
-    expect(find.byType(CompanionHomePage).hitTestable(), findsOneWidget);
-
-    // 往右回对话，再回总览。
-    await tester.dragFrom(const Offset(200, 420), const Offset(170, 0));
-    await tester.pumpAndSettle();
-    expect(find.text('chat-body').hitTestable(), findsOneWidget);
-    await tester.dragFrom(const Offset(200, 420), const Offset(170, 0));
-    await tester.pumpAndSettle();
-    expect(find.byType(OverviewPage).hitTestable(), findsOneWidget);
-    // 总览已是最左，再往右不动。
-    await tester.dragFrom(const Offset(200, 420), const Offset(170, 0));
-    await tester.pumpAndSettle();
-    expect(find.byType(OverviewPage).hitTestable(), findsOneWidget);
+    final work = find.text('chat-body');
+    final overview = find.byType(OverviewPage);
+    final chat = find.byType(CompanionHomePage);
+    for (final target in [overview, chat, work]) {
+      await tester.dragFrom(const Offset(250, 420), const Offset(-170, 0));
+      await tester.pumpAndSettle();
+      expect(target.hitTestable(), findsOneWidget);
+    }
+    for (final target in [chat, overview, work]) {
+      await tester.dragFrom(const Offset(150, 420), const Offset(170, 0));
+      await tester.pumpAndSettle();
+      expect(target.hitTestable(), findsOneWidget);
+    }
   });
 
   testWidgets('抽屉开着时中间横滑不翻页', (tester) async {
@@ -227,7 +292,9 @@ Future<VoidCallback> _pumpShellFor(WidgetTester tester, VoidCallback onInit) asy
       ),
       brightness: Brightness.light,
       overrides: [
-        localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus))),
+        localRuntimeProvider.overrideWith(
+          () => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus)),
+        ),
         settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
         sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
       ],
@@ -261,7 +328,9 @@ class _PillsHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const Scaffold(
-    body: Center(child: SizedBox(width: 320, child: QuickPillsBar(onOpen: _ignore))),
+    body: Center(
+      child: SizedBox(width: 320, child: QuickPillsBar(onOpen: _ignore)),
+    ),
   );
 }
 
