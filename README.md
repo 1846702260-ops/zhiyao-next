@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| 展示版本 | `1.9.0-EC0.5`（原生 `1.9.0+6`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
+| 展示版本 | `1.9.0-EC0.6`（原生 `1.9.0+7`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
 | 上游正式版 | [DSH Go `v1.9.0`](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.0)（`94dec667`，2026-12-13） |
 | 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md) |
 | 本仓 | https://github.com/1846702260-ops/zhiyao-next |
@@ -25,7 +25,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 发行包放在**私有**仓的 Releases，需要 GitHub 登录且对该仓有权限：
 
 - 发行仓：https://github.com/1846702260-ops/zhiyao-next-releases
-- 资产：`Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` + 同名 `.sha256`
+- 资产：`Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` + 同名 `.sha256`（最后一版正式发行；`1.9.0-EC0.6` 为本轮验收候选，未走公开 Release）
 - 形态：**未签名** IPA。安装前需自行用开发者证书重签（Sideloadly / Xcode / TrollStore 等），
   签名证书与描述文件不进仓库、也不随包提供
 - 校验：下载后用 `.sha256` 比对，或 `shasum -a 256 Dsh-ZhiYao-*.ipa`
@@ -40,6 +40,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 | 发行版本 | 源码 |
 |---|---|
+| `1.9.0-EC0.6`（验收候选，未正式发行） | 分支 `release/ec0.6` @ 源码 `66953bbc` + 版本收口（聊天/工作草稿隔离、仅显式发送、顶栏避让/一按回底/长回复首行/独立聊天；不合上游 v1.9.1/v1.9.2） |
 | `1.9.0-EC0.5` | 分支 `release/ec0.5`（整合上游 `v1.9.0` + EC0.4 的 UI/隐私定制 + 本轮真机反馈修正与定向回归） |
 | `1.8.2-EC0.4` | 分支 `d/ec04-ui` @ `daaee8b`（三页 UI、镜像抽屉、快捷栏、上游 1.8.2 整合） |
 | `1.8.2-EC0.3` | 分支 `release/ec0.3`（账号/设备授权、长按保存、记忆卡复制、共享记忆 + 三页导航、镜像抽屉、快捷栏） |
@@ -49,7 +50,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 | `1.8.1`（首个可装包） | `main` @ `9b0ac08` |
 
 默认分支 `main` 目前只保留上游基线快照与手动构建入口，不含 EC 线的业务改动；
-`1.9.0-EC0.5` 的完整源码在上表的 `release/ec0.5` 分支。发行源码若尚未合并回 `main`，
+`1.9.0-EC0.6` 的候选源码在上表的 `release/ec0.6` 分支，最后一版正式发行为 `release/ec0.5`。发行源码若尚未合并回 `main`，
 上表的分支与 commit 为准。
 
 ## 与上游的差异（摘要）

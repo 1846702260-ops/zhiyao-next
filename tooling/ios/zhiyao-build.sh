@@ -17,7 +17,7 @@ OUTDIR="$ROOT/build/zhiyao"
 mkdir -p "$OUTDIR"
 
 # 展示版本：「上游正式版本-EC二创版本」。可用环境变量覆盖，不自动归零。
-DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-1.9.0-EC0.5}"
+DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-1.9.0-EC0.6}"
 IPA_NAME="Dsh-ZhiYao-${DISPLAY_VERSION}-unsigned.ipa"
 
 # 1. 静态品牌门禁（任何时候都能跑，先兜住标识一致性）

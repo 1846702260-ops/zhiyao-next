@@ -3,13 +3,13 @@
 </p>
 
 > **This repository is a fork: Dsh ZhiYao（知遥）.**
-> Formal name **Dsh ZhiYao**; Chinese short name 知遥; display version `1.9.0-EC0.5` (native `1.9.0+6`).
+> Formal name **Dsh ZhiYao**; Chinese short name 知遥; display version `1.9.0-EC0.6` (native `1.9.0+7`).
 > Based on [DSH Go](https://github.com/ccch1mneyyy/dsh-Go) (AGPL-3.0). This is not the original author's
 > release and not an official DeepSeek app: the upstream author, project link and licences stay credited
 > (in-app *About → fork notice*).
 > Upstream brand art and mascots (Deepy, Whale girl, Pink fish) are **not** covered by AGPL-3.0 and are
 > **no longer bundled** by this fork — see [ASSETS.md](ASSETS.md).
-> iOS ships as a manual unsigned build, `Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa`, published in the private
+> iOS ships as a manual unsigned build, `Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` (last formal release; `1.9.0-EC0.6` is a verification candidate only and was not published), published in the private
 > [releases repo](https://github.com/1846702260-ops/zhiyao-next-releases/releases) (login required; unsigned, re-sign before installing);
 > Chinese overview in [README.md](README.md).
 
