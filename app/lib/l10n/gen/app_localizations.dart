@@ -35142,6 +35142,78 @@ abstract class L10n {
   /// **'第 {index} 张'**
   String plugViewGalleryPicture(int index);
 
+  /// No description provided for @deviceSyncProtocol.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备同步（PocketBase）'**
+  String get deviceSyncProtocol;
+
+  /// No description provided for @deviceSyncRevoked.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机已被撤销，请联系账号管理者。'**
+  String get deviceSyncRevoked;
+
+  /// No description provided for @deviceSyncDenied.
+  ///
+  /// In zh, this message translates to:
+  /// **'此设备尚未获得所选范围的授权。'**
+  String get deviceSyncDenied;
+
+  /// No description provided for @deviceSyncHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅同步所选内容。聊天记录留在本机。'**
+  String get deviceSyncHint;
+
+  /// No description provided for @deviceSyncTheme.
+  ///
+  /// In zh, this message translates to:
+  /// **'浅色与深色主题'**
+  String get deviceSyncTheme;
+
+  /// No description provided for @deviceSyncLast.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次同步成功'**
+  String get deviceSyncLast;
+
+  /// No description provided for @deviceSyncFull.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新同步（全量）'**
+  String get deviceSyncFull;
+
+  /// No description provided for @deviceSyncPending.
+  ///
+  /// In zh, this message translates to:
+  /// **'操作结果未确认。请全量同步并核对，系统不会自动重发。'**
+  String get deviceSyncPending;
+
+  /// No description provided for @deviceSyncReviewed.
+  ///
+  /// In zh, this message translates to:
+  /// **'我已核对结果'**
+  String get deviceSyncReviewed;
+
+  /// No description provided for @deviceSyncUpload.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存当前明暗主题'**
+  String get deviceSyncUpload;
+
+  /// No description provided for @deviceSyncDark.
+  ///
+  /// In zh, this message translates to:
+  /// **'应用深色主题'**
+  String get deviceSyncDark;
+
+  /// No description provided for @deviceSyncLight.
+  ///
+  /// In zh, this message translates to:
+  /// **'应用浅色主题'**
+  String get deviceSyncLight;
+
   /// No description provided for @privateCloudTitle.
   ///
   /// In zh, this message translates to:

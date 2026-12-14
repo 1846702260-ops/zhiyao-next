@@ -20045,6 +20045,42 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get deviceSyncProtocol => 'Device sync (PocketBase)';
+
+  @override
+  String get deviceSyncRevoked => 'This device was revoked. Contact the account owner.';
+
+  @override
+  String get deviceSyncDenied => 'This device lacks permission for the selected categories.';
+
+  @override
+  String get deviceSyncHint => 'Only selected items sync. Chat history is excluded.';
+
+  @override
+  String get deviceSyncTheme => 'Light and dark theme';
+
+  @override
+  String get deviceSyncLast => 'Last successful sync';
+
+  @override
+  String get deviceSyncFull => 'Reload all';
+
+  @override
+  String get deviceSyncPending => 'Result unknown. Reload all and check before continuing. No automatic retry.';
+
+  @override
+  String get deviceSyncReviewed => 'I checked the result';
+
+  @override
+  String get deviceSyncUpload => 'Save current light or dark theme';
+
+  @override
+  String get deviceSyncDark => 'Apply dark theme';
+
+  @override
+  String get deviceSyncLight => 'Apply light theme';
+
+  @override
   String get privateCloudTitle => 'ZhiYao account and shared memory';
 
   @override

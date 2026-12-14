@@ -19071,6 +19071,42 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get deviceSyncProtocol => '设备同步（PocketBase）';
+
+  @override
+  String get deviceSyncRevoked => '本机已被撤销，请联系账号管理者。';
+
+  @override
+  String get deviceSyncDenied => '此设备尚未获得所选范围的授权。';
+
+  @override
+  String get deviceSyncHint => '仅同步所选内容。聊天记录留在本机。';
+
+  @override
+  String get deviceSyncTheme => '浅色与深色主题';
+
+  @override
+  String get deviceSyncLast => '上次同步成功';
+
+  @override
+  String get deviceSyncFull => '重新同步（全量）';
+
+  @override
+  String get deviceSyncPending => '操作结果未确认。请全量同步并核对，系统不会自动重发。';
+
+  @override
+  String get deviceSyncReviewed => '我已核对结果';
+
+  @override
+  String get deviceSyncUpload => '保存当前明暗主题';
+
+  @override
+  String get deviceSyncDark => '应用深色主题';
+
+  @override
+  String get deviceSyncLight => '应用浅色主题';
+
+  @override
   String get privateCloudTitle => '知遥账号与共享记忆';
 
   @override

@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/hosts_state.dart';
+import '../../state/device_sync.dart';
+import '../../state/settings_state.dart';
 import '../../state/private_memory.dart';
 import '../../state/read_list_identity.dart';
 import '../shell/page_frame.dart';
@@ -20,6 +22,10 @@ class _PrivateMemoryPageState extends ConsumerState<PrivateMemoryPage> {
   final user = TextEditingController();
   final password = TextEditingController();
   final device = TextEditingController();
+  final sync = DeviceSync();
+  final note = TextEditingController();
+  bool devices = false;
+  bool reviewed = false;
   MemoryMap? session;
   MemoryMap? snapshot;
   bool busy = false;
@@ -30,6 +36,9 @@ class _PrivateMemoryPageState extends ConsumerState<PrivateMemoryPage> {
   void initState() {
     super.initState();
     _run(() async {
+      await sync.restore();
+      devices = sync.origin != null;
+      if (devices) return;
       session = await PrivateMemory.session();
       if (session != null) await _update({'action': 'sync'});
     });
@@ -37,7 +46,7 @@ class _PrivateMemoryPageState extends ConsumerState<PrivateMemoryPage> {
 
   @override
   void dispose() {
-    for (final field in [server, user, password, device]) {
+    for (final field in [server, user, password, device, note]) {
       field.dispose();
     }
     super.dispose();
@@ -53,10 +62,17 @@ class _PrivateMemoryPageState extends ConsumerState<PrivateMemoryPage> {
       await operation();
     } catch (e) {
       if (!mounted) return;
+      if (devices && sync.origin == null) {
+        note.clear();
+        reviewed = false;
+      }
       final l = context.l10n;
       error = switch (e) {
+        DeviceRevoked() => l.deviceSyncRevoked,
+        DeviceDenied() => l.deviceSyncDenied,
+        MemoryFailure(status: 403) => l.privateCloudExpired,
         MemoryFailure(status: 409) => l.privateCloudConflict,
-        MemoryFailure(status: 401) => session == null ? l.privateCloudInvalid : l.privateCloudExpired,
+        MemoryFailure(status: 401) => devices || session != null ? l.privateCloudExpired : l.privateCloudInvalid,
         MemoryFailure(status: 400 || 422) => l.privateCloudInvalid,
         _ => l.privateCloudError,
       };
@@ -81,6 +97,11 @@ class _PrivateMemoryPageState extends ConsumerState<PrivateMemoryPage> {
   }
 
   Future<void> _login() async {
+    if (devices) {
+      await sync.login(server.text.trim(), user.text.trim(), password.text);
+      if (mounted) password.clear();
+      return;
+    }
     await PrivateMemory.login(server.text.trim(), user.text.trim(), password.text, device.text.trim());
     if (mounted) password.clear();
     session = await PrivateMemory.session();
@@ -158,6 +179,135 @@ class _PrivateMemoryPageState extends ConsumerState<PrivateMemoryPage> {
       });
       if (draft != null) copied = true;
     });
+  }
+
+  List<Widget> _devices() {
+    final l = context.l10n;
+    final theme = sync.records['theme']?['value'];
+    final current = ref.watch(settingsProvider).themeMode;
+    Future<void> change(bool prefs, bool notes) async {
+      reviewed = false;
+      await sync.scopes(theme: prefs, memory: notes);
+      await sync.pull(full: true);
+    }
+
+    return [
+      ListTile(
+        title: Text(sync.origin!),
+        subtitle: Text(l.deviceSyncHint),
+        trailing: TextButton(
+          onPressed: () => _run(() async {
+            note.clear();
+            reviewed = false;
+            await sync.logout();
+          }),
+          child: Text(l.privateCloudLocal),
+        ),
+      ),
+      SwitchListTile(
+        title: Text(l.deviceSyncTheme),
+        value: sync.prefs,
+        onChanged: (value) => _run(() => change(value, sync.notes)),
+      ),
+      SwitchListTile(
+        title: Text(l.privateCloudMemory),
+        value: sync.notes,
+        onChanged: (value) => _run(() => change(sync.prefs, value)),
+      ),
+      if (sync.notes || sync.prefs) ...[
+        if (sync.lastSync != null)
+          Text('${l.deviceSyncLast} ${sync.lastSync!.split(".").first.replaceFirst("T", " ")}'),
+        Wrap(
+          children: [
+            TextButton(onPressed: () => _run(() => sync.pull()), child: Text(l.privateCloudSync)),
+            TextButton(
+              onPressed: () => _run(() async {
+                await sync.pull(full: true);
+                reviewed = sync.pending;
+              }),
+              child: Text(l.deviceSyncFull),
+            ),
+          ],
+        ),
+        if (sync.pending) ...[
+          Text(l.deviceSyncPending),
+          if (reviewed)
+            TextButton(
+              onPressed: () => _run(() async {
+                await sync.acknowledge();
+                reviewed = false;
+              }),
+              child: Text(l.deviceSyncReviewed),
+            ),
+        ],
+      ],
+      if (sync.prefs) ...[
+        OutlinedButton(
+          onPressed: sync.pending
+              ? null
+              : () => _run(
+                  () => sync.save(
+                    current == ThemeMode.system ? MediaQuery.platformBrightnessOf(context).name : current.name,
+                    slot: 'theme',
+                  ),
+                ),
+          child: Text(l.deviceSyncUpload),
+        ),
+        if (theme == 'dark' || theme == 'light')
+          TextButton(
+            onPressed: () => _run(() async {
+              await sync.pull();
+              final latest = sync.records['theme']?['value'];
+              if (mounted && latest == theme) {
+                await ref.read(settingsProvider.notifier).setThemeMode(ThemeMode.values.byName(theme as String));
+              }
+            }),
+            child: Text(theme == 'dark' ? l.deviceSyncDark : l.deviceSyncLight),
+          ),
+      ],
+      if (sync.notes) ...[
+        TextField(
+          controller: note,
+          maxLength: 512,
+          maxLines: 3,
+          decoration: InputDecoration(labelText: l.privateCloudMemory),
+        ),
+        FilledButton(
+          onPressed: sync.pending
+              ? null
+              : () => _run(() async {
+                  if (note.text.trim().isEmpty) return;
+                  await sync.save(note.text.trim());
+                  if (mounted) note.clear();
+                }),
+          child: Text(l.privateCloudSave),
+        ),
+        for (final entry in sync.records.entries.where((item) => item.key.startsWith('memo-')))
+          ListTile(
+            title: Text(entry.value['value'] as String),
+            trailing: IconButton(
+              tooltip: l.privateCloudRemove,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: sync.pending
+                  ? null
+                  : () async {
+                      final yes = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text(l.privateCloudConfirm),
+                          content: Text(entry.value['value'] as String),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.privateCloudCancel)),
+                            TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.privateCloudRemove)),
+                          ],
+                        ),
+                      );
+                      if (yes == true && mounted) await _run(() => sync.save('', slot: entry.key, remove: true));
+                    },
+            ),
+          ),
+      ],
+    ];
   }
 
   List<Widget> _account(MemoryMap data) {
@@ -258,12 +408,27 @@ class _PrivateMemoryPageState extends ConsumerState<PrivateMemoryPage> {
                   children: [
                     if (busy) const LinearProgressIndicator(),
                     if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                    if (session == null && !busy) ...[
+                    if (sync.origin != null) ..._devices(),
+                    if (session == null && sync.origin == null && !busy) ...[
+                      SwitchListTile(
+                        title: Text(l.deviceSyncProtocol),
+                        value: devices,
+                        onChanged: (value) {
+                          password.clear();
+                          user.clear();
+                          server.clear();
+                          note.clear();
+                          setState(() {
+                            devices = value;
+                            error = null;
+                          });
+                        },
+                      ),
                       for (final field in {
                         server: l.privateCloudServer,
                         user: l.privateCloudUser,
                         password: l.privateCloudPassword,
-                        device: l.privateCloudDevice,
+                        if (!devices) device: l.privateCloudDevice,
                       }.entries)
                         TextField(
                           controller: field.key,
