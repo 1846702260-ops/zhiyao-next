@@ -32,6 +32,12 @@ extension CompanionMemoryScopeStore on CompanionMemoryStore {
     });
   }
 
+  /// Passive history views must not create a role or update its last visit.
+  String? companionCharacterIdForSource(String sourceKey) {
+    final rows = _db.select('SELECT id FROM memory_characters WHERE source_key=?', [sourceKey]);
+    return rows.isEmpty ? null : rows.single['id'] as String;
+  }
+
   MemoryRow? companionCharacter(String id) {
     final rows = _db.select('SELECT * FROM memory_characters WHERE id=?', [id]);
     return rows.isEmpty ? null : Map<String, Object?>.from(rows.single);

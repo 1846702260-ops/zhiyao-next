@@ -89,3 +89,68 @@ abstract interface class CompanionAgentTaskUi {
   /// this call does not await leaving that route or transfer an active scope.
   void startForeground(List<CompanionNotesForegroundCapture> captures, {required bool Function() isCurrent});
 }
+
+/// A surface without the room’s file and map pickers must not approve selections.
+class CompanionBackgroundTaskUi implements CompanionAgentTaskUi {
+  CompanionBackgroundTaskUi(this.current);
+  final bool Function() current;
+  @override
+  bool get isCurrent => current();
+  @override
+  bool get mapIsCurrent => false;
+  @override
+  CompanionAgentSelectionRoute? get onSelectionRoute => null;
+  Never _openRoom() => throw const DshClosedException('Open the companion room to make this selection.');
+  @override
+  Future<String?> chooseDeadline(
+    List<String> choices, {
+    required bool Function() isCurrent,
+    CompanionAgentSelectionRoute? onRouteChanged,
+  }) async => _openRoom();
+  @override
+  Future<String?> chooseDirectory({
+    required String kind,
+    String? directoryHint,
+    required bool Function() isCurrent,
+    CompanionAgentSelectionRoute? onRouteChanged,
+  }) async => _openRoom();
+  @override
+  Future<MemoryRow?> chooseSavedDirectory(
+    List<MemoryRow> directories, {
+    required bool Function() isCurrent,
+    CompanionAgentSelectionRoute? onRouteChanged,
+  }) async => _openRoom();
+  @override
+  Future<MemoryRow?> chooseDrafts({
+    required CompanionMemoryStore store,
+    required String hostKey,
+    required DshClient? client,
+    required CompanionTasksCapability? capability,
+    required bool Function() isCurrent,
+    CompanionAgentSelectionRoute? onRouteChanged,
+    String? originalStoreId,
+  }) async => _openRoom();
+  @override
+  Future<({List<MemoryRow> inputs, MemoryRow outputDirectory})?> chooseReceipts({
+    required CompanionMemoryStore store,
+    required String hostKey,
+    required DshClient? client,
+    required CompanionTasksCapability? capability,
+    required bool Function() isCurrent,
+    CompanionAgentSelectionRoute? onRouteChanged,
+    String? originalStoreId,
+    List<MemoryRow>? keptInputs,
+    MemoryRow? keptOutput,
+  }) async => _openRoom();
+  @override
+  Future<CompanionMapSpec?> chooseMap(
+    CompanionMaps maps,
+    String address, {
+    required bool Function() isCurrent,
+    CompanionAgentSelectionRoute? onRouteChanged,
+  }) async => _openRoom();
+  @override
+  void accepted(MemoryRow task) {}
+  @override
+  void startForeground(List<CompanionNotesForegroundCapture> captures, {required bool Function() isCurrent}) {}
+}

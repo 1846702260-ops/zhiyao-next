@@ -95,6 +95,7 @@ class CompanionAgent extends ChangeNotifier {
     required CompanionMoves moves,
     required CompanionAgentRoomUi ui,
     required CompanionMapHandoff mapHandoff,
+    bool directChat = false,
   }) {
     final ref = _ref;
     if (_disposed || ref == null || _memoryTransport == null || _host == null) {
@@ -105,7 +106,7 @@ class CompanionAgent extends ChangeNotifier {
       return retained.attachWindow(ui, mapHandoff);
     }
     retained?.close();
-    final visit = _CompanionAgentVisit(this, ref, root, character, moves);
+    final visit = _CompanionAgentVisit(this, ref, root, character, moves, directChat: directChat);
     _visit = visit;
     return visit.attachWindow(ui, mapHandoff);
   }
