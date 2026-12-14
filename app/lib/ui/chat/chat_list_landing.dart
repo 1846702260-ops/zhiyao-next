@@ -93,7 +93,7 @@ mixin _Landing on ConsumerState<ChatList>, TickerProvider {
     return done.future;
   }
 
-  Future<void> _landOn(String key) async {
+  Future<void> _landOn(String key, {double? bodyTop}) async {
     final index = _index[key];
     if (!mounted || index == null || !_scroll.hasClients) return;
     final landing = ++_landings;
@@ -114,7 +114,10 @@ mixin _Landing on ConsumerState<ChatList>, TickerProvider {
         _veilShift = 0;
         unawaited(_veil.animateTo(1, duration: arrive, curve: AppMotion.enter));
       }
-      final to = (position.pixels + row.top - top).clamp(position.minScrollExtent, position.maxScrollExtent);
+      final to = (position.pixels + (bodyTop ?? row.top) - top).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
       if (glide == Duration.zero) {
         position.jumpTo(to);
       } else {
