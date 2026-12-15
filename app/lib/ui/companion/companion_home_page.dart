@@ -4,11 +4,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../companion/hermes_endpoint.dart';
+import '../../state/hermes_settings.dart';
+import '../settings/hermes_dialog.dart';
 import '../../companion/companion_agent.dart';
 import '../../companion/companion_agent_task_ui.dart';
 import '../../companion/companion_initiative.dart';
@@ -34,6 +38,7 @@ import '../../state/voice_model_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
 import '../chat/chat_header.dart';
+import '../chat/composer.dart';
 import '../chat/voice/voice_controller.dart';
 import '../pets/pet_picker.dart';
 import '../pets/pet_settings_page.dart';
@@ -58,16 +63,51 @@ final companionChatArchiveProvider = Provider<Future<CompanionChatArchive> Funct
   },
 );
 
-class CompanionHomePage extends ConsumerStatefulWidget {
-  const CompanionHomePage({super.key});
+enum CompanionDrawerAction { newChat, openRoom }
+
+class CompanionHomePage extends ConsumerWidget {
+  const CompanionHomePage({super.key, this.onOpenLeft, this.onOpenRight, this.drawerAction});
+
+  final VoidCallback? onOpenLeft;
+  final VoidCallback? onOpenRight;
+  final ValueListenable<(CompanionDrawerAction, int)>? drawerAction;
   @override
-  ConsumerState<CompanionHomePage> createState() => _CompanionHomeState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final config = ref.watch(hermesProvider);
+    if (config.isLoading) return const Center(child: CircularProgressIndicator());
+    if (config.hasError) {
+      return Center(
+        child: TextButton(onPressed: () => showHermesSettings(context), child: Text(context.l10n.hermesStorage)),
+      );
+    }
+    // Replacing a credential also replaces draft, stream and continuation.
+    return _ChatSurface(
+      config.value,
+      key: ObjectKey(config.value),
+      onOpenLeft: onOpenLeft,
+      onOpenRight: onOpenRight,
+      drawerAction: drawerAction,
+    );
+  }
 }
 
-class _CompanionHomeState extends ConsumerState<CompanionHomePage>
-    implements CompanionAgentRoomUi, CompanionInitiativeRoom {
+class _ChatSurface extends ConsumerStatefulWidget {
+  const _ChatSurface(this.hermes, {super.key, this.onOpenLeft, this.onOpenRight, this.drawerAction});
+  final HermesEndpoint? hermes;
+  final VoidCallback? onOpenLeft;
+  final VoidCallback? onOpenRight;
+  final ValueListenable<(CompanionDrawerAction, int)>? drawerAction;
+  @override
+  ConsumerState<_ChatSurface> createState() => _CompanionHomeState();
+}
+
+class _CompanionHomeState extends ConsumerState<_ChatSurface> implements CompanionAgentRoomUi, CompanionInitiativeRoom {
+  final _turns = <CompanionLogEntry>[];
+  String? _previous;
+  void Function()? _cancel;
   final _input = TextEditingController();
   final _focus = FocusNode();
+  final _composerGroup = Object();
   final _scroll = ScrollController();
   final _under = ValueNotifier<double>(0);
   CompanionAgent? _agent;
@@ -103,14 +143,48 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
     );
     ref.listenManual(homeTabProvider, (_, next) {
       if (next == HomeTab.companion) {
-        unawaited(_read());
+        if (widget.hermes == null) unawaited(_read());
       } else {
         _focus.unfocus();
         _endVoice();
       }
     }, fireImmediately: true);
+    widget.drawerAction?.addListener(_handleDrawerAction);
+    if (widget.hermes != null) return;
     ref.listenManual(activeHostProvider, (_, _) => _resetBinding());
     ref.listenManual(companionModeProvider, (_, _) => _resetBinding());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChatSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.drawerAction != widget.drawerAction) {
+      oldWidget.drawerAction?.removeListener(_handleDrawerAction);
+      widget.drawerAction?.addListener(_handleDrawerAction);
+    }
+  }
+
+  void _handleDrawerAction() {
+    if (ref.read(homeTabProvider) != HomeTab.companion) return;
+    switch (widget.drawerAction?.value.$1) {
+      case CompanionDrawerAction.newChat:
+        _startNewChat();
+      case CompanionDrawerAction.openRoom:
+        if (widget.hermes == null) unawaited(_openRoom());
+      case null:
+        break;
+    }
+  }
+
+  void _startNewChat() {
+    if (widget.hermes == null || _busy || ref.read(homeTabProvider) != HomeTab.companion) return;
+    _input.clear();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _turns.clear();
+      _previous = null;
+      _error = null;
+    });
   }
 
   void _resetBinding() {
@@ -164,9 +238,89 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
   bool get _light =>
       ref.read(companionModeProvider) == CompanionMode.light ||
       (ref.read(companionModeProvider) == null && ref.read(activeConnectionProvider).value == null);
+  Future<void> _hermesTurn(HermesEndpoint endpoint, String raw) async {
+    final route = ref.read(hermesChatModelProvider);
+    // Check a manual choice again before sending; Hermes may have removed it.
+    // A failed check preserves the draft and never silently sends the default.
+    if (route != null) {
+      setState(() {
+        _sending = true;
+        _error = null;
+      });
+      final factory = ref.read(hermesClientProvider);
+      String? error;
+      try {
+        final catalog = await endpoint.modelRoutes(factory());
+        if (!mounted) return;
+        if (!catalog.contains(route)) error = context.l10n.hermesModelUnavailable;
+      } on Object {
+        if (!mounted) return;
+        error = context.l10n.hermesModelListError;
+      }
+      if (!mounted) return;
+      final current = ref.read(hermesProvider);
+      if (error != null ||
+          !identical(current.value, endpoint) ||
+          current.isLoading ||
+          current.hasError ||
+          ref.read(hermesChatModelProvider) != route ||
+          ref.read(homeTabProvider) != HomeTab.companion ||
+          _input.text != raw) {
+        setState(() {
+          _sending = false;
+          _error = error;
+        });
+        return;
+      }
+    }
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _sending = true;
+      _error = null;
+      _input.clear();
+      _turns.add(CompanionLogEntry.you(raw));
+    });
+    final index = _turns.length;
+    try {
+      final client = ref.read(hermesClientProvider)();
+      _cancel = client.close;
+      _previous = await endpoint.send(client, raw, _previous, (text) {
+        if (!mounted) return;
+        setState(() {
+          final reply = CompanionLogEntry.her(text);
+          if (_turns.length == index) {
+            _turns.add(reply);
+          } else {
+            _turns[index] = reply;
+          }
+        });
+      }, route: route);
+    } on Object catch (failure) {
+      if (!mounted) return;
+      final l = context.l10n;
+      setState(() {
+        _turns.removeRange(index - 1, _turns.length);
+        _error = switch (failure) {
+          HermesFailure.auth => l.hermesAuth,
+          HermesFailure.protocol => l.hermesProtocol,
+          _ => l.hermesOffline,
+        };
+        if (_input.text.isEmpty) _input.text = raw;
+      });
+    } finally {
+      _cancel = null;
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
   Future<void> _send() async {
     final raw = _input.text;
-    if (raw.trim().isEmpty || _busy || _root == null || ref.read(homeTabProvider) != HomeTab.companion) return;
+    if (raw.trim().isEmpty || _busy || ref.read(homeTabProvider) != HomeTab.companion) return;
+    final config = ref.read(hermesProvider);
+    if (!config.hasValue || config.isLoading || config.hasError || !identical(config.value, widget.hermes)) return;
+    final endpoint = widget.hermes;
+    if (endpoint != null) return _hermesTurn(endpoint, raw);
+    if (_root == null) return;
     if (_light ? ref.read(settingsProvider).apiKey.trim().isEmpty : ref.read(activeConnectionProvider).value == null) {
       return;
     }
@@ -241,6 +395,8 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
 
   @override
   void dispose() {
+    widget.drawerAction?.removeListener(_handleDrawerAction);
+    _cancel?.call();
     _load++;
     _lifecycle.dispose();
     _memory?.removeListener(_changed);
@@ -284,16 +440,18 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final active = ref.watch(homeTabProvider) == HomeTab.companion;
-    final mode = ref.watch(companionModeProvider);
+    final hermes = widget.hermes != null;
+    final mode = hermes ? CompanionMode.light : ref.watch(companionModeProvider);
     final light = mode == CompanionMode.light || (mode == null && ref.watch(activeConnectionProvider).value == null);
     final id = light || _root == null ? null : ref.watch(companionCharacterChatIdProvider(_source));
-    final entries = _history(
-      light,
-      id,
-    ).where((line) => line.speaker == CompanionLogSpeaker.her || line.speaker == CompanionLogSpeaker.you).toList();
+    final entries = hermes
+        ? _turns
+        : _history(light, id)
+              .where((line) => line.speaker == CompanionLogSpeaker.her || line.speaker == CompanionLogSpeaker.you)
+              .toList();
     final pet = ref.watch(petPrefsProvider).packId;
     final pack = pet == noPetId ? null : ref.watch(petPackProvider(pet)).value;
-    final caps = active ? ref.watch(voiceCapabilitiesProvider).value : null;
+    final caps = active && !hermes ? ref.watch(voiceCapabilitiesProvider).value : null;
     final mic =
         caps?.recognizer == true ||
         (caps?.recorder == true &&
@@ -301,7 +459,9 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
                 (ref.exists(voiceModelProvider) && ref.watch(voiceModelProvider).status == VoiceModelStatus.ready)));
     final inset = MediaQuery.paddingOf(context).top;
     final header = inset + 56 + MediaQuery.textScalerOf(context).scale(15) * 1.5;
-    final connected = light
+    final connected = hermes
+        ? true
+        : light
         ? ref.watch(settingsProvider.select((s) => s.apiKey.trim().isNotEmpty))
         : ref.watch(activeConnectionProvider).value != null;
     final notice =
@@ -369,7 +529,7 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
                               icon: const Icon(AppIcons.history),
                               label: Text(l.companionLogTitle),
                             )
-                          : Text(l.companionInputHint('知遥'), style: theme.textTheme.titleMedium),
+                          : Text(l.companionInputHint(hermes ? 'Hermes' : '知遥'), style: theme.textTheme.titleMedium),
                     ),
                   ),
                 Positioned(
@@ -388,43 +548,56 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: PopupMenuButton<int>(
-                          key: const ValueKey('companion-menu'),
-                          icon: const Icon(AppIcons.menu),
-                          onSelected: (i) {
-                            if (i == 1) {
-                              PetSettingsPage.open(context);
-                            } else {
-                              unawaited(_openRoom());
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            PopupMenuItem(
-                              value: 0,
-                              enabled: !_busy,
-                              key: const ValueKey('companion-open-room'),
-                              child: Text(l.companionTitle),
-                            ),
-                            PopupMenuItem(
-                              value: 1,
-                              key: const ValueKey('companion-open-pet'),
-                              child: Text(l.botsPetSettings),
-                            ),
-                            PopupMenuItem(
-                              value: 2,
-                              enabled: !_busy,
-                              key: const ValueKey('companion-open-initiative'),
-                              child: Text(l.navCompanionInitiative),
-                            ),
-                          ],
-                        ),
+                        child: widget.onOpenLeft != null
+                            ? IconButton(
+                                key: const ValueKey('companion-drawer-open'),
+                                tooltip: l.companionLogTitle,
+                                onPressed: widget.onOpenLeft,
+                                icon: const Icon(AppIcons.menu),
+                              )
+                            : hermes
+                            ? IconButton(
+                                tooltip: l.hermesChat,
+                                onPressed: () => showHermesSettings(context),
+                                icon: const Icon(AppIcons.menu),
+                              )
+                            : PopupMenuButton<int>(
+                                key: const ValueKey('companion-menu'),
+                                icon: const Icon(AppIcons.menu),
+                                onSelected: (i) {
+                                  if (i == 1) {
+                                    PetSettingsPage.open(context);
+                                  } else {
+                                    unawaited(_openRoom());
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                    value: 0,
+                                    enabled: !_busy,
+                                    key: const ValueKey('companion-open-room'),
+                                    child: Text(l.companionTitle),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 1,
+                                    key: const ValueKey('companion-open-pet'),
+                                    child: Text(l.botsPetSettings),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 2,
+                                    enabled: !_busy,
+                                    key: const ValueKey('companion-open-initiative'),
+                                    child: Text(l.navCompanionInitiative),
+                                  ),
+                                ],
+                              ),
                       ),
                       Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (pack != null) SizedBox.square(dimension: 48, child: PetPreview(pack: pack, side: 48)),
                           Text(
-                            '知遥',
+                            hermes ? 'Hermes' : '知遥',
                             style: theme.textTheme.titleSmall?.copyWith(
                               fontSize: 15,
                               height: 1.25,
@@ -435,11 +608,24 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
                       ),
                       Align(
                         alignment: Alignment.centerRight,
-                        child: IconButton(
-                          tooltip: l.companionTitle,
-                          onPressed: _busy ? null : _openRoom,
-                          icon: const Icon(AppIcons.companionInvite),
-                        ),
+                        child: widget.onOpenRight != null
+                            ? IconButton(
+                                key: const ValueKey('companion-panel-open'),
+                                tooltip: l.hermesChat,
+                                onPressed: widget.onOpenRight,
+                                icon: const Icon(Icons.tune),
+                              )
+                            : hermes
+                            ? IconButton(
+                                tooltip: l.hermesNew,
+                                onPressed: _busy ? null : _startNewChat,
+                                icon: const Icon(Icons.add_comment_outlined),
+                              )
+                            : IconButton(
+                                tooltip: l.companionTitle,
+                                onPressed: _busy ? null : _openRoom,
+                                icon: const Icon(AppIcons.companionInvite),
+                              ),
                       ),
                     ],
                   ),
@@ -449,50 +635,44 @@ class _CompanionHomeState extends ConsumerState<CompanionHomePage>
           ),
           if (notice != null)
             TextButton(
-              onPressed: _busy ? null : _openRoom,
+              onPressed: hermes
+                  ? () => showHermesSettings(context)
+                  : _busy
+                  ? null
+                  : _openRoom,
               child: Text(notice, maxLines: 3, overflow: TextOverflow.ellipsis),
             ),
           if (_busy) const LinearProgressIndicator(minHeight: 2),
           SafeArea(
             top: false,
             minimum: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-            child: Material(
-              color: colors.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(26),
-              child: Row(
-                children: [
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('companion-draft'),
-                      controller: _input,
-                      focusNode: _focus,
-                      maxLines: 4,
-                      minLines: 1,
-                      decoration: InputDecoration(
-                        hintText: l.companionInputHint('知遥'),
-                        border: InputBorder.none,
-                        isCollapsed: true,
+            child: Composer(
+              key: const ValueKey('companion-composer'),
+              controller: _input,
+              focusNode: _focus,
+              groupId: _composerGroup,
+              connected: connected,
+              sessionReady: hermes || _root != null,
+              busy: _busy,
+              // Hermes uses a single explicit send; no work queue or stop key.
+              running: false,
+              onSend: _send,
+              onStop: () {},
+              keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+              maxLines: Composer.linesFor(context),
+              placeholder: l.companionInputHint(hermes ? 'Hermes' : '知遥'),
+              sendSound: false,
+              hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
+              accessory: mic
+                  ? TextFieldTapRegion(
+                      groupId: _composerGroup,
+                      child: IconButton(
+                        tooltip: l.companionVoice,
+                        onPressed: _dictate,
+                        icon: Icon(_voice?.active == true ? AppIcons.stop : AppIcons.voice),
                       ),
-                    ),
-                  ),
-                  if (mic)
-                    IconButton(
-                      tooltip: l.companionVoice,
-                      onPressed: _dictate,
-                      icon: Icon(_voice?.active == true ? AppIcons.stop : AppIcons.voice),
-                    ),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _input,
-                    builder: (_, v, _) => IconButton.filled(
-                      key: const ValueKey('companion-send'),
-                      tooltip: l.companionSend,
-                      onPressed: _busy || !connected || v.text.trim().isEmpty || _root == null ? null : _send,
-                      icon: const Icon(AppIcons.send),
-                    ),
-                  ),
-                ],
-              ),
+                    )
+                  : null,
             ),
           ),
         ],

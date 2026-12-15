@@ -9,6 +9,7 @@ import 'package:dsh_app/ui/settings/private_memory_page.dart';
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +47,14 @@ Future<void> _open(WidgetTester tester, String title) async {
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets('Hermes settings open in place without enabling chat', (tester) async {
+    await _pumpSettings(tester);
+    await _open(tester, 'Hermes 聊天');
+    expect(find.byKey(const ValueKey('hermes-enable')), findsOneWidget);
+    expect(find.byKey(const ValueKey('hermes-disable')), findsNothing);
+  });
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('账号入口与界面入口同在一个设置页', (tester) async {

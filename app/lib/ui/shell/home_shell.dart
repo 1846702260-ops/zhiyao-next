@@ -12,6 +12,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../links/app_links.dart';
+import '../../l10n/l10n.dart';
+import '../../state/hermes_settings.dart';
 import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
 import '../../state/adaptive_layout_state.dart';
@@ -43,6 +45,8 @@ import '../remote/remote_screen.dart';
 import '../safe_mode/safe_mode_notice_listener.dart';
 import '../session/session_detail_page.dart';
 import '../settings/search/settings_search_page.dart';
+import '../settings/hermes_dialog.dart';
+import '../settings/hermes_chat_model_dialog.dart';
 import '../settings/settings_screen.dart';
 import '../share_code/share_code_host.dart';
 import '../tavern/tavern_intake.dart';
@@ -56,6 +60,7 @@ import 'adaptive/adaptive_rail.dart';
 import 'adaptive/adaptive_scaffold.dart';
 import 'drawer_drag.dart';
 import 'quick_panel.dart';
+import 'home_tabs_row.dart';
 import '../settings/quick_panel_items_sheet.dart' show showQuickPanelItems;
 import 'session_search_page.dart' show showSessionSearch;
 import 'sessions_drawer.dart';
@@ -106,6 +111,11 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
 
   /// The same for [_quickPanel].
   final _quickPanelOpen = ValueNotifier<bool>(false);
+  final _companionAction = ValueNotifier((CompanionDrawerAction.newChat, 0));
+
+  void _runCompanionAction(CompanionDrawerAction action) {
+    _companionAction.value = (action, _companionAction.value.$2 + 1);
+  }
 
   /// The pulled-over drawer's identity bar height: its notices stand above it.
   final _identityBar = ValueNotifier<double>(0);
@@ -130,6 +140,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     _quickPanel.dispose();
     _drawerOpen.dispose();
     _quickPanelOpen.dispose();
+    _companionAction.dispose();
     _identityBar.dispose();
     super.dispose();
   }
@@ -181,6 +192,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   /// 右抽屉（快捷入口）的宽度，规则同左：有岛镜像，其余同以前。
   double _panelWidthFor(BuildContext context) {
     if (_mirroredSides(context)) return _mirroredWidth(context);
+    if (ref.read(homeTabProvider) == HomeTab.companion) return _drawerWidthFor(context);
     final hasSession = ref.read(currentSessionProvider) != null;
     return math.min(
       (hasSession ? QuickPanel.conversationWidth : QuickPanel.width) + MediaQuery.paddingOf(context).right,
@@ -319,12 +331,16 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
     }
     // Close once the new page covers us, so "back" lands on the chat.
+    final tabAtOpen = ref.read(homeTabProvider);
     Future<void>.delayed(AppMotion.slow, () {
-      if (!mounted) return;
+      if (!mounted || ref.read(homeTabProvider) != tabAtOpen) return;
       _drawer.value = 0;
       _quickPanel.value = 0;
     });
   }
+
+  HomeTab? _leftDragTab;
+  HomeTab? _rightDragTab;
 
   /// The drawer's swipe (right to open, left to push back).
   Map<Type, GestureRecognizerFactory> get _drawerGestures {
@@ -333,9 +349,16 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
       DrawerDragRecognizer: GestureRecognizerFactoryWithHandlers<DrawerDragRecognizer>(
         () => DrawerDragRecognizer(
           isOpen: () => _drawer.value > 0,
-          onStart: () => _onDragStart(_drawer),
-          onDelta: (dx) => _onDragDelta(_drawer, _drawerWidthFor(context), dx),
-          onEnd: (velocity) => _onDragEnd(_drawer, _drawerWidthFor(context), velocity),
+          onStart: () {
+            _leftDragTab = ref.read(homeTabProvider);
+            _onDragStart(_drawer);
+          },
+          onDelta: (dx) {
+            if (_leftDragTab == ref.read(homeTabProvider)) _onDragDelta(_drawer, _drawerWidthFor(context), dx);
+          },
+          onEnd: (velocity) {
+            if (_leftDragTab == ref.read(homeTabProvider)) _onDragEnd(_drawer, _drawerWidthFor(context), velocity);
+          },
           // 两个抽屉互斥：快捷入口开着时，左边沿的手势不另开抽屉。
           allowedFrom: (position) => _quickPanel.value == 0 && _fromLeftEdge(position),
           debugOwner: this,
@@ -352,9 +375,20 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
       QuickPanelDragRecognizer: GestureRecognizerFactoryWithHandlers<QuickPanelDragRecognizer>(
         () => QuickPanelDragRecognizer(
           isOpen: () => _quickPanel.value > 0,
-          onStart: () => _onDragStart(_quickPanel),
-          onDelta: (dx) => _onDragDelta(_quickPanel, _panelWidthFor(context), -dx),
-          onEnd: (velocity) => _onDragEnd(_quickPanel, _panelWidthFor(context), -velocity),
+          onStart: () {
+            _rightDragTab = ref.read(homeTabProvider);
+            _onDragStart(_quickPanel);
+          },
+          onDelta: (dx) {
+            if (_rightDragTab == ref.read(homeTabProvider)) {
+              _onDragDelta(_quickPanel, _panelWidthFor(context), -dx);
+            }
+          },
+          onEnd: (velocity) {
+            if (_rightDragTab == ref.read(homeTabProvider)) {
+              _onDragEnd(_quickPanel, _panelWidthFor(context), -velocity);
+            }
+          },
           allowedFrom: (position) => _drawer.value == 0 && _fromRightEdge(position),
           debugOwner: this,
         ),
@@ -389,6 +423,17 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
+    final tab = ref.watch(homeTabProvider);
+    final companion = tab == HomeTab.companion;
+    ref.listen(homeTabProvider, (previous, next) {
+      if (previous == HomeTab.companion || next == HomeTab.companion) {
+        _leftDragTab = _rightDragTab = null;
+        for (final side in [_drawer, _quickPanel]) {
+          side.stop();
+          side.value = 0;
+        }
+      }
+    });
     final sessionId = ref.watch(currentSessionProvider);
     final width = _drawerWidthFor(context);
     final panelWidth = _panelWidthFor(context);
@@ -396,19 +441,22 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // Multi-select in a list on screen (the open drawer, or the sidebar):
     // back ends it before anything else.
     final selecting = ref.watch(drawerSelectionProvider.select((s) => s != null));
-    final layout = _layout = AdaptiveLayout.resolve(
-      window: MediaQuery.sizeOf(context),
-      padding: MediaQuery.paddingOf(context),
-      hasSession: sessionId != null,
-      sidebarOpen: prefs.sidebarOpen,
-      panelOpen: prefs.panelOpen,
-    );
+    final layout = _layout = companion
+        ? AdaptiveLayout.compact(window: MediaQuery.sizeOf(context), padding: MediaQuery.paddingOf(context))
+        : AdaptiveLayout.resolve(
+            window: MediaQuery.sizeOf(context),
+            padding: MediaQuery.paddingOf(context),
+            hasSession: sessionId != null,
+            sidebarOpen: prefs.sidebarOpen,
+            panelOpen: prefs.panelOpen,
+          );
     // No quick panel beside a sidebar (the swipes are off there), or once
     // it's turned off: one left open goes, at once, as the window changes.
     final sidebar = layout.left == LeftPane.sidebar;
     // With a conversation open the panel has that to show, whatever shortcuts it lists.
     final quickPanelOn =
-        !sidebar && ref.watch(quickPanelProvider.select((p) => p.available || (p.swipe && sessionId != null)));
+        companion ||
+        (!sidebar && ref.watch(quickPanelProvider.select((p) => p.available || (p.swipe && sessionId != null))));
     if (!quickPanelOn && _quickPanel.value > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _quickPanel.value = 0;
@@ -419,13 +467,16 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
         ChatScreen(onOpenDrawer: _onMenu, backdrop: false, onQuickEntry: _openDestination);
     // 三页同时留在树上：切页只换 IndexedStack 的下标，草稿、滚动位置与进行中
     // 的回复都不重建。
-    final tab = ref.watch(homeTabProvider);
     final deck = _PageDeck(
       key: _pages,
       tab: tab,
       children: [
         OverviewPage(onOpen: _openDestination, onOpenSettings: () => showQuickPanelItems(context)),
-        const CompanionHomePage(),
+        CompanionHomePage(
+          onOpenLeft: _openDrawer,
+          onOpenRight: () => _slideOpen(_quickPanel),
+          drawerAction: _companionAction,
+        ),
         chat,
       ],
     );
@@ -559,12 +610,20 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                           child: _DrawerOverlay(
                             animation: _drawer,
                             width: width,
-                            drawer: SessionsDrawer(
-                              onClose: _closeDrawer,
-                              onOpen: _openDestination,
-                              identityBarHeight: _identityBar,
-                              drawerMotion: _drawer,
-                            ),
+                            drawer: companion
+                                ? _CompanionDrawer(
+                                    onClose: _closeDrawer,
+                                    onNew: () {
+                                      _closeDrawer();
+                                      _runCompanionAction(CompanionDrawerAction.newChat);
+                                    },
+                                  )
+                                : SessionsDrawer(
+                                    onClose: _closeDrawer,
+                                    onOpen: _openDestination,
+                                    identityBarHeight: _identityBar,
+                                    drawerMotion: _drawer,
+                                  ),
                             onClose: _closeDrawer,
                           ),
                         ),
@@ -577,15 +636,23 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                             animation: _quickPanel,
                             width: panelWidth,
                             fromRight: true,
-                            drawer: ValueListenableBuilder<bool>(
-                              valueListenable: _quickPanelOpen,
-                              builder: (context, open, _) => QuickPanel(
-                                motion: _quickPanel,
-                                onOpen: _openDestination,
-                                onClose: _closeQuickPanel,
-                                sessionId: open ? sessionId : null,
-                              ),
-                            ),
+                            drawer: companion
+                                ? _CompanionDrawer(
+                                    onClose: _closeQuickPanel,
+                                    onRoom: () {
+                                      _closeQuickPanel();
+                                      _runCompanionAction(CompanionDrawerAction.openRoom);
+                                    },
+                                  )
+                                : ValueListenableBuilder<bool>(
+                                    valueListenable: _quickPanelOpen,
+                                    builder: (context, open, _) => QuickPanel(
+                                      motion: _quickPanel,
+                                      onOpen: _openDestination,
+                                      onClose: _closeQuickPanel,
+                                      sessionId: open ? sessionId : null,
+                                    ),
+                                  ),
                             onClose: _closeQuickPanel,
                           ),
                         ),
@@ -682,6 +749,111 @@ class _SideParallax extends StatelessWidget {
             ? Offset(_share * (drawer.value * drawerWidth - quickPanel.value * quickPanelWidth), 0)
             : Offset.zero,
         child: child,
+      ),
+    );
+  }
+}
+
+/// A conversation pane never instantiates work sessions or work shortcuts.
+class _CompanionDrawer extends ConsumerWidget {
+  const _CompanionDrawer({required this.onClose, this.onNew, this.onRoom});
+
+  final VoidCallback onClose;
+  final VoidCallback? onNew;
+  final VoidCallback? onRoom;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final left = onNew != null;
+    final config = ref.watch(hermesProvider);
+    final enabled = config.hasValue && !config.isLoading && !config.hasError && config.value != null;
+    final l = context.l10n;
+    final theme = Theme.of(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.horizontal(right: Radius.circular(left ? 24 : 0)),
+      child: Material(
+        key: ValueKey(left ? 'companion-left-drawer' : 'companion-right-drawer'),
+        color: theme.colorScheme.surface.withAlpha(255),
+        child: SafeArea(
+          left: left,
+          right: !left,
+          child: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            children: [
+              ListTile(
+                title: Text(left ? l.companionLogTitle : l.hermesChat, style: theme.textTheme.titleMedium),
+                trailing: IconButton(tooltip: l.commonClose, icon: const Icon(Icons.close), onPressed: onClose),
+              ),
+              const Divider(),
+              if (left) ...[
+                HomeTabsRow(onClose: onClose),
+                ListTile(
+                  leading: const Icon(Icons.chat_bubble_outline),
+                  title: Text(l.hermesCurrentChat),
+                  subtitle: Text(
+                    config.isLoading
+                        ? l.hermesLoading
+                        : config.hasError
+                        ? l.hermesStorage
+                        : enabled
+                        ? l.hermesCurrentChatOnly
+                        : l.hermesLegacyChat,
+                  ),
+                  onTap: onClose,
+                ),
+                if (enabled)
+                  ListTile(
+                    key: const ValueKey('companion-new-hermes-chat'),
+                    leading: const Icon(Icons.add_comment_outlined),
+                    title: Text(l.hermesNew),
+                    onTap: onNew,
+                  ),
+              ] else ...[
+                ListTile(
+                  key: const ValueKey('companion-hermes-settings'),
+                  leading: const Icon(Icons.settings_outlined),
+                  title: Text(l.hermesChat),
+                  subtitle: Text(
+                    config.isLoading
+                        ? l.hermesLoading
+                        : config.hasError
+                        ? l.hermesStorage
+                        : enabled
+                        ? l.hermesConfigured
+                        : l.hermesLegacyChat,
+                  ),
+                  onTap: config.isLoading
+                      ? null
+                      : () {
+                          onClose();
+                          showHermesSettings(context);
+                        },
+                ),
+                if (enabled)
+                  ListTile(
+                    key: const ValueKey('companion-hermes-model'),
+                    leading: const Icon(Icons.tune),
+                    title: Text(l.hermesChatModel),
+                    subtitle: Text(ref.watch(hermesChatModelProvider) ?? l.hermesModelDefault),
+                    onTap: () {
+                      onClose();
+                      showHermesChatModelDialog(context, config.value!);
+                    },
+                  ),
+                if (!enabled && !config.isLoading && !config.hasError)
+                  ListTile(leading: const Icon(Icons.home_outlined), title: Text(l.companionTitle), onTap: onRoom),
+                ListTile(
+                  leading: const Icon(Icons.pets_outlined),
+                  title: Text(l.botsPetSettings),
+                  onTap: () {
+                    onClose();
+                    PetSettingsPage.open(context);
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

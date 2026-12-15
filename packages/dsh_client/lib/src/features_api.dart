@@ -203,6 +203,7 @@ class JobInfo {
     required this.kind,
     required this.label,
     required this.status,
+    this.owner,
     this.progress,
     this.detail,
     this.startedAt,
@@ -219,6 +220,7 @@ class JobInfo {
       kind: asString(map['kind']) ?? 'bash',
       label: asString(map['label']) ?? id,
       status: asString(map['status']) ?? 'running',
+      owner: asString(map['owner']),
       progress: asString(map['progress']),
       detail: asString(map['detail']),
       startedAt: asEpochMs(map['startedAt']),
@@ -235,6 +237,10 @@ class JobInfo {
 
   /// `running`, `stopping`, `completed`, `killed` or `failed`.
   final String status;
+
+  /// Owning session as reported by the authenticated DSH host.
+  /// Null denotes a legacy/unowned job; never infer ownership from its label.
+  final String? owner;
   final String? progress;
   final String? detail;
   final DateTime? startedAt;

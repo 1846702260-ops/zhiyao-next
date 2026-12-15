@@ -5,6 +5,8 @@
 
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
+import 'package:dsh_app/state/hermes_settings.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart';
@@ -16,6 +18,7 @@ import 'package:dsh_app/ui/shell/quick_pills.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:dsh_app/feel/feel.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'golden_harness.dart';
@@ -72,6 +75,7 @@ Future<VoidCallback> _pumpShell(
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   for (final reduced in [false, true]) {
     testWidgets('drawer, resume and keyboard respect reduced motion=$reduced', (tester) async {
       final open = await _pumpShell(tester, animations: !reduced);
@@ -236,6 +240,59 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(CompanionHomePage).hitTestable(), findsOneWidget);
     expect(inits, 1);
+  });
+
+  testWidgets('聊天与工作各用各的抽屉，保留聊天草稿和三页导航', (tester) async {
+    var clients = 0;
+    final open = await _pumpShell(
+      tester,
+      overrides: [
+        hermesClientProvider.overrideWithValue(() {
+          clients++;
+          throw StateError('Opening a panel cannot connect Hermes');
+        }),
+      ],
+    );
+    Finder key(String name) => find.byKey(ValueKey(name));
+    await tester.dragFrom(const Offset(378, 420), const Offset(-220, 0));
+    await tester.pumpAndSettle();
+    expect(key('quick-panel-plugins').hitTestable(), findsOneWidget);
+    await tester.tapAt(const Offset(30, 420));
+    await tester.pumpAndSettle();
+
+    open();
+    await tester.pumpAndSettle();
+    await tester.tap(key('home-tab-companion'));
+    await tester.pumpAndSettle();
+    final composer = key('companion-composer');
+    expect(tester.widget(composer), isA<Composer>());
+    final editor = find.descendant(of: composer, matching: find.byType(TextField));
+    await tester.enterText(editor, '聊天草稿');
+    await tester.pumpAndSettle();
+
+    await tester.dragFrom(const Offset(378, 420), const Offset(-220, 0));
+    await tester.pumpAndSettle();
+    expect(key('companion-right-drawer').hitTestable(), findsOneWidget);
+    expect(key('companion-hermes-settings').hitTestable(), findsOneWidget);
+    expect(key('quick-panel-plugins').hitTestable(), findsNothing);
+    await tester.tapAt(const Offset(20, 420));
+    await tester.pumpAndSettle();
+
+    await tester.dragFrom(const Offset(12, 420), const Offset(220, 0));
+    await tester.pumpAndSettle();
+    expect(key('companion-left-drawer').hitTestable(), findsOneWidget);
+    expect(key('brand').hitTestable(), findsNothing);
+    expect(tester.getSize(key('companion-left-drawer')).width, closeTo(390 / 2 + 125 / 2, 1));
+    await tester.tap(key('home-tab-chat'));
+    await tester.pumpAndSettle();
+    expect(key('companion-left-drawer').hitTestable(), findsNothing);
+    expect(find.text('chat-body').hitTestable(), findsOneWidget);
+
+    await tester.dragFrom(const Offset(150, 420), const Offset(170, 0));
+    await tester.pumpAndSettle();
+    expect(composer.hitTestable(), findsOneWidget);
+    expect(tester.widget<TextField>(editor).controller!.text, '聊天草稿');
+    expect(clients, 0);
   });
 
   testWidgets('左边缘右滑开抽屉，右边缘左滑开快捷入口，中间横滑只翻页', (tester) async {

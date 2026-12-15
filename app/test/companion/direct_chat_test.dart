@@ -22,6 +22,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -32,6 +33,7 @@ import '../chat/support/harness.dart';
 import '../pets/support.dart' as pets;
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   testWidgets('host transcript is opt-in, role-bound and never reads the work session', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({'companion_mode': 'full'});
@@ -142,7 +144,10 @@ void main() {
     expect(owner.store.companionCharacterIdForSource('tab-test'), isNull);
     expect(tester.widget<PetPreview>(find.byType(PetPreview)).pack?.id, 'spark');
     expect(find.byType(CompanionPage), findsNothing);
-    final editor = find.byKey(const ValueKey('companion-draft'));
+    final editor = find.descendant(
+      of: find.byKey(const ValueKey('companion-composer')),
+      matching: find.byType(TextField),
+    );
     await tester.enterText(editor, '你好');
     tabs.select(HomeTab.chat);
     await tester.pump();
@@ -153,8 +158,11 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 600);
     await pumpFrames(tester);
     expect(tester.getBottomLeft(editor).dy, lessThanOrEqualTo(544));
-    final button = find.byKey(const ValueKey('companion-send'));
-    expect(tester.widget<IconButton>(button).onPressed, isNotNull);
+    final button = find.descendant(
+      of: find.byKey(const ValueKey('companion-composer')),
+      matching: find.bySemanticsLabel('发送'),
+    );
+    expect(button, findsOneWidget);
     await tester.tap(button);
     Future<void> drainUntil(bool Function() ready) async {
       for (var i = 0; i < 50 && !ready(); i++) {
