@@ -1022,3 +1022,24 @@ integration('Anthropic screen wording survives an omitted opening usage object',
     assert.equal(reported.outputTokens, closing?.output_tokens);
   });
 });
+
+integration('Muse chat uses the selected Host without tools or Work history', async t => {
+  const f = await fixture(t, { transport: () => textResponse('MUSE_REPLY') });
+  await f.send(f.agent, 'PRIVATE_WORK_CONTEXT');
+  const before = f.agent.session.snapshotEvents(f.engine.session.SessionLogOffset(0));
+  const {input, ...base} = f.body;
+  const r = await f.http('POST', {...base, kind: 'agent', tools: [],
+    system: 'You are 知遥. Chat only. You cannot perform work or use tools.',
+    messages: [{role: 'user', content: input}]});
+  assert.equal(r.status, 200);
+  assert.equal(f.requests.length, 2);
+  const sent = f.requests.at(-1);
+  assert.equal(sent.body.model, f.route.model);
+  assert.equal(sent.sessionId, null);
+  assert.equal(sent.body.tools?.length ?? 0, 0);
+  assert.ok(!JSON.stringify(sent.body).includes('PRIVATE_WORK_CONTEXT'));
+  assert.ok(JSON.stringify(sent.body.messages).includes(input));
+  assert.equal(r.body.at(-1).terminal, 'complete');
+  assert.ok(JSON.stringify(r.body).includes('MUSE_REPLY'));
+  assert.deepEqual(f.agent.session.snapshotEvents(f.engine.session.SessionLogOffset(0)), before);
+});

@@ -17,7 +17,7 @@ OUTDIR="$ROOT/build/zhiyao"
 mkdir -p "$OUTDIR"
 
 # 展示版本：「上游正式版本-EC二创版本」。可用环境变量覆盖，不自动归零。
-DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-1.9.0-EC0.7}"
+DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-1.9.0-EC0.8}"
 IPA_NAME="Dsh-ZhiYao-${DISPLAY_VERSION}-unsigned.ipa"
 
 # 1. 静态品牌门禁（任何时候都能跑，先兜住标识一致性）
@@ -79,8 +79,8 @@ echo "== flutter gen-l10n =="
 ( cd "$ROOT/app" && flutter gen-l10n )
 
 GEN_PATHS="app/lib/l10n/gen"
-if [[ -f "$ROOT/tooling/ios/ec07-l10n.sha256" ]]; then
-  ( cd "$ROOT" && shasum -a 256 -c tooling/ios/ec07-l10n.sha256 )
+if [[ -f "$ROOT/tooling/ios/ec08-l10n.sha256" ]]; then
+  ( cd "$ROOT" && shasum -a 256 -c tooling/ios/ec08-l10n.sha256 )
 elif [ -n "$(git -C "$ROOT" status --porcelain -- "$GEN_PATHS")" ]; then
   git -C "$ROOT" status --porcelain -- "$GEN_PATHS" >&2
   substantive=0

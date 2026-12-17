@@ -1,0 +1,23 @@
+{
+  "museProgress": "View last receipt",
+  "museUnavailable": "Read-only project lookup is disabled. No request sent. You can view the last receipt.",
+  "museFixedConfirm": "Read only the approved project snapshot for this DSH session. Chat history stays here.",
+  "museChatUnavailable": "Chat is unavailable on this DSH host. Nothing sent to Work.",
+  "museCheck": "Read the latest request and receipt in the selected Work session. No new task will start.",
+  "museSend": "Send to Work",
+  "museConfirm": "Send only this message to the Work session below using its existing tool permissions.",
+  "museHint": "Chat has no tools. Start a work request with “Work:”.",
+  "museOffline": "Connect to DSH and select a Work session first.",
+  "museUnknown": "Task unverified. Nothing was resent.",
+  "museError": "Chat did not finish. Check the DSH connection and chat model.",
+  "museRunning": "Work in progress",
+  "museCompleted": "DSH turn completed",
+  "museFailed": "Work did not complete",
+  "museNew": "New chat",
+  "museSession": "Work session",
+  "museReceipt": "Original request",
+  "museNoTask": "No verifiable request in this Work session yet.",
+  "museShared": "Several requests share this turn. Review the result in Work.",
+  "musePending": "Waiting for DSH receipt",
+  "museWorkPrefix": "Work: "
+}

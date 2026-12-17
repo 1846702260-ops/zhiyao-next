@@ -87,7 +87,8 @@ import '../onboarding/local_install.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
 import '../pets/pet_sprite.dart';
-import '../../pets/pet_signals.dart' show currentPetPackProvider;
+import '../../pets/pet_page_pet.dart' show petPageWork;
+import '../../pets/pet_signals.dart' show petPagePackProvider;
 import '../../pets/pet_prefs.dart' show petPrefsProvider;
 import '../plugins/native/composer_strip.dart' show ComposerStripSlot;
 import '../plugins/native/native_composer_bar.dart';
@@ -2148,9 +2149,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       generate: readOnly ? null : generate,
       risk: !pillsBesideStrip,
     );
-    final pet = ref.watch(currentPetPackProvider);
+    final pet = ref.watch(petPagePackProvider(petPageWork));
     final prefs = ref.watch(petPrefsProvider);
-    final petHeight = pet == null || !prefs.enabled
+    final petHeight = pet == null
         ? 0.0
         : (pet.baseline - pet.contentBox.top) *
               petScale(pet, prefs.size, MediaQuery.devicePixelRatioOf(context), customHeight: prefs.customHeight);
@@ -2489,11 +2490,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     id: _Slot.composer,
                     child: SafeArea(
                       top: false,
-                      minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : 8),
+                      // Match the companion input's compact dock above the gesture bar.
+                      minimum: const EdgeInsets.only(top: 6, bottom: 8),
                       child: Padding(
-                        // A little air above the (transparent) gesture bar;
-                        // 12 at the sides like the header's keys above.
-                        padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
@@ -2835,10 +2835,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     return UiTrace(scope: 'chat', child: screen);
   }
 
-  /// What sits on the composer's top-left edge: 「自动允许中 ×」 while this
-  /// client allows everything, else 「⚠ 完全权限 ›」 for a conversation looser
-  /// than 工作区内修改 (unless [risk] is false: they are beside the activity
-  /// strip), then the generation mode's capsule; nothing otherwise.
+  /// Keep the active 「自动允许中 ×」 warning and generation capsule.
+  /// The idle permission shortcut is already available from 「+」.
   Widget? _composerPills(String? sessionId, {required bool autoApprove, GenerateParams? generate, bool risk = true}) {
     final capsule = generate == null
         ? null
@@ -2848,17 +2846,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       // Beside the activity strip ([_stripRisk]).
     } else if (sessionId != null && autoApprove) {
       pill = AutoApprovePill(onDisable: () => ref.read(chatProvider(sessionId).notifier).setAutoApprove(false));
-    } else if (sessionId != null) {
-      final risky = ref.watch(sessionModesProvider(sessionId).select((m) => m.risky ? m.preset : null));
-      if (risky != null) {
-        // Beside the mode capsule it shrinks to its ⚠ (§4.2).
-        pill = PermissionPill(
-          preset: risky,
-          compact: capsule != null,
-          onTap: () => unawaited(showPermissionSheet(context, sessionId)),
-        );
-      }
     }
+    // The yellow 完全权限 pill above the composer is intentionally gone:
+    // the same permission state and switch stay available inside 「+」 and
+    // through the real approval sheet. Only the redundant row entry is
+    // removed; no preset/default/authorization logic is touched.
     if (capsule == null) return pill;
     if (pill == null) return capsule;
     return Row(

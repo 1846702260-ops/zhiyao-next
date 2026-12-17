@@ -13,7 +13,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../links/app_links.dart';
 import '../../l10n/l10n.dart';
-import '../../state/hermes_settings.dart';
 import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
 import '../../state/adaptive_layout_state.dart';
@@ -24,7 +23,8 @@ import '../../state/quick_panel_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../bots/bot_alerts.dart';
 import '../chat/chat_screen.dart';
-import '../companion/companion_home_page.dart';
+import '../companion/companion_home_page.dart' show CompanionDrawerAction;
+import '../companion/muse_chat.dart';
 import '../overview/overview_page.dart';
 import '../chat/composer_toast.dart' show composerToastGap;
 import '../companion/social/social_invite_host.dart';
@@ -45,8 +45,6 @@ import '../remote/remote_screen.dart';
 import '../safe_mode/safe_mode_notice_listener.dart';
 import '../session/session_detail_page.dart';
 import '../settings/search/settings_search_page.dart';
-import '../settings/hermes_dialog.dart';
-import '../settings/hermes_chat_model_dialog.dart';
 import '../settings/settings_screen.dart';
 import '../share_code/share_code_host.dart';
 import '../tavern/tavern_intake.dart';
@@ -472,11 +470,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
       tab: tab,
       children: [
         OverviewPage(onOpen: _openDestination, onOpenSettings: () => showQuickPanelItems(context)),
-        CompanionHomePage(
-          onOpenLeft: _openDrawer,
-          onOpenRight: () => _slideOpen(_quickPanel),
-          drawerAction: _companionAction,
-        ),
+        MuseChat(onOpenLeft: _openDrawer, onOpenRight: () => _slideOpen(_quickPanel), drawerAction: _companionAction),
         chat,
       ],
     );
@@ -765,8 +759,6 @@ class _CompanionDrawer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final left = onNew != null;
-    final config = ref.watch(hermesProvider);
-    final enabled = config.hasValue && !config.isLoading && !config.hasError && config.value != null;
     final l = context.l10n;
     final theme = Theme.of(context);
     return ClipRRect(
@@ -781,67 +773,26 @@ class _CompanionDrawer extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             children: [
               ListTile(
-                title: Text(left ? l.companionLogTitle : l.hermesChat, style: theme.textTheme.titleMedium),
+                title: Text(left ? l.companionLogTitle : l.navCompanion, style: theme.textTheme.titleMedium),
                 trailing: IconButton(tooltip: l.commonClose, icon: const Icon(Icons.close), onPressed: onClose),
               ),
               const Divider(),
               if (left) ...[
                 HomeTabsRow(onClose: onClose),
                 ListTile(
-                  leading: const Icon(Icons.chat_bubble_outline),
-                  title: Text(l.hermesCurrentChat),
-                  subtitle: Text(
-                    config.isLoading
-                        ? l.hermesLoading
-                        : config.hasError
-                        ? l.hermesStorage
-                        : enabled
-                        ? l.hermesCurrentChatOnly
-                        : l.hermesLegacyChat,
-                  ),
-                  onTap: onClose,
+                  key: const ValueKey('muse-new'),
+                  leading: const Icon(Icons.add_comment_outlined),
+                  title: Text(l.museNew),
+                  onTap: onNew,
                 ),
-                if (enabled)
-                  ListTile(
-                    key: const ValueKey('companion-new-hermes-chat'),
-                    leading: const Icon(Icons.add_comment_outlined),
-                    title: Text(l.hermesNew),
-                    onTap: onNew,
-                  ),
               ] else ...[
                 ListTile(
-                  key: const ValueKey('companion-hermes-settings'),
-                  leading: const Icon(Icons.settings_outlined),
-                  title: Text(l.hermesChat),
-                  subtitle: Text(
-                    config.isLoading
-                        ? l.hermesLoading
-                        : config.hasError
-                        ? l.hermesStorage
-                        : enabled
-                        ? l.hermesConfigured
-                        : l.hermesLegacyChat,
-                  ),
-                  onTap: config.isLoading
-                      ? null
-                      : () {
-                          onClose();
-                          showHermesSettings(context);
-                        },
+                  key: const ValueKey('muse-route'),
+                  leading: const Icon(Icons.chat_outlined),
+                  title: const Text('DSH'),
+                  subtitle: Text(l.museHint),
                 ),
-                if (enabled)
-                  ListTile(
-                    key: const ValueKey('companion-hermes-model'),
-                    leading: const Icon(Icons.tune),
-                    title: Text(l.hermesChatModel),
-                    subtitle: Text(ref.watch(hermesChatModelProvider) ?? l.hermesModelDefault),
-                    onTap: () {
-                      onClose();
-                      showHermesChatModelDialog(context, config.value!);
-                    },
-                  ),
-                if (!enabled && !config.isLoading && !config.hasError)
-                  ListTile(leading: const Icon(Icons.home_outlined), title: Text(l.companionTitle), onTap: onRoom),
+                ListTile(leading: const Icon(Icons.home_outlined), title: Text(l.companionTitle), onTap: onRoom),
                 ListTile(
                   leading: const Icon(Icons.pets_outlined),
                   title: Text(l.botsPetSettings),

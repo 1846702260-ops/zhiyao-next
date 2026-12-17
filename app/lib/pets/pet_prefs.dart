@@ -67,6 +67,8 @@ class PetPrefs {
     this.floatZoom = 0.9,
     this.floatY = 0,
     this.loaded = false,
+    this.chatPackOverride,
+    this.workPackOverride,
   });
 
   /// Where a new pet stands: a quarter along its perch, clear of the
@@ -103,6 +105,10 @@ class PetPrefs {
   final double floatY;
   final bool loaded;
 
+  /// Independent per-page choice. null = inherit the legacy global [packId].
+  final String? chatPackOverride;
+  final String? workPackOverride;
+
   bool get enabled => packId != noPetId;
 
   bool hiddenAt(DateTime now) => hiddenUntil != null && hiddenUntil!.isAfter(now);
@@ -120,6 +126,10 @@ class PetPrefs {
     double? floatZoom,
     double? floatY,
     bool? loaded,
+    String? chatPackOverride,
+    String? workPackOverride,
+    bool clearChatPack = false,
+    bool clearWorkPack = false,
   }) => PetPrefs(
     packId: packId ?? this.packId,
     packExplicit: packExplicit ?? this.packExplicit,
@@ -132,6 +142,8 @@ class PetPrefs {
     floatZoom: floatZoom ?? this.floatZoom,
     floatY: floatY ?? this.floatY,
     loaded: loaded ?? this.loaded,
+    chatPackOverride: clearChatPack ? null : chatPackOverride ?? this.chatPackOverride,
+    workPackOverride: clearWorkPack ? null : workPackOverride ?? this.workPackOverride,
   );
 
   @override
@@ -147,11 +159,13 @@ class PetPrefs {
       other.overlayRenderer == overlayRenderer &&
       other.floatZoom == floatZoom &&
       other.floatY == floatY &&
-      other.loaded == loaded;
+      other.loaded == loaded &&
+      other.chatPackOverride == chatPackOverride &&
+      other.workPackOverride == workPackOverride;
 
   @override
   int get hashCode => Object.hash(packId, packExplicit, size, customHeight, quiet, position, hiddenUntil,
-      overlayRenderer, floatZoom, floatY, loaded);
+      overlayRenderer, floatZoom, floatY, loaded, chatPackOverride, workPackOverride);
 }
 
 class PetPrefsController extends Notifier<PetPrefs> {
@@ -164,6 +178,8 @@ class PetPrefsController extends Notifier<PetPrefs> {
     hidden: 'pet.hidden_until',
     renderer: 'pet.overlay_renderer',
     framing: 'pet.overlay_framing',
+    chatPack: 'pet.chat_pack',
+    workPack: 'pet.work_pack',
   );
 
   late Future<void> _loaded;
@@ -194,6 +210,12 @@ class PetPrefsController extends Notifier<PetPrefs> {
       // (UserPetsController.remove).
       final explicit = pack == noPetId || builtInPets.contains(pack) || (pack != null && isUserPet(pack));
       final hidden = prefs.getInt(keys.hidden);
+      String? validOverride(Object? value) => switch (value) {
+            String id when id == noPetId || builtInPets.contains(id) || isUserPet(id) => id,
+            _ => null,
+          };
+      final chatPackOverride = validOverride(prefs.getString(keys.chatPack));
+      final workPackOverride = validOverride(prefs.getString(keys.workPack));
       var zoom = 0.9, y = 0.0;
       try {
         final framing = jsonDecode(prefs.getString(keys.framing) ?? '{}');
@@ -221,6 +243,8 @@ class PetPrefsController extends Notifier<PetPrefs> {
         floatZoom: zoom,
         floatY: y,
         loaded: true,
+        chatPackOverride: chatPackOverride,
+        workPackOverride: workPackOverride,
       );
     } catch (_) {
       // No preferences backend (tests): defaults.
@@ -257,6 +281,15 @@ class PetPrefsController extends Notifier<PetPrefs> {
   /// unlike [setPack], 「藏起来 1 小时」 stays as it was.
   Future<void> replacePack(String id) =>
       _save((s) => s.copyWith(packId: id, packExplicit: true), (p) => p.setString(keys.pack, id));
+
+  /// Per-page independent choice: null inherits the legacy global pet.
+  Future<void> setChatPack(String? id) => _setPagePack(keys.chatPack, id, (s, v) => s.copyWith(chatPackOverride: v, clearChatPack: v == null));
+  Future<void> setWorkPack(String? id) => _setPagePack(keys.workPack, id, (s, v) => s.copyWith(workPackOverride: v, clearWorkPack: v == null));
+
+  Future<void> _setPagePack(String key, String? id, PetPrefs Function(PetPrefs, String?) apply) =>
+      _save((s) => apply(s, id), (p) async {
+        if (id == null) await p.remove(key); else await p.setString(key, id);
+      });
 
   /// First run's 「桌宠与悬浮窗」 was picked: the default pet, unless a pet
   /// (or 「不显示」) was chosen already. Without it a light phone, whose

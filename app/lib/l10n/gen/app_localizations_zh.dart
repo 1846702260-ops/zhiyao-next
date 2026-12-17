@@ -11417,6 +11417,73 @@ class L10nZh extends L10n {
   String get harmonyPluginVoiceUnavailable => '这台设备不能听你开口';
 
   @override
+  String get hermesChat => 'Hermes 聊天';
+
+  @override
+  String get hermesHint =>
+      '只影响「聊天」。请输入自管服务的 HTTPS 根地址和专用密钥。发送的新消息与会话记忆由该服务处理，请先确认模型费用、工具和技能授权。更换配置或关闭会清除本机临时对话，原聊天记录不迁移。';
+
+  @override
+  String get hermesAddress => 'HTTPS 根地址';
+
+  @override
+  String get hermesKey => '专用 API 密钥';
+
+  @override
+  String get hermesInvalid => '请检查 HTTPS 根地址和密钥，不要填写路径。';
+
+  @override
+  String get hermesStorage => '无法读取或保存安全设置，已暂停发送。';
+
+  @override
+  String get hermesEnable => '保存并启用';
+
+  @override
+  String get hermesDisable => '关闭并清除密钥';
+
+  @override
+  String get hermesAuth => 'Hermes 拒绝访问，请检查密钥和权限。';
+
+  @override
+  String get hermesProtocol => 'Hermes 未完成回复，请核对 Responses 接口或新建会话。';
+
+  @override
+  String get hermesOffline => 'Hermes 连接中断，结果未确认，未自动重发。';
+
+  @override
+  String get hermesNew => '新建 Hermes 对话';
+
+  @override
+  String get hermesCurrentChat => '当前对话';
+
+  @override
+  String get hermesCurrentChatOnly => '目前只显示当前对话，不列出历史 Hermes 会话。';
+
+  @override
+  String get hermesLegacyChat => '未启用 Hermes，沿用原聊天。';
+
+  @override
+  String get hermesConfigured => '已配置。连接仅在发送时检查。';
+
+  @override
+  String get hermesLoading => '正在读取设置…';
+
+  @override
+  String get hermesChatModel => '聊天模型';
+
+  @override
+  String get hermesModelDefault => '跟随 Hermes 默认模型';
+
+  @override
+  String get hermesModelNoRoutes => '服务端没有开放可选模型。';
+
+  @override
+  String get hermesModelListError => '暂时读不到 Hermes 的模型列表。';
+
+  @override
+  String get hermesModelUnavailable => '选中的模型已不可用，草稿未发送。请重新选择模型。';
+
+  @override
   String get hostDetailsConnectionType => '连接方式';
 
   @override
@@ -14099,6 +14166,69 @@ class L10nZh extends L10n {
 
   @override
   String get modeStartup => '启动时进入';
+
+  @override
+  String get museProgress => '查看上次回执';
+
+  @override
+  String get museUnavailable => '当前未启用项目只读查询，未发单。可查看上次回执。';
+
+  @override
+  String get museFixedConfirm => '仅查询下列 DSH 会话预授权的项目进展快照，不发送聊天记录。';
+
+  @override
+  String get museChatUnavailable => '当前 DSH 未提供聊天能力，未转交工作。';
+
+  @override
+  String get museCheck => '只读查询当前工作会话的最近请求与回执。不会启动新任务。';
+
+  @override
+  String get museSend => '交给工作';
+
+  @override
+  String get museConfirm => '仅将这条消息交给以下工作会话，沿用它的工具权限。';
+
+  @override
+  String get museHint => '聊天不调用工具。用「工作：」开头发工作请求。';
+
+  @override
+  String get museOffline => '请先连接 DSH 并选择工作会话。';
+
+  @override
+  String get museUnknown => '暂未核实原任务，未自动重发。';
+
+  @override
+  String get museError => '聊天未完成，请检查 DSH 连接与聊天模型。';
+
+  @override
+  String get museRunning => '工作进行中';
+
+  @override
+  String get museCompleted => 'DSH 已结束本轮';
+
+  @override
+  String get museFailed => '工作未完成';
+
+  @override
+  String get museNew => '新建聊天';
+
+  @override
+  String get museSession => '工作会话';
+
+  @override
+  String get museReceipt => '原请求';
+
+  @override
+  String get museNoTask => '该工作会话中尚无可核对的请求。';
+
+  @override
+  String get museShared => '同一轮包含多个请求，请在工作页核对结果。';
+
+  @override
+  String get musePending => '等待 DSH 回执';
+
+  @override
+  String get museWorkPrefix => '工作：';
 
   @override
   String get navAppearanceEffects => '外观效果';

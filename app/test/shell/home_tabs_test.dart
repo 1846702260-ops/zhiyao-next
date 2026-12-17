@@ -9,7 +9,10 @@ import 'package:dsh_app/state/hermes_settings.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
-import 'package:dsh_app/ui/companion/companion_home_page.dart';
+import 'package:dsh_app/ui/companion/muse_chat.dart';
+import 'package:dsh_app/state/home_tabs_state.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dsh_app/ui/overview/overview_page.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_destination.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_filter_bar.dart';
@@ -71,10 +74,18 @@ Future<VoidCallback> _pumpShell(
   );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
+  ProviderScope.containerOf(
+    tester.element(find.byType(HomeShell)),
+    listen: false,
+  ).read(homeTabProvider.notifier).select(HomeTab.chat);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+  await tester.pump();
   return opener!;
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   for (final reduced in [false, true]) {
     testWidgets('drawer, resume and keyboard respect reduced motion=$reduced', (tester) async {
@@ -221,6 +232,11 @@ void main() {
     final open = await _pumpShellFor(tester, () => inits++);
     await tester.pumpAndSettle();
 
+    expect(find.byType(MuseChat).hitTestable(), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('companion-drawer-open')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-tab-chat')));
+    await tester.pumpAndSettle();
     expect(find.text('chat-body').hitTestable(), findsOneWidget);
     expect(find.byKey(const ValueKey('overview-page')).hitTestable(), findsNothing);
 
@@ -238,7 +254,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('home-tab-companion')));
     await tester.pumpAndSettle();
-    expect(find.byType(CompanionHomePage).hitTestable(), findsOneWidget);
+    expect(find.byType(MuseChat).hitTestable(), findsOneWidget);
     expect(inits, 1);
   });
 
@@ -273,7 +289,7 @@ void main() {
     await tester.dragFrom(const Offset(378, 420), const Offset(-220, 0));
     await tester.pumpAndSettle();
     expect(key('companion-right-drawer').hitTestable(), findsOneWidget);
-    expect(key('companion-hermes-settings').hitTestable(), findsOneWidget);
+    expect(key('muse-route').hitTestable(), findsOneWidget);
     expect(key('quick-panel-plugins').hitTestable(), findsNothing);
     await tester.tapAt(const Offset(20, 420));
     await tester.pumpAndSettle();
@@ -319,7 +335,7 @@ void main() {
 
     final work = find.text('chat-body');
     final overview = find.byType(OverviewPage);
-    final chat = find.byType(CompanionHomePage);
+    final chat = find.byType(MuseChat);
     for (final target in [overview, chat, work]) {
       await tester.dragFrom(const Offset(250, 420), const Offset(-170, 0));
       await tester.pumpAndSettle();
@@ -341,7 +357,7 @@ void main() {
     await tester.dragFrom(const Offset(250, 500), const Offset(-170, 0));
     await tester.pumpAndSettle();
     expect(find.byType(OverviewPage).hitTestable(), findsNothing);
-    expect(find.byType(CompanionHomePage).hitTestable(), findsNothing);
+    expect(find.byType(MuseChat).hitTestable(), findsNothing);
   });
 
   testWidgets('两侧抽屉等宽，内沿落在灵动岛两沿（390×844，岛宽 125）', (tester) async {

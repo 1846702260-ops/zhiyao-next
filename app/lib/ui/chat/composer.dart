@@ -515,6 +515,9 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     // the current text size (very large text just grows the row).
     final line = MediaQuery.textScalerOf(context).scale(_fontSize) * _lineHeight;
     final textPad = math.max(4.0, (_keySize - line) / 2);
+    // Glyph cap-height sits above the line-box centre. Lift the whole field
+    // the same few pixels the round keys' icons are optically centred by.
+    const textOpticalLift = 0.75;
     final voice = widget.voice;
     voice?.ensureFresh();
     final themeStyle = DshThemeStyle.of(context);
@@ -714,7 +717,12 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       if (leadingKey != null) ...[leadingKey, const SizedBox(width: 8)],
-                      Expanded(child: field),
+                      Expanded(
+                        child: Transform.translate(
+                          offset: const Offset(0, -textOpticalLift),
+                          child: field,
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       ...actions,
                     ],

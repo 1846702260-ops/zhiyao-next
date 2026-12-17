@@ -26,6 +26,7 @@ import '../../pets/pet_pack.dart';
 import '../../pets/pet_prefs.dart';
 import '../../pets/pet_sheets.dart';
 import '../../pets/pet_signals.dart';
+import '../../pets/pet_page_pet.dart' show petPageWork;
 import '../../pets/pet_state.dart';
 import '../../state/chat_state.dart';
 import '../../state/hosts_state.dart';
@@ -538,7 +539,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
     return true;
   }
 
-  PetPack? get _pack => ref.read(currentPetPackProvider);
+  PetPack? get _pack => ref.read(petPagePackProvider(petPageWork));
 
   double get _dpr => MediaQuery.devicePixelRatioOf(context);
 
@@ -605,7 +606,6 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
     final prefs = ref.read(petPrefsProvider);
     return _pack != null &&
         prefs.loaded &&
-        prefs.enabled &&
         !prefs.hiddenAt(_now) &&
         !ref.read(uiModeProvider).web &&
         _spot != null &&
@@ -891,7 +891,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
 
   @override
   Widget build(BuildContext context) {
-    final pack = ref.watch(currentPetPackProvider);
+    final pack = ref.watch(petPagePackProvider(petPageWork));
     final prefs = ref.watch(petPrefsProvider);
     final pet = ref.watch(petScopedStateProvider(_scope));
     ref.watch(uiModeProvider.select((m) => m.web));

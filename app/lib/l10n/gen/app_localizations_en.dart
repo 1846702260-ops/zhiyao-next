@@ -12038,6 +12038,74 @@ class L10nEn extends L10n {
   String get harmonyPluginVoiceUnavailable => 'This device can\'t listen for you';
 
   @override
+  String get hermesChat => 'Hermes chat';
+
+  @override
+  String get hermesHint =>
+      'Only affects Chat. Enter your self-hosted HTTPS origin and dedicated key. Your server handles new messages and memory. Check model costs, tools and skill permissions first. Changing or disabling clears this temporary chat. Existing history stays separate.';
+
+  @override
+  String get hermesAddress => 'HTTPS origin';
+
+  @override
+  String get hermesKey => 'Dedicated API key';
+
+  @override
+  String get hermesInvalid => 'Check the HTTPS origin and key. Omit paths.';
+
+  @override
+  String get hermesStorage => 'Secure settings unavailable. Sending is paused.';
+
+  @override
+  String get hermesEnable => 'Save and enable';
+
+  @override
+  String get hermesDisable => 'Disable and clear key';
+
+  @override
+  String get hermesAuth => 'Hermes denied access. Check your key and permissions.';
+
+  @override
+  String get hermesProtocol => 'Hermes did not complete the reply. Check the Responses API or start a new chat.';
+
+  @override
+  String get hermesOffline => 'Connection lost. Delivery is uncertain. No automatic retry.';
+
+  @override
+  String get hermesNew => 'New Hermes chat';
+
+  @override
+  String get hermesCurrentChat => 'Current chat';
+
+  @override
+  String get hermesCurrentChatOnly => 'Only the current conversation is shown. Past Hermes chats are not listed.';
+
+  @override
+  String get hermesLegacyChat => 'Hermes is off. The original chat is still available.';
+
+  @override
+  String get hermesConfigured => 'Configured. Connection is checked when you send.';
+
+  @override
+  String get hermesLoading => 'Reading settings…';
+
+  @override
+  String get hermesChatModel => 'Chat model';
+
+  @override
+  String get hermesModelDefault => 'Use Hermes default';
+
+  @override
+  String get hermesModelNoRoutes => 'The server has not enabled any model choices.';
+
+  @override
+  String get hermesModelListError => 'The Hermes model list is unavailable.';
+
+  @override
+  String get hermesModelUnavailable =>
+      'The selected model is no longer available. Pick another model to send your draft.';
+
+  @override
   String get hostDetailsConnectionType => 'Connection type';
 
   @override
@@ -14846,6 +14914,70 @@ class L10nEn extends L10n {
 
   @override
   String get modeStartup => 'Open on launch';
+
+  @override
+  String get museProgress => 'View last receipt';
+
+  @override
+  String get museUnavailable => 'Read-only project lookup is disabled. No request sent. You can view the last receipt.';
+
+  @override
+  String get museFixedConfirm =>
+      'Read only the approved project snapshot for this DSH session. Chat history stays here.';
+
+  @override
+  String get museChatUnavailable => 'Chat is unavailable on this DSH host. Nothing sent to Work.';
+
+  @override
+  String get museCheck => 'Read the latest request and receipt in the selected Work session. No new task will start.';
+
+  @override
+  String get museSend => 'Send to Work';
+
+  @override
+  String get museConfirm => 'Send only this message to the Work session below using its existing tool permissions.';
+
+  @override
+  String get museHint => 'Chat has no tools. Start a work request with “Work:”.';
+
+  @override
+  String get museOffline => 'Connect to DSH and select a Work session first.';
+
+  @override
+  String get museUnknown => 'Task unverified. Nothing was resent.';
+
+  @override
+  String get museError => 'Chat did not finish. Check the DSH connection and chat model.';
+
+  @override
+  String get museRunning => 'Work in progress';
+
+  @override
+  String get museCompleted => 'DSH turn completed';
+
+  @override
+  String get museFailed => 'Work did not complete';
+
+  @override
+  String get museNew => 'New chat';
+
+  @override
+  String get museSession => 'Work session';
+
+  @override
+  String get museReceipt => 'Original request';
+
+  @override
+  String get museNoTask => 'No verifiable request in this Work session yet.';
+
+  @override
+  String get museShared => 'Several requests share this turn. Review the result in Work.';
+
+  @override
+  String get musePending => 'Waiting for DSH receipt';
+
+  @override
+  String get museWorkPrefix => 'Work: ';
 
   @override
   String get navAppearanceEffects => 'Appearance effects';

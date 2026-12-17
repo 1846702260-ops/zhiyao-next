@@ -48,11 +48,9 @@ Future<void> _open(WidgetTester tester, String title) async {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
-  testWidgets('Hermes settings open in place without enabling chat', (tester) async {
+  testWidgets('Muse does not offer the retired external route', (tester) async {
     await _pumpSettings(tester);
-    await _open(tester, 'Hermes 聊天');
-    expect(find.byKey(const ValueKey('hermes-enable')), findsOneWidget);
-    expect(find.byKey(const ValueKey('hermes-disable')), findsNothing);
+    expect(find.byKey(const ValueKey('hermes-settings')), findsNothing);
   });
 
   setUp(() => SharedPreferences.setMockInitialValues({}));

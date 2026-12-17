@@ -3,6 +3,8 @@
 // 用真实的 ChatScreen（ChatHarness 的假主机），不另造一个近似布局。
 
 import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/widgets/attachments.dart';
 import 'package:dsh_app/ui/shell/quick_pills.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,6 +35,29 @@ void main() {
     );
     await pumpFrames(tester);
     return harness;
+  }
+
+  for (final keyboard in [0.0, 300.0]) {
+    testWidgets('Work keeps compact composer dock and draft with keyboard=$keyboard', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await pump(tester, keyboard: keyboard);
+      final composer = find.byType(Composer);
+      expect(composer, findsOneWidget);
+      final safe = find.ancestor(of: composer, matching: find.byType(SafeArea));
+      expect(
+        tester
+            .widgetList<SafeArea>(safe)
+            .any((area) => !area.top && area.minimum == const EdgeInsets.only(top: 6, bottom: 8)),
+        isTrue,
+      );
+      expect(find.descendant(of: composer, matching: find.byType(AttachButton)), findsOneWidget);
+      final input = find.descendant(of: composer, matching: find.byType(TextField));
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      await tester.enterText(input, '工作草稿');
+      await tester.pump();
+      expect(tester.widget<TextField>(input).controller!.text, '工作草稿');
+      expect(find.descendant(of: composer, matching: find.byType(AttachButton)), findsOneWidget);
+    });
   }
 
   testWidgets('没有落点时不显示这一排（单独使用 ChatScreen 的页面）', (tester) async {

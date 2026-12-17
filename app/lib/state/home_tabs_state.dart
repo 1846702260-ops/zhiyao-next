@@ -15,7 +15,7 @@ enum HomeTab {
 
 class HomeTabController extends Notifier<HomeTab> {
   @override
-  HomeTab build() => HomeTab.chat;
+  HomeTab build() => HomeTab.companion;
 
   void select(HomeTab tab) {
     if (state == tab) return;

@@ -21174,6 +21174,138 @@ abstract class L10n {
   /// **'这台设备不能听你开口'**
   String get harmonyPluginVoiceUnavailable;
 
+  /// No description provided for @hermesChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'Hermes 聊天'**
+  String get hermesChat;
+
+  /// No description provided for @hermesHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'只影响「聊天」。请输入自管服务的 HTTPS 根地址和专用密钥。发送的新消息与会话记忆由该服务处理，请先确认模型费用、工具和技能授权。更换配置或关闭会清除本机临时对话，原聊天记录不迁移。'**
+  String get hermesHint;
+
+  /// No description provided for @hermesAddress.
+  ///
+  /// In zh, this message translates to:
+  /// **'HTTPS 根地址'**
+  String get hermesAddress;
+
+  /// No description provided for @hermesKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'专用 API 密钥'**
+  String get hermesKey;
+
+  /// No description provided for @hermesInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'请检查 HTTPS 根地址和密钥，不要填写路径。'**
+  String get hermesInvalid;
+
+  /// No description provided for @hermesStorage.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法读取或保存安全设置，已暂停发送。'**
+  String get hermesStorage;
+
+  /// No description provided for @hermesEnable.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存并启用'**
+  String get hermesEnable;
+
+  /// No description provided for @hermesDisable.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭并清除密钥'**
+  String get hermesDisable;
+
+  /// No description provided for @hermesAuth.
+  ///
+  /// In zh, this message translates to:
+  /// **'Hermes 拒绝访问，请检查密钥和权限。'**
+  String get hermesAuth;
+
+  /// No description provided for @hermesProtocol.
+  ///
+  /// In zh, this message translates to:
+  /// **'Hermes 未完成回复，请核对 Responses 接口或新建会话。'**
+  String get hermesProtocol;
+
+  /// No description provided for @hermesOffline.
+  ///
+  /// In zh, this message translates to:
+  /// **'Hermes 连接中断，结果未确认，未自动重发。'**
+  String get hermesOffline;
+
+  /// No description provided for @hermesNew.
+  ///
+  /// In zh, this message translates to:
+  /// **'新建 Hermes 对话'**
+  String get hermesNew;
+
+  /// No description provided for @hermesCurrentChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前对话'**
+  String get hermesCurrentChat;
+
+  /// No description provided for @hermesCurrentChatOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'目前只显示当前对话，不列出历史 Hermes 会话。'**
+  String get hermesCurrentChatOnly;
+
+  /// No description provided for @hermesLegacyChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'未启用 Hermes，沿用原聊天。'**
+  String get hermesLegacyChat;
+
+  /// No description provided for @hermesConfigured.
+  ///
+  /// In zh, this message translates to:
+  /// **'已配置。连接仅在发送时检查。'**
+  String get hermesConfigured;
+
+  /// No description provided for @hermesLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在读取设置…'**
+  String get hermesLoading;
+
+  /// No description provided for @hermesChatModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天模型'**
+  String get hermesChatModel;
+
+  /// No description provided for @hermesModelDefault.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随 Hermes 默认模型'**
+  String get hermesModelDefault;
+
+  /// No description provided for @hermesModelNoRoutes.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务端没有开放可选模型。'**
+  String get hermesModelNoRoutes;
+
+  /// No description provided for @hermesModelListError.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂时读不到 Hermes 的模型列表。'**
+  String get hermesModelListError;
+
+  /// No description provided for @hermesModelUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'选中的模型已不可用，草稿未发送。请重新选择模型。'**
+  String get hermesModelUnavailable;
+
   /// No description provided for @hostDetailsConnectionType.
   ///
   /// In zh, this message translates to:
@@ -26231,6 +26363,132 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'启动时进入'**
   String get modeStartup;
+
+  /// No description provided for @museProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看上次回执'**
+  String get museProgress;
+
+  /// No description provided for @museUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前未启用项目只读查询，未发单。可查看上次回执。'**
+  String get museUnavailable;
+
+  /// No description provided for @museFixedConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅查询下列 DSH 会话预授权的项目进展快照，不发送聊天记录。'**
+  String get museFixedConfirm;
+
+  /// No description provided for @museChatUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前 DSH 未提供聊天能力，未转交工作。'**
+  String get museChatUnavailable;
+
+  /// No description provided for @museCheck.
+  ///
+  /// In zh, this message translates to:
+  /// **'只读查询当前工作会话的最近请求与回执。不会启动新任务。'**
+  String get museCheck;
+
+  /// No description provided for @museSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'交给工作'**
+  String get museSend;
+
+  /// No description provided for @museConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅将这条消息交给以下工作会话，沿用它的工具权限。'**
+  String get museConfirm;
+
+  /// No description provided for @museHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天不调用工具。用「工作：」开头发工作请求。'**
+  String get museHint;
+
+  /// No description provided for @museOffline.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先连接 DSH 并选择工作会话。'**
+  String get museOffline;
+
+  /// No description provided for @museUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂未核实原任务，未自动重发。'**
+  String get museUnknown;
+
+  /// No description provided for @museError.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天未完成，请检查 DSH 连接与聊天模型。'**
+  String get museError;
+
+  /// No description provided for @museRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作进行中'**
+  String get museRunning;
+
+  /// No description provided for @museCompleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH 已结束本轮'**
+  String get museCompleted;
+
+  /// No description provided for @museFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作未完成'**
+  String get museFailed;
+
+  /// No description provided for @museNew.
+  ///
+  /// In zh, this message translates to:
+  /// **'新建聊天'**
+  String get museNew;
+
+  /// No description provided for @museSession.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作会话'**
+  String get museSession;
+
+  /// No description provided for @museReceipt.
+  ///
+  /// In zh, this message translates to:
+  /// **'原请求'**
+  String get museReceipt;
+
+  /// No description provided for @museNoTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'该工作会话中尚无可核对的请求。'**
+  String get museNoTask;
+
+  /// No description provided for @museShared.
+  ///
+  /// In zh, this message translates to:
+  /// **'同一轮包含多个请求，请在工作页核对结果。'**
+  String get museShared;
+
+  /// No description provided for @musePending.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待 DSH 回执'**
+  String get musePending;
+
+  /// No description provided for @museWorkPrefix.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作：'**
+  String get museWorkPrefix;
 
   /// No description provided for @navAppearanceEffects.
   ///

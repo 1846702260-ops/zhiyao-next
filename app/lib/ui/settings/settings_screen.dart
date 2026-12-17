@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'private_memory_page.dart';
-import 'hermes_dialog.dart';
-import '../../state/hermes_settings.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -156,14 +154,6 @@ class SettingsScreen extends ConsumerWidget {
         SettingsSection(
           title: l10n.hubGroupAi,
           children: [
-            SettingsTile(
-              key: const ValueKey('hermes-settings'),
-              icon: AppIcons.providers,
-              tint: SettingsHues.ai,
-              title: l10n.hermesChat,
-              value: ref.watch(hermesProvider).value == null ? null : const Icon(Icons.check),
-              onTap: () => showHermesSettings(context),
-            ),
             SettingsTile(
               icon: AppIcons.bookmark,
               tint: SettingsHues.ai,
