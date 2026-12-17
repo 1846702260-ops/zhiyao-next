@@ -1,27 +1,9 @@
-# 知遥（ZY）iOS 未签名 IPA —— 手动单 job 构建
-#
-# 只在人手点 "Run workflow" 时跑：没有 push / schedule / release 触发，没有 matrix，
-# 没有生产凭据，也不碰发布。仓库 Actions 当前是关闭状态，这个文件只是把
-# "怎么构建" 写成可审核的一处，不代表已启用。
-#
-# 版本按原版锁定（app/ios/README.md、docs/upstream-workflows-frozen/ios-compile.yml）：
-#   Xcode 26.6 / Flutter 3.47.7 / NodeMobile 24.22.1（由 prepare-engine.sh 校验 SHA256）
-#
-# 构建逻辑全在 tooling/ios/zhiyao-build.sh 里，本地 macOS 跑同一条命令即可，
-# 结果应当一致；这个 workflow 不额外做任何只有云端才做的事。
-#
-# 本文件放在 main 只为让 workflow_dispatch 有入口（GitHub 要求默认分支存在同名
-# workflow 才可在 UI 手动触发）；被构建的代码来自 inputs.ref 指定的 commit，
-# 不是 main。main 上除本文件外不引入任何未编译业务代码。
-name: 知遥 iOS unsigned IPA (manual)
+name: Dsh ZhiYao EC0.8 unsigned IPA
 
 on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: '要构建的 40 位 commit SHA（D/E 唯一集成 HEAD；不接受分支名，避免漂移）'
-        required: true
-        type: string
+  push:
+    branches:
+      - build/ec08-unsigned
 
 permissions:
   contents: read
@@ -45,7 +27,7 @@ jobs:
       # ref 必须是完整 40 位 SHA：分支名会在排队期间漂移，产物就不可复现。
       - name: Validate ref is a full commit SHA
         env:
-          REF: ${{ inputs.ref }}
+          REF: fff7ee0cc7a761f9fc2fd43604c80962820128d3
         run: |
           set -euo pipefail
           if ! printf '%s' "$REF" | grep -Eq '^[0-9a-f]{40}$'; then
@@ -56,14 +38,14 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: fff7ee0cc7a761f9fc2fd43604c80962820128d3
           fetch-depth: 1
           persist-credentials: false
 
       # checkout 后核对真拿到了那个 commit，而不是被解析成别的引用。
       - name: Confirm checked-out commit matches the ref
         env:
-          REF: ${{ inputs.ref }}
+          REF: fff7ee0cc7a761f9fc2fd43604c80962820128d3
         run: |
           set -euo pipefail
           got="$(git rev-parse HEAD)"
