@@ -50,7 +50,7 @@ HostStatusView watchHostStatus(WidgetRef ref, HostRef host, {bool showRelayPath 
 IconData hostKindIcon(HostKind kind) => switch (kind) {
   HostKind.local => AppIcons.thisPhone,
   HostKind.ssh => AppIcons.sshHost,
-  HostKind.relay => AppIcons.computer,
+  HostKind.relay || HostKind.computer => AppIcons.computer,
   HostKind.cloud => AppIcons.cloud,
 };
 
@@ -58,6 +58,6 @@ IconData hostKindIcon(HostKind kind) => switch (kind) {
 int hostKindTint(HostKind kind) => switch (kind) {
   HostKind.local => 0,
   HostKind.ssh => 6,
-  HostKind.relay => 1,
+  HostKind.relay || HostKind.computer => 1,
   HostKind.cloud => 1,
 };

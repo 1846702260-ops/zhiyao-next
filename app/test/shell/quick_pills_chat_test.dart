@@ -34,6 +34,10 @@ void main() {
       ),
     );
     await pumpFrames(tester);
+    ProviderScope.containerOf(tester.element(find.byType(ChatScreen)), listen: false)
+        .read(homeTabProvider.notifier)
+        .select(HomeTab.chat);
+    await tester.pump();
     return harness;
   }
 

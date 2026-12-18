@@ -3,13 +3,13 @@
 </p>
 
 > **This repository is a fork: Dsh ZhiYao（知遥）.**
-> Formal name **Dsh ZhiYao**; Chinese short name 知遥; display version `1.9.0-EC0.6` (native `1.9.0+7`).
+> Formal name **Dsh ZhiYao**; Chinese short name 知遥; display version `2.1.0-EC0.9` (native `2.1.0+10`).
 > Based on [DSH Go](https://github.com/ccch1mneyyy/dsh-Go) (AGPL-3.0). This is not the original author's
 > release and not an official DeepSeek app: the upstream author, project link and licences stay credited
 > (in-app *About → fork notice*).
 > Upstream brand art and mascots (Deepy, Whale girl, Pink fish) are **not** covered by AGPL-3.0 and are
 > **no longer bundled** by this fork — see [ASSETS.md](ASSETS.md).
-> iOS ships as a manual unsigned build, `Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` (last formal release; `1.9.0-EC0.6` is a verification candidate only and was not published), published in the private
+> iOS ships as a manual unsigned build, `Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` (last formal release; `1.9.0-EC0.8` is a verified candidate; `2.1.0-EC0.9` is the upstream v2.1.0 test candidate), published in the private
 > [releases repo](https://github.com/1846702260-ops/zhiyao-next-releases/releases) (login required; unsigned, re-sign before installing);
 > Chinese overview in [README.md](README.md).
 
@@ -247,7 +247,7 @@ The following workflow targets **Linux x86_64**. The toolchain script currently 
 
 Start with the complete source tree and project assets. Fonts, images and other files declared in `app/pubspec.yaml` are build inputs. The following script generates the runtime bundle.
 
-The default Android runtime uses DSH `0.3.0-rc.1` and Node.js `24.22.3`. Versions are set in `runtime/build-runtime.sh`, with npm dependencies pinned in `runtime/locks/dsh-0.3.0-rc.1/`.
+The default Android runtime uses DSH `0.3.0-rc.2` and Node.js `24.22.3`. Versions are set in `runtime/build-runtime.sh`, with npm dependencies pinned in `runtime/locks/`.
 
 ```bash
 git clone https://github.com/ccch1mneyyy/dsh-go.git

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/companion/companion_state.dart';
-import 'package:dsh_app/companion/companion_light.dart' show companionLightModel;
+import 'package:dsh_app/companion/companion_light.dart' show companionLightModels;
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -65,7 +65,7 @@ class _Binding extends CompanionSessions {
   }) async => const CompanionBinding('chat-only');
 }
 
-final _chatModel = ModelSelection(provider: HostModelRoute.provider, model: companionLightModel);
+final _chatModel = ModelSelection(provider: HostModelRoute.provider, model: companionLightModels.first);
 class _ChatHost extends DshClient {
   _ChatHost(HostModelRoute route) : super(hostModelConnection(route));
   @override
@@ -190,9 +190,9 @@ void main() {
   test('automatic route prefers supported Work and otherwise uses only Host default', () async {
     final client = _ChatHost(HostModelRoute());
     final catalog = await client.listModels();
-    final work = ModelSelection(provider: HostModelRoute.provider, model: companionLightModel);
+    final work = ModelSelection(provider: HostModelRoute.provider, model: companionLightModels.first);
     expect(museModelDefault(catalog, work), same(work));
-    final wrongRoute = ModelSelection(provider: 'another', model: companionLightModel);
+    final wrongRoute = ModelSelection(provider: 'another', model: companionLightModels.first);
     expect(museModelDefault(catalog, wrongRoute), same(catalog.defaultSelection));
     expect(museModelDefault(null, work), isNull);
     await client.close();

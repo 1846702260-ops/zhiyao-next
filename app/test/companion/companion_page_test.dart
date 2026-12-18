@@ -172,6 +172,8 @@ class _RestartLogSessions extends SessionsController {
     HostConnection conn, {
     required bool Function() isCurrent,
     bool autoApprove = true,
+    String? agentPreset,
+    void Function(String?, String)? onPresetFallback,
   }) async {
     if (!isCurrent()) throw StateError('retired room allocation');
     if (failCreate) throw const DshTransportException('screen-room-create-failed');
@@ -9857,7 +9859,7 @@ void main() {
               await settleMixed(tester, requestEntered.future);
               chatSettled = memory.lastReceipt;
               expect(posts, hasLength(3));
-              expect(destinations.toSet().single.toString(), companionLightEndpoint);
+              expect(destinations.toSet().single.toString(), const CompanionMind.deepseek().endpoint.toString());
               expect(jsonEncode(posts.last['messages']), contains(question));
               expect(memory.store.messages().singleWhere((row) => row['text'] == question)['role'], 'user');
               body!.add(utf8.encode(_sse([answer], end: false)));

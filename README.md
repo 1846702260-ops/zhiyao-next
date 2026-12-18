@@ -5,8 +5,8 @@
 
 | | |
 |---|---|
-| 展示版本 | `1.9.0-EC0.6`（原生 `1.9.0+7`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
-| 上游正式版 | [DSH Go `v1.9.0`](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.0)（`94dec667`，2026-12-13） |
+| 展示版本 | `2.1.0-EC0.9`（原生 `2.1.0+10`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
+| 上游正式版 | [DSH Go `v2.1.0`](https://github.com/ccch1mneyyy/dsh-Go/tree/v2.1.0)（`605d8742`） |
 | 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md) |
 | 本仓 | https://github.com/1846702260-ops/zhiyao-next |
 | iOS 发行 | 私有仓 [zhiyao-next-releases](https://github.com/1846702260-ops/zhiyao-next-releases/releases) |
@@ -25,7 +25,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 发行包放在**私有**仓的 Releases，需要 GitHub 登录且对该仓有权限：
 
 - 发行仓：https://github.com/1846702260-ops/zhiyao-next-releases
-- 资产：`Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` + 同名 `.sha256`（最后一版正式发行；`1.9.0-EC0.6` 为本轮验收候选，未走公开 Release）
+- 资产：`Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` + 同名 `.sha256`（最后一版正式发行；`1.9.0-EC0.8` 为已验收候选；`2.1.0-EC0.9` 为整合上游 v2.1.0 的测试候选）
 - 形态：**未签名** IPA。安装前需自行用开发者证书重签（Sideloadly / Xcode / TrollStore 等），
   签名证书与描述文件不进仓库、也不随包提供
 - 校验：下载后用 `.sha256` 比对，或 `shasum -a 256 Dsh-ZhiYao-*.ipa`
@@ -40,6 +40,8 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 | 发行版本 | 源码 |
 |---|---|
+| `2.1.0-EC0.9`（测试候选，未正式发行） | 分支 `e/ec09-upstream`（整合上游 `v2.1.0` 固定提交 `605d8742` + EC0.8 全部二创成果：Cloudflare 云主机、Chat 独立选模、输入框修复、三页/宠物/品牌） |
+| `1.9.0-EC0.8`（已验收候选，未正式发行） | `e/ec08-cloud-client` @ `0ee34063`（Cloudflare 自有云主机客户端、Chat 独立选模、输入框对齐） |
 | `1.9.0-EC0.6`（验收候选，未正式发行） | 分支 `release/ec0.6` @ 源码 `66953bbc` + 版本收口（聊天/工作草稿隔离、仅显式发送、顶栏避让/一按回底/长回复首行/独立聊天；不合上游 v1.9.1/v1.9.2） |
 | `1.9.0-EC0.5` | 分支 `release/ec0.5`（整合上游 `v1.9.0` + EC0.4 的 UI/隐私定制 + 本轮真机反馈修正与定向回归） |
 | `1.8.2-EC0.4` | 分支 `d/ec04-ui` @ `daaee8b`（三页 UI、镜像抽屉、快捷栏、上游 1.8.2 整合） |
@@ -69,7 +71,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 iOS（未签名，需 macOS + Xcode；先切到对应发行的源码分支，例如 `git checkout release/ec0.5`）：
 
-默认 Android 运行时使用 DSH `0.3.0-rc.1` 和 Node.js `24.22.3`。版本入口在 `runtime/build-runtime.sh`，npm 依赖固定在 `runtime/locks/dsh-0.3.0-rc.1/`。
+默认 Android 运行时使用 DSH `0.3.0-rc.2` 和 Node.js `24.22.3`。版本入口在 `runtime/build-runtime.sh`，npm 依赖固定在 `runtime/locks/`。
 
 ```bash
 # 本地：先装 Flutter 3.x，再

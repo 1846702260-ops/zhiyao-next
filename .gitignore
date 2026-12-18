@@ -51,6 +51,7 @@ site/build/
 runtime/ohos/process/build/
 # NodeMobile, the runtime archive and addon sources: tooling/ios/prepare-engine.sh
 app/ios/Engine/
+tooling/.node-cache/
 
 # E: 构建产物不入库（check-brand/zhiyao-build 的输出目录）
 /build/
