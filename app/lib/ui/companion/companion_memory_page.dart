@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../settings/private_memory_page.dart';
 import '../../companion/companion_memory.dart';
 import '../../companion/companion_memory_id.dart';
 import '../../companion/companion_memory_worker.dart' show CompanionMemoryWork;
@@ -483,11 +484,16 @@ class _MemoryCard extends StatelessWidget {
             constraints: const BoxConstraints(minWidth: 132),
             icon: Icon(AppIcons.more, size: 18, color: colors.textTertiary),
             onSelected: (action) => switch (action) {
+              'share' => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => PrivateMemoryPage(draft: text),
+              )),
               'edit' => onEdit(),
               'forget' => onForget(),
               _ => null,
             },
             itemBuilder: (context) => [
+              if (editable)
+                PopupMenuItem<String>(value: 'share', child: Text(context.l10n.privateCloudCopy)),
               if (editable)
                 PopupMenuItem<String>(
                   value: 'edit',

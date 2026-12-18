@@ -556,11 +556,19 @@ final marketCatalogProvider = FutureProvider<MarketCatalog>((ref) {
 /// one pinned version per plugin, and the DSH Go sidecar (`dsh-go.json`)
 /// beside it, read from [officialMarketBases]. Wherever it was read, the
 /// index is the Worker's (this URL resolves its links).
-const officialIndexUrl = 'https://go.chimneys.ai/market/index.json';
+/// 知遥 Next（N1 收口，按 #7576758523）：恢复原版官方市场入口，供主人主动
+/// 打开市场页时浏览/安装；不是后台自动请求。构建期可用
+/// `--dart-define=ZY_MARKET_INDEX=` 置空以完全不提供官方市场。
+const officialIndexUrl =
+    String.fromEnvironment('ZY_MARKET_INDEX', defaultValue: 'https://go.chimneys.ai/market/index.json');
 
 /// Where both files are read, in turn: the public bucket the Worker's cron
 /// writes (no Worker request), then the Worker.
-const officialMarketBases = ['https://dl.chimneys.ai/market/', 'https://go.chimneys.ai/market/'];
+/// 原版两个已验证基址（公共桶在前，Worker 在后）；可整体置空停用官方市场。
+const officialMarketBases = <String>[
+  'https://dl.chimneys.ai/market/',
+  'https://go.chimneys.ai/market/',
+];
 
 /// How long the copy on the phone is used without asking the server.
 const officialMarketFresh = Duration(hours: 6);
@@ -608,7 +616,10 @@ Future<void> _writeOfficialCopy(_OfficialCopy copy) async {
 }
 
 Future<MarketCatalog> _officialCatalog(String index, MarketSidecar sidecar) async {
-  final url = Uri.parse(officialIndexUrl);
+  // 未配置官方索引时不解析/不请求。
+  final raw = officialIndexUrl.trim();
+  if (raw.isEmpty) throw StateError('official_market_unconfigured');
+  final url = Uri.parse(raw);
   return MarketCatalog(await Isolate.run(() => parseMarketIndexText(index, url)), listings: sidecar.plugins);
 }
 
@@ -668,7 +679,10 @@ Future<MarketCatalog> fetchOfficialMarket({MarketFileFetcher get = fetchMarketFi
   }
   if (copy != null) return _officialCatalog(copy.index, parseMarketSidecarText(copy.sidecar));
   if (_notPublished(failure)) {
-    return MarketCatalog(MarketIndex(url: Uri.parse(officialIndexUrl), title: LocalizedText.plain('go.chimneys.ai')));
+    final raw = officialIndexUrl.trim();
+    if (raw.isEmpty) throw StateError('official_market_unconfigured');
+    final host = Uri.parse(raw).host;
+    return MarketCatalog(MarketIndex(url: Uri.parse(raw), title: LocalizedText.plain(host)));
   }
   throw failure!;
 }

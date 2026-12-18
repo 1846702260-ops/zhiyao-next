@@ -102,7 +102,7 @@ Rect hitBox(WidgetTester tester, PetPack pack, [String anim = 'idle']) {
 PetPack deepyWith(Map<String, Object?> changes) => PetPack.parse({
   ...jsonDecode(File('assets/pets/deepy-whale/pack.json').readAsStringSync()) as Map<String, Object?>,
   ...changes,
-});
+}, dir: 'assets/pets/deepy-whale');
 
 /// A [math.Random] that always draws zero: any chance is hit and index 0 picked.
 class _ZeroRandom implements math.Random {
@@ -125,12 +125,12 @@ void main() {
   tearDown(PetSheets.instance.clear);
 
   group('perch geometry', () {
-    testWidgets('stands on the composer: foot line on its top edge, a quarter along', (tester) async {
+    testWidgets('stands on the composer: foot line on its top edge, three quarters along', (tester) async {
       await pumpPet(tester);
       final composer = composerRect(tester);
       expect(petLayer(tester).perch, PerchKind.composer);
       expect((footY(tester, deepy) - composer.top).abs(), lessThanOrEqualTo(0.5));
-      expect((footX(tester, deepy) - (composer.left + composer.width / 4)).abs(), lessThanOrEqualTo(0.5));
+      expect((footX(tester, deepy) - (composer.left + composer.width * 3 / 4)).abs(), lessThanOrEqualTo(0.5));
       expect(container.read(petLayerShownProvider), isTrue);
       expect(container.read(petHeadroomProvider), closeTo((48 - 26) * petScaleOn(tester, deepy), 0.5));
     });
@@ -160,7 +160,7 @@ void main() {
       expect(petLayer(tester).hopping, isFalse);
       expect((footY(tester, deepy) - strip.top).abs(), lessThanOrEqualTo(0.5));
       expect(
-        (footX(tester, deepy) - (strip.left + strip.width / 4)).abs(),
+        (footX(tester, deepy) - (strip.left + strip.width * 3 / 4)).abs(),
         lessThanOrEqualTo(0.5),
         reason: 'same share along',
       );
@@ -227,9 +227,9 @@ void main() {
       final start = footX(tester, deepy);
       final composer = composerRect(tester);
       final gesture = await tester.startGesture(hitBox(tester, deepy).center);
-      await gesture.moveBy(const Offset(10, 0));
+      await gesture.moveBy(const Offset(-10, 0));
       await tester.pump();
-      await gesture.moveBy(const Offset(90, -20));
+      await gesture.moveBy(const Offset(-90, -20));
       await tester.pump();
       expect(footY(tester, deepy), lessThan(composer.top - 4), reason: 'lifted while held');
       expect(petLayer(tester).playing!.name, 'react-drag');
@@ -237,9 +237,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect((footY(tester, deepy) - composer.top).abs(), lessThanOrEqualTo(0.5));
-      expect(footX(tester, deepy) - start, closeTo(100, 1));
+      expect(footX(tester, deepy) - start, closeTo(-100, 1));
       final share = container.read(petPrefsProvider).position;
-      expect(share, closeTo((start + 100 - composer.left) / composer.width, 0.005));
+      expect(share, closeTo((start - 100 - composer.left) / composer.width, 0.005));
     });
 
     testWidgets('the jump-to-bottom key is a keep-out area', (tester) async {

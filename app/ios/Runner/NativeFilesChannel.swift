@@ -107,6 +107,8 @@ private final class FileSelection {
 
   /// Where this selection's copies of photos are.
   var folder: URL?
+  /// The provider's loads still running for this selection. Held as a count of work in flight,
+  /// never cancelled: cancelling one traps in libdispatch (see `revoke`).
   var loads: [Progress] = []
 
   init(owner: String, budget: FileBudget) {
@@ -119,15 +121,29 @@ private struct NativeFileFailure: Error {
   let code: String
 }
 
+// PHOTO-BOOKKEEPING-BEGIN (Foundation only: mirrored by the iOS concurrency check)
 /// What the picker's callbacks gather, on whatever queue each one comes.
+///
+/// A provider may answer the same item twice (iOS 16's PHImageManager does), so every item is
+/// claimed once: the first answer is the one kept, and the wait group is left exactly once.
 private final class PhotoCopies {
   private let lock = NSLock()
   private var files: [Int: SelectedFile] = [:]
   private var over = false
+  private var claimed: Set<Int> = []
 
+  /// True for an item's first callback only. The caller leaves the group just when this is true,
+  /// which is what keeps enter/leave paired against a provider that answers twice.
+  func claim(_ index: Int) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return claimed.insert(index).inserted
+  }
+
+  /// First answer wins; a late duplicate must not replace a copy already made.
   func add(_ file: SelectedFile, at index: Int) {
     lock.lock()
-    files[index] = file
+    if files[index] == nil { files[index] = file }
     lock.unlock()
   }
 
@@ -149,6 +165,7 @@ private final class PhotoCopies {
     return files.keys.sorted().compactMap { files[$0] }
   }
 }
+// PHOTO-BOOKKEEPING-END
 
 final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate,
   UIAdaptivePresentationControllerDelegate
@@ -250,9 +267,15 @@ final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocu
     return documents
   }
 
+  /// Forgets the sheet we were waiting on, if it is still ours, before closing it. Closing it is
+  /// our own doing: the dismissal UIKit reports back afterwards must not be read as a cancel.
+  private func release(_ controller: UIViewController) {
+    if shownPicker === controller { shownPicker = nil }
+  }
+
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    release(picker)
     picker.dismiss(animated: true)
-    shownPicker = nil
     guard let picked = selection, pending != nil else { return }
     guard !results.isEmpty else { return revoke() }
     guard results.count <= picked.budget.maxFiles else { return refuse("too-large") }
@@ -260,7 +283,7 @@ final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocu
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    shownPicker = nil
+    release(controller)
     guard let picked = selection, pending != nil else { return }
     guard !urls.isEmpty else { return revoke() }
     guard urls.count <= picked.budget.maxFiles else { return refuse("too-large") }
@@ -272,12 +295,19 @@ final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocu
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    shownPicker = nil
+    release(controller)
     revoke()
   }
 
   /// A swipe down on the sheet doesn't reach either picker's delegate on every iOS.
+  ///
+  /// Only while that sheet is the one being waited on: a confirmed pick, or a sheet `revoke` closed
+  /// itself, finishes its dismissal with this callback on later iOS versions, and ending the
+  /// selection there would abandon a copy still in flight — the shape of the wallpaper crash.
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    guard let shown = shownPicker,
+      presentationController.presentedViewController === shown
+    else { return }
     shownPicker = nil
     revoke()
   }
@@ -332,6 +362,9 @@ final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocu
       let kind = provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) ? UTType.image : UTType.movie
       group.enter()
       let load = provider.loadFileRepresentation(forTypeIdentifier: kind.identifier) { url, _ in
+        // One answer per item: a second callback returns without leaving again, and the copy
+        // already made stands.
+        guard copies.claim(index) else { return }
         defer { group.leave() }
         guard let url else { return }
         do {
@@ -363,6 +396,8 @@ final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocu
   }
 
   private func photosCopied(_ copies: PhotoCopies, expected: Int, for picked: FileSelection) {
+    // Every load has answered by now; nothing of the provider's is still running.
+    picked.loads.removeAll()
     guard selection === picked, picked.active else {
       // Cancelled while a load was still writing.
       if let folder = picked.folder { io.async { try? FileManager.default.removeItem(at: folder) } }
@@ -463,6 +498,13 @@ final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocu
 
   /// Ends the selection now: a picker still up goes away with no answer but "nothing chosen", and
   /// what it opened is closed once the read in progress is done.
+  ///
+  /// The picker's own loads are **not** cancelled. `NSProgress.cancel` on a file representation the
+  /// Photos provider is still producing runs its cancellation handler, which leaves a dispatch
+  /// group it has already left — `BUG IN CLIENT OF LIBDISPATCH: Unbalanced call to
+  /// dispatch_group_leave()` and a SIGTRAP, which is the wallpaper crash (upstream #1833). Each
+  /// load is left to answer on its own; `photosCopied` already handles a selection that went away
+  /// and removes the copies then.
   private func revoke() {
     expiry?.cancel()
     expiry = nil
@@ -475,7 +517,8 @@ final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocu
       selection = nil
       picked.active = false
       picked.coordinator.cancel()
-      picked.loads.forEach { $0.cancel() }
+      // Reads still running over photos own the folder until they answer.
+      let photosPending = !picked.loads.isEmpty
       closing = true
       io.async {
         for file in picked.files {
@@ -483,7 +526,7 @@ final class NativeFilesChannel: NSObject, PHPickerViewControllerDelegate, UIDocu
           file.input = nil
           if file.scoped { file.url.stopAccessingSecurityScopedResource() }
         }
-        if let folder = picked.folder { try? FileManager.default.removeItem(at: folder) }
+        if !photosPending, let folder = picked.folder { try? FileManager.default.removeItem(at: folder) }
         onMain { [weak self] in self?.closing = false }
       }
     }

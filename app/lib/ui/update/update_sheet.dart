@@ -169,6 +169,12 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> {
   Future<void> _openPage(BuildContext context, Uri? page) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final uri = page ?? githubReleasesPage;
+    // 知遥 Next（N1 收口）：未配置更新来源时没有 releases 页面可开，
+    // 如实提示不可用，而不是打开一个空地址。
+    if (uri == null) {
+      messenger?.showSnackBar(const SnackBar(content: Text('未配置更新来源，无法打开发布页。')));
+      return;
+    }
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false);
     if (!ok) messenger?.showSnackBar(SnackBar(content: Text(appL10n.updateBrowserOpenFailed(uri.host, uri.path))));
   }

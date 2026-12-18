@@ -215,6 +215,19 @@ void main() {
       return container.read(quickPanelProvider);
     }
 
+    test('swipe toolbar persists independently of drawer and entries', () async {
+      final owner = container();
+      expect((await load(owner)).toolbar, isTrue);
+      await owner.read(quickPanelProvider.notifier).setItems([DrawerDestination.settings]);
+      await owner.read(quickPanelProvider.notifier).setToolbar(false);
+      final next = container();
+      final restored = await load(next);
+      expect(restored.toolbar, isFalse);
+      expect(restored.swipe, isTrue);
+      await next.read(quickPanelProvider.notifier).setToolbar(true);
+      expect((await load(container())).items, [DrawerDestination.settings]);
+    });
+
     test('nothing yet: the defaults', () async {
       final prefs = await load(container());
       expect(prefs.swipe, isTrue);

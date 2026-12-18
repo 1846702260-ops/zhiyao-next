@@ -19,10 +19,10 @@ class L10nZh extends L10n {
   String get a11yRestoreNeedsGrant => '需要授权';
 
   @override
-  String get a11yRestoreNotice => '开启后，在系统设置里关掉无障碍会被自动打开；要关闭手机操控，请在 DSH Go 里关。';
+  String get a11yRestoreNotice => '开启后，在系统设置里关掉无障碍会被自动打开；要关闭手机操控，请在 知遥 里关。';
 
   @override
-  String get a11yRestoreForceStop => '被强制停止后，重新打开 DSH Go 才能恢复。';
+  String get a11yRestoreForceStop => '被强制停止后，重新打开 知遥 才能恢复。';
 
   @override
   String get a11yRestoreGrant => '授权并开启';
@@ -58,7 +58,7 @@ class L10nZh extends L10n {
   String get a11yRestoreCopied => '授权命令已复制';
 
   @override
-  String get accessPickTitle => '想让 DSH Go 帮你做哪些事';
+  String get accessPickTitle => '想让 知遥 帮你做哪些事';
 
   @override
   String get accessPickMessage => '选好后逐项开启';
@@ -203,7 +203,7 @@ class L10nZh extends L10n {
   String get accessPopupTitle => '允许后台弹出界面';
 
   @override
-  String get accessPopupWhy => '手机操控做完能回到 DSH Go';
+  String get accessPopupWhy => '手机操控做完能回到 知遥';
 
   @override
   String accessVivoPopupPath(String app) {
@@ -2900,7 +2900,7 @@ class L10nZh extends L10n {
   String get botsForumSubtitle => '提问、分享、找同好';
 
   @override
-  String get botsProjectHome => 'DSH Go 项目主页';
+  String get botsProjectHome => '知遥 项目主页';
 
   @override
   String get botsOpenSource => '开源项目';
@@ -3082,6 +3082,9 @@ class L10nZh extends L10n {
 
   @override
   String get botsPetSettings => '宠物设置';
+
+  @override
+  String get botsPetSpark => '小星';
 
   @override
   String get botsPetDeepy => 'Deepy 小鲸鱼';
@@ -5657,7 +5660,7 @@ class L10nZh extends L10n {
   String get companionAssistantChoose => '选择默认数字助理';
 
   @override
-  String get companionAssistantChooseHint => '在系统设置里把「DSH Go 小屋伙伴」设为默认助理，就能用手势或按键随时叫她。';
+  String get companionAssistantChooseHint => '在系统设置里把「知遥 小屋伙伴」设为默认助理，就能用手势或按键随时叫她。';
 
   @override
   String get companionAssistantSelected => '她已经是默认助理了，点这里可以换回别的。';
@@ -5857,7 +5860,7 @@ class L10nZh extends L10n {
   String get companionGreetEasterEgg => '刚才听见你在关于页敲了十下门……找到藏起来的船票啦？';
 
   @override
-  String get companionGreetStargazer => '哇，看到你给 DSH Go 点亮的那颗星星啦！有你在前面打光，深海一点都不黑了。';
+  String get companionGreetStargazer => '哇，看到你给 知遥 点亮的那颗星星啦！有你在前面打光，深海一点都不黑了。';
 
   @override
   String companionGreetWorkshopLikes(int total) {
@@ -8005,7 +8008,7 @@ class L10nZh extends L10n {
   String get companionNoticesHint => '你选的 App 来了通知，她看一眼，值得说的才开口';
 
   @override
-  String get companionNoticesNeedsAccess => '还差一步：允许 DSH Go 读取通知';
+  String get companionNoticesNeedsAccess => '还差一步：允许 知遥 读取通知';
 
   @override
   String get companionNoticesAllow => '去授权';
@@ -8582,7 +8585,7 @@ class L10nZh extends L10n {
   String get engineAccountFinishInBrowser => '在浏览器中完成登录';
 
   @override
-  String get engineAccountReturnToDsh => '登录完成后回到 DSH Go';
+  String get engineAccountReturnToDsh => '登录完成后回到 知遥';
 
   @override
   String get engineAccountFinishingSignIn => '正在完成登录';
@@ -11033,11 +11036,11 @@ class L10nZh extends L10n {
   String get fileSharingBannerExitOnly => '仅关闭维护模式';
 
   @override
-  String get fileSharingMountGuideTitle => '如何挂载 DSH Go 目录';
+  String get fileSharingMountGuideTitle => '如何挂载 知遥 目录';
 
   @override
   String get fileSharingMountGuideBody =>
-      '当前系统未提供原生文件选择器入口（常见于部分国产定制系统），请使用支持 SAF 的外部文件管理器手动挂载：\n\n1. 打开 MT 管理器或 Material Files\n2. 在侧边栏选择「添加本地存储」/「存储访问框架」\n3. 在列表中选择「DSH Go」对应的工作区或根目录完成授权\n\n提示：电脑通过 USB（MTP）连接手机时不会显示此目录；关闭上方开关后会立即断开旧书签权限。';
+      '当前系统未提供原生文件选择器入口（常见于部分国产定制系统），请使用支持 SAF 的外部文件管理器手动挂载：\n\n1. 打开 MT 管理器或 Material Files\n2. 在侧边栏选择「添加本地存储」/「存储访问框架」\n3. 在列表中选择「知遥」对应的工作区或根目录完成授权\n\n提示：电脑通过 USB（MTP）连接手机时不会显示此目录；关闭上方开关后会立即断开旧书签权限。';
 
   @override
   String get fileSharingMountGuideEnableFirst => '请先开启「开放工作区共享」或「Ubuntu 根目录（维护模式）」，再前往外部文件管理器挂载。';
@@ -11141,7 +11144,7 @@ class L10nZh extends L10n {
   String get harmonyPageUnavailable => '这个版本没有这个页面';
 
   @override
-  String get harmonyNotificationSettingsFailed => '没能打开系统设置。到「设置 → 通知和状态栏 → DSH Go」里开启';
+  String get harmonyNotificationSettingsFailed => '没能打开系统设置。到「设置 → 通知和状态栏 → 知遥」里开启';
 
   @override
   String get harmonySearchUnavailable => '这个版本没有这项功能';
@@ -11274,7 +11277,7 @@ class L10nZh extends L10n {
   String get harmonyLiveBlockedTitle => '系统没有允许进度通知';
 
   @override
-  String get harmonyLiveBlockedText => '在系统设置里为 DSH Go 打开通知';
+  String get harmonyLiveBlockedText => '在系统设置里为 知遥 打开通知';
 
   @override
   String get harmonyAlertsOffTitle => '提醒通知已关闭';
@@ -11414,6 +11417,73 @@ class L10nZh extends L10n {
   String get harmonyPluginVoiceUnavailable => '这台设备不能听你开口';
 
   @override
+  String get hermesChat => 'Hermes 聊天';
+
+  @override
+  String get hermesHint =>
+      '只影响「聊天」。请输入自管服务的 HTTPS 根地址和专用密钥。发送的新消息与会话记忆由该服务处理，请先确认模型费用、工具和技能授权。更换配置或关闭会清除本机临时对话，原聊天记录不迁移。';
+
+  @override
+  String get hermesAddress => 'HTTPS 根地址';
+
+  @override
+  String get hermesKey => '专用 API 密钥';
+
+  @override
+  String get hermesInvalid => '请检查 HTTPS 根地址和密钥，不要填写路径。';
+
+  @override
+  String get hermesStorage => '无法读取或保存安全设置，已暂停发送。';
+
+  @override
+  String get hermesEnable => '保存并启用';
+
+  @override
+  String get hermesDisable => '关闭并清除密钥';
+
+  @override
+  String get hermesAuth => 'Hermes 拒绝访问，请检查密钥和权限。';
+
+  @override
+  String get hermesProtocol => 'Hermes 未完成回复，请核对 Responses 接口或新建会话。';
+
+  @override
+  String get hermesOffline => 'Hermes 连接中断，结果未确认，未自动重发。';
+
+  @override
+  String get hermesNew => '新建 Hermes 对话';
+
+  @override
+  String get hermesCurrentChat => '当前对话';
+
+  @override
+  String get hermesCurrentChatOnly => '目前只显示当前对话，不列出历史 Hermes 会话。';
+
+  @override
+  String get hermesLegacyChat => '未启用 Hermes，沿用原聊天。';
+
+  @override
+  String get hermesConfigured => '已配置。连接仅在发送时检查。';
+
+  @override
+  String get hermesLoading => '正在读取设置…';
+
+  @override
+  String get hermesChatModel => '聊天模型';
+
+  @override
+  String get hermesModelDefault => '跟随 Hermes 默认模型';
+
+  @override
+  String get hermesModelNoRoutes => '服务端没有开放可选模型。';
+
+  @override
+  String get hermesModelListError => '暂时读不到 Hermes 的模型列表。';
+
+  @override
+  String get hermesModelUnavailable => '选中的模型已不可用，草稿未发送。请重新选择模型。';
+
+  @override
   String get hostDetailsConnectionType => '连接方式';
 
   @override
@@ -11546,7 +11616,7 @@ class L10nZh extends L10n {
   String get hubSettingsStorageAllow => '允许读写';
 
   @override
-  String get hubSettingsStorageDenied => '没有拿到存储权限。到系统设置里给 DSH Go 开启「所有文件访问」后再试';
+  String get hubSettingsStorageDenied => '没有拿到存储权限。到系统设置里给 知遥 开启「所有文件访问」后再试';
 
   @override
   String get hubSettingsRestartRequired => '重启引擎后生效';
@@ -11907,7 +11977,7 @@ class L10nZh extends L10n {
   String get hubTableTintNoneHint => '只剩网格线，最轻';
 
   @override
-  String get hubAbout => '关于 DSH Go';
+  String get hubAbout => '关于 Dsh ZhiYao';
 
   @override
   String get hubAboutAuthor => 'DSH Go 原作者';
@@ -11923,6 +11993,19 @@ class L10nZh extends L10n {
 
   @override
   String get hubAboutGithub => 'GitHub 主页';
+
+  @override
+  String get hubAboutForkTitle => '二创说明';
+
+  @override
+  String get hubAboutForkBody =>
+      'Dsh ZhiYao（知遥）基于开源项目 DSH Go 二次开发，旨在个人学习、技术探索与 DIY 实践，非原作者或 DeepSeek 官方版本。感谢原作者及开源社区的贡献。本项目遵循 AGPL-3.0，保留原作版权与第三方许可。';
+
+  @override
+  String get hubAboutForkUpstream => '原作 · DSH Go（ccch1mneyyy）';
+
+  @override
+  String get hubAboutForkThis => '二创 · Dsh ZhiYao（1846702260-ops）';
 
   @override
   String get hubAboutNewVersion => '有新版本';
@@ -11974,13 +12057,13 @@ class L10nZh extends L10n {
   String get hubHardwareEnterSendsHint => '开启后，Shift+Enter 换行。屏幕键盘仍换行；Ctrl/⌘+Enter 始终可发送。';
 
   @override
-  String get hubQuickPanel => '左滑快捷入口';
+  String get hubQuickPanel => '快捷入口';
 
   @override
   String get hubQuickPanelSwipe => '左滑打开';
 
   @override
-  String get hubQuickPanelSwipeHint => '在对话里从右向左滑。代码块、表格这些能横向滚动的内容不受影响。';
+  String get hubQuickPanelSwipeHint => '在对话里从屏幕右边沿向左滑。代码块、表格这些能横向滚动的内容不受影响。';
 
   @override
   String get hubQuickPanelItems => '显示的入口';
@@ -12005,7 +12088,7 @@ class L10nZh extends L10n {
   String get easterEggTicketTitle => '你敲开了烟囱底下的暗门';
 
   @override
-  String get easterEggTicketBody => '谢谢你一路点到这里。DSH Go 是一条在手机里自己游起来的小飞鱼，愿它陪你把奇思妙想都变成现实。';
+  String get easterEggTicketBody => '谢谢你一路点到这里。知遥 是一条在手机里自己游起来的小飞鱼，愿它陪你把奇思妙想都变成现实。';
 
   @override
   String get easterEggTicketFirstEcho => '相逢日';
@@ -12062,10 +12145,10 @@ class L10nZh extends L10n {
   String get easterEggBadgeVoyagerTitle => '远海造访者';
 
   @override
-  String get easterEggBadgeVoyagerDesc => '造访过 chimneys.ai 海岸，或连接过远方主机';
+  String get easterEggBadgeVoyagerDesc => '造访过原作 DSH Go 项目页，或连接过远方主机';
 
   @override
-  String get easterEggBadgeVoyagerHint => '线索：点开上方 chimneys.ai 逛逛，或连接一台远程主机';
+  String get easterEggBadgeVoyagerHint => '线索：点开上方「原作 · DSH Go」逛逛，或连接一台远程主机';
 
   @override
   String get easterEggBadgeWorkshopTitle => '工坊创作者';
@@ -12081,7 +12164,7 @@ class L10nZh extends L10n {
 
   @override
   String stargazerBadgeDesc(String login) {
-    return '在 GitHub 为 DSH Go 点亮星光 · 已镌刻 @$login';
+    return '在 GitHub 为 知遥 点亮星光 · 已镌刻 @$login';
   }
 
   @override
@@ -12183,10 +12266,10 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取你的全球鲸屿编号';
+  String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取原作 DSH Go 发放的鲸屿编号';
 
   @override
-  String get whaleIslandOneTapStarCta => '一键前往点 Star，领取我的专属鲸屿';
+  String get whaleIslandOneTapStarCta => '去原作 DSH Go 点 Star，领取鲸屿编号';
 
   @override
   String whaleIslandVerifyNowSignedIn(String login) {
@@ -12200,7 +12283,7 @@ class L10nZh extends L10n {
   String get whaleIslandReturnGuideSignedIn => '点完 Star 切回应用，将自动为你核验并刻上专属编号';
 
   @override
-  String get whaleIslandReturnGuideSignIn => '点完 Star 回来后，一步连接 GitHub 即可领取全球唯一编号';
+  String get whaleIslandReturnGuideSignIn => '点完原作 Star 回来后，一步连接 GitHub 即可领取原作发放的编号';
 
   @override
   String whaleIslandDaysTogether(int days) {
@@ -12260,10 +12343,10 @@ class L10nZh extends L10n {
   String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => '点 Star 领取专属编号';
+  String get whaleIslandSettingsEntryUnlit => '去原作点 Star 领取编号';
 
   @override
-  String get whaleIslandEntryValueUnlit => '点 Star 领取';
+  String get whaleIslandEntryValueUnlit => '去原作点 Star';
 
   @override
   String whaleIslandSettingsEntryLit(int serial) {
@@ -12328,7 +12411,7 @@ class L10nZh extends L10n {
   String get iosSaveToFiles => '存到「文件」';
 
   @override
-  String get iosFilesFolderHint => '文件 App 的 DSH Go 文件夹';
+  String get iosFilesFolderHint => '文件 App 的 知遥 文件夹';
 
   @override
   String get iosSavingToFiles => '正在存到「文件」…';
@@ -12340,7 +12423,7 @@ class L10nZh extends L10n {
   String get iosEnableBanners => '横幅不弹时，到系统设置打开「横幅」';
 
   @override
-  String get iosNotificationSettingsFailed => '没能打开系统设置。到「设置 → DSH Go → 通知」里开启';
+  String get iosNotificationSettingsFailed => '没能打开系统设置。到「设置 → 知遥 → 通知」里开启';
 
   @override
   String get iosVoiceSystemHint => '使用系统的语音识别';
@@ -12810,7 +12893,7 @@ class L10nZh extends L10n {
   String get iconShortcutAdd => '添加到桌面';
 
   @override
-  String get iconShortcutNote => '系统不允许把桌面图标换成任意图片，这里会另放一个打开 DSH Go 的快捷方式；部分桌面会在它的角上加一个小标';
+  String get iconShortcutNote => '系统不允许把桌面图标换成任意图片，这里会另放一个打开 知遥 的快捷方式；部分桌面会在它的角上加一个小标';
 
   @override
   String get iconShortcutAdded => '已添加到桌面';
@@ -12819,7 +12902,7 @@ class L10nZh extends L10n {
   String get iconShortcutConfirm => '在弹出的窗口里确认';
 
   @override
-  String get iconShortcutNoDialog => '没有弹窗？在系统设置里允许 DSH Go 创建桌面快捷方式';
+  String get iconShortcutNoDialog => '没有弹窗？在系统设置里允许 知遥 创建桌面快捷方式';
 
   @override
   String get iconShortcutSettings => '去设置';
@@ -13048,7 +13131,7 @@ class L10nZh extends L10n {
   String get liveBlockedTitle => '实时活动权限未开';
 
   @override
-  String get liveBlockedText => '请到系统设置为 DSH Go 开启「实时活动」（部分机型叫「流体云」）。';
+  String get liveBlockedText => '请到系统设置为 知遥 开启「实时活动」（部分机型叫「流体云」）。';
 
   @override
   String get liveStop => '停止';
@@ -13066,7 +13149,7 @@ class L10nZh extends L10n {
   String get liveIosUnsupported => '需要 iOS 16.2 或更高版本';
 
   @override
-  String get liveIosBlockedText => '在「设置」→「DSH Go」里打开「实时活动」';
+  String get liveIosBlockedText => '在「设置」→「知遥」里打开「实时活动」';
 
   @override
   String get localeTitle => '语言';
@@ -13217,7 +13300,7 @@ class L10nZh extends L10n {
 
   @override
   String get marketDisclaimerBody =>
-      '第三方插件由各自的开发者提交和维护。收录、上架或通过自动检查不代表 DSH Go 官方推荐，也不保证插件的安全性、隐私保护或兼容性。插件内的外部链接、推广及付费服务不是 DSH Go 官方服务。\n\n插件可能联网、加载远程内容，或在其运行权限范围内读取、修改或传输数据。安装或更新前，请核对开发者、插件来源、所需权限和隐私说明。不要向不可信的插件提供密码、API 密钥或其他敏感信息，也不要通过不明链接登录或付款。\n\n第三方开发者依法对其插件及服务承担相应责任。本声明不限制用户依法享有的权利，也不免除 DSH Go 依法应承担的责任。发现异常时，请停用插件并通过项目反馈渠道提交插件名称、版本和问题描述。请勿附带密钥或未脱敏的日志。';
+      '第三方插件由各自的开发者提交和维护。收录、上架或通过自动检查不代表 知遥 官方推荐，也不保证插件的安全性、隐私保护或兼容性。插件内的外部链接、推广及付费服务不是 知遥 官方服务。\n\n插件可能联网、加载远程内容，或在其运行权限范围内读取、修改或传输数据。安装或更新前，请核对开发者、插件来源、所需权限和隐私说明。不要向不可信的插件提供密码、API 密钥或其他敏感信息，也不要通过不明链接登录或付款。\n\n第三方开发者依法对其插件及服务承担相应责任。本声明不限制用户依法享有的权利，也不免除 知遥 依法应承担的责任。发现异常时，请停用插件并通过项目反馈渠道提交插件名称、版本和问题描述。请勿附带密钥或未脱敏的日志。';
 
   @override
   String get marketDisclaimerLeave => '暂不进入';
@@ -13229,7 +13312,7 @@ class L10nZh extends L10n {
   String get marketSectionOfficial => '官方';
 
   @override
-  String get marketSectionAdapted => '适配 DSH Go';
+  String get marketSectionAdapted => '适配 知遥';
 
   @override
   String get marketSectionAll => '全部';
@@ -13247,7 +13330,7 @@ class L10nZh extends L10n {
   String get marketTierOfficial => '官方';
 
   @override
-  String get marketTierAdapted => '适配 DSH Go';
+  String get marketTierAdapted => '适配 知遥';
 
   @override
   String get marketRiskMedium => '中风险';
@@ -13292,10 +13375,10 @@ class L10nZh extends L10n {
   String get marketFlagObfuscatedBody => '有压缩或混淆过的大文件，看不出它做什么';
 
   @override
-  String get marketFlagNotAdapted => '未适配 DSH Go';
+  String get marketFlagNotAdapted => '未适配 知遥';
 
   @override
-  String get marketFlagNotAdaptedBody => '没有声明 DSH Go 原生协议，在 App 里没有原生界面';
+  String get marketFlagNotAdaptedBody => '没有声明 知遥 原生协议，在 App 里没有原生界面';
 
   @override
   String get marketFlagOtherBody => '自动检查报告的其他特征';
@@ -13331,11 +13414,11 @@ class L10nZh extends L10n {
   String get marketPinnedVersion => '锁定版本';
 
   @override
-  String get marketRequiresApp => '需要 DSH Go';
+  String get marketRequiresApp => '需要 知遥';
 
   @override
   String marketNeedsApp(String version) {
-    return '需要 DSH Go $version 或更高版本';
+    return '需要 知遥 $version 或更高版本';
   }
 
   @override
@@ -14085,6 +14168,144 @@ class L10nZh extends L10n {
   String get modeStartup => '启动时进入';
 
   @override
+  String get museProgress => '查看上次回执';
+
+  @override
+  String get museUnavailable => '当前未启用项目只读查询，未发单。可查看上次回执。';
+
+  @override
+  String get museFixedConfirm => '仅查询下列 DSH 会话预授权的项目进展快照，不发送聊天记录。';
+
+  @override
+  String get museChatUnavailable => '当前 DSH 未提供聊天能力，未转交工作。';
+
+  @override
+  String get museCheck => '只读查询当前工作会话的最近请求与回执。不会启动新任务。';
+
+  @override
+  String get museSend => '交给工作';
+
+  @override
+  String get museConfirm => '仅将这条消息交给以下工作会话，沿用它的工具权限。';
+
+  @override
+  String get museHint => '聊天不调用工具。用「工作：」开头发工作请求。';
+
+  @override
+  String get museOffline => '请先连接 DSH 并选择工作会话。';
+
+  @override
+  String get museUnknown => '暂未核实原任务，未自动重发。';
+
+  @override
+  String get museError => '聊天未完成，请检查 DSH 连接与聊天模型。';
+
+  @override
+  String get museRunning => '工作进行中';
+
+  @override
+  String get museCompleted => 'DSH 已结束本轮';
+
+  @override
+  String get museFailed => '工作未完成';
+
+  @override
+  String get museNew => '新建聊天';
+
+  @override
+  String get museSession => '工作会话';
+
+  @override
+  String get museReceipt => '原请求';
+
+  @override
+  String get museNoTask => '该工作会话中尚无可核对的请求。';
+
+  @override
+  String get museShared => '同一轮包含多个请求，请在工作页核对结果。';
+
+  @override
+  String get musePending => '等待 DSH 回执';
+
+  @override
+  String get museWorkPrefix => '工作：';
+
+  @override
+  String get navAppearanceEffects => '外观效果';
+
+  @override
+  String get navHeaderBlur => '顶栏渐进模糊';
+
+  @override
+  String get navOverview => '总览';
+
+  @override
+  String get navChat => '工作';
+
+  @override
+  String get navCompanion => '聊天';
+
+  @override
+  String get navPages => '页面';
+
+  @override
+  String get navOverviewHost => '主机';
+
+  @override
+  String get navHostConnected => '已连接';
+
+  @override
+  String get navHostConnecting => '连接中';
+
+  @override
+  String get navHostOffline => '离线';
+
+  @override
+  String get navHostNotConnected => '未连接';
+
+  @override
+  String get navOverviewOfflineHint => '主机没连上时只显示已有信息，不重试、不自动连接。';
+
+  @override
+  String get navOverviewRecent => '最近会话';
+
+  @override
+  String get navOverviewRecentEmpty => '这台主机上还没有会话，先开一个。';
+
+  @override
+  String get navOverviewQuick => '常用入口';
+
+  @override
+  String get navOverviewQuickEmpty => '还没有常用入口，可在「设置 › 界面 › 快捷入口」里添加。';
+
+  @override
+  String get navCompanionRoomHint => '她的房间、她的主动开口，都在伙伴小屋里。';
+
+  @override
+  String get navCompanionPetHint => '角色、动画、大小与位置。';
+
+  @override
+  String get navCompanionInitiative => '主动发起';
+
+  @override
+  String get navCompanionInitiativeHint => '是否让她先开口、什么时候开口，在伙伴小屋里设置。本页不会自动触发消息、托管或心跳。';
+
+  @override
+  String get navSwipeToolbar => '上滑显示快捷工具栏';
+
+  @override
+  String get navHoldToAdd => '长按 2 秒添加入口';
+
+  @override
+  String get navQuickPillsAdd => '添加入口';
+
+  @override
+  String get navQuickPillsHint => '在「设置 › 界面 › 快捷入口」里增删和排序';
+
+  @override
+  String get navCompanionFooter => '这一页只是入口：不新建记忆、不建聊天存储、不自动在线、不调模型。';
+
+  @override
   String get nearbyThisChat => '本对话';
 
   @override
@@ -14619,7 +14840,7 @@ class L10nZh extends L10n {
   String get phoneDndEnabled => '不打扰模式已启用';
 
   @override
-  String get phoneDndShizukuPermissionFailed => '未获授权，请在 Shizuku「应用管理」里允许 DSH Go';
+  String get phoneDndShizukuPermissionFailed => '未获授权，请在 Shizuku「应用管理」里允许 知遥';
 
   @override
   String get phoneDndPairedConnect => '配对成功，点「连接」';
@@ -14724,7 +14945,7 @@ class L10nZh extends L10n {
   String get phoneDndRootConnected => 'root 已连上。断开后需回这里重选；若在「更多设置」开启「保持 root 通道」，断开时会自动重新申请。';
 
   @override
-  String get phoneDndRootConnectedKept => 'root 已连上，断开后 DSH Go 会自动重新申请。';
+  String get phoneDndRootConnectedKept => 'root 已连上，断开后 知遥 会自动重新申请。';
 
   @override
   String get phoneDndRootRetry => '重新申请 root 授权';
@@ -14739,10 +14960,10 @@ class L10nZh extends L10n {
   String get phoneDndStartShizuku => '打开 Shizuku，连着 Wi‑Fi 按「通过无线调试启动」走一遍，回来后会自动刷新。';
 
   @override
-  String get phoneDndGrantShizukuHint => 'Shizuku 已在运行，还要给 DSH Go 授权。';
+  String get phoneDndGrantShizukuHint => 'Shizuku 已在运行，还要给 知遥 授权。';
 
   @override
-  String get phoneDndGrantShizuku => '授权给 DSH Go';
+  String get phoneDndGrantShizuku => '授权给 知遥';
 
   @override
   String get phoneDndShizukuAllSet => 'Shizuku 已启动并授权，接下来连接后台屏。';
@@ -14754,7 +14975,7 @@ class L10nZh extends L10n {
   String get phoneDndShizukuRunning => 'Shizuku 正在运行';
 
   @override
-  String get phoneDndShizukuGranted => '已授权给 DSH Go';
+  String get phoneDndShizukuGranted => '已授权给 知遥';
 
   @override
   String get phoneDndShizukuCompatibility => '这版 Android 与官方版 Shizuku 存在兼容问题。';
@@ -14862,7 +15083,7 @@ class L10nZh extends L10n {
   String get phoneOpenAccessibilityFailed => '打不开系统设置，请到「设置 → 无障碍」里找到 DSH';
 
   @override
-  String get phoneOpenAppInfoFailed => '打不开应用信息，请到「设置 → 应用」里找到 DSH Go';
+  String get phoneOpenAppInfoFailed => '打不开应用信息，请到「设置 → 应用」里找到 知遥';
 
   @override
   String get phoneStopFailed => '没能停止，可以点悬浮条或通知上的「停止」';
@@ -15111,13 +15332,13 @@ class L10nZh extends L10n {
   String get phoneRestrictedMenuStep => '点右上角三个点，选「允许受限制的设置」并验证锁屏密码。';
 
   @override
-  String get phoneRestrictedTryOverlay => '先在「悬浮窗」里点一次 DSH Go 开关，弹出「受限制的设置」后点「确定」——这步做完才会出现下方选项。';
+  String get phoneRestrictedTryOverlay => '先在「悬浮窗」里点一次 知遥 开关，弹出「受限制的设置」后点「确定」——这步做完才会出现下方选项。';
 
   @override
-  String get phoneRestrictedBackOverlay => '回到「悬浮窗」设置，打开 DSH Go。';
+  String get phoneRestrictedBackOverlay => '回到「悬浮窗」设置，打开 知遥。';
 
   @override
-  String get phoneRestrictedHuaweiOverlay => '华为 HarmonyOS 4 及更早版本通常无需此步，直接去「悬浮窗」开启 DSH Go 即可。';
+  String get phoneRestrictedHuaweiOverlay => '华为 HarmonyOS 4 及更早版本通常无需此步，直接去「悬浮窗」开启 知遥 即可。';
 
   @override
   String get phoneRestrictedHuaweiAccessibility => '华为 HarmonyOS 4 及更早版本通常无需此步，直接去「无障碍」开启 DSH 即可。';
@@ -15603,7 +15824,7 @@ class L10nZh extends L10n {
   String get phoneControlEnabledPending => '已开启，引擎启动后生效';
 
   @override
-  String get phoneReturnAfterDone => '完成后返回 DSH Go';
+  String get phoneReturnAfterDone => '完成后返回 知遥';
 
   @override
   String get phoneReturnAfterDoneHint => '收起悬浮条，回到对话看结果';
@@ -16165,13 +16386,13 @@ class L10nZh extends L10n {
   String get phoneBackgroundGuideSubtitle => '让确认卡和任务结果及时出现';
 
   @override
-  String get phoneBackgroundGuideBody => '需要确认时会弹出 DSH Go 卡片；卡片不可用则发通知或切回 App。\n\n请在系统设置里允许手机操控通知与弹出提醒。';
+  String get phoneBackgroundGuideBody => '需要确认时会弹出 知遥 卡片；卡片不可用则发通知或切回 App。\n\n请在系统设置里允许手机操控通知与弹出提醒。';
 
   @override
   String get phoneBackgroundOemHint => '建议在系统权限页开启「后台弹出界面」（如有，名称因机型而异），可让任务结束后更顺畅地自动返回。';
 
   @override
-  String get phoneBackgroundReturnHint => '若任务结束没自动切回，点通知「任务完成 · 查看结果」即可；若系统屏蔽了通知或后台弹出，需手动切回 DSH Go。';
+  String get phoneBackgroundReturnHint => '若任务结束没自动切回，点通知「任务完成 · 查看结果」即可；若系统屏蔽了通知或后台弹出，需手动切回 知遥。';
 
   @override
   String get phoneBackgroundGotIt => '知道了';
@@ -16183,7 +16404,7 @@ class L10nZh extends L10n {
   String get phoneBackgroundNotificationBlocked => '请允许手机操控通知的弹出提醒';
 
   @override
-  String get phonePrivilegedUpgrade => '当前版本暂不支持该特权通道，请更新 DSH Go。';
+  String get phonePrivilegedUpgrade => '当前版本暂不支持该特权通道，请更新 知遥。';
 
   @override
   String get phonePrivilegedSui => 'Sui';
@@ -16216,11 +16437,11 @@ class L10nZh extends L10n {
   String get phonePrivilegedSuggested => '建议';
 
   @override
-  String get phonePrivilegedRootRiskTitle => '给 DSH Go root 权限？';
+  String get phonePrivilegedRootRiskTitle => '给 知遥 root 权限？';
 
   @override
   String get phonePrivilegedRootRiskBody =>
-      'Magisk、KernelSU 或 APatch 将弹出授权。允许后，DSH Go 以 root 运行后台服务。\n\n仅开启「保持 root 通道」时，断开或重启后才自动重新申请。';
+      'Magisk、KernelSU 或 APatch 将弹出授权。允许后，知遥 以 root 运行后台服务。\n\n仅开启「保持 root 通道」时，断开或重启后才自动重新申请。';
 
   @override
   String phoneKeepTitle(String mode) {
@@ -16235,13 +16456,13 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get phoneKeepRootDescription => '断开、重开 App 或重启手机后，DSH Go 会自己再向 root 管理器申请；给不给仍由管理器决定。';
+  String get phoneKeepRootDescription => '断开、重开 App 或重启手机后，知遥 会自己再向 root 管理器申请；给不给仍由管理器决定。';
 
   @override
-  String get phoneKeepSharedDescription => '断开、重开 App 或重启手机后，DSH Go 用已有的授权自己连回去，不会替你申请授权。';
+  String get phoneKeepSharedDescription => '断开、重开 App 或重启手机后，知遥 用已有的授权自己连回去，不会替你申请授权。';
 
   @override
-  String get phoneKeepAdbDescription => '断开、重开 App 或重启手机后，DSH Go 用已有的配对在 Wi‑Fi 下自己连回去；有「自动恢复无障碍」的权限时，还会试着打开一次无线调试。';
+  String get phoneKeepAdbDescription => '断开、重开 App 或重启手机后，知遥 用已有的配对在 Wi‑Fi 下自己连回去；有「自动恢复无障碍」的权限时，还会试着打开一次无线调试。';
 
   @override
   String get phoneKeepRestoring => '正在重新连接';
@@ -16760,7 +16981,7 @@ class L10nZh extends L10n {
   String get phoneModeAutoNoteTitle => '这些仍由你来操作';
 
   @override
-  String get phoneModeAutoNote => '系统设置和权限页面、密码和验证码、DSH Go 自身仍由你来操作；银行、支付类 App 默认不碰，可在设置里调整。';
+  String get phoneModeAutoNote => '系统设置和权限页面、密码和验证码、知遥 自身仍由你来操作；银行、支付类 App 默认不碰，可在设置里调整。';
 
   @override
   String get phoneModeAutoUnlockNote => '如需让 AI 操作系统设置、密码等，可在 设置 › 手机操控 › 解除限制 中开启。';
@@ -16778,7 +16999,7 @@ class L10nZh extends L10n {
   String get phoneYoursSecrets => '密码和验证码';
 
   @override
-  String get phoneYoursOwnApp => 'DSH Go 自身';
+  String get phoneYoursOwnApp => '知遥 自身';
 
   @override
   String get phoneYoursDenyList => '应用名单里「不碰」的 App，默认含银行、支付类';
@@ -16802,10 +17023,10 @@ class L10nZh extends L10n {
   String get phoneUnlockSecretsHint => '填写密码、验证码和支付密码';
 
   @override
-  String get phoneUnlockOwnApp => 'DSH Go 自身';
+  String get phoneUnlockOwnApp => '知遥 自身';
 
   @override
-  String get phoneUnlockOwnAppHint => '读取和打开 DSH Go 的界面';
+  String get phoneUnlockOwnAppHint => '读取和打开 知遥 的界面';
 
   @override
   String get phoneUnlockBusy => '任务进行中，结束后才能开启';
@@ -16838,7 +17059,7 @@ class L10nZh extends L10n {
   String get phoneUnlockConfirmSecretsTitle => '允许 AI 填写密码和验证码？';
 
   @override
-  String get phoneUnlockConfirmOwnAppTitle => '允许 AI 读取 DSH Go 自身？';
+  String get phoneUnlockConfirmOwnAppTitle => '允许 AI 读取 知遥 自身？';
 
   @override
   String get phoneUnlockCanTitle => '开启后，AI 可以';
@@ -16880,10 +17101,10 @@ class L10nZh extends L10n {
   String get phoneUnlockSecretsRisk2 => '可能完成你并不想要的付款或转账';
 
   @override
-  String get phoneUnlockOwnAppCan1 => '打开 DSH Go 的页面；点按和输入仍然不允许';
+  String get phoneUnlockOwnAppCan1 => '打开 知遥 的页面；点按和输入仍然不允许';
 
   @override
-  String get phoneUnlockOwnAppCan2 => '读取 DSH Go 界面上的对话和设置';
+  String get phoneUnlockOwnAppCan2 => '读取 知遥 界面上的对话和设置';
 
   @override
   String get phoneUnlockOwnAppRisk1 => '这些界面里的文字可能夹带误导 AI 的指令';
@@ -16898,7 +17119,7 @@ class L10nZh extends L10n {
   String get phoneUnlockDisclaimer2 => 'AI 可能被网页、消息或文件中的内容误导。';
 
   @override
-  String get phoneUnlockDisclaimer3 => '由此造成的账号、资金、数据或设备损失由你自行承担，DSH Go 及其开发者不承担责任。';
+  String get phoneUnlockDisclaimer3 => '由此造成的账号、资金、数据或设备损失由你自行承担，知遥 及其开发者不承担责任。';
 
   @override
   String get phoneUnlockDisclaimer4 => '建议只在需要时临时开启，用完关闭。';
@@ -17417,7 +17638,7 @@ class L10nZh extends L10n {
   String get pluginsFileWriteFailed => '没能写入文件';
 
   @override
-  String get pluginsProfileTitle => 'DSH Go 配置';
+  String get pluginsProfileTitle => '知遥 配置';
 
   @override
   String get pluginsGistTokenInvalid => 'GitHub 令牌无效或没有 Gist 权限';
@@ -18001,7 +18222,7 @@ class L10nZh extends L10n {
   String get pluginsNotifications => '通知';
 
   @override
-  String get pluginsNotificationSettingsFailed => '打不开系统设置，请前往「设置 › 应用 › DSH Go › 通知」开启';
+  String get pluginsNotificationSettingsFailed => '打不开系统设置，请前往「设置 › 应用 › 知遥 › 通知」开启';
 
   @override
   String get pluginsSystemNotificationsOff => '系统通知已关闭';
@@ -18255,7 +18476,7 @@ class L10nZh extends L10n {
   String get pluginsShareOpenFailed => '没能打开这个分享码';
 
   @override
-  String get pluginsPluginShareTitle => 'DSH Go 插件';
+  String get pluginsPluginShareTitle => '知遥 插件';
 
   @override
   String get pluginsShareSheetOpenFailed => '没能打开分享';
@@ -18628,7 +18849,7 @@ class L10nZh extends L10n {
 
   @override
   String plugslotsIssueNeedsApp(String version) {
-    return '需要 DSH Go $version 或更新版本';
+    return '需要 知遥 $version 或更新版本';
   }
 
   @override
@@ -18980,6 +19201,96 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get privateCloudTitle => '知遥账号与共享记忆';
+
+  @override
+  String get privateCloudServer => '私人服务器 HTTPS 地址';
+
+  @override
+  String get privateCloudUser => '账号';
+
+  @override
+  String get privateCloudPassword => '密码';
+
+  @override
+  String get privateCloudDevice => '本机名称';
+
+  @override
+  String get privateCloudLogin => '登录';
+
+  @override
+  String get privateCloudLogout => '退出本机';
+
+  @override
+  String get privateCloudSync => '刷新';
+
+  @override
+  String get privateCloudError => '连接失败，请检查服务器和网络后刷新';
+
+  @override
+  String get privateCloudConflict => '记录已被修改或删除，请刷新后重新编辑';
+
+  @override
+  String get privateCloudInvalid => '请检查地址、账号、密码和设备名称';
+
+  @override
+  String get privateCloudEnable => '允许当前主机使用共享记忆';
+
+  @override
+  String get privateCloudHint => '开启后，相关条目会随普通聊天发给此主机和模型，并保存在聊天记录中。撤销或删除仅影响后续发送。离线时跳过共享记忆。';
+
+  @override
+  String get privateCloudWait => '请先连接并信任目标主机';
+
+  @override
+  String get privateCloudMemory => '长期记忆';
+
+  @override
+  String get privateCloudPreference => '用户偏好';
+
+  @override
+  String get privateCloudTask => '任务进度';
+
+  @override
+  String get privateCloudDevices => '已登录设备';
+
+  @override
+  String get privateCloudHosts => '本机授权的主机';
+
+  @override
+  String get privateCloudRemove => '删除';
+
+  @override
+  String get privateCloudRevoke => '撤销授权';
+
+  @override
+  String get privateCloudSave => '保存到私人云';
+
+  @override
+  String get privateCloudCancel => '取消';
+
+  @override
+  String get privateCloudNew => '添加条目';
+
+  @override
+  String get privateCloudCopy => '复制到共享记忆';
+
+  @override
+  String get privateCloudCopyHint => '这是独立副本，之后需要分别修改或删除。';
+
+  @override
+  String get privateCloudConfirm => '确认此操作？';
+
+  @override
+  String get privateCloudCurrent => '当前设备';
+
+  @override
+  String get privateCloudLocal => '清除此设备登录信息';
+
+  @override
+  String get privateCloudExpired => '登录已失效，请重新登录';
+
+  @override
   String get pullRequestRowTitle => 'PR';
 
   @override
@@ -19286,7 +19597,7 @@ class L10nZh extends L10n {
   String get remoteErrHostNotOwned => '主机不在你的 DSH Remote 账号下';
 
   @override
-  String get remoteErrUpdateNeeded => '版本不匹配，请更新 DSH Go 和主机上的远程插件';
+  String get remoteErrUpdateNeeded => '版本不匹配，请更新 知遥 和主机上的远程插件';
 
   @override
   String get remoteErrVersionIncompatible => '主机上的 DSH 或远程插件需要更新';
@@ -20991,6 +21302,90 @@ class L10nZh extends L10n {
   String get execHostErrUnavailable => '连不上这台电脑';
 
   @override
+  String get cloudErrTokenEmpty => '云主机登录凭据为空，请重新填写启动令牌';
+
+  @override
+  String get cloudErrTokenInvalid => '云主机登录凭据无效或已过期';
+
+  @override
+  String get cloudErrRefused => '云主机拒绝访问，请检查 --trusted-host 与 Cloudflare Access';
+
+  @override
+  String get cloudErrAccessRedirect => '云主机被 Cloudflare Access 拦截，App 无法完成浏览器登录';
+
+  @override
+  String get cloudErrHandshake => '云主机握手失败，请检查路径、--trusted-host 或 Cloudflare Access';
+
+  @override
+  String get cloudErrUnreachable => '云主机不可达，请检查域名、网络或隧道状态';
+
+  @override
+  String get cloudErrSessionExpired => '云主机会话已失效';
+
+  @override
+  String get remoteCloudHosts => '自有云主机';
+
+  @override
+  String get remoteAddCloudHost => '添加云主机';
+
+  @override
+  String get remoteEditCloudHost => '编辑云主机';
+
+  @override
+  String get remoteCloudHostIntro => '通过 Cloudflare Tunnel 连接你自有服务器上的 DSH';
+
+  @override
+  String get remoteCloudDomain => '域名';
+
+  @override
+  String get remoteCloudDomainHint => 'dsh.example.com';
+
+  @override
+  String get remoteCloudDomainRequired => '请填写域名';
+
+  @override
+  String get remoteCloudDomainInvalid => '只填域名，如 dsh.example.com（不带 https://、端口或路径）';
+
+  @override
+  String get remoteCloudPath => '路径';
+
+  @override
+  String get remoteCloudPathHelp => '与 dsh web --prefix 和 Cloudflare 路由一致，默认 /';
+
+  @override
+  String get remoteCloudPathInvalid => '路径需以 / 开头，且不能包含空格、? 或 #';
+
+  @override
+  String get remoteCloudToken => 'DSH 启动令牌';
+
+  @override
+  String get remoteCloudTokenHelp => '部署机 dsh web 启动链接中的 token，仅存于本机安全存储';
+
+  @override
+  String get remoteCloudTokenKeep => '已保存；留空则保留原令牌';
+
+  @override
+  String get remoteCloudTokenRequired => '请填写启动令牌';
+
+  @override
+  String get remoteCloudRequirements =>
+      '连接要求：部署机 dsh web 需用 --trusted-host 信任该域名，路径与 --prefix 一致；启用 Cloudflare Access 时 App 无法完成浏览器登录，会连接失败。隧道可达只说明 DSH 可达，不代表聊天 companion bridge 可用。';
+
+  @override
+  String get remoteCloudWebUnavailable => '自有云主机的网页版本轮未内置，请在浏览器访问该域名';
+
+  @override
+  String remoteConnectedCloud(String address) {
+    return '已连接 · 云主机 $address';
+  }
+
+  @override
+  String get remoteCloudDeleteBody => '将删除这台云主机的配置及手机上保存的启动令牌；主机上的 DSH 和对话不受影响。';
+
+  @override
+  String get remoteCloudShortLabel => '云';
+
+  @override
   String get remotePairEntry => '扫码配对电脑';
 
   @override
@@ -21009,7 +21404,7 @@ class L10nZh extends L10n {
   String get remotePairNeedsDeepSeek => '先登录 DeepSeek 账号';
 
   @override
-  String get remotePairNeedsDeepSeekBody => '请先在 DSH Go 登录 DeepSeek 账号。\n\n配对只附带账号 ID 来标记这台手机，不传密码、Cookie 或 Token。';
+  String get remotePairNeedsDeepSeekBody => '请先在 知遥 登录 DeepSeek 账号。\n\n配对只附带账号 ID 来标记这台手机，不传密码、Cookie 或 Token。';
 
   @override
   String get remotePairScanHint => '对准电脑 Remote 插件上的配对二维码';
@@ -21113,7 +21508,7 @@ class L10nZh extends L10n {
   String get remotePairScanAgain => '重新扫码';
 
   @override
-  String get remotePairErrInvalidCode => '这不是 DSH Go 的配对二维码';
+  String get remotePairErrInvalidCode => '这不是 知遥 的配对二维码';
 
   @override
   String get remotePairErrOtherServer => '这个二维码来自另一个 Remote 服务器';
@@ -21250,7 +21645,7 @@ class L10nZh extends L10n {
   String get riskPetOverlayTitle => '显示在其他应用上层？';
 
   @override
-  String get riskPetOverlayBody => '在系统设置给 DSH Go 开「显示在其他应用上层」，宠物就能跨 App 出现。';
+  String get riskPetOverlayBody => '在系统设置给 知遥 开「显示在其他应用上层」，宠物就能跨 App 出现。';
 
   @override
   String get riskPetOverlayAction => '去设置';
@@ -21266,19 +21661,19 @@ class L10nZh extends L10n {
 
   @override
   String askAiAboutApp(String question) {
-    return '关于 DSH Go App：$question';
+    return '关于 知遥 App：$question';
   }
 
   @override
   String askAiWithGuide(String question) {
-    return '关于 DSH Go App：$question\n请按附件里的使用说明回答。';
+    return '关于 知遥 App：$question\n请按附件里的使用说明回答。';
   }
 
   @override
-  String get askAiNoGuide => '这台主机没有 DSH Go 使用说明，回答可能不准确';
+  String get askAiNoGuide => '这台主机没有 知遥 使用说明，回答可能不准确';
 
   @override
-  String get askAiQuestionOverview => 'DSH Go 能做什么？我该从哪里开始？';
+  String get askAiQuestionOverview => '知遥 能做什么？我该从哪里开始？';
 
   @override
   String get askAiQuestionPhoneControl => '手机操控是怎么工作的？有什么风险？';
@@ -22164,6 +22559,10 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get shellOfficialForkNote =>
+      '本安装包由二创项目 Dsh ZhiYao（知遥）自行构建，不是上述官方渠道的发布版本。二创源码在 zhiyao-next（公开），iOS 发行在 zhiyao-next-releases（私有仓，需登录且有权限）。';
+
+  @override
   String get shellOfficialChannelsContinue => '我已了解，继续';
 
   @override
@@ -22173,7 +22572,7 @@ class L10nZh extends L10n {
   String get shellUsageTermsTitle => '开源许可与使用';
 
   @override
-  String get shellUsageTermsBody => 'DSH Go 是基于 DeepSeek Harness 的非官方开源应用（AGPL-3.0）。你所选的模型、远程主机和插件适用各自条款。';
+  String get shellUsageTermsBody => '知遥 是基于 DeepSeek Harness 的非官方开源应用（AGPL-3.0）。你所选的模型、远程主机和插件适用各自条款。';
 
   @override
   String get shellUsageDisclaimerTitle => '风险提示与免责声明';
@@ -22188,7 +22587,7 @@ class L10nZh extends L10n {
   String get shellUsagePrivacyBody => '引擎跑在本机不代表模型离线。云模型、远程主机和第三方插件可能由对应服务处理数据；开启读屏等功能后，相关内容也可能发给当前模型。';
 
   @override
-  String get shellUsagePrivacyStats => '匿名统计默认开启，不含对话、文件和账号信息，可在「设置 › 隐私与分享」关闭。';
+  String get shellUsagePrivacyStats => '匿名统计默认关闭。开启后只记录用量与错误，不含对话、文件和账号信息，可随时在「设置 › 隐私与分享」关闭。';
 
   @override
   String get shellUsagePrivacyAndroid =>
@@ -22842,7 +23241,7 @@ class L10nZh extends L10n {
 
   @override
   String shellSkillInstallPrompt(String skill) {
-    return '请在这台主机上安装 DSH Go 的界面技能 $skill：';
+    return '请在这台主机上安装 知遥 的界面技能 $skill：';
   }
 
   @override
@@ -23531,7 +23930,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get porchPairWaitingBody => '对方打开 DSH Go 就会回应，结成了会出现在邻居里';
+  String get porchPairWaitingBody => '对方打开 知遥 就会回应，结成了会出现在邻居里';
 
   @override
   String get porchPairRefused => '没结成';
@@ -23934,9 +24333,9 @@ class L10nZh extends L10n {
     String _temp0 = intl.Intl.pluralLogic(
       hours,
       locale: localeName,
-      other: '本鱼已经在 DSH Go 里陪你 $hours 个小时啦⁠~',
-      one: '本鱼已经在 DSH Go 里陪你一个小时啦⁠~',
-      zero: '本鱼已经在 DSH Go 里陪你半个小时啦⁠~',
+      other: '本鱼已经在 知遥 里陪你 $hours 个小时啦⁠~',
+      one: '本鱼已经在 知遥 里陪你一个小时啦⁠~',
+      zero: '本鱼已经在 知遥 里陪你半个小时啦⁠~',
     );
     return '$_temp0';
   }
@@ -23948,19 +24347,19 @@ class L10nZh extends L10n {
   String get starPromptPlea => '拜托你啦~ 这真的很重要！！';
 
   @override
-  String get starPromptBody2 => '看来你挺喜欢这里嘛！点个 Star 只要几秒钟，却能让更多人发现 DSH Go，本鱼也会更有干劲！';
+  String get starPromptBody2 => '看来你挺喜欢这里嘛！点个 Star 只要几秒钟，却能让更多人发现 知遥，本鱼也会更有干劲！';
 
   @override
   String get starPromptPlea2 => '就差你这一颗星星啦~';
 
   @override
-  String get starPromptBody3 => 'DSH Go 不收费、没有广告，全靠大家的 Star 让更多人看到。如果它帮到了你，就送本鱼一颗星星吧！';
+  String get starPromptBody3 => '知遥 不收费、没有广告，全靠大家的 Star 让更多人看到。如果它帮到了你，就送本鱼一颗星星吧！';
 
   @override
   String get starPromptPlea3 => '本鱼眼巴巴地等着呢~';
 
   @override
-  String get starPromptBody4 => '这么久了，本鱼一直都在。如果 DSH Go 已经成了你每天都会打开的 App，点个 Star 就是给作者最好的回礼。';
+  String get starPromptBody4 => '这么久了，本鱼一直都在。如果 知遥 已经成了你每天都会打开的 App，点个 Star 就是给作者最好的回礼。';
 
   @override
   String get starPromptPlea4 => '求求你啦，就点一下下~';
@@ -23981,13 +24380,13 @@ class L10nZh extends L10n {
   String get starPromptLater => '下次再说';
 
   @override
-  String get starSettingsTitle => '给 DSH Go 点个 star';
+  String get starSettingsTitle => '给 知遥 点个 star';
 
   @override
-  String get starMonthTitle => 'DSH Go 满月啦⁠~';
+  String get starMonthTitle => '知遥 满月啦⁠~';
 
   @override
-  String get starMonthBody => '公测一个月，DSH Go 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？';
+  String get starMonthBody => '公测一个月，知遥 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？';
 
   @override
   String get starMonthPlea => '已经有 3.5 万多位朋友点亮了星星，就差你这一颗啦⁠~ 一起助力 AI 普惠的梦想！';
@@ -24019,7 +24418,7 @@ class L10nZh extends L10n {
   String get phoneStartupPortNotReady => '已收到启动标记，但本机端口未就绪，请查看日志。';
 
   @override
-  String get stateDiagnosticsSubject => 'DSH Go 诊断包';
+  String get stateDiagnosticsSubject => '知遥 诊断包';
 
   @override
   String get stateStoragePermission => '没有存储权限，存不进「下载」';
@@ -25280,7 +25679,7 @@ class L10nZh extends L10n {
   String get systemActionsWaitingEngine => '已开启，等本机引擎启动';
 
   @override
-  String get systemActionsOffScreen => '已开启，回到 DSH Go 才能用';
+  String get systemActionsOffScreen => '已开启，回到 知遥 才能用';
 
   @override
   String get systemActionsConnecting => '正在连接';
@@ -25301,10 +25700,10 @@ class L10nZh extends L10n {
   String get systemActionsRemoteHint => '系统操作只在本机引擎的对话里有效';
 
   @override
-  String get systemActionsOnScreenTitle => '只在 DSH Go 在屏幕上时有效';
+  String get systemActionsOnScreenTitle => '只在 知遥 在屏幕上时有效';
 
   @override
-  String get systemActionsOnScreenBody => '系统限制后台执行这些操作。AI 打开别的应用后，需等你切回 DSH Go 才能继续。';
+  String get systemActionsOnScreenBody => '系统限制后台执行这些操作。AI 打开别的应用后，需等你切回 知遥 才能继续。';
 
   @override
   String get systemActionsCanTitle => '能做的';
@@ -25406,7 +25805,7 @@ class L10nZh extends L10n {
   String get systemActionsDisclosureWhenTitle => '什么时候做';
 
   @override
-  String get systemActionsDisclosureWhenBody => '仅在对话需要且 DSH Go 位于前台时执行。默认每次询问，「完全权限」对话除外。';
+  String get systemActionsDisclosureWhenBody => '仅在对话需要且 知遥 位于前台时执行。默认每次询问，「完全权限」对话除外。';
 
   @override
   String get systemActionsDisclosureWhoTitle => '发给谁';
@@ -25430,7 +25829,7 @@ class L10nZh extends L10n {
   String get systemActionsHandoffTitle => '轮到你来操作';
 
   @override
-  String get systemActionsHandoffNote => '处理完切回 DSH Go 点「继续」。「继续」仅代表你已确认，AI 看不到其他应用里的操作。';
+  String get systemActionsHandoffNote => '处理完切回 知遥 点「继续」。「继续」仅代表你已确认，AI 看不到其他应用里的操作。';
 
   @override
   String get systemActionsHandoffFailed => '操作未生效，如果提示还在请再点一次';
@@ -25457,7 +25856,7 @@ class L10nZh extends L10n {
   String get systemActionsResultUnsupported => '鸿蒙版不支持这个动作，没有执行。';
 
   @override
-  String get systemActionsResultOffScreen => 'DSH Go 不在屏幕上，没有执行。';
+  String get systemActionsResultOffScreen => '知遥 不在屏幕上，没有执行。';
 
   @override
   String get systemActionsResultUnavailable => '系统操作未开或暂连不上，未执行。请到「设置 → 系统操作」查看。';
@@ -26561,7 +26960,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get tavernStorybookMadeWith => '用 DSH Go 酒馆写成';
+  String get tavernStorybookMadeWith => '用 知遥 酒馆写成';
 
   @override
   String get tavernStorybookContents => '目录';
@@ -29414,7 +29813,7 @@ class L10nZh extends L10n {
   String get updateSettingsOpenFailed => '没能打开系统设置';
 
   @override
-  String get updateSettingsOpenFailedMessage => '到「设置 → 应用 → DSH Go」里允许「安装未知应用」，再回来安装。';
+  String get updateSettingsOpenFailedMessage => '到「设置 → 应用 → 知遥」里允许「安装未知应用」，再回来安装。';
 
   @override
   String get updateInstallCancelled => '已取消安装';
@@ -29495,7 +29894,7 @@ class L10nZh extends L10n {
   String get updateNoReleaseNotes => '这个版本没有写更新说明。';
 
   @override
-  String get updateInstallKeepsData => '安装时 DSH Go 会退出，对话和设置都会保留';
+  String get updateInstallKeepsData => '安装时 知遥 会退出，对话和设置都会保留';
 
   @override
   String get updateNoCompatiblePackage => '没有适合本机的安装包';
@@ -29530,7 +29929,7 @@ class L10nZh extends L10n {
   String get updateReadyToInstall => '校验通过，可以安装了。';
 
   @override
-  String get updateAllowInstall => '允许 DSH Go 安装应用';
+  String get updateAllowInstall => '允许 知遥 安装应用';
 
   @override
   String get updateAllowInstallMessage => '在系统设置里打开「安装未知应用」，回来后自动继续。';
@@ -29603,7 +30002,7 @@ class L10nZh extends L10n {
   String get usageStatsTitle => '发送匿名使用统计';
 
   @override
-  String get usageStatsSection => '改进 DSH Go';
+  String get usageStatsSection => '改进 知遥';
 
   @override
   String get usageStatsFooter => '仅统计功能次数、token 用量和设备/版本信息，不含对话、角色卡、文件和账号。不影响 Google ML Kit SDK 的统计。';
@@ -29612,7 +30011,7 @@ class L10nZh extends L10n {
   String get usageNoticeBody => '不含对话和个人信息，可随时关闭';
 
   @override
-  String get usageUpgradeNotice => '新增匿名使用统计，帮我们把 DSH Go 做得更好。\n不含对话和个人信息。';
+  String get usageUpgradeNotice => '新增匿名使用统计，帮我们把 知遥 做得更好。\n不含对话和个人信息。';
 
   @override
   String get usageV4Welcome => '按日汇总功能与模型用量，不含对话，可随时关闭。';
@@ -29628,6 +30027,9 @@ class L10nZh extends L10n {
 
   @override
   String get usageStatsAndroidFooter => '上报匿名功能统计（不含对话、文件和账号）。关闭后 Android 仅统计基础日活。';
+
+  @override
+  String get usageStatsNoEndpoint => '此构建未配置统计端点，不会向任何服务器发送数据。';
 
   @override
   String viewArtifactSaved(String value) {
@@ -30303,7 +30705,7 @@ class L10nZh extends L10n {
   String get viewTipKeyboard => '接了键盘：Ctrl+Enter 发送，连按两次 Esc 停止';
 
   @override
-  String get viewTipShareIn => '从别的 App 分享文字或图片给 DSH Go，直接开新对话';
+  String get viewTipShareIn => '从别的 App 分享文字或图片给 知遥，直接开新对话';
 
   @override
   String get viewTipShareSelect => '分享对话时长按再滑动，可以一次选中多条消息';
@@ -30540,7 +30942,7 @@ class L10nZh extends L10n {
 
   @override
   String viewContinueHeader(String value) {
-    return '> 分享的 DSH Go 对话 · $value\n';
+    return '> 分享的 知遥 对话 · $value\n';
   }
 
   @override
@@ -30594,7 +30996,7 @@ class L10nZh extends L10n {
 
   @override
   String viewShareLinkText(String first, String second) {
-    return '「$first」· DSH Go 对话\n$second';
+    return '「$first」· 知遥 对话\n$second';
   }
 
   @override
@@ -30611,7 +31013,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get viewShareFileHint => '在 DSH Go 里回放、接着聊';
+  String get viewShareFileHint => '在 知遥 里回放、接着聊';
 
   @override
   String get viewShareWebHint => '任何浏览器都能打开，不用联网';
@@ -30737,10 +31139,10 @@ class L10nZh extends L10n {
   String get viewShareProjectQr => '项目主页二维码';
 
   @override
-  String get viewShareBrandLine => '手机上的 DSH · 扫码获取';
+  String get viewShareBrandLine => '手机上的知遥 · 扫码获取';
 
   @override
-  String get viewShareBrandLineNoQr => '手机上的 DSH';
+  String get viewShareBrandLineNoQr => '手机上的知遥';
 
   @override
   String viewShareSteps(int count) {
@@ -32519,7 +32921,7 @@ class L10nZh extends L10n {
 
   @override
   String workshopMinApp(String version) {
-    return '需要 DSH Go $version 或更新的版本。';
+    return '需要 知遥 $version 或更新的版本。';
   }
 
   @override

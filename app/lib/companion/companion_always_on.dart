@@ -15,7 +15,6 @@ import '../state/phone_state.dart' show phoneChannelProvider;
 import 'companion_agent.dart';
 import 'companion_agent_task_ui.dart';
 import 'companion_float.dart';
-import 'companion_host_tasks.dart';
 import 'companion_initiative.dart';
 import 'companion_initiative_owner.dart';
 import 'companion_maps.dart';
@@ -631,7 +630,7 @@ class _ResidentUi
   @override
   bool get hasInvitation => false;
   @override
-  CompanionAgentTaskUi tasks({required bool Function() isCurrent}) => _ResidentTaskUi(isCurrent);
+  CompanionAgentTaskUi tasks({required bool Function() isCurrent}) => CompanionBackgroundTaskUi(isCurrent);
   @override
   void committed(String raw) {}
   @override
@@ -675,70 +674,6 @@ class _ResidentUi
   void retime(String ticketId, int? expiresAtMono) {}
   @override
   void rest(CompanionInitiativeEffect intent) {}
-}
-
-class _ResidentTaskUi implements CompanionAgentTaskUi {
-  _ResidentTaskUi(this.current);
-  final bool Function() current;
-  @override
-  bool get isCurrent => current();
-  @override
-  bool get mapIsCurrent => false;
-  @override
-  CompanionAgentSelectionRoute? get onSelectionRoute => null;
-  Never _openRoom() => throw const DshClosedException('Open the companion room to make this selection.');
-  @override
-  Future<String?> chooseDeadline(
-    List<String> choices, {
-    required bool Function() isCurrent,
-    CompanionAgentSelectionRoute? onRouteChanged,
-  }) async => _openRoom();
-  @override
-  Future<String?> chooseDirectory({
-    required String kind,
-    String? directoryHint,
-    required bool Function() isCurrent,
-    CompanionAgentSelectionRoute? onRouteChanged,
-  }) async => _openRoom();
-  @override
-  Future<MemoryRow?> chooseSavedDirectory(
-    List<MemoryRow> directories, {
-    required bool Function() isCurrent,
-    CompanionAgentSelectionRoute? onRouteChanged,
-  }) async => _openRoom();
-  @override
-  Future<MemoryRow?> chooseDrafts({
-    required CompanionMemoryStore store,
-    required String hostKey,
-    required DshClient? client,
-    required CompanionTasksCapability? capability,
-    required bool Function() isCurrent,
-    CompanionAgentSelectionRoute? onRouteChanged,
-    String? originalStoreId,
-  }) async => _openRoom();
-  @override
-  Future<({List<MemoryRow> inputs, MemoryRow outputDirectory})?> chooseReceipts({
-    required CompanionMemoryStore store,
-    required String hostKey,
-    required DshClient? client,
-    required CompanionTasksCapability? capability,
-    required bool Function() isCurrent,
-    CompanionAgentSelectionRoute? onRouteChanged,
-    String? originalStoreId,
-    List<MemoryRow>? keptInputs,
-    MemoryRow? keptOutput,
-  }) async => _openRoom();
-  @override
-  Future<CompanionMapSpec?> chooseMap(
-    CompanionMaps maps,
-    String address, {
-    required bool Function() isCurrent,
-    CompanionAgentSelectionRoute? onRouteChanged,
-  }) async => _openRoom();
-  @override
-  void accepted(MemoryRow task) {}
-  @override
-  void startForeground(List<CompanionNotesForegroundCapture> captures, {required bool Function() isCurrent}) {}
 }
 
 final class _ReplyUpdate {

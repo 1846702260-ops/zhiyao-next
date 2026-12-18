@@ -11,6 +11,10 @@ import 'support/fake_plugin_host.dart';
 PluginOperationResult _result(Map<String, Object?> json) => PluginOperationResult.fromJson(json);
 
 void main() {
+  // UsageStatsController 在 build 时会注册 AppLifecycleListener（usage 账本随
+  // 前后台切换统计），这需要 WidgetsBinding 已就绪；纯 Dart 测试默认没有。
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('failure copy', () {
     test('pnpm-missing differs for the phone and remote hosts', () {
       final result = _result(installResult(application: 'failed', kind: 'pnpm-missing'));

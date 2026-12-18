@@ -36,9 +36,9 @@ import 'adaptive/support.dart';
 const _phone = Size(390, 844);
 const _wide = Size(1280, 800);
 
-/// The panel on [_phone], with the conversation these tests have open: all it can have
-/// short of the 56 left for the chat.
-const _panelWidth = 334.0;
+/// The panel on [_phone]: no 灵动岛 at this status bar, so both drawers fall back to
+/// the same symmetric share (390 × 0.62 = 241.8), floored at the 244 its content needs.
+const _panelWidth = 244.0;
 
 /// At [_wide] the sidebar fits while 对话详情 is folded away.
 const _foldedDetail = LayoutPrefs(loaded: true, panelOpen: false);
@@ -87,7 +87,13 @@ Future<void> _swipe(WidgetTester tester, Offset from, Offset by, {int steps = 40
 /// The middle of the chat's message area on [_phone].
 const _chatMiddle = Offset(195, 420);
 
-Future<void> _swipeOpen(WidgetTester tester) => _swipe(tester, _chatMiddle, const Offset(-6, 0));
+/// 右侧 10% 里的起手点：只有从这里向内滑才唤快捷入口。
+const _rightEdge = Offset(374, 420);
+
+/// 左侧 10% 里的起手点：抽屉。
+const _leftEdge = Offset(14, 420);
+
+Future<void> _swipeOpen(WidgetTester tester) => _swipe(tester, _rightEdge, const Offset(-6, 0));
 
 Finder get _panel => find.byType(QuickPanel);
 Finder get _drawer => find.byType(SessionsDrawer);
@@ -134,7 +140,7 @@ void main() {
       await _pump(tester);
       expect(_panel, findsNothing);
 
-      final finger = await tester.startGesture(_chatMiddle);
+      final finger = await tester.startGesture(_rightEdge);
       await _move(tester, finger, const Offset(-6, 0));
       expect(_panel, findsNothing, reason: 'nothing before real movement');
       await _move(tester, finger, const Offset(-6, 0), steps: 10);
@@ -166,21 +172,21 @@ void main() {
       expect(tester.getSize(_panel).width, _panelWidth);
 
       await _back(tester);
-      await tester.fling(find.byType(HomeShell), const Offset(-80, 0), 1500);
+      await tester.flingFrom(_rightEdge, const Offset(-80, 0), 1500);
       await pumpFrames(tester, 8);
       expect(_panel, findsOneWidget);
     });
 
     testWidgets('a fling settles it on the edge and never past', (tester) async {
       await _pump(tester);
-      await tester.fling(find.byType(HomeShell), const Offset(-80, 0), 3000);
+      await tester.flingFrom(_rightEdge, const Offset(-80, 0), 3000);
       await tester.pump();
       for (var i = 0; i < 60; i++) {
         await tester.pump(const Duration(milliseconds: 16));
         expect(_panelIn(tester), lessThanOrEqualTo(_panelWidth));
       }
       expect(_panelIn(tester), _panelWidth);
-      await tester.fling(find.byType(HomeShell), const Offset(80, 0), 3000);
+      await tester.flingFrom(_rightEdge, const Offset(80, 0), 3000);
       await pumpFrames(tester, 8);
       expect(_panel, findsNothing);
     });
@@ -202,7 +208,7 @@ void main() {
       // [TestGesture] stamps every event zero unless told: real times, or no speed to measure.
       var time = Duration.zero;
       Future<void> pull(int steps) async {
-        final finger = await tester.startGesture(_chatMiddle);
+        final finger = await tester.startGesture(_rightEdge);
         // Past the device slop and short of Flutter's default 18: the
         // message text's selection recognizer measures sideways drags against
         // the default, so a single event jumping both would be its to claim.
@@ -237,7 +243,7 @@ void main() {
 
     testWidgets('right still opens the drawer, and reversing never becomes the panel', (tester) async {
       await _pump(tester);
-      final finger = await tester.startGesture(_chatMiddle);
+      final finger = await tester.startGesture(_leftEdge);
       await _move(tester, finger, const Offset(6, 0), steps: 20);
       expect(_drawer, findsOneWidget);
       await _move(tester, finger, const Offset(-6, 0), steps: 40);
@@ -373,14 +379,14 @@ void main() {
 
     testWidgets('a code block that fits has none to keep: over it the panel opens', (tester) async {
       await _pump(tester, reply: '```dart\nshort();\n```');
-      await _swipe(tester, tester.getCenter(find.byType(CodeBlock)), const Offset(-6, 0));
+      await _swipe(tester, _rightEdge, const Offset(-6, 0));
       expect(_panel, findsOneWidget);
     });
 
     testWidgets('selectable reply text gives way, as a code block\'s scroll wouldn\'t', (tester) async {
       await _pump(tester, reply: 'A short reply anyone could long-press to select.');
-      final text = find.textContaining('A short reply', findRichText: true).first;
-      await _swipe(tester, tester.getCenter(text), const Offset(-6, 0));
+      expect(find.textContaining('A short reply', findRichText: true), findsWidgets);
+      await _swipe(tester, _rightEdge, const Offset(-6, 0));
       expect(_panel, findsOneWidget);
     });
 
@@ -396,18 +402,22 @@ void main() {
 
     testWidgets('对话详情 beside the chat is outside the swipe; its tabs keep theirs', (tester) async {
       await _pump(tester, size: _wide, prefs: const LayoutPrefs(loaded: true, sidebarOpen: false));
-      await _swipe(tester, const Offset(1100, 420), const Offset(-6, 0));
+      // 对话详情那一栏在正文之外：那里横滑不是抽屉的。
+      final detail = tester.getRect(find.byType(SessionDetailPage));
+      await _swipe(tester, Offset(detail.center.dx, 420), const Offset(-6, 0));
       expect(_panel, findsNothing);
 
-      // The folded list leaves the drawer's swipe on, so this one too.
-      await _swipe(tester, const Offset(500, 420), const Offset(-6, 0));
+      // 正文自己的右边沿（才是快捷入口的起点区）。
+      final chat = tester.getRect(find.byType(ChatScreen));
+      await _swipe(tester, Offset(chat.right - 6, 420), const Offset(-6, 0));
       expect(_panel, findsOneWidget);
     });
   });
 
   testWidgets('a figure that opens 对话详情 beside the chat moves the panel out of its way', (tester) async {
     await _pump(tester, size: _wide, prefs: const LayoutPrefs(loaded: true, sidebarOpen: false));
-    await _swipe(tester, const Offset(500, 420), const Offset(-6, 0));
+    final chat = tester.getRect(find.byType(ChatScreen));
+    await _swipe(tester, Offset(chat.right - 6, 420), const Offset(-6, 0));
     expect(_panel, findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('overview-files')));
     await pumpFrames(tester, 10);
@@ -474,7 +484,7 @@ void main() {
       mockClipboard(tester);
       await tester.pumpWidget(homeApp());
       await pumpFrames(tester, 8);
-      await _swipe(tester, const Offset(400, 200), const Offset(-8, 0));
+      await _swipe(tester, const Offset(720, 200), const Offset(-8, 0));
       expect(tester.getSize(_panel).width, QuickPanel.conversationWidth + 40);
       expect(tester.getTopRight(_panel).dx, 780);
       expect(tester.getTopRight(_row(DrawerDestination.plugins)).dx, lessThanOrEqualTo(740));
@@ -483,7 +493,7 @@ void main() {
 
     testWidgets('a finger still pulling it when the window grows lets go of it', (tester) async {
       await _pump(tester, prefs: _foldedDetail);
-      final finger = await tester.startGesture(_chatMiddle);
+      final finger = await tester.startGesture(_rightEdge);
       await _move(tester, finger, const Offset(-6, 0), steps: 12);
       expect(_panel, findsOneWidget);
 
@@ -572,7 +582,7 @@ void main() {
     Future<void> leftAndRight(WidgetTester tester) async {
       await _swipe(tester, _chatMiddle, const Offset(-6, 0));
       expect(_panel, findsNothing);
-      await _swipe(tester, const Offset(60, 420), const Offset(6, 0));
+      await _swipe(tester, _leftEdge, const Offset(6, 0));
       expect(_drawer, findsOneWidget, reason: 'the drawer\'s swipe is no different');
     }
 

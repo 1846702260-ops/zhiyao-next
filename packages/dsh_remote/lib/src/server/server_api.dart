@@ -13,8 +13,19 @@ import '../util/bytes.dart';
 
 part 'gateway.dart';
 
-/// Default hosted Server (李国宝's deployment).
-final Uri defaultRemoteServer = Uri.parse('https://dsh.r2049.cn');
+/// 知遥 Next（N1 收口，按 #7576758523）：恢复原版已验证的托管中继入口。
+///
+/// 中继只在主人**主动**连接远程（扫码/登录/选定服务器）时使用；密码与
+/// Noise IK 信任机制不变，SSH / 直连 / 自填中继同样保留。构建期可用
+/// `--dart-define=ZY_REMOTE_SERVER=` 置空，改为必须显式填写。
+const String _configuredRemoteServer = String.fromEnvironment(
+  'ZY_REMOTE_SERVER',
+  defaultValue: 'https://dsh.r2049.cn',
+);
+
+/// 默认中继服务器；显式置空时为 null（须用户显式选择）。
+final Uri? defaultRemoteServer =
+    _configuredRemoteServer.trim().isEmpty ? null : Uri.parse(_configuredRemoteServer.trim());
 
 /// Normalizes a user-entered Server address to an origin without a trailing
 /// slash. HTTPS is required except for loopback / private-network hosts

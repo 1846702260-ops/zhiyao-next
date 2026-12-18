@@ -2,13 +2,35 @@ import 'dart:math';
 
 import 'social_identity.dart';
 
+/// 社交/邀请链接的源。恢复原版已验证入口（按 #7576758523）：社交是主人
+/// 主动发起的功能（配对、发消息、生成邀请链接），保留；构建期可用
+/// `--dart-define=ZY_SOCIAL_ORIGIN=` 置空停用。
+///
+/// 与鲸鱼岛的 `ZY_ISLAND_ORIGIN` 分开：岛号总数/pulse 属自动请求，仍默认关闭。
+const socialOrigin = String.fromEnvironment(
+  'ZY_SOCIAL_ORIGIN',
+  defaultValue: 'https://go.chimneys.ai',
+);
+
 class SocialInviteCode {
   const SocialInviteCode._(this.fishId, this.publicKey, this.signingKey, this.token);
 
   final String fishId, publicKey, signingKey, token;
+  /// 解析白名单：**保留**对上游邀请链接的识别能力（兼容协议，不破坏既有分享）。
   static const hosts = {'go.chimneys.ai', 'go.dshtui.com'};
 
-  Uri get link => Uri.https('go.chimneys.ai', '/f').replace(fragment: 'v1.$fishId.$publicKey.$signingKey.$token');
+  /// 知遥 Next（N1 收口，按 #7576758523）：恢复原版邀请链接入口。
+  /// 构建期可用 `--dart-define=ZY_SOCIAL_ORIGIN=` 置空改为不生成链接。
+  static Uri? inviteLinkFor(String fishId, String publicKey, String signingKey, String token) {
+    final raw = socialOrigin.trim();
+    if (raw.isEmpty) return null;
+    final origin = Uri.tryParse(raw);
+    if (origin == null || origin.host.isEmpty) return null;
+    return Uri(scheme: 'https', host: origin.host, path: '/f')
+        .replace(fragment: 'v1.$fishId.$publicKey.$signingKey.$token');
+  }
+
+  Uri? get link => inviteLinkFor(fishId, publicKey, signingKey, token);
 
   factory SocialInviteCode.create(SocialIdentity self) =>
       SocialInviteCode._(self.fishId, self.publicKey, self.signingKey, randomSocialId());

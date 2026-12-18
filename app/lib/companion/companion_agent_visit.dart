@@ -284,7 +284,10 @@ class _CompanionAgentWindow {
 }
 
 class _CompanionAgentVisit {
-  _CompanionAgentVisit(this.agent, this.ref, this.root, this.character, this.moves)
+  // Plain chat is attached only on explicit send. It never opens the
+  // room's ambient services or starts a proactive conversation.
+  final bool directChat;
+  _CompanionAgentVisit(this.agent, this.ref, this.root, this.character, this.moves, {this.directChat = false})
     : initiative = ref.read(companionInitiativeProvider),
       clock = ref.read(companionInitiativeClockProvider),
       boundHost = ref.read(activeHostProvider),
@@ -439,6 +442,7 @@ class _CompanionAgentVisit {
 
   void _schedulePeriodicWork() {
     idleTimer?.cancel();
+    if (directChat && residentUi == null) return;
     final factor = _reducedPower ? 2 : 1;
     idleTimer = Timer.periodic(Duration(minutes: factor), (_) {
       if (active) {
@@ -656,6 +660,10 @@ class _CompanionAgentVisit {
       characterId: characterId,
       ready: false,
     );
+    if (directChat && residentUi == null) {
+      changed();
+      return owner;
+    }
     final previousWork = owner.cancelledWorkDrain;
     final openingCurrent = captureCurrent();
     final openingSubmission = submission;
@@ -754,7 +762,7 @@ class _CompanionAgentVisit {
   }
 
   void queueExtraction() {
-    if (!active) return;
+    if (!active || (directChat && residentUi == null)) return;
     quietTimer?.cancel();
     unawaited(extract());
     quietTimer = Timer(const Duration(minutes: 2), () => unawaited(extract(forceTail: true)));
@@ -1589,7 +1597,7 @@ class _CompanionAgentVisit {
   }
 
   void observe(CompanionInitiativeView view) {
-    if (!active) return;
+    if (!active || (directChat && residentUi == null)) return;
     memory?.retryFinalPresence();
     observePresence(view);
     settleAffinity();
@@ -2019,6 +2027,7 @@ class _CompanionAgentVisit {
     fullSession?.close();
     fullSession = null;
     ui.connectionChanged();
+    if (directChat && residentUi == null) return;
     unawaited(migrateHostMemory());
     // She arrives at the new keeper as on opening: its state, her greeting,
     // then this visit recorded there.

@@ -18,6 +18,7 @@ import 'package:dsh_app/ui/chat/empty_state.dart';
 import 'package:dsh_app/ui/chat/slash_palette.dart';
 import 'package:dsh_app/ui/chat/turn_summary.dart';
 import 'package:dsh_app/ui/chat/usage_sheet.dart';
+import 'package:dsh_app/ui/chat/widgets/attachments.dart';
 import 'package:dsh_app/ui/chat/widgets/change_card.dart';
 import 'package:dsh_app/ui/chat/widgets/command_row.dart';
 import 'package:dsh_app/ui/chat/widgets/tool_row.dart';
@@ -414,13 +415,12 @@ void main() {
         catalog: ModelCatalog.fromJson(const {'groups': <Object?>[]}),
       );
       await pumpChat(tester, harness);
-      // The new chat's header chip (and the composer's, once typing) asks for one.
-      expect(find.descendant(of: find.byType(ModelChip), matching: find.text('选择模型')), findsOneWidget);
-      await tester.tap(find.byType(TextField));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(find.byKey(const ValueKey('composer-model')));
+      // 顶部不再挂模型胶囊：模型从「＋」里进。
+      expect(find.byType(ModelChip), findsNothing);
+      await tester.tap(find.byType(AttachButton));
       await pumpFrames(tester, 8);
+      await tester.tap(find.byKey(const ValueKey('plus-model')));
+      await pumpFrames(tester, 10);
       expect(find.text('需要 API Key'), findsOneWidget);
       expect(find.text('填写 API Key'), findsOneWidget);
       expect(harness.balanceRequests, isEmpty);

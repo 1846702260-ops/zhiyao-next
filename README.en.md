@@ -2,28 +2,17 @@
   <a href="README.md">简体中文</a> · <b>English</b>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-en-dark.webp">
-    <img src="docs/assets/hero-en-light.webp" alt="DSH Go: DeepSeek Harness, in your pocket" width="100%">
-  </picture>
-</p>
+> **This repository is a fork: Dsh ZhiYao（知遥）.**
+> Formal name **Dsh ZhiYao**; Chinese short name 知遥; display version `1.9.0-EC0.6` (native `1.9.0+7`).
+> Based on [DSH Go](https://github.com/ccch1mneyyy/dsh-Go) (AGPL-3.0). This is not the original author's
+> release and not an official DeepSeek app: the upstream author, project link and licences stay credited
+> (in-app *About → fork notice*).
+> Upstream brand art and mascots (Deepy, Whale girl, Pink fish) are **not** covered by AGPL-3.0 and are
+> **no longer bundled** by this fork — see [ASSETS.md](ASSETS.md).
+> iOS ships as a manual unsigned build, `Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` (last formal release; `1.9.0-EC0.6` is a verification candidate only and was not published), published in the private
+> [releases repo](https://github.com/1846702260-ops/zhiyao-next-releases/releases) (login required; unsigned, re-sign before installing);
+> Chinese overview in [README.md](README.md).
 
-<p align="center">
-  A mobile client for DeepSeek Harness. Android is released; iOS is in development and device testing, and currently needs a Mac build signed with your own team (<a href="app/ios/README.md">iOS project</a> · <a href="docs/architecture.md">architecture</a>).
-</p>
-
-<p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
-  <a href="LICENSE"><img alt="License AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-4B67B4?style=flat-square&labelColor=2B3245"></a>
-  <a href="https://forum.chimneys.ai"><img alt="Forum" src="https://img.shields.io/badge/forum-forum.chimneys.ai-4B67B4?style=flat-square&labelColor=2B3245"></a>
-  <a href="https://qm.qq.com/q/OEy2RqZnqY"><img alt="QQ group 1132118290" src="https://img.shields.io/badge/QQ%20group-1132118290-4B67B4?style=flat-square&logo=tencentqq&logoColor=white&labelColor=2B3245"></a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/319451"><img src="https://trendshift.io/api/badge/trendshift/repositories/319451/daily" alt="DSH Go: #1 on Trendshift's all-language daily ranking (2026-10-30)" width="250" height="55"></a><br>
-  <sub>#1 on Trendshift's all-language daily ranking · 2026-10-30</sub>
-</p>
 
 <br>
 
@@ -198,7 +187,7 @@ The local engine uses compatible PRoot startup by default. Direct startup is off
 
 Model requests go to the provider you configure. During phone-control tasks, relevant screen text may be sent to the model, and vision-capable models may receive screenshots. Read the app's permission disclosure before enabling the feature.
 
-“Send anonymous usage statistics” is on by default. You can turn it off during onboarding or in Settings → Privacy and sharing. See [Troubleshooting](docs/guide/en/11-faq.md) for the fields collected and what happens when it is disabled. Review content before sharing it; recipients can save a copy of a shared link or file's contents.
+In this fork, “Send anonymous usage statistics” is **off by default**; turn it on during onboarding or in Settings → Privacy and sharing if you want to help improve the app. See [Troubleshooting](docs/guide/en/11-faq.md) for the fields collected and what happens when it is disabled. Review content before sharing it; recipients can save a copy of a shared link or file's contents.
 
 ## Risks and disclaimer
 

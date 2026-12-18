@@ -49,7 +49,9 @@ void main() {
   test('real controller startup and foreground keep OH usage v1 off the network', () async {
     final wasActive = UsageBuild.active;
     UsageBuild.active = true;
-    addTearDown(() => UsageBuild.active = wasActive);
+    // 知遥 Next（N1）：外发需显式授权（默认 false）。
+    UsageBuild.egressAuthorized = true;
+    addTearDown(() { UsageBuild.active = wasActive; UsageBuild.egressAuthorized = false; });
     messenger.setMockMethodCallHandler(channel, (call) async => native);
     var now = DateTime(2026, 10, 28, 9);
     final http = FakeUsageHttp();
@@ -58,9 +60,19 @@ void main() {
       UsageStatsController.noticedKey: true,
       UsageStatsController.daysKey: ledger.encode(),
     });
-    final overrides = usageOverrides(clock: () => now, http: http, onResumes: (_) {}, engine: 'proot');
-    // usageOverrides declares its device override as the third item. Replace it.
-    overrides[2] = usageDeviceProvider.overrideWithValue(const UsageDeviceChannel().read);
+    // 知遥 Next（N1）：本用例验证「原生事实不可用时不外发」，故显式授权外发，
+    // 才能证明失败不是被授权门挡住的。
+    final overrides = usageOverrides(
+      clock: () => now,
+      http: http,
+      onResumes: (_) {},
+      engine: 'proot',
+    );
+    // 用 copyWith 语义重建：usageOverrides 已经把 device 放在里面，
+    // 这里改为在列表末尾追加一个「后写覆盖」——ProviderContainer 不允许
+    // 同一 provider 覆盖两次，故先按已知位置替换。
+    // 位置固定为「clock, http, endpoint, v4endpoint, device, ...」
+    overrides[4] = usageDeviceProvider.overrideWithValue(const UsageDeviceChannel().read);
     final c = ProviderContainer(overrides: overrides);
     addTearDown(c.dispose);
     c.read(usageStatsProvider);

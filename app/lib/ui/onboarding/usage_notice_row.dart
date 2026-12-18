@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
+import '../../usage/usage_net.dart' show UsageBuild;
 import '../../usage/usage_stats.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/theme.dart';
@@ -43,6 +44,9 @@ class _UsageNoticeRowState extends ConsumerState<UsageNoticeRow> {
   Widget build(BuildContext context) {
     // Nothing goes out on HarmonyOS yet, so there is nothing to agree to.
     if (ref.watch(operatingSystemProvider) == 'ohos') return const SizedBox.shrink();
+    // 知遥 Next（N1 收口，按 #7575167641）：未配置端点 = 这个构建没有外发能力，
+    // 不该拿一个按了也不生效的开关去征询主人。
+    if (!UsageBuild.active) return const SizedBox.shrink();
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final enabled = ref.watch(usageStatsProvider.select((s) => s.enabled));

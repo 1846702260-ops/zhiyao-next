@@ -18,6 +18,8 @@ import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider;
+import 'private_memory.dart';
+import 'read_list_identity.dart';
 import 'run_pulse.dart';
 import 'sessions_state.dart';
 import 'session_detail_state.dart';
@@ -753,9 +755,26 @@ class ChatController extends Notifier<ChatState> {
         _awayLong = true;
         _quietIfRunning();
       });
-    } else if (_quiet) {
+    } else {
+      // 知遥 Next（N1 收口，按主人真机反馈）：回到前台时，若上一轮 follow
+      // 已经结束（onError/onDone 置 `_watchEnded`），而外层 mux 仍显示
+      // connected（SSH/relay 活着但 session 流已终止），原实现不会恢复：
+      // 只有 `_quiet` 为真才 `_relisten()`，也只有 mux 状态跳变才重开。
+      // 于是顶部停在「已连接 · 对话同步中断」，输入受阻，直到手动切服务器。
+      //
+      // 现补：回到前台且 follow 已结束时，复用现有 [resync]（去重、有界、
+      // 以真实新快照为成功）恢复**同一 host/session**。健康会话
+      // （`_watchEnded == false`）不做任何事，不打扰正在运行的远端任务。
+      final wasQuiet = _quiet;
       _quiet = false;
-      if (!building) _relisten();
+      if (building) return;
+      if (wasQuiet) {
+        _relisten();
+      } else if (_watchEnded) {
+        // 仅当前会话仍活跃且本对象仍是该 client 的监听者时才尝试，
+        // 避免旧会话把新会话的 follow 顶掉。
+        if (ref.read(currentSessionProvider) == sessionId) unawaited(resync());
+      }
     }
   }
 
@@ -850,7 +869,7 @@ class ChatController extends Notifier<ChatState> {
     final ready = _syncReady.future;
     return _resyncFuture = (() async {
       try {
-        return await ready.timeout(
+        final ok = await ready.timeout(
               const Duration(seconds: 10),
               onTimeout: () {
                 if (owner.mounted && identical(client, _client) && identical(listener, _listenOwner)) {
@@ -863,7 +882,11 @@ class ChatController extends Notifier<ChatState> {
                 }
                 return false;
               },
-            ) &&
+            );
+        // 知遥 Next（N1 收口）：真正拿到新快照后，让会话列表也跟上——
+        // 否则恢复后侧栏仍显示旧的「上次结果」。仍复用现有 refresh，
+        // 其内部单飞且只读当前活跃 host，不新建体系。
+        return ok &&
             owner.mounted &&
             identical(client, _client) &&
             _canControl;
@@ -1805,6 +1828,14 @@ class ChatController extends Notifier<ChatState> {
     bool Function()? deliveryAllowed,
   }) async {
     final client = operation.client;
+    _requireCurrent(operation);
+    final identity = ref.read(readListIdentityProvider);
+    final epoch = PrivateMemory.generation;
+    final notes = identity != null && text.trim().isNotEmpty &&
+            !text.trimLeft().startsWith('/') && deliveryAllowed == null &&
+            identical(ref.read(readListLiveConnectionProvider)?.client, client)
+        ? await PrivateMemory.contextFor(identity.digest, text)
+        : '';
     final images = [
       for (final a in attachments)
         if (a.isImage) PromptImage.fromBytes(a.bytes, mediaType: a.mediaType!, name: a.name),
@@ -1818,9 +1849,12 @@ class ChatController extends Notifier<ChatState> {
       final content = paths.isEmpty
           ? text
           : [if (text.isNotEmpty) text, '${appL10n.stateWorkspaceFilesHint}\n$paths'].join('\n\n');
+      final allowed = notes.isNotEmpty && epoch == PrivateMemory.generation &&
+          identity == ref.read(readListIdentityProvider) &&
+          identical(ref.read(readListLiveConnectionProvider)?.client, client);
       return client.prompt(
         sessionId,
-        content,
+        allowed ? '$notes$content' : content,
         images: images,
         fileReceiptIds: files.receipts,
         requestId: requestId,

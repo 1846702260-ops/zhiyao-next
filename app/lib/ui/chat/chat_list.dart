@@ -272,7 +272,16 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   /// Further than this is not a next line: a jump, as before.
   static const _glideReach = 240.0;
 
-  bool get _glidable => _fluid && !_snapNext;
+  // The action row and run strip exchange height while the turn settles.
+  // Follow their actual geometry in layout; a delayed glide would chase a
+  // transient extent even after the last token has arrived.
+  bool get _glidable => _fluid && !_snapNext && !_settlingCompletion;
+  bool _settlingCompletion = false;
+  Timer? _completionTimer;
+
+  // A streaming answer can move between slivers when its turn folds. Preserve
+  // the mounted Markdown and action animation for that same logical row.
+  final _liveReplies = <String, GlobalKey>{};
 
   void _startGlide() {
     _gliding = true;
@@ -281,7 +290,18 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     _glide.start();
   }
 
-  void _goToTop() => unawaited(_runToTop());
+  void _goToTop() {
+    _cancelLanding();
+    unawaited(_runToTop());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!TickerMode.valuesOf(context).enabled || ModalRoute.of(context)?.isCurrent == false) {
+      _readTimer?.cancel();
+    }
+  }
 
   /// The rows above are measured as they come into view, so the top can turn out nearer or further
   /// than it first looked: stop on arriving, and go on if it's further. A finger takes over.
@@ -353,6 +373,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       newCount: _newCount,
       waiting: waiting,
       onTap: jumpToBottom,
+      onPress: _pressJump,
     );
   }
 
@@ -444,6 +465,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   @override
   void initState() {
     super.initState();
+    _life = AppLifecycleListener(onStateChange: (_) => _readTimer?.cancel());
     widget.toTop?.onTap = _goToTop;
     final reveal = ref.read(chatRevealProvider);
     if (reveal != null && reveal.sessionId == widget.sessionId && reveal.promptSeq != null) {
@@ -460,6 +482,9 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       for (final item in _builtState?.items ?? const <ChatItem>[])
         if (item is ToolChatItem) item.callId,
     });
+    _completionTimer?.cancel();
+    _life.dispose();
+    _readTimer?.cancel();
     _glide.dispose();
     _scroll.dispose();
     _showJump.dispose();
@@ -472,9 +497,13 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   @override
   void didUpdateWidget(ChatList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.sessionId != widget.sessionId) _cancelLanding();
     if (oldWidget.toTop != widget.toTop) {
       if (oldWidget.toTop?.onTap == _goToTop) oldWidget.toTop?.onTap = null;
       widget.toTop?.onTap = _goToTop;
+    }
+    if (oldWidget.topInset != widget.topInset && !_pinned && _scroll.hasClients) {
+      (_scroll.position as _TopBoundedScrollPosition).keepLeadingEdge();
     }
     if (oldWidget.bottomInset != widget.bottomInset && _pinned) _follow();
     // Rows call the callbacks through `widget` when tapped; only whether
@@ -570,17 +599,109 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     _resumeFollow();
   }
 
-  void jumpToBottom() {
-    _openingVersion = null;
-    _pinned = true;
-    _goingUp = false;
-    _followNow = true;
-    _snapNext = true;
+  bool _returning = false;
+  bool _jumpHeld = false;
+  Timer? _readTimer;
+  late final AppLifecycleListener _life;
+
+  void _cancelLanding() {
+    _readTimer?.cancel();
+    _landings++;
+    if (_veil.isAnimating || _veil.value < 1) _veil.value = 1;
+    _returning = false;
+  }
+
+  void _pressJump(bool down) {
+    _jumpHeld = down;
+    if (!down || _returning || !_scroll.hasClients) return;
+    _cancelLanding();
     _stopGlide();
+    final p = _scroll.position;
+    if (p.isScrollingNotifier.value) p.jumpTo(p.pixels);
+  }
+
+  Future<void> jumpToBottom() async {
+    if (_returning || !_scroll.hasClients) return;
+    _cancelLanding();
+    final ticket = _landings;
+    bool current() => mounted && ticket == _landings && _scroll.hasClients;
+    _openingVersion = null;
+    _leaveBottom();
+    _returning = true;
+    final p = _scroll.position;
+    final duration = AppMotion.of(context, AppMotion.standard);
+    if (duration == Duration.zero) {
+      p.jumpTo(p.maxScrollExtent);
+    } else if (p.extentAfter > p.viewportDimension * 1.8) {
+      // Far history: reuse the landing veil instead of racing past every row.
+      _veilShift = -10;
+      await _veil.animateTo(0, duration: AppMotion.quick, curve: AppMotion.exit);
+      if (!current()) return;
+      p.jumpTo(p.maxScrollExtent);
+      _veilShift = 10;
+      await _veil.animateTo(1, duration: AppMotion.quick, curve: AppMotion.enter);
+    } else {
+      await p.animateTo(p.maxScrollExtent, duration: duration, curve: AppMotion.glide);
+    }
+    if (!current()) return;
+    _returning = false;
+    _pinned = true;
+    _snapNext = true;
     _hasNew.value = false;
     _newCount.value = 0;
     _showJump.value = false;
     _follow();
+  }
+
+  void _scheduleReading(ChatState previous, ChatState next) {
+    final start = previous.runningTurn?.startSeq;
+    if (start == null ||
+        !TickerMode.valuesOf(context).enabled ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        next.loading ||
+        _jumpHeld ||
+        _returning ||
+        !next.turns.any((t) => t.startSeq == start && t.endReason?.isCompleted == true)) {
+      return;
+    }
+    final session = widget.sessionId;
+    _readTimer?.cancel();
+    _readTimer = Timer(AppMotion.standard, () {
+      if (!mounted ||
+          !_pinned ||
+          _userHasList ||
+          _running ||
+          !_scroll.hasClients ||
+          widget.sessionId != session ||
+          !TickerMode.valuesOf(context).enabled ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final reply = _rows
+          .whereType<AssistantRow>()
+          .where(
+            (r) =>
+                r.stable &&
+                r.showActions &&
+                !r.item.screenLine &&
+                (r.item.seq ?? -1) >= start &&
+                r.item.text.trim().isNotEmpty,
+          )
+          .lastOrNull;
+      if (reply == null) return;
+      final index = _index[reply.key];
+      final row = _laidOutRows().where((r) => r.index == index).firstOrNull;
+      final body = _liveReplies[reply.key];
+      final render = body == null ? null : GlobalObjectKey(body).currentContext?.findRenderObject();
+      final viewport = _centerKey.currentContext?.findRenderObject()?.parent;
+      final y = render is RenderBox && render.hasSize && viewport is RenderViewport
+          ? render.localToGlobal(Offset.zero, ancestor: viewport).dy
+          : row?.top;
+      if (y != null && y >= widget.topInset - 0.5) return;
+      unawaited(_landOn(reply.key, bodyTop: y));
+    });
   }
 
   @override
@@ -675,6 +796,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   void _applyScroll(ScrollNotification n, ScrollMetrics metrics) {
     _reportScrolledUnder(metrics);
     if (n is UserScrollNotification) _held = false;
+    if (_returning) return;
     if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
       // 手指往下拖 = 往回看:立刻停止跟随,别和用户抢。
       _pinned = false;
@@ -697,7 +819,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     // Show only after leaving the bottom area; once shown, keep it until
     // the list is pinned again. A single threshold reverses the fade on
     // every tiny scroll/layout oscillation around 160.
-    final far = !_atBottom(_showJump.value ? 24 : 160);
+    final far = _returning || !_atBottom(_showJump.value ? 24 : 160);
     if (_showJump.value != far) _showJump.value = far;
     if (!far) {
       _hasNew.value = false;
@@ -737,6 +859,16 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
           _settling.add('tp${turn.startSeq}');
         }
       }
+    }
+    if (previous?.running == true && !s.running && _pinned && !_userHasList) {
+      _stopGlide();
+      _scheduleReading(previous!, s);
+      _settlingCompletion = true;
+      _completionTimer?.cancel();
+      _completionTimer = Timer(AppMotion.standard, () => _settlingCompletion = false);
+    } else if (s.running) {
+      _readTimer?.cancel();
+      _settlingCompletion = false;
     }
     final changed = !identical(s, previous);
     final cwd = ref.read(chatProvider(widget.sessionId).notifier).header?.cwd;
@@ -793,6 +925,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final prepended = previousOldest != null && _oldestRowSeq != null && _oldestRowSeq! < previousOldest;
     _rows = _rowCache.update(s, foldTurns: foldTurns, artifacts: artifacts, compactTools: compactTools);
     _index = _rowCache.index;
+    _liveReplies.removeWhere((key, _) => !_index.containsKey(key));
     // Only a draft streaming on keeps the other rows' widgets: anything else
     // may change what a row shows beyond its own item (running, pending,
     // later items, controller lookups).
@@ -1244,7 +1377,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     // pages if it must) on the next build, then landed on.
     ref.listen(chatRevealProvider, (_, reveal) {
       if (reveal == null || reveal.sessionId != widget.sessionId) return;
-      if (reveal.promptSeq == null) return jumpToBottom();
+      if (reveal.promptSeq == null) return unawaited(jumpToBottom());
       if (reveal.toTurn && reveal.host == ref.read(activeHostProvider)) {
         setState(() => _openingVersion = reveal);
         _afterFrame(() => ref.read(chatRevealProvider.notifier).consumeVersion(reveal));
@@ -1278,6 +1411,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
               _veiled(
                 Listener(
                   onPointerDown: (_) {
+                    _cancelLanding();
                     _fingers++;
                     _openingVersion = null;
                     // The list stops where it is, under the finger.
@@ -1574,7 +1708,10 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
         ? regenerablePrompt(ref.read(chatProvider(widget.sessionId)), item)
         : null;
     final stamp = _Landing._replyStamp(item);
+    if (item.streaming) _liveReplies.putIfAbsent(item.key, () => GlobalKey());
     final message = AssistantMessage(
+      key: _liveReplies[item.key],
+      bodyKey: _liveReplies[item.key] == null ? null : GlobalObjectKey(_liveReplies[item.key]!),
       item: item,
       showActions: showActions,
       onBranch: branchable ? () => _branch(item) : null,
@@ -2212,6 +2349,7 @@ class _JumpToBottom extends StatelessWidget {
     required this.newCount,
     required this.waiting,
     required this.onTap,
+    required this.onPress,
   });
 
   final ValueListenable<bool> visible;
@@ -2219,6 +2357,7 @@ class _JumpToBottom extends StatelessWidget {
   final ValueListenable<int> newCount;
   final int waiting;
   final VoidCallback onTap;
+  final ValueChanged<bool> onPress;
 
   static const _size = 44.0;
   static const _fluidOffset = 10.0;
@@ -2346,16 +2485,19 @@ class _JumpToBottom extends StatelessWidget {
                 child: AnimatedOpacity(
                   opacity: show ? 1 : 0,
                   duration: quick,
-                  child: Semantics(
-                    button: true,
-                    label: waiting > 0 ? l10n.chatWaitingBackToBottom(waiting) : l10n.chatBackToBottom,
-                    excludeSemantics: true,
-                    onTap: onTap,
-                    child: AnimatedSwitcher(
-                      duration: quick,
-                      layoutBuilder: (current, previous) =>
-                          Stack(alignment: Alignment.centerRight, children: [...previous, ?current]),
-                      child: waiting > 0 ? pill : circle,
+                  child: _JumpPress(
+                    onPress: onPress,
+                    child: Semantics(
+                      button: true,
+                      label: waiting > 0 ? l10n.chatWaitingBackToBottom(waiting) : l10n.chatBackToBottom,
+                      excludeSemantics: true,
+                      onTap: onTap,
+                      child: AnimatedSwitcher(
+                        duration: quick,
+                        layoutBuilder: (current, previous) =>
+                            Stack(alignment: Alignment.centerRight, children: [...previous, ?current]),
+                        child: waiting > 0 ? pill : circle,
+                      ),
                     ),
                   ),
                 ),
@@ -2493,12 +2635,28 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
   final double? Function() leadingBoundary;
   final double Function() prependCorrection;
 
+  // Opening the task strip can also change the height of the running
+  // turn below the first row. Follow the actual sliver boundary, not
+  // just the inset delta, while the reader is resting at the very top.
+  bool _keepLeading = false;
+  void keepLeadingEdge() {
+    _keepLeading = hasContentDimensions && _atLeadingEdge;
+  }
+
+  bool get _atLeadingEdge {
+    // iOS may still be settling a small overscroll at the leading edge.
+    // Never take control of an active drag or a fling through the history.
+    return extentBefore < 1 &&
+        (!isScrollingNotifier.value || (activity is BallisticScrollActivity && pixels <= minScrollExtent));
+  }
+
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
     // The slivers now have actual geometry. Retry this layout at the same
     // readable row, without estimating heights or ending a drag/fling.
     final correction = prependCorrection();
     if (correction.abs() > precisionErrorTolerance) {
+      _keepLeading = false;
       correctBy(correction);
       return false;
     }
@@ -2507,6 +2665,14 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
       if (leading != null && leading.isFinite && leading > 0) {
         minScrollExtent = leading;
         maxScrollExtent = math.max(leading, maxScrollExtent);
+      }
+    }
+    if (_keepLeading) {
+      if (!_atLeadingEdge) {
+        _keepLeading = false;
+      } else if ((pixels - minScrollExtent).abs() > precisionErrorTolerance) {
+        correctPixels(minScrollExtent);
+        return false;
       }
     }
     // ScrollPosition skips dimension correction on its first layout. Correct
@@ -2602,4 +2768,54 @@ class _TurnDividerPainter extends BoxPainter {
         canvas.drawRect(rect, fadePaint);
     }
   }
+}
+
+class _JumpPress extends StatefulWidget {
+  const _JumpPress({required this.onPress, required this.child});
+  final ValueChanged<bool> onPress;
+  final Widget child;
+  @override
+  State<_JumpPress> createState() => _JumpPressState();
+}
+
+class _JumpPressState extends State<_JumpPress> {
+  bool down = false;
+  Timer? _release;
+  void press(bool value) {
+    widget.onPress(value);
+    _release?.cancel();
+    if (value) {
+      setState(() => down = true);
+    } else {
+      // Even a tap completed between two frames should show feedback.
+      _release = Timer(const Duration(milliseconds: 80), () => setState(() => down = false));
+    }
+  }
+
+  @override
+  void dispose() {
+    _release?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: (_) => press(true),
+    onPointerUp: (_) => press(false),
+    onPointerCancel: (_) => press(false),
+    child: AnimatedScale(
+      scale: down && !AppMotion.reduced(context) ? .88 : 1,
+      duration: AppMotion.of(context, const Duration(milliseconds: 80)),
+      child: DecoratedBox(
+        key: const ValueKey('jump-feedback'),
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: const StadiumBorder(),
+          color: down ? Theme.of(context).colorScheme.primary.withValues(alpha: .23) : Colors.transparent,
+        ),
+        child: widget.child,
+      ),
+    ),
+  );
 }

@@ -166,6 +166,6 @@ final class PetOverlayFrameRenderer {
 
   private static var pausedLine: String {
     Locale.preferredLanguages.first?.hasPrefix("zh") == true
-      ? "已暂停 · 返回 DSH Go 继续或停止" : "Paused · Return to DSH Go to continue or stop"
+      ? "已暂停 · 返回知遥继续或停止" : "Paused · Return to ZhiYao to continue or stop"
   }
 }

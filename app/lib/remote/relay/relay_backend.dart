@@ -179,7 +179,9 @@ class UnavailableRelayBackend implements RelayBackend {
   bool get available => false;
 
   @override
-  String get serverLabel => 'dsh.r2049.cn';
+  // 知遥 Next（N1 收口）：该实现 available=false（不可用占位），
+  // 标签如实反映「未配置」，不再显示第三方部署名。
+  String get serverLabel => '未配置中继';
 
   @override
   Future<RelayUser?> currentUser() async => null;

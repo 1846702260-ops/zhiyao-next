@@ -111,4 +111,56 @@ void main() {
     expect(newest.first, isFalse);
     expect(newest.iid, isNot(ledger.days[key]!.iid));
   });
+  _egressFromSuite();
+}
+
+// 知遥 Next（N1 收口）：未授权期间（含同日）的明细不得被后开的授权补传。
+void _egressFromSuite() {
+  test('egressFrom: 关闭当天及之前的明细都不外发，账本仍完整保留', () {
+    final l = UsageV4Ledger();
+
+    // 26/27/28 三天记了东西（27 日当天关闭，28 日重开后又记）。
+    l.days['2026-10-26'] = UsageV4Day('iid1', foreground: true);
+    l.days['2026-10-27'] = UsageV4Day('iid1', foreground: true);
+    l.days['2026-10-28'] = UsageV4Day('iid1', foreground: true);
+
+    // 27 日关闭 → 起点推到 28 日：27 日**当天**及之前的都不补传。
+    l.egressFrom = '2026-10-28';
+
+    final due = l.due(DateTime(2026, 10, 29, 9));
+    expect(due, isNot(contains('2026-10-26')), reason: '关闭前的不得补传');
+    expect(due, isNot(contains('2026-10-27')), reason: '关闭当天也不得补传（同日）');
+    expect(due, contains('2026-10-28'), reason: '重新授权后产生的日正常外发');
+
+    // 明细仍然完整保留（本地数据不丢）。
+    expect(l.days.containsKey('2026-10-26'), isTrue);
+    expect(l.days['2026-10-26']!.foreground, isTrue);
+  });
+
+  test('egressFrom: 关闭多日期间的明细也不补传，重开后只发新日', () {
+    final l = UsageV4Ledger();
+    for (final day in ['2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03']) {
+      l.days[day] = UsageV4Day('iid1', foreground: true);
+    }
+
+    // 30 日关掉（起点推到 31 日），31 至 11-02 一直在关闭状态，11-03 重开。
+    // 开关只推进一次，重开时起点取「已有起点 / 今天」的较大者 = 11-03。
+    l.egressFrom = '2026-11-03';
+
+    expect(l.due(DateTime(2026, 10, 31, 9)), isEmpty, reason: '关闭当天不发');
+    expect(l.due(DateTime(2026, 11, 2, 9)), isEmpty, reason: '关闭期间不发');
+    expect(l.due(DateTime(2026, 11, 3, 9)), isEmpty, reason: '重开当天不发旧的');
+
+    expect(l.due(DateTime(2026, 11, 4, 9)), ['2026-11-03'], reason: '只发重开后新记的日');
+    expect(l.days.length, 5, reason: '本地账本一条不删');
+  });
+
+  test('egressFrom 能持久化并在 decode 后继续生效', () {
+    final l = UsageV4Ledger()
+      ..days['2026-10-26'] = UsageV4Day('iid1', foreground: true)
+      ..egressFrom = '2026-10-27';
+    final back = UsageV4Ledger.decode(l.encode());
+    expect(back.egressFrom, '2026-10-27');
+    expect(back.due(DateTime(2026, 10, 28, 9)), isNot(contains('2026-10-26')));
+  });
 }

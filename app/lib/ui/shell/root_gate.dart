@@ -31,7 +31,6 @@ import '../onboarding/setup_progress.dart';
 import '../remote/remote_screen.dart';
 import '../theme/theme.dart';
 import '../web/mode_home.dart';
-import 'brand_mark.dart';
 import 'usage_upgrade_notice.dart';
 
 /// Where a launch should start, given what is installed and configured.
@@ -547,7 +546,7 @@ class _SplashState extends State<_Splash> {
             duration: AppMotion.of(context, AppMotion.slow),
             child: const Column(
               mainAxisSize: MainAxisSize.min,
-              children: [BrandMark(size: 64, tile: true), _ResetFinishing()],
+              children: [_ResetFinishing()],
             ),
           ),
         ),

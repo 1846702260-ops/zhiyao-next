@@ -51,6 +51,7 @@ class AssistantMessage extends StatefulWidget {
   const AssistantMessage({
     super.key,
     required this.item,
+    this.bodyKey,
     this.showActions = false,
     this.onBranch,
     this.branching = false,
@@ -63,6 +64,7 @@ class AssistantMessage extends StatefulWidget {
   });
 
   final AssistantChatItem item;
+  final Key? bodyKey;
 
   /// 是否在正文下方显示复制等操作(只给一轮里最后一条助手正文)。
   final bool showActions;
@@ -230,6 +232,7 @@ class _AssistantMessageState extends State<AssistantMessage> {
           _wrapAssistantBody(
             context,
             MessageSelection(
+              key: widget.bodyKey,
               text: text,
               onQuote: widget.onQuote,
               onMore: () => _menu(text),

@@ -290,7 +290,7 @@ void main() {
     });
   });
 
-  group('permission pill', () {
+  group('permission pill removed from above composer', () {
     Future<ChatHarness> pumpChat(WidgetTester tester, SessionModes modes, {double scale = 1}) async {
       usePhoneView(tester);
       final harness = ChatHarness(newChatCatalogs: true, session: 's1');
@@ -307,45 +307,13 @@ void main() {
       return harness;
     }
 
-    testWidgets('nothing for 工作区内修改', (tester) async {
-      await pumpChat(tester, const SessionModes(preset: 'workspace-write'));
-      expect(find.byType(PermissionPill), findsNothing);
-    });
-
-    for (final scale in [1.0, 1.3]) {
-      testWidgets('完全权限: on the composer\'s edge, 34 high, equal end insets (×$scale)', (tester) async {
-        await pumpChat(tester, const SessionModes(preset: 'danger-full-access'), scale: scale);
-        final pill = tester.getRect(find.byType(PermissionPill));
-        final composer = tester.getRect(find.byType(Composer));
-        expect(pill.left, moreOrLessEquals(composer.left, epsilon: 0.01));
-        expect(pill.height, PermissionPillMetrics.height);
-        expect(composer.top - pill.bottom, moreOrLessEquals(8, epsilon: 0.01));
-        final lead = tester.getRect(
-          find.descendant(of: find.byType(PermissionPill), matching: find.byIcon(AppIcons.permissionRisky)),
-        );
-        final trail = tester.getRect(
-          find
-              .ancestor(
-                of: find.descendant(of: find.byType(PermissionPill), matching: find.byIcon(AppIcons.disclosure)),
-                matching: find.byType(SizedBox),
-              )
-              .first,
-        );
-        expect(lead.left - pill.left, moreOrLessEquals(PermissionPillMetrics.inset, epsilon: 0.01));
-        expect(pill.right - trail.right, moreOrLessEquals(PermissionPillMetrics.inset, epsilon: 0.01));
-        expect(lead.size, trail.size);
-        expect(lead.center.dy, moreOrLessEquals(pill.center.dy, epsilon: 0.01));
-        expect(trail.center.dy, moreOrLessEquals(pill.center.dy, epsilon: 0.01));
+    for (final preset in ['workspace-write', 'danger-full-access', 'auto']) {
+      testWidgets('$preset: no persistent pill above the composer', (tester) async {
+        await pumpChat(tester, SessionModes(preset: preset));
+        expect(find.byType(PermissionPill), findsNothing);
+        expect(find.byType(AutoApprovePill), findsNothing);
       });
     }
-
-    testWidgets('a tap opens this chat\'s permissions', (tester) async {
-      await pumpChat(tester, const SessionModes(preset: 'auto'));
-      expect(find.text('自动审查'), findsOneWidget);
-      await tester.tap(find.byType(PermissionPill));
-      await pumpFrames(tester);
-      expect(find.text('本对话的权限'), findsOneWidget);
-    });
 
     testWidgets('自动允许中 wins while this client allows everything', (tester) async {
       usePhoneView(tester);
@@ -363,8 +331,10 @@ void main() {
       expect(find.byType(AutoApprovePill), findsOneWidget);
       expect(find.byType(PermissionPill), findsNothing);
     });
-  });
 
+    // The state and its switch are still reachable from 「+」/permission page;
+    // the pill's own test in this file only checked the removed shortcut.
+  });
   goldens();
 }
 
@@ -394,22 +364,7 @@ void goldens() {
         await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/plus_panel_permission_$suffix.png'));
       });
 
-      testWidgets('permission pill ($suffix)', (tester) async {
-        usePhoneView(tester);
-        final harness = ChatHarness(newChatCatalogs: true, session: 's1');
-        await tester.pumpWidget(
-          testApp(
-            const ChatScreen(),
-            brightness: brightness,
-            overrides: [
-              ...harness.overrides,
-              ..._extra(modes: const SessionModes(preset: 'danger-full-access')),
-            ],
-          ),
-        );
-        await pumpFrames(tester);
-        await expectLater(find.byType(ChatScreen), matchesGoldenFile('goldens/permission_pill_$suffix.png'));
-      });
+
     }
   });
 }

@@ -70,6 +70,12 @@ final class CallChoice extends PlusChoice {
   const CallChoice();
 }
 
+/// 「模型」: the model sheet, the same one the composer's model pill opens.
+/// It lives here so the header does not need a chip of its own.
+final class ModelChoice extends PlusChoice {
+  const ModelChoice();
+}
+
 /// A plugin's tool: the caller runs it, in front of the composer.
 final class NativeToolChoice extends PlusChoice {
   const NativeToolChoice(this.action);
@@ -96,6 +102,7 @@ Future<PlusChoice?> showPlusPanel(
   bool files = true,
   bool generate = false,
   bool call = false,
+  bool model = false,
   String? sessionId,
 }) {
   return showAppSheet<PlusChoice>(
@@ -105,7 +112,7 @@ Future<PlusChoice?> showPlusPanel(
       top: false,
       child: SingleChildScrollView(
         child: SheetNavigator(
-          root: (_) => _PlusRoot(files: files, generate: generate, call: call, sessionId: sessionId),
+          root: (_) => _PlusRoot(files: files, generate: generate, call: call, model: model, sessionId: sessionId),
         ),
       ),
     ),
@@ -127,11 +134,18 @@ Future<void> showPermissionSheet(BuildContext context, String sessionId) {
 }
 
 class _PlusRoot extends ConsumerWidget {
-  const _PlusRoot({required this.files, required this.generate, required this.call, required this.sessionId});
+  const _PlusRoot({
+    required this.files,
+    required this.generate,
+    required this.call,
+    required this.model,
+    required this.sessionId,
+  });
 
   final bool files;
   final bool generate;
   final bool call;
+  final bool model;
   final String? sessionId;
 
   @override
@@ -162,6 +176,7 @@ class _PlusRoot extends ConsumerWidget {
             ],
           ),
         ),
+        if (model) ...[const SizedBox(height: 12), const _ModelCard()],
         const _PluginTools(),
         if (sessionId != null) ...[const SizedBox(height: 16), _ThisChatCard(sessionId: sessionId)],
         if (phoneOn) ...[const SizedBox(height: 24), const _PhoneCard()],
@@ -172,6 +187,38 @@ class _PlusRoot extends ConsumerWidget {
         ],
         const SizedBox(height: 20),
       ],
+    );
+  }
+}
+
+/// 模型：整行一张卡，点开和输入框脚下的胶囊同一张面板。
+class _ModelCard extends StatelessWidget {
+  const _ModelCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(PlusPanelMetrics.side, 12, PlusPanelMetrics.side, 0),
+      child: GlassSurface(
+        key: const ValueKey('plus-model'),
+        tier: GlassTier.card,
+        borderRadius: AppShape.radiusLg,
+        onTap: () => Navigator.pop(context, const ModelChoice()),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          child: Row(
+            children: [
+              Icon(AppIcons.swap, size: 20, color: theme.colorScheme.primary),
+              const SizedBox(width: 10),
+              Expanded(child: Text(l10n.catalogModels, style: theme.textTheme.bodyLarge)),
+              Icon(AppIcons.disclosure, size: 16, color: colors.textTertiary),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

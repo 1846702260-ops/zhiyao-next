@@ -12,7 +12,10 @@ import 'package:http/http.dart' as http;
 
 import 'whale_island_dna.dart';
 
-const defaultWhaleIslandOrigin = 'https://go.chimneys.ai';
+/// 知遥 Next（N1）：鲸鱼岛属上游服务与素材，二创默认不连接。
+/// （另注：鲸鱼等原版素材不默认获得二创分发许可，见规划 §3）
+const defaultWhaleIslandOrigin =
+    String.fromEnvironment('ZY_ISLAND_ORIGIN', defaultValue: '');
 
 enum WhaleIslandClaimError {
   unauthorized('unauthorized'),
@@ -116,8 +119,11 @@ class WhaleIslandClaimResult {
 }
 
 class WhaleIslandClient {
+  /// 知遥 Next（N1）：未配置源时 baseUrl 为空 Uri，调用返回「未接通」而不是外发。
   WhaleIslandClient({Uri? baseUrl, http.Client? client, this.timeout = const Duration(seconds: 15)})
-    : baseUrl = _normalizeOrigin(baseUrl ?? Uri.parse(defaultWhaleIslandOrigin)),
+    : baseUrl = baseUrl == null
+          ? Uri()
+          : _normalizeOrigin(baseUrl),
       _client = client,
       _ownsClient = client == null;
 
@@ -137,6 +143,10 @@ class WhaleIslandClient {
   /// Throws [WhaleIslandClaimException] with a stable [WhaleIslandClaimError]
   /// on authentication failure, unstarred repository, or network/upstream error.
   Future<WhaleIslandClaimResult> claim(String githubAccessToken, {required String fishId}) async {
+    // 知遥 Next（N1）：未配置源（baseUrl 为空）时明确不可用，不外发请求。
+    if (baseUrl.host.isEmpty) {
+      throw const WhaleIslandClaimException(WhaleIslandClaimError.networkError);
+    }
     final token = githubAccessToken.trim();
     if (token.isEmpty) {
       throw const WhaleIslandClaimException(WhaleIslandClaimError.unauthorized);
@@ -227,9 +237,15 @@ class WhaleIslandClient {
 /// for templates that already include the `NO.` prefix.
 String formatWhaleIslandSerialDigits(int serialNo) => serialNo.toString().padLeft(5, '0');
 
-final whaleIslandOriginProvider = Provider<Uri>((_) {
-  const configured = String.fromEnvironment('DSH_WHALE_ISLAND_ORIGIN', defaultValue: defaultWhaleIslandOrigin);
-  return Uri.tryParse(configured) ?? Uri.parse(defaultWhaleIslandOrigin);
+/// 知遥 Next（N1）：鲸鱼岛/社交源。未配置时返回空 Uri，
+/// 由调用方按「未接通」处理——**不再回落上游**。
+final whaleIslandOriginProvider = Provider<Uri?>((_) {
+  const configured = String.fromEnvironment(
+    'ZY_ISLAND_ORIGIN',
+    defaultValue: defaultWhaleIslandOrigin,
+  );
+  if (configured.trim().isEmpty) return null;
+  return Uri.tryParse(configured.trim());
 });
 
 final whaleIslandClientProvider = Provider<WhaleIslandClient>((ref) {

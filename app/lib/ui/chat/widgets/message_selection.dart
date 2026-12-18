@@ -13,6 +13,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
+import '../../shell/drawer_drag.dart';
 import '../../speech/speech_ui.dart';
 import '../../theme/theme.dart';
 import '../secret_mask.dart';
@@ -197,7 +198,7 @@ class _MessageSelectionState extends State<MessageSelection> with AutomaticKeepA
               },
               onPointerUp: _onPointerUp,
               onPointerCancel: (_) => _down = null,
-              child: widget.child,
+              child: ShellGestures.insideSelection(inner, widget.child, enabled: _selected.isEmpty),
             ),
           );
         },

@@ -42,6 +42,8 @@ part 'plugins/plugin_install_queue.dart';
 /// the relay.
 
 /// Default community discovery index: DSH Market Pro (MIT, Bruce Van).
+/// 知遥 Next：两个社区索引都是「打开市场页才读」的，不随启动请求；
+/// 用户在页内可切换来源（[CommunityMarketSource]），不默认上传任何个人内容。
 const dshMarketProIndexUrl = 'https://dsh-market-pro.com/index.json';
 
 /// Alternate community discovery index: dshfind's format-1 index.

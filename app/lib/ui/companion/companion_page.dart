@@ -2940,33 +2940,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       final store = _memoryOwner?.store;
       if (store == null) return const [];
       final role = _attachment.characterId;
-      // When it was said, and whether about the screen, for the full log.
-      CompanionLogEntry? timed(CompanionLogEntry entry, Map<String, Object?> row) {
-        final ms = row['said_at_utc'];
-        final at = ms is int ? DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true) : null;
-        final screen = (row['id']! as String).startsWith(companionScreenLinePrefix);
-        final words = screen && entry.speaker == CompanionLogSpeaker.her
-            ? companionLogScreenWords(row['text']! as String)
-            : entry.text;
-        if (screen && entry.speaker == CompanionLogSpeaker.her && !companionLogHasVisibleText(words)) return null;
-        return switch (entry.speaker) {
-          CompanionLogSpeaker.you => CompanionLogEntry.you(entry.text, at: at),
-          CompanionLogSpeaker.her => CompanionLogEntry.her(words, who: entry.who, at: at, screen: screen),
-          _ => entry,
-        };
-      }
-
-      List<CompanionLogEntry> project() => [
-        for (final row in store.messages())
-          if ((row['session_id']! as String).startsWith('light:') &&
-              (row['character_id'] == null || row['character_id'] == role))
-            for (final entry in read([
-              row['role'] == 'user'
-                  ? CompanionLine.user(row['text']! as String)
-                  : CompanionLine.her(row['text']! as String),
-            ], legacy: row['character_id'] == null))
-              ?timed(entry, row),
-      ];
+      List<CompanionLogEntry> project() => companionSavedLightEntries(
+        store, role, legacyName: context.l10n.companionLegacyConversation,
+      );
       if (!_logOpen) return project();
       // New/edited messages advance next_seq. Forget can remove older messages
       // under an existing sequence and advances control_revision instead.

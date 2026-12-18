@@ -4,6 +4,34 @@ DSH Go 的源码以 AGPL-3.0 发布（见 [LICENSE](LICENSE)），但下面这�
 
 你可以为了构建、测试和运行本仓库而使用它们。如果你以修改版或衍生作品的身份再发布，请换成自己的名称和素材。
 
+## 本仓（Dsh ZhiYao）的发行边界
+
+本仓是二创发行方，按上面这条执行：**下面这些素材不进入本仓的发行包**，`app/pubspec.yaml` 已经不再列出它们，
+因此 IPA/APK 里没有这些文件（源码文件仍保留在本仓，供构建上游原版、对照与权利人使用）：
+
+| 不再分发的素材 | 原位置 | 替代 |
+|---|---|---|
+| Deepy 小鲸鱼宠物包 | `app/assets/pets/deepy-whale/` | `app/assets/pets/spark/`（本仓自有，见下） |
+| 鲸娘宠物包 | `app/assets/pets/whale-girl/` | 同上 |
+| 小粉鱼宠物包 | `app/assets/pets/pink-fish/` | 同上 |
+| 鲸娘求 Star 贴纸、满月贴纸 | `app/assets/star/star_whale.webp`、`star_month1.webp` | 代码绘制的星星插图（`app/lib/ui/star/star_prompt_dialog.dart`） |
+
+宠物系统本身保留：内置一只本仓自有的中性宠物「小星」（`app/assets/pets/spark/`，由
+`app/tool/make_spark_pet.py` 纯程序绘制，无上游图形，随源码以 AGPL-3.0 发布），
+用户也仍然可以导入自己的宠物包；原作署名、上游链接与许可声明全部保留在 App 内与 README。
+
+### 仍随包分发、但不在 AGPL 内的内容（记录在案）
+
+| 项 | 位置 | 现状与理由 |
+|---|---|---|
+| DeepSeek 官方鲸尾图标及其二创（聊天等待指示） | `app/assets/whale/` | 非 AGPL-3.0。保留用于指示「本应用连接的是 DeepSeek 服务」的指名性使用；替换等于重做聊天指示动画，本轮按最小处理未动。**待权利人/主人裁示是否替换。** |
+| 启动动画里的上游字标 `DSH Go` | `app/lib/state/app_info.dart` 的 `launchWordmark`（代码绘制，非图片素材） | 按 #7619866717 / #7624127225「暂不更换动画」保留，属于原作品牌展示。它不是图片素材，但同样不因暂缓更换而视为已获授权。**待裁示。** |
+| 主图标（iOS 桌面/设置/通知用的默认图标） | `app/ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` | **已替换**：1.8.2-EC0.1 起用本项目自制的正式主图标（主人提供原图，只做等比与格式转换，未改构图）。版权归本项目，随源码以 AGPL-3.0 发布。 |
+| 备用图标（Night / Frost / Ink）与启动图标 | `AppIcon{Night,Frost,Ink}.appiconset/`、`LaunchIcon*.imageset/`、`LaunchImage.imageset/`；Android `app/android/app/src/main/res/mipmap-*/`、鸿蒙 `app/ohos/**/media/` | 仍是上游 DSH Go 的品牌图形，本轮按「只换主图标、不扩展变体」未替换；本仓只发 iOS 包，Android/鸿蒙图标不在发行范围内。 |
+
+`app/assets/companion/` 是伙伴小屋的 Live2D **运行时**（HTML/JS/CSS），不是角色模型；模型仍按下面的约定
+单独下载，不随包分发。
+
 | 素材 | 位置 | 来源 |
 |---|---|---|
 | DSH Go 品牌标识（鱼尾与气泡） | `app/assets/brand/`；由它生成的 `app/lib/ui/shell/brand_glyph.g.dart`、启动图标 `app/android/app/src/main/res/mipmap-*/`、`drawable/ic_launcher_*`，鸿蒙的 `app/ohos/AppScope/resources/base/media/`、`app/ohos/entry/src/main/resources/base/media/`（`tooling/ohos/make-launcher-icons.py`） | DSH Go 自己的品牌图形 |

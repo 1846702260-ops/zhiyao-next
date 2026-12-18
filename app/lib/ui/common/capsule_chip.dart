@@ -14,8 +14,10 @@ class CapsuleChoiceChip extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     this.icon,
+    this.labelPadding,
   });
 
+  final EdgeInsets? labelPadding;
   final String label;
   final bool selected;
   final VoidCallback onSelected;
@@ -36,6 +38,7 @@ class CapsuleChoiceChip extends StatelessWidget {
         data: dark ? theme.copyWith(canvasColor: Colors.transparent) : theme,
         child: ChoiceChip(
           label: Text(label),
+          labelPadding: labelPadding,
           avatar: icon == null ? null : Icon(icon, size: 14, color: selected ? scheme.surface : scheme.primary),
           selected: selected,
           showCheckmark: false,

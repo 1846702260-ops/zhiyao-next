@@ -12,6 +12,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import '../../state/features_state.dart';
+import '../../state/hermes_work_jobs_provider.dart';
+import '../../state/hermes_work_jobs_wire.dart';
+import '../../state/hermes_work_receipt.dart';
 import '../chat/render/ansi_text.dart' show stripAnsi;
 import '../common/app_dialog.dart';
 import '../common/list_page_row.dart';
@@ -23,6 +26,8 @@ import '../theme/theme.dart';
 import 'feature_format.dart';
 import 'feature_kit.dart';
 import 'feature_widgets.dart';
+import 'hermes_work_receipt_slot.dart';
+import 'hermes_readonly_lab_entry.dart';
 
 StatusTone _tone(JobInfo job) => switch (job.status) {
   'running' || 'stopping' => StatusTone.busy,
@@ -42,13 +47,21 @@ class JobsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final connected = ref.watch(activeConnectionProvider).value != null;
+    final connection = ref.watch(activeConnectionProvider).value;
+    final connected = connection != null;
+    ref.listen(activeConnectionProvider, (previous, next) {
+      if (!identical(previous?.value, next.value)) {
+        ref.read(hermesWorkJobsWireProvider.notifier).clearTrustedScope();
+      }
+    });
+    final wire = ref.watch(hermesWorkJobsWireProvider);
     final jobs = ref.watch(jobsProvider(sessionId));
     final list = jobs.value;
     return AppPage.list(
       title: l10n.featuresJobs,
       subtitle: Text(l10n.featuresJobsSubtitle),
       children: [
+        if (connected) HermesReadonlyLabEntry(sessionId: sessionId),
         if (!connected)
           const FeatureOffline()
         else if (list == null && jobs.hasError)
@@ -62,7 +75,17 @@ class JobsPage extends ConsumerWidget {
         else if (list.isEmpty)
           FeatureMessage(icon: AppIcons.terminal, title: l10n.featuresJobsEmpty, body: l10n.featuresJobsEmptyHint)
         else
-          JobCards(sessionId: sessionId, jobs: list, now: now),
+          JobCards(
+            sessionId: sessionId,
+            jobs: list,
+            now: now,
+            hermesReceipts: connection.hostId != null && wire.activeScope?.connection.hostId == connection.hostId
+                ? wire.visibleReceipts(
+                    sessionId: sessionId,
+                    jobs: list.map((job) => HermesWorkJobIdentity(id: job.id, owner: job.owner)),
+                  )
+                : const <String, HermesWorkStatusProjection>{},
+          ),
       ],
     );
   }
@@ -78,18 +101,38 @@ void openJobOutput(BuildContext context, String sessionId, JobInfo job) => Navig
 /// [jobs] (not empty) as 进行中 and 已结束 cards; a row opens its output. 后台任务
 /// and the 后台 tab of 对话详情 both show them this way.
 class JobCards extends StatelessWidget {
-  const JobCards({super.key, required this.sessionId, required this.jobs, this.now});
+  const JobCards({super.key, required this.sessionId, required this.jobs, this.now, this.hermesReceipts = const {}});
 
   final String sessionId;
   final List<JobInfo> jobs;
   final DateTime? now;
+  final Map<String, HermesWorkStatusProjection> hermesReceipts;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final live = [...jobs.where((j) => j.live)];
     final ended = [...jobs.where((j) => !j.live)];
-    Widget row(JobInfo job) => JobRow(job: job, now: now, onTap: () => openJobOutput(context, sessionId, job));
+    Widget row(JobInfo job) {
+      final original = JobRow(job: job, now: now, onTap: () => openJobOutput(context, sessionId, job));
+      if (job.owner != sessionId || hermesReceipts[job.id]?.sessionId != sessionId) return original;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          original,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: HermesWorkReceiptSlot(
+              sessionId: sessionId,
+              jobId: job.id,
+              jobOwner: job.owner,
+              receipts: hermesReceipts,
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -149,12 +192,25 @@ class _JobOutputPageState extends ConsumerState<JobOutputPage> {
   bool _stopping = false;
   Object? _error;
   StreamSubscription<JobFrame>? _sub;
+  HostConnection? _receiptHost;
+  HermesWorkActiveScope? _receiptScope;
 
   @override
   void initState() {
     super.initState();
-    final client = ref.read(activeConnectionProvider).value?.client;
-    if (client == null) return;
+    final host = ref.read(activeConnectionProvider).value;
+    if (host == null) return;
+    final wire = ref.read(hermesWorkJobsWireProvider);
+    final scope = wire.activeScope;
+    if (host.hostId != null &&
+        scope?.connection.hostId == host.hostId &&
+        scope?.sessionId == widget.sessionId &&
+        widget.job.owner == widget.sessionId &&
+        wire.bindings.containsKey(widget.job.id)) {
+      _receiptHost = host;
+      _receiptScope = scope;
+    }
+    final client = host.client;
     _sub = client
         .followJob(widget.sessionId, widget.job.id)
         .listen(
@@ -180,6 +236,17 @@ class _JobOutputPageState extends ConsumerState<JobOutputPage> {
           }
       }
     });
+    final scope = _receiptScope;
+    if (frame is JobStatusChanged &&
+        scope != null &&
+        frame.job.id == widget.job.id &&
+        identical(_receiptHost, ref.read(activeConnectionProvider).value)) {
+      // Only the existing authenticated followJob feed can confirm receipt.
+      // The provider separately validates the captured scope and roster owner.
+      ref
+          .read(hermesWorkJobsWireProvider.notifier)
+          .receiveTrustedJobFrame(capturedScope: scope, frame: frame, jobs: [widget.job]);
+    }
   }
 
   @override

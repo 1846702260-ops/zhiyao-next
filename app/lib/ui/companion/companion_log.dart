@@ -18,6 +18,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/gestures.dart' show DeviceGestureSettings;
 import 'package:flutter/material.dart';
 
+import '../../companion/companion_agent.dart' show companionScreenLinePrefix;
 import '../../companion/companion_light.dart';
 import '../../companion/companion_reply.dart';
 import '../../feel/feel.dart';
@@ -177,6 +178,47 @@ List<CompanionLogEntry> companionLogFromLight(
       CompanionLogEntry.you(said),
   if (speaking != null) ?_her(speaking, emotions, actions, streaming: true),
 ];
+
+/// The room and chat tab share the same role filter, timestamps and visible
+/// words, including legacy messages and screen-line redaction.
+List<CompanionLogEntry> companionSavedLightEntries(
+  CompanionMemoryStore store, String? role, {required String legacyName}
+) {
+  List<CompanionLogEntry> read(List<CompanionLine> lines, {required bool legacy}) => [
+    for (final entry in companionLogFromLight(lines))
+      if (legacy && entry.speaker == CompanionLogSpeaker.her)
+        CompanionLogEntry.her(entry.text, who: legacyName)
+      else
+        entry,
+  ];
+  // When it was said, and whether about the screen, for the full log.
+  CompanionLogEntry? timed(CompanionLogEntry entry, Map<String, Object?> row) {
+    final ms = row['said_at_utc'];
+    final at = ms is int ? DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true) : null;
+    final screen = (row['id']! as String).startsWith(companionScreenLinePrefix);
+    final words = screen && entry.speaker == CompanionLogSpeaker.her
+        ? companionLogScreenWords(row['text']! as String)
+        : entry.text;
+    if (screen && entry.speaker == CompanionLogSpeaker.her && !companionLogHasVisibleText(words)) return null;
+    return switch (entry.speaker) {
+      CompanionLogSpeaker.you => CompanionLogEntry.you(entry.text, at: at),
+      CompanionLogSpeaker.her => CompanionLogEntry.her(words, who: entry.who, at: at, screen: screen),
+      _ => entry,
+    };
+  }
+
+  return [
+    for (final row in store.messages())
+      if ((row['session_id']! as String).startsWith('light:') &&
+          (row['character_id'] == null || row['character_id'] == role))
+        for (final entry in read([
+          row['role'] == 'user'
+              ? CompanionLine.user(row['text']! as String)
+              : CompanionLine.her(row['text']! as String),
+        ], legacy: row['character_id'] == null))
+          ?timed(entry, row),
+  ];
+}
 
 final _visibleScreenCharacter = RegExp(r'[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true);
 

@@ -45,6 +45,8 @@ void main() {
 
   setUp(() async {
     UsageBuild.active = true;
+    // 知遥 Next（N1）：外发需显式授权（默认 false）。
+    UsageBuild.egressAuthorized = true;
     received = [];
     replies = [];
     now = DateTime(2026, 10, 28, 9);
@@ -74,8 +76,13 @@ void main() {
     }
   }
 
-  Future<ProviderContainer> start(Map<String, Object> prefs) async {
-    SharedPreferences.setMockInitialValues(prefs);
+  Future<ProviderContainer> start(Map<String, Object> prefs, {bool enabled = true}) async {
+    // 知遥 Next（N1）：默认不上报。这些用例走的是「已授权」的真实 socket 协议，
+    // 故夹具按已授权起；「默认不发」由 defaults 用例守。
+    SharedPreferences.setMockInitialValues({
+      if (enabled) UsageStatsController.enabledKey: true,
+      ...prefs,
+    });
     final container = ProviderContainer(
       overrides: [
         usageClockProvider.overrideWithValue(() => now),
@@ -106,7 +113,11 @@ void main() {
   }
 
   test('one POST per past day, plain JSON, no cookie, nothing extra; a 500 is tried again', () async {
-    final c = await start({UsageStatsController.noticedKey: true});
+    // 知遥 Next（N1）：外发须显式授权（enabledKey），仅 noticed 不再等于开启。
+    final c = await start({
+      UsageStatsController.noticedKey: true,
+      UsageStatsController.enabledKey: true,
+    });
     final usage = c.read(usageStatsProvider.notifier);
     usage
       ..count(UsageCount.turns)
@@ -187,7 +198,11 @@ void main() {
   });
 
   test('turned off, the server hears nothing', () async {
-    final c = await start({UsageStatsController.noticedKey: true});
+    // 知遥 Next（N1）：外发须显式授权（enabledKey），仅 noticed 不再等于开启。
+    final c = await start({
+      UsageStatsController.noticedKey: true,
+      UsageStatsController.enabledKey: true,
+    });
     final usage = c.read(usageStatsProvider.notifier);
     usage.count(UsageCount.turns);
     await settle();

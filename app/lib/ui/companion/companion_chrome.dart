@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../pets/pet_signals.dart';
+import '../../pets/pet_prefs.dart' show defaultPetId;
 import '../../pets/pet_state.dart';
 import '../../state/companion_appearance_state.dart';
 import '../common/fade_in.dart';
@@ -1266,8 +1267,9 @@ class CompanionWater extends ConsumerWidget {
   }
 }
 
-/// The little pixel whale girl the app already ships: on first run and when
-/// something failed, she stands in for the Live2D one.
+/// The built-in pixel pet: on first run and when something failed, it stands in
+/// for the Live2D one. It used to be the upstream whale girl, which a fork may
+/// not redistribute (ASSETS.md); the stand-in is our own pet now.
 class CompanionPixelWhale extends ConsumerWidget {
   const CompanionPixelWhale({super.key, this.state = PetStateName.idle, this.bodyHeight = 92});
 
@@ -1278,7 +1280,7 @@ class CompanionPixelWhale extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pack = ref.watch(petPackProvider('whale-girl')).value;
+    final pack = ref.watch(petPackProvider(defaultPetId)).value;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     if (pack == null) return SizedBox(height: bodyHeight);
     // Whole device pixels per art pixel, or pixel art goes soft.

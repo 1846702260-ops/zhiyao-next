@@ -9,6 +9,7 @@ import '../remote/link_status.dart';
 import '../remote/network_watch.dart';
 import '../remote/relay/relay_backend.dart';
 import '../remote/ssh/ssh_link.dart';
+import '../remote/cloud/cloud_host_link.dart';
 import '../remote/ssh/ssh_transport.dart';
 import '../runtime/runtime_bridge.dart';
 import '../runtime/container_paths.dart';
@@ -246,6 +247,21 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
         unawaited(link.close());
       });
       return link;
+    case HostKind.cloud:
+      final cloudKey = ref.watch(hostsProvider.select((s) => s.cloudById(host.id)?.connectionKey));
+      if (cloudKey == null) return null;
+      final cloudConfig = ref.read(hostsProvider).cloudById(host.id)!;
+      final cloudLink = CloudHostLink(
+        config: cloudConfig,
+        loadToken: () => ref.read(hostsProvider.notifier).loadCloudToken(host.id),
+        kicks: ref.read(networkKicksProvider),
+      );
+      ref.listen(hostsProvider.select((s) => s.cloudById(host.id)), (_, next) {
+        if (next != null && next.connectionKey == cloudLink.config.connectionKey) cloudLink.updateConfig(next);
+      });
+      _observeRemoteLink(ref, cloudLink, host.kind);
+      ref.onDispose(() => unawaited(cloudLink.close()));
+      return cloudLink;
   }
 });
 
@@ -303,6 +319,7 @@ final hostNameProvider = Provider.autoDispose.family<String?, HostRef>((ref, hos
     HostKind.local => appL10n.commonThisPhone,
     HostKind.ssh => ref.watch(hostsProvider.select((s) => s.sshById(host.id)?.name)),
     HostKind.relay => ref.watch(relayAccountProvider.select((a) => a.value?.hostById(host.id)?.name)) ?? host.name,
+    HostKind.cloud => ref.watch(hostsProvider.select((s) => s.cloudById(host.id)?.name)),
   };
 });
 
@@ -607,6 +624,12 @@ AsyncValue<HostConnection?> _connectionForHost(Ref ref, HostRef host) {
       if (!loaded) return ref.watch(hostsProvider.select((s) => s.readError)) ?? const AsyncLoading();
       return ref.watch(remoteConnectionProvider(host));
     case HostKind.relay:
+      return ref.watch(remoteConnectionProvider(host));
+    case HostKind.cloud:
+      final cloudKnown = ref.watch(hostsProvider.select((s) => !s.loaded || s.cloudById(host.id) != null));
+      if (!cloudKnown) return ref.watch(localConnectionProvider);
+      final cloudLoaded = ref.watch(hostsProvider.select((s) => s.loaded));
+      if (!cloudLoaded) return ref.watch(hostsProvider.select((s) => s.readError)) ?? const AsyncLoading();
       return ref.watch(remoteConnectionProvider(host));
   }
 }

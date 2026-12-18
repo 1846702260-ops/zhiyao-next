@@ -31,8 +31,11 @@ class GithubStars extends Notifier<int?> {
     final asked = _asked;
     if (asked != null && now.difference(asked) < const Duration(minutes: 10)) return;
     _asked = now;
+    // 知遥 Next：鲸屿源默认未配置（`null`），这一腿直接跳过，只留 GitHub 的公开
+    // star 数（无用户数据，且只在主人打开串门日历时才问一次）。
+    final island = ref.read(whaleIslandOriginProvider);
     final stars =
-        await _count(ref.read(whaleIslandOriginProvider).resolve('/api/github/stars'), 'stars') ??
+        (island == null ? null : await _count(island.resolve('/api/github/stars'), 'stars')) ??
         await _count(Uri.https('api.github.com', '/repos/$updateRepo'), 'stargazers_count');
     if (stars != null && ref.mounted) state = stars;
   }

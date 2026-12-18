@@ -1185,7 +1185,7 @@ void main() {
     test('neighbor repair ${expired ? 'expired' : 'invalid'} code preserves the confirmed relationship', () async {
       final renewed = await restartGuestForRepair();
       final confirmed = host.state.neighbors.single;
-      var link = renewed.link;
+      var link = renewed.link!;
       if (!expired) {
         final fields = link.fragment.split('.');
         final token = base64Url.decode(base64Url.normalize(fields[4]));
@@ -4130,8 +4130,8 @@ void main() {
     final invite = (await host.actions.createInvite())!;
     final original = worker.cards[host.id]!;
     final publicKey = await hostUnusableExchangeKey();
-    final fields = invite.link.fragment.split('.')..[2] = publicKey;
-    final link = invite.link.replace(fragment: fields.join('.'));
+    final fields = invite.link!.fragment.split('.')..[2] = publicKey;
+    final link = invite.link!.replace(fragment: fields.join('.'));
     await expectLater(guest.actions.acceptInvite(link.toString()), _failsWith(SocialFailure.neighborGone));
     final store = await guest.container.read(socialStoreProvider.future);
     expect(guest.state.pendingPairs, isEmpty);
@@ -7129,11 +7129,14 @@ void main() {
 
   test('an unissued token produces an invalid refusal that can be dismissed', () async {
     final invite = (await host.actions.createInvite())!;
-    final parts = invite.link.fragment.split('.');
+    // 知遥 Next（N1）：未配置社交源时 link 为 null；该用例需要真实链接才成立。
+    final link = invite.link;
+    expect(link, isNotNull, reason: '该用例要求已配置社交源（ZY_ISLAND_ORIGIN）');
+    final parts = link!.fragment.split('.');
     final token = base64Url.decode(base64Url.normalize(parts[4]));
     token[0] ^= 1;
     parts[4] = encodeSocialBase64(token);
-    final unknown = invite.link.replace(fragment: parts.join('.'));
+    final unknown = link.replace(fragment: parts.join('.'));
     await guest.actions.acceptInvite(unknown.toString());
     await host.actions.sync();
     await guest.actions.sync();
@@ -7274,6 +7277,8 @@ void main() {
 
   test('heartbeat is anonymous, consults persisted cadence and stops while sharing is disabled', () async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    // 知遥 Next：默认不分享心跳（pulse 默认 0），这条用例测的是开启后的节奏。
+    await guest.actions.setSharePulse(true);
     Future<OceanPulse?> openRoom() async {
       final sub = guest.container.listen(oceanPulseProvider, (_, _) {});
       try {
@@ -7319,6 +7324,7 @@ void main() {
 
   test('leaving foreground clears a watched pulse; closing the room cancels its next refresh', () async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await guest.actions.setSharePulse(true);
     final cleared = Completer<void>();
     final sub = guest.container.listen(oceanPulseProvider, (_, next) {
       if (next.hasValue && next.value == null && !cleared.isCompleted) cleared.complete();

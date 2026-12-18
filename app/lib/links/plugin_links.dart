@@ -21,7 +21,9 @@ final _packageName = RegExp(r'^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*
 
 /// The page of [name] in the official market, the package name encoded as
 /// one path segment (`/p/%40dsh-go%2Fmedia`).
-String marketPluginLink(String name) => '$shareHostOrigin/p/${Uri.encodeComponent(name)}';
+/// 未配置市场源时返回空串（调用方须判空，不生成半截链接）。
+String marketPluginLink(String name) =>
+    shareHostOrigin == '' ? '' : '$shareHostOrigin/p/${Uri.encodeComponent(name)}';
 
 /// The package a plugin link names — https or `dshgo://`, on the share host,
 /// the name encoded or not (`/p/@dsh-go/media`); null for anything else.

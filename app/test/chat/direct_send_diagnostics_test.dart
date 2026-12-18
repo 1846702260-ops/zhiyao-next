@@ -381,6 +381,17 @@ class _PrivateError implements Exception {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  // 共享记忆只在「有身份 + 有凭据 + 同一连接 + 生成代次未变」时才拼；没有授权时
+  // 提示词必须与用户输入逐字一致。这是 EC0.3 合并后两套功能互不越界的下限。
+  testWidgets('未授权时不把共享记忆拼进提示词', (tester) async {
+    final h = await _Harness.start(tester, selected: HostRef.local);
+    expect(await h.chat.send(_text), isTrue);
+    final request = h.peer.carrier.prompts.single;
+    final content = (request['content']! as List).cast<Map>();
+    expect(content.single['text'], _text);
+    expect('${request['content']}', isNot(contains('Shared personal notes')));
+  });
+
   for (final host in [HostRef.local, _ssh, _relay]) {
     testWidgets('current ${host.kind.name} writer-held records a safe failure without a watch error', (tester) async {
       final h = await _Harness.start(tester, selected: host);

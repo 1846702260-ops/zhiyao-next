@@ -250,5 +250,11 @@ final readListIdentityProvider = Provider<ReadListIdentity?>((ref) {
         host.harnessVersion,
         epoch,
       ]);
+    case HostKind.cloud:
+      final hosts = ref.watch(hostsProvider);
+      final host = hosts.cloudById(selected.id);
+      if (!hosts.loaded || host == null) return null;
+      if (host.id.length > 256 || host.connectionKey.length > 4096) return null;
+      return ReadListIdentity.of(['cloud', host.id, host.connectionKey, epoch]);
   }
 });

@@ -27,6 +27,7 @@ import 'pet_mood.dart';
 import 'pet_overlay_actions.dart';
 import 'pet_library.dart';
 import 'pet_pack.dart';
+import 'pet_page_pet.dart';
 import 'pet_prefs.dart';
 import 'pet_sheets.dart';
 import 'pet_state.dart';
@@ -138,8 +139,27 @@ final userPetsProvider = AsyncNotifierProvider<UserPetsController, List<PetPack>
 final currentPetPackProvider = Provider<PetPack?>((ref) {
   if (!ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.pets)))) return null;
   final id = ref.watch(petPrefsProvider.select((p) => p.packId));
-  if (id == noPetId) return null;
-  return ref.watch(petPackProvider(id)).value;
+  return id == noPetId ? null : ref.watch(petPackProvider(id)).value;
+});
+
+/// Defaults follow the actual current pages: Muse has no preset pet, Work
+/// inherits the global choice. The global pack and overlay remain untouched.
+final petPagePackIdProvider = Provider.family<String, String>((ref, page) {
+  final prefs = ref.watch(petPrefsProvider);
+  final fallback = page == petPageChat ? noPetId : prefs.packId;
+  final id = resolvePagePackId(global: fallback, chatOverride: prefs.chatPackOverride,
+    workOverride: prefs.workPackOverride, page: page);
+  if (id != fallback && isUserPet(id)) {
+    final user = ref.watch(userPetsProvider).value;
+    if (user != null && !user.any((p) => p.id == id)) return fallback;
+  }
+  return id;
+});
+
+final petPagePackProvider = Provider.family<PetPack?, String>((ref, page) {
+  if (!ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.pets)))) return null;
+  final id = ref.watch(petPagePackIdProvider(page));
+  return id == noPetId ? null : ref.watch(petPackProvider(id)).value;
 });
 
 // ── Alerts → events ──────────────────────────────────────────────────────────

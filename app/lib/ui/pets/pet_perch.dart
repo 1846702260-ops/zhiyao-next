@@ -13,6 +13,7 @@ import 'package:flutter/widgets.dart';
 
 /// What a perch is.
 enum PerchKind {
+  header,
   /// The composer (or the read-only bar in its place): the fallback.
   composer,
 

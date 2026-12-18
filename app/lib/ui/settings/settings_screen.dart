@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'private_memory_page.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -49,7 +51,6 @@ import '../plugins/seats/seat_probe.dart';
 import '../providers/providers_page.dart';
 import '../remote/host_status.dart';
 import '../remote/remote_screen.dart';
-import '../shell/brand_mark.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -153,6 +154,12 @@ class SettingsScreen extends ConsumerWidget {
         SettingsSection(
           title: l10n.hubGroupAi,
           children: [
+            SettingsTile(
+              icon: AppIcons.bookmark,
+              tint: SettingsHues.ai,
+              title: l10n.privateCloudTitle,
+              onTap: () => _push(context, const PrivateMemoryPage()),
+            ),
             SettingsTile(
               icon: AppIcons.providers,
               tint: SettingsHues.ai,
@@ -342,10 +349,6 @@ class SettingsScreen extends ConsumerWidget {
               onTap: () => _push(context, const AboutPage()),
             ),
           ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Center(child: BrandMark(size: 18, color: colors.textDisabled)),
         ),
       ],
     );

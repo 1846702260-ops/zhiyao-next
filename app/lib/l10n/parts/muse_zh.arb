@@ -1,0 +1,23 @@
+{
+  "museProgress": "查看上次回执",
+  "museUnavailable": "当前未启用项目只读查询，未发单。可查看上次回执。",
+  "museFixedConfirm": "仅查询下列 DSH 会话预授权的项目进展快照，不发送聊天记录。",
+  "museChatUnavailable": "当前 DSH 未提供聊天能力，未转交工作。",
+  "museCheck": "只读查询当前工作会话的最近请求与回执。不会启动新任务。",
+  "museSend": "交给工作",
+  "museConfirm": "仅将这条消息交给以下工作会话，沿用它的工具权限。",
+  "museHint": "聊天不调用工具。用「工作：」开头发工作请求。",
+  "museOffline": "请先连接 DSH 并选择工作会话。",
+  "museUnknown": "暂未核实原任务，未自动重发。",
+  "museError": "聊天未完成，请检查 DSH 连接与聊天模型。",
+  "museRunning": "工作进行中",
+  "museCompleted": "DSH 已结束本轮",
+  "museFailed": "工作未完成",
+  "museNew": "新建聊天",
+  "museSession": "工作会话",
+  "museReceipt": "原请求",
+  "museNoTask": "该工作会话中尚无可核对的请求。",
+  "museShared": "同一轮包含多个请求，请在工作页核对结果。",
+  "musePending": "等待 DSH 回执",
+  "museWorkPrefix": "工作："
+}

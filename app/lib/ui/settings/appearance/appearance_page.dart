@@ -96,6 +96,17 @@ class AppearancePage extends ConsumerWidget {
           children: [SpotAnchor(spot: Spots.darkMode, child: const ThemeModePicker())],
         ),
         SettingsSection(
+          title: l10n.navAppearanceEffects,
+          children: [
+            SettingsSwitchTile(
+              key: const ValueKey('header-blur-switch'),
+              title: l10n.navHeaderBlur,
+              value: ref.watch(settingsProvider.select((s) => s.headerBlur)),
+              onChanged: (value) => unawaited(ref.read(settingsProvider.notifier).setHeaderBlur(value)),
+            ),
+          ],
+        ),
+        SettingsSection(
           title: l10n.pluginsColors,
           children: [
             SpotAnchor(spot: Spots.accent, child: const PalettePicker()),

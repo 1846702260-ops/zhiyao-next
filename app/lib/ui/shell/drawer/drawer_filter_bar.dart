@@ -19,7 +19,7 @@ class DrawerFilterBar extends ConsumerWidget {
   const DrawerFilterBar({super.key});
 
   /// Gap between capsules.
-  static const gap = 8.0;
+  static const gap = 4.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -47,7 +47,7 @@ class DrawerFilterBar extends ConsumerWidget {
       data: theme.copyWith(canvasColor: Colors.transparent),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
+        padding: const EdgeInsets.fromLTRB(10, 2, 20, 4),
         child: Row(
           children: [
             for (final (i, f) in DrawerFilter.values.indexed) ...[
@@ -59,6 +59,7 @@ class DrawerFilterBar extends ConsumerWidget {
                 button: true,
                 onTap: () => ref.read(drawerFilterProvider.notifier).set(f),
                 child: CapsuleChoiceChip(
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 3),
                   label: label(f),
                   selected: f == filter,
                   onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),

@@ -19,6 +19,7 @@ import '../../l10n/l10n.dart';
 import '../../pets/pet_library.dart';
 import '../../pets/pet_pack.dart';
 import '../../pets/pet_prefs.dart';
+import '../../pets/pet_page_pet.dart';
 import '../../pets/pet_signals.dart';
 import '../../pets/pet_state.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
@@ -30,9 +31,7 @@ import 'pet_sprite.dart';
 
 /// Names for the picker before a pack has loaded (and for 不显示).
 Map<String, String> get petNames => {
-  'deepy-whale': appL10n.botsPetDeepy,
-  'whale-girl': appL10n.botsPetWhaleGirl,
-  'pink-fish': appL10n.botsPetPinkFish,
+  'spark': appL10n.botsPetSpark,
   noPetId: appL10n.botsPetNone,
 };
 
@@ -76,7 +75,7 @@ String petImportProblemText(L10n l10n, PetImportException error) => switch (erro
 ///  Deepy 小鲸鱼   鲸娘       不显示
 /// ```
 class PetPicker extends ConsumerStatefulWidget {
-  const PetPicker({super.key, this.padding = const EdgeInsets.all(16), this.onPicked, this.importable = false});
+  const PetPicker({super.key, this.padding = const EdgeInsets.all(16), this.onPicked, this.importable = false, this.page});
 
   final EdgeInsetsGeometry padding;
 
@@ -85,6 +84,9 @@ class PetPicker extends ConsumerStatefulWidget {
 
   /// Offers 导入 after the pets (宠物设置; the menu's quick swap doesn't).
   final bool importable;
+
+  /// Null keeps the existing global picker behavior.
+  final String? page;
 
   static const gap = 12.0;
   static const ring = 2.0;
@@ -106,7 +108,12 @@ class _PetPickerState extends ConsumerState<PetPicker> {
   bool _importing = false;
 
   void _pick(String id) {
-    unawaited(ref.read(petPrefsProvider.notifier).setPack(id));
+    final prefs = ref.read(petPrefsProvider.notifier);
+    unawaited(switch (widget.page) {
+      petPageChat => prefs.setChatPack(id),
+      petPageWork => prefs.setWorkPack(id),
+      _ => prefs.setPack(id),
+    });
     widget.onPicked?.call(id);
   }
 
@@ -181,7 +188,10 @@ class _PetPickerState extends ConsumerState<PetPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final selected = ref.watch(petPrefsProvider.select((p) => p.packId));
+    final page = widget.page;
+    final selected = page != null
+        ? ref.watch(petPagePackIdProvider(page))
+        : ref.watch(petPrefsProvider.select((p) => p.packId));
     final brought = ref.watch(userPetsProvider).value ?? const <PetPack>[];
     final tiles = <Widget>[
       for (final id in builtInPets) _Option(id: id, selected: id == selected, onTap: () => _pick(id)),
@@ -190,7 +200,7 @@ class _PetPickerState extends ConsumerState<PetPicker> {
           id: pack.id,
           selected: pack.id == selected,
           onTap: () => _pick(pack.id),
-          onLongPress: () => unawaited(_remove(pack)),
+          onLongPress: widget.page == null ? () => unawaited(_remove(pack)) : null,
         ),
       _Option(id: noPetId, selected: selected == noPetId, onTap: () => _pick(noPetId)),
       if (widget.importable) _ImportOption(busy: _importing, onTap: () => unawaited(_import())),

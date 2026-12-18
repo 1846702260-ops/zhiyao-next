@@ -26,6 +26,7 @@ import '../../pets/pet_pack.dart';
 import '../../pets/pet_prefs.dart';
 import '../../pets/pet_sheets.dart';
 import '../../pets/pet_signals.dart';
+import '../../pets/pet_page_pet.dart' show petPageWork;
 import '../../pets/pet_state.dart';
 import '../../state/chat_state.dart';
 import '../../state/hosts_state.dart';
@@ -202,6 +203,39 @@ class _PetStageState extends ConsumerState<PetStage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Reserve the same measured row for an alert from another conversation.
+/// Never float a second capsule across the current task or its first line.
+class PetHeaderSlot extends ConsumerWidget {
+  const PetHeaderSlot({super.key, required this.activity});
+  final Widget? activity;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stage = context.findAncestorStateOfType<_PetStageState>()!;
+    final fallback = activity ?? const SizedBox.shrink();
+    final bubble = ref.watch(petScopedStateProvider(PetScope.global).select((s) => s.bubble));
+    if (bubble == null) return fallback;
+    void dismiss() => ref.read(petMoodProvider(PetScope.global).notifier).dismissBubble(bubble.id);
+    return ValueListenableBuilder<PerchKind?>(
+      valueListenable: stage._registry.occupied,
+      builder: (context, kind, _) => kind != PerchKind.header
+          ? fallback
+          : _Swipe(
+              key: ValueKey(bubble.id),
+              onSwipeUp: dismiss,
+              child: PetBubbleView(
+                bubble: bubble,
+                showTitle: false,
+                onTap: () {
+                  dismiss();
+                  unawaited(stage._reveal(bubble.target, bubble.kind));
+                },
+              ),
+            ),
     );
   }
 }
@@ -489,7 +523,9 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
     final pack = _pack;
     ref
         .read(petHeadroomProvider.notifier)
-        .set(shown && pack != null ? (pack.baseline - pack.contentBox.top) * _scale : 0);
+        .set(
+          shown && spot?.kind != PerchKind.header && pack != null ? (pack.baseline - pack.contentBox.top) * _scale : 0,
+        );
     // Keep watching while frames come (keyboard, strips rising).
     _polling = true;
     SchedulerBinding.instance.addPostFrameCallback(_poll);
@@ -503,7 +539,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
     return true;
   }
 
-  PetPack? get _pack => ref.read(currentPetPackProvider);
+  PetPack? get _pack => ref.read(petPagePackProvider(petPageWork));
 
   double get _dpr => MediaQuery.devicePixelRatioOf(context);
 
@@ -559,6 +595,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
   /// Where the foot stands along [spot].
   double _footX(PerchSpot spot) {
     final (lo, hi) = _range(spot);
+    if (spot.kind == PerchKind.header) return spot.rect.width / 2;
     if (_dragging) return _dragFoot.clamp(lo, hi);
     final prefs = ref.read(petPrefsProvider);
     final share = _walking ? _walkFrom + (_walkTo - _walkFrom) * _walk.value : (_roamed ?? prefs.position);
@@ -569,7 +606,6 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
     final prefs = ref.read(petPrefsProvider);
     return _pack != null &&
         prefs.loaded &&
-        prefs.enabled &&
         !prefs.hiddenAt(_now) &&
         !ref.read(uiModeProvider).web &&
         _spot != null &&
@@ -855,7 +891,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
 
   @override
   Widget build(BuildContext context) {
-    final pack = ref.watch(currentPetPackProvider);
+    final pack = ref.watch(petPagePackProvider(petPageWork));
     final prefs = ref.watch(petPrefsProvider);
     final pet = ref.watch(petScopedStateProvider(_scope));
     ref.watch(uiModeProvider.select((m) => m.web));
@@ -981,7 +1017,8 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
       ),
     );
 
-    final bubble = shown && !_dragging ? pet.bubble : null;
+    // Header alerts share layout space with the activity strip.
+    final bubble = shown && !_dragging && spot.kind != PerchKind.header ? pet.bubble : null;
     const room = 160.0;
     // Over the head, and over what the state holds up (Deepy's 「!」, a
     // thought cloud): the higher of the body and the state's own art.
@@ -996,13 +1033,16 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
       builder: (context, head, child) => CompositedTransformFollower(
         link: spot.link,
         showWhenUnlinked: false,
-        offset: Offset(PetMetrics.bubbleMargin - spot.rect.left, origin.dy + head - PetBubbleMetrics.lift - room),
+        offset: Offset(
+          PetMetrics.bubbleMargin - spot.rect.left,
+          spot.kind == PerchKind.header ? 0 : origin.dy + head - PetBubbleMetrics.lift - room,
+        ),
         child: child,
       ),
       child: SizedBox.fromSize(
         size: bubbleBox,
         child: CustomSingleChildLayout(
-          delegate: _BubbleLayout(centre),
+          delegate: _BubbleLayout(centre, below: spot.kind == PerchKind.header),
           child: PetBubbleSwitcher(
             child: bubble == null
                 ? null
@@ -1039,7 +1079,8 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
 
 /// Places the bubble over the pet's head, kept inside the page.
 class _BubbleLayout extends SingleChildLayoutDelegate {
-  _BubbleLayout(this.centre);
+  _BubbleLayout(this.centre, {required this.below});
+  final bool below;
 
   /// The pet's centre, in the box's coordinates.
   final double centre;
@@ -1050,11 +1091,11 @@ class _BubbleLayout extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size child) {
     final x = (centre - child.width / 2).clamp(0.0, math.max(0.0, size.width - child.width));
-    return Offset(x.roundToDouble(), size.height - child.height);
+    return Offset(x.roundToDouble(), below ? 0 : size.height - child.height);
   }
 
   @override
-  bool shouldRelayout(_BubbleLayout old) => old.centre != centre;
+  bool shouldRelayout(_BubbleLayout old) => old.centre != centre || old.below != below;
 }
 
 /// An upward flick sends the bubble away without opening anything.

@@ -13,10 +13,16 @@ import 'pet_library.dart';
 import 'pet_state.dart';
 
 /// The pets that ship with the app, in picker order.
-const builtInPets = ['deepy-whale', 'whale-girl', 'pink-fish'];
+///
+/// One, and it is ours: `tool/make_spark_pet.py` draws it. The upstream mascot
+/// packs (deepy-whale / whale-girl / pink-fish) are not redistributable with a
+/// fork (ASSETS.md), so they are neither bundled nor listed here. A preference
+/// saved before this change names one of them: [_load] then treats it as
+/// "nothing explicit" and falls back to [defaultPetId].
+const builtInPets = ['spark'];
 
 /// The default pet.
-const defaultPetId = 'deepy-whale';
+const defaultPetId = 'spark';
 
 /// Explicit choice for the existing Android overlay. Pixel remains the default.
 enum PetOverlayRenderer {
@@ -61,11 +67,18 @@ class PetPrefs {
     this.floatZoom = 0.9,
     this.floatY = 0,
     this.loaded = false,
+    this.chatPackOverride,
+    this.workPackOverride,
   });
 
   /// Where a new pet stands: a quarter along its perch, clear of the
   /// jump-to-bottom key on the right.
-  static const defaultPosition = 0.25;
+  /// 默认站在栖位的右侧（输入框右上）：这一版把人形/宠物的默认位置从左挪到
+  /// 右，避开输入框左侧的「＋」与新加的快捷栏。用户拖过就按存下来的位置。
+  static const defaultPosition = 0.75;
+
+  /// 1.8.2 及以前默认在 0.25：老安装里没有显式改过位置的，一并跟到新默认。
+  static const legacyDefaultPosition = 0.25;
 
   /// The chosen pet, or [noPetId] (「不显示」).
   final String packId;
@@ -92,6 +105,10 @@ class PetPrefs {
   final double floatY;
   final bool loaded;
 
+  /// Independent per-page choice. null = inherit the legacy global [packId].
+  final String? chatPackOverride;
+  final String? workPackOverride;
+
   bool get enabled => packId != noPetId;
 
   bool hiddenAt(DateTime now) => hiddenUntil != null && hiddenUntil!.isAfter(now);
@@ -109,6 +126,10 @@ class PetPrefs {
     double? floatZoom,
     double? floatY,
     bool? loaded,
+    String? chatPackOverride,
+    String? workPackOverride,
+    bool clearChatPack = false,
+    bool clearWorkPack = false,
   }) => PetPrefs(
     packId: packId ?? this.packId,
     packExplicit: packExplicit ?? this.packExplicit,
@@ -121,6 +142,8 @@ class PetPrefs {
     floatZoom: floatZoom ?? this.floatZoom,
     floatY: floatY ?? this.floatY,
     loaded: loaded ?? this.loaded,
+    chatPackOverride: clearChatPack ? null : chatPackOverride ?? this.chatPackOverride,
+    workPackOverride: clearWorkPack ? null : workPackOverride ?? this.workPackOverride,
   );
 
   @override
@@ -136,11 +159,13 @@ class PetPrefs {
       other.overlayRenderer == overlayRenderer &&
       other.floatZoom == floatZoom &&
       other.floatY == floatY &&
-      other.loaded == loaded;
+      other.loaded == loaded &&
+      other.chatPackOverride == chatPackOverride &&
+      other.workPackOverride == workPackOverride;
 
   @override
   int get hashCode => Object.hash(packId, packExplicit, size, customHeight, quiet, position, hiddenUntil,
-      overlayRenderer, floatZoom, floatY, loaded);
+      overlayRenderer, floatZoom, floatY, loaded, chatPackOverride, workPackOverride);
 }
 
 class PetPrefsController extends Notifier<PetPrefs> {
@@ -153,6 +178,8 @@ class PetPrefsController extends Notifier<PetPrefs> {
     hidden: 'pet.hidden_until',
     renderer: 'pet.overlay_renderer',
     framing: 'pet.overlay_framing',
+    chatPack: 'pet.chat_pack',
+    workPack: 'pet.work_pack',
   );
 
   late Future<void> _loaded;
@@ -183,6 +210,12 @@ class PetPrefsController extends Notifier<PetPrefs> {
       // (UserPetsController.remove).
       final explicit = pack == noPetId || builtInPets.contains(pack) || (pack != null && isUserPet(pack));
       final hidden = prefs.getInt(keys.hidden);
+      String? validOverride(Object? value) => switch (value) {
+            String id when id == noPetId || builtInPets.contains(id) || isUserPet(id) => id,
+            _ => null,
+          };
+      final chatPackOverride = validOverride(prefs.getString(keys.chatPack));
+      final workPackOverride = validOverride(prefs.getString(keys.workPack));
       var zoom = 0.9, y = 0.0;
       try {
         final framing = jsonDecode(prefs.getString(keys.framing) ?? '{}');
@@ -204,17 +237,25 @@ class PetPrefsController extends Notifier<PetPrefs> {
         size: PetSize.fromName(prefs.getString(keys.size)),
         customHeight: _customHeight(_readDouble(prefs, keys.customHeight)),
         quiet: prefs.getBool(keys.quiet) ?? false,
-        position: (_readDouble(prefs, keys.position) ?? PetPrefs.defaultPosition).clamp(0.0, 1.0),
+        position: _position(_readDouble(prefs, keys.position)),
         hiddenUntil: hidden == null ? null : DateTime.fromMillisecondsSinceEpoch(hidden),
         overlayRenderer: PetOverlayRenderer.fromName(prefs.getString(keys.renderer)),
         floatZoom: zoom,
         floatY: y,
         loaded: true,
+        chatPackOverride: chatPackOverride,
+        workPackOverride: workPackOverride,
       );
     } catch (_) {
       // No preferences backend (tests): defaults.
       if (ref.mounted) state = state.copyWith(loaded: true);
     }
+  }
+
+  /// 存下来的位置；老版本的默认值（0.25）视作「没选过」，跟到新默认。
+  static double _position(double? stored) {
+    final value = (stored ?? PetPrefs.defaultPosition).clamp(0.0, 1.0);
+    return (value - PetPrefs.legacyDefaultPosition).abs() < 0.001 ? PetPrefs.defaultPosition : value;
   }
 
   /// Applies once the stored values are in, so a late load can't undo a change.
@@ -240,6 +281,15 @@ class PetPrefsController extends Notifier<PetPrefs> {
   /// unlike [setPack], 「藏起来 1 小时」 stays as it was.
   Future<void> replacePack(String id) =>
       _save((s) => s.copyWith(packId: id, packExplicit: true), (p) => p.setString(keys.pack, id));
+
+  /// Per-page independent choice: null inherits the legacy global pet.
+  Future<void> setChatPack(String? id) => _setPagePack(keys.chatPack, id, (s, v) => s.copyWith(chatPackOverride: v, clearChatPack: v == null));
+  Future<void> setWorkPack(String? id) => _setPagePack(keys.workPack, id, (s, v) => s.copyWith(workPackOverride: v, clearWorkPack: v == null));
+
+  Future<void> _setPagePack(String key, String? id, PetPrefs Function(PetPrefs, String?) apply) =>
+      _save((s) => apply(s, id), (p) async {
+        if (id == null) await p.remove(key); else await p.setString(key, id);
+      });
 
   /// First run's 「桌宠与悬浮窗」 was picked: the default pet, unless a pet
   /// (or 「不显示」) was chosen already. Without it a light phone, whose

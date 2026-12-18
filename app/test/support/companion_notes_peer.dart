@@ -123,6 +123,10 @@ class HostModelRoute {
     if (agent) 'agent': {'v': 1, 'tools': 'return-only', 'streaming': true},
   };
 
+  ({int status, String contentType, Stream<List<int>> body}) answerUri(
+    String method, Uri uri, MemoryRow? body,
+  ) => answer(method, body);
+
   ({int status, String contentType, Stream<List<int>> body}) answer(String method, MemoryRow? body) {
     List<int> encode(Object value) => utf8.encode(jsonEncode(value));
     if (method == 'GET') {
@@ -220,7 +224,7 @@ class _MemoryRequest implements HttpClientRequest {
   Future<HttpClientResponse> close() async {
     final text = utf8.decode(_bytes.takeBytes());
     final value = text.isEmpty ? null : jsonDecode(text);
-    final answer = route.answer(method, value is Map ? MemoryRow.from(value) : null);
+    final answer = route.answerUri(method, uri, value is Map ? MemoryRow.from(value) : null);
     final response = _MemoryResponse(answer.status, ContentType.parse(answer.contentType), answer.body);
     if (!_done.isCompleted) _done.complete(response);
     return response;

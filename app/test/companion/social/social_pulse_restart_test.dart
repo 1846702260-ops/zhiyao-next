@@ -26,7 +26,7 @@ void main() {
     const post = 'POST /api/ocean/v1/pulse';
     final requests = <String>[];
     final counts = <int?>[];
-    final store = SocialStore(sqlite3.openInMemory());
+    final store = SocialStore(sqlite3.openInMemory())..setSharePulse(true);
     final client = MockClient((request) async {
       requests.add('${request.method} ${request.url.path}');
       return http.Response('{"online":${requests.length},"today":7,"at":1}', 200);
@@ -86,7 +86,7 @@ void main() {
           socialNowProvider.overrideWithValue(() => wall),
           socialPulseCadenceProvider.overrideWithValue(SocialPulseCadence(() => elapsed - started)),
           socialStoreProvider.overrideWith((ref) async {
-            final store = SocialStore.open(root.path);
+            final store = SocialStore.open(root.path)..setSharePulse(true);
             ref.onDispose(store.close);
             return store;
           }),

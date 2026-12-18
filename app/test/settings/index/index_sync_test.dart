@@ -55,14 +55,12 @@ import '../../shell/golden_harness.dart';
 final Map<SettingsPageId, List<String Function(L10n)>> _unlisted = {
   // 鲸屿 opens a 3D keepsake, not a setting to look up.
   SettingsPageId.hub: [(l) => l.whaleIslandSettingsEntryTitle],
-  // The author's profiles are links, not settings to look up.
+  // Credit and the two project links are links, not settings to look up.
   SettingsPageId.about: [
     (l) => l.whaleIslandSettingsEntryTitle,
     (_) => AppInfo.author,
-    (l) => l.hubAboutWebsite,
-    (l) => l.hubAboutBilibili,
-    (l) => l.hubAboutX,
-    (l) => l.hubAboutGithub,
+    (l) => l.hubAboutForkUpstream,
+    (l) => l.hubAboutForkThis,
   ],
   SettingsPageId.performance: [
     (l) => l.performanceAuto,

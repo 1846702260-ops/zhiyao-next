@@ -113,8 +113,11 @@ class _UsageUpgradeNoticeState extends ConsumerState<UsageUpgradeNotice> {
     super.dispose();
   }
 
+  // 知遥 Next（N1 收口，按 #7575167641）：默认未授权也要提示。
+  // 上游把 `s.enabled` 当前置——默认关闭后，从旧版本升级的人永远看不到这条，
+  // 也就永远找不到授权入口。这里只按「有没有被告知过」判断，开关状态不影响。
   bool _owed(UsageStatsState s) =>
-      s.loaded && s.enabled && (!s.noticed || (ref.read(operatingSystemProvider) == 'android' && !s.v4Noticed));
+      s.loaded && (!s.noticed || (ref.read(operatingSystemProvider) == 'android' && !s.v4Noticed));
 
   void _schedule(UsageStatsState s) {
     if (_shown || _timer != null || !_owed(s)) return;

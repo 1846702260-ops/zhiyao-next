@@ -18,7 +18,8 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 
 import '../../l10n/l10n.dart';
-import '../shell/brand_mark.dart';
+import '../../state/app_info.dart';
+import '../theme/theme.dart';
 
 /// Error correction level. M (~15 % recoverable) is the default for links.
 enum QrEcc {
@@ -600,7 +601,21 @@ class QrCodeView extends StatelessWidget {
                     width: plate.logoSide * cell,
                     height: plate.logoSide * cell,
                     child: ExcludeSemantics(
-                      child: BrandMark(key: logoKey, size: plate.logoSide * cell, tile: true),
+                      // The plate's whole square is the logo box; the word sits centred
+                      // inside it, never the upstream tile (that mark is not ours).
+                      child: SizedBox.expand(
+                        key: logoKey,
+                        child: Padding(
+                          padding: EdgeInsets.all(cell * 0.6),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              AppInfo.wordmark,
+                              style: AppType.wordmark(size: plate.logoSide * cell * 0.42, color: color),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],

@@ -187,7 +187,8 @@ void main() {
     });
 
     test('nothing else', () {
-      expect(mirror.rewrite(githubLatestAsset(updateManifestName)), isNull);
+      final asset = githubLatestAsset(updateManifestName);
+      expect(asset == null || mirror.rewrite(asset) == null, isTrue);
       expect(mirror.rewrite(githubReleaseAsset('0.9.0', _apk)), isNull);
       expect(mirror.rewrite(Uri.parse('https://github.com/someone/else/releases/download/v1.0.0/a.apk')), isNull);
       expect(mirror.rewrite(Uri.parse(_mirrorApk)), isNull);

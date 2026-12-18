@@ -55,6 +55,63 @@ Future<void> _distance(WidgetTester tester, double distance) async {
 }
 
 void main() {
+  for (final reduced in [false, true]) {
+    testWidgets('distant return, repeated tap, reduced=$reduced', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: reduced);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await _open(tester);
+      final p = _position(tester);
+      p.jumpTo(p.minScrollExtent);
+      await pumpFrames(tester);
+      final start = p.extentAfter;
+      expect(start, greaterThan(p.viewportDimension * 1.8));
+      final button = find.byIcon(AppIcons.scrollToBottom);
+      final tap = await tester.startGesture(tester.getCenter(button));
+      await tester.pump();
+      final feedback = tester.widget<DecoratedBox>(find.byKey(const ValueKey('jump-feedback')));
+      expect((feedback.decoration as ShapeDecoration).color, isNot(Colors.transparent));
+      await tap.up();
+      await tester.pump();
+      if (!reduced) {
+        await tester.pump(const Duration(milliseconds: 70));
+        expect(p.extentAfter, closeTo(start, 1));
+        await tester.tap(button);
+      } else {
+        expect(p.extentAfter, lessThan(1));
+      }
+      await pumpFrames(tester, 8);
+      expect(p.extentAfter, lessThan(1));
+      expect(_visible(tester), isFalse);
+    });
+  }
+  testWidgets('one press during a fling takes over and moves smoothly', (tester) async {
+    await _open(tester);
+    await _distance(tester, 650);
+    await pumpFrames(tester);
+    final p = _position(tester);
+    await tester.fling(find.byType(CustomScrollView), const Offset(0, 170), 1600);
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(p.isScrollingNotifier.value, isTrue);
+    final start = p.extentAfter;
+    final tap = await tester.startGesture(tester.getCenter(find.byIcon(AppIcons.scrollToBottom)));
+    await tester.pump(const Duration(milliseconds: 48));
+    debugPrint('pressed: gap=$start -> ${p.extentAfter}, moving=${p.isScrollingNotifier.value}');
+    expect(p.isScrollingNotifier.value, isFalse);
+    expect(p.extentAfter, closeTo(start, 1));
+    final feedback = tester.widget<DecoratedBox>(find.byKey(const ValueKey('jump-feedback')));
+    expect((feedback.decoration as ShapeDecoration).color, isNot(Colors.transparent));
+    await tap.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(p.extentAfter, lessThan(start));
+    final mid = p.extentAfter;
+    await pumpFrames(tester);
+    debugPrint('mid=$mid final=${p.extentAfter}');
+    expect(mid, inExclusiveRange(0, start));
+    expect(p.extentAfter, lessThan(1));
+    expect(_visible(tester), isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('the visible jump button does not flicker around its show threshold', (tester) async {
     await _open(tester);
     expect(_visible(tester), isFalse);

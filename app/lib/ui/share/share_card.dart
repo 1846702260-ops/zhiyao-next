@@ -14,7 +14,6 @@ import '../chat/render/markdown_image.dart' show MarkdownImageScope;
 import '../common/tool_glyph.dart' show ToolGlyphs;
 import '../plugins/plugin_detail_sheet.dart' show PluginHero, PluginStats;
 import '../plugins/plugin_widgets.dart' show PluginAvatar;
-import '../shell/brand_mark.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'qr_code.dart';
@@ -966,11 +965,10 @@ class _Footer extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        BrandLockup(fontSize: word, label: AppInfo.name, color: ink, glyphColor: onField ? Colors.white : null),
+        Text(AppInfo.wordmark, style: AppType.wordmark(size: word, color: ink)),
         const SizedBox(height: 3),
         Padding(
-          // Under the word, not the glyph.
-          padding: EdgeInsets.only(left: BrandLockup.wordInset(word)),
+          padding: EdgeInsets.zero,
           child: Text(
             code == null ? l10n.viewShareBrandLineNoQr : l10n.viewShareBrandLine,
             maxLines: 1,

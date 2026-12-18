@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../pets/pet_library.dart';
+import '../../pets/pet_page_pet.dart';
 import '../../pets/pet_pack.dart';
 import '../../pets/pet_prefs.dart';
 import '../../pets/pet_signals.dart';
@@ -68,6 +69,15 @@ class PetSettingsPage extends ConsumerWidget {
     return AppPage.list(
       title: l10n.botsPets,
       children: [
+        // Independent per-page choices. Unset inherits the global pick below;
+        // 不显示 hides the pet on that page only.
+        SettingsSection(
+          title: l10n.botsPets,
+          children: [
+            _PagePetTile(page: petPageChat, label: l10n.navCompanion, prefs: prefs),
+            _PagePetTile(page: petPageWork, label: l10n.modeWork, prefs: prefs),
+          ],
+        ),
         SettingsSection(
           footer: Text(_source(l10n, prefs.packId, ref.watch(petPackProvider(prefs.packId)).value)),
           children: const [PetPicker(importable: true)],
@@ -155,11 +165,66 @@ class PetSettingsPage extends ConsumerWidget {
   /// Who made the chosen pet, as its pack says (docs/design/pets.md §9), and
   /// how to bring your own.
   static String _source(L10n l10n, String id, PetPack? pack) {
-    final made = !isUserPet(id)
-        ? l10n.botsPetSource
-        : [?pack?.author, ?pack?.license].where((s) => s.trim().isNotEmpty).join(' · ');
-    return [if (made.isNotEmpty) made, l10n.botsPetImportHint].join('\n');
+    // The pack says who made it — for the built-in one that is this project, not
+    // the upstream mascot source it used to be. A pack without either field falls
+    // back to the old "from upstream" line.
+    final made = [?pack?.author, ?pack?.license].where((s) => s.trim().isNotEmpty).join(' · ');
+    return [if (made.isNotEmpty) made else if (!isUserPet(id)) l10n.botsPetSource, l10n.botsPetImportHint]
+        .join('\n');
   }
 
   static String _clock(DateTime t) => '${t.hour}:${t.minute.toString().padLeft(2, '0')}';
+}
+
+
+/// Both pages reuse the normal picker without changing the global pick.
+class _PagePetTile extends ConsumerWidget {
+  const _PagePetTile({required this.page, required this.label, required this.prefs});
+
+  final String page;
+  final String label;
+  final PetPrefs prefs;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final chosen = ref.watch(petPagePackIdProvider(page));
+    final override = page == petPageChat ? prefs.chatPackOverride : prefs.workPackOverride;
+    final name = chosen == noPetId
+        ? context.l10n.botsPetNone
+        : (ref.watch(petPackProvider(chosen)).value?.name ?? petNames[chosen] ?? chosen);
+    final reset = page == petPageChat
+        ? (AppLocale.isEnglish ? 'Use chat default' : '恢复聊天页默认')
+        : (AppLocale.isEnglish ? 'Follow global setting' : '跟随全局设置');
+    return SettingsTile(
+      key: ValueKey('pet-setting-$page'),
+      icon: AppIcons.pet,
+      title: label,
+      value: Text(override == null ? '$name · $reset' : name),
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (sheet) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.75),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    title: Text(reset),
+                    onTap: () {
+                      final notifier = ref.read(petPrefsProvider.notifier);
+                      unawaited(page == petPageChat ? notifier.setChatPack(null) : notifier.setWorkPack(null));
+                      Navigator.pop(sheet);
+                    },
+                  ),
+                  PetPicker(page: page, onPicked: (_) => Navigator.pop(sheet)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

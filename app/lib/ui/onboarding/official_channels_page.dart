@@ -35,12 +35,26 @@ class OfficialChannelsPage extends ConsumerWidget {
         const Spacer(),
         FadeSlideIn(
           index: 0,
-          child: OnboardingHeader(
-            icon: AppIcons.securityWarning,
-            iconBackground: colors.warningContainer,
-            iconColor: colors.onWarningContainer,
-            title: l10n.shellOfficialChannelsTitle,
-            message: l10n.shellOfficialChannelsMessage,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OnboardingHeader(
+                icon: AppIcons.securityWarning,
+                iconBackground: colors.warningContainer,
+                iconColor: colors.onWarningContainer,
+                title: l10n.shellOfficialChannelsTitle,
+                message: l10n.shellOfficialChannelsMessage,
+              ),
+              const SizedBox(height: 10),
+              // 二创身份：本包不是上面这些官方渠道发的，避免被当成官方包或仿冒包
+              Text(
+                l10n.shellOfficialForkNote,
+                key: const ValueKey('official-channels-fork-note'),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 20),
