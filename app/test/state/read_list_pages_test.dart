@@ -262,6 +262,13 @@ void main() {
     addTearDown(host.client.close);
     addTearDown(other.client.close);
     final response = ListHost.sessions('A', count: 50);
+    // Days other than today start collapsed, so keep the fixture sessions in
+    // today to exercise a populated scrollable list at any test date.
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final items = (response['items']! as List).cast<Map<String, Object?>>();
+    for (var i = 0; i < items.length; i++) {
+      items[i]['updatedAt'] = now - i * 1000;
+    }
     host.carrier.handlers['session/list'] = (_) => response;
     final workspace = Workspace(
       workspaceId: 'w',
@@ -309,7 +316,9 @@ void main() {
       waiting.complete(response);
     });
     await tester.pump(const Duration(milliseconds: 16));
-    expect(find.textContaining('上次结果'), findsWidgets);
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel(RegExp('上次结果')), findsWidgets);
+    semantics.dispose();
     final before = scroll.position.pixels;
     await tester.drag(_scrollFinder(scroll), const Offset(0, -250));
     await tester.pump(const Duration(milliseconds: 200));

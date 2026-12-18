@@ -161,18 +161,20 @@ void main() {
   });
 
   group('formatters', () {
-    test('sessions group by local calendar day', () {
+    test('sessions group by rolling local calendar days: today / 7 / 30', () {
       final now = DateTime(2026, 10, 23, 9);
       expect(sessionDayOf(DateTime(2026, 10, 23, 0, 1), now), SessionDay.today);
-      expect(sessionDayOf(DateTime(2026, 10, 22, 23, 59), now), SessionDay.yesterday);
-      // 23 Oct 2026 is a Friday; the week starts on Monday the 19th.
+      expect(sessionDayOf(DateTime(2026, 10, 22, 23, 59), now), SessionDay.thisWeek);
       expect(sessionDayOf(DateTime(2026, 10, 20), now), SessionDay.thisWeek);
-      expect(sessionDayOf(DateTime(2026, 10, 19, 0, 1), now), SessionDay.thisWeek);
-      expect(sessionDayOf(DateTime(2026, 10, 18, 23, 59), now), SessionDay.earlier);
-      // On a Monday, Sunday is 昨天 and nothing is 本周 before it.
+      expect(sessionDayOf(DateTime(2026, 10, 16, 23, 59), now), SessionDay.thisWeek);
+      expect(sessionDayOf(DateTime(2026, 10, 15, 0, 1), now), SessionDay.thisMonth);
+      expect(sessionDayOf(DateTime(2026, 9, 23, 12), now), SessionDay.thisMonth);
+      expect(sessionDayOf(DateTime(2026, 9, 22, 12), now), SessionDay.earlier);
+      // A Monday does not move the rolling boundaries.
       final monday = DateTime(2026, 10, 19, 9);
-      expect(sessionDayOf(DateTime(2026, 10, 18, 12), monday), SessionDay.yesterday);
-      expect(sessionDayOf(DateTime(2026, 10, 17, 12), monday), SessionDay.earlier);
+      expect(sessionDayOf(DateTime(2026, 10, 18, 12), monday), SessionDay.thisWeek);
+      expect(sessionDayOf(DateTime(2026, 10, 12, 12), monday), SessionDay.thisWeek);
+      expect(sessionDayOf(DateTime(2026, 10, 11, 12), monday), SessionDay.thisMonth);
     });
 
     test('runtime version is shortened to release and hash', () {

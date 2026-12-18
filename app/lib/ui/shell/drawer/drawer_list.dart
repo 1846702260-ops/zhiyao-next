@@ -66,6 +66,7 @@ class DrawerConversationList extends ConsumerWidget {
     final pending = ref.watch(pendingInteractionsProvider);
     final unread = ref.watch(unreadSessionIdsProvider);
     final sort = ref.watch(drawerViewProvider.select((v) => v.sort));
+    final collapsedDays = ref.watch(drawerDayCollapseProvider);
     if (!readOnly && sort == DrawerSort.created) {
       final ids = [
         for (final block in blocks)
@@ -164,9 +165,21 @@ class DrawerConversationList extends ConsumerWidget {
             ),
           );
         case DayBlock(:final day, :final items):
+          final open = !collapsedDays.contains(day);
           final key = ValueKey('day-${day.name}');
-          add(key, (_) => DrawerEyebrow(sessionDayLabels[day]!, key: key));
-          addSessions(items);
+          add(
+            key,
+            (_) => DrawerDayHeader(
+              key: key,
+              label: sessionDayLabels[day]!,
+              open: open,
+              onTap: () {
+                Feel.tick();
+                ref.read(drawerDayCollapseProvider.notifier).toggle(day);
+              },
+            ),
+          );
+          if (open) addSessions(items);
       }
     }
     // Preserve keyed row/folder state when pinning, sorting or hiding the

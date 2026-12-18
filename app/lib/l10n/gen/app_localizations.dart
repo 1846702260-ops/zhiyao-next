@@ -13196,6 +13196,30 @@ abstract class L10n {
   /// **'网页「{title}」运行出错：\n{errors}\n请修复后重新给出完整的 HTML。'**
   String chatHtmlFixMessage(String title, String errors);
 
+  /// No description provided for @chatMemoryHintRecall.
+  ///
+  /// In zh, this message translates to:
+  /// **'已召回记忆'**
+  String get chatMemoryHintRecall;
+
+  /// No description provided for @chatMemoryHintWrite.
+  ///
+  /// In zh, this message translates to:
+  /// **'已写入记忆'**
+  String get chatMemoryHintWrite;
+
+  /// No description provided for @chatMemoryHintUpdate.
+  ///
+  /// In zh, this message translates to:
+  /// **'已更新记忆'**
+  String get chatMemoryHintUpdate;
+
+  /// No description provided for @chatMemoryHintFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'记忆操作失败'**
+  String get chatMemoryHintFailed;
+
   /// No description provided for @commonCancel.
   ///
   /// In zh, this message translates to:
@@ -52475,6 +52499,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'今天'**
   String get stateDrawerToday;
+
+  /// No description provided for @stateDrawerThisMonth.
+  ///
+  /// In zh, this message translates to:
+  /// **'本月'**
+  String get stateDrawerThisMonth;
 
   /// No description provided for @stateDrawerThisWeek.
   ///

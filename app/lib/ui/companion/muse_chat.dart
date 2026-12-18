@@ -480,14 +480,14 @@ class _ConversationState extends ConsumerState<_Conversation> {
                           running: false,
                           busy: busy,
                           sessionReady: ready,
-                          // Use the same responsive two-row geometry as Work, without adding
-                          // Work's model/footer controls to the Chat composer.
+                          // Use the same responsive two-row geometry as Work and wire the
+                          // Chat's own model pill to its independent preference.
                           footer:
                               MediaQuery.sizeOf(context).width <
                                       WindowClass.mediumMin &&
                                   MediaQuery.sizeOf(context).height >=
                                       WindowClass.compactHeight
-                              ? const SizedBox.shrink()
+                              ? const MuseChatModelPill()
                               : null,
                           onSend: send,
                           onStop: () {},

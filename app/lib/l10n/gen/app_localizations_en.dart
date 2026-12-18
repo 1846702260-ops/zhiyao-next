@@ -7595,6 +7595,18 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get chatMemoryHintRecall => 'Memory recalled';
+
+  @override
+  String get chatMemoryHintWrite => 'Memory saved';
+
+  @override
+  String get chatMemoryHintUpdate => 'Memory updated';
+
+  @override
+  String get chatMemoryHintFailed => 'Memory action failed';
+
+  @override
   String get commonCancel => 'Cancel';
 
   @override
@@ -30043,6 +30055,9 @@ class L10nEn extends L10n {
 
   @override
   String get stateDrawerToday => 'Today';
+
+  @override
+  String get stateDrawerThisMonth => 'This month';
 
   @override
   String get stateDrawerThisWeek => 'This week';

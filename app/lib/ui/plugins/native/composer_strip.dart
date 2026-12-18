@@ -154,13 +154,30 @@ class ComposerStrip extends ConsumerWidget {
   );
 }
 
+/// Whether a plugin status line is the memory summary (e.g.
+/// 「记忆 6 条 · 正常」) that would duplicate the drawer's memory page on Work.
+bool isMemoryStatusStrip(NativeStrip strip, String text) {
+  final t = text.toLowerCase();
+  final id = '${strip.package} ${strip.id}'.toLowerCase();
+  final memory = t.contains('记忆') || t.contains('memory') || id.contains('memor') || id.contains('记忆');
+  if (!memory) return false;
+  final status = RegExp(
+    r'\d+\s*条|正常|异常|失败|更新|同步|已存|写入|召回|offline|online|error|sync|updated|saved',
+    caseSensitive: false,
+  ).hasMatch(t);
+  return status || id.contains('memor');
+}
+
 /// The strip on the chat screen. [visible] false (a reply generating, read
-/// only) sinks it; without plugin lines it takes no room at all.
+/// only) sinks it; without plugin lines it takes no room at all. [hideMemory]
+/// suppresses the duplicated memory summary strip on the Work main page while
+/// leaving every plugin's own capabilities and drawers untouched.
 class ComposerStripSlot extends ConsumerStatefulWidget {
-  const ComposerStripSlot({super.key, required this.sessionId, required this.visible});
+  const ComposerStripSlot({super.key, required this.sessionId, required this.visible, this.hideMemory = false});
 
   final String? sessionId;
   final bool visible;
+  final bool hideMemory;
 
   @override
   ConsumerState<ComposerStripSlot> createState() => _ComposerStripSlotState();
@@ -265,7 +282,9 @@ class _ComposerStripSlotState extends ConsumerState<ComposerStripSlot> with Widg
         ),
       );
       final line = nativeStripLine(strip, state);
-      if (line.text.isNotEmpty) ready.add((strip: strip, text: line.text, icon: line.icon, tone: line.tone));
+      if (line.text.isEmpty) continue;
+      if (widget.hideMemory && isMemoryStatusStrip(strip, line.text)) continue;
+      ready.add((strip: strip, text: line.text, icon: line.icon, tone: line.tone));
     }
     _schedule(ready.length);
     final shown = ready.isEmpty ? null : ready[_index % ready.length];

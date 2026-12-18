@@ -1089,5 +1089,9 @@
         "type": "String"
       }
     }
-  }
+  },
+  "chatMemoryHintRecall": "已召回记忆",
+  "chatMemoryHintWrite": "已写入记忆",
+  "chatMemoryHintUpdate": "已更新记忆",
+  "chatMemoryHintFailed": "记忆操作失败"
 }

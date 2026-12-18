@@ -26,8 +26,12 @@ class DrawerSelectionHeader extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // What 全选 picks: the conversations on screen.
-    final selectable = drawerSelectableIds(watchDrawerBlocks(ref, now: now) ?? const []);
+    // What 全选 picks: the conversations on screen (folded days don't count).
+    final collapsedDays = ref.watch(drawerDayCollapseProvider);
+    final selectable = drawerSelectableIds(
+      watchDrawerBlocks(ref, now: now) ?? const [],
+      collapsedDays: collapsedDays,
+    );
     // Ticking a row rebuilds only the bar, not the sorted, grouped list above.
     return Consumer(builder: (context, ref, _) => _bar(context, ref, selectable));
   }

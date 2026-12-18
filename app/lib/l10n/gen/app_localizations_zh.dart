@@ -7227,6 +7227,18 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get chatMemoryHintRecall => '已召回记忆';
+
+  @override
+  String get chatMemoryHintWrite => '已写入记忆';
+
+  @override
+  String get chatMemoryHintUpdate => '已更新记忆';
+
+  @override
+  String get chatMemoryHintFailed => '记忆操作失败';
+
+  @override
   String get commonCancel => '取消';
 
   @override
@@ -28630,6 +28642,9 @@ class L10nZh extends L10n {
 
   @override
   String get stateDrawerToday => '今天';
+
+  @override
+  String get stateDrawerThisMonth => '本月';
 
   @override
   String get stateDrawerThisWeek => '本周';

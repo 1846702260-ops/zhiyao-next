@@ -206,3 +206,61 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
     );
   }
 }
+
+
+/// The Chat composer's model pill, wired to the same independent Chat model
+/// preference as [MuseModelTile] (never the Work session default). Its
+/// catalogue and provider/credential list are the shared Work ones.
+class MuseChatModelPill extends ConsumerStatefulWidget {
+  const MuseChatModelPill({super.key});
+
+  @override
+  ConsumerState<MuseChatModelPill> createState() => _MuseChatModelPillState();
+}
+
+class _MuseChatModelPillState extends ConsumerState<MuseChatModelPill> {
+  bool _saving = false;
+
+  Future<void> _save(String host, Object scope, ModelSelection selection) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await saveMuseModelPreference(host, selection);
+      if (mounted) ref.invalidate(museModelPreferenceProvider(host));
+    } on Object {
+      if (mounted) {
+        final l = context.l10n;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(l.commonSaveFailedRetry)));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final host = museModelHostKey(ref.watch(activeHostProvider));
+    final scope = ref.watch(modelSelectionScopeProvider);
+    final preference = ref.watch(museModelPreferenceProvider(host));
+    final catalog = ref.watch(currentModelCatalogProvider);
+    final session = ref.watch(currentSessionProvider);
+    final explicit = preference.value;
+    final work = explicit == null && session != null
+        ? ref.watch(_museWorkModelProvider(session)).asData?.value
+        : null;
+    final effective = explicit ?? museModelDefault(catalog, work);
+    return ComposerModelPill(
+      selection: effective,
+      confirmSelection: true,
+      selectionTitle: context.l10n.hermesChatModel,
+      allowAccountSetup: false,
+      onSelected: (selection) {
+        if (museModelHostKey(ref.read(activeHostProvider)) != host ||
+            !identical(scope, ref.read(modelSelectionScopeProvider))) {
+          return;
+        }
+        unawaited(_save(host, scope, selection));
+      },
+    );
+  }
+}

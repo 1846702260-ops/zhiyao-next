@@ -115,6 +115,7 @@ import 'mention/mention_controller.dart';
 import 'mention/mention_picker.dart';
 import 'mention/mention_text_controller.dart';
 import 'model_sheet.dart';
+import 'memory_activity.dart';
 import 'run_info.dart';
 import 'slash_palette.dart';
 import 'trajectory_sheet.dart';
@@ -332,6 +333,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   /// How the last turn ended, for the header's live region.
   String? _spoken;
 
+  // Work's brief memory-action hint (never a permanent strip).
+  String? _memoryHintSession;
+  final _memoryHintSeen = <String>{};
+  ({int seq, String text, bool failed})? _memoryHint;
+  Timer? _memoryHintTimer;
+  int _memoryHintSeq = 0;
+
+  void _showMemoryHint(MemoryToolKind kind, bool failed) {
+    if (!mounted) return;
+    final l10n = context.l10n;
+    final text = failed
+        ? l10n.chatMemoryHintFailed
+        : switch (kind) {
+            MemoryToolKind.recall => l10n.chatMemoryHintRecall,
+            MemoryToolKind.write => l10n.chatMemoryHintWrite,
+            MemoryToolKind.update => l10n.chatMemoryHintUpdate,
+          };
+    _memoryHintTimer?.cancel();
+    setState(() => _memoryHint = (seq: ++_memoryHintSeq, text: text, failed: failed));
+    _memoryHintTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) setState(() => _memoryHint = null);
+    });
+  }
+
   /// 每个对话一份草稿:换对话时输入条换成那个对话的字和附件。
   late final DraftStore _draftStore;
 
@@ -402,6 +427,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _creating = null;
     _syncWait = null;
     _composerToastWait?.cancel();
+    _memoryHintTimer?.cancel();
+    _memoryHintTimer = null;
+    _memoryHint = null;
+    _memoryHintSession = null;
+    _memoryHintSeen.clear();
     if (_voice.active) unawaited(_voice.cancel());
     _mentions.dismiss();
     _dismissedSlashText = null;
@@ -569,6 +599,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _creating = null;
     _syncWait = null;
     _composerToastWait?.cancel();
+    _memoryHintTimer?.cancel();
     _input.removeListener(_updateSlashDraft);
     _slashDraft.dispose();
     _input.removeListener(_saveDraft);
@@ -1892,6 +1923,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         if (previous == null || !ref.read(chatProvider(sessionId)).running || !inFront()) return;
         feelToolBeats(previous, next);
       });
+      // Only a real settled memory tool call (recall / write / update) raises
+      // a brief Work-page hint; the persistent strip stays hidden.
+      if (_memoryHintSession != sessionId) {
+        _memoryHintSession = sessionId;
+        _memoryHintSeen
+          ..clear()
+          ..addAll(
+            memoryToolEvents(memoryToolSignature(ref.read(chatProvider(sessionId)).items)).map((e) => e.id),
+          );
+      }
+      ref.listen(chatProvider(sessionId).select((s) => memoryToolSignature(s.items)), (previous, next) {
+        if (previous == null || !mounted) return;
+        final before = {for (final e in memoryToolEvents(previous)) e.id};
+        for (final event in memoryToolEvents(next)) {
+          if (before.contains(event.id) || !_memoryHintSeen.add(event.id)) continue;
+          _showMemoryHint(event.kind, event.failed);
+        }
+      });
     }
 
     final title = switch (chat?.title ?? listedTitle) {
@@ -2167,7 +2216,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           );
                   },
                 ),
-                pluginOverlay: _ZeroInsetPluginOverlay(sessionId: sessionId),
+                pluginOverlay: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _ZeroInsetPluginOverlay(sessionId: sessionId),
+                    if (_memoryHint case final hint?)
+                      Positioned(
+                        top: 8,
+                        left: 16,
+                        right: 16,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: WorkMemoryHint(
+                              key: const ValueKey('work-memory-hint'),
+                              text: hint.text,
+                              failed: hint.failed,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
                 header: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -2410,7 +2479,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             GoalDockSlot(sessionId: sessionId),
                           ],
                           // It gives the activity strip its place while a reply generates.
-                          if (!readOnly) ComposerStripSlot(sessionId: sessionId, visible: !running),
+                          if (!readOnly)
+                            ComposerStripSlot(sessionId: sessionId, visible: !running, hideMemory: true),
                         ],
                         accessory: pillsBesideStrip
                             ? _stripRisk(sessionId, autoApprove: chat?.autoApprove ?? false)
@@ -2429,6 +2499,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         visible: !running,
                         leading: pillsInCapsules ? composerPills : null,
                         strip: false,
+                        pluginsEntry: false,
                       ),
                     ),
                   if (_preparedPhoneSkill case final prepared?)
@@ -2685,6 +2756,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       return HeaderStatus(StatusTone.busy, appL10n.chatGenerating, spoken: spoken);
     }
     return null;
+  }
+}
+
+/// A brief, low-disturbance memory hint over the Work page: a small icon and
+/// one line, gone after a moment; never a persistent strip.
+class WorkMemoryHint extends StatelessWidget {
+  const WorkMemoryHint({super.key, required this.text, required this.failed});
+
+  final String text;
+  final bool failed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tone = failed ? theme.colorScheme.error : theme.colorScheme.primary;
+    return Semantics(
+      liveRegion: true,
+      label: text,
+      excludeSemantics: true,
+      child: GlassSurface(
+        tier: GlassTier.chrome,
+        stadium: true,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(failed ? Icons.error_outline : Icons.psychology_outlined, size: 16, color: tone),
+            const SizedBox(width: 6),
+            Text(text, style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurface)),
+          ],
+        ),
+      ),
+    );
   }
 }
 

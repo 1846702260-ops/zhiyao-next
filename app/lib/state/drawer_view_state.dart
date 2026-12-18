@@ -464,28 +464,54 @@ final drawerSelectionProvider = NotifierProvider<DrawerSelectionController, Set<
 
 // ── What the list shows ──────────────────────────────────────────────────────
 
-enum SessionDay { today, yesterday, thisWeek, earlier }
+enum SessionDay { today, thisWeek, thisMonth, earlier }
 
-/// Calendar grouping in local time; weeks start on Monday.
+/// Calendar grouping in local time: today, the previous 1–7 days (thisWeek),
+/// the previous 8–30 days (thisMonth), then earlier. The ranges are rolling
+/// local-calendar days, compared on a fixed-length utility-day axis so DST
+/// cannot turn 24 hours into another date.
 SessionDay sessionDayOf(DateTime at, DateTime now) {
   final local = at.toLocal();
-  // Compare calendar dates on a fixed-length day axis, including across DST.
   final today = DateTime.utc(now.year, now.month, now.day);
   final day = DateTime.utc(local.year, local.month, local.day);
   final diff = today.difference(day).inDays;
   if (diff <= 0) return SessionDay.today;
-  if (diff == 1) return SessionDay.yesterday;
-  final monday = today.subtract(Duration(days: today.weekday - DateTime.monday));
-  if (!day.isBefore(monday)) return SessionDay.thisWeek;
+  if (diff <= 7) return SessionDay.thisWeek;
+  if (diff <= 30) return SessionDay.thisMonth;
   return SessionDay.earlier;
 }
 
 Map<SessionDay, String> get sessionDayLabels => {
   SessionDay.today: appL10n.stateDrawerToday,
-  SessionDay.yesterday: appL10n.commonYesterday,
   SessionDay.thisWeek: appL10n.stateDrawerThisWeek,
+  SessionDay.thisMonth: appL10n.stateDrawerThisMonth,
   SessionDay.earlier: appL10n.stateDrawerEarlier,
 };
+
+/// Day groups that start collapsed in a fresh drawer view: only 今天 is open.
+const defaultCollapsedSessionDays = {
+  SessionDay.thisWeek,
+  SessionDay.thisMonth,
+  SessionDay.earlier,
+};
+
+/// Which day groups are collapsed (this run, per active Host). Folders keep
+/// their own stored collapse state; session data is never touched.
+class DrawerDayCollapseController extends Notifier<Set<SessionDay>> {
+  @override
+  Set<SessionDay> build() {
+    ref.watch(activeHostProvider);
+    return defaultCollapsedSessionDays;
+  }
+
+  void toggle(SessionDay day) {
+    state = state.contains(day) ? ({...state}..remove(day)) : {...state, day};
+  }
+}
+
+final drawerDayCollapseProvider = NotifierProvider<DrawerDayCollapseController, Set<SessionDay>>(
+  DrawerDayCollapseController.new,
+);
 
 /// The drawer's conversations of the active host after the workspace scope,
 /// with DS Bot's own conversations split out (they fold into one row).
@@ -784,11 +810,13 @@ List<DrawerBlock> drawerBlocks({
 }
 
 /// What 全选 picks: every conversation on screen (members of a collapsed
-/// folder are not).
-List<String> drawerSelectableIds(List<DrawerBlock> blocks) => [
+/// folder and of collapsed day groups are not). Callers that render day
+/// folding pass the current [collapsedDays]; omitting it treats days as open.
+List<String> drawerSelectableIds(List<DrawerBlock> blocks, {Set<SessionDay> collapsedDays = const {}}) => [
   for (final block in blocks)
     if (block is! FolderBlock || !block.folder.collapsed)
-      for (final s in block.items) s.sessionId,
+      if (block is! DayBlock || !collapsedDays.contains(block.day))
+        for (final s in block.items) s.sessionId,
 ];
 
 /// Clock for day grouping (tests override it).

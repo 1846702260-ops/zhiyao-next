@@ -4629,6 +4629,10 @@
       }
     }
   },
+  "chatMemoryHintRecall": "已召回记忆",
+  "chatMemoryHintWrite": "已写入记忆",
+  "chatMemoryHintUpdate": "已更新记忆",
+  "chatMemoryHintFailed": "记忆操作失败",
   "commonCancel": "取消",
   "commonRetry": "重试",
   "commonClose": "关闭",
@@ -17337,6 +17341,7 @@
   "stateDrawerAll": "全部",
   "stateDrawerUnread": "未读",
   "stateDrawerToday": "今天",
+  "stateDrawerThisMonth": "本月",
   "stateDrawerThisWeek": "本周",
   "stateDrawerEarlier": "更早",
   "stateEngineAuthFailed": "没能通过引擎的验证",

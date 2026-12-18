@@ -20,23 +20,25 @@ void main() {
     print('TZ=${Platform.environment['TZ']} springHours=$springHours autumnHours=$autumnHours');
   });
 
-  test('the day before spring Monday is yesterday', () {
-    expect(sessionDayOf(DateTime(2026, 3, 8, 12), DateTime(2026, 3, 9, 12)), SessionDay.yesterday);
+  test('the day before spring Monday is this week', () {
+    expect(sessionDayOf(DateTime(2026, 3, 8, 12), DateTime(2026, 3, 9, 12)), SessionDay.thisWeek);
   });
 
-  test('Saturday before spring Monday is earlier, not yesterday', () {
-    expect(sessionDayOf(DateTime(2026, 3, 7, 12), DateTime(2026, 3, 9, 12)), SessionDay.earlier);
+  test('Saturday before spring Monday is still within seven days', () {
+    expect(sessionDayOf(DateTime(2026, 3, 7, 12), DateTime(2026, 3, 9, 12)), SessionDay.thisWeek);
   });
 
   test('UTC session instants are grouped by their local calendar date', () {
     final at = DateTime(2026, 3, 8, 23, 30).toUtc();
-    expect(sessionDayOf(at, DateTime(2026, 3, 9, 0, 30)), SessionDay.yesterday);
+    expect(sessionDayOf(at, DateTime(2026, 3, 9, 0, 30)), SessionDay.thisWeek);
   });
 
-  test('autumn Monday still treats Sunday as yesterday and Saturday as earlier', () {
+  test('autumn DST keeps rolling 7 / 30 day boundaries on local calendar dates', () {
     final now = DateTime(2026, 11, 2, 12);
-    expect(sessionDayOf(DateTime(2026, 11, 1, 12), now), SessionDay.yesterday);
-    expect(sessionDayOf(DateTime(2026, 10, 31, 12), now), SessionDay.earlier);
+    expect(sessionDayOf(DateTime(2026, 11, 1, 12), now), SessionDay.thisWeek);
+    expect(sessionDayOf(DateTime(2026, 10, 31, 12), now), SessionDay.thisWeek);
+    expect(sessionDayOf(DateTime(2026, 10, 26, 12), now), SessionDay.thisWeek);
+    expect(sessionDayOf(DateTime(2026, 10, 25, 12), now), SessionDay.thisMonth);
   });
 
   test('same day and future dates retain today grouping', () {
@@ -45,17 +47,18 @@ void main() {
     expect(sessionDayOf(DateTime(2026, 3, 10, 12), now), SessionDay.today);
   });
 
-  test('ordinary days and month and year boundaries retain yesterday grouping', () {
+  test('ordinary days and month and year boundaries keep previous days in this week', () {
     for (final now in [DateTime(2026, 3, 5, 12), DateTime(2026, 4, 1, 12), DateTime(2027, 1, 1, 12)]) {
-      expect(sessionDayOf(DateTime(now.year, now.month, now.day - 1, 12), now), SessionDay.yesterday);
+      expect(sessionDayOf(DateTime(now.year, now.month, now.day - 1, 12), now), SessionDay.thisWeek);
     }
   });
 
-  test('Monday remains the first day of the week after spring transition', () {
+  test('7 / 8 / 30 / 31 day boundaries survive the spring transition', () {
     final now = DateTime(2026, 3, 11, 12);
-    expect(sessionDayOf(DateTime(2026, 3, 10, 12), now), SessionDay.yesterday);
-    expect(sessionDayOf(DateTime(2026, 3, 9, 12), now), SessionDay.thisWeek);
-    expect(sessionDayOf(DateTime(2026, 3, 8, 12), now), SessionDay.earlier);
+    expect(sessionDayOf(DateTime(2026, 3, 4, 12), now), SessionDay.thisWeek);
+    expect(sessionDayOf(DateTime(2026, 3, 3, 12), now), SessionDay.thisMonth);
+    expect(sessionDayOf(DateTime(2026, 2, 9, 12), now), SessionDay.thisMonth);
+    expect(sessionDayOf(DateTime(2026, 2, 8, 12), now), SessionDay.earlier);
   });
 
   for (final sort in DrawerSort.values) {
@@ -81,7 +84,7 @@ void main() {
       );
       expect(blocks, hasLength(1));
       final day = blocks.single as DayBlock;
-      expect(day.day, SessionDay.yesterday);
+      expect(day.day, SessionDay.thisWeek);
       expect(day.items.single.sessionId, 'yesterday');
     });
   }

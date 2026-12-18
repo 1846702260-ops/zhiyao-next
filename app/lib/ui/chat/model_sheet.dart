@@ -71,10 +71,20 @@ String effortLabel(String id, [String? fallback]) => switch (id) {
 /// The model in a phone's open composer: a plain pill beside the +, the same weight as
 /// it, saying what this message goes out with and a tap from changing it.
 class ComposerModelPill extends ConsumerWidget {
-  const ComposerModelPill({super.key, required this.selection, required this.onSelected});
+  const ComposerModelPill({
+    super.key,
+    required this.selection,
+    required this.onSelected,
+    this.confirmSelection = false,
+    this.selectionTitle,
+    this.allowAccountSetup = true,
+  });
 
   final ModelSelection? selection;
   final ValueChanged<ModelSelection> onSelected;
+  final bool confirmSelection;
+  final String? selectionTitle;
+  final bool allowAccountSetup;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -86,7 +96,14 @@ class ComposerModelPill extends ConsumerWidget {
     final label = effort == null ? name : '$name ${effortLabel(effort)}';
     void open() {
       Composer.prepareFooterAction(context);
-      showModelSheet(context, current: effective, onSelected: onSelected);
+      showModelSheet(
+        context,
+        current: effective,
+        onSelected: onSelected,
+        confirmSelection: confirmSelection,
+        selectionTitle: selectionTitle,
+        allowAccountSetup: allowAccountSetup,
+      );
     }
 
     return ComposerFootPill(

@@ -9,6 +9,7 @@ import '../../../desktop/ui/desktop_bits.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/drawer_view_state.dart';
+import '../../../state/read_list_cache.dart' show ReadListStatus;
 import '../../../state/session_attention_state.dart';
 import '../../common/capsule_chip.dart';
 import '../../common/edge_fade.dart';
@@ -43,11 +44,14 @@ class DrawerFilterBar extends ConsumerWidget {
         : ref.watch(pendingInteractionsProvider).keys.where((id) => listed.contains(id)).length;
     final unread = scope.readOnly ? 0 : ref.watch(unreadSessionIdsProvider).where((id) => listed.contains(id)).length;
     String label(DrawerFilter f) => switch (f) {
-      _ when f == filter && scope.readOnly => readListHeading(f.label, scope.status),
       DrawerFilter.pending when pending > 0 => '${f.label} $pending',
       DrawerFilter.unread when unread > 0 => '${f.label} $unread',
       _ => f.label,
     };
+    // Stale cached data is shown as a quiet ring around the selected filter
+    // instead of lengthening its capsule with status words; the words remain
+    // on the accessibility label.
+    final stale = scope.readOnly && scope.status != ReadListStatus.current;
     final theme = Theme.of(context);
     final spacing = desktop ? desktopGap : gap;
     // On the drawer's glass the chips' opaque canvas would hide their faint
@@ -63,24 +67,30 @@ class DrawerFilterBar extends ConsumerWidget {
               for (final (i, f) in DrawerFilter.values.indexed) ...[
                 if (i > 0) SizedBox(width: spacing),
                 Semantics(
-                  label: l10n.shellFilterLabel(label(f)),
+                  label: l10n.shellFilterLabel(
+                    f == filter && stale ? readListHeading(label(f), scope.status) : label(f),
+                  ),
                   selected: f == filter,
                   excludeSemantics: true,
                   button: true,
                   onTap: () => ref.read(drawerFilterProvider.notifier).set(f),
-                  child: desktop
-                      ? _DesktopFilterChip(
-                          key: ValueKey('drawer-filter-${f.name}'),
-                          label: label(f),
-                          selected: f == filter,
-                          onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
-                        )
-                      : CapsuleChoiceChip(
-                          labelPadding: const EdgeInsets.symmetric(horizontal: 3),
-                          label: label(f),
-                          selected: f == filter,
-                          onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
-                        ),
+                  child: _StatusHalo(
+                    key: ValueKey('drawer-filter-halo-${f.name}'),
+                    active: f == filter && stale,
+                    child: desktop
+                        ? _DesktopFilterChip(
+                            key: ValueKey('drawer-filter-${f.name}'),
+                            label: label(f),
+                            selected: f == filter,
+                            onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
+                          )
+                        : CapsuleChoiceChip(
+                            labelPadding: const EdgeInsets.symmetric(horizontal: 3),
+                            label: label(f),
+                            selected: f == filter,
+                            onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
+                          ),
+                  ),
                 ),
               ],
             ],
@@ -191,4 +201,54 @@ class DrawerViewButton extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// A quiet breathing ring around the selected filter while the list is only
+/// showing a cached / not-yet-updated result. It paints inside the chip's own
+/// bounds, so it changes no layout, hit area or text contrast, and it stays
+/// static (no ticker) to avoid a continuous repaint budget.
+class _StatusHalo extends StatelessWidget {
+  const _StatusHalo({super.key, required this.active, required this.child});
+
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!active) return child;
+    final color = Theme.of(context).colorScheme.primary;
+    return CustomPaint(
+      key: const ValueKey('drawer-filter-halo-ring'),
+      foregroundPainter: _StatusHaloPainter(color),
+      child: child,
+    );
+  }
+}
+
+class _StatusHaloPainter extends CustomPainter {
+  const _StatusHaloPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(0.75);
+    if (rect.width <= 0 || rect.height <= 0) return;
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(size.height / 2));
+    final glow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.4
+      ..color = color.withValues(alpha: 0.20)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2);
+    canvas.drawRRect(rrect, glow);
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..color = color.withValues(alpha: 0.76);
+    canvas.drawRRect(rrect, ring);
+  }
+
+  @override
+  bool shouldRepaint(_StatusHaloPainter oldDelegate) => oldDelegate.color != color;
 }

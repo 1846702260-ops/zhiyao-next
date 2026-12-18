@@ -175,6 +175,7 @@
   "stateDrawerAll": "All",
   "stateDrawerUnread": "Unread",
   "stateDrawerToday": "Today",
+  "stateDrawerThisMonth": "This month",
   "stateDrawerThisWeek": "This week",
   "stateDrawerEarlier": "Earlier",
   "stateEngineAuthFailed": "Engine authentication failed",

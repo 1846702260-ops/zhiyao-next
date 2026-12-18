@@ -253,3 +253,51 @@ class DrawerEyebrow extends StatelessWidget {
     );
   }
 }
+
+/// A collapsible day group label (今天 / 本周 / 本月 / 更早): the eyebrow's
+/// 20-line text with a quiet chevron; the whole row is the toggle. Today starts
+/// open, the others collapsed.
+class DrawerDayHeader extends StatelessWidget {
+  const DrawerDayHeader({super.key, required this.label, required this.open, required this.onTap});
+
+  final String label;
+  final bool open;
+  final VoidCallback onTap;
+
+  static const height = 36.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DshColors.of(context);
+    return Semantics(
+      button: true,
+      expanded: open,
+      label: label,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const StadiumBorder(),
+        splashFactory: rowSplash(context),
+        child: SizedBox(
+          height: height,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 2),
+            child: Row(
+              children: [
+                Text(label, style: AppType.eyebrow(color: colors.textTertiary)),
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: open ? 0 : -0.25,
+                  duration: AppMotion.of(context, AppMotion.collapse),
+                  curve: AppMotion.collapseCurve,
+                  child: Icon(AppIcons.expand, size: 14, color: colors.textTertiary),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -624,5 +624,9 @@
         "type": "String"
       }
     }
-  }
+  },
+  "chatMemoryHintRecall": "Memory recalled",
+  "chatMemoryHintWrite": "Memory saved",
+  "chatMemoryHintUpdate": "Memory updated",
+  "chatMemoryHintFailed": "Memory action failed"
 }

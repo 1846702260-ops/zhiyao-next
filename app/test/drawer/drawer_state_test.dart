@@ -89,16 +89,35 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('drawerBlocks', () {
-    test('no folders: pinned, then days by activity', () {
-      final blocks = _blocks(pinned: ['b']);
+    test('no folders: pinned, then today / this week / this month / earlier', () {
+      final blocks = _blocks(pinned: ['b'], sessions: [
+        ..._sample(),
+        _s('old', _now.subtract(const Duration(days: 31))),
+      ]);
       expect(blocks.map((b) => b.runtimeType), [PinnedBlock, DayBlock, DayBlock, DayBlock, DayBlock]);
       expect(_ids(blocks[0]), ['b']);
       expect(
         [for (final b in blocks.whereType<DayBlock>()) b.day],
-        [SessionDay.today, SessionDay.yesterday, SessionDay.thisWeek, SessionDay.earlier],
+        [SessionDay.today, SessionDay.thisWeek, SessionDay.thisMonth, SessionDay.earlier],
       );
       expect(_ids(blocks[1]), ['a']);
-      expect(_ids(blocks[3]), ['d']);
+      expect(_ids(blocks[2]), ['c', 'd']);
+      expect(_ids(blocks[3]), ['e']);
+      expect(_ids(blocks[4]), ['old']);
+    });
+
+    test('day ranges are today / previous 1–7 / 8–30 / over 30 local days', () {
+      for (final (at, day) in [
+        (_now.add(const Duration(days: 1)), SessionDay.today),
+        (_now, SessionDay.today),
+        (_now.subtract(const Duration(days: 1)), SessionDay.thisWeek),
+        (_now.subtract(const Duration(days: 7)), SessionDay.thisWeek),
+        (_now.subtract(const Duration(days: 8)), SessionDay.thisMonth),
+        (_now.subtract(const Duration(days: 30)), SessionDay.thisMonth),
+        (_now.subtract(const Duration(days: 31)), SessionDay.earlier),
+      ]) {
+        expect(sessionDayOf(at, _now), day, reason: '$at');
+      }
     });
 
     test('a conversation shows once: its folder wins over 置顶 and its day', () {
@@ -178,7 +197,7 @@ void main() {
       // e (made 2 min ago) before b (no time yet: its activity, 5 min ago).
       expect(order, ['e', 'b', 'c', 'd', 'a']);
       expect((blocks.first as DayBlock).day, SessionDay.today);
-      expect((blocks.last as DayBlock).day, SessionDay.earlier);
+      expect((blocks.last as DayBlock).day, SessionDay.thisMonth);
     });
 
     test('全选 skips members of a collapsed folder', () {
@@ -188,7 +207,14 @@ void main() {
           DrawerFolder(id: 'f1', name: '工作', collapsed: true, sessionIds: ['b', 'c']),
         ],
       );
-      expect(drawerSelectableIds(_blocks(view: view)), ['a', 'd', 'e']);
+      final blocks = _blocks(view: view);
+      expect(drawerSelectableIds(blocks), ['a', 'd', 'e']);
+      // With folded day groups, 全选 only picks what is visible (今天 open).
+      expect(drawerSelectableIds(blocks, collapsedDays: defaultCollapsedSessionDays), ['a']);
+      expect(
+        drawerSelectableIds(blocks, collapsedDays: {SessionDay.thisMonth, SessionDay.earlier}),
+        ['a', 'd'],
+      );
     });
   });
 
