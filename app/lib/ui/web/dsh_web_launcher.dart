@@ -89,8 +89,7 @@ final dshWebAccessProvider = Provider.autoDispose<DshWebAccess>((ref) {
       return SshDshWeb(localWebUri('http://127.0.0.1:$port', token), name);
     case HostKind.cloud:
       ref.watch(hostLinkStatusProvider(host));
-      final cloudName = ref.watch(hostNameProvider(host)) ?? '云主机';
-      return NoDshWeb(appL10n.webConnectHostFirst(cloudName));
+      return NoDshWeb(appL10n.remoteCloudWebUnavailable);
   }
 });
 

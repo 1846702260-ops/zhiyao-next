@@ -290,6 +290,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(key('companion-right-drawer').hitTestable(), findsOneWidget);
     expect(key('muse-route').hitTestable(), findsOneWidget);
+    expect(key('muse-chat-model').hitTestable(), findsOneWidget);
     expect(key('quick-panel-plugins').hitTestable(), findsNothing);
     await tester.tapAt(const Offset(20, 420));
     await tester.pumpAndSettle();

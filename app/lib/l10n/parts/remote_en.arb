@@ -662,5 +662,39 @@
         "type": "String"
       }
     }
-  }
+  },
+  "cloudErrTokenEmpty": "The cloud host launch token is empty. Enter it again.",
+  "cloudErrTokenInvalid": "The cloud host launch token is invalid or expired",
+  "cloudErrRefused": "Cloud host refused access. Check --trusted-host and Cloudflare Access",
+  "cloudErrAccessRedirect": "Cloudflare Access intercepted the request; the app cannot complete the browser sign-in",
+  "cloudErrHandshake": "Cloud host handshake failed. Check the path, --trusted-host, or Cloudflare Access",
+  "cloudErrUnreachable": "Cloud host unreachable. Check the domain, network, or tunnel",
+  "cloudErrSessionExpired": "Cloud host session expired",
+  "remoteCloudHosts": "Cloud hosts",
+  "remoteAddCloudHost": "Add cloud host",
+  "remoteEditCloudHost": "Edit cloud host",
+  "remoteCloudHostIntro": "Connect to DSH on your own server through Cloudflare Tunnel",
+  "remoteCloudDomain": "Domain",
+  "remoteCloudDomainHint": "dsh.example.com",
+  "remoteCloudDomainRequired": "Enter the domain",
+  "remoteCloudDomainInvalid": "Enter the domain only, e.g. dsh.example.com (no https://, port, or path)",
+  "remoteCloudPath": "Path",
+  "remoteCloudPathHelp": "Match dsh web --prefix and the Cloudflare route; default /",
+  "remoteCloudPathInvalid": "Path must start with / and contain no spaces, ? or #",
+  "remoteCloudToken": "DSH launch token",
+  "remoteCloudTokenHelp": "The token in the deployment's dsh web launch link; stored only in this phone's secure storage",
+  "remoteCloudTokenKeep": "Saved; leave blank to keep the current token",
+  "remoteCloudTokenRequired": "Enter the launch token",
+  "remoteCloudRequirements": "Requirements: run dsh web with --trusted-host for this domain and keep the path in sync with --prefix. With Cloudflare Access enabled the app cannot complete the browser sign-in and the connection fails. A reachable tunnel only means DSH is reachable, not that the chat companion bridge is available.",
+  "remoteCloudWebUnavailable": "In-app web version isn't available for cloud hosts yet; open this domain in a browser",
+  "remoteConnectedCloud": "Connected · Cloud {address}",
+  "@remoteConnectedCloud": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteCloudDeleteBody": "This deletes the cloud host's settings and the launch token stored on this phone; DSH and chats on the server are untouched.",
+  "remoteCloudShortLabel": "Cloud"
 }

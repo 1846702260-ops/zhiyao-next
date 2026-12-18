@@ -450,11 +450,19 @@ Future<void> showModelSheet(
   required ModelSelection? current,
   required ValueChanged<ModelSelection> onSelected,
   bool confirmSelection = false,
+  String? selectionTitle,
+  bool allowAccountSetup = true,
 }) {
   return showAppSheet<void>(
     context,
     isScrollControlled: true,
-    builder: (context) => _ModelSheet(current: current, onSelected: onSelected, confirmSelection: confirmSelection),
+    builder: (context) => _ModelSheet(
+      current: current,
+      onSelected: onSelected,
+      confirmSelection: confirmSelection,
+      selectionTitle: selectionTitle,
+      allowAccountSetup: allowAccountSetup,
+    ),
   );
 }
 
@@ -475,11 +483,19 @@ Future<void> showModelSheet(
 ///
 /// 渠道条只是筛选,不改当前选择;打开时停在当前模型所在的渠道。
 class _ModelSheet extends ConsumerStatefulWidget {
-  const _ModelSheet({required this.current, required this.onSelected, required this.confirmSelection});
+  const _ModelSheet({
+    required this.current,
+    required this.onSelected,
+    required this.confirmSelection,
+    required this.selectionTitle,
+    required this.allowAccountSetup,
+  });
 
   final ModelSelection? current;
   final ValueChanged<ModelSelection> onSelected;
   final bool confirmSelection;
+  final String? selectionTitle;
+  final bool allowAccountSetup;
 
   @override
   ConsumerState<_ModelSheet> createState() => _ModelSheetState();
@@ -574,7 +590,17 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         for (final group in catalog.groups)
           if (group.models.isNotEmpty) group,
       ];
-      if (groups.isEmpty) {
+      if (groups.isEmpty && !widget.allowAccountSetup) {
+        body = EmptyView(
+          padding: _emptyPadding,
+          icon: AppIcons.offline,
+          title: l10n.viewModelNone,
+          action: FilledButton.tonal(
+            onPressed: () => ref.invalidate(modelCatalogProvider),
+            child: Text(l10n.commonRetry),
+          ),
+        );
+      } else if (groups.isEmpty) {
         body = _EmptyCatalog(
           // A failing provider counts: something is set up, just not working.
           configured: ref.watch(settingsProvider.select((s) => s.hasModelAccess)) || catalog.failures.isNotEmpty,
@@ -594,7 +620,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            SheetTitleBar(catalog == null ? l10n.viewModelSelect : readListHeading(l10n.viewModelSelect, view.status)),
+            SheetTitleBar(
+              catalog == null
+                  ? widget.selectionTitle ?? l10n.viewModelSelect
+                  : readListHeading(widget.selectionTitle ?? l10n.viewModelSelect, view.status),
+            ),
             if (active && catalog != null && !view.readOnly && officialCatalogUnavailable(catalog))
               TextButton.icon(
                 onPressed: () => ref.invalidate(modelCatalogProvider),

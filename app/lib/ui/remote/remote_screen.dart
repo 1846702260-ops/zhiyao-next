@@ -31,6 +31,7 @@ import 'network_details_sheet.dart';
 import 'pairing_page.dart';
 import 'relay_credit.dart';
 import 'relay_login_sheet.dart';
+import 'cloud_host_form.dart';
 import 'ssh_host_form.dart';
 import 'session_backup_page.dart';
 
@@ -147,10 +148,20 @@ class _RemoteScreenState extends ConsumerState<RemoteScreen> {
     if (nothingHere && ref.read(activeHostProvider).isLocal) await _use(HostRef.ssh(saved.id));
   }
 
+  /// Same as [_addSsh] for a self-hosted cloud host.
+  Future<void> _addCloud() async {
+    final saved = await Navigator.of(context)
+        .push<CloudHostConfig>(MaterialPageRoute(builder: (_) => const CloudHostFormPage()));
+    if (saved == null || !mounted) return;
+    final nothingHere = ref.read(localRuntimeProvider).status.runtimeMissing;
+    if (nothingHere && ref.read(activeHostProvider).isLocal) await _use(HostRef.cloud(saved.id));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final ssh = ref.watch(hostsProvider.select((s) => s.ssh));
+    final cloud = ref.watch(hostsProvider.select((s) => s.cloud));
     final readFailed = ref.watch(hostsProvider.select((s) => s.readError != null));
     final active = ref.watch(activeHostProvider);
     final (signedIn, refreshing) = ref.watch(
@@ -202,10 +213,30 @@ class _RemoteScreenState extends ConsumerState<RemoteScreen> {
           ],
         ),
         SettingsSection(
+          title: l10n.remoteCloudHosts,
+          footer: Text(l10n.remoteCloudRequirements),
+          children: [
+            for (final h in cloud)
+              _CloudRow(
+                config: h,
+                active: active == HostRef.cloud(h.id),
+                onTap: () => unawaited(_use(HostRef.cloud(h.id))),
+                onEdit: () => push(CloudHostFormPage(existing: h)),
+              ),
+            SettingsTile(
+              icon: AppIcons.add,
+              tinted: false,
+              title: l10n.remoteAddCloudHost,
+              subtitle: cloud.isEmpty ? l10n.remoteCloudHostIntro : null,
+              onTap: () => unawaited(_addCloud()),
+            ),
+          ],
+        ),
+        SettingsSection(
           title: l10n.remoteConnectionSettings,
           children: [
             // Only meaningful once there is a host to come back to.
-            if (ssh.isNotEmpty || signedIn)
+            if (ssh.isNotEmpty || cloud.isNotEmpty || signedIn)
               SettingsSwitchTile(
                 key: const ValueKey('remote-auto-connect'),
                 spot: Spots.remoteAutoConnect,
@@ -343,11 +374,12 @@ class _ActiveCard extends ConsumerWidget {
     final view = HostStatusView.ofLink(status);
     final name = ref.watch(hostNameProvider(active)) ?? l10n.commonRemoteHost;
     final ssh = active.kind == HostKind.ssh ? ref.watch(hostsProvider).sshById(active.id) : null;
+    final cloud = active.kind == HostKind.cloud ? ref.watch(hostsProvider).cloudById(active.id) : null;
     final error = status.error;
-    // Errors a retry can't fix go to the host's settings (SSH) or the trust
-    // check (relay) instead.
+    // Errors a retry can't fix go to the host's settings (SSH/cloud) or the
+    // trust check (relay) instead.
     final needsLogin = active.kind == HostKind.relay && error?.kind == HostLinkErrorKind.notLoggedIn;
-    final needsSettings = ssh != null && error != null && !error.retryable;
+    final needsSettings = (ssh != null || cloud != null) && error != null && !error.retryable;
     final needsTrust =
         active.kind == HostKind.relay &&
         (error?.kind == HostLinkErrorKind.hostKeyMismatch || error?.kind == HostLinkErrorKind.hostKeyUnverified);
@@ -367,7 +399,11 @@ class _ActiveCard extends ConsumerWidget {
             AnimatedStatusDot(tone: view.tone, size: 7),
             const SizedBox(width: 6),
             Flexible(
-              child: Text(_statusLine(status, view, ssh?.address), maxLines: 1, overflow: TextOverflow.ellipsis),
+              child: Text(
+                _statusLine(status, view, sshAddress: ssh?.address, cloudAddress: cloud?.hostHeader),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             if (active.kind == HostKind.relay && status.isConnected) ...[
               const SizedBox(width: 6),
@@ -412,9 +448,13 @@ class _ActiveCard extends ConsumerWidget {
                     : needsSettings
                     ? (
                         l10n.remoteHostSettings,
-                        () =>
-                            Navigator.of(context)
-                                .push(MaterialPageRoute<void>(builder: (_) => SshHostFormPage(existing: ssh))),
+                        () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ssh != null
+                                ? SshHostFormPage(existing: ssh)
+                                : CloudHostFormPage(existing: cloud),
+                          ),
+                        ),
                       )
                     : needsTrust
                     ? (
@@ -432,13 +472,19 @@ class _ActiveCard extends ConsumerWidget {
     );
   }
 
-  static String _statusLine(HostLinkStatus status, HostStatusView view, String? address) {
+  static String _statusLine(
+    HostLinkStatus status,
+    HostStatusView view, {
+    String? sshAddress,
+    String? cloudAddress,
+  }) {
     if (status.phase == HostLinkPhase.reconnecting) {
       final why = status.error?.message;
       return why == null ? appL10n.remoteReconnectingEllipsis : appL10n.remoteReconnectReason(why);
     }
     if (status.phase == HostLinkPhase.connected) {
-      if (address != null) return appL10n.remoteConnectedSsh(address);
+      if (sshAddress != null) return appL10n.remoteConnectedSsh(sshAddress);
+      if (cloudAddress != null) return appL10n.remoteConnectedCloud(cloudAddress);
       final path = status.network?.path ?? status.path;
       return path == null ? appL10n.remoteConnectedEncrypted : appL10n.remoteConnectedVia(path.label);
     }
@@ -537,6 +583,40 @@ class _SshRow extends ConsumerWidget {
         tinted: false,
         title: config.name,
         subtitle: config.address,
+        onTap: onTap,
+        value: view == null ? null : _HostState(view),
+        trailing: _EdgeIconButton(
+          icon: const Icon(AppIcons.configure, size: 20),
+          tooltip: l10n.commonEdit,
+          onPressed: onEdit,
+        ),
+      ),
+    );
+  }
+}
+
+class _CloudRow extends ConsumerWidget {
+  const _CloudRow({required this.config, required this.active, required this.onTap, required this.onEdit});
+
+  final CloudHostConfig config;
+  final bool active;
+  final VoidCallback onTap;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final view = active ? watchHostStatus(ref, HostRef.cloud(config.id)) : null;
+    final port = config.port == 443 ? '' : ':${config.port}';
+    final path = config.path == '/' ? '' : config.path;
+    return Semantics(
+      selected: active,
+      inMutuallyExclusiveGroup: true,
+      child: SettingsTile(
+        icon: hostKindIcon(HostKind.cloud),
+        tinted: false,
+        title: config.name,
+        subtitle: '${config.domain}$port$path',
         onTap: onTap,
         value: view == null ? null : _HostState(view),
         trailing: _EdgeIconButton(

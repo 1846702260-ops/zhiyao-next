@@ -39174,6 +39174,168 @@ abstract class L10n {
   /// **'连不上这台电脑'**
   String get execHostErrUnavailable;
 
+  /// No description provided for @cloudErrTokenEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'云主机登录凭据为空，请重新填写启动令牌'**
+  String get cloudErrTokenEmpty;
+
+  /// No description provided for @cloudErrTokenInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'云主机登录凭据无效或已过期'**
+  String get cloudErrTokenInvalid;
+
+  /// No description provided for @cloudErrRefused.
+  ///
+  /// In zh, this message translates to:
+  /// **'云主机拒绝访问，请检查 --trusted-host 与 Cloudflare Access'**
+  String get cloudErrRefused;
+
+  /// No description provided for @cloudErrAccessRedirect.
+  ///
+  /// In zh, this message translates to:
+  /// **'云主机被 Cloudflare Access 拦截，App 无法完成浏览器登录'**
+  String get cloudErrAccessRedirect;
+
+  /// No description provided for @cloudErrHandshake.
+  ///
+  /// In zh, this message translates to:
+  /// **'云主机握手失败，请检查路径、--trusted-host 或 Cloudflare Access'**
+  String get cloudErrHandshake;
+
+  /// No description provided for @cloudErrUnreachable.
+  ///
+  /// In zh, this message translates to:
+  /// **'云主机不可达，请检查域名、网络或隧道状态'**
+  String get cloudErrUnreachable;
+
+  /// No description provided for @cloudErrSessionExpired.
+  ///
+  /// In zh, this message translates to:
+  /// **'云主机会话已失效'**
+  String get cloudErrSessionExpired;
+
+  /// No description provided for @remoteCloudHosts.
+  ///
+  /// In zh, this message translates to:
+  /// **'自有云主机'**
+  String get remoteCloudHosts;
+
+  /// No description provided for @remoteAddCloudHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加云主机'**
+  String get remoteAddCloudHost;
+
+  /// No description provided for @remoteEditCloudHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑云主机'**
+  String get remoteEditCloudHost;
+
+  /// No description provided for @remoteCloudHostIntro.
+  ///
+  /// In zh, this message translates to:
+  /// **'通过 Cloudflare Tunnel 连接你自有服务器上的 DSH'**
+  String get remoteCloudHostIntro;
+
+  /// No description provided for @remoteCloudDomain.
+  ///
+  /// In zh, this message translates to:
+  /// **'域名'**
+  String get remoteCloudDomain;
+
+  /// No description provided for @remoteCloudDomainHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'dsh.example.com'**
+  String get remoteCloudDomainHint;
+
+  /// No description provided for @remoteCloudDomainRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请填写域名'**
+  String get remoteCloudDomainRequired;
+
+  /// No description provided for @remoteCloudDomainInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'只填域名，如 dsh.example.com（不带 https://、端口或路径）'**
+  String get remoteCloudDomainInvalid;
+
+  /// No description provided for @remoteCloudPath.
+  ///
+  /// In zh, this message translates to:
+  /// **'路径'**
+  String get remoteCloudPath;
+
+  /// No description provided for @remoteCloudPathHelp.
+  ///
+  /// In zh, this message translates to:
+  /// **'与 dsh web --prefix 和 Cloudflare 路由一致，默认 /'**
+  String get remoteCloudPathHelp;
+
+  /// No description provided for @remoteCloudPathInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'路径需以 / 开头，且不能包含空格、? 或 #'**
+  String get remoteCloudPathInvalid;
+
+  /// No description provided for @remoteCloudToken.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH 启动令牌'**
+  String get remoteCloudToken;
+
+  /// No description provided for @remoteCloudTokenHelp.
+  ///
+  /// In zh, this message translates to:
+  /// **'部署机 dsh web 启动链接中的 token，仅存于本机安全存储'**
+  String get remoteCloudTokenHelp;
+
+  /// No description provided for @remoteCloudTokenKeep.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存；留空则保留原令牌'**
+  String get remoteCloudTokenKeep;
+
+  /// No description provided for @remoteCloudTokenRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请填写启动令牌'**
+  String get remoteCloudTokenRequired;
+
+  /// No description provided for @remoteCloudRequirements.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接要求：部署机 dsh web 需用 --trusted-host 信任该域名，路径与 --prefix 一致；启用 Cloudflare Access 时 App 无法完成浏览器登录，会连接失败。隧道可达只说明 DSH 可达，不代表聊天 companion bridge 可用。'**
+  String get remoteCloudRequirements;
+
+  /// No description provided for @remoteCloudWebUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'自有云主机的网页版本轮未内置，请在浏览器访问该域名'**
+  String get remoteCloudWebUnavailable;
+
+  /// No description provided for @remoteConnectedCloud.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接 · 云主机 {address}'**
+  String remoteConnectedCloud(String address);
+
+  /// No description provided for @remoteCloudDeleteBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'将删除这台云主机的配置及手机上保存的启动令牌；主机上的 DSH 和对话不受影响。'**
+  String get remoteCloudDeleteBody;
+
+  /// No description provided for @remoteCloudShortLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'云'**
+  String get remoteCloudShortLabel;
+
   /// No description provided for @remotePairEntry.
   ///
   /// In zh, this message translates to:

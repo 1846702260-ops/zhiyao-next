@@ -85,7 +85,7 @@ String hostLabel(HostKind kind, String? name) => switch (kind) {
   HostKind.local => appL10n.commonThisPhone,
   HostKind.ssh => '${_short(name ?? appL10n.stateSshHost)} · SSH',
   HostKind.relay => appL10n.stateHostRemoteLabel(_short(name ?? appL10n.commonRemoteHost)),
-  HostKind.cloud => '${_short(name ?? '云主机')} · 云',
+  HostKind.cloud => '${_short(name ?? appL10n.remoteCloudHosts)} · ${appL10n.remoteCloudShortLabel}',
 };
 
 String _short(String name) {

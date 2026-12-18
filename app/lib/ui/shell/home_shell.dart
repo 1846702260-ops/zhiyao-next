@@ -25,6 +25,7 @@ import '../bots/bot_alerts.dart';
 import '../chat/chat_screen.dart';
 import '../companion/companion_home_page.dart' show CompanionDrawerAction;
 import '../companion/muse_chat.dart';
+import '../companion/muse_models.dart';
 import '../overview/overview_page.dart';
 import '../chat/composer_toast.dart' show composerToastGap;
 import '../companion/social/social_invite_host.dart';
@@ -792,6 +793,7 @@ class _CompanionDrawer extends ConsumerWidget {
                   title: const Text('DSH'),
                   subtitle: Text(l.museHint),
                 ),
+                const MuseModelTile(),
                 ListTile(leading: const Icon(Icons.home_outlined), title: Text(l.companionTitle), onTap: onRoom),
                 ListTile(
                   leading: const Icon(Icons.pets_outlined),

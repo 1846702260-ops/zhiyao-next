@@ -9,8 +9,11 @@
 // 官方 HostLink 接口（status / open / kick / retry / close）保持原样，
 // 断线退避、mux 监听、状态上报与 SshHostLink 同一套模式。
 
+import 'dart:async';
+
 import 'package:dsh_client/dsh_client.dart';
 
+import '../../l10n/l10n.dart';
 import '../link_status.dart';
 import 'cloud_host_config.dart';
 
@@ -120,7 +123,7 @@ class CloudHostLink implements HostLink {
     } catch (e) {
       final error = HostLinkError(
         HostLinkErrorKind.unreachable,
-        '云主机连接失败',
+        appL10n.cloudErrUnreachable,
         detail: '$e',
         retryable: true,
       );
@@ -139,7 +142,7 @@ class CloudHostLink implements HostLink {
     final token = (await _loadToken())?.trim() ?? '';
     _checkOpen();
     if (token.isEmpty) {
-      throw HostLinkError(HostLinkErrorKind.loginFailed, '云主机登录凭据为空，请重新填写启动令牌', retryable: false);
+      throw HostLinkError(HostLinkErrorKind.loginFailed, appL10n.cloudErrTokenEmpty, retryable: false);
     }
 
     _emit(HostLinkStatus(HostLinkPhase.connecting, step: HostLinkStep.login));
@@ -151,14 +154,49 @@ class CloudHostLink implements HostLink {
         hostHeader: _config.hostHeader,
       );
     } on DshHttpException catch (e) {
+      final status = e.statusCode;
+      if (status == 401) {
+        throw HostLinkError(
+          HostLinkErrorKind.loginFailed,
+          appL10n.cloudErrTokenInvalid,
+          detail: 'HTTP 401',
+          retryable: false,
+        );
+      }
+      if (status == 403) {
+        // The Host fence (--trusted-host) or Cloudflare Access refused us.
+        throw HostLinkError(
+          HostLinkErrorKind.authFailed,
+          appL10n.cloudErrRefused,
+          detail: 'HTTP 403',
+          retryable: false,
+        );
+      }
+      if (status >= 300 && status < 400) {
+        throw HostLinkError(
+          HostLinkErrorKind.loginFailed,
+          appL10n.cloudErrAccessRedirect,
+          detail: 'HTTP $status',
+          retryable: false,
+        );
+      }
+      throw HostLinkError(
+        HostLinkErrorKind.unreachable,
+        appL10n.cloudErrUnreachable,
+        detail: 'HTTP $status',
+        retryable: status >= 500 || status == 408 || status == 429,
+      );
+    } on DshProtocolException catch (e) {
+      // Cloudflare Access (or the wrong prefix) intercepts the login redirect
+      // before DSH can set its cookie; retrying the same request won't help.
       throw HostLinkError(
         HostLinkErrorKind.loginFailed,
-        e.statusCode == 401 ? '云主机登录凭据无效或已过期' : '云主机登录失败',
-        detail: e.statusCode == 401 ? null : '$e',
-        retryable: e.statusCode != 401,
+        appL10n.cloudErrHandshake,
+        detail: '$e',
+        retryable: false,
       );
     } on DshException catch (e) {
-      throw HostLinkError(HostLinkErrorKind.unreachable, '云主机不可达', detail: '$e', retryable: true);
+      throw HostLinkError(HostLinkErrorKind.unreachable, appL10n.cloudErrUnreachable, detail: '$e', retryable: true);
     }
     _checkOpen();
 
@@ -170,7 +208,7 @@ class CloudHostLink implements HostLink {
       _clients.add(client);
       unawaited(existing.close().catchError((_) {}));
     }
-    _emit(const HostLinkStatus(HostLinkPhase.connected, completed: HostLinkStep.values.toSet()));
+    _emit(HostLinkStatus(HostLinkPhase.connected, completed: HostLinkStep.values.toSet()));
     return client;
   }
 
@@ -179,7 +217,7 @@ class CloudHostLink implements HostLink {
     _muxSub = client.mux.states.listen((state) {
       if (state == DshConnectionState.unauthorized && identical(client, _client)) {
         _needsRelogin = true;
-        _lost(HostLinkError(HostLinkErrorKind.loginFailed, '云主机会话已失效', retryable: true));
+        _lost(HostLinkError(HostLinkErrorKind.loginFailed, appL10n.cloudErrSessionExpired, retryable: true));
       }
     });
   }
@@ -232,7 +270,7 @@ class CloudHostLink implements HostLink {
           last = e;
         } catch (e) {
           if (_closed) break;
-          last = HostLinkError(HostLinkErrorKind.unreachable, '云主机连接失败', detail: '$e', retryable: true);
+          last = HostLinkError(HostLinkErrorKind.unreachable, appL10n.cloudErrUnreachable, detail: '$e', retryable: true);
         }
       }
       throw StateError('link closed');

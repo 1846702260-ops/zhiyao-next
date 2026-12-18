@@ -21302,6 +21302,90 @@ class L10nZh extends L10n {
   String get execHostErrUnavailable => '连不上这台电脑';
 
   @override
+  String get cloudErrTokenEmpty => '云主机登录凭据为空，请重新填写启动令牌';
+
+  @override
+  String get cloudErrTokenInvalid => '云主机登录凭据无效或已过期';
+
+  @override
+  String get cloudErrRefused => '云主机拒绝访问，请检查 --trusted-host 与 Cloudflare Access';
+
+  @override
+  String get cloudErrAccessRedirect => '云主机被 Cloudflare Access 拦截，App 无法完成浏览器登录';
+
+  @override
+  String get cloudErrHandshake => '云主机握手失败，请检查路径、--trusted-host 或 Cloudflare Access';
+
+  @override
+  String get cloudErrUnreachable => '云主机不可达，请检查域名、网络或隧道状态';
+
+  @override
+  String get cloudErrSessionExpired => '云主机会话已失效';
+
+  @override
+  String get remoteCloudHosts => '自有云主机';
+
+  @override
+  String get remoteAddCloudHost => '添加云主机';
+
+  @override
+  String get remoteEditCloudHost => '编辑云主机';
+
+  @override
+  String get remoteCloudHostIntro => '通过 Cloudflare Tunnel 连接你自有服务器上的 DSH';
+
+  @override
+  String get remoteCloudDomain => '域名';
+
+  @override
+  String get remoteCloudDomainHint => 'dsh.example.com';
+
+  @override
+  String get remoteCloudDomainRequired => '请填写域名';
+
+  @override
+  String get remoteCloudDomainInvalid => '只填域名，如 dsh.example.com（不带 https://、端口或路径）';
+
+  @override
+  String get remoteCloudPath => '路径';
+
+  @override
+  String get remoteCloudPathHelp => '与 dsh web --prefix 和 Cloudflare 路由一致，默认 /';
+
+  @override
+  String get remoteCloudPathInvalid => '路径需以 / 开头，且不能包含空格、? 或 #';
+
+  @override
+  String get remoteCloudToken => 'DSH 启动令牌';
+
+  @override
+  String get remoteCloudTokenHelp => '部署机 dsh web 启动链接中的 token，仅存于本机安全存储';
+
+  @override
+  String get remoteCloudTokenKeep => '已保存；留空则保留原令牌';
+
+  @override
+  String get remoteCloudTokenRequired => '请填写启动令牌';
+
+  @override
+  String get remoteCloudRequirements =>
+      '连接要求：部署机 dsh web 需用 --trusted-host 信任该域名，路径与 --prefix 一致；启用 Cloudflare Access 时 App 无法完成浏览器登录，会连接失败。隧道可达只说明 DSH 可达，不代表聊天 companion bridge 可用。';
+
+  @override
+  String get remoteCloudWebUnavailable => '自有云主机的网页版本轮未内置，请在浏览器访问该域名';
+
+  @override
+  String remoteConnectedCloud(String address) {
+    return '已连接 · 云主机 $address';
+  }
+
+  @override
+  String get remoteCloudDeleteBody => '将删除这台云主机的配置及手机上保存的启动令牌；主机上的 DSH 和对话不受影响。';
+
+  @override
+  String get remoteCloudShortLabel => '云';
+
+  @override
   String get remotePairEntry => '扫码配对电脑';
 
   @override

@@ -19,9 +19,12 @@ import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../chat/composer.dart';
+import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
+import '../theme/theme.dart' show AppSpace;
 import 'companion_home_page.dart' show CompanionDrawerAction;
 import 'companion_page.dart';
 import 'muse_work_card.dart';
+import 'muse_models.dart';
 import 'muse_progress.dart';
 
 class MuseChat extends ConsumerWidget {
@@ -293,11 +296,19 @@ class _ConversationState extends ConsumerState<_Conversation> {
 
       // Use the existing DSH model channel, never a Work prompt. Only turns
       // authored in this open chat are context. No transcript or receipt import.
-      final binding = await ref.read(companionSessionsProvider.notifier).ensure();
-      if (!current(connection)) return;
       final client = connection.client;
-      final cap = await client.readCompanionAuxiliaryCapability(binding.sessionId);
-      if (!current(connection)) return;
+      final generation = client.mux.generation;
+      bool currentChat() => current(connection) && identical(client.mux.generation, generation);
+      final explicit = await ref.read(museModelPreferenceProvider(museModelHostKey(host)).future);
+      if (!currentChat()) return;
+      final cap = await museChatCapability(
+        client: client,
+        companion: ref.read(companionSessionsProvider.notifier),
+        workSession: session,
+        explicit: explicit,
+        current: currentChat,
+      );
+      if (!currentChat()) return;
       if (cap == null || !cap.agentSupported) {
         setState(() => error = l.museChatUnavailable);
         return;
@@ -321,7 +332,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
         onUsage: (_) {},
         onText: (_) {},
       );
-      if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
+      if (!currentChat()) return;
       final message = result.message;
       if (!result.complete || message == null || message['stopReason'] != 'end_turn') throw StateError('incomplete');
       final reply = [
@@ -355,6 +366,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
       child: Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
         child: SafeArea(
+          bottom: false,
           child: Column(
             children: [
               Row(
@@ -446,23 +458,53 @@ class _ConversationState extends ConsumerState<_Conversation> {
                   ),
                 ],
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                child: Composer(
-                  key: const ValueKey('companion-composer'),
-                  controller: input,
-                  focusNode: focus,
-                  connected: true,
-                  running: false,
-                  busy: busy,
-                  sessionReady: ready,
-                  onSend: send,
-                  onStop: () {},
-                  sendSound: false,
-                  maxLines: Composer.linesFor(context),
-                  keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
-                  hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
-                  placeholder: l.companionInputHint('知遥'),
+              SafeArea(
+                top: false,
+                left: false,
+                right: false,
+                minimum: const EdgeInsets.only(top: 6, bottom: 8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: AppSpace.floatingWidth,
+                      ),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: Composer(
+                          key: const ValueKey('companion-composer'),
+                          controller: input,
+                          focusNode: focus,
+                          connected: true,
+                          running: false,
+                          busy: busy,
+                          sessionReady: ready,
+                          // Use the same responsive two-row geometry as Work, without adding
+                          // Work's model/footer controls to the Chat composer.
+                          footer:
+                              MediaQuery.sizeOf(context).width <
+                                      WindowClass.mediumMin &&
+                                  MediaQuery.sizeOf(context).height >=
+                                      WindowClass.compactHeight
+                              ? const SizedBox.shrink()
+                              : null,
+                          onSend: send,
+                          onStop: () {},
+                          sendSound: false,
+                          maxLines: Composer.linesFor(context),
+                          keyboardInset: MediaQuery.viewInsetsOf(context)
+                              .bottom,
+                          hardwareEnterSends: ref.watch(
+                            settingsProvider.select(
+                              (s) => s.hardwareEnterSends,
+                            ),
+                          ),
+                          placeholder: l.companionInputHint('知遥'),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],

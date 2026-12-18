@@ -2,15 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/companion/companion_state.dart';
+import 'package:dsh_app/companion/companion_light.dart' show companionLightModel;
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/home_tabs_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
+import 'package:dsh_app/ui/companion/muse_models.dart';
 import 'package:dsh_app/ui/companion/muse_work_card.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -51,6 +54,101 @@ class _Binding extends CompanionSessions {
     int? memoryControlRevision,
     int? memoryHistoryAfterSeq,
   }) async => const CompanionBinding('chat-only');
+  @override
+  Future<CompanionBinding> ensureForCharacter(
+    String? sourceKey, {
+    String? memoryArchiveId,
+    int? memoryControlRevision,
+    int? memoryHistoryAfterSeq,
+    String? replaceSessionId,
+    String? requireSessionId,
+  }) async => const CompanionBinding('chat-only');
+}
+
+final _chatModel = ModelSelection(provider: HostModelRoute.provider, model: companionLightModel);
+class _ChatHost extends DshClient {
+  _ChatHost(HostModelRoute route) : super(hostModelConnection(route));
+  @override
+  Future<ModelCatalog> listModels() async => ModelCatalog.fromJson({
+    'default': _chatModel.toJson(),
+    'routableProviders': [HostModelRoute.provider],
+    'groups': [
+      {'id': HostModelRoute.provider, 'models': [{'id': _chatModel.model}]},
+    ],
+  });
+  @override
+  Future<SessionProjections?> projections(String sessionId) async => SessionProjections.empty;
+}
+
+class _Lanes extends _Binding {
+  final lanes = <String?, String>{};
+  String? forceSession;
+  @override
+  Future<CompanionBinding> ensureForCharacter(
+    String? sourceKey, {
+    String? memoryArchiveId,
+    int? memoryControlRevision,
+    int? memoryHistoryAfterSeq,
+    String? replaceSessionId,
+    String? requireSessionId,
+  }) async => CompanionBinding(forceSession ?? lanes.putIfAbsent(sourceKey, () => 'chat-${lanes.length}'));
+}
+
+class _ModelChoiceRoute extends HostModelRoute {
+  final active = <String, ModelSelection>{};
+  final changed = <String>[];
+  final unavailable = <String>{};
+  bool missingSelection = false;
+  bool forbidden = false;
+  @override
+  ({int status, String contentType, Stream<List<int>> body}) answerUri(
+    String method, Uri uri, Map<String, Object?>? body,
+  ) {
+    ({int status, String contentType, Stream<List<int>> body}) json(
+      Object value, {int status = 200}
+    ) => (status: status, contentType: 'application/json', body: Stream.value(utf8.encode(jsonEncode(value))));
+    if (uri.path.endsWith('/restore-model') && method == 'POST') {
+      final id = body!['sessionId'] as String;
+      if (changed.contains(id) || id == 'work') throw StateError('unsafe repeated/work model restore');
+      final selected = ModelSelection.fromJson(body['model'])!;
+      changed.add(id);
+      active[id] = selected;
+      return json({'sessionId': id, 'model': selected.toJson()});
+    }
+    if (uri.path.endsWith('/auxiliary') && method == 'GET') {
+      final id = uri.queryParameters['sessionId']!;
+      if (forbidden) return json({'error': {'code': 'companion/auxiliary-forbidden'}}, status: 403);
+      if (missingSelection && !active.containsKey(id)) {
+        return json({'error': {'code': 'companion/auxiliary-model-unavailable'}}, status: 409);
+      }
+      final selected = active[id] ?? _chatModel;
+      final value = {...capability, 'model': selected.model};
+      if (unavailable.contains(selected.model)) value.remove('agent');
+      return json(value);
+    }
+    return super.answerUri(method, uri, body);
+  }
+}
+
+class _ChoiceClient extends _ChatHost {
+  _ChoiceClient(this.route) : super(route);
+  final _ModelChoiceRoute route;
+  static const alternate = ModelSelection(provider: HostModelRoute.provider, model: 'alternate');
+  final lookedUp = <String>[];
+  @override
+  Future<ModelCatalog> listModels() async => ModelCatalog.fromJson({
+    'default': _chatModel.toJson(),
+    'routableProviders': [HostModelRoute.provider],
+    'groups': [
+      {'id': HostModelRoute.provider, 'models': [{'id': _chatModel.model}, {'id': alternate.model}]},
+    ],
+  });
+  @override
+  Future<SessionProjections?> projections(String sessionId) async {
+    lookedUp.add(sessionId);
+    final selected = sessionId == 'work' ? alternate : route.active[sessionId] ?? _chatModel;
+    return SessionProjections(1, {'modelSelection': {'next': selected.toJson()}});
+  }
 }
 
 class _Sender extends FakeChatController {
@@ -74,6 +172,77 @@ class _Sender extends FakeChatController {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  test('chat preferences reload by Host without touching another Host or the Work default', () async {
+    final a = museModelHostKey(const HostRef.ssh('same-label'));
+    final b = museModelHostKey(const HostRef.relay('same-label'));
+    await saveMuseModelPreference(a, _chatModel);
+    final first = ProviderContainer();
+    expect((await first.read(museModelPreferenceProvider(a).future))?.model, _chatModel.model);
+    expect(await first.read(museModelPreferenceProvider(b).future), isNull);
+    first.dispose();
+    final second = ProviderContainer();
+    expect((await second.read(museModelPreferenceProvider(a).future))?.provider, _chatModel.provider);
+    await saveMuseModelPreference(a, null);
+    second.invalidate(museModelPreferenceProvider(a));
+    expect(await second.read(museModelPreferenceProvider(a).future), isNull);
+    second.dispose();
+  });
+  test('automatic route prefers supported Work and otherwise uses only Host default', () async {
+    final client = _ChatHost(HostModelRoute());
+    final catalog = await client.listModels();
+    final work = ModelSelection(provider: HostModelRoute.provider, model: companionLightModel);
+    expect(museModelDefault(catalog, work), same(work));
+    final wrongRoute = ModelSelection(provider: 'another', model: companionLightModel);
+    expect(museModelDefault(catalog, wrongRoute), same(catalog.defaultSelection));
+    expect(museModelDefault(null, work), isNull);
+    await client.close();
+  });
+  test('auxiliary path follows Work, switches on separate bindings, and never overwrites Work', () async {
+    final route = _ModelChoiceRoute();
+    final client = _ChoiceClient(route);
+    final companion = _Lanes();
+    Future<CompanionAuxiliaryCapability?> inspect(ModelSelection? selection) =>
+        museChatCapability(client: client, companion: companion, workSession: 'work', explicit: selection, current: () => true);
+    final inherited = await inspect(null);
+    expect(inherited?.model, _ChoiceClient.alternate.model);
+    final separate = await inspect(_chatModel);
+    expect(separate?.model, _chatModel.model);
+    final restored = await inspect(_ChoiceClient.alternate);
+    expect(restored?.model, inherited?.model);
+    expect(restored?.sessionId, inherited?.sessionId);
+    expect(separate?.sessionId, isNot(inherited?.sessionId));
+    expect(route.changed, ['chat-0']);
+    expect(client.lookedUp.first, 'work');
+    expect(route.requests, isEmpty);
+    route.unavailable.add(_ChoiceClient.alternate.model);
+    expect((await inspect(_ChoiceClient.alternate))?.agentSupported, false);
+    expect((await inspect(null))?.sessionId, separate?.sessionId);
+    companion.forceSession = 'work';
+    expect(await inspect(_chatModel), isNull);
+    await client.close();
+  });
+  test('a model-less companion can initialize once, but forbidden discovery never mutates', () async {
+    final route = _ModelChoiceRoute()..missingSelection = true;
+    final client = _ChoiceClient(route);
+    final companion = _Lanes();
+    Future<CompanionAuxiliaryCapability?> inspect() => museChatCapability(
+      client: client,
+      companion: companion,
+      workSession: 'work',
+      explicit: _chatModel,
+      current: () => true,
+    );
+    final initialized = await inspect();
+    expect(initialized?.model, _chatModel.model);
+    expect((await inspect())?.sessionId, initialized?.sessionId);
+    expect(route.changed, hasLength(1));
+    route.forbidden = true;
+    await expectLater(inspect(), throwsA(isA<CompanionAuxiliaryFailure>()
+        .having((e) => e.httpStatus, 'status', 403)));
+    expect(route.changed, hasLength(1));
+    expect(route.requests, isEmpty);
+    await client.close();
+  });
   testWidgets('fixed progress query stays closed without host authorization', (tester) async {
     usePhoneView(tester);
 
@@ -132,7 +301,7 @@ void main() {
           200,
         );
       });
-    final client = DshClient(hostModelConnection(model));
+    final client = _ChatHost(model);
     final work = _Sender();
     final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
     await tester.pumpWidget(

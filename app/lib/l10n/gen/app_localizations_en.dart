@@ -22406,6 +22406,94 @@ class L10nEn extends L10n {
   String get execHostErrUnavailable => 'Couldn’t reach this computer';
 
   @override
+  String get cloudErrTokenEmpty => 'The cloud host launch token is empty. Enter it again.';
+
+  @override
+  String get cloudErrTokenInvalid => 'The cloud host launch token is invalid or expired';
+
+  @override
+  String get cloudErrRefused => 'Cloud host refused access. Check --trusted-host and Cloudflare Access';
+
+  @override
+  String get cloudErrAccessRedirect =>
+      'Cloudflare Access intercepted the request; the app cannot complete the browser sign-in';
+
+  @override
+  String get cloudErrHandshake => 'Cloud host handshake failed. Check the path, --trusted-host, or Cloudflare Access';
+
+  @override
+  String get cloudErrUnreachable => 'Cloud host unreachable. Check the domain, network, or tunnel';
+
+  @override
+  String get cloudErrSessionExpired => 'Cloud host session expired';
+
+  @override
+  String get remoteCloudHosts => 'Cloud hosts';
+
+  @override
+  String get remoteAddCloudHost => 'Add cloud host';
+
+  @override
+  String get remoteEditCloudHost => 'Edit cloud host';
+
+  @override
+  String get remoteCloudHostIntro => 'Connect to DSH on your own server through Cloudflare Tunnel';
+
+  @override
+  String get remoteCloudDomain => 'Domain';
+
+  @override
+  String get remoteCloudDomainHint => 'dsh.example.com';
+
+  @override
+  String get remoteCloudDomainRequired => 'Enter the domain';
+
+  @override
+  String get remoteCloudDomainInvalid => 'Enter the domain only, e.g. dsh.example.com (no https://, port, or path)';
+
+  @override
+  String get remoteCloudPath => 'Path';
+
+  @override
+  String get remoteCloudPathHelp => 'Match dsh web --prefix and the Cloudflare route; default /';
+
+  @override
+  String get remoteCloudPathInvalid => 'Path must start with / and contain no spaces, ? or #';
+
+  @override
+  String get remoteCloudToken => 'DSH launch token';
+
+  @override
+  String get remoteCloudTokenHelp =>
+      'The token in the deployment\'s dsh web launch link; stored only in this phone\'s secure storage';
+
+  @override
+  String get remoteCloudTokenKeep => 'Saved; leave blank to keep the current token';
+
+  @override
+  String get remoteCloudTokenRequired => 'Enter the launch token';
+
+  @override
+  String get remoteCloudRequirements =>
+      'Requirements: run dsh web with --trusted-host for this domain and keep the path in sync with --prefix. With Cloudflare Access enabled the app cannot complete the browser sign-in and the connection fails. A reachable tunnel only means DSH is reachable, not that the chat companion bridge is available.';
+
+  @override
+  String get remoteCloudWebUnavailable =>
+      'In-app web version isn\'t available for cloud hosts yet; open this domain in a browser';
+
+  @override
+  String remoteConnectedCloud(String address) {
+    return 'Connected · Cloud $address';
+  }
+
+  @override
+  String get remoteCloudDeleteBody =>
+      'This deletes the cloud host\'s settings and the launch token stored on this phone; DSH and chats on the server are untouched.';
+
+  @override
+  String get remoteCloudShortLabel => 'Cloud';
+
+  @override
   String get remotePairEntry => 'Pair a computer by scanning';
 
   @override
