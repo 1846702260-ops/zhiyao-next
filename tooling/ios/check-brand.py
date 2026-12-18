@@ -209,9 +209,9 @@ def main():
     check("AppInfo.name = Dsh ZhiYao", "static const name = 'Dsh ZhiYao';" in app_info)
     check("AppInfo.shortName/wordmark = 知遥",
           "static const shortName = '知遥';" in app_info and "static const wordmark = shortName;" in app_info)
-    check("展示版本 = 2.1.0-EC0.9", "defaultValue: '2.1.0-EC0.9'" in app_info)
-    check("原生数字版本仍为 2.1.0+10（不带展示后缀）", "defaultValue: '2.1.0+10'" in app_info)
-    check("pubspec 版本与 AppInfo 一致（2.1.0+10）", "version: 2.1.0+10" in read(ROOT / "app" / "pubspec.yaml"))
+    check("展示版本 = 2.1.0-EC0.10", "defaultValue: '2.1.0-EC0.10'" in app_info)
+    check("原生数字版本仍为 2.1.0+11（不带展示后缀）", "defaultValue: '2.1.0+11'" in app_info)
+    check("pubspec 版本与 AppInfo 一致（2.1.0+11）", "version: 2.1.0+11" in read(ROOT / "app" / "pubspec.yaml"))
     # 官方渠道页必须说清「这是二创构建，不是官方渠道发的」，否则等于冒充官方
     channels = read(ROOT / "app" / "lib" / "ui" / "onboarding" / "official_channels_page.dart")
     check("官方渠道页有本仓二创说明", "shellOfficialForkNote" in channels,
