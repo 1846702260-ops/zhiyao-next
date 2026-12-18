@@ -15,6 +15,7 @@ import '../remote/relay/relay_backend.dart';
 import '../remote/relay/webrtc_peer.dart';
 import '../remote/secret_store.dart';
 import '../remote/ssh/ssh_host_config.dart';
+import '../remote/cloud/cloud_host_config.dart';
 import '../remote/ssh/ssh_transport.dart';
 import 'sessions_state.dart';
 import 'read_list_epoch.dart';
@@ -23,9 +24,10 @@ export '../remote/link_status.dart' show HostLinkStatus, HostLinkPhase, HostLink
 export '../remote/ssh/ssh_transport.dart' show PresentedHostKey;
 export '../remote/relay/relay_backend.dart' show RelayHost, RelayTrust, RelayUser;
 export '../remote/ssh/ssh_host_config.dart';
+export '../remote/cloud/cloud_host_config.dart';
 
 /// The three kinds of DSH host the app can talk to.
-enum HostKind { local, ssh, relay }
+enum HostKind { local, ssh, relay, cloud }
 
 /// Identifies a host: the on-device engine, a saved SSH host, or a relay
 /// (ds-harness-remote) device. Equality is by kind + id; [name] is only a
@@ -38,6 +40,8 @@ class HostRef {
   const HostRef.ssh(String id) : this._(HostKind.ssh, id);
 
   const HostRef.relay(String id, {String? name}) : this._(HostKind.relay, id, name);
+
+  const HostRef.cloud(String id) : this._(HostKind.cloud, id);
 
   final HostKind kind;
   final String id;
@@ -58,6 +62,7 @@ class HostRef {
       return switch (map['kind']) {
         'ssh' => HostRef.ssh(id),
         'relay' => HostRef.relay(id, name: name is String ? name : null),
+        'cloud' => HostRef.cloud(id),
         _ => local,
       };
     } catch (_) {
@@ -80,6 +85,7 @@ String hostLabel(HostKind kind, String? name) => switch (kind) {
   HostKind.local => appL10n.commonThisPhone,
   HostKind.ssh => '${_short(name ?? appL10n.stateSshHost)} · SSH',
   HostKind.relay => appL10n.stateHostRemoteLabel(_short(name ?? appL10n.commonRemoteHost)),
+  HostKind.cloud => '${_short(name ?? '云主机')} · 云',
 };
 
 String _short(String name) {
@@ -95,9 +101,10 @@ final secretStoreProvider = Provider<SecretStore>((ref) => SecureSecretStore());
 // ── Saved SSH hosts ──────────────────────────────────────────────────────────
 
 class HostsState {
-  const HostsState({this.ssh = const [], this.loaded = false, this.readError});
+  const HostsState({this.ssh = const [], this.cloud = const [], this.loaded = false, this.readError});
 
   final List<SshHostConfig> ssh;
+  final List<CloudHostConfig> cloud;
   final bool loaded;
   final AsyncError<Never>? readError;
 
@@ -107,11 +114,19 @@ class HostsState {
     }
     return null;
   }
+
+  CloudHostConfig? cloudById(String id) {
+    for (final h in cloud) {
+      if (h.id == id) return h;
+    }
+    return null;
+  }
 }
 
 /// Saved SSH hosts: configs in SharedPreferences, secrets in [SecretStore].
 class HostsController extends Notifier<HostsState> {
   static const prefsKey = 'remote_ssh_hosts';
+  static const cloudPrefsKey = 'remote_cloud_hosts';
 
   SecretStore get _secrets => ref.read(secretStoreProvider);
   Future<void>? _loadAttempt;
@@ -127,9 +142,12 @@ class HostsController extends Notifier<HostsState> {
 
   Future<void> _load() async {
     final owner = ref;
-    final String? raw;
+    String? raw;
+    String? rawCloud;
     try {
-      raw = (await SharedPreferences.getInstance()).getString(prefsKey);
+      final prefs = await SharedPreferences.getInstance();
+      raw = prefs.getString(prefsKey);
+      rawCloud = prefs.getString(cloudPrefsKey);
     } catch (error, stack) {
       // An unreadable store may still contain hosts. Keep that distinct from a missing host.
       if (owner.mounted) {
@@ -148,7 +166,16 @@ class HostsController extends Notifier<HostsState> {
     } catch (_) {
       // Keep the existing fallback for corrupt JSON in a readable store.
     }
-    if (owner.mounted) state = HostsState(ssh: hosts, loaded: true);
+    var cloudHosts = const <CloudHostConfig>[];
+    try {
+      if (rawCloud != null) {
+        final list = jsonDecode(rawCloud);
+        if (list is List) cloudHosts = list.map(CloudHostConfig.fromJson).whereType<CloudHostConfig>().toList();
+      }
+    } catch (_) {
+      // Keep the existing fallback for corrupt JSON in a readable store.
+    }
+    if (owner.mounted) state = HostsState(ssh: hosts, cloud: cloudHosts, loaded: true);
   }
 
   Future<bool> _waitForSnapshot() async {
@@ -158,7 +185,7 @@ class HostsController extends Notifier<HostsState> {
   }
 
   Future<bool> _persist(List<SshHostConfig> hosts) async {
-    state = HostsState(ssh: List.unmodifiable(hosts), loaded: true);
+    state = HostsState(ssh: List.unmodifiable(hosts), cloud: state.cloud, loaded: true);
     try {
       final prefs = await SharedPreferences.getInstance();
       return await prefs.setString(prefsKey, jsonEncode([for (final h in hosts) h.toJson()]));
@@ -269,6 +296,53 @@ class HostsController extends Notifier<HostsState> {
     final host = state.sshById(id);
     if (host == null) return;
     await _saveLoaded(host.copyWith(hostKeyType: () => null, hostKeyFingerprint: () => null));
+  }
+  // ── 自有云主机（Cloudflare + 域名） ──────────────────────────────────────
+
+  Future<bool> _persistCloud(List<CloudHostConfig> hosts) async {
+    state = HostsState(ssh: state.ssh, cloud: List.unmodifiable(hosts), loaded: true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return await prefs.setString(cloudPrefsKey, jsonEncode([for (final h in hosts) h.toJson()]));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 新增或更新一台云主机；启动令牌存 SecretStore（不写进配置）。
+  Future<bool> saveCloud(CloudHostConfig config, {String? token}) async {
+    if (!await _waitForSnapshot()) return false;
+    ref.read(readListCredentialEpochProvider.notifier).advance();
+    if (token != null && token.trim().isNotEmpty) {
+      await _secrets.write(CloudHostConfig.tokenKey(config.id), token.trim());
+    }
+    final hosts = [...state.cloud];
+    final index = hosts.indexWhere((h) => h.id == config.id);
+    if (index >= 0) {
+      hosts[index] = config;
+    } else {
+      hosts.add(config);
+    }
+    return _persistCloud(hosts);
+  }
+
+  /// 读取云主机启动令牌；没有就返回 null。
+  Future<String?> loadCloudToken(String id) async {
+    try {
+      return await _secrets.read(CloudHostConfig.tokenKey(id));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> removeCloud(String id) async {
+    if (!await _waitForSnapshot()) return false;
+    final saved = await _persistCloud([...state.cloud.where((h) => h.id != id)]);
+    try {
+      await _secrets.delete(CloudHostConfig.tokenKey(id));
+    } catch (_) {}
+    unawaited(ref.read(activeHostProvider.notifier).forget((h) => h == HostRef.cloud(id)));
+    return saved;
   }
 }
 
