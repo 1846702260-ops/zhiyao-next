@@ -1,0 +1,85 @@
+// 隔离验收专用：本地合成模型（DeepSeek Messages 协议 SSE）。
+// 只监听回环；只读取请求内容决定固定回复，不联网、不保存任何请求。不是产品代码。
+//
+// 行为约定（按最后一条 user 文本中的标记选择）：
+//   含 【审批探针】 → tool_use: bash 申请 danger-full-access（触发原生审批）
+//   含 title       → 由调用方 system 提示判断：session-title 请求只回一个短标题
+//   其它            → 延迟 MUSE_MOCK_DELAY_MS 后回固定完成摘要（默认 1200ms，便于观察 running）
+import { createServer } from 'node:http';
+
+const PORT = Number(process.env.MUSE_MOCK_PORT ?? process.env.PORT ?? 18992);
+const DELAY_MS = Number(process.env.MUSE_MOCK_DELAY_MS ?? 1200);
+const HOST = '127.0.0.1';
+
+const sse = (res, event, data) => {
+  res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const textOf = (value) => {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(textOf).join('\n');
+  if (value && typeof value === 'object') {
+    if (value.type === 'text' && typeof value.text === 'string') return value.text;
+    if (Array.isArray(value.content)) return value.content.map(textOf).join('\n');
+  }
+  return '';
+};
+
+function decide(body) {
+  const system = textOf(body.system);
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const lastUser = [...messages].reverse().find((m) => m && m.role === 'user');
+  const userText = textOf(lastUser?.content);
+  if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
+    return { kind: 'title', text: '隔离验收任务' };
+  }
+  if (userText.includes('审批探针')) return { kind: 'approval', tool: body.tools?.find?.((t) => t.name === 'bash') ? 'bash' : undefined };
+  return { kind: 'text', text: '任务已完成（合成回执）：已读取目标并整理结论，隔离宿主记录见本会话。' };
+}
+
+async function respond(req, res) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  let body = {};
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.writeHead(400).end('bad json'); return; }
+  const plan = decide(body);
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+  sse(res, 'message_start', { message: { id: `msg_${Date.now()}`, type: 'message', role: 'assistant', model: body.model ?? 'deepseek-flash', content: [], usage: { input_tokens: 12, output_tokens: 1 } } });
+  if (plan.kind === 'approval') {
+    const input = {
+      description: '隔离验收：申请越权执行示例命令',
+      command: 'echo approval-probe-ok',
+      sandbox_permissions: 'danger-full-access',
+      justification: '隔离验收需要验证原生审批可被观察（只读探针命令）',
+    };
+    sse(res, 'content_block_start', { index: 0, content_block: { type: 'tool_use', id: `toolu_${Date.now()}`, name: plan.tool ?? 'bash', input: {} } });
+    sse(res, 'content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } });
+    sse(res, 'content_block_stop', { index: 0 });
+    sse(res, 'message_delta', { delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 21 } });
+    sse(res, 'message_stop', {});
+    res.end();
+    return;
+  }
+  if (plan.kind === 'text') await sleep(DELAY_MS);
+  sse(res, 'content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+  sse(res, 'content_block_delta', { index: 0, delta: { type: 'text_delta', text: plan.text } });
+  sse(res, 'content_block_stop', { index: 0 });
+  sse(res, 'message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 24 } });
+  sse(res, 'message_stop', {});
+  res.end();
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', `http://${HOST}`);
+    if (req.method === 'GET' && url.pathname === '/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'deepseek-flash', object: 'model' }] }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/messages') { respond(req, res).catch((error) => { if (!res.headersSent) res.writeHead(500); res.end(String(error)); }); return; }
+    if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/')) { res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'); return; }
+    res.writeHead(404).end('not found');
+  });
+  server.listen(PORT, HOST, () => console.log(`mock-model listening http://${HOST}:${server.address().port}`));
+}

@@ -1,0 +1,706 @@
+// Muse Chat→Work 任务桥接（宿主侧，最薄一层）。
+//
+// 设计边界（docs/design/muse-tasks-bridge.md）：
+//   - 只复用既有 DSH 会话能力：sessionController.create / prompt / state / events。
+//   - 不执行任何工具、不重写审批、不新增第二套任务系统、不写入 MemOS/记忆。
+//   - 唯一的本机状态是一个极小的任务索引文件（taskId、原 Chat 引用、Work 会话 ID、
+//     prompt 请求 ID、标题/目标、时间），用于幂等去重与 Chat 重开后的找回。
+//   - 状态只来自 DSH 原生状态（state.running / state.pendingInput / 会话日志 turn/end），
+//     不伪造进度。
+//
+//   POST /dsh-go/v1/muse/tasks            提交（幂等：requestId + chat 作用域）
+//   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
+//   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
+import { createHash, randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
+import * as fsp from 'node:fs/promises';
+
+export const MUSE_TASKS_PATH = '/dsh-go/v1/muse/tasks';
+const MAX_BODY = 64 * 1024;
+const MAX_TASKS = 200;
+const MAX_GOAL = 8000;
+const MAX_TITLE = 80;
+const MAX_SUMMARY = 2000;
+const MAX_EVENTS = 60;
+const ID = /^[A-Za-z0-9_-]{8,128}$/;
+const REF = /^[\x21-\x7e]{1,200}$/; // 可见 ASCII，无空白；Chat 会话 id / scope
+const MAX_WORK_ID = 200;
+const DEFAULT_TITLE = '知遥任务';
+
+export class MuseTaskError extends Error {
+  constructor(status, code, message, field) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.field = field;
+  }
+}
+
+const textBlocks = (content) =>
+  Array.isArray(content)
+    ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n')
+    : '';
+
+const summarize = (text) => {
+  const trimmed = text.trim();
+  return trimmed.length > MAX_SUMMARY ? `${trimmed.slice(0, MAX_SUMMARY - 1)}…` : trimmed;
+};
+
+const defaultTitle = (goal) => {
+  const line = goal.replace(/\s+/g, ' ').trim();
+  return (line.length > 24 ? `${line.slice(0, 23)}…` : line) || DEFAULT_TITLE;
+};
+
+/** 校验并规范化 POST /muse/tasks 请求体。返回 {ok, value} 或 {ok:false, error}。 */
+export function parseSubmitRequest(body) {
+  const fail = (message, field) => ({ ok: false, error: { code: 'muse/invalid-request', message, field } });
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return fail('请求体必须是 JSON 对象');
+  if (body.v !== undefined && body.v !== 1) return fail('v 只支持 1', 'v');
+  const { requestId, chat, goal, title, work } = body;
+  if (typeof requestId !== 'string' || !ID.test(requestId)) {
+    return fail('requestId 需为 8–128 位 [A-Za-z0-9_-] 的幂等键', 'requestId');
+  }
+  if (typeof chat !== 'object' || chat === null || Array.isArray(chat)) return fail('chat 必须是对象', 'chat');
+  if (typeof chat.sessionId !== 'string' || !REF.test(chat.sessionId)) {
+    return fail('chat.sessionId 必填（原 Chat 会话引用，1–200 位可见 ASCII）', 'chat.sessionId');
+  }
+  if (chat.scope !== undefined && (typeof chat.scope !== 'string' || !REF.test(chat.scope))) {
+    return fail('chat.scope 需为 1–200 位可见 ASCII', 'chat.scope');
+  }
+  if (typeof goal !== 'string' || goal.trim().length === 0 || goal.length > MAX_GOAL) {
+    return fail(`goal 必填（1–${MAX_GOAL} 字符，不能全为空白）`, 'goal');
+  }
+  let normalizedTitle;
+  if (title !== undefined) {
+    if (typeof title !== 'string' || title.trim().length === 0 || title.length > MAX_TITLE) {
+      return fail(`title 需为 1–${MAX_TITLE} 字符`, 'title');
+    }
+    normalizedTitle = title.trim();
+  }
+  let normalizedWork;
+  if (work !== undefined) {
+    if (typeof work !== 'object' || work === null || Array.isArray(work)) return fail('work 必须是对象', 'work');
+    const { sessionId, cwd, workspaceId } = work;
+    if (sessionId !== undefined && (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > MAX_WORK_ID)) {
+      return fail('work.sessionId 格式不正确', 'work.sessionId');
+    }
+    if (cwd !== undefined && (typeof cwd !== 'string' || cwd.length === 0 || cwd.length > 1000 || !isAbsolute(cwd))) {
+      return fail('work.cwd 必须是绝对路径', 'work.cwd');
+    }
+    if (workspaceId !== undefined && (typeof workspaceId !== 'string' || workspaceId.length === 0 || workspaceId.length > MAX_WORK_ID)) {
+      return fail('work.workspaceId 格式不正确', 'work.workspaceId');
+    }
+    if (sessionId !== undefined && (cwd !== undefined || workspaceId !== undefined)) {
+      return fail('work.sessionId 与 work.cwd/workspaceId 不能同时给出', 'work');
+    }
+    if (cwd !== undefined && workspaceId !== undefined) return fail('work.cwd 与 work.workspaceId 只能给一个', 'work');
+    normalizedWork = {
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(cwd === undefined ? {} : { cwd }),
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      requestId,
+      chat: { sessionId: chat.sessionId, ...(chat.scope === undefined ? {} : { scope: chat.scope }) },
+      goal,
+      title: normalizedTitle,
+      work: normalizedWork ?? {},
+    },
+  };
+}
+
+/** 幂等键：原 Chat 作用域 + 客户端 requestId。 */
+export function idemKey(chat, requestId) {
+  return `${chat.scope ?? chat.sessionId}\u0000${requestId}`;
+}
+
+/** 由幂等键推导稳定 taskId / prompt requestId（同一 key 永远同一个）。 */
+export function deriveIds(key) {
+  const digest = createHash('sha256').update(key).digest('base64url').slice(0, 22);
+  const taskId = `muse-${digest}`;
+  return { taskId, promptRequestId: `${taskId}-p` };
+}
+
+/**
+ * 从会话日志里定位本任务的锚点与所属 turn。
+ * @param {object[]} events 会话事件（按 seq 升序）
+ * @param {string} promptRequestId 提交时写入 user message source.rpcId 的请求 ID
+ * @returns {{anchorSeq: number|null, turn: number|null, end: object|null}}
+ */
+export function locateTaskTurn(events, promptRequestId) {
+  let anchorSeq = null;
+  for (const event of events) {
+    if (event.type === 'agent/inbox/spliced' && Array.isArray(event.data?.inserted)
+      && event.data.inserted.some((m) => m?.source?.rpcId === promptRequestId)) {
+      anchorSeq = event.seq;
+      break;
+    }
+    if (event.type === 'user/message' && event.data?.source?.rpcId === promptRequestId) {
+      anchorSeq = anchorSeq === null ? event.seq : Math.min(anchorSeq, event.seq);
+    }
+  }
+  if (anchorSeq === null) return { anchorSeq: null, turn: null, end: null };
+  let turn = null;
+  for (const event of events) {
+    if (event.seq >= anchorSeq && event.type === 'turn/start' && typeof event.data?.turn === 'number') {
+      turn = event.data.turn;
+      break;
+    }
+  }
+  let end = null;
+  if (turn !== null) {
+    for (const event of events) {
+      if (event.seq >= anchorSeq && event.type === 'turn/end' && event.data?.turn === turn) {
+        end = event;
+        break;
+      }
+    }
+  }
+  return { anchorSeq, turn, end };
+}
+
+function outcomeOf(reason) {
+  const kind = typeof reason?.kind === 'string' ? reason.kind : 'unknown';
+  if (kind === 'completed') return { status: 'completed', outcome: 'completed', detail: null };
+  if (kind === 'max-tokens') return { status: 'completed', outcome: 'max_tokens', detail: '输出达到上限' };
+  if (kind === 'error') {
+    const message = reason?.error?.message;
+    return { status: 'failed', outcome: 'error', detail: typeof message === 'string' ? summarize(message) : '执行出错' };
+  }
+  if (kind === 'blocked') return { status: 'failed', outcome: 'blocked', detail: '被策略阻止' };
+  if (kind === 'aborted') {
+    const cause = typeof reason?.reason?.kind === 'string' ? reason.reason.kind : null;
+    // 宿主正常停机（SIGTERM）时引擎会把执行中的轮次以 aborted/disposed 收口；与崩溃后的 interrupted 同义：宿主停机导致任务未完成。
+    if (cause === 'disposed') return { status: 'failed', outcome: 'interrupted', detail: '宿主在执行中停机，任务未完成' };
+    return { status: 'failed', outcome: 'aborted', detail: cause ? `已中止（${cause}）` : '已中止' };
+  }
+  if (kind === 'interrupted') {
+    return { status: 'failed', outcome: 'interrupted', detail: '宿主在执行中停机，任务未完成' };
+  }
+  if (kind === 'forked') return { status: 'failed', outcome: 'forked', detail: '轮次被分叉关闭' };
+  return { status: 'failed', outcome: 'unknown', detail: `未知结束原因：${kind}` };
+}
+
+/**
+ * 纯函数：由 DSH 原生 state + 会话事件推导任务真实状态。
+ * 状态集合：pending / running / waiting_approval / completed / failed。
+ * @param {{state: object|null, events: object[], promptRequestId: string, anchorSeq?: number|null}} input
+ */
+export function deriveTaskStatus({ state, events, promptRequestId, anchorSeq: savedAnchor = null }) {
+  const list = Array.isArray(events) ? events : [];
+  const located = locateTaskTurn(list, promptRequestId);
+  const anchorSeq = located.anchorSeq ?? savedAnchor;
+  let { turn, end } = located;
+  if (turn === null && anchorSeq !== null) {
+    // 事件页被截断时，用已保存的锚点重新定位。
+    for (const event of list) {
+      if (event.seq >= anchorSeq && event.type === 'turn/start' && typeof event.data?.turn === 'number') { turn = event.data.turn; break; }
+    }
+    if (turn !== null) {
+      for (const event of list) {
+        if (event.seq >= anchorSeq && event.type === 'turn/end' && event.data?.turn === turn) { end = event; break; }
+      }
+    }
+  }
+  const pendingInput = Array.isArray(state?.pendingInput) ? state.pendingInput.filter((k) => typeof k === 'string') : [];
+  const queue = Array.isArray(state?.queue) ? state.queue : [];
+  const queued = queue.some((item) => item?.rpcId === promptRequestId);
+  const running = state?.running === true;
+  const active = state?.active === true;
+
+  let accepted = anchorSeq !== null;
+  let status;
+  let outcome = null;
+  let detail = null;
+
+  if (!accepted && savedAnchor !== null && events.length === 0) {
+    // 状态读取成功但事件不可读：只按被动状态给出保守结果，不猜结果。
+    accepted = true;
+    status = running ? 'running' : 'pending';
+  } else if (!accepted) {
+    status = 'pending';
+  } else if (pendingInput.length > 0) {
+    status = 'waiting_approval';
+  } else if (queued) {
+    // 本任务的提示仍在原生队列里（同一会话上一条还没跑完）：尚未轮到它，不是执行中。
+    status = 'pending';
+  } else if (end !== null) {
+    ({ status, outcome, detail } = outcomeOf(end.data?.reason));
+  } else if (running) {
+    status = 'running';
+  } else {
+    status = 'pending';
+  }
+  // 被审批/提问卡住优先于 running（DSH 在等待审批时仍保持 running=true）。
+  if (status === 'running' && pendingInput.length > 0) status = 'waiting_approval';
+
+  let receipt = null;
+  if (end !== null && (status === 'completed' || status === 'failed')) {
+    let last = null;
+    for (const event of list) {
+      if (event.type !== 'assistant/message' || event.seq <= (anchorSeq ?? -1)) continue;
+      if (turn !== null && event.data?.turn !== undefined && event.data.turn !== turn) continue;
+      const text = textBlocks(event.data?.message?.content ?? event.data?.content).trim();
+      if (text.length > 0) last = { text, seq: event.seq, time: event.time };
+    }
+    if (last !== null && status === 'completed') {
+      receipt = { summary: summarize(last.text), seq: last.seq, at: typeof last.time === 'number' ? last.time : null };
+    }
+  }
+  return {
+    status,
+    outcome,
+    detail,
+    pendingInput,
+    native: {
+      active,
+      running,
+      queued,
+      cursor: typeof state?.cursor === 'number' ? state.cursor : null,
+      turn,
+      endSeq: end?.seq ?? null,
+      anchorSeq,
+    },
+    receipt,
+  };
+}
+
+function defaultIndexPath() {
+  const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
+  return join(home, 'dsh-go', 'muse-tasks.json');
+}
+
+/**
+ * 极小本机任务索引。只保存任务关联所需字段；写入为 0600 原子替换。
+ */
+export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
+  const path = filePath ?? defaultIndexPath();
+  let loaded = null;
+  let chain = Promise.resolve();
+  let cached = null;
+
+  async function read() {
+    let raw;
+    try {
+      raw = await io.readFile(path, 'utf8');
+    } catch (error) {
+      if (error?.code === 'ENOENT') return { v: 1, tasks: [] };
+      throw error;
+    }
+    let doc;
+    try { doc = JSON.parse(raw); } catch { throw new MuseTaskError(503, 'muse/index-corrupt', '本机任务索引损坏，已停止读取以免重复执行'); }
+    if (typeof doc !== 'object' || doc === null || doc.v !== 1 || !Array.isArray(doc.tasks)) {
+      throw new MuseTaskError(503, 'muse/index-corrupt', '本机任务索引格式不正确');
+    }
+    return doc;
+  }
+
+  async function ensure() {
+    if (loaded !== null) return loaded;
+    let info = null;
+    try { info = await io.stat(path); } catch { /* ENOENT */ }
+    if (cached !== null && info !== null && cached.ino === info.ino && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+      loaded = cached.doc;
+      return loaded;
+    }
+    const doc = await read();
+    loaded = doc;
+    cached = info === null ? null : { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc };
+    return loaded;
+  }
+
+  async function write(doc) {
+    const directory = dirname(path);
+    const temporary = join(directory, `.muse-tasks-${randomUUID()}.tmp`);
+    await io.mkdir(directory, { recursive: true, mode: 0o700 });
+    let handle;
+    try {
+      handle = await io.open(temporary, 'wx', 0o600);
+      await handle.writeFile(JSON.stringify(doc), 'utf8');
+      await handle.sync?.();
+      await handle.close();
+      handle = undefined;
+      await io.rename(temporary, path);
+      const info = await io.stat(path).catch(() => null);
+      cached = info === null ? null : { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc };
+    } catch (error) {
+      if (handle !== undefined) await handle.close?.().catch(() => {});
+      await io.unlink?.(temporary).catch(() => {});
+      throw error;
+    }
+  }
+
+  function prune(doc) {
+    if (doc.tasks.length <= MAX_TASKS) return doc;
+    const keep = doc.tasks
+      .slice()
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      .slice(0, MAX_TASKS);
+    doc.tasks = keep;
+    return doc;
+  }
+
+  return {
+    path,
+    async get(key) {
+      const doc = await ensure();
+      const found = doc.tasks.find((task) => task.key === key);
+      return found === undefined ? undefined : structuredClone(found);
+    },
+    async list() {
+      const doc = await ensure();
+      return structuredClone(doc.tasks);
+    },
+    async byId(taskId) {
+      const doc = await ensure();
+      const found = doc.tasks.find((task) => task.taskId === taskId);
+      return found === undefined ? undefined : structuredClone(found);
+    },
+    /** 串行化写入：fn 拿到最新文档的可变副本，返回值随之写回。 */
+    mutate(fn) {
+      const run = chain.then(async () => {
+        loaded = null;
+        const doc = await ensure();
+        const result = await fn(doc);
+        prune(doc);
+        await write(doc);
+        loaded = doc;
+        return result;
+      });
+      chain = run.then(() => undefined, () => undefined);
+      return run;
+    },
+    stamp: () => now(),
+    clock: now,
+  };
+}
+
+/**
+ * 创建 Muse 任务路由（挂在 dsh-go-bridge 的 /dsh-go 前缀 handler 内，已由宿主鉴权为 owner）。
+ */
+export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath } = {}) {
+  const index = createTaskIndex({ filePath, io, now });
+  const inflight = new Map();
+  const controller = () => {
+    const value = webCtx.get?.('sessionController');
+    if (value === undefined || value === null) throw new MuseTaskError(503, 'muse/unavailable', '宿主会话服务不可用');
+    return value;
+  };
+  const isJson = (req) => String(req.headers['content-type'] ?? '').split(';', 1)[0].trim().toLowerCase() === 'application/json';
+
+  const errorOf = (error) => {
+    if (error instanceof MuseTaskError) return { status: error.status, body: { v: 1, error: { code: error.code, message: error.message, ...(error.field ? { field: error.field } : {}) } } };
+    const code = typeof error?.code === 'string' ? error.code : undefined;
+    return { status: 500, body: { v: 1, error: { code: 'muse/internal', message: '宿主任务桥接内部错误', ...(code ? { reason: code } : {}) } } };
+  };
+
+  function controllerFailure(stage, error) {
+    const code = typeof error?.code === 'string' ? error.code : undefined;
+    if (code === 'session/not-found') return new MuseTaskError(404, 'muse/work-session-not-found', '指定的 Work 会话不存在');
+    if (code === 'workspace/not-found') return new MuseTaskError(404, 'muse/workspace-not-found', '指定的工作区不存在');
+    if (code === 'session/model-unavailable') return new MuseTaskError(409, 'muse/model-unavailable', '宿主当前没有可用的默认模型，请先在 Work 里选好模型');
+    const message = typeof error?.message === 'string' ? summarize(error.message) : '宿主会话服务调用失败';
+    return new MuseTaskError(502, `muse/${stage}-failed`, message);
+  }
+
+  async function readEvents(sessionId) {
+    const signal = new AbortController().signal;
+    const page = await controller().events({ address: { kind: 'session', sessionId }, maxMessages: MAX_EVENTS }, signal);
+    return (Array.isArray(page?.records) ? page.records : []).map((r) => r?.event).filter((e) => e && typeof e.seq === 'number');
+  }
+
+  async function readState(sessionId) {
+    return controller().state({ sessionId }, new AbortController().signal);
+  }
+
+  /** 提交前定位默认 Work 位置：请求指定 > 宿主工作区列表第一个 > 宿主默认 cwd。 */
+  function createTarget(work) {
+    if (work.workspaceId !== undefined) return { workspaceId: work.workspaceId };
+    if (work.cwd !== undefined) return { cwd: work.cwd };
+    let workspaces = [];
+    try {
+      const registry = webCtx.get?.('workspaceRegistry');
+      if (registry && typeof registry.list === 'function') workspaces = registry.list() ?? [];
+    } catch { workspaces = []; }
+    const first = Array.isArray(workspaces) ? workspaces[0] : undefined;
+    if (first && typeof first.id === 'string') return { workspaceId: first.id };
+    if (first && typeof first.path === 'string') return { cwd: first.path };
+    return {};
+  }
+
+  async function submitPrompt(entry) {
+    const signal = new AbortController().signal;
+    let accepted;
+    try {
+      accepted = await controller().prompt({
+        requestId: entry.work.promptRequestId,
+        sessionId: entry.work.sessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text: entry.goal }],
+      }, signal);
+    } catch (error) {
+      // 原生 prompt 对同一 requestId 是幂等的；这里失败即未受理。
+      const wrapped = controllerFailure('prompt', error);
+      await index.mutate((doc) => {
+        const row = doc.tasks.find((task) => task.taskId === entry.taskId);
+        if (row) { row.phase = 'submit_failed'; row.lastError = wrapped.message; row.updatedAtMs = now(); }
+      });
+      throw wrapped;
+    }
+    if (accepted?.accepted !== true) {
+      const failure = new MuseTaskError(502, 'muse/prompt-failed', '宿主未确认接收该任务提示');
+      await index.mutate((doc) => {
+        const row = doc.tasks.find((task) => task.taskId === entry.taskId);
+        if (row) { row.phase = 'submit_failed'; row.lastError = failure.message; row.updatedAtMs = now(); }
+      });
+      throw failure;
+    }
+    // 受理后尽力记录锚点（turn 起点）；读不到也不影响后续按 rpcId 再定位。
+    let anchorSeq = null;
+    let turn = null;
+    try {
+      const events = await readEvents(entry.work.sessionId);
+      const located = locateTaskTurn(events, entry.work.promptRequestId);
+      anchorSeq = located.anchorSeq;
+      turn = located.turn;
+    } catch { /* 状态查询时会再定位 */ }
+    await index.mutate((doc) => {
+      const row = doc.tasks.find((task) => task.taskId === entry.taskId);
+      if (row) {
+        row.phase = 'submitted';
+        row.anchorSeq = anchorSeq;
+        row.lastError = null;
+        row.updatedAtMs = now();
+      }
+    });
+  }
+
+  function baseView(entry) {
+    return {
+      taskId: entry.taskId,
+      requestId: entry.requestId,
+      chat: entry.chat,
+      work: {
+        sessionId: entry.work.sessionId,
+        promptRequestId: entry.work.promptRequestId,
+        created: entry.work.created === true,
+        link: `dsh-work://session/${entry.work.sessionId}`,
+      },
+      title: entry.title,
+      goal: entry.goal,
+      createdAt: new Date(entry.createdAtMs).toISOString(),
+      updatedAt: new Date(entry.updatedAtMs).toISOString(),
+    };
+  }
+
+  function viewFromDerived(entry, derived) {
+    return {
+      ...baseView(entry),
+      status: derived.status,
+      outcome: derived.outcome,
+      detail: derived.detail,
+      pendingInput: derived.pendingInput,
+      native: derived.native,
+      receipt: derived.receipt === null ? null : {
+        ...derived.receipt,
+        sessionId: entry.work.sessionId,
+        link: `dsh-work://session/${entry.work.sessionId}`,
+      },
+    };
+  }
+
+  async function liveView(entry) {
+    if (entry.phase === 'submitting') {
+      return {
+        ...baseView(entry),
+        status: 'pending',
+        outcome: 'submitting',
+        detail: null,
+        pendingInput: [],
+        native: null,
+        receipt: null,
+      };
+    }
+    if (entry.phase === 'submit_failed') {
+      return {
+        ...baseView(entry),
+        status: 'failed',
+        outcome: 'submit_failed',
+        detail: entry.lastError ?? '宿主未受理该任务',
+        pendingInput: [],
+        native: null,
+        receipt: null,
+      };
+    }
+    let state;
+    let events = [];
+    try {
+      state = await readState(entry.work.sessionId);
+    } catch (error) {
+      if (error?.code === 'session/not-found') {
+        return viewFromDerived(entry, {
+          status: 'failed', outcome: 'session_missing', detail: 'Work 会话已不存在',
+          pendingInput: [], native: { active: false, running: false, queued: false, cursor: null, turn: null, endSeq: null, anchorSeq: entry.anchorSeq ?? null }, receipt: null,
+        });
+      }
+      throw error;
+    }
+    try { events = await readEvents(entry.work.sessionId); } catch { events = []; }
+    const derived = deriveTaskStatus({ state, events, promptRequestId: entry.work.promptRequestId, anchorSeq: entry.anchorSeq ?? null });
+    // 惰性把最后观察到的状态写回索引（只更新既有行，不改语义）。
+    if (entry.lastStatus !== derived.status || entry.lastOutcome !== derived.outcome) {
+      void index.mutate((doc) => {
+        const row = doc.tasks.find((task) => task.taskId === entry.taskId);
+        if (row && row.phase === 'submitted') {
+          row.lastStatus = derived.status;
+          row.lastOutcome = derived.outcome;
+          row.updatedAtMs = Math.max(row.updatedAtMs, 0);
+        }
+      }).catch(() => {});
+    }
+    return viewFromDerived(entry, derived);
+  }
+
+  async function submitNew(input, key) {
+    const { taskId, promptRequestId } = deriveIds(key);
+    const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work);
+    const timestamp = now();
+    const entry = {
+      taskId,
+      key,
+      requestId: input.requestId,
+      chat: input.chat,
+      goal: input.goal,
+      title: input.title ?? defaultTitle(input.goal),
+      work: { sessionId: workSessionId, promptRequestId, created: sessionCreated },
+      phase: 'submitting',
+      anchorSeq: null,
+      lastStatus: 'pending',
+      lastOutcome: null,
+      lastError: null,
+      createdAtMs: timestamp,
+      updatedAtMs: timestamp,
+    };
+    // 先落盘（write-ahead）再提交：即使宿主随后崩溃，同一 requestId 重放也只会复用同一 Work 会话与同一 prompt 请求 ID。
+    await index.mutate((doc) => { doc.tasks.push(entry); });
+    if (input.work.sessionId === undefined) {
+      // 新建的 Work 会话用任务短标题命名，便于在 Work 列表辨认；命名失败不影响执行。
+      try { await controller().rename({ sessionId: workSessionId, title: entry.title }); } catch { /* ignore */ }
+    }
+    await submitPrompt(entry);
+    const updated = await index.get(key);
+    return { entry: updated ?? entry, created: true };
+  }
+
+  async function createWorkSession(work) {
+    const ctl = controller();
+    if (work.sessionId !== undefined) {
+      try { await readState(work.sessionId); } catch (error) { throw controllerFailure('work', error); }
+      return { sessionId: work.sessionId, created: false };
+    }
+    const target = createTarget(work);
+    try {
+      const result = await ctl.create(target);
+      if (typeof result?.sessionId !== 'string' || result.sessionId.length === 0) {
+        throw new MuseTaskError(502, 'muse/work-create-failed', '宿主未返回新建的 Work 会话');
+      }
+      return { sessionId: result.sessionId, created: true };
+    } catch (error) {
+      if (error instanceof MuseTaskError) throw error;
+      throw controllerFailure('work-create', error);
+    }
+  }
+
+  async function replayOrCreate(body) {
+    const parsed = parseSubmitRequest(body);
+    if (!parsed.ok) throw new MuseTaskError(400, parsed.error.code, parsed.error.message, parsed.error.field);
+    const input = parsed.value;
+    const key = idemKey(input.chat, input.requestId);
+    // 同步占位，再读索引：同一幂等键的并发提交共享同一个 Promise，只有一次创建/一次 prompt。
+    const waiting = inflight.get(key);
+    if (waiting !== undefined) {
+      // 跟随同一键的并发提交：共享结果，但不是本次调用创建的任务（200 而不是 201）。
+      const result = await waiting;
+      return { entry: result.entry, created: false };
+    }
+    const task = (async () => {
+      const existing = await index.get(key);
+      if (existing !== undefined) {
+        if (existing.goal !== input.goal || existing.chat.sessionId !== input.chat.sessionId) {
+          throw new MuseTaskError(409, 'muse/request-conflict', '同一 requestId 已用于不同的任务内容或 Chat 会话');
+        }
+        if (existing.phase === 'submitting' || existing.phase === 'submit_failed') {
+          // 上次提交未确认受理：用同一 promptRequestId 重试（原生 session/prompt 对同一 requestId 幂等，不会重复执行）。
+          await submitPrompt(existing);
+          const updated = await index.get(key);
+          return { entry: updated ?? existing, created: false };
+        }
+        return { entry: existing, created: false };
+      }
+      return submitNew(input, key);
+    })();
+    inflight.set(key, task);
+    try { return await task; } finally { inflight.delete(key); }
+  }
+
+  async function handle(req, res, path, url) {
+    if (path !== MUSE_TASKS_PATH && !path.startsWith(`${MUSE_TASKS_PATH}/`)) return false;
+    try {
+      if (path === MUSE_TASKS_PATH) {
+        if (req.method === 'POST') {
+          if (!isJson(req)) { req.resume?.(); send(res, 415, { v: 1, error: { code: 'muse/unsupported-media-type', message: 'content-type 必须是 application/json' } }); return true; }
+          let body;
+          try {
+            const raw = await readBody(req, MAX_BODY);
+            body = JSON.parse(raw.toString('utf8'));
+          } catch (error) {
+            const tooLarge = error?.status === 413;
+            send(res, tooLarge ? 413 : 400, { v: 1, error: { code: tooLarge ? 'muse/too-large' : 'muse/invalid-json', message: tooLarge ? '请求体过大' : '请求体不是合法 JSON' } });
+            return true;
+          }
+          const { entry, created } = await replayOrCreate(body);
+          const task = await liveView(entry);
+          send(res, created ? 201 : 200, { v: 1, task });
+          return true;
+        }
+        if (req.method === 'GET' || req.method === 'HEAD') {
+          const taskIdFilter = url?.searchParams?.get('chatSessionId') ?? undefined;
+          const scopeFilter = url?.searchParams?.get('scope') ?? undefined;
+          const rawLimit = Number(url?.searchParams?.get('limit') ?? '20');
+          const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 50 ? rawLimit : 20;
+          const rows = (await index.list())
+            .filter((task) => taskIdFilter === undefined || task.chat?.sessionId === taskIdFilter)
+            .filter((task) => scopeFilter === undefined || (task.chat?.scope ?? task.chat?.sessionId) === scopeFilter)
+            .sort((a, b) => b.createdAtMs - a.createdAtMs)
+            .slice(0, limit);
+          const tasks = await Promise.all(rows.map(async (row) => {
+            try { return await liveView(row); } catch (error) {
+              return { ...baseView(row), status: 'failed', outcome: 'unavailable', detail: summarize(error?.message ?? '状态读取失败'), pendingInput: [], native: null, receipt: null };
+            }
+          }));
+          send(res, 200, { v: 1, tasks });
+          return true;
+        }
+        send(res, 405, { v: 1, error: { code: 'method-not-allowed', message: 'method not allowed' } });
+        return true;
+      }
+      const taskId = decodeURIComponent(path.slice(MUSE_TASKS_PATH.length + 1));
+      if (taskId.length === 0 || taskId.includes('/')) { send(res, 404, { v: 1, error: { code: 'muse/task-not-found', message: '任务不存在' } }); return true; }
+      if (req.method !== 'GET' && req.method !== 'HEAD') { send(res, 405, { v: 1, error: { code: 'method-not-allowed', message: 'method not allowed' } }); return true; }
+      const entry = await index.byId(taskId);
+      if (entry === undefined) { send(res, 404, { v: 1, error: { code: 'muse/task-not-found', message: '任务不存在' } }); return true; }
+      send(res, 200, { v: 1, task: await liveView(entry) });
+      return true;
+    } catch (error) {
+      const { status, body } = errorOf(error);
+      send(res, status, body);
+      return true;
+    }
+  }
+
+  return { handle, index };
+}

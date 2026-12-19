@@ -1,0 +1,221 @@
+// Muse Chat→Work 桥接隔离宿主端到端验收（可复现回执用）。
+//
+// 需要：已按 repo 补丁链打好补丁的 DSH 0.3.0-rc.x 隔离前缀（DSH_PREFIX），Node 24。
+// 不需要：任何真实 API Key（使用同目录 mock-model.mjs 的本地合成模型）、当前日用宿主、生产端口。
+//
+//   DSH_PREFIX=/path/to/dsh-prefix node runtime/tests/muse-tasks/e2e.mjs
+//
+// 全程只监听 127.0.0.1 临时端口，使用临时 HOME/DSH_HOME（MUSE_E2E_ROOT 可指定）。
+// 场景：提交→执行中→完成回执；幂等去重（并发/重放不重复执行）；待确认（原生审批）；
+//       宿主停机（接口不可达）→ 重启后冷读：已完成保留回执、被停机打断的任务如实 interrupted；重放仍不重复执行。
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '..', '..', '..');
+const bridgeDir = join(repoRoot, 'runtime', 'bridge', 'dsh-go-bridge');
+const dshPrefix = process.env.DSH_PREFIX;
+if (!dshPrefix) { console.error('DSH_PREFIX is required (patched DSH prefix dir)'); process.exit(2); }
+const binJs = join(dshPrefix, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+const nodeBin = process.execPath;
+
+const workRoot = process.env.MUSE_E2E_ROOT ? resolve(process.env.MUSE_E2E_ROOT) : await mkdtemp(join(tmpdir(), 'muse-e2e-'));
+const homeDir = join(workRoot, 'home');
+const dshHome = join(homeDir, '.dsh');
+await mkdir(homeDir, { recursive: true });
+await mkdir(dshHome, { recursive: true });
+await mkdir(join(homeDir, 'work'), { recursive: true });
+
+const checks = [];
+const check = (name, ok, detail) => { checks.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail === undefined ? '' : `  ${JSON.stringify(detail)}`}`); if (!ok) throw new Error(`check failed: ${name}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- 1. 隔离 overlay（与 rtbuild.py overlay_entries(with_bridge=True) 相同的两条行） ----
+const patchText = await readFile(join(bridgeDir, 'cordis.patch.yml'), 'utf8');
+const [head, sharedRaw] = patchText.split('    # --- shared rows ---\n');
+if (sharedRaw === undefined) throw new Error('cordis.patch.yml: shared rows marker not found');
+const shared = sharedRaw
+  .replace('name: dsh-go-bridge/companion/full-context', `name: ${join(bridgeDir, 'lib', 'companion', 'full-context.js')}`);
+const overlay = `- insert:\n    - id: dsh-go-bridge\n      name: ${join(bridgeDir, 'lib', 'index.js')}\n      config:\n        appExecHosts: true\n${shared}`;
+const overlayPath = join(workRoot, 'overlay.yml');
+await writeFile(overlayPath, overlay);
+
+// ---- 2. 合成模型 ----
+const mockLog = [];
+const mock = spawn(nodeBin, [join(here, 'mock-model.mjs')], { env: { ...process.env, MUSE_MOCK_PORT: '0', MUSE_MOCK_DELAY_MS: '1200' }, stdio: ['ignore', 'pipe', 'pipe'] });
+let mockBase;
+mock.stdout.on('data', (d) => { const s = String(d); mockLog.push(s); const m = s.match(/listening (http:\/\/127\.0\.0\.1:\d+)/); if (m) mockBase = m[1]; });
+mock.stderr.on('data', (d) => mockLog.push(String(d)));
+const waitFor = async (fn, label, timeoutMs = 30000) => { const start = Date.now(); while (Date.now() - start < timeoutMs) { const v = await fn(); if (v) return v; await sleep(120); } throw new Error(`timeout waiting for ${label}`); };
+await waitFor(() => mockBase, 'mock-model');
+
+// ---- 3. 宿主进程管理 ----
+const hostLogs = [];
+function startHost(port = 0) {
+  const child = spawn(nodeBin, [binJs, 'web', '--patch', overlayPath, '--host', '127.0.0.1', '--port', String(port), '--no-open'], {
+    cwd: workRoot,
+    env: {
+      ...process.env, HOME: homeDir, DSH_HOME: dshHome, TZ: 'Asia/Shanghai', LANG: 'C.UTF-8',
+      DEEPSEEK_API_KEY: 'muse-isolated-e2e-key', DEEPSEEK_BASE_URL: mockBase,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const state = { child, url: null, log: '' };
+  const onData = (d) => { const s = String(d); state.log += s; hostLogs.push(s); const m = state.log.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+)/); if (m) state.url = m[1]; };
+  child.stdout.on('data', onData); child.stderr.on('data', onData);
+  state.exited = new Promise((resolveExit) => child.on('exit', (code, signal) => resolveExit({ code, signal })));
+  return state;
+}
+async function stopHost(state) {
+  if (!state || state.child.exitCode !== null) return;
+  state.child.kill('SIGTERM');
+  await Promise.race([state.exited, sleep(5000)]);
+  if (state.child.exitCode === null) { state.child.kill('SIGKILL'); await state.exited; }
+}
+async function login(url) {
+  const res = await fetch(url, { redirect: 'manual' });
+  const set = res.headers.getSetCookie?.() ?? [];
+  const cookie = set.map((c) => c.split(';', 1)[0]).join('; ');
+  if (!cookie) throw new Error(`login failed: HTTP ${res.status}`);
+  return cookie;
+}
+function client(url, cookie) {
+  const base = new URL(url).origin;
+  const headers = { cookie, origin: base };
+  const json = async (res) => { const text = await res.text(); let body = null; try { body = JSON.parse(text); } catch { body = { raw: text }; } return { status: res.status, body }; };
+  return {
+    base,
+    async post(path, body) { return json(await fetch(base + path, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })); },
+    async get(path) { return json(await fetch(base + path, { method: 'GET', headers })); },
+    async rpc(method, args) {
+      const rpcId = crypto.randomUUID();
+      const res = await fetch(`${base}/api/${method}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId, method, payload: { args } }) });
+      const body = await res.json();
+      if (!body?.result?.ok) throw new Error(`${method}: ${JSON.stringify(body?.result?.error)}`);
+      return body.result.value;
+    },
+  };
+}
+const TASKS = '/dsh-go/v1/muse/tasks';
+const pollTask = async (api, taskId, stopWhen, timeoutMs = 25000) => {
+  const seen = [];
+  const start = Date.now();
+  for (;;) {
+    const { status, body } = await api.get(`${TASKS}/${taskId}`);
+    if (status !== 200) throw new Error(`GET task ${taskId}: HTTP ${status} ${JSON.stringify(body)}`);
+    seen.push(body.task.status);
+    if (stopWhen(body.task)) return { task: body.task, seen };
+    if (Date.now() - start > timeoutMs) throw new Error(`poll timeout; seen=${JSON.stringify(seen)} last=${JSON.stringify(body.task)}`);
+    await sleep(80);
+  }
+};
+
+let host = startHost(0);
+let exitCode = 1;
+const evidence = { workRoot, dshPrefix, startedAt: new Date().toISOString() };
+try {
+  await waitFor(() => host.url, 'dsh web startup', 180000);
+  const hostPort = new URL(host.url).port;
+  evidence.host = { url: host.url.replace(/token=.*/, 'token=<redacted>'), port: hostPort };
+  let cookie = await login(host.url);
+  let api = client(host.url, cookie);
+
+  const caps = await api.get('/dsh-go/v1/capabilities');
+  check('capabilities 含 muse-tasks', caps.status === 200 && caps.body.capabilities.includes('muse-tasks'), caps.body.capabilities.slice(-3));
+
+  // ---- A. 自然请求 → 真实 Work 任务 → 运行 → 完成回执 ----
+  const goalA = '帮我调研 zhiyao-next 的开源项目并整理三条结论';
+  const bodyA = { v: 1, requestId: 'chatreq-A-0001', chat: { sessionId: 'chat-demo', scope: 'e2e-host' }, goal: goalA, title: '调研开源项目' };
+  const createdA = await api.post(TASKS, bodyA);
+  check('POST 提交 A → 201 pending/running', createdA.status === 201 && ['pending', 'running'].includes(createdA.body.task.status), { http: createdA.status, status: createdA.body.task.status, work: createdA.body.task.work.sessionId });
+  const taskA = createdA.body.task;
+  check('work 会话是新创建的真实会话 id', typeof taskA.work.sessionId === 'string' && taskA.work.sessionId.startsWith('session-') && taskA.work.created === true && taskA.work.link === `dsh-work://session/${taskA.work.sessionId}`, taskA.work);
+  const polledA = await pollTask(api, taskA.taskId, (t) => ['completed', 'failed'].includes(t.status));
+  check('A 轮询期间观察到真实 running', polledA.seen.includes('running'), polledA.seen);
+  check('A 终态 completed + 回执摘要来自会话日志', polledA.task.status === 'completed' && polledA.task.outcome === 'completed' && typeof polledA.task.receipt?.summary === 'string' && polledA.task.receipt.summary.length > 0, { status: polledA.task.status, receipt: polledA.task.receipt });
+  check('A 回执关联同一 Work 会话与 event seq', polledA.task.receipt?.sessionId === taskA.work.sessionId && polledA.task.receipt?.link === taskA.work.link && Number.isInteger(polledA.task.receipt?.seq) && polledA.task.native.endSeq >= polledA.task.receipt.seq, { seq: polledA.task.receipt?.seq, endSeq: polledA.task.native.endSeq, anchorSeq: polledA.task.native.anchorSeq, turn: polledA.task.native.turn });
+  evidence.taskA = { taskId: polledA.task.taskId, workSessionId: polledA.task.work.sessionId, status: polledA.task.status, seen: polledA.seen, receipt: polledA.task.receipt };
+
+  // ---- B. 幂等：重放同键 + 并发同键都不重复执行 ----
+  const sessionsBefore = (await api.rpc('session/list', { _request: {} })).items.length;
+  const replayA = await api.post(TASKS, bodyA);
+  check('重放 A → 200 同一 taskId/同一 Work 会话', replayA.status === 200 && replayA.body.task.taskId === taskA.taskId && replayA.body.task.work.sessionId === taskA.work.sessionId, { http: replayA.status, taskId: replayA.body.task.taskId });
+  const bodyC = { v: 1, requestId: 'chatreq-C-0003', chat: { sessionId: 'chat-demo', scope: 'e2e-host' }, goal: '并发同键：只应执行一次的任务', title: '并发任务' };
+  const concurrent = await Promise.all(Array.from({ length: 6 }, () => api.post(TASKS, bodyC)));
+  const concurrentIds = new Set(concurrent.map((r) => r.body.task?.taskId));
+  check('6 路并发同键 → 同一 taskId，且只有 1 个 201', concurrentIds.size === 1 && concurrent.filter((r) => r.status === 201).length === 1 && concurrent.filter((r) => r.status === 200).length === 5, concurrent.map((r) => r.status));
+  const polledC = await pollTask(api, [...concurrentIds][0], (t) => ['completed', 'failed'].includes(t.status));
+  const sessionsAfter = (await api.rpc('session/list', { _request: {} })).items.length;
+  check('重放 + 6 路并发只多出 1 个 Work 会话（共 +1）', sessionsAfter === sessionsBefore + 1 && polledC.task.status === 'completed', { before: sessionsBefore, after: sessionsAfter, taskC: polledC.task.taskId });
+  const conflict = await api.post(TASKS, { ...bodyA, goal: '完全不同的目标，不应复用同一 requestId' });
+  check('同键不同内容 → 409 muse/request-conflict', conflict.status === 409 && conflict.body.error?.code === 'muse/request-conflict', conflict.body);
+
+  // ---- C. 待确认：原生审批 ----
+  const bodyB = { v: 1, requestId: 'chatreq-B-0002', chat: { sessionId: 'chat-demo', scope: 'e2e-host' }, goal: '审批探针：执行一个需要授权的命令', title: '审批探针任务' };
+  const createdB = await api.post(TASKS, bodyB);
+  check('POST 提交 B → 201', createdB.status === 201, createdB.status);
+  const taskB = createdB.body.task;
+  const polledB = await pollTask(api, taskB.taskId, (t) => t.status === 'waiting_approval');
+  check('B 进入 waiting_approval 且 pendingInput 来自原生审批', polledB.task.status === 'waiting_approval' && polledB.task.pendingInput.includes('approval') && polledB.task.native.running === true, { status: polledB.task.status, pendingInput: polledB.task.pendingInput });
+  evidence.taskB = { taskId: taskB.taskId, workSessionId: taskB.work.sessionId, statusAtStop: polledB.task.status, pendingInput: polledB.task.pendingInput };
+
+  // ---- D. 列表（Chat 重开找回） ----
+  const listed = await api.get(`${TASKS}?chatSessionId=chat-demo&limit=10`);
+  const listedIds = (listed.body.tasks ?? []).map((t) => t.taskId);
+  check('列表按 chatSessionId 找回 A/B/C；其它 Chat 不可见', listed.status === 200 && listedIds.includes(taskA.taskId) && listedIds.includes(taskB.taskId) && listedIds.includes([...concurrentIds][0]) && listed.body.tasks.every((t) => t.chat.sessionId === 'chat-demo'), { count: listedIds.length });
+  const listedOther = await api.get(`${TASKS}?chatSessionId=chat-other`);
+  check('其它 Chat 列表为空', listedOther.status === 200 && listedOther.body.tasks.length === 0, listedOther.body);
+  const missing = await api.get(`${TASKS}/muse-0000000000000000000000`);
+  check('不存在的任务 → 404 muse/task-not-found', missing.status === 404 && missing.body.error?.code === 'muse/task-not-found', missing.status);
+
+  // ---- E. 宿主停机：接口不可达（诚实显示未连接），重启后冷读 ----
+  const downUrl = host.url;
+  await stopHost(host);
+  let offline = false;
+  try { const r = await fetch(new URL(TASKS, downUrl), { headers: { cookie, origin: new URL(downUrl).origin } }); offline = r.status >= 500; } catch { offline = true; }
+  check('宿主停机后接口不可达（fetch 失败 / 5xx）', offline, offline ? 'connection refused' : 'unexpected');
+
+  host = startHost(0);
+  await waitFor(() => host.url, 'dsh web restart', 180000);
+  cookie = await login(host.url);
+  api = client(host.url, cookie);
+  evidence.hostRestarted = { url: host.url.replace(/token=.*/, 'token=<redacted>') };
+  const coldA = await api.get(`${TASKS}/${taskA.taskId}`);
+  check('重启后冷读 A：仍 completed 且回执摘要保持', coldA.status === 200 && coldA.body.task.status === 'completed' && coldA.body.task.receipt?.summary === polledA.task.receipt.summary && coldA.body.task.native.active === false, { status: coldA.body.task.status, active: coldA.body.task.native.active, summary: coldA.body.task.receipt?.summary });
+  const coldB = await api.get(`${TASKS}/${taskB.taskId}`);
+  check('重启后冷读 B：诚实 failed/interrupted（宿主停机未完成）', coldB.status === 200 && coldB.body.task.status === 'failed' && coldB.body.task.outcome === 'interrupted' && typeof coldB.body.task.detail === 'string', { status: coldB.body.task.status, outcome: coldB.body.task.outcome, detail: coldB.body.task.detail });
+  const coldC = await api.get(`${TASKS}/${[...concurrentIds][0]}`);
+  check('重启后冷读 C：completed', coldC.status === 200 && coldC.body.task.status === 'completed', coldC.body.task.status);
+  const idsBeforeReplay = (await api.rpc('session/list', { _request: {} })).items.map((x) => x.sessionId).sort();
+  const replayAfterRestart = await api.post(TASKS, bodyA);
+  const idsAfterReplay = (await api.rpc('session/list', { _request: {} })).items.map((x) => x.sessionId).sort();
+  check('重启后重放 A → 200 同一 taskId 且不新增 Work 会话', replayAfterRestart.status === 200 && replayAfterRestart.body.task.taskId === taskA.taskId && replayAfterRestart.body.task.status === 'completed' && JSON.stringify(idsBeforeReplay) === JSON.stringify(idsAfterReplay) && idsAfterReplay.includes(taskA.work.sessionId), { http: replayAfterRestart.status, sessionsBeforeReplay: idsBeforeReplay.length, sessionsAfterReplay: idsAfterReplay.length });
+  evidence.sessions = { before: sessionsBefore, afterConcurrent: sessionsAfter, afterRestartBeforeReplay: idsBeforeReplay.length, afterRestartAfterReplay: idsAfterReplay.length };
+
+  // 本机任务索引：极小、0600
+  const indexPath = join(dshHome, 'dsh-go', 'muse-tasks.json');
+  const indexStat = await (await import('node:fs/promises')).stat(indexPath);
+  const indexDoc = JSON.parse(await readFile(indexPath, 'utf8'));
+  check('本机任务索引文件 0600 且只含极小字段', (indexStat.mode & 0o777) === 0o600 && indexDoc.v === 1 && Array.isArray(indexDoc.tasks) && indexDoc.tasks.length === 3 && Object.keys(indexDoc.tasks[0]).sort().join(',') === 'anchorSeq,chat,createdAtMs,goal,key,lastError,lastOutcome,lastStatus,phase,requestId,taskId,title,updatedAtMs,work', { bytes: indexStat.size, tasks: indexDoc.tasks.length });
+  evidence.index = { path: 'DSH_HOME/dsh-go/muse-tasks.json', bytes: indexStat.size, mode: '0600', tasks: indexDoc.tasks.length };
+
+  evidence.ok = true;
+  exitCode = 0;
+  console.log('\nALL CHECKS PASSED (' + checks.length + ')');
+} catch (error) {
+  console.error('\nE2E FAILED:', error?.stack ?? error);
+  evidence.ok = false;
+  evidence.error = String(error?.message ?? error);
+} finally {
+  evidence.checks = checks;
+  evidence.finishedAt = new Date().toISOString();
+  await writeFile(join(workRoot, 'evidence.json'), JSON.stringify(evidence, null, 2)).catch(() => {});
+  await writeFile(join(workRoot, 'host.log'), hostLogs.join('')).catch(() => {});
+  await stopHost(host).catch(() => {});
+  mock.kill('SIGTERM');
+  console.log('evidence:', join(workRoot, 'evidence.json'));
+}
+process.exit(exitCode);

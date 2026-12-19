@@ -41,6 +41,7 @@ import { AGENTS_CHANNEL_PATH, AGENTS_ROOT, createAgentRoutes } from './agents/ro
 import { mountAgentHost } from './agents/remote.js';
 import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
+import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 
 export const name = "dsh-go-bridge";
 
@@ -52,7 +53,7 @@ const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.u
 const CAPABILITIES = [
   "inventory", "occupancy", "native-ui", "native-stream", "native-media", "native-files",
   "plugin-config", "session-deletion", "companion", "companion-prompt-context", "companion-recall", "companion-signals",
-  "speech", "exec-hosts", "agent-backends",
+  "speech", "exec-hosts", "agent-backends", "muse-tasks",
 ];
 const ORIGINAL = Symbol.for("cordis.original");
 const GUARDED = Symbol.for("dsh-go.guarded");
@@ -500,6 +501,7 @@ export function apply(ctx, config) {
       };
     };
 
+    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody });
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
     const agentRoutes = createAgentRoutes({ send, getHub: agentHost.getHub });
@@ -609,6 +611,7 @@ export function apply(ctx, config) {
         }
         if (await (await getCompanionRoutes()).handle(req, res, path)) return;
       }
+      if ((path === MUSE_TASKS_PATH || path.startsWith(`${MUSE_TASKS_PATH}/`)) && await museTaskRoutes.handle(req, res, path, url)) return;
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
