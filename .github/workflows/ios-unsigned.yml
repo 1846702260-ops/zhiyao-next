@@ -151,10 +151,30 @@ jobs:
       - name: List the build output
         run: ls -la build/zhiyao
 
+      # 从被构建 commit 的版本元数据派生 artifact 展示名，让 GitHub 的 ZIP 下载名
+      # 自带产品/展示版本/Build/签名状态，与 IPA 一致。不硬编码下次版本、不依赖分支名。
+      # 版本唯一真源：app/pubspec.yaml (version: X.Y.Z+N) + tooling/ios/zhiyao-build.sh (DISPLAY_VERSION)。
+      - name: Derive versioned artifact name
+        id: artname
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="$(grep -E '^version:' app/pubspec.yaml | head -1 | awk '{print $2}')"
+          build="${raw##*+}"
+          short="${raw%%+*}"
+          display="$(sed -nE 's/^DISPLAY_VERSION="\$\{ZY_DISPLAY_VERSION:-([^}]+)\}"/\1/p' tooling/ios/zhiyao-build.sh | head -1)"
+          [ -n "$build" ] && [ -n "$short" ] && [ -n "$display" ] || {
+            echo "::error title=artifact name::无法从版本元数据派生 artifact 名 (version=$raw display=$display)"
+            exit 1
+          }
+          name="Dsh-ZhiYao-${display}-Build${build}-unsigned"
+          echo "artifact name: $name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
       - name: Keep the unsigned IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: zhiyao-unsigned-ipa
+          name: ${{ steps.artname.outputs.name }}
           # 文件名带展示版本（Dsh-ZhiYao-1.8.2-EC0.1-unsigned.ipa），
           # 用通配符，升级时不必改 workflow。
           # 整目录上传：只写 *.ipa 时，v4 的 glob 在部分 run 里只匹配到文本产物
