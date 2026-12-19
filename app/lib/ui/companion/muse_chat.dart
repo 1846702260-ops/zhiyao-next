@@ -26,6 +26,7 @@ import 'companion_page.dart';
 import 'muse_work_card.dart';
 import 'muse_models.dart';
 import 'muse_progress.dart';
+import 'muse_tasks.dart';
 
 class MuseChat extends ConsumerWidget {
   const MuseChat({super.key, required this.onOpenLeft, required this.onOpenRight, required this.drawerAction});
@@ -59,6 +60,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
   final positions = <String, int>{};
   bool busy = false, ready = false;
   String? error;
+  // One persisted idempotency key per confirmed work offer; reused on retry.
+  String? pendingRequestId;
   String get storageKey => 'muse.work.v1.${widget.scope}';
 
   @override
@@ -75,7 +78,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
         setState(() {
           links.addAll(
             (prefs.getStringList(storageKey) ?? const <String>[])
-                .where((key) => key.length > 1 && (key.startsWith('W') || key.startsWith('R') || key.startsWith('P')))
+                .where((key) => key.length > 1 &&
+                    (key.startsWith('W') || key.startsWith('R') || key.startsWith('P') || key.startsWith('T')))
                 .toSet(),
           );
           ready = true;
@@ -244,6 +248,37 @@ class _ConversationState extends ConsumerState<_Conversation> {
           ),
         );
         if (ok != true || !current(connection)) return;
+        // D-side muse-tasks bridge (ZY-MUSE-MVP-01): an explicit, ordinary work
+        // offer becomes a real DSH Work task through the bridge. `check`/`fresh`
+        // are read-only progress queries and keep their existing path below.
+        if (!check && offer == null && body.isNotEmpty) {
+          // One idempotency key per confirmation; reused on every retry.
+          pendingRequestId ??= newMuseRequestId();
+          final client = connection.client;
+          final taskId = await dispatchMuseTask(
+            client,
+            requestId: pendingRequestId!,
+            chatSessionId: session,
+            chatScope: widget.scope,
+            goal: body,
+          );
+          if (taskId != null) {
+            final link = 'T$taskId';
+            final prefs = await SharedPreferences.getInstance();
+            if (!current(connection)) return;
+            if (!await prefs.setStringList(storageKey, [...links, link])) throw StateError('mapping');
+            if (mounted) {
+              setState(() {
+                links.add(link);
+                positions[link] = messages.length;
+                pendingRequestId = null;
+              });
+            }
+            if (mounted && !query && input.text.trim() == raw) input.clear();
+            return;
+          }
+          // Host without `muse-tasks`: fall through to the legacy Work path.
+        }
         if (offer != null) {
           final prefs = await SharedPreferences.getInstance();
           final link = 'P$offer';
@@ -415,6 +450,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
                                 if ((positions[link] ?? 0) == i)
                                   if (link.startsWith('P'))
                                     MuseProgressCard(key: ValueKey(link), session: session, link: link.substring(1))
+                                  else if (link.startsWith('T'))
+                                    MuseTaskCard(key: ValueKey(link), session: session, taskId: link.substring(1))
                                   else
                                     MuseWorkCard(
                                       key: ValueKey(link),

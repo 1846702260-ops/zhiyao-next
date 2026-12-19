@@ -7,6 +7,7 @@ import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/sessions_state.dart';
 import '../chat/widgets/approval_card.dart';
+import 'muse_tasks.dart' show openMuseWork;
 
 /// DSH persists source.rpcId in user/message. A turn can contain more than
 /// one prompt, so never guess ownership from the latest assistant message.
@@ -88,6 +89,18 @@ class MuseWorkCard extends ConsumerWidget {
             SelectableText(
               '${l.museSession} · $session\n${l.museReceipt} · $request${turn == null ? '' : ' · #${turn.turn}'}',
               style: Theme.of(context).textTheme.bodySmall,
+            ),
+            // From the Chat-side receipt card the user can jump into the real
+            // Work session. navChat is an existing generated key, so no l10n
+            // regeneration (and no ec09-l10n.sha256 change) is needed.
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const ValueKey('muse-open-work'),
+                onPressed: () => openMuseWork(ref, session),
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: Text(l.navChat),
+              ),
             ),
             if (approval != null)
               ApprovalCard(

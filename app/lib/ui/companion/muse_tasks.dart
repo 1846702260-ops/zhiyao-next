@@ -1,0 +1,351 @@
+// Muse Chat→Work task bridge (client side, ZY-MUSE-MVP-01).
+//
+// Talks to the D-side `muse-tasks` bridge mounted under `/dsh-go/v1/muse/tasks`
+// (contract: docs/design/muse-tasks-bridge.md). This is a thin, strictly
+// validated client: it never fakes progress, never approves on the user's
+// behalf, and never stores chat text beyond the goal the user confirmed.
+//
+// Safety follows the existing in-repo bridge clients (see muse_progress.dart):
+// loopback-only, bounded bodies, allow-listed statuses, and no redirects.
+
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../l10n/l10n.dart';
+import '../../state/connection_state.dart';
+import '../../state/home_tabs_state.dart';
+import '../../state/sessions_state.dart';
+
+/// Stable task status values from the bridge (D contract §5).
+enum MuseTaskStatus { pending, running, waitingApproval, completed, failed }
+
+MuseTaskStatus? _status(String? value) => switch (value) {
+  'pending' => MuseTaskStatus.pending,
+  'running' => MuseTaskStatus.running,
+  'waiting_approval' => MuseTaskStatus.waitingApproval,
+  'completed' => MuseTaskStatus.completed,
+  'failed' => MuseTaskStatus.failed,
+  _ => null,
+};
+
+/// A validated view of one bridge task. Only fields E actually needs are kept.
+class MuseTask {
+  const MuseTask({
+    required this.taskId,
+    required this.requestId,
+    required this.chatSessionId,
+    required this.goal,
+    required this.status,
+    this.outcome,
+    this.detail,
+    this.workSessionId,
+    this.workLink,
+    this.summary,
+    this.pendingApproval = false,
+  });
+
+  final String taskId;
+  final String requestId;
+  final String chatSessionId;
+  final String goal;
+  final MuseTaskStatus status;
+  final String? outcome;
+  final String? detail;
+  final String? workSessionId;
+  final String? workLink;
+  final String? summary;
+
+  /// True when the native Host is waiting on an approval. The bridge never
+  /// approves; E must point the user back to the Work session to decide.
+  final bool pendingApproval;
+
+  bool get isTerminal =>
+      status == MuseTaskStatus.completed || status == MuseTaskStatus.failed;
+}
+
+final _requestId = RegExp(r'^[A-Za-z0-9_-]{8,128}$');
+final _sessionId = RegExp(r'^[ -~]{1,200}$');
+final _taskId = RegExp(r'^muse-[A-Za-z0-9_-]{1,64}$');
+const _maxBody = 256 * 1024;
+
+Object? _jsonBody(List<int> bytes) {
+  if (bytes.length > _maxBody) throw const FormatException('too large');
+  return jsonDecode(utf8.decode(bytes));
+}
+
+DshConnection _connection(DshClient client) {
+  if (!client.canReachDshGo) throw StateError('dsh-go unavailable');
+  final connection = client.connection;
+  // The bridge is owner-authenticated over the local Host. Refuse remote
+  // hosts and custom Host headers, matching the existing muse_progress client.
+  if (!['127.0.0.1', '::1'].contains(connection.baseUri.host) ||
+      connection.hostHeader != null) {
+    throw StateError('scope');
+  }
+  return connection;
+}
+
+/// Whether the connected Host exposes the `muse-tasks` capability. Older
+/// Hosts simply lack the name and the Chat-side task affordance stays off.
+Future<bool> museTasksAvailable(DshClient client) async {
+  try {
+    final caps = await client.readDshGoBridgeCapabilities();
+    return caps != null && caps.capabilities.contains('muse-tasks');
+  } catch (_) {
+    // A failed capability probe (offline / older bridge / a host that answers
+    // GET with a non-capabilities payload) means "not supported here". Fall
+    // back to the legacy Work path instead of swallowing the confirmed offer.
+    return false;
+  }
+}
+
+/// Validate one `task` object from the bridge into [MuseTask].
+MuseTask _task(Map<String, dynamic> map) {
+  final taskId = map['taskId'] as String?;
+  final requestId = map['requestId'] as String?;
+  final chat = map['chat'];
+  final chatSessionId = chat is Map ? chat['sessionId'] as String? : null;
+  final goal = map['goal'] as String?;
+  final status = _status(map['status'] as String?);
+  if (taskId == null || !_taskId.hasMatch(taskId) ||
+      requestId == null || !_requestId.hasMatch(requestId) ||
+      chatSessionId == null || !_sessionId.hasMatch(chatSessionId) ||
+      goal == null || goal.isEmpty || goal.length > 8000 ||
+      status == null) {
+    throw const FormatException('invalid task');
+  }
+  final work = map['work'];
+  String? workSessionId, workLink;
+  if (work is Map) {
+    final s = work['sessionId'] as String?;
+    if (s != null && s.isNotEmpty) workSessionId = s;
+    final link = work['link'] as String?;
+    if (link != null && link.startsWith('dsh-work://session/')) workLink = link;
+  }
+  final receipt = map['receipt'];
+  String? summary;
+  if (status == MuseTaskStatus.completed && receipt is Map) {
+    final text = receipt['summary'] as String?;
+    if (text != null && text.isNotEmpty) summary = text;
+  }
+  final pending = (map['pendingInput'] as List?)?.isNotEmpty == true;
+  return MuseTask(
+    taskId: taskId,
+    requestId: requestId,
+    chatSessionId: chatSessionId,
+    goal: goal,
+    status: status,
+    outcome: map['outcome'] as String?,
+    detail: map['detail'] as String?,
+    workSessionId: workSessionId,
+    workLink: workLink,
+    summary: summary,
+    pendingApproval: pending,
+  );
+}
+
+/// Result of a submit: the task plus whether this call created it (201).
+class MuseTaskSubmit {
+  const MuseTaskSubmit(this.task, this.created);
+  final MuseTask task;
+  final bool created;
+}
+
+/// Submit a confirmed goal. [requestId] MUST be persisted by the caller and
+/// reused for every retry of the same confirmation; it is the idempotency key.
+/// The bridge may attach to an existing Work session via [workSessionId], or
+/// (recommended) create a fresh isolated Work session when it is null.
+Future<MuseTaskSubmit> submitMuseTask(
+  DshClient client, {
+  required String requestId,
+  required String chatSessionId,
+  String? chatScope,
+  required String goal,
+  String? title,
+  String? workSessionId,
+}) async {
+  if (!_requestId.hasMatch(requestId) ||
+      !_sessionId.hasMatch(chatSessionId) ||
+      goal.trim().isEmpty || goal.length > 8000) {
+    throw const FormatException('invalid submit');
+  }
+  final chat = <String, Object>{'sessionId': chatSessionId};
+  if (chatScope != null && chatScope.isNotEmpty) chat['scope'] = chatScope;
+  final work = <String, Object>{};
+  if (workSessionId != null && workSessionId.isNotEmpty) {
+    work['sessionId'] = workSessionId;
+  }
+  final body = <String, Object>{
+    'v': 1,
+    'requestId': requestId,
+    'chat': chat,
+    'goal': goal,
+    'work': work,
+  };
+  if (title != null && title.isNotEmpty) body['title'] = title;
+
+  final response = await _connection(client).postJson(
+    '/dsh-go/v1/muse/tasks',
+    body,
+    timeout: const Duration(seconds: 20),
+  );
+  if (response.statusCode != 200 && response.statusCode != 201) {
+    throw StateError('submit failed: ${response.statusCode}');
+  }
+  final data = _jsonBody(response.body) as Map<String, dynamic>;
+  if (data['v'] != 1 || data['task'] is! Map) throw const FormatException('bad submit body');
+  return MuseTaskSubmit(_task(data['task'] as Map<String, dynamic>), response.statusCode == 201);
+}
+
+/// Read the live state of one task. Throws when the Host is offline so the
+/// caller shows "waiting for host" instead of a stale cached status.
+Future<MuseTask> readMuseTask(DshClient client, String taskId) async {
+  if (!_taskId.hasMatch(taskId)) throw const FormatException('bad taskId');
+  final response = await _connection(client).get(
+    '/dsh-go/v1/muse/tasks/$taskId',
+    timeout: const Duration(seconds: 15),
+  );
+  if (response.statusCode != 200) throw StateError('read failed: ${response.statusCode}');
+  final data = _jsonBody(response.body) as Map<String, dynamic>;
+  if (data['v'] != 1 || data['task'] is! Map) throw const FormatException('bad task body');
+  return _task(data['task'] as Map<String, dynamic>);
+}
+
+/// Find tasks for a Chat session after the app reopens.
+Future<List<MuseTask>> listMuseTasks(
+  DshClient client, {
+  required String chatSessionId,
+  String? scope,
+  int limit = 20,
+}) async {
+  if (!_sessionId.hasMatch(chatSessionId)) throw const FormatException('bad chatSessionId');
+  if (limit < 1 || limit > 50) throw const FormatException('bad limit');
+  final query = <String, String>{'chatSessionId': chatSessionId, 'limit': '$limit'};
+  if (scope != null && scope.isNotEmpty) query['scope'] = scope;
+  final response = await _connection(client).get(
+    '/dsh-go/v1/muse/tasks',
+    query: query,
+    timeout: const Duration(seconds: 15),
+  );
+  if (response.statusCode != 200) throw StateError('list failed: ${response.statusCode}');
+  final data = _jsonBody(response.body) as Map<String, dynamic>;
+  if (data['v'] != 1 || data['tasks'] is! List) throw const FormatException('bad list body');
+  return [
+    for (final item in data['tasks'] as List)
+      if (item is Map) _task(Map<String, dynamic>.from(item)),
+  ];
+}
+
+/// Build the idempotency key for one confirmed Chat work offer. The caller
+/// persists it and MUST reuse it on every retry of that same confirmation.
+String newMuseRequestId() {
+  final random = Random.secure();
+  return 'chatreq-${base64Url.encode(List.generate(18, (_) => random.nextInt(256)))}';
+}
+
+/// Submit a confirmed Chat work offer through the D-side `muse-tasks` bridge.
+/// Returns the bridge taskId (persist as `T<taskId>`) or null when this Host
+/// does not expose `muse-tasks` (caller falls back to the legacy path). The
+/// goal is the confirmed sentence verbatim: no "工作：" prefix is added —
+/// prefix parsing belongs to the Chat side only (D contract §6).
+Future<String?> dispatchMuseTask(
+  DshClient client, {
+  required String requestId,
+  required String chatSessionId,
+  required String goal,
+  String? chatScope,
+  String? workSessionId,
+}) async {
+  if (!await museTasksAvailable(client)) return null;
+  final result = await submitMuseTask(
+    client,
+    requestId: requestId,
+    chatSessionId: chatSessionId,
+    chatScope: chatScope,
+    goal: goal,
+    workSessionId: workSessionId,
+  );
+  return result.task.taskId;
+}
+
+/// Open the real Work session behind a Muse task/receipt card. Selecting the
+/// session first and then switching to the Chat/Work tab is the same path the
+/// overview "recent" rows use, so the Work page never shows a stale session.
+/// [ref] is a WidgetRef (from a Consumer widget), never a bare ProviderContainer.
+void openMuseWork(WidgetRef ref, String session) {
+  ref.read(currentSessionProvider.notifier).select(session);
+  ref.read(homeTabProvider.notifier).select(HomeTab.chat);
+}
+
+/// Live view of one submitted task, read from the bridge on every watch so the
+/// card never presents a stale local status as the real one. When the Host is
+/// offline the read throws and the card shows "waiting for host" instead of a
+/// fake completion.
+final museTaskProvider = FutureProvider.family<MuseTask, String>((ref, taskId) async {
+  final client = ref.watch(activeConnectionProvider).asData?.value?.client;
+  if (client == null) throw StateError('offline');
+  return readMuseTask(client, taskId);
+});
+
+String _statusLabel(MuseTaskStatus status, L10n l) => switch (status) {
+  MuseTaskStatus.pending => l.musePending,
+  MuseTaskStatus.running => l.commonInProgress,
+  MuseTaskStatus.waitingApproval => l.museConfirm,
+  MuseTaskStatus.completed => l.commonCompleted,
+  MuseTaskStatus.failed => l.commonFailed,
+};
+
+class MuseTaskCard extends ConsumerWidget {
+  const MuseTaskCard({super.key, required this.taskId, required this.session});
+  final String taskId;
+  final String session;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.l10n;
+    final colors = Theme.of(context).colorScheme;
+    final task = ref.watch(museTaskProvider(taskId));
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SelectableText('${l.museSession} · $session\n${l.museReceipt} · $taskId'),
+            const SizedBox(height: 8),
+            task.when(
+              data: (t) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_statusLabel(t.status, l), style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600)),
+                  if (t.pendingApproval) Text(l.museConfirm),
+                  if (t.summary != null) SelectableText(t.summary!),
+                  if (t.detail != null) SelectableText(t.detail!),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('muse-open-work'),
+                      onPressed: () {
+                        final target = t.workSessionId;
+                        if (target != null && target.isNotEmpty) openMuseWork(ref, target);
+                      },
+                      icon: const Icon(Icons.open_in_new, size: 16),
+                      label: Text(l.navChat),
+                    ),
+                  ),
+                ],
+              ),
+              loading: () => Text(l.musePending),
+              error: (_, __) => Text(l.museOffline),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
