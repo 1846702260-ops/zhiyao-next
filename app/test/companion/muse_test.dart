@@ -427,4 +427,20 @@ void main() {
     ]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test('muse receipt card opens the real Work session on the Chat tab', () {
+    // ZY-MUSE-MVP-01: the "查看工作" affordance must select the same session
+    // the receipt belongs to and switch to the Work/Chat tab, the same path
+    // overview "recent" rows use. No new tab or task-centre page is involved.
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    expect(container.read(homeTabProvider), HomeTab.companion);
+    openMuseWork(container, 'project-A');
+    expect(container.read(currentSessionProvider), 'project-A');
+    expect(container.read(homeTabProvider), HomeTab.chat);
+    // Reusing the jump for another session retargets both, without stale state.
+    openMuseWork(container, 'project-B');
+    expect(container.read(currentSessionProvider), 'project-B');
+    expect(container.read(homeTabProvider), HomeTab.chat);
+  });
 }
