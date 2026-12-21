@@ -1,100 +1,195 @@
-# Chat 接入 DSH 底座（ZY-CORE-AUDIT-01 · 方案 B，E 侧）
+# Chat on the DSH session base
 
-日期：2026-12-22（北京时间）｜任务：[#132 · comment 7917144008](https://github.com/1846702260-ops/zhiyao-workspace/issues/132#issuecomment-7917144008)
+## 1. Scope
 
-## 1. 范围与边界
+The three-page UI stays. Ordinary Chat now uses a dedicated DSH session with the
+bridge's no-tool `dsh-go-companion` preset, so Chat and Work share the same DSH
+core, model routing and profile memory hooks while remaining separate
+conversations.
 
-本候选只做 E 侧：保留三页 UI，把 Chat 的普通对话接到与 Work 相同的 DSH 核心会话底座；交办仍由 D 侧 `muse-tasks` 薄桥落到 DSH 原生 Work 会话，复用原生任务/审批/回执，不新增第二套任务引擎、队列或调度器。
+Work offers are still submitted through the existing `muse-tasks` bridge, which
+creates/prompts a real DSH Work session and reads native state/events. No second
+task engine, queue or scheduler is added.
 
-不包含：D 侧隔离 profile 的 MemOS 接线、MemOS 迁移、生产部署、付费构建、发行、真机验收。Hermes/旧记忆服务和数据不动。
+This change does not include MemOS configuration/migration, production
+deployment, paid builds, release, or device acceptance.
 
-## 2. 实现
+## 2. Implementation
 
-### 2.1 Chat 普通对话
+### 2.1 Ordinary Chat
 
-- 新增 `app/lib/ui/companion/muse_chat_session.dart`：
-  - 通过 `agentPresets/list` 探测 `dsh-go-companion`（DSH 桥自带的“只有人设、没有工具”预设）；预设存在且未 broken 才启用。
-  - 每个 Host 持久化一个 Chat 会话 ID（`muse.chat.session.v1.<hostKey>`）。恢复时用 `session/projections` 确认会话仍在且仍是 `dsh-go-companion`，绝不把 Work 会话误当 Chat。
-  - 新建时 `session/create(agentPreset: 'dsh-go-companion')`，并尝试用 `Chat · <UTC ISO>` 固定标题，便于 Work 会话列表过滤。
-  - 旧 Host 没有该预设时，保留原 `companion/auxiliary` 路径作为基线回退；有预设时走新路径，失败不静默切回旧架构。
-- `muse_chat.dart`：
-  - Chat 会话由 `chatProvider(chatSessionId)` 跟随（`session/prompt` + `session/follow` 事件），显示用户/助手文本；流式、错误、停止沿用现有 `ChatController`。
-  - 发送时如设置了 Chat 独立模型偏好，只对 Chat 会话 `session/selectModel`；不碰 Work 会话的模型。
-  - Chat 显示前用 `companionWithoutMarks` 去掉人设表情/动作标记（三页 Chat 没有舞台）。
-  - 新建聊天只解绑并清除本地 Chat 会话 ID；旧会话仍留在 DSH Host，不删除。
-- 会话列表：`SessionsController` 过滤 `dsh-go-companion` / `dsh-go-companion-full` 以及 `Chat · ` 标题前缀，避免 Chat 会话混进 Work 列表。Host 的 `session/list` 若既无 `agentPreset` 又无标题，仍可能暂时显示；见未验项。
+- `app/lib/ui/companion/muse_chat_session.dart`:
+  - probes `agentPresets/list` for `dsh-go-companion` (persona only, no tools);
+    the preset must exist and not be broken.
+  - persists one Chat session id per Host
+    (`muse.chat.session.v1.<hostKey>`). On restore it checks
+    `session/projections` and only reuses the session when it is still the
+    `dsh-go-companion` preset, so a Work session is never adopted as Chat.
+  - creates with `session/create(agentPreset: 'dsh-go-companion')` and tries to
+    pin the title to `Chat · <UTC ISO>` for list filtering.
+  - older Hosts without the preset keep the existing `companion/auxiliary` path
+    as a fallback; Hosts with the preset use the new path.
+- `muse_chat.dart`:
+  - follows the Chat session through `chatProvider(chatSessionId)`
+    (`session/prompt` + `session/follow`), showing user/assistant text. Streaming,
+    errors and stop reuse `ChatController`.
+  - an explicit Chat model preference is applied to the Chat session only via
+    `session/selectModel`; it does not touch the Work session's model.
+  - display removes persona stage marks (`companionWithoutMarks`), because the
+    three-page Chat has no stage.
+  - "new chat" detaches and clears the local Chat session id; the old session
+    remains on the DSH Host and is not deleted.
+- `SessionsController` filters `dsh-go-companion` / `dsh-go-companion-full` and
+  the `Chat · ` title prefix out of the Work session list.
 
-### 2.2 交办与自然语言确认
+### 2.2 Work offers and natural-language confirmation
 
-- 交办路径仍是 D 侧 `muse-tasks` 桥：`POST /dsh-go/v1/muse/tasks` → DSH 原生 `sessionController.create/prompt/state/events`。E 侧不创建任务存储、不调度、不自动审批。
-- `muse_intent.dart` 的 `museNaturalWorkIntent` 只是“看起来像交办”的保守建议（动作词/祈使句/英文祈使句；问候、短句、斜杠命令不命中）。它不调用模型、不解析任务、不直接发单。
-- 显式 `工作：` / `work:` 前缀和固定进展查询保持原路径；自然语言命中时先弹确认框：
-  - 「交给工作」→ 走 `muse-tasks` 桥；`chat.sessionId` 优先使用 Chat 的 DSH 会话 ID，`chat.scope` 在 DSH Chat 下省略（由桥以 sessionId 作 scope）。旧 Host 才沿用原 Work 会话引用与 `widget.scope`。
-  - 「留在 Chat」→ 作为普通 Chat 发送，不创建任务。
-- 确认后的 `requestId` 现在会随目标文本一起持久化（`muse.work.pending.v1.<hostKey>`）；同一目标重试（含 App 重启后）复用同一 `requestId`，成功或回退到旧 Work 路径成功后清除。桥仍负责幂等、冲突与真实回执。
-- `MuseTaskCard` 仍只读桥的实时 `status`/`pendingApproval`/`receipt`，不代批、不伪造进度；「查看工作」跳到桥返回的真实 Work 会话。
+- The `muse-tasks` bridge remains the only dispatch path:
+  `POST /dsh-go/v1/muse/tasks` → DSH `sessionController.create/prompt/state/events`.
+  The client does not create task storage, schedule, or auto-approve.
+- `muse_intent.dart`'s `museNaturalWorkIntent` is a conservative suggestion
+  (action verbs, imperative starts, English imperatives; greetings, short
+  replies and slash commands are ignored). It calls no model, parses no task and
+  dispatches nothing.
+- Explicit `工作：` / `work:` prefixes and the fixed progress query keep their
+  existing path. A natural-language hit shows a confirmation first:
+  - **Send to Work** → `muse-tasks` bridge. `chat.sessionId` prefers the Chat
+    DSH session id; `chat.scope` is omitted for DSH Chat (the bridge uses the
+    session id as scope). Older Hosts keep the previous Work-session reference
+    and scope.
+  - **Keep in Chat** → ordinary Chat send; no task is created.
+- The confirmed `requestId` and goal are persisted together
+  (`muse.work.pending.v1.<hostKey>`). Retrying the same goal, including after an
+  app restart, reuses the same idempotency key. A successful bridge dispatch (or
+  a successful legacy Work fallback) clears it.
+- `MuseTaskCard` still reads only the bridge's live `status`, `pendingApproval`
+  and `receipt`; it never approves or fabricates progress. "View Work" opens the
+  real Work session returned by the bridge.
 
-## 3. 可逆迁移方案（E 侧）
+## 3. Reversible migration
 
-1. **候选隔离**：只在 `zhiyao-next` 的 `e/zy-core-audit-b-01` 分支提交；不改 main、不发行、不触发付费构建。
-2. **功能开关**：新 Chat 路径由 Host 的 `dsh-go-companion` 预设存在性自动启用；旧 Host 自动回退到现有 `companion/auxiliary`。没有数据库 schema 变更。
-3. **本地状态**：只新增/读取三个 SharedPreferences 键（Chat 会话 ID、待确认 requestId+目标、原有 work links）；清掉这些键即可让客户端回到“无 Chat 会话绑定”的状态。Chat 会话本身留在 Host，不删除用户历史。
-4. **回滚**：回退本候选提交即可恢复原 Chat 辅助通道；Host 上的 Chat 会话可用 DSH 原生归档/删除处理，不影响 Work 会话、MemOS 或旧记忆数据。
-5. **MemOS 侧**：E 不迁移、不切换、不修改 MemOS。D 的隔离 profile 应先复制配置/数据、在副本验证官方 MemOS 本地插件、再决定是否可逆切换；未经授权不动生产。
-6. **切换前置**：先在隔离 Host 确认 `dsh-go-companion` 预设存在、Chat 会话实际经过 MemOS 钩子、Work 任务审批/回执仍为原生；再考虑默认启用或发行。
+1. Candidate is isolated on a `zhiyao-next` branch; no main, release or paid
+   build changes.
+2. New Chat path is feature-detected from the Host's `dsh-go-companion` preset.
+   Hosts without it automatically use the existing auxiliary path. No database
+   schema change.
+3. Local state adds only SharedPreferences keys (Chat session id, pending
+   request id + goal, existing Work links). Clearing these keys returns the
+   client to "no Chat session binding". Chat sessions remain on the Host.
+4. Rollback is a source revert. Chat sessions on the Host can be archived or
+   deleted with DSH's native tools; Work sessions, MemOS and other memory data
+   are untouched.
+5. Before enabling by default, verify on an isolated Host that the no-tool Chat
+   preset exists and passes the intended memory hooks, and that Work
+   approvals/receipts stay native.
 
-## 4. nanoMuse 参考（仅阅读，不复制代码）
+## 4. nanoMuse reference (read-only, no code copied)
 
-固定参考：[nano-muse/nanoMuse @ 85b5b789224bc308ec37446fdecffdcc2afab07e](https://github.com/nano-muse/nanoMuse/tree/85b5b789224bc308ec37446fdecffdcc2afab07e)。重点阅读 `harness/dsh-nanomuse/src/goal-follow-up.ts`、`feed-preparation.ts`、`rooms.ts`、`hub.ts`、`docs/desktop-muse.md`。
+Pinned reference:
+[nano-muse/nanoMuse @ 85b5b789](https://github.com/nano-muse/nanoMuse/tree/85b5b789224bc308ec37446fdecffdcc2afab07e).
+Read `harness/dsh-nanomuse/src/goal-follow-up.ts`, `feed-preparation.ts`,
+`rooms.ts`, `hub.ts` and `docs/desktop-muse.md`.
 
-### 4.1 与 DSH 原生重叠
+### 4.1 Overlap with DSH native
 
-- 会话/Agent 循环/工具/审批：nanoMuse 自身就是 DSH 插件，复用 DSH session、agent、tool、approval；不是第二 runtime。
-- 定时与主动提醒：`schedule_create` / DSH Schedule；目标检查、提醒、Feed routine 都落在 DSH 会话。
-- 交付物：`present` 与 Library 复用 DSH 的交付/文件能力。
-- 目标：DSH 已有 goals API / goal projection；nanoMuse 另建了 Goals 房间和 `rooms.json`。
-- 会话事件、Host webserver、profile/preset、模型目录、设备/Remote：均为 DSH 原生；nanoMuse 的 hub/relay 是它自己的跨设备方案。
+- Sessions, agent loop, tools, approvals: nanoMuse is itself a DSH plugin and
+  reuses DSH session/agent/tool/approval primitives; it is not a second runtime.
+- Scheduling and proactive reminders: `schedule_create` / DSH Schedule; goal
+  checks and feed routines live in DSH sessions.
+- Deliverables: `present` and the Library reuse DSH delivery/file capabilities.
+- Goals: DSH already has goals APIs/projections; nanoMuse adds its own Goals
+  room and `rooms.json`.
+- Session events, Host webserver, profile/presets, model catalogue and
+  device/remote are DSH-native; nanoMuse's hub/relay is its own cross-device
+  design.
 
-### 4.2 可借鉴机制（先列清单，本轮不扩大范围）
+### 4.2 Mechanisms worth borrowing (list only; not implemented here)
 
-1. **目标跟进里程碑**（`goal-follow-up.ts`）：按 due date 的 tomorrow/today/overdue 里程碑去重，另有 attention；每个目标每天/每里程碑最多一次，可单独 mute；无需模型。可映射到 DSH goals + 原生 schedule/通知，不新增目标库。
-2. **低打扰提醒策略**（`nudges.ts`/文档）：每天最多一次、限定本地白天时段（09:00–20:00）、安静时段、按目标 mute、账本去重。可复用为 DSH schedule 的投递策略；不新增第二调度器。
-3. **承诺/聊天 check-in**（`chat-commitments.ts`/文档）：从对话记下带日期的承诺，用户更正时撤回/保留，已交付草稿不再重复生成；到期在原会话提醒。可借鉴到“自然语言交办确认”的承诺状态机，但本轮只做确认发单。
-4. **Feed 准备与来源可追溯**（`feed-preparation.ts`）：从 goal/memory/file/conversation 收集来源，`terms`/`contextKey`/指纹去重，引用校验，准备调用不带工具。若以后做主动简报，应复用 DSH 会话 + MemOS 唯一记忆源，不复制 nanoMuse 的 memory 结构。
-5. **隐藏工作会话模式**（`rooms.ts`）：后台批量写入使用独立 DSH 会话，运行期间从用户聊天列表隐藏，解析后归档。DSH 已有 session 归档/列表能力，可借鉴为后台简报/批处理的展示策略。
-6. **结构化 fence/card**（`fences.ts`/`rooms.ts`）：模型写 `nanomuse-goal`/`nanomuse-goal-update`/`nanomuse-feed` 等 fence，Host 解析为卡片。可借鉴为未来 Chat 模型主动提出“交办卡”的协议；本轮用确定性启发式 + 人工确认，未引入模型 fence。
-7. **跨设备回执/设备 hub**（`hub.ts`/文档）：出站 WebSocket、设备列表、working 帧、审批转发、重连退避。与 DSH Remote/Device Hub 重叠；**不引入 nanoMuse relay/hub**，只用 DSH 原生授权与远程机制；若 DSH 原生缺口明确，再单独评估“working 帧/回执”的表达。
-8. **导出脱敏/有界导出**（`rooms.ts`）：导出跳过敏感项、代理 userinfo 脱敏、文件数/字节上限。可作为 DSH 备份/导出的参考，不在本轮范围。
+1. **Goal follow-up milestones** (`goal-follow-up.ts`): tomorrow/today/overdue
+   milestones with one reminder per milestone, plus an attention signal;
+   per-goal mute; no model required. Could map to DSH goals + native
+   schedule/notification without a second goal store.
+2. **Low-interruption reminder policy** (`nudges.ts`/docs): at most one per
+   day, local daytime window (09:00–20:00), quiet hours, per-goal mute, ledger
+   dedup. Could be a delivery policy over DSH schedule; no second scheduler.
+3. **Commitment/chat check-in** (`chat-commitments.ts`/docs): dated commitments
+   from conversation, correction withdraws/retains them, a delivered draft stops
+   regeneration, due reminder returns to the original chat. Could inform the
+   natural-language work-offer state machine; this change only does confirmation
+   and dispatch.
+4. **Feed preparation with provenance** (`feed-preparation.ts`): collect sources
+   from goals/memory/files/conversations; terms/contextKey/fingerprint dedup;
+   citation checks; preparation call without tools. If proactive briefings are
+   added later, use DSH sessions + MemOS as the single memory source, not
+   nanoMuse's memory structures.
+5. **Hidden working session pattern** (`rooms.ts`): a separate DSH session for a
+   background batch, excluded from the user's chat list while running and
+   archived after parsing. DSH already has session archive/list controls; useful
+   for future background briefs.
+6. **Structured fence/card** (`fences.ts`/`rooms.ts`): the model writes
+   `nanomuse-goal` / `nanomuse-goal-update` / `nanomuse-feed` fences and the Host
+   parses them into cards. Could later become a model-proposed work-offer card;
+   this change uses a deterministic heuristic plus human confirmation.
+7. **Cross-device receipts/device hub** (`hub.ts`/docs): outbound WebSocket,
+   device list, `working` frames, approval forwarding, reconnect backoff.
+   Overlaps DSH Remote/Device Hub; do not import nanoMuse relay/hub. Use DSH
+   native authorization/remote; evaluate the "working frame/receipt" expression
+   only if a native gap is confirmed.
+8. **Bounded export/redaction** (`rooms.ts`): skip sensitive entries, redact
+   proxy userinfo, file/byte limits. Reference for DSH backup/export; out of
+   scope here.
 
-### 4.3 明确不引入
+### 4.3 Not introduced
 
-- 不整包引入 nanoMuse 插件、不引入独立 Python agent、relay、第二记忆系统、独立 `rooms.json` 目标/Feed/Library 存储、独立任务调度器。
-- 不复制其代码、样式或文案。本轮 E 侧实现只使用 DSH 原生能力与现有 D 侧 `muse-tasks` 桥。
+- No nanoMuse plugin package, independent Python agent, relay, second memory
+  system, separate `rooms.json` goal/feed/library store, or second task
+  scheduler.
+- No nanoMuse code, styles or copy were copied. This change uses DSH native
+  capabilities and the existing `muse-tasks` bridge only.
 
-### 4.4 许可核实
+### 4.4 License check
 
-- nanoMuse `harness/dsh-nanomuse/package.json`：`"license": "GPL-3.0-or-later"`；仓库根 `LICENSE` 为 GPLv3 全文。
-- `zhiyao-next` 自身为 AGPL-3.0（`LICENSE`、README）。AGPLv3 §13 允许与 GPLv3 作品组合；但**若以后复制代码**，仍需：保留 nanoMuse 的 GPL-3.0-or-later 许可与版权声明、标明修改、为组合作品提供对应源码、更新 `THIRD_PARTY_NOTICES.md` 与 App 内开源许可页，并核对分发渠道（尤其 iOS/App Store 的 DRM/安装信息条款）是否满足 GPLv3/AGPLv3。**本候选未复制 nanoMuse 代码，因此不产生新的代码分发义务**；清单仅作为机制参考。
+- `harness/dsh-nanomuse/package.json` declares `GPL-3.0-or-later`; the repo root
+  `LICENSE` is GPLv3.
+- This project is AGPL-3.0 (`LICENSE`, README). AGPLv3 §13 allows combining with
+  GPLv3 works, but **if code is copied later** the combined distribution still
+  needs: nanoMuse's GPL-3.0-or-later license/copyright notices, modified-file
+  marks, corresponding source for the combined work, `THIRD_PARTY_NOTICES.md`
+  and the in-app license page updates, and a check that the distribution channel
+  (especially iOS/App Store DRM/installation-information terms) satisfies
+  GPLv3/AGPLv3.
+- **No nanoMuse code was copied in this candidate**, so no new code-distribution
+  obligation is created; the list is a mechanism reference only.
 
-## 4.5 与 D 侧回执的衔接（重要）
+## 5. Verification and unverified
 
-D 的隔离回执 `7918591367` 用 `dsh-go-companion-full` 验证了 MemOS Chat 捕获/召回，并指出：`dsh-go-bridge` 仍暴露旧 companion memory 端点（会读写 `$DSH_HOME/companion/state.json`），`dsh-go-companion-full` 的人设提示仍让模型使用未注册的 `companion_remember`。E 侧本轮的处理与剩余缺口：
-
-- **新 Chat tab 路径**：使用 `dsh-go-companion`（只有人设、没有工具），不调用 `/dsh-go/v1/companion` 旧记忆端点，也不走 `callCompanionAgent` 辅助通道（该通道仅在旧 Host 无新预设时回退）。因此 Plan B Host 上 Chat tab 的普通对话不写旧 companion 记忆。
-- **未验**：D 的 MemOS 证据基于 `dsh-go-companion-full`，不是 E 实际使用的 `dsh-go-companion`。官方 MemOS 插件是否对 `dsh-go-companion` 同样自动捕获/召回，需 D 在隔离 profile 用该预设复验，或确认插件对所有 Agent 会话全局生效。
-- **仍存在的旧路径**：`CompanionPage`（伙伴小屋完整房间）、旧 `dsh-go-companion-full` 人设与旧 companion memory 端点仍保留在桥/旧房间中；若在 Plan B 中继续使用，会与“唯一记忆真源=MemOS”冲突。E 不擅自删除旧房间或改桥（会扩大本轮范围）；需 D/知遥决定在 Plan B profile 中禁用/改道旧 companion memory 并清理 `companion_remember` 人设提示，完成前不能对外宣称全应用唯一记忆真源。
-
-## 5. 验证与未验
-
-- 已跑（本机 Flutter 3.47.7 / Dart 3.13.5，隔离测试字体）：
-  - `flutter test test/companion/muse_test.dart test/companion/muse_tasks_bridge_test.dart test/companion/muse_worklink_widget_test.dart test/companion/muse_chat_session_test.dart test/companion/muse_core_b_dispatch_test.dart`：**22/22 通过**。
-  - `flutter test test/state/session_deletion_test.dart test/state/session_ready_refresh_test.dart test/state/session_titles_test.dart test/state/session_titles_reconnect_test.dart`：全部通过。
-  - `flutter analyze` 变更文件：**No issues found**。
-- 未验：
-  - 真实 DSH Host（尤其 D 的隔离 MemOS profile）上 `dsh-go-companion` 预设、Chat 会话实际经过 MemOS 捕获/召回钩子。
-  - 真机/模拟器 Chat 流式、键盘、横竖屏、弱网重连；本轮只做 widget/单元测试。
-  - `session/selectModel` 是否会把 Chat 的模型选择同时写入 Host 的下一会话默认（若会，需改用不改默认的路径）。
-  - Work 会话列表在 Host 的 `session/list` 不返回 `agentPreset` 且冷会话无标题时，Chat 会话可能短暂出现。
-  - 自然语言启发式的覆盖率/误报率；它只做建议，所有发单都需人工确认。
-  - 跨设备回执、主动简报、nanoMuse 相关机制均未实现。
-  - 未构建、未发行、未改生产、未付费。
+- Run with Flutter 3.47.7 / Dart 3.13.5, isolated test fonts:
+  - `flutter test test/companion/muse_test.dart
+    test/companion/muse_tasks_bridge_test.dart
+    test/companion/muse_worklink_widget_test.dart
+    test/companion/muse_chat_session_test.dart
+    test/companion/muse_core_b_dispatch_test.dart`: **22/22 passed**.
+  - `flutter test test/state/session_deletion_test.dart
+    test/state/session_ready_refresh_test.dart
+    test/state/session_titles_test.dart
+    test/state/session_titles_reconnect_test.dart`: all passed.
+  - `flutter analyze` on changed files: **No issues found**.
+- Unverified:
+  - A real DSH Host/profile: whether the `dsh-go-companion` no-tool session
+    actually passes the intended memory hooks. Existing MemOS evidence used the
+    full companion preset, not this preset.
+  - Real-device/simulator Chat streaming, keyboard, orientation and weak-network
+    reconnect; this change has widget/unit tests only.
+  - Whether `session/selectModel` also writes the Chat selection into the Host's
+    next-session default.
+  - Work session list may briefly show a Chat session when `session/list` omits
+    both `agentPreset` and a title.
+  - Natural-language heuristic coverage/false positives; it is only a suggestion
+    and every dispatch is confirmed.
+  - Cross-device receipts, proactive briefings and nanoMuse mechanisms are not
+    implemented.
+  - The existing full companion preset and old companion memory endpoints
+    remain for the legacy room/fallback. The new Chat tab avoids them on Hosts
+    with `dsh-go-companion`, but a whole-app single-memory-source claim needs
+    those legacy paths disabled/rerouted separately.
+  - No build, release, production change or paid build was performed.
