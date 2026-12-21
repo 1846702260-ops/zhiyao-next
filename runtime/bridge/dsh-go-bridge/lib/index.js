@@ -75,6 +75,28 @@ const SPEECH_ROOT = `${PREFIX}/v1/speech`;
 const COMPANION_ROOT = `${PREFIX}/v1/companion`;
 const COMPANION_TASKS_ROOT = `${COMPANION_ROOT}/tasks`;
 
+// A Plan B host can retire the legacy companion memory surface while keeping
+// the bridge (tasks, tools, approvals) alive. The new Chat/Work path uses
+// MemOS for long-term memory; no second long-term memory store may be exposed.
+const LEGACY_COMPANION_MEMORY_PATHS = new Set([
+  `${COMPANION_ROOT}/memories`,
+  `${COMPANION_ROOT}/memories/delete`,
+  `${COMPANION_ROOT}/memories/clear`,
+  `${COMPANION_ROOT}/context`,
+  `${COMPANION_ROOT}/export`,
+  `${COMPANION_ROOT}/recall`,
+  `${COMPANION_ROOT}/recall/bind`,
+  `${COMPANION_ROOT}/recall/revoke`,
+  `${COMPANION_ROOT}/phone-memory/bind`,
+  `${COMPANION_ROOT}/phone-memory/rebind`,
+  `${COMPANION_ROOT}/prompt-context`,
+]);
+
+function legacyCompanionMemoryPath(path) {
+  return LEGACY_COMPANION_MEMORY_PATHS.has(path) ||
+    path.startsWith(`${COMPANION_ROOT}/recall/bindings/`);
+}
+
 // Keep 503 unavailable bodies lightweight so plugin-config.js and session-deletion.js
 // can be lazily imported on their first matching request.
 function sessionDeletionUnavailable(req) {
@@ -321,6 +343,8 @@ function packageList(ctx, graph) {
 
 export function apply(ctx, config) {
   const options = isObject(config) ? config : {};
+  const legacyCompanionMemory = options.legacyCompanionMemory !== false;
+  ctx.provide("dshGoCompanionPolicy", Object.freeze({ legacyMemory: legacyCompanionMemory }));
   const persist = options.persist !== false;
   const open = [...DEFAULT_OPEN_ROUTES, ...(Array.isArray(options.openRoutes) ? options.openRoutes.filter((r) => typeof r === "string") : [])];
   let occupancy;
@@ -362,7 +386,7 @@ export function apply(ctx, config) {
     phoneOwnership,
     isCurrent: agent => ctx.get('agents')?.get(agent.id) === agent &&
       ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET,
-    allowMemory: agent => companionRecall?.allowsQueryContext(agent) === true,
+    allowMemory: agent => legacyCompanionMemory && companionRecall?.allowsQueryContext(agent) === true,
   });
   ctx.provide('dshGoCompanionContext', companionPrompt);
   ctx.effect(() => () => companionPrompt.clear(), 'dsh-go-bridge: companion prompt context');
@@ -532,7 +556,7 @@ export function apply(ctx, config) {
       .catch((error) => { speechRoutesPromise = undefined; throw error; });
     const getCompanionRoutes = () => companionRoutesPromise ??= import("./companion/routes.js")
       .then(({ createCompanionRoutes }) => {
-        const routes = createCompanionRoutes({ send, store: companionStore, recall: companionRecall, signals: companionSignals, ctx: webCtx, promptContext: companionPrompt });
+        const routes = createCompanionRoutes({ send, store: companionStore, recall: companionRecall, signals: companionSignals, ctx: webCtx, promptContext: companionPrompt, legacyMemory: legacyCompanionMemory });
         if (webDisposed) routes.dispose();
         else companionRoutes = routes;
         return routes;
@@ -606,6 +630,15 @@ export function apply(ctx, config) {
         if (await (await getSpeechRoutes()).handle(req, res, path)) return;
       }
       if (path === COMPANION_ROOT || path.startsWith(`${COMPANION_ROOT}/`)) {
+        if (!legacyCompanionMemory && legacyCompanionMemoryPath(path)) {
+          req.resume();
+          return send(res, 410, {
+            error: {
+              code: "companion/legacy-memory-disabled",
+              message: "Legacy companion long-term memory is disabled on this host; use MemOS.",
+            },
+          });
+        }
         if (path === COMPANION_TASKS_ROOT || path.startsWith(`${COMPANION_TASKS_ROOT}/`)) {
           await ensureCompanionTasks();
         }
