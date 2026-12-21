@@ -160,7 +160,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   List<(bool, String)> _dshDisplay(ChatState state) {
     final out = <(bool, String)>[];
     for (final item in state.items) {
-      if (item is UserChatItem) {
+      if (item is UserChatItem && item.sourceKind == 'user') {
         out.add((true, item.text));
       } else if (item is AssistantChatItem) {
         final text = companionWithoutMarks(item.text, streaming: item.streaming);
