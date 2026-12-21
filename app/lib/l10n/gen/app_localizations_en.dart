@@ -18647,7 +18647,7 @@ class L10nEn extends L10n {
   String get museConfirm => 'Send only this message to the Work session below using its existing tool permissions.';
 
   @override
-  String get museHint => 'Chat has no tools. Start a work request with “Work:”.';
+  String get museHint => 'Chat has no tools. Work-like messages are confirmed before they are sent to Work.';
 
   @override
   String get museOffline => 'Connect to DSH and select a Work session first.';
@@ -18687,6 +18687,12 @@ class L10nEn extends L10n {
 
   @override
   String get museWorkPrefix => 'Work: ';
+
+  @override
+  String get museNaturalConfirm => 'This looks like a Work request. Send it to Work?';
+
+  @override
+  String get museKeepChat => 'Keep in Chat';
 
   @override
   String get navAppearanceEffects => 'Appearance effects';

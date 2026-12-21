@@ -17804,7 +17804,7 @@ class L10nZh extends L10n {
   String get museConfirm => '仅将这条消息交给以下工作会话，沿用它的工具权限。';
 
   @override
-  String get museHint => '聊天不调用工具。用「工作：」开头发工作请求。';
+  String get museHint => '聊天不调用工具；看起来像交办的消息会先确认再交给 Work。';
 
   @override
   String get museOffline => '请先连接 DSH 并选择工作会话。';
@@ -17844,6 +17844,12 @@ class L10nZh extends L10n {
 
   @override
   String get museWorkPrefix => '工作：';
+
+  @override
+  String get museNaturalConfirm => '这条消息看起来像交办任务。要交给 Work 执行吗？';
+
+  @override
+  String get museKeepChat => '留在 Chat';
 
   @override
   String get navAppearanceEffects => '外观效果';

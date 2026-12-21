@@ -92,6 +92,20 @@ typedef _TitleFailure = ({DateTime updatedAt, int failures, DateTime retryAt});
 /// "Now" for the title reads' retries (tests move it).
 final sessionTitleClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
+/// DSH sessions that belong to a Chat surface, not the Work list. Chat has its
+/// own stored session id and transcript; keeping these rows out of the Work
+/// picker/list preserves the Chat/Work history boundary.
+const _chatSessionPresets = {'dsh-go-companion', 'dsh-go-companion-full'};
+
+/// Title prefix used for the Chat tab's own DSH session. It is a list-filter
+/// hint; the preset check above remains the authoritative marker when the
+/// Host includes agentPreset in session/list projections.
+const chatSessionTitlePrefix = 'Chat · ';
+
+bool _isChatSession(SessionSummary s) =>
+    _chatSessionPresets.contains(s.projections.agentPreset) ||
+    (s.title?.startsWith(chatSessionTitlePrefix) ?? false);
+
 /// Session list of the active host, newest first, refreshed on host events.
 ///
 /// Titles: `session/list` serves a conversation the Host process isn't
@@ -327,7 +341,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       // A list already in flight when deletion completed may still contain
       // the old row. Only a server-confirmed deletion adds this host's fence.
       final rows = filter == null ? sessions : _mergePartition(sessions, filter);
-      _all = rows.where((s) => !_deleted.contains(s.sessionId)).toList();
+      _all = rows.where((s) => !_deleted.contains(s.sessionId) && !_isChatSession(s)).toList();
       if (filter != SessionArchiveFilter.archived) {
         final cache = r.read(readListCacheProvider);
         cache.stamp(_all, identity, client);

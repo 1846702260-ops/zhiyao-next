@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -7,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../companion/companion_reply.dart';
 import '../../companion/companion_state.dart';
 import '../../l10n/l10n.dart';
 import '../../pets/pet_page_pet.dart';
@@ -27,6 +29,8 @@ import 'muse_work_card.dart';
 import 'muse_models.dart';
 import 'muse_progress.dart';
 import 'muse_tasks.dart';
+import 'muse_chat_session.dart';
+import 'muse_intent.dart';
 
 class MuseChat extends ConsumerWidget {
   const MuseChat({super.key, required this.onOpenLeft, required this.onOpenRight, required this.drawerAction});
@@ -37,13 +41,15 @@ class MuseChat extends ConsumerWidget {
     final host = ref.watch(activeHostProvider);
     final session = ref.watch(currentSessionProvider);
     final scope = jsonEncode([host.kind.name, host.id, session]);
-    return _Conversation(key: ValueKey(scope), scope: scope, session: session, parent: this);
+    final hostKey = jsonEncode([host.kind.name, host.id]);
+    return _Conversation(key: ValueKey(scope), scope: scope, hostKey: hostKey, session: session, parent: this);
   }
 }
 
 class _Conversation extends ConsumerStatefulWidget {
-  const _Conversation({super.key, required this.scope, required this.session, required this.parent});
+  const _Conversation({super.key, required this.scope, required this.hostKey, required this.session, required this.parent});
   final String scope;
+  final String hostKey;
   final String? session;
   final MuseChat parent;
   @override
@@ -62,7 +68,14 @@ class _ConversationState extends ConsumerState<_Conversation> {
   String? error;
   // One persisted idempotency key per confirmed work offer; reused on retry.
   String? pendingRequestId;
+  String? pendingGoal;
+  // Plan B: the Chat tab's own DSH session (no tools) and its live state.
+  String? _chatSessionId;
+  bool _dshChat = false;
+  ProviderSubscription<ChatState>? _chatSub;
   String get storageKey => 'muse.work.v1.${widget.scope}';
+  String get chatStorageKey => 'muse.chat.session.v1.${widget.hostKey}';
+  String get pendingKey => 'muse.work.pending.v1.${widget.hostKey}';
 
   @override
   void initState() {
@@ -74,6 +87,20 @@ class _ConversationState extends ConsumerState<_Conversation> {
   Future<void> restore() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final savedChat = prefs.getString(chatStorageKey);
+      final savedPending = prefs.getString(pendingKey);
+      if (savedPending != null) {
+        try {
+          final decoded = jsonDecode(savedPending);
+          if (decoded is Map && decoded['requestId'] is String && decoded['goal'] is String) {
+            pendingRequestId = decoded['requestId'] as String;
+            pendingGoal = decoded['goal'] as String;
+          }
+        } on Object {
+          // A malformed pending marker is ignored; a new confirmation gets a
+          // fresh idempotency key.
+        }
+      }
       if (mounted) {
         setState(() {
           links.addAll(
@@ -85,14 +112,71 @@ class _ConversationState extends ConsumerState<_Conversation> {
           ready = true;
         });
       }
+      if (savedChat != null && savedChat.isNotEmpty) {
+        unawaited(_restoreDshChat(savedChat));
+      }
     } on Object {
       if (mounted) setState(() => error = context.l10n.museUnknown);
     }
   }
 
+  /// Reattach the persisted DSH Chat session when this Host supports it.
+  Future<void> _restoreDshChat(String sessionId) async {
+    final connection = ref.read(activeConnectionProvider).asData?.value;
+    if (connection == null || !mounted || _chatSessionId != null) return;
+    if (!await museDshChatAvailable(connection.client)) return;
+    if (!mounted || _chatSessionId != null) return;
+    try {
+      final projections = await connection.client.projections(sessionId);
+      if (projections?.agentPreset != museChatPresetId) return;
+    } on Object {
+      return;
+    }
+    if (!mounted || _chatSessionId != null) return;
+    _attachChatSession(sessionId);
+  }
+
+  void _attachChatSession(String sessionId) {
+    _chatSub?.close();
+    _chatSub = ref.listenManual(chatProvider(sessionId), (_, _) {}, fireImmediately: true);
+    if (mounted) {
+      setState(() {
+        _chatSessionId = sessionId;
+        _dshChat = true;
+      });
+    }
+  }
+
+  int _displayCount() {
+    if (_dshChat && _chatSessionId != null) {
+      return _dshDisplay(ref.read(chatProvider(_chatSessionId!))).length;
+    }
+    return messages.length;
+  }
+
+  /// The Chat transcript as plain text bubbles. Persona stage marks
+  /// (`[表情:…]`/`[动作:…]`) are removed here: the three-page Chat tab has no
+  /// stage, and the raw marks must not leak into the conversation.
+  List<(bool, String)> _dshDisplay(ChatState state) {
+    final out = <(bool, String)>[];
+    for (final item in state.items) {
+      if (item is UserChatItem) {
+        out.add((true, item.text));
+      } else if (item is AssistantChatItem) {
+        final text = companionWithoutMarks(item.text, streaming: item.streaming);
+        if (text.isNotEmpty) out.add((false, text));
+      }
+    }
+    for (final pending in state.pending) {
+      out.add((true, pending.text));
+    }
+    return out;
+  }
+
   @override
   void dispose() {
     widget.parent.drawerAction.removeListener(drawer);
+    _chatSub?.close();
     abort.abort();
     input.dispose();
     focus.dispose();
@@ -106,9 +190,20 @@ class _ConversationState extends ConsumerState<_Conversation> {
     } else if (ready) {
       setState(() => busy = true);
       try {
-        if (!await (await SharedPreferences.getInstance()).remove(storageKey)) throw StateError('mapping');
+        final prefs = await SharedPreferences.getInstance();
+        if (!await prefs.remove(storageKey)) throw StateError('mapping');
+        // New Chat: detach the old DSH session; it stays on the Host for
+        // history. The next send creates/attaches a fresh Chat session.
+        if (!await prefs.remove(chatStorageKey)) throw StateError('mapping');
+        if (!await prefs.remove(pendingKey)) throw StateError('mapping');
+        pendingRequestId = null;
+        pendingGoal = null;
+        _chatSub?.close();
+        _chatSub = null;
         if (mounted) {
           setState(() {
+            _chatSessionId = null;
+            _dshChat = false;
             messages.clear();
             links.clear();
             positions.clear();
@@ -140,7 +235,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
     if (mounted) {
       setState(() {
         links.add(link);
-        positions[link] = messages.length;
+        positions[link] = _displayCount();
       });
     }
     return current(connection);
@@ -204,25 +299,33 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final fresh = !query && raw == '帮我查一下当前项目进展';
     final body = raw.replaceFirst(prefix, '').trim();
     final check = query || body == '查项目进展' || body.toLowerCase() == 'check project progress';
-    final work = fresh || check || prefix.hasMatch(raw);
+    final explicit = prefix.hasMatch(raw);
+    final natural = !query && !explicit && !check && !fresh && museNaturalWorkIntent(raw);
+    final work = fresh || check || explicit || natural;
     setState(() {
       busy = true;
       error = null;
     });
     try {
       if (work) {
-        if (session == null || session.isEmpty) {
+        final chatRef = await _chatReference(connection);
+        if (!mounted || !current(connection)) return;
+        if (chatRef == null || chatRef.isEmpty) {
           setState(() => error = l.museOffline);
           return;
         }
-        final offer = fresh ? await progressOffer(connection.client, session) : null;
+        if ((check || fresh) && (session == null || session.isEmpty)) {
+          setState(() => error = l.museOffline);
+          return;
+        }
+        final offer = fresh ? await progressOffer(connection.client, session!) : null;
         if (!mounted || !current(connection)) return;
         if (fresh && offer == null) {
           setState(() => error = l.museUnavailable);
           return;
         }
         if (!check && body.isEmpty) return;
-        final ok = await showDialog<bool>(
+        final choice = await showDialog<String>(
           context: context,
           builder: (ctx) => AlertDialog(
             title: Text(check ? l.museProgress : l.museSend),
@@ -230,36 +333,53 @@ class _ConversationState extends ConsumerState<_Conversation> {
             content: Text(
               '${check
                   ? l.museCheck
+                  : natural
+                  ? l.museNaturalConfirm
                   : fresh
                   ? l.museFixedConfirm
-                  : l.museConfirm}\n\n${connection.label} · $session${check ? '' : '\n\n${offer?.split(':').first ?? body}'}',
+                  : l.museConfirm}\n\n${connection.label} · ${session ?? chatRef}${check ? '' : '\n\n${offer?.split(':').first ?? body}'}',
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+                key: const ValueKey('muse-cancel'),
+                onPressed: () => Navigator.pop(ctx, natural ? 'chat' : null),
+                child: Text(natural ? l.museKeepChat : MaterialLocalizations.of(ctx).cancelButtonLabel),
               ),
               FilledButton(
                 key: const ValueKey('muse-confirm'),
-                onPressed: () => Navigator.pop(ctx, true),
+                onPressed: () => Navigator.pop(ctx, 'work'),
                 child: Text(check ? l.museProgress : l.museSend),
               ),
             ],
           ),
         );
-        if (ok != true || !current(connection)) return;
-        // D-side muse-tasks bridge (ZY-MUSE-MVP-01): an explicit, ordinary work
-        // offer becomes a real DSH Work task through the bridge. `check`/`fresh`
-        // are read-only progress queries and keep their existing path below.
+        if (!mounted || !current(connection)) return;
+        if (choice == 'chat') {
+          // A natural-language offer the person kept in Chat is ordinary chat.
+          await _sendToChat(raw, connection, host);
+          return;
+        }
+        if (choice != 'work') return;
+        // D-side muse-tasks bridge (ZY-MUSE-MVP-01): an explicit or
+        // natural-language work offer becomes a real DSH Work task through the
+        // bridge. `check`/`fresh` are read-only progress queries and keep
+        // their existing path below.
         if (!check && offer == null && body.isNotEmpty) {
-          // One idempotency key per confirmation; reused on every retry.
-          pendingRequestId ??= newMuseRequestId();
-          final client = connection.client;
+          // One idempotency key per confirmation; reused on every retry,
+          // including across an app restart for the same goal.
+          if (pendingRequestId == null || pendingGoal != body) {
+            pendingRequestId = newMuseRequestId();
+            pendingGoal = body;
+            final prefs = await SharedPreferences.getInstance();
+            if (!await prefs.setString(pendingKey, jsonEncode({'requestId': pendingRequestId, 'goal': body}))) {
+              throw StateError('mapping');
+            }
+          }
           final taskId = await dispatchMuseTask(
-            client,
+            connection.client,
             requestId: pendingRequestId!,
-            chatSessionId: session,
-            chatScope: widget.scope,
+            chatSessionId: chatRef,
+            chatScope: _dshChat ? null : widget.scope,
             goal: body,
           );
           if (taskId != null) {
@@ -267,17 +387,23 @@ class _ConversationState extends ConsumerState<_Conversation> {
             final prefs = await SharedPreferences.getInstance();
             if (!current(connection)) return;
             if (!await prefs.setStringList(storageKey, [...links, link])) throw StateError('mapping');
+            if (!await prefs.remove(pendingKey)) throw StateError('mapping');
+            pendingRequestId = null;
+            pendingGoal = null;
             if (mounted) {
               setState(() {
                 links.add(link);
-                positions[link] = messages.length;
-                pendingRequestId = null;
+                positions[link] = _displayCount();
               });
             }
             if (mounted && !query && input.text.trim() == raw) input.clear();
             return;
           }
           // Host without `muse-tasks`: fall through to the legacy Work path.
+          if (session == null || session.isEmpty) {
+            setState(() => error = l.museOffline);
+            return;
+          }
         }
         if (offer != null) {
           final prefs = await SharedPreferences.getInstance();
@@ -286,16 +412,20 @@ class _ConversationState extends ConsumerState<_Conversation> {
           if (!await prefs.setStringList(storageKey, [...links, link])) throw StateError('mapping');
           if (!current(connection)) return;
           try {
-            await progressReceipt(connection.client, session, offer, start: true);
+            await progressReceipt(connection.client, session!, offer, start: true);
             if (mounted && input.text.trim() == raw) input.clear();
           } finally {
             if (mounted) {
               setState(() {
                 links.add(link);
-                positions[link] = messages.length;
+                positions[link] = _displayCount();
               });
             }
           }
+          return;
+        }
+        if (session == null || session.isEmpty) {
+          setState(() => error = l.museOffline);
           return;
         }
         final state = ref.read(chatProvider(session));
@@ -324,65 +454,133 @@ class _ConversationState extends ConsumerState<_Conversation> {
                 deliveryAllowed: () => current(connection),
               );
           if (!sent) throw StateError('unverified');
+          final prefs = await SharedPreferences.getInstance();
+          if (!await prefs.remove(pendingKey)) throw StateError('mapping');
+          pendingRequestId = null;
+          pendingGoal = null;
         }
         if (mounted && !query && input.text.trim() == raw) input.clear();
         return;
       }
 
-      // Use the existing DSH model channel, never a Work prompt. Only turns
-      // authored in this open chat are context. No transcript or receipt import.
-      final client = connection.client;
-      final generation = client.mux.generation;
-      bool currentChat() => current(connection) && identical(client.mux.generation, generation);
-      final explicit = await ref.read(museModelPreferenceProvider(museModelHostKey(host)).future);
-      if (!currentChat()) return;
-      final cap = await museChatCapability(
-        client: client,
-        companion: ref.read(companionSessionsProvider.notifier),
-        workSession: session,
-        explicit: explicit,
-        current: currentChat,
-      );
-      if (!currentChat()) return;
-      if (cap == null || !cap.agentSupported) {
-        setState(() => error = l.museChatUnavailable);
-        return;
-      }
-      final random = Random.secure();
-      final result = await client.callCompanionAgent(
-        cap,
-        requestId: base64Url.encode(List.generate(18, (_) => random.nextInt(256))),
-        input: CompanionAgentInput(
-          system: 'You are 知遥. Chat only. You cannot perform work or use tools.',
-          messages: [
-            for (final (mine, text) in messages) {'role': mine ? 'user' : 'assistant', 'content': text},
-            {'role': 'user', 'content': raw},
-          ],
-          tools: const [],
-        ),
-        maxTokens: 1600,
-        abort: abort,
-        onDispatchUncertain: () {},
-        onSent: () {},
-        onUsage: (_) {},
-        onText: (_) {},
-      );
-      if (!currentChat()) return;
-      final message = result.message;
-      if (!result.complete || message == null || message['stopReason'] != 'end_turn') throw StateError('incomplete');
-      final reply = [
-        for (final block in message['content'] as List)
-          if (block['type'] == 'text') block['text'] as String,
-      ].join('\n');
-      if (reply.trim().isEmpty) throw StateError('empty');
-      setState(() {
-        messages.addAll([(true, raw), (false, reply)]);
-        if (input.text.trim() == raw) input.clear();
-      });
+      await _sendToChat(raw, connection, host);
     } on Object {
       if (mounted) setState(() => error = work ? l.museUnknown : l.museError);
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Stable reference for a Chat-originated Work task: the DSH Chat session
+  /// when available, otherwise the selected Work session (legacy path).
+  Future<String?> _chatReference(HostConnection connection) async {
+    if (_chatSessionId != null && _chatSessionId!.isNotEmpty) return _chatSessionId;
+    if (await museDshChatAvailable(connection.client)) {
+      if (!mounted) return null;
+      final id = await ensureMuseChatSession(
+        connection.client,
+        storageKey: chatStorageKey,
+        current: () => mounted && identical(ref.read(activeConnectionProvider).asData?.value, connection),
+      );
+      if (!mounted) return null;
+      if (_chatSessionId != id) _attachChatSession(id);
+      return id;
+    }
+    return widget.session;
+  }
+
+  /// Ordinary Chat. Plan B uses a real DSH session with the no-tool
+  /// `dsh-go-companion` preset; hosts without it keep the auxiliary path.
+  Future<void> _sendToChat(String raw, HostConnection connection, HostRef host) async {
+    final client = connection.client;
+    final generation = client.mux.generation;
+    bool currentChat() => current(connection) && identical(client.mux.generation, generation);
+    if (await museDshChatAvailable(client)) {
+      if (!currentChat()) return;
+      final sessionId = await ensureMuseChatSession(
+        client,
+        storageKey: chatStorageKey,
+        current: currentChat,
+      );
+      if (!currentChat() || !mounted) return;
+      if (_chatSessionId != sessionId || !_dshChat) _attachChatSession(sessionId);
+      final explicit = await ref.read(museModelPreferenceProvider(museModelHostKey(host)).future);
+      if (!currentChat()) return;
+      if (explicit != null) {
+        await client.setModel(
+          sessionId,
+          provider: explicit.provider,
+          model: explicit.model,
+          reasoningEffort: explicit.reasoningEffort,
+        );
+        if (!currentChat()) return;
+      }
+      final ok = await ref.read(chatProvider(sessionId).notifier).send(
+        raw,
+        verbatim: true,
+        deliveryAllowed: currentChat,
+      );
+      if (!ok) throw StateError('chat send failed');
+      if (mounted && input.text.trim() == raw) input.clear();
+      return;
+    }
+
+    // Fallback: the existing auxiliary companion channel on older Hosts.
+    final explicit = await ref.read(museModelPreferenceProvider(museModelHostKey(host)).future);
+    if (!currentChat()) return;
+    final cap = await museChatCapability(
+      client: client,
+      companion: ref.read(companionSessionsProvider.notifier),
+      workSession: widget.session,
+      explicit: explicit,
+      current: currentChat,
+    );
+    if (!currentChat()) return;
+    if (cap == null || !cap.agentSupported) {
+      setState(() => error = context.l10n.museChatUnavailable);
+      return;
+    }
+    final random = Random.secure();
+    final result = await client.callCompanionAgent(
+      cap,
+      requestId: base64Url.encode(List.generate(18, (_) => random.nextInt(256))),
+      input: CompanionAgentInput(
+        system: 'You are 知遥. Chat only. You cannot perform work or use tools.',
+        messages: [
+          for (final (mine, text) in messages) {'role': mine ? 'user' : 'assistant', 'content': text},
+          {'role': 'user', 'content': raw},
+        ],
+        tools: const [],
+      ),
+      maxTokens: 1600,
+      abort: abort,
+      onDispatchUncertain: () {},
+      onSent: () {},
+      onUsage: (_) {},
+      onText: (_) {},
+    );
+    if (!currentChat()) return;
+    final message = result.message;
+    if (!result.complete || message == null || message['stopReason'] != 'end_turn') throw StateError('incomplete');
+    final reply = [
+      for (final block in message['content'] as List)
+        if (block['type'] == 'text') block['text'] as String,
+    ].join('\n');
+    if (reply.trim().isEmpty) throw StateError('empty');
+    setState(() {
+      messages.addAll([(true, raw), (false, reply)]);
+      if (input.text.trim() == raw) input.clear();
+    });
+  }
+
+  Future<void> _stopChat() async {
+    final connection = ref.read(activeConnectionProvider).asData?.value;
+    final id = _chatSessionId;
+    if (connection == null || id == null) return;
+    try {
+      await connection.client.cancel(id);
+    } on Object {
+      // The next state refresh shows the real turn status.
     }
   }
 
@@ -391,6 +589,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final l = context.l10n;
     final colors = Theme.of(context).colorScheme;
     final pet = ref.watch(petPagePackProvider(petPageChat));
+    final chatState = _dshChat && _chatSessionId != null ? ref.watch(chatProvider(_chatSessionId!)) : null;
+    final display = chatState == null ? messages : _dshDisplay(chatState);
+    final running = chatState?.running ?? false;
+    final shownError = error ?? chatState?.error;
     ref.listen(homeTabProvider, (_, next) {
       if (next != HomeTab.companion) focus.unfocus();
     });
@@ -433,51 +635,57 @@ class _ConversationState extends ConsumerState<_Conversation> {
                 ],
               ),
               Expanded(
-                child: messages.isEmpty && links.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(32),
-                          child: Text(l.museHint, textAlign: TextAlign.center),
-                        ),
-                      )
-                    : ListView(
-                        reverse: true,
-                        padding: const EdgeInsets.all(12),
-                        children: [
-                          for (var i = messages.length; i >= 0; i--) ...[
-                            if (widget.session case final session?)
-                              for (final link in links.reversed)
-                                if ((positions[link] ?? 0) == i)
-                                  if (link.startsWith('P'))
-                                    MuseProgressCard(key: ValueKey(link), session: session, link: link.substring(1))
-                                  else if (link.startsWith('T'))
-                                    MuseTaskCard(key: ValueKey(link), session: session, taskId: link.substring(1))
-                                  else
-                                    MuseWorkCard(
-                                      key: ValueKey(link),
-                                      session: session,
-                                      request: link.substring(1),
-                                      dispatched: link.startsWith('W'),
+                child: chatState?.loading == true && display.isEmpty && links.isEmpty
+                    ? const Center(child: CircularProgressIndicator())
+                    : display.isEmpty && links.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(32),
+                              child: Text(l.museHint, textAlign: TextAlign.center),
+                            ),
+                          )
+                        : ListView(
+                            reverse: true,
+                            padding: const EdgeInsets.all(12),
+                            children: [
+                              for (var i = display.length; i >= 0; i--) ...[
+                                for (final link in links.reversed)
+                                  if ((positions[link] ?? display.length) == i)
+                                    if (link.startsWith('T'))
+                                      MuseTaskCard(
+                                        key: ValueKey(link),
+                                        session: widget.session ?? _chatSessionId ?? '',
+                                        taskId: link.substring(1),
+                                      )
+                                    else if (widget.session case final session?)
+                                      if (link.startsWith('P'))
+                                        MuseProgressCard(key: ValueKey(link), session: session, link: link.substring(1))
+                                      else
+                                        MuseWorkCard(
+                                          key: ValueKey(link),
+                                          session: session,
+                                          request: link.substring(1),
+                                          dispatched: link.startsWith('W'),
+                                        ),
+                                if (i > 0)
+                                  Align(
+                                    alignment: display[i - 1].$1 ? Alignment.centerRight : Alignment.centerLeft,
+                                    child: Container(
+                                      margin: const EdgeInsets.symmetric(vertical: 5),
+                                      padding: const EdgeInsets.all(14),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(18),
+                                        color: display[i - 1].$1 ? colors.primaryContainer : colors.surfaceContainerHigh,
+                                      ),
+                                      child: SelectableText(display[i - 1].$2),
                                     ),
-                            if (i > 0)
-                              Align(
-                                alignment: messages[i - 1].$1 ? Alignment.centerRight : Alignment.centerLeft,
-                                child: Container(
-                                  margin: const EdgeInsets.symmetric(vertical: 5),
-                                  padding: const EdgeInsets.all(14),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(18),
-                                    color: messages[i - 1].$1 ? colors.primaryContainer : colors.surfaceContainerHigh,
                                   ),
-                                  child: SelectableText(messages[i - 1].$2),
-                                ),
-                              ),
-                          ],
-                        ],
-                      ),
+                              ],
+                            ],
+                          ),
               ),
-              if (error != null) Text(error!, style: TextStyle(color: colors.error)),
-              if (busy) const LinearProgressIndicator(),
+              if (shownError != null) Text(shownError, style: TextStyle(color: colors.error)),
+              if (busy || running) const LinearProgressIndicator(),
               Wrap(
                 alignment: WrapAlignment.center,
                 children: [
@@ -514,7 +722,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
                           controller: input,
                           focusNode: focus,
                           connected: true,
-                          running: false,
+                          running: running,
                           busy: busy,
                           sessionReady: ready,
                           // Use the same responsive two-row geometry as Work and wire the
@@ -527,7 +735,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
                               ? const MuseChatModelPill()
                               : null,
                           onSend: send,
-                          onStop: () {},
+                          onStop: running ? () => unawaited(_stopChat()) : () {},
                           sendSound: false,
                           maxLines: Composer.linesFor(context),
                           keyboardInset: MediaQuery.viewInsetsOf(context)

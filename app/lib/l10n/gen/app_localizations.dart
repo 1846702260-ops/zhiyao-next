@@ -32799,7 +32799,7 @@ abstract class L10n {
   /// No description provided for @museHint.
   ///
   /// In zh, this message translates to:
-  /// **'聊天不调用工具。用「工作：」开头发工作请求。'**
+  /// **'聊天不调用工具；看起来像交办的消息会先确认再交给 Work。'**
   String get museHint;
 
   /// No description provided for @museOffline.
@@ -32879,6 +32879,18 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'工作：'**
   String get museWorkPrefix;
+
+  /// No description provided for @museNaturalConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条消息看起来像交办任务。要交给 Work 执行吗？'**
+  String get museNaturalConfirm;
+
+  /// No description provided for @museKeepChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'留在 Chat'**
+  String get museKeepChat;
 
   /// No description provided for @navAppearanceEffects.
   ///
