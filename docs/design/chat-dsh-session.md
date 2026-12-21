@@ -76,6 +76,14 @@
 - nanoMuse `harness/dsh-nanomuse/package.json`：`"license": "GPL-3.0-or-later"`；仓库根 `LICENSE` 为 GPLv3 全文。
 - `zhiyao-next` 自身为 AGPL-3.0（`LICENSE`、README）。AGPLv3 §13 允许与 GPLv3 作品组合；但**若以后复制代码**，仍需：保留 nanoMuse 的 GPL-3.0-or-later 许可与版权声明、标明修改、为组合作品提供对应源码、更新 `THIRD_PARTY_NOTICES.md` 与 App 内开源许可页，并核对分发渠道（尤其 iOS/App Store 的 DRM/安装信息条款）是否满足 GPLv3/AGPLv3。**本候选未复制 nanoMuse 代码，因此不产生新的代码分发义务**；清单仅作为机制参考。
 
+## 4.5 与 D 侧回执的衔接（重要）
+
+D 的隔离回执 `7918591367` 用 `dsh-go-companion-full` 验证了 MemOS Chat 捕获/召回，并指出：`dsh-go-bridge` 仍暴露旧 companion memory 端点（会读写 `$DSH_HOME/companion/state.json`），`dsh-go-companion-full` 的人设提示仍让模型使用未注册的 `companion_remember`。E 侧本轮的处理与剩余缺口：
+
+- **新 Chat tab 路径**：使用 `dsh-go-companion`（只有人设、没有工具），不调用 `/dsh-go/v1/companion` 旧记忆端点，也不走 `callCompanionAgent` 辅助通道（该通道仅在旧 Host 无新预设时回退）。因此 Plan B Host 上 Chat tab 的普通对话不写旧 companion 记忆。
+- **未验**：D 的 MemOS 证据基于 `dsh-go-companion-full`，不是 E 实际使用的 `dsh-go-companion`。官方 MemOS 插件是否对 `dsh-go-companion` 同样自动捕获/召回，需 D 在隔离 profile 用该预设复验，或确认插件对所有 Agent 会话全局生效。
+- **仍存在的旧路径**：`CompanionPage`（伙伴小屋完整房间）、旧 `dsh-go-companion-full` 人设与旧 companion memory 端点仍保留在桥/旧房间中；若在 Plan B 中继续使用，会与“唯一记忆真源=MemOS”冲突。E 不擅自删除旧房间或改桥（会扩大本轮范围）；需 D/知遥决定在 Plan B profile 中禁用/改道旧 companion memory 并清理 `companion_remember` 人设提示，完成前不能对外宣称全应用唯一记忆真源。
+
 ## 5. 验证与未验
 
 - 已跑（本机 Flutter 3.47.7 / Dart 3.13.5，隔离测试字体）：
