@@ -1,4 +1,4 @@
-// DSH-session-backed Chat (ZY-CORE-AUDIT-01 plan B).
+// DSH-session-backed Chat.
 //
 // Chat is a real DSH session with the bridge's no-tool `dsh-go-companion`
 // preset, so it shares the same DSH core, model routing and profile memory
@@ -13,17 +13,38 @@ import '../../state/sessions_state.dart' show chatSessionTitlePrefix;
 /// The bridge's Chat-only preset: persona, no tools.
 const museChatPresetId = 'dsh-go-companion';
 
-/// Whether this Host exposes the no-tool Chat preset. A failed probe means
-/// "not supported here" and the caller keeps the legacy path.
-Future<bool> museDshChatAvailable(DshClient client) async {
+/// What the preset probe learned about the no-tool Chat preset on this Host.
+enum MuseChatSupport {
+  /// The preset exists and is not broken.
+  available,
+
+  /// The Host answered without a usable preset (an older Host).
+  absent,
+
+  /// The probe itself failed. This is not "absent": falling back to the
+  /// auxiliary path here would report a Chat reply from a different channel.
+  unknown,
+}
+
+Future<MuseChatSupport> museDshChatSupport(DshClient client) async {
   try {
     final presets = await client.listAgentPresets();
     final preset = presets.where((p) => p.id == museChatPresetId).firstOrNull;
-    return preset != null && preset.broken == null;
-  } catch (_) {
-    return false;
+    return preset != null && preset.broken == null ? MuseChatSupport.available : MuseChatSupport.absent;
+  } on Object catch (error) {
+    // A Host that does not export the endpoint is an older Host; any other
+    // failure is real and must not be papered over with the auxiliary path.
+    return client.isOptionalEndpointAbsent(error, 'agentPresets/list')
+        ? MuseChatSupport.absent
+        : MuseChatSupport.unknown;
   }
 }
+
+/// Whether this Host exposes the no-tool Chat preset. A failed probe means
+/// "not supported here" and the caller keeps the legacy path. Callers that must
+/// not silently take that path use [museDshChatSupport] instead.
+Future<bool> museDshChatAvailable(DshClient client) async =>
+    (await museDshChatSupport(client)) == MuseChatSupport.available;
 
 /// Resume the persisted Chat session, or create one with [museChatPresetId].
 ///

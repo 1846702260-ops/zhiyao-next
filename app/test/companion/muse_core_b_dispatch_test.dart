@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
@@ -18,10 +19,28 @@ import '../support/companion_notes_peer.dart';
 
 const _chatSession = 'chat-0';
 const _taskId = 'muse-TestTask0000000001';
+const _requestId = 'chatreq-12345678';
+const _goal = '帮我整理一下项目结构';
+final _hostKey = jsonEncode([HostRef.local.kind.name, HostRef.local.id]);
+
+Map<String, dynamic> _task({required String requestId, String status = 'completed', String? summary = 'done summary'}) => {
+  'taskId': _taskId,
+  'requestId': requestId,
+  'chat': {'sessionId': _chatSession},
+  'goal': _goal,
+  'status': status,
+  'outcome': status == 'completed' ? 'completed' : null,
+  'pendingInput': [],
+  'work': {'sessionId': 'session-abc', 'link': 'dsh-work://session/session-abc', 'created': true},
+  'receipt': summary == null ? null : {'summary': summary, 'seq': 2, 'at': 1},
+};
 
 class _CoreBRoute extends HostModelRoute {
   final posts = <Map<String, dynamic>>[];
   final gets = <String>[];
+  final lists = <Uri>[];
+  final tasks = <Map<String, dynamic>>[];
+  bool failCapabilities = false;
 
   ({int status, String contentType, Stream<List<int>> body}) _json(Object value, {int status = 200}) => (
     status: status,
@@ -60,45 +79,55 @@ class _CoreBRoute extends HostModelRoute {
       }
     }
     if (method == 'GET' && uri.path == '/dsh-go/v1/capabilities') {
+      if (failCapabilities) return _json({'error': 'unavailable'}, status: 500);
       return _json({'v': 1, 'bridge': '0.4.0', 'capabilities': ['muse-tasks']});
     }
     if (method == 'POST' && uri.path == '/dsh-go/v1/muse/tasks') {
       final request = Map<String, dynamic>.from(body ?? const {});
       posts.add(request);
-      return _json({
-        'v': 1,
-        'task': {
-          'taskId': _taskId,
-          'requestId': request['requestId'],
-          'chat': request['chat'],
-          'goal': request['goal'],
-          'status': 'running',
-          'outcome': null,
-          'pendingInput': [],
-          'work': {'sessionId': 'session-abc', 'link': 'dsh-work://session/session-abc', 'created': true},
-          'receipt': null,
-        },
-      }, status: 201);
+      return _json({'v': 1, 'task': _task(requestId: request['requestId'] as String, status: 'running', summary: null)},
+        status: 201);
     }
     if (method == 'GET' && uri.path == '/dsh-go/v1/muse/tasks/$_taskId') {
       gets.add(uri.path);
-      return _json({
-        'v': 1,
-        'task': {
-          'taskId': _taskId,
-          'requestId': 'chatreq-12345678',
-          'chat': {'sessionId': _chatSession},
-          'goal': '帮我整理一下项目结构',
-          'status': 'completed',
-          'outcome': 'completed',
-          'pendingInput': [],
-          'work': {'sessionId': 'session-abc', 'link': 'dsh-work://session/session-abc', 'created': true},
-          'receipt': {'summary': 'done summary', 'seq': 2, 'at': 1},
-        },
-      });
+      return _json({'v': 1, 'task': tasks.isEmpty ? _task(requestId: _requestId) : tasks.first});
+    }
+    if (method == 'GET' && uri.path == '/dsh-go/v1/muse/tasks') {
+      lists.add(uri);
+      return _json({'v': 1, 'tasks': tasks});
     }
     return super.answerUri(method, uri, body);
   }
+}
+
+Future<void> _open(
+  WidgetTester tester,
+  _CoreBRoute route,
+  FakeChatController sender,
+  ValueNotifier<(CompanionDrawerAction, int)> action,
+) async {
+  final client = DshClient(hostModelConnection(route));
+  addTearDown(client.close);
+  await tester.pumpWidget(
+    testApp(
+      Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+      overrides: [
+        settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
+        activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
+        currentSessionProvider.overrideWith(() => FixedSession('project-A')),
+        chatProvider.overrideWith2((_) => sender),
+      ],
+    ),
+  );
+  await pumpFrames(tester);
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  await pumpFrames(tester);
+  await tester.pump(const Duration(milliseconds: 500));
+  await pumpFrames(tester);
+  await tester.pump(const Duration(seconds: 1));
+  await pumpFrames(tester);
 }
 
 void main() {
@@ -106,46 +135,74 @@ void main() {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({});
     final route = _CoreBRoute();
-    final client = DshClient(hostModelConnection(route));
-    addTearDown(client.close);
-    final connection = HostConnection(client: client, isLocal: true);
     final sender = FakeChatController(
       _chatSession,
       const ChatState(loading: false, connection: DshConnectionState.connected),
     );
     final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
-    await tester.pumpWidget(
-      testApp(
-        Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
-        overrides: [
-          settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
-          activeConnectionProvider.overrideWithValue(AsyncData(connection)),
-          currentSessionProvider.overrideWith(() => FixedSession('project-A')),
-          chatProvider.overrideWith2((_) => sender),
-        ],
-      ),
-    );
-    await pumpFrames(tester);
+    await _open(tester, route, sender, action);
 
-    await tester.enterText(find.byType(TextField), '帮我整理一下项目结构');
+    await tester.enterText(find.byType(TextField), _goal);
     tester.widget<Composer>(find.byType(Composer)).onSend();
-    await pumpFrames(tester);
-    await tester.pump(const Duration(milliseconds: 500));
-    await pumpFrames(tester);
+    await _settle(tester);
     await tester.tap(find.byKey(const ValueKey('muse-confirm')));
-    await pumpFrames(tester);
-    await tester.pump(const Duration(milliseconds: 500));
-    await pumpFrames(tester);
-    await tester.pump(const Duration(seconds: 1));
-    await pumpFrames(tester);
+    await _settle(tester);
 
     expect(route.posts, hasLength(1));
-    expect(route.posts.single['goal'], '帮我整理一下项目结构');
+    expect(route.posts.single['goal'], _goal);
     expect((route.posts.single['chat'] as Map)['sessionId'], _chatSession);
     expect(route.posts.single['work'], isEmpty);
     expect(sender.sent, isEmpty);
     expect(route.gets, isNotEmpty);
     expect(find.text('done summary'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a task the Host already accepted comes back after reopen with the same taskId', (tester) async {
+    usePhoneView(tester);
+    final pendingKey = 'muse.work.pending.v1.$_hostKey';
+    SharedPreferences.setMockInitialValues({
+      'muse.chat.session.v1.$_hostKey': _chatSession,
+      pendingKey: jsonEncode({'requestId': _requestId, 'goal': _goal}),
+    });
+    final route = _CoreBRoute()..tasks.add(_task(requestId: _requestId, summary: 'recovered summary'));
+    final sender = FakeChatController(
+      _chatSession,
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    await _settle(tester);
+
+    expect(route.lists, isNotEmpty);
+    expect(route.posts, isEmpty);
+    expect(find.text('recovered summary'), findsOneWidget);
+    expect(find.textContaining(_taskId), findsOneWidget);
+    // The confirmed request id is spent: a later confirmation is a new task.
+    expect((await SharedPreferences.getInstance()).getString(pendingKey), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a failed capability probe never reports the legacy path as success', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({});
+    final route = _CoreBRoute()..failCapabilities = true;
+    final sender = FakeChatController(
+      _chatSession,
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+
+    await tester.enterText(find.byType(TextField), _goal);
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    await tester.tap(find.byKey(const ValueKey('muse-confirm')));
+    await _settle(tester);
+
+    expect(route.posts, isEmpty);
+    expect(sender.sent, isEmpty);
+    expect(find.textContaining('未自动重发'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

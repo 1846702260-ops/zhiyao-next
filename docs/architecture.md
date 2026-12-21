@@ -309,6 +309,8 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
   - [`docs/design/harmonyos/README.md`](design/harmonyos/README.md) — 鸿蒙宿主、运行时、平台通道与语音专题总索引
 - **伙伴、社交、酒馆与桌宠**：
   - [`docs/design/companion.md`](design/companion.md) — 伙伴小屋、记忆、通知留意、常驻与适配契约
+  - [`docs/design/muse-tasks-bridge.md`](design/muse-tasks-bridge.md) — Chat→Work 任务桥接的宿主侧契约（提交/查询/幂等/回执）
+  - [`docs/design/chat-dsh-session.md`](design/chat-dsh-session.md) — 三页 Chat 的 DSH 会话接线、自然语言交办确认与重开找回
   - [`docs/design/companion-social.md`](design/companion-social.md) — 伙伴门廊社交、盲信箱与串门协议
   - [`docs/design/whale-island.md`](design/whale-island.md) — 鲸屿 3D 盒庭与认领机制
   - [`docs/design/roleplay.md`](design/roleplay.md) — 酒馆 Roleplay 兼容、代理与界面规格

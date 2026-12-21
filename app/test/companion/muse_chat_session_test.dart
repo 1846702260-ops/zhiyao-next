@@ -21,6 +21,7 @@ import '../support/companion_notes_peer.dart';
 class _PresetRoute extends HostModelRoute {
   _PresetRoute(this.presets);
   final List<AgentPresetInfo> presets;
+  bool fail = false;
 
   @override
   ({int status, String contentType, Stream<List<int>> body}) answerUri(
@@ -30,6 +31,20 @@ class _PresetRoute extends HostModelRoute {
   ) {
     if (method == 'POST' && uri.path == '/api/agentPresets/list') {
       final rpcId = body?['rpcId'] as String?;
+      if (fail) {
+        return (
+          status: 200,
+          contentType: 'application/json',
+          body: Stream.value(utf8.encode(jsonEncode({
+            'type': 'server-response',
+            'rpcId': rpcId,
+            'result': {
+              'ok': false,
+              'error': {'code': 'gateway/internal', 'message': 'unavailable'},
+            },
+          }))),
+        );
+      }
       final value = {
         'type': 'server-response',
         'rpcId': rpcId,
@@ -53,9 +68,10 @@ class _PresetRoute extends HostModelRoute {
 }
 
 class _PresetHost extends DshClient {
-  _PresetHost({List<AgentPresetInfo> presets = const [AgentPresetInfo(id: museChatPresetId)]})
-    : super(hostModelConnection(_PresetRoute(presets)));
+  _PresetHost({List<AgentPresetInfo> presets = const [AgentPresetInfo(id: museChatPresetId)], this.fail = false})
+    : super(hostModelConnection(_PresetRoute(presets)..fail = fail));
 
+  final bool fail;
   final created = <String>[];
   final projectionsById = <String, SessionProjections>{};
 
@@ -103,18 +119,25 @@ void main() {
 
   test('DSH Chat capability requires the no-tool preset and is not broken', () async {
     final host = _PresetHost();
-    expect(await museDshChatAvailable(host), isTrue);
+    expect(await museDshChatSupport(host), MuseChatSupport.available);
     await host.close();
 
     final broken = _PresetHost(
       presets: const [AgentPresetInfo(id: museChatPresetId, broken: 'missing plugin')],
     );
-    expect(await museDshChatAvailable(broken), isFalse);
+    expect(await museDshChatSupport(broken), MuseChatSupport.absent);
     await broken.close();
 
     final none = _PresetHost(presets: const []);
-    expect(await museDshChatAvailable(none), isFalse);
+    expect(await museDshChatSupport(none), MuseChatSupport.absent);
     await none.close();
+
+    // A failed probe is not an old Host: the caller must not take the
+    // auxiliary path and report it as a Chat reply.
+    final failed = _PresetHost(fail: true);
+    expect(await museDshChatSupport(failed), MuseChatSupport.unknown);
+    expect(await museDshChatAvailable(failed), isFalse);
+    await failed.close();
   });
 
   test('Chat session is created once, persisted, and never adopts a Work session', () async {

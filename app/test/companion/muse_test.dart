@@ -94,6 +94,24 @@ class _Lanes extends _Binding {
   }) async => CompanionBinding(forceSession ?? lanes.putIfAbsent(sourceKey, () => 'chat-${lanes.length}'));
 }
 
+/// A Host without the Chat preset and without the muse-tasks bridge: both
+/// routes answer 404, as an older Host does.
+class _LegacyRoute extends HostModelRoute {
+  @override
+  ({int status, String contentType, Stream<List<int>> body}) answerUri(
+    String method, Uri uri, Map<String, Object?>? body,
+  ) {
+    if (uri.path == '/api/agentPresets/list' || uri.path == '/dsh-go/v1/capabilities') {
+      return (
+        status: 404,
+        contentType: 'application/json',
+        body: Stream.value(utf8.encode('{"error":{"code":"route-not-found"}}')),
+      );
+    }
+    return super.answerUri(method, uri, body);
+  }
+}
+
 class _ModelChoiceRoute extends HostModelRoute {
   final active = <String, ModelSelection>{};
   final changed = <String>[];
@@ -280,7 +298,7 @@ void main() {
   });
   testWidgets('explicit work is submitted once, ordinary chat has no tools or prior archive', (tester) async {
     usePhoneView(tester);
-    final model = HostModelRoute()
+    final model = _LegacyRoute()
       ..model = () => MockClient.streaming((request, body) async {
         await body.drain<void>();
         final frames = [

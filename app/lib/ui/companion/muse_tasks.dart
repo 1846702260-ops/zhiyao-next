@@ -80,28 +80,47 @@ Object? _jsonBody(List<int> bytes) {
 DshConnection _connection(DshClient client) {
   if (!client.canReachDshGo) throw StateError('dsh-go unavailable');
   final connection = client.connection;
-  // The bridge is owner-authenticated over the local Host. Refuse remote
-  // hosts and custom Host headers, matching the existing muse_progress client.
-  if (!['127.0.0.1', '::1'].contains(connection.baseUri.host) ||
-      connection.hostHeader != null) {
+  // The bridge is owner-authenticated (Host login cookie + same-origin
+  // Origin). Loopback keeps working as before; a remote Host is accepted only
+  // over HTTPS with that owner cookie, so a goal and its receipt never travel
+  // in clear text or anonymously.
+  final loopback = ['127.0.0.1', '::1'].contains(connection.baseUri.host);
+  if (!loopback && (connection.baseUri.scheme != 'https' || !connection.hasCookie)) {
     throw StateError('scope');
   }
   return connection;
 }
 
-/// Whether the connected Host exposes the `muse-tasks` capability. Older
-/// Hosts simply lack the name and the Chat-side task affordance stays off.
-Future<bool> museTasksAvailable(DshClient client) async {
+/// What the capability probe learned about `muse-tasks` on this Host.
+enum MuseTasksSupport {
+  /// The Host declares the capability.
+  available,
+
+  /// The Host answered and does not declare it (an older bridge).
+  absent,
+
+  /// The probe itself failed. This is not "absent": falling back to the legacy
+  /// Work path here would report success for a task that never reached the
+  /// bridge.
+  unknown,
+}
+
+Future<MuseTasksSupport> museTasksSupport(DshClient client) async {
   try {
     final caps = await client.readDshGoBridgeCapabilities();
-    return caps != null && caps.capabilities.contains('muse-tasks');
+    if (caps == null) return MuseTasksSupport.absent;
+    return caps.capabilities.contains('muse-tasks') ? MuseTasksSupport.available : MuseTasksSupport.absent;
   } catch (_) {
-    // A failed capability probe (offline / older bridge / a host that answers
-    // GET with a non-capabilities payload) means "not supported here". Fall
-    // back to the legacy Work path instead of swallowing the confirmed offer.
-    return false;
+    return MuseTasksSupport.unknown;
   }
 }
+
+/// Whether the connected Host exposes the `muse-tasks` capability. Older
+/// Hosts simply lack the name and the Chat-side task affordance stays off.
+/// Callers that must not silently take the legacy path use
+/// [museTasksSupport] instead.
+Future<bool> museTasksAvailable(DshClient client) async =>
+    (await museTasksSupport(client)) == MuseTasksSupport.available;
 
 /// Validate one `task` object from the bridge into [MuseTask].
 MuseTask _task(Map<String, dynamic> map) {

@@ -69,10 +69,11 @@ class _ConversationState extends ConsumerState<_Conversation> {
   // One persisted idempotency key per confirmed work offer; reused on retry.
   String? pendingRequestId;
   String? pendingGoal;
-  // Plan B: the Chat tab's own DSH session (no tools) and its live state.
+  // The Chat tab's own DSH session (no tools) and its live state.
   String? _chatSessionId;
   bool _dshChat = false;
   ProviderSubscription<ChatState>? _chatSub;
+  final _recovered = <String>{};
   String get storageKey => 'muse.work.v1.${widget.scope}';
   String get chatStorageKey => 'muse.chat.session.v1.${widget.hostKey}';
   String get pendingKey => 'muse.work.pending.v1.${widget.hostKey}';
@@ -81,6 +82,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
   void initState() {
     super.initState();
     widget.parent.drawerAction.addListener(drawer);
+    ref.listenManual(activeConnectionProvider, (_, next) {
+      final connection = next.asData?.value;
+      if (connection != null) unawaited(_recoverTasks(connection));
+    });
     restore();
   }
 
@@ -115,6 +120,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
       if (savedChat != null && savedChat.isNotEmpty) {
         unawaited(_restoreDshChat(savedChat));
       }
+      // The connection may already be there before this state is ready, so no
+      // connection event would follow to drive the reopen recovery.
+      final connection = ref.read(activeConnectionProvider).asData?.value;
+      if (connection != null) unawaited(_recoverTasks(connection));
     } on Object {
       if (mounted) setState(() => error = context.l10n.museUnknown);
     }
@@ -124,7 +133,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   Future<void> _restoreDshChat(String sessionId) async {
     final connection = ref.read(activeConnectionProvider).asData?.value;
     if (connection == null || !mounted || _chatSessionId != null) return;
-    if (!await museDshChatAvailable(connection.client)) return;
+    if (await museDshChatSupport(connection.client) != MuseChatSupport.available) return;
     if (!mounted || _chatSessionId != null) return;
     try {
       final projections = await connection.client.projections(sessionId);
@@ -134,6 +143,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
     }
     if (!mounted || _chatSessionId != null) return;
     _attachChatSession(sessionId);
+    unawaited(_recoverTasks(connection));
   }
 
   void _attachChatSession(String sessionId) {
@@ -173,6 +183,51 @@ class _ConversationState extends ConsumerState<_Conversation> {
     return out;
   }
 
+  /// Reopen recovery: read the bridge's own task list for this Chat session, so
+  /// a task the Host already accepted comes back with the same taskId and is
+  /// never dispatched a second time. Read-only; a failure leaves the persisted
+  /// request id in place, which still makes the next confirmation idempotent.
+  Future<void> _recoverTasks(HostConnection connection) async {
+    final chatRef = _chatSessionId ?? widget.session;
+    if (!ready || !mounted || chatRef == null || chatRef.isEmpty || _recovered.contains(chatRef)) return;
+    try {
+      final support = await museTasksSupport(connection.client);
+      if (support != MuseTasksSupport.available) {
+        if (support == MuseTasksSupport.absent) _recovered.add(chatRef);
+        return;
+      }
+      final tasks = await listMuseTasks(
+        connection.client,
+        chatSessionId: chatRef,
+        scope: _dshChat ? null : widget.scope,
+      );
+      _recovered.add(chatRef);
+      if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
+      final found = [for (final task in tasks) 'T${task.taskId}'].where((link) => !links.contains(link)).toList();
+      // The confirmed goal reached the Host before the app left: its request id
+      // is spent, so a later confirmation of the same words is a new task.
+      final settled = pendingRequestId != null && tasks.any((task) => task.requestId == pendingRequestId);
+      if (found.isEmpty && !settled) return;
+      final prefs = await SharedPreferences.getInstance();
+      if (found.isNotEmpty && !await prefs.setStringList(storageKey, [...links, ...found])) return;
+      if (settled && !await prefs.remove(pendingKey)) return;
+      if (settled) {
+        pendingRequestId = null;
+        pendingGoal = null;
+      }
+      if (mounted) {
+        setState(() {
+          for (final link in found) {
+            links.add(link);
+            positions[link] = _displayCount();
+          }
+        });
+      }
+    } on Object {
+      // Not marked recovered: the next connection event tries again.
+    }
+  }
+
   @override
   void dispose() {
     widget.parent.drawerAction.removeListener(drawer);
@@ -200,6 +255,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
         pendingGoal = null;
         _chatSub?.close();
         _chatSub = null;
+        _recovered.clear();
         if (mounted) {
           setState(() {
             _chatSessionId = null;
@@ -308,12 +364,6 @@ class _ConversationState extends ConsumerState<_Conversation> {
     });
     try {
       if (work) {
-        final chatRef = await _chatReference(connection);
-        if (!mounted || !current(connection)) return;
-        if (chatRef == null || chatRef.isEmpty) {
-          setState(() => error = l.museOffline);
-          return;
-        }
         if ((check || fresh) && (session == null || session.isEmpty)) {
           setState(() => error = l.museOffline);
           return;
@@ -337,7 +387,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
                   ? l.museNaturalConfirm
                   : fresh
                   ? l.museFixedConfirm
-                  : l.museConfirm}\n\n${connection.label} · ${session ?? chatRef}${check ? '' : '\n\n${offer?.split(':').first ?? body}'}',
+                  : l.museConfirm}\n\n${connection.label}${session == null || session.isEmpty ? '' : ' · $session'}${check ? '' : '\n\n${offer?.split(':').first ?? body}'}',
             ),
             actions: [
               TextButton(
@@ -360,11 +410,18 @@ class _ConversationState extends ConsumerState<_Conversation> {
           return;
         }
         if (choice != 'work') return;
-        // D-side muse-tasks bridge (ZY-MUSE-MVP-01): an explicit or
-        // natural-language work offer becomes a real DSH Work task through the
-        // bridge. `check`/`fresh` are read-only progress queries and keep
-        // their existing path below.
+        // An explicit or natural-language work offer becomes a real DSH Work
+        // task through the muse-tasks bridge. `check`/`fresh` are read-only
+        // progress queries and keep their existing path below.
         if (!check && offer == null && body.isNotEmpty) {
+          // The Chat session is only created or attached once the person has
+          // confirmed; a cancelled offer leaves the Host untouched.
+          final chatRef = await _chatReference(connection);
+          if (!mounted || !current(connection)) return;
+          if (chatRef == null || chatRef.isEmpty) {
+            setState(() => error = l.museOffline);
+            return;
+          }
           // One idempotency key per confirmation; reused on every retry,
           // including across an app restart for the same goal.
           if (pendingRequestId == null || pendingGoal != body) {
@@ -375,15 +432,19 @@ class _ConversationState extends ConsumerState<_Conversation> {
               throw StateError('mapping');
             }
           }
-          final taskId = await dispatchMuseTask(
-            connection.client,
-            requestId: pendingRequestId!,
-            chatSessionId: chatRef,
-            chatScope: _dshChat ? null : widget.scope,
-            goal: body,
-          );
-          if (taskId != null) {
-            final link = 'T$taskId';
+          final support = await museTasksSupport(connection.client);
+          // A failed probe is not "old Host": reporting the legacy path as
+          // success would hide that the confirmed goal never reached the bridge.
+          if (support == MuseTasksSupport.unknown) throw StateError('muse-tasks probe failed');
+          if (support == MuseTasksSupport.available) {
+            final submitted = await submitMuseTask(
+              connection.client,
+              requestId: pendingRequestId!,
+              chatSessionId: chatRef,
+              chatScope: _dshChat ? null : widget.scope,
+              goal: body,
+            );
+            final link = 'T${submitted.task.taskId}';
             final prefs = await SharedPreferences.getInstance();
             if (!current(connection)) return;
             if (!await prefs.setStringList(storageKey, [...links, link])) throw StateError('mapping');
@@ -475,7 +536,9 @@ class _ConversationState extends ConsumerState<_Conversation> {
   /// when available, otherwise the selected Work session (legacy path).
   Future<String?> _chatReference(HostConnection connection) async {
     if (_chatSessionId != null && _chatSessionId!.isNotEmpty) return _chatSessionId;
-    if (await museDshChatAvailable(connection.client)) {
+    final support = await museDshChatSupport(connection.client);
+    if (support == MuseChatSupport.unknown) throw StateError('chat preset probe failed');
+    if (support == MuseChatSupport.available) {
       if (!mounted) return null;
       final id = await ensureMuseChatSession(
         connection.client,
@@ -484,18 +547,21 @@ class _ConversationState extends ConsumerState<_Conversation> {
       );
       if (!mounted) return null;
       if (_chatSessionId != id) _attachChatSession(id);
+      unawaited(_recoverTasks(connection));
       return id;
     }
     return widget.session;
   }
 
-  /// Ordinary Chat. Plan B uses a real DSH session with the no-tool
-  /// `dsh-go-companion` preset; hosts without it keep the auxiliary path.
+  /// Ordinary Chat: a real DSH session with the no-tool `dsh-go-companion`
+  /// preset; hosts without it keep the auxiliary path.
   Future<void> _sendToChat(String raw, HostConnection connection, HostRef host) async {
     final client = connection.client;
     final generation = client.mux.generation;
     bool currentChat() => current(connection) && identical(client.mux.generation, generation);
-    if (await museDshChatAvailable(client)) {
+    final support = await museDshChatSupport(client);
+    if (support == MuseChatSupport.unknown) throw StateError('chat preset probe failed');
+    if (support == MuseChatSupport.available) {
       if (!currentChat()) return;
       final sessionId = await ensureMuseChatSession(
         client,
@@ -504,6 +570,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
       );
       if (!currentChat() || !mounted) return;
       if (_chatSessionId != sessionId || !_dshChat) _attachChatSession(sessionId);
+      unawaited(_recoverTasks(connection));
       final explicit = await ref.read(museModelPreferenceProvider(museModelHostKey(host)).future);
       if (!currentChat()) return;
       if (explicit != null) {

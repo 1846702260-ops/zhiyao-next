@@ -187,6 +187,15 @@ class HostModelRoute {
 DshConnection hostModelConnection(HostModelRoute route) =>
     DshConnection(Uri.parse('http://127.0.0.1:9'), httpClient: _MemoryHttpClient(route));
 
+/// The same in-memory connection for a Host that is not plain loopback (a
+/// Cloud Host's HTTPS origin, Host header and owner cookie).
+DshConnection hostModelConnectionAs(
+  HostModelRoute route,
+  Uri baseUri, {
+  String? hostHeader,
+  DshCookie? cookie,
+}) => DshConnection(baseUri, hostHeader: hostHeader, cookie: cookie, httpClient: _MemoryHttpClient(route));
+
 class _MemoryHttpClient implements HttpClient {
   _MemoryHttpClient(this.route);
   final HostModelRoute route;

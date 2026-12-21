@@ -65,6 +65,29 @@ deployment, paid builds, release, or device acceptance.
 - `MuseTaskCard` still reads only the bridge's live `status`, `pendingApproval`
   and `receipt`; it never approves or fabricates progress. "View Work" opens the
   real Work session returned by the bridge.
+- The Chat session is created or attached only after the person confirms, so a
+  cancelled offer leaves the Host untouched.
+
+### 2.3 Which Hosts a Work offer may reach
+
+- The bridge client accepts a loopback Host as before. A remote Host is accepted
+  only over HTTPS with the owner login cookie; clear-text and anonymous remote
+  Hosts are refused before any request.
+- The capability probe is three-state: `available`, `absent` (the Host answered
+  without `muse-tasks` / without the Chat preset, or does not export the preset
+  endpoint) and `unknown` (the probe itself failed). `unknown` is never treated
+  as an old Host: the offer shows an error instead of taking the legacy path,
+  so a confirmed goal can never be reported as done when it never reached the
+  bridge.
+
+### 2.4 Reopen recovery
+
+- After a restart the Chat reads the bridge's own task list for its Chat session
+  and renders the cards again with the same `taskId`. This is read-only, so a
+  task the Host already accepted is never dispatched twice.
+- When the recovered list contains the persisted `requestId`, that key is
+  cleared: the confirmed goal already landed, and a later confirmation of the
+  same words is a new task.
 
 ## 3. Reversible migration
 
