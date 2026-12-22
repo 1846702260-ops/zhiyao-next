@@ -1,5 +1,5 @@
 // This context is mounted only by the companion-full preset.
-import { companionFullRules, renderCompanionProfile } from './full-persona.js';
+import { companionFullRules, companionFullRulesWithoutMemory, renderCompanionProfile } from './full-persona.js';
 export const name = 'dsh-go-companion-full-context';
 export const inject = ['systemPrompt'];
 
@@ -9,9 +9,11 @@ export const phoneMemoryRules = `companion_memory 是应用为这一次回答选
 用户亲口更正时，以本轮更正为准。用户明确自行问及一个旧主题，只答正在问的部分；不要因此追问、约回访或承诺以后主动提。资料不合题就不用；仅凭资料回答不了、不必硬猜。不要念字段、来源或筛选方法。`;
 
 export function apply(ctx) {
+  const policy = typeof ctx.get === 'function' ? ctx.get('dshGoCompanionPolicy') : undefined;
+  const legacyMemory = policy?.legacyMemory !== false;
   // The public waterfall owns presentation. Recall still requires the exact
   // assembly object registered by the loop, not an agent/signal lookalike.
-  if (typeof ctx.on === 'function') ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+  if (legacyMemory && typeof ctx.on === 'function') ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next();
     const recall = ctx.get('dshGoCompanionRecall');
     const section = recall?.sectionForAssembly?.(context);
@@ -32,7 +34,7 @@ export function apply(ctx) {
   });
   // A dependency child follows bridge replacement while this full-context
   // mount stays alive. Its disposer removes only that service's registration.
-  if (typeof ctx.inject === 'function') {
+  if (legacyMemory && typeof ctx.inject === 'function') {
     ctx.inject(['dshGoCompanionRecall'], (owner) => {
       const service = owner.get('dshGoCompanionRecall');
       if (typeof service?.registerContext === 'function') {
@@ -43,8 +45,8 @@ export function apply(ctx) {
   // Optional on an older Host: ordinary full-mode context remains available
   // when the pinned recall engine is unsupported. Registration itself grants
   // no recall; bind still proves this exact scope, service owner and mount.
-  const recall = typeof ctx.inject === 'function' ? undefined : ctx.get?.('dshGoCompanionRecall');
-  if (typeof recall?.registerContext === 'function') {
+  const recall = legacyMemory && typeof ctx.inject !== 'function' ? ctx.get?.('dshGoCompanionRecall') : undefined;
+  if (legacyMemory && typeof recall?.registerContext === 'function') {
     ctx.effect(() => recall.registerContext(ctx), 'companion-recall.context');
   }
   // The preset no longer mounts dsh-persona beside this provider: duplicate
@@ -59,7 +61,7 @@ export function apply(ctx) {
     name: 'deployment:persona-suffix',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX'),
     interpolate: false,
-    text: `${phoneMemoryRules}\n\n${companionFullRules}`,
+    text: legacyMemory ? `${phoneMemoryRules}\n\n${companionFullRules}` : companionFullRulesWithoutMemory,
   });
   ctx.systemPrompt.section({
     name: 'app:web-surface',

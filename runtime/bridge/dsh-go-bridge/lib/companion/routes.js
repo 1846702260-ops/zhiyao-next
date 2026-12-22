@@ -76,7 +76,7 @@ function readJson(req, maxBytes = MAX_BODY_BYTES, strictKeys = false) {
 
 // Called only after the bridge's existing connection.requestRejection guard.
 // Store construction does no I/O, including on hosts that never open this page.
-export function createCompanionRoutes({ send, store = createCompanionStore(), signals, ctx, promptContext,
+export function createCompanionRoutes({ send, store = createCompanionStore(), signals, ctx, promptContext, legacyMemory = true,
   recall = createRecallCoordinator({ store, promptContext }) }) {
   let tasks, sessionTools, closed = false;
   const auxiliary = createCompanionAuxiliaryRoutes({ ctx, send, readJson });
@@ -198,7 +198,14 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
     return prepared;
   }
   const routes = new Map([
-    [ROOT, { method: "GET", run: () => store.getSnapshot() }],
+    [ROOT, { method: "GET", run: () => {
+      const snapshot = store.getSnapshot();
+      return legacyMemory ? snapshot : {
+        ...snapshot,
+        capabilities: { ...snapshot.capabilities, memories: false, context: false, export: false,
+          automaticRecall: false, automaticExtraction: false },
+      };
+    } }],
     [`${ROOT}/events`, { method: "POST", run: (body) => store.event(body) }],
     [`${ROOT}/memories/delete`, { method: "POST", run: (body) => recall.mutateMemory("deleteMemory", body) }],
     [`${ROOT}/memories/clear`, { method: "POST", run: (body) => recall.mutateMemory("clearMemories", body) }],
