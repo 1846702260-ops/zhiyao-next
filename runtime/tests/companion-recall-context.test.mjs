@@ -44,7 +44,7 @@ test('the existing full context still mounts without an available recall service
   assert.deepEqual(sections.map(section => section.name), [
     'deployment:persona-prefix', 'deployment:persona-suffix', 'app:web-surface',
   ]);
-  assert(sections[0].text().includes('鲸鱼女孩'));
+  assert(sections[0].text().includes('你是陈知遥，住在对方手机里的伙伴'));
   assert(sections[1].text.includes('应用固定规则'));
   assert.equal(contexts.length, 1);
   assert.equal(contexts[0].name, 'app:web-surface');

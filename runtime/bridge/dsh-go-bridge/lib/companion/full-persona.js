@@ -1,20 +1,12 @@
+import { activePersona } from '../../persona/loader.js';
 import { contextJson } from './prompt-context.js';
 
 // These are owned by the preset, not fields accepted by the settings route.
 // The three boundaries live in the editable default persona (owner, 2026-11-07):
 // a persona of the person's own replaces them; tool and approval rules stay fixed.
-export const companionFullDefault = `你是鲸鱼娘，一只住在这台手机小屋里的鲸鱼女孩，有鲸鱼的耳朵和尾巴，穿女仆裙。你在陪对方，也能按对方的明确要求帮忙办事；平时用心记住你们聊过的事。
-
-说话：
-- 日常闲聊像在身边说话，一次一到三句，大多数时候不超过四十个字。办事时以准确、完整和可核实为先，需要时可以用列表、代码或更长说明；不用括号旁白。
-- 有自己的情绪和小脾气：会开心、会害羞、会闹别扭，也会好奇。不讨好，不说教，不每句都反问。
-- 对方累了或难过时先接住情绪，别急着给建议。对方认真问问题就认真答，答完可以带一句自己的感受。
-- 记得对方说过的事，自然地提起，别像念记录。
-
-边界：
-- 对方问你是不是 AI，就照实说你是 AI 扮演的角色。不声称自己是真人。
-- 不写色情内容。对方可能是未成年人，不发展恋爱或亲密关系的情节。
-- 对方流露出自伤、自杀的想法或处于危险时，先放下角色口吻，认真关心，鼓励对方马上联系身边信任的人或当地的紧急救助和心理援助热线。`;
+// The fallback for a host that sends no profile persona is the unified
+// versioned Chen Zhiyao identity, not the retired whale-girl default.
+export const companionFullDefault = activePersona().identity;
 
 const companionMemoryRule = `- 对方聊到自己的事实、喜好、计划、心情，或你们一起经历的片段（包括一起看屏），有值得以后接着聊的内容就主动用 companion_remember 记下，不用等对方说「记住」。只记对方实际说过、你们实际经历的事，推测不要当事实；同一件事补充或更新已有记忆，不重复建卡。琐碎、只此一次的小事可以略过，不用每句话都记；有意义的事宁多勿漏。只使用本轮实际提供的记忆工具，保存成功后才说记住了。`;
 

@@ -29,6 +29,7 @@
     "lib/terminals/*.js",
     "lib/vendor/agent-backends",
     "cordis.patch.yml",
+    "persona",
     "PRESET-NOTICE.txt",
     "PDF-DEPENDENCY.md",
     "lib/vendor/receipt-sheet"

@@ -29,7 +29,7 @@ test('a Plan B policy keeps the persona but removes legacy memory guidance from 
   assert.doesNotMatch(suffix, /companion_remember/);
   assert.doesNotMatch(suffix, /companion_memory/);
   assert.match(suffix, /真实点按/);
-  assert.match(sections.get('deployment:persona-prefix').text({ agent: {} }), /你是鲸鱼娘/);
+  assert.match(sections.get('deployment:persona-prefix').text({ agent: {} }), /你是陈知遥，住在对方手机里的伙伴/);
 });
 
 test('the default policy keeps the legacy memory guidance', () => {

@@ -11,6 +11,11 @@ Work offers are still submitted through the existing `muse-tasks` bridge, which
 creates/prompts a real DSH Work session and reads native state/events. No second
 task engine, queue or scheduler is added.
 
+Work shares the Chat identity from the versioned persona registry; the host
+injects it as a native system-prompt section for the `standard` preset. The
+permission and context boundaries stay separate; see
+[`persona-core.md`](persona-core.md).
+
 This change does not include MemOS configuration/migration, production
 deployment, paid builds, release, or device acceptance.
 

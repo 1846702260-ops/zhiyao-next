@@ -42,6 +42,7 @@ import { mountAgentHost } from './agents/remote.js';
 import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
+import { activePersona } from '../persona/loader.js';
 
 export const name = "dsh-go-bridge";
 
@@ -345,6 +346,52 @@ export function apply(ctx, config) {
   const options = isObject(config) ? config : {};
   const legacyCompanionMemory = options.legacyCompanionMemory !== false;
   ctx.provide("dshGoCompanionPolicy", Object.freeze({ legacyMemory: legacyCompanionMemory }));
+  // One versioned persona for Chat and Work. It is configuration only: owner
+  // authentication, tools and approvals remain DSH's permission flow, and
+  // preferences/experiences remain the MemOS plugin's single memory store.
+  let persona;
+  try {
+    persona = activePersona();
+    if (persona.fallback) {
+      ctx.logger?.warn?.(`dsh-go-bridge: persona ${persona.requested} unavailable; using baseline ${persona.id}: ${persona.fallbackReason}`);
+    }
+  } catch (error) {
+    ctx.logger?.error?.(`dsh-go-bridge: persona registry cannot be loaded: ${error?.message ?? error}`);
+  }
+  if (persona) {
+    ctx.provide("dshGoPersona", Object.freeze({
+      id: persona.id,
+      version: persona.version,
+      name: persona.name,
+      identity: persona.identity,
+      chatPrefix: persona.chatPrefix,
+      responsibilities: persona.responsibilities,
+    }));
+    // Work is the DSH standard agent in this profile. The Chat preset keeps
+    // its complete own persona from the same registry; companion-full keeps
+    // its app-supplied profile persona. Sharing identity must not widen tools.
+    const identityPresets = new Set(Array.isArray(options.identityPresets)
+      ? options.identityPresets.filter((id) => typeof id === "string" && id.length > 0)
+      : ["standard"]);
+    if (identityPresets.size > 0) {
+      ctx.inject(["systemPrompt"], (promptCtx) => {
+        const prompt = promptCtx.get("systemPrompt");
+        if (typeof prompt?.section !== "function") return;
+        const base = typeof prompt.getSectionOrder === "function" ? prompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX") : 0;
+        const order = Number.isFinite(base) ? base + 1 : 1;
+        promptCtx.effect(() => prompt.section({
+          name: "dsh-go:identity",
+          order,
+          interpolate: false,
+          text: ({ agent } = {}) => {
+            if (!agent) return "";
+            const preset = ctx.get("agentPresets")?.presetForSession?.(agent.session);
+            return typeof preset === "string" && identityPresets.has(preset) ? persona.identity : "";
+          },
+        }), "dsh-go-bridge: shared identity");
+      });
+    }
+  }
   const persist = options.persist !== false;
   const open = [...DEFAULT_OPEN_ROUTES, ...(Array.isArray(options.openRoutes) ? options.openRoutes.filter((r) => typeof r === "string") : [])];
   let occupancy;
