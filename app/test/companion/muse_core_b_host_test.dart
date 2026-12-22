@@ -258,6 +258,37 @@ void main() {
       evidence['recall'] = {'chatSession': second, ...recall.toJson()};
       expect(recall.reply, contains('青鸟-2468'));
 
+      // 8. A non-default Chat model selection must stay on the Chat session and
+      // never rewrite the Host or Work default.
+      final hostDefault = catalog.defaultSelection!;
+      final alt = ModelSelection(provider: 'workbuddy', model: 'fast-model');
+      expect(alt, isNot(hostDefault));
+      final existingWork = submitted.task.workSessionId!;
+      final workBeforeModel = (await reopened.projections(existingWork))?.nextModel;
+      expect(workBeforeModel?.toJson(), hostDefault.toJson());
+      final selectionOnly = await reopened.selectChatSessionModel(chat, alt);
+      expect(selectionOnly, isTrue);
+      final chatAfter = (await reopened.projections(chat))?.nextModel;
+      final workAfter = (await reopened.projections(existingWork))?.nextModel;
+      // A fresh Work session with a real prompt must still use the Host default.
+      final workNew = await reopened.createSession();
+      await _ask(reopened, workNew.sessionId, 'coreb-e-work-model-01', '请只回复：检查默认模型。');
+      final workNewModel = (await reopened.projections(workNew.sessionId))?.nextModel;
+      final catalogAfter = await reopened.listModels();
+      evidence['modelIsolation'] = {
+        'hostDefault': hostDefault.toJson(),
+        'altChatModel': alt.toJson(),
+        'selectionOnlyRoute': selectionOnly,
+        'chatNextModel': chatAfter?.toJson(),
+        'existingWorkNextModel': workAfter?.toJson(),
+        'newWorkNextModel': workNewModel?.toJson(),
+        'hostDefaultAfter': catalogAfter.defaultSelection?.toJson(),
+      };
+      expect(chatAfter?.toJson(), alt.toJson());
+      expect(workAfter?.toJson(), hostDefault.toJson());
+      expect(workNewModel?.toJson(), hostDefault.toJson());
+      expect(catalogAfter.defaultSelection?.toJson(), hostDefault.toJson());
+
       if (evidencePath != null) {
         await File(evidencePath).writeAsString(const JsonEncoder.withIndent('  ').convert(evidence));
       }
