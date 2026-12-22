@@ -736,6 +736,33 @@ extension CompanionApi on DshClient {
     throw const DshRemoteException('companion/model-restore-unavailable', 'Select the previous model on this host');
   }
 
+  /// Select one model for the DSH Chat session without changing the Host default.
+  /// Returns false only when an older bridge lacks the selection-only route;
+  /// callers may retain the old session/selectModel behavior there.
+  Future<bool> selectChatSessionModel(String sessionId, ModelSelection model) async {
+    if (!canReachDshGo) return false;
+    const path = '/dsh-go/v1/chat/model';
+    final response = await _bridge.postJson(
+      path,
+      {'sessionId': sessionId, 'model': model.toJson()},
+      timeout: const Duration(seconds: 8),
+    );
+    final code = _codeOf(response);
+    if (response.statusCode == 404 && (code == null || code == 'route-not-found')) return false;
+    if (response.statusCode != 200) throw companionHttpError(path, response);
+    final body = asMap(tryDecodeJson(response.text));
+    final selected = ModelSelection.fromJson(body?['model']);
+    if (response.contentType != 'application/json' ||
+        body?['sessionId'] != sessionId ||
+        selected == null ||
+        selected.provider != model.provider ||
+        selected.model != model.model ||
+        selected.reasoningEffort != model.reasoningEffort) {
+      throw const DshProtocolException('Unconfirmed Chat model selection');
+    }
+    return true;
+  }
+
   /// Send the pure App plan's update, then prompt with the SAME requestId.
   /// Retry an uncertain HTTP outcome with identical bytes/id; never a new id.
   /// The acknowledgement prepares context; it is not a human user/message

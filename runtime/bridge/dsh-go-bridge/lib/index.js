@@ -26,7 +26,7 @@ import { injectArrayCopies } from "./web-array.js";
 import { requestAdmission } from "./companion/request-admission.js";
 import { createUsage } from "./usage.js";
 import { createCompanionScreenLines } from "./companion/screen-lines.js";
-import { createCompanionPromptContext, FULL_PRESET } from './companion/prompt-context.js';
+import { createCompanionPromptContext, CHAT_PRESET, FULL_PRESET, contextId } from './companion/prompt-context.js';
 import { mountCompanionPhoneOwnership } from './companion/phone-ownership.js';
 import { createCompanionStore } from "./companion/store.js";
 import { createRecallCoordinator } from "./companion/recall.js";
@@ -53,7 +53,7 @@ const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.u
 const CAPABILITIES = [
   "inventory", "occupancy", "native-ui", "native-stream", "native-media", "native-files",
   "plugin-config", "session-deletion", "companion", "companion-prompt-context", "companion-recall", "companion-signals",
-  "speech", "exec-hosts", "agent-backends", "muse-tasks",
+  "speech", "exec-hosts", "agent-backends", "muse-tasks", "chat-model-selection",
 ];
 const ORIGINAL = Symbol.for("cordis.original");
 const GUARDED = Symbol.for("dsh-go.guarded");
@@ -605,6 +605,71 @@ export function apply(ctx, config) {
       },
     }), "dsh-go-bridge: native stream");
 
+    const handleChatModel = async (req, res) => {
+      if (req.method !== "POST") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
+      const admission = requestAdmission(webCtx, req);
+      if (admission === undefined) return send(res, 503, { error: { code: "chat-model/unavailable", message: "Chat session services are unavailable" } });
+      if (admission.peer?.principal?.kind !== "owner") return send(res, admission.rejection ?? 403, { error: { code: "chat-model/forbidden", message: "Chat model selection requires the host owner" } });
+      if (String(req.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        req.resume();
+        return send(res, 415, { error: { code: "chat-model/content-type", message: "Content-Type must be application/json" } });
+      }
+      let body;
+      try {
+        body = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8"));
+      } catch (error) {
+        const tooLarge = error?.status === 413;
+        return send(res, tooLarge ? 413 : 400, { error: { code: tooLarge ? "chat-model/too-large" : "chat-model/invalid-request", message: tooLarge ? "Chat model request is too large" : "Chat model request is not JSON" } });
+      }
+      const sessionId = body?.sessionId;
+      const model = body?.model;
+      if (typeof sessionId !== "string" || !contextId(sessionId) ||
+          !model || typeof model !== "object" ||
+          typeof model.provider !== "string" || !contextId(model.provider) ||
+          typeof model.model !== "string" || !contextId(model.model) ||
+          (model.reasoningEffort !== undefined && (typeof model.reasoningEffort !== "string" || !contextId(model.reasoningEffort)))) {
+        return send(res, 400, { error: { code: "chat-model/invalid-request", message: "A Chat session and model are required" } });
+      }
+      const controller = webCtx.get("sessionController");
+      const presets = webCtx.get("agentPresets");
+      if (typeof controller?.resolveAgent !== "function" || typeof presets?.presetForSession !== "function") {
+        return send(res, 503, { error: { code: "chat-model/unavailable", message: "Chat session services are unavailable" } });
+      }
+      let found;
+      try {
+        found = await controller.resolveAgent(sessionId);
+      } catch (error) {
+        return send(res, error?.code === "session/not-found" ? 404 : 409, { error: { code: error?.code === "session/not-found" ? "chat-model/session-not-found" : "chat-model/session-unavailable", message: "The Chat session is unavailable" } });
+      }
+      if (!found?.agent) return send(res, 404, { error: { code: "chat-model/session-not-found", message: "The Chat session is unavailable" } });
+      const agent = found.agent;
+      if (presets.presetForSession(agent.session) !== CHAT_PRESET) {
+        return send(res, 409, { error: { code: "chat-model/wrong-session", message: "Selection-only model changes are limited to the Chat preset" } });
+      }
+      const llm = (agent.loopCtx ?? agent.ctx)?.get("llm");
+      if (typeof llm?.resolveCallConfig !== "function" || typeof agent.model?.select !== "function") {
+        return send(res, 409, { error: { code: "chat-model/unavailable", message: "Chat model selection is unavailable on this session" } });
+      }
+      const selection = {
+        provider: model.provider,
+        model: model.model,
+        ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
+      };
+      try {
+        await llm.resolveCallConfig(selection);
+      } catch (error) {
+        return send(res, 409, { error: { code: "chat-model/model-unavailable", message: typeof error?.message === "string" ? error.message.slice(0, 400) : "The Chat model is unavailable" } });
+      }
+      if (webCtx.get("agents")?.get(sessionId) !== agent) {
+        return send(res, 409, { error: { code: "chat-model/session-changed", message: "The Chat session changed while selecting a model" } });
+      }
+      // Deliberately use agent.model.select rather than session/selectModel:
+      // the DSH controller also saves the next-session default, which would
+      // make a Chat choice leak into Work/Host defaults.
+      agent.model.select(selection);
+      return send(res, 200, { v: 1, sessionId, model: agent.model.current() ?? selection });
+    };
+
     const handler = async (req, res, peer) => {
       const rejection = rejectionOf(webCtx, req, peer);
       if (rejection !== undefined) return send(res, rejection, rejection === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req)) || STATUS_CODES[rejection]);
@@ -644,6 +709,7 @@ export function apply(ctx, config) {
         }
         if (await (await getCompanionRoutes()).handle(req, res, path)) return;
       }
+      if (path === `${PREFIX}/v1/chat/model`) return await handleChatModel(req, res);
       if ((path === MUSE_TASKS_PATH || path.startsWith(`${MUSE_TASKS_PATH}/`)) && await museTaskRoutes.handle(req, res, path, url)) return;
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {

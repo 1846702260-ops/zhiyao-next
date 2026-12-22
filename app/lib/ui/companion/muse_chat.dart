@@ -574,12 +574,17 @@ class _ConversationState extends ConsumerState<_Conversation> {
       final explicit = await ref.read(museModelPreferenceProvider(museModelHostKey(host)).future);
       if (!currentChat()) return;
       if (explicit != null) {
-        await client.setModel(
-          sessionId,
-          provider: explicit.provider,
-          model: explicit.model,
-          reasoningEffort: explicit.reasoningEffort,
-        );
+        // Prefer the bridge's selection-only route so choosing Chat's model
+        // never rewrites the Host (and Work) default. Older bridges keep the
+        // old per-session RPC behavior.
+        if (!await client.selectChatSessionModel(sessionId, explicit)) {
+          await client.setModel(
+            sessionId,
+            provider: explicit.provider,
+            model: explicit.model,
+            reasoningEffort: explicit.reasoningEffort,
+          );
+        }
         if (!currentChat()) return;
       }
       final ok = await ref.read(chatProvider(sessionId).notifier).send(
