@@ -24,7 +24,12 @@ const _requestId = 'chatreq-12345678';
 const _goal = '帮我整理一下项目结构';
 final _hostKey = jsonEncode([HostRef.local.kind.name, HostRef.local.id]);
 
-Map<String, dynamic> _task({required String requestId, String status = 'completed', String? summary = 'done summary'}) => {
+Map<String, dynamic> _task({
+  required String requestId,
+  String status = 'completed',
+  String? summary = 'done summary',
+  Object? workCreated = true,
+}) => {
   'taskId': _taskId,
   'requestId': requestId,
   'chat': {'sessionId': _chatSession},
@@ -32,7 +37,7 @@ Map<String, dynamic> _task({required String requestId, String status = 'complete
   'status': status,
   'outcome': status == 'completed' ? 'completed' : null,
   'pendingInput': [],
-  'work': {'sessionId': 'session-abc', 'link': 'dsh-work://session/session-abc', 'created': true},
+  'work': {'sessionId': 'session-abc', 'link': 'dsh-work://session/session-abc', 'created': workCreated},
   'receipt': summary == null ? null : {'summary': summary, 'seq': 2, 'at': 1},
 };
 
@@ -41,6 +46,7 @@ class _CoreBRoute extends HostModelRoute {
   final gets = <String>[];
   final lists = <Uri>[];
   final tasks = <Map<String, dynamic>>[];
+  Object? responseWorkCreated = true;
   bool failCapabilities = false;
 
   ({int status, String contentType, Stream<List<int>> body}) _json(Object value, {int status = 200}) => (
@@ -86,12 +92,23 @@ class _CoreBRoute extends HostModelRoute {
     if (method == 'POST' && uri.path == '/dsh-go/v1/muse/tasks') {
       final request = Map<String, dynamic>.from(body ?? const {});
       posts.add(request);
-      return _json({'v': 1, 'task': _task(requestId: request['requestId'] as String, status: 'running', summary: null)},
+      return _json({
+        'v': 1,
+        'task': _task(
+          requestId: request['requestId'] as String,
+          status: 'running',
+          summary: null,
+          workCreated: responseWorkCreated,
+        ),
+      },
         status: 201);
     }
     if (method == 'GET' && uri.path == '/dsh-go/v1/muse/tasks/$_taskId') {
       gets.add(uri.path);
-      return _json({'v': 1, 'task': tasks.isEmpty ? _task(requestId: _requestId) : tasks.first});
+      return _json({
+        'v': 1,
+        'task': tasks.isEmpty ? _task(requestId: _requestId, workCreated: responseWorkCreated) : tasks.first,
+      });
     }
     if (method == 'GET' && uri.path == '/dsh-go/v1/muse/tasks') {
       lists.add(uri);
@@ -227,6 +244,56 @@ void main() {
     expect(find.text('finished later'), findsOneWidget);
     expect(find.textContaining(_taskId), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a task attached to an existing Work session keeps the owner source', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({});
+    final route = _CoreBRoute()..responseWorkCreated = false;
+    final sender = FakeChatController(
+      _chatSession,
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    final container = ProviderScope.containerOf(tester.element(find.byType(MuseChat)));
+    await container.read(workSessionOriginsProvider.notifier).markOwner('session-abc');
+
+    await tester.enterText(find.byType(TextField), _goal);
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    await tester.tap(find.byKey(const ValueKey('muse-confirm')));
+    await _settle(tester);
+
+    expect(route.posts, hasLength(1));
+    final origin = container.read(workSessionOriginsProvider)['session-abc']!;
+    expect(origin.source, WorkSessionSource.owner);
+    expect(origin.chatSessionId, _chatSession);
+    expect(origin.taskId, _taskId);
+  });
+
+  testWidgets('recovery keeps the owner source and records a work.created=false link', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({
+      'muse.chat.session.v1.$_hostKey': _chatSession,
+      'work.origin.v1.$_hostKey': jsonEncode({
+        'session-abc': {'source': 'owner'},
+      }),
+    });
+    final route = _CoreBRoute()..tasks.add(_task(requestId: _requestId, workCreated: false));
+    final sender = FakeChatController(
+      _chatSession,
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    await _settle(tester);
+
+    final container = ProviderScope.containerOf(tester.element(find.byType(MuseChat)));
+    final origin = container.read(workSessionOriginsProvider)['session-abc']!;
+    expect(origin.source, WorkSessionSource.owner);
+    expect(origin.chatSessionId, _chatSession);
+    expect(origin.taskId, _taskId);
   });
 
   testWidgets('a failed capability probe never reports the legacy path as success', (tester) async {

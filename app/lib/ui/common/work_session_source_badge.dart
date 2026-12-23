@@ -44,7 +44,9 @@ class WorkSourceBadge extends StatelessWidget {
         ],
       ),
     );
-    final canReturn = onReturn != null && source == WorkSessionSource.zhiyao;
+    // Return-to-Chat belongs to the task association, not to the creation
+    // source: an owner-created Work session can later receive a Chat handoff.
+    final canReturn = onReturn != null;
     return Semantics(
       label: canReturn ? '$label · ${l.workSourceReturnHint}' : label,
       button: canReturn,

@@ -181,8 +181,39 @@ class _ConversationState extends ConsumerState<_Conversation> {
     });
     _recovered.remove(request.chatSessionId);
     _attachChatSession(request.chatSessionId);
-    unawaited(_recoverTasks(connection));
+    await _recoverTasks(connection);
+    if (!mounted) return;
+    await _ensureReturnedTask(connection, request);
     ref.read(museChatOpenProvider.notifier).consume(request);
+  }
+
+  /// Verify the requested task really belongs to both the opened Chat and the
+  /// Work session that requested the return, then make sure its card exists.
+  /// `native.anchorSeq` is a Work event sequence and is deliberately not used
+  /// as a Chat message position; the card is restored, not the old scroll.
+  Future<void> _ensureReturnedTask(HostConnection connection, MuseChatOpenRequest request) async {
+    final taskId = request.taskId;
+    if (taskId == null || taskId.isEmpty) return;
+    final link = 'T$taskId';
+    try {
+      final task = await readMuseTask(connection.client, taskId);
+      if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
+      if (task.chatSessionId != request.chatSessionId ||
+          (request.workSessionId != null && task.workSessionId != request.workSessionId)) {
+        setState(() => error = context.l10n.museUnknown);
+        return;
+      }
+      if (links.contains(link)) return;
+      final prefs = await SharedPreferences.getInstance();
+      if (!await prefs.setStringList(storageKey, [...links, link])) return;
+      if (!mounted || links.contains(link)) return;
+      setState(() {
+        links.add(link);
+        positions[link] = _displayCount();
+      });
+    } on Object {
+      if (mounted) setState(() => error = context.l10n.museUnknown);
+    }
   }
 
   void _attachChatSession(String sessionId) {
@@ -240,6 +271,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
         connection.client,
         chatSessionId: chatRef,
         scope: _dshChat ? null : widget.scope,
+        limit: 50,
       );
       _recovered.add(chatRef);
       if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
@@ -248,12 +280,18 @@ class _ConversationState extends ConsumerState<_Conversation> {
         if (workSessionId == null || workSessionId.isEmpty || task.chatSessionId.isEmpty) continue;
         final chatSessionId = task.chatSessionId;
         final taskId = task.taskId;
+        final createdNewWork = task.workCreated;
         unawaited(
           () async {
             try {
               await ref
                   .read(workSessionOriginsProvider.notifier)
-                  .markZhiyao(workSessionId, chatSessionId: chatSessionId, taskId: taskId);
+                  .markZhiyao(
+                    workSessionId,
+                    chatSessionId: chatSessionId,
+                    taskId: taskId,
+                    createdNewWork: createdNewWork,
+                  );
             } catch (_) {
               // Source labels are best-effort; the task bridge stays authoritative.
             }
@@ -536,12 +574,18 @@ class _ConversationState extends ConsumerState<_Conversation> {
             if (workSessionId != null && workSessionId.isNotEmpty && submitted.task.chatSessionId.isNotEmpty) {
               final chatSessionId = submitted.task.chatSessionId;
               final taskId = submitted.task.taskId;
+              final createdNewWork = submitted.task.workCreated;
               unawaited(
                 () async {
                   try {
                     await ref
                         .read(workSessionOriginsProvider.notifier)
-                        .markZhiyao(workSessionId, chatSessionId: chatSessionId, taskId: taskId);
+                        .markZhiyao(
+                          workSessionId,
+                          chatSessionId: chatSessionId,
+                          taskId: taskId,
+                          createdNewWork: createdNewWork,
+                        );
                   } catch (_) {
                     // Source labels are best-effort; the task bridge stays authoritative.
                   }

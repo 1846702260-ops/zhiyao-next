@@ -1892,15 +1892,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             taskId: listed.taskId,
           );
     final storedOrigin = sessionId == null ? null : workOrigins[sessionId];
-    final source = nativeOrigin.source != WorkSessionSource.unknown
-        ? nativeOrigin.source
-        : storedOrigin?.source ?? WorkSessionSource.unknown;
+    final source = storedOrigin != null && storedOrigin.source != WorkSessionSource.unknown
+        ? storedOrigin.source
+        : nativeOrigin.source;
     final workOrigin = sessionId == null
         ? null
         : WorkSessionOrigin(
             source: source,
-            chatSessionId: nativeOrigin.chatSessionId ?? storedOrigin?.chatSessionId,
-            taskId: nativeOrigin.taskId ?? storedOrigin?.taskId,
+            chatSessionId: storedOrigin?.chatSessionId ?? nativeOrigin.chatSessionId,
+            taskId: storedOrigin?.taskId ?? nativeOrigin.taskId,
           );
     final WorkSourceBadge? workSourceBadge = workOrigin == null || listed?.subagent == true
         ? null
@@ -1915,6 +1915,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             hostKey: workSessionHostKey(host),
                             chatSessionId: workOrigin.chatSessionId!,
                             taskId: workOrigin.taskId,
+                            workSessionId: sessionId,
                           ),
                         );
                     ref.read(homeTabProvider.notifier).select(HomeTab.companion);

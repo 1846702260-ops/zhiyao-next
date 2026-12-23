@@ -154,6 +154,7 @@ void main() {
       's2',
       chatSessionId: 'chat-9',
       taskId: 'task-9',
+      createdNewWork: true,
     );
     await tester.pump();
     expect(find.descendant(of: _row('s2'), matching: find.text('知遥交办')), findsOneWidget);
@@ -164,6 +165,44 @@ void main() {
     expect(raw, contains('"chatSessionId":"chat-9"'));
     expect(raw, contains('"taskId":"task-9"'));
     expect(container.read(workSessionOriginsProvider)['s2']?.canReturnToChat, isTrue);
+  });
+
+  testWidgets('task links never overwrite a source; missing evidence stays unknown', (tester) async {
+    final container = await _pump(tester, [
+      _session('s1', '主人对话'),
+      _session('s2', '未知对话'),
+      _session('s3', '交办对话'),
+    ]);
+    final origins = container.read(workSessionOriginsProvider.notifier);
+
+    // Owner-created, then a Chat handoff attaches to this existing Work session.
+    await origins.markOwner('s1');
+    await origins.markZhiyao('s1', chatSessionId: 'chat-a', taskId: 'task-a', createdNewWork: false);
+    await origins.markZhiyao('s1', chatSessionId: 'chat-b', taskId: 'task-b', createdNewWork: false);
+    final ownerAttached = container.read(workSessionOriginsProvider)['s1']!;
+    expect(ownerAttached.source, WorkSessionSource.owner);
+    expect(ownerAttached.chatSessionId, 'chat-b');
+    expect(ownerAttached.taskId, 'task-b');
+    expect(ownerAttached.canReturnToChat, isTrue);
+
+    // No evidence of who created it and the bridge omitted work.created.
+    await origins.markZhiyao('s2', chatSessionId: 'chat-c', taskId: 'task-c', createdNewWork: null);
+    final missingEvidence = container.read(workSessionOriginsProvider)['s2']!;
+    expect(missingEvidence.source, WorkSessionSource.unknown);
+    expect(missingEvidence.chatSessionId, 'chat-c');
+    expect(missingEvidence.taskId, 'task-c');
+
+    // A Work session created by one handoff, then used by another handoff.
+    await origins.markZhiyao('s3', chatSessionId: 'chat-d', taskId: 'task-d', createdNewWork: true);
+    await origins.markZhiyao('s3', chatSessionId: 'chat-e', taskId: 'task-e', createdNewWork: false);
+    final multipleHandoffs = container.read(workSessionOriginsProvider)['s3']!;
+    expect(multipleHandoffs.source, WorkSessionSource.zhiyao);
+    expect(multipleHandoffs.chatSessionId, 'chat-e');
+    expect(multipleHandoffs.taskId, 'task-e');
+
+    await tester.pump();
+    expect(find.descendant(of: _row('s1'), matching: find.text('主人创建')), findsOneWidget);
+    expect(find.descendant(of: _row('s3'), matching: find.text('知遥交办')), findsOneWidget);
   });
 
   testWidgets('a 知遥交办 badge exposes the return-to-Chat action', (tester) async {
@@ -180,6 +219,23 @@ void main() {
       ),
     );
     await tester.tap(find.text('知遥交办'));
+    expect(returned, 1);
+  });
+
+  testWidgets('an owner badge can expose a return to an attached Chat', (tester) async {
+    var returned = 0;
+    await tester.pumpWidget(
+      goldenApp(
+        brightness: Brightness.light,
+        home: Scaffold(
+          body: WorkSourceBadge(
+            source: WorkSessionSource.owner,
+            onReturn: () => returned++,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('主人创建'));
     expect(returned, 1);
   });
 }

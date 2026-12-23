@@ -45,6 +45,7 @@ class MuseTask {
     this.detail,
     this.workSessionId,
     this.workLink,
+    this.workCreated,
     this.summary,
     this.pendingApproval = false,
   });
@@ -58,6 +59,11 @@ class MuseTask {
   final String? detail;
   final String? workSessionId;
   final String? workLink;
+  /// The bridge's `work.created` value: true proves this handoff created the
+  /// Work session; false means it attached an existing session; null means the
+  /// bridge did not report it. Never infer a new session from a top-level
+  /// submit `created` or from a missing field.
+  final bool? workCreated;
   final String? summary;
 
   /// True when the native Host is waiting on an approval. The bridge never
@@ -140,11 +146,14 @@ MuseTask _task(Map<String, dynamic> map) {
   }
   final work = map['work'];
   String? workSessionId, workLink;
+  bool? workCreated;
   if (work is Map) {
     final s = work['sessionId'] as String?;
     if (s != null && s.isNotEmpty) workSessionId = s;
     final link = work['link'] as String?;
     if (link != null && link.startsWith('dsh-work://session/')) workLink = link;
+    final created = work['created'];
+    if (created is bool) workCreated = created;
   }
   final receipt = map['receipt'];
   String? summary;
@@ -163,6 +172,7 @@ MuseTask _task(Map<String, dynamic> map) {
     detail: map['detail'] as String?,
     workSessionId: workSessionId,
     workLink: workLink,
+    workCreated: workCreated,
     summary: summary,
     pendingApproval: pending,
   );

@@ -12,6 +12,7 @@ import 'package:dsh_app/ui/companion/muse_tasks.dart';
 const _taskId = 'muse-TestTask0000000001';
 const _req = 'chatreq-A-00000001';
 const _chat = 'chat-demo';
+const _omit = Object();
 
 Map<String, dynamic> _taskBody({
   String status = 'completed',
@@ -19,6 +20,7 @@ Map<String, dynamic> _taskBody({
   String? summary = 'done summary',
   String? detail,
   bool pendingInput = false,
+  Object? workCreated = true,
 }) =>
     {
       'v': 1,
@@ -34,7 +36,7 @@ Map<String, dynamic> _taskBody({
         'work': {
           'sessionId': 'session-abc',
           'link': 'dsh-work://session/session-abc',
-          'created': true,
+          if (!identical(workCreated, _omit)) 'created': workCreated,
         },
         'receipt': summary == null
             ? null
@@ -49,12 +51,14 @@ void main() {
   final gets = <Uri>[];
   var caps = <String>['inventory', 'muse-tasks'];
   var created = true;
+  Object? nextWorkCreated = true;
 
   setUp(() async {
     posts.clear();
     gets.clear();
     caps = <String>['inventory', 'muse-tasks'];
     created = true;
+    nextWorkCreated = true;
     server = await HttpServer.bind('127.0.0.1', 0);
     server!.listen((req) async {
       final body = await utf8.decodeStream(req);
@@ -80,7 +84,7 @@ void main() {
         req.response
           ..statusCode = 200
           ..headers.contentType = ContentType.json
-          ..write(jsonEncode(_taskBody()));
+          ..write(jsonEncode(_taskBody(workCreated: nextWorkCreated)));
         await req.response.close();
         return;
       }
@@ -89,7 +93,7 @@ void main() {
         req.response
           ..statusCode = 200
           ..headers.contentType = ContentType.json
-          ..write(jsonEncode({'v': 1, 'tasks': [_taskBody()['task']]}));
+          ..write(jsonEncode({'v': 1, 'tasks': [_taskBody(workCreated: nextWorkCreated)['task']]}));
         await req.response.close();
         return;
       }
@@ -169,7 +173,15 @@ void main() {
     expect(task.summary, 'done summary');
     expect(task.workSessionId, 'session-abc');
     expect(task.workLink, 'dsh-work://session/session-abc');
+    expect(task.workCreated, isTrue);
     expect(gets.single.path, '/dsh-go/v1/muse/tasks/$_taskId');
+  });
+
+  test('work.created is preserved as true, false or missing and is never inferred', () async {
+    nextWorkCreated = false;
+    expect((await readMuseTask(client!, _taskId)).workCreated, isFalse);
+    nextWorkCreated = _omit;
+    expect((await readMuseTask(client!, _taskId)).workCreated, isNull);
   });
 
   test('waiting_approval does not fabricate a receipt', () async {

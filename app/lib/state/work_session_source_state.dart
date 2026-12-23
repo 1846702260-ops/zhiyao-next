@@ -42,10 +42,7 @@ class WorkSessionOrigin {
   final String? chatSessionId;
   final String? taskId;
 
-  bool get canReturnToChat =>
-      source == WorkSessionSource.zhiyao &&
-      chatSessionId != null &&
-      chatSessionId!.isNotEmpty;
+  bool get canReturnToChat => chatSessionId != null && chatSessionId!.isNotEmpty;
 
   Map<String, Object?> toJson() => {
     'source': source.name,
@@ -65,8 +62,10 @@ class WorkSessionOrigin {
     return WorkSessionOrigin(source: source, chatSessionId: text('chatSessionId'), taskId: text('taskId'));
   }
 
-  /// Optional Host-side metadata. The local store remains the authority for
-  /// this install; a native `workSource` present on the session overrides it.
+  /// Optional Host-side metadata. There is no reliable full Work source in the
+  /// current session projections; the local store stays the authority for this
+  /// install, and native `workSource` is only a fallback when no local source
+  /// is known.
   static WorkSessionOrigin fromNativeSession(SessionSummary session) {
     final raw = session.raw;
     final values = session.projections.values;
@@ -97,13 +96,11 @@ WorkSessionOrigin resolveWorkSessionOrigin(
 ) {
   final native = WorkSessionOrigin.fromNativeSession(session);
   final stored = local[session.sessionId];
-  final source = native.source != WorkSessionSource.unknown
-      ? native.source
-      : stored?.source ?? WorkSessionSource.unknown;
+  final source = stored != null && stored.source != WorkSessionSource.unknown ? stored.source : native.source;
   return WorkSessionOrigin(
     source: source,
-    chatSessionId: native.chatSessionId ?? stored?.chatSessionId,
-    taskId: native.taskId ?? stored?.taskId,
+    chatSessionId: stored?.chatSessionId ?? native.chatSessionId,
+    taskId: stored?.taskId ?? native.taskId,
   );
 }
 
@@ -167,11 +164,39 @@ class WorkSessionOrigins extends Notifier<Map<String, WorkSessionOrigin>> {
     await prefs.setString(_prefsKey(hostKey), jsonEncode({for (final e in next.entries) e.key: e.value.toJson()}));
   }
 
-  Future<void> markOwner(String sessionId) =>
-      mark(sessionId, const WorkSessionOrigin(source: WorkSessionSource.owner));
+  Future<void> markOwner(String sessionId) {
+    final current = state[sessionId];
+    return mark(
+      sessionId,
+      WorkSessionOrigin(source: WorkSessionSource.owner, chatSessionId: current?.chatSessionId, taskId: current?.taskId),
+    );
+  }
 
-  Future<void> markZhiyao(String sessionId, {required String chatSessionId, String? taskId}) =>
-      mark(sessionId, WorkSessionOrigin(source: WorkSessionSource.zhiyao, chatSessionId: chatSessionId, taskId: taskId));
+  /// Keep the Work session's creation source and its task association
+  /// separate. Only `work.created === true` proves this handoff created the
+  /// Work session. A false or missing value preserves the existing source
+  /// (owner remains owner; unknown remains unknown) while retaining the link
+  /// back to the Chat/task. The latest task association is kept for return.
+  Future<void> markZhiyao(
+    String sessionId, {
+    required String chatSessionId,
+    String? taskId,
+    required bool? createdNewWork,
+  }) async {
+    if (createdNewWork == true) {
+      await mark(
+        sessionId,
+        WorkSessionOrigin(source: WorkSessionSource.zhiyao, chatSessionId: chatSessionId, taskId: taskId),
+      );
+      return;
+    }
+    await _ready;
+    final current = state[sessionId] ?? const WorkSessionOrigin();
+    await mark(
+      sessionId,
+      WorkSessionOrigin(source: current.source, chatSessionId: chatSessionId, taskId: taskId),
+    );
+  }
 }
 
 final workSessionOriginsProvider =
@@ -195,11 +220,17 @@ final workSessionSourceFilterProvider =
 /// A one-shot request from a Work session's header to open its original Chat
 /// session. The Chat page consumes it and attaches the requested session.
 class MuseChatOpenRequest {
-  const MuseChatOpenRequest({required this.hostKey, required this.chatSessionId, this.taskId});
+  const MuseChatOpenRequest({
+    required this.hostKey,
+    required this.chatSessionId,
+    this.taskId,
+    this.workSessionId,
+  });
 
   final String hostKey;
   final String chatSessionId;
   final String? taskId;
+  final String? workSessionId;
 }
 
 class MuseChatOpenController extends Notifier<MuseChatOpenRequest?> {
