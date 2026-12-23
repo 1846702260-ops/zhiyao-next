@@ -210,7 +210,8 @@ void main() {
     expect(sent, 1);
     expect(body.containsKey('tools'), isFalse);
     expect(body['model'], companionLightModels.first);
-    expect(body['system'], contains('灯塔守望员'));
+    expect(body['system'], contains('默认人设'));
+    expect(body['system'], isNot(contains('灯塔守望员')));
     final input = (body['messages'] as List).single['content'] as String;
     expect(RegExp('</untrusted_notices>').allMatches(input), hasLength(1));
     expect(input, contains(r'\u003c/untrusted_notices\u003e'));

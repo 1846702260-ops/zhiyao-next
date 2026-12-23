@@ -4,11 +4,10 @@
   "persona": "chen-zhiyao",
   "version": "1.0",
   "name": "陈知遥",
-  "label": "陈知遥 V1.0 人格基线",
+  "label": "陈知遥 · 应用兼容文本（完整原件待核）",
   "approval": {
-    "status": "owner-confirmed",
-    "confirmedAt": "2026-12-22",
-    "note": "Core persona changes and a new active version require the owner's confirmation. Switching the active version back to the baseline is the rollback path."
+    "status": "source-pending",
+    "note": "App compatibility text only. Original owner card not verified."
   },
   "source": "app/lib/companion/companion_state.dart#companionPersonaCore",
   "responsibilities": {

@@ -5,7 +5,7 @@ This directory is configuration, not memory: preferences and experiences stay
 in MemOS, and owner authentication, tools and approvals stay in DSH.
 
 - `registry.json` — active/baseline pointers, version files and sha256 values.
-- `chen-zhiyao-v1.0.json` — the owner-confirmed v1.0 baseline (same text as the
+- `chen-zhiyao-v1.0.json` — a source-pending compatibility baseline (same text as the
   app's `companionPersonaCore`; `identity`, Chat behavior, approval and
   responsibility split).
 - `loader.js` — validates approval + checksum, composes the Chat prefix, and
@@ -19,7 +19,7 @@ node persona/select.js --use chen-zhiyao-v1.0
 node persona/select.js --show chen-zhiyao-v1.0
 ```
 
-Switching the active version is a persona change: only a version whose file
+Switching the active version is a persona change: except for the exact pinned app rollback, only a version whose file
 carries `approval.status: "owner-confirmed"` can be selected, and a running
 DSH host applies the choice on its next start. Switching back to
 `chen-zhiyao-v1.0` is the rollback. The registry baseline is also the

@@ -454,8 +454,10 @@ void main() {
       expect(companionPersona(), companionPersonaCore);
       expect(companionPersonaCore, startsWith(companionPersonaDefault));
       final own = companionPersona(custom: '你是一只猫娘。', name: '小蓝', callMe: '阿周');
-      expect(own, startsWith('你的名字是「小蓝」。\n你是一只猫娘。\n称呼对方为「阿周」。'));
-      expect(own, endsWith('你就去做。'));
+      expect(own, startsWith(companionPersonaDefault));
+      expect(own, isNot(contains('猫娘')));
+      expect(own, contains('称呼对方为「阿周」。'));
+      expect(companionPersona(custom: '温柔，简洁'), contains('表达偏好：温柔、简洁。'));
       expect(own, contains(companionPersonaRules));
       expect(companionPersona(custom: '你是一只猫娘。', tools: true), isNot(contains('用不上工具')));
       expect(companionPersona(custom: '你是一只猫娘。', tools: true), endsWith('不念步骤、编号或工具名。'));
@@ -464,7 +466,7 @@ void main() {
     test('her persona under the name she was given', () {
       expect(companionPersona(name: null), companionPersonaCore);
       expect(companionPersona(name: '  '), companionPersonaCore);
-      expect(companionPersona(name: '小蓝'), startsWith('你是小蓝，一只'));
+      expect(companionPersona(name: '小蓝'), companionPersonaCore);
     });
 
     test('tool-enabled chat remembers worthwhile details without waiting to be asked', () {

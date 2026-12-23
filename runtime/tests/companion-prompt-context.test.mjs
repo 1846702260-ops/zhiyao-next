@@ -46,7 +46,7 @@ test('memory guidance stays active with a custom full-mode persona', () => {
         section: value => sections.set(value.name, value), context() {},
       },
     });
-    if (current) assert.equal(sections.get('deployment:persona-prefix').text({ agent: {} }), current.persona);
+    assert.equal(sections.get('deployment:persona-prefix').text({ agent: {} }), renderCompanionProfile());
     const rules = sections.get('deployment:persona-suffix').text;
     assert.match(rules, /主动用 companion_remember/);
     assert.match(rules, /不用等对方说「记住」/);
@@ -104,8 +104,9 @@ test('ten ordinary turns do not repeat names or timestamps in dynamic context', 
     service.claim('s', line, turn); service.commit('s', line);
     assert.equal(service.render('s'), ''); assert.equal(JSON.stringify(line), bytes);
     const prompt = renderCompanionProfile(service.profile('s'));
-    assert.equal(prompt.split('小鲸').length - 1, 1);
-    assert(prompt.includes('{{unknown}}'));
+    assert(!prompt.includes('小鲸'));
+    assert(!prompt.includes('{{unknown}}'));
+    assert(prompt.includes('阿明'));
     service.end('s');
   }
   assert(companionFullRules.includes('真实点按'));

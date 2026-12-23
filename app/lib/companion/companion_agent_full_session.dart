@@ -595,14 +595,9 @@ class _CompanionFullSession {
   ) async {
     if (prepared?.requestId != req) {
       final persona = visit.ref.read(companionPersonaProvider);
-      final name = visit.ref.read(companionNameProvider) ?? visit.character.name;
-      final whale = companionIsWhale(visit.characterSourceKey, visit.character.name);
       final profile = CompanionContextProfile(
-        persona: persona.custom.trim().isNotEmpty || !whale
-            ? companionPersonaPart(custom: persona.custom, name: name, whale: whale)
-            : '',
-        name: name ?? '',
-        callMe: persona.callMe,
+        persona: companionStyle(persona.custom),
+        callMe: companionCallMe(persona.callMe.trim()),
         moves: visit.moves.rules() ?? '',
       );
       MemorySelection? cards;

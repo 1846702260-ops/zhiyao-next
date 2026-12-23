@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // List, inspect and switch the active persona version. Switching is a persona
-// change: only versions marked owner-confirmed can be selected, and a running
+// change: only confirmed versions and the pinned rollback can be selected, and a running
 // DSH host picks up the choice on its next start.
 import { pathToFileURL } from 'node:url';
 import { PERSONA_DIR, PersonaError, activePersona, loadRegistry, readVersion, selectActive } from './loader.js';
@@ -10,7 +10,7 @@ function usage() {
 
   --list                versions in the registry, with approval state
   --current             version the host will use (including baseline fallback)
-  --use <version-id>    make an owner-confirmed version active
+  --use <version-id>    activate a confirmed version or the pinned rollback
   --show <version-id>   print one version's identity and chat prefix
   --root <dir>          persona directory (default: ${PERSONA_DIR})`);
 }
@@ -36,7 +36,7 @@ function listVersions(root) {
   const registry = loadRegistry(root);
   for (const id of Object.keys(registry.versions)) {
     let state = 'invalid';
-    try { readVersion(id, { root }); state = 'owner-confirmed'; } catch (error) { state = error.message; }
+    try { state = readVersion(id, { root }).approval.status; } catch (error) { state = error.message; }
     const marker = id === registry.active ? '*' : ' ';
     const baseline = id === registry.baseline ? ' (baseline)' : '';
     console.log(`${marker} ${id}${baseline} — ${state}`);
@@ -63,7 +63,7 @@ async function main() {
   }
   const persona = activePersona({ root: options.root });
   console.log(JSON.stringify({
-    active: persona.id, requested: persona.requested, fallback: persona.fallback,
+    active: persona.id, approval: persona.approval.status, requested: persona.requested, fallback: persona.fallback,
     fallbackReason: persona.fallbackReason ?? null, version: persona.version,
     name: persona.name, identity: persona.identity,
     responsibilities: persona.responsibilities,

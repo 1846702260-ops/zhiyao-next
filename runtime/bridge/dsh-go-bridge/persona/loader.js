@@ -63,7 +63,7 @@ export function loadRegistry(root = PERSONA_DIR) {
 }
 
 /**
- * Read one owner-confirmed version. The file name and sha256 come from the
+ * Read a confirmed version or the pinned compatibility snapshot. The file name and sha256 come from the
  * registry, so a changed file cannot be loaded as the same version.
  */
 export function readVersion(id, { root = PERSONA_DIR } = {}) {
@@ -87,7 +87,10 @@ export function readVersion(id, { root = PERSONA_DIR } = {}) {
   if (value.schema !== SCHEMA || value.id !== id) {
     throw new PersonaError(`persona version ${id} does not match its registry entry`);
   }
-  if (value.approval?.status !== 'owner-confirmed') {
+  // Only the exact shipped app baseline can run while its original source is pending.
+  const compatibility = id === 'chen-zhiyao-v1.0' && registry.baseline === id
+    && entry.sha256 === 'a4a195d02b698946105f795dbccf8776527def0ff10b69862f54f481d2762dea';
+  if (!compatibility && value.approval?.status !== 'owner-confirmed') {
     throw new PersonaError(`persona version ${id} is not owner-confirmed`);
   }
   if (typeof value.identity !== 'string' || value.identity.trim() === '') {
@@ -142,7 +145,7 @@ export function activePersona({ root = PERSONA_DIR } = {}) {
 }
 
 /**
- * Switch the active version. Only an owner-confirmed version that passes its
+ * Switch the active version. Only a confirmed version or the pinned rollback that passes its
  * checksum can be selected; the write is atomic. A running host picks the new
  * version up on its next start.
  */

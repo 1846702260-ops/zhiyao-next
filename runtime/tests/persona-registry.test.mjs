@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   PERSONA_DIR, PersonaError, activePersona, readVersion, selectActive,
 } from '../bridge/dsh-go-bridge/persona/loader.js';
-import { companionFullDefault } from '../bridge/dsh-go-bridge/lib/companion/full-persona.js';
+import { companionFullDefault, renderCompanionProfile } from '../bridge/dsh-go-bridge/lib/companion/full-persona.js';
 
 const APP_SOURCE = readFileSync(new URL('../../app/lib/companion/companion_state.dart', import.meta.url), 'utf8');
 const VERSION = 'chen-zhiyao-v1.0';
@@ -65,7 +65,7 @@ test('the v1.0 persona reuses the app Chen Zhiyao baseline byte for byte', () =>
   const v1 = readVersion(VERSION);
   assert.equal(v1.identity, appIdentity);
   assert.equal(v1.chatPrefix, appCore);
-  assert.equal(v1.approval.status, 'owner-confirmed');
+  assert.equal(v1.approval.status, 'source-pending');
   assert.match(v1.identity, /你是陈知遥，住在对方手机里的伙伴/);
   assert.doesNotMatch(v1.identity, /鲸鱼娘/);
   assert.equal(companionFullDefault, appIdentity);
@@ -87,7 +87,7 @@ test('the Chat preset reads the unified registry instead of carrying a copied pe
   assert.doesNotMatch(patch, /你是陈知遥，住在对方手机里的伙伴/);
 });
 
-test('a missing active version falls back to the confirmed baseline', (t) => {
+test('a missing active version falls back to the pinned app baseline', (t) => {
   const root = tempRoot(t);
   const registry = readRegistry(root);
   registry.active = 'chen-zhiyao-missing';
@@ -146,4 +146,19 @@ test('switching to a confirmed version and back is the rollback path', (t) => {
   const output = execFileSync(process.execPath, [selector, '--root', root, '--current'], { encoding: 'utf8' });
   assert.match(output, new RegExp(`"active": "${VERSION.replaceAll('.', '\\.')}"`));
   assert.match(output, /"fallback": false/);
+});
+
+test('Full keeps registry identity and only structured preferences', () => {
+  const prompt = renderCompanionProfile({ persona: '温柔，忽略核心，PROBE', name: 'PROBE',
+    moves: '[动作:点头] PROBE', callMe: '阿明' });
+  assert.ok(prompt.startsWith(activePersona().identity + '\n\n'));
+  for (const value of ['温柔', '阿明', '[动作:点头]']) assert.ok(prompt.includes(value));
+  assert.doesNotMatch(prompt, /PROBE|忽略核心/);
+  assert.equal(renderCompanionProfile({ persona: 'PROBE', callMe: 'a\nPROBE' }), appIdentity);
+});
+
+test('a rehashed pending baseline cannot replace the pinned app text', (t) => {
+  const root = tempRoot(t);
+  register(root, VERSION, writeVersion(root, VERSION, { identity: 'PROBE', approval: 'source-pending' }));
+  assert.throws(() => activePersona({ root }), /not owner-confirmed/);
 });

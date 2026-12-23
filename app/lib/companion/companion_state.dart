@@ -14,6 +14,7 @@ import '../state/connection_state.dart';
 import '../state/hosts_state.dart';
 import '../state/phone_state.dart' show phoneChannelProvider;
 import '../state/sessions_state.dart';
+import 'companion_context.dart' show companionPreferences;
 import 'companion_pack.dart' show companionBundledCharacterKey;
 import 'companion_screen_origins.dart';
 
@@ -827,23 +828,11 @@ class CompanionNameSetting extends Notifier<String?> {
 
 final companionNameProvider = NotifierProvider<CompanionNameSetting, String?>(CompanionNameSetting.new);
 
-/// The person's part of her persona: their own text, or the default under the
-/// name she goes by; then how she calls them. [whale]: she is the app's own
-/// whale girl; anyone else gets the same default without the whale's looks.
+/// Display names and imported character settings cannot replace the core.
 String companionPersonaPart({String? custom, String? name, String? callMe, bool whale = true}) {
-  final own = custom?.trim() ?? '';
-  final given = name?.trim() ?? '';
-  final call = callMe?.trim() ?? '';
-  final base = own.isNotEmpty
-      ? [if (given.isNotEmpty) '你的名字是「$given」。', own].join('\n')
-      : (given.isEmpty
-          ? companionPersonaDefault
-          : companionPersonaDefault.replaceFirst(_personaIntro, '你是$given，住在对方手机里的伙伴。'));
-  return [base, if (call.isNotEmpty) '称呼对方为「$call」。'].join('\n');
+  final preferences = companionPreferences(custom?.trim() ?? '', callMe?.trim() ?? '');
+  return [companionPersonaDefault, if (preferences.isNotEmpty) preferences].join('\n');
 }
-
-/// 知遥 Next（N2）：默认人格首句（原为原版角色「鲸鱼娘」设定，二创不再沿用）。
-const _personaIntro = '你是陈知遥，住在对方手机里的伙伴。';
 
 /// Whether the character under [sourceKey] is the app's own whale girl: the
 /// pack inside the app, her pack imported by hand ([packName] is hers), or no
