@@ -14,6 +14,7 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/state/work_session_source_state.dart';
 import 'package:dsh_app/ui/chat/chat_header.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
@@ -521,6 +522,10 @@ void main() {
 
       expect(harness.sessions.creates, 1);
       expect(containerOf(tester).read(currentSessionProvider), 'fresh');
+      expect(
+        containerOf(tester).read(workSessionOriginsProvider)['fresh']?.source,
+        WorkSessionSource.owner,
+      );
       expect(harness.controllers['fresh']!.sent, ['你好']);
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.controller!.text, isEmpty);

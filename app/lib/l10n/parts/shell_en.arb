@@ -356,5 +356,12 @@
   "autoResumeResumed": "Picked up",
   "autoResumeUnflushed": "Back, though its last output may not have been saved",
   "autoResumeFailedItem": "Couldn’t be recovered",
-  "autoResumeUntitled": "Untitled session"
+  "autoResumeUntitled": "Untitled session",
+  "workSourceOwner": "Owner-created",
+  "workSourceZhiyao": "From ZhiYao",
+  "workSourceUnknown": "Source unknown",
+  "workSourceAll": "All sources",
+  "workSourceReturnChat": "Back to original chat",
+  "workSourceReturnHint": "Open the chat where ZhiYao handed off this task",
+  "workSourceNone": "No sessions from this source"
 }

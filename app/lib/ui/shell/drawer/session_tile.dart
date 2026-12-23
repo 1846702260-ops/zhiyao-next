@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/session_attention_state.dart';
+import '../../../state/work_session_source_state.dart';
 import '../../common/pressable.dart';
 import '../../common/status_dot.dart';
+import '../../common/work_session_source_badge.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../sessions_drawer.dart' show sessionSelectionColor;
@@ -30,6 +32,7 @@ class SessionTile extends StatelessWidget {
     this.indent = 0,
     this.selecting = false,
     this.selected = false,
+    this.source,
   });
 
   final String title;
@@ -49,6 +52,7 @@ class SessionTile extends StatelessWidget {
   final double indent;
   final bool selecting;
   final bool selected;
+  final WorkSessionSource? source;
 
   static const height = 44.0;
 
@@ -82,6 +86,13 @@ class SessionTile extends StatelessWidget {
     };
     final label = [
       title,
+      if (source != null && source != WorkSessionSource.autonomous)
+        switch (source!) {
+          WorkSessionSource.owner => l10n.workSourceOwner,
+          WorkSessionSource.zhiyao => l10n.workSourceZhiyao,
+          WorkSessionSource.unknown => l10n.workSourceUnknown,
+          WorkSessionSource.autonomous => '',
+        },
       ?pending?.label,
       if (pending == null && running) l10n.shellCurrentlyRunning,
       if (pending == null && !running && unread) l10n.shellUnread,
@@ -143,6 +154,11 @@ class SessionTile extends StatelessWidget {
                       child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                   ),
+                  if (source != null && source != WorkSessionSource.autonomous)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: WorkSourceBadge(source: source!),
+                    ),
                   if (pinned) ...[
                     const SizedBox(width: 8),
                     Icon(AppIcons.pinActive, size: 14, color: colors.textTertiary),

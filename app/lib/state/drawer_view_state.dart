@@ -25,6 +25,7 @@ import 'reply_versions_state.dart';
 import 'session_attention_state.dart';
 import 'session_created_state.dart';
 import 'sessions_state.dart';
+import 'work_session_source_state.dart';
 import 'workspaces_state.dart';
 
 // ── Folders ──────────────────────────────────────────────────────────────────
@@ -827,8 +828,16 @@ List<DrawerBlock>? watchDrawerBlocks(WidgetRef ref, {DateTime? now}) {
   final scope = ref.watch(drawerScopeProvider);
   if (scope == null) return null;
   final view = ref.watch(drawerViewProvider);
+  final sourceFilter = ref.watch(workSessionSourceFilterProvider);
+  final origins = ref.watch(workSessionOriginsProvider);
+  final sessions = sourceFilter == WorkSessionSourceFilter.all
+      ? scope.sessions
+      : [
+          for (final s in scope.sessions)
+            if (workSourceMatchesFilter(resolveWorkSessionOrigin(s, origins).source, sourceFilter)) s,
+        ];
   return drawerBlocks(
-    sessions: scope.sessions,
+    sessions: sessions,
     pinnedIds: ref.watch(workspacesProvider.select((s) => s.pinnedSessionIds)),
     view: view,
     filter: ref.watch(drawerFilterProvider),

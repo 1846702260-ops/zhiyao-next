@@ -66,6 +66,7 @@ import 'drawer/drawer_destination.dart';
 import 'drawer/archive_notice.dart';
 import 'drawer/drawer_filter_bar.dart';
 import 'drawer/drawer_list.dart';
+import 'drawer/drawer_source_filter_bar.dart';
 import 'drawer/selection_bars.dart';
 import 'drawer/session_deletion.dart';
 import 'home_tabs_row.dart';
@@ -260,6 +261,13 @@ class SessionsDrawer extends ConsumerWidget {
           curve: AppMotion.std,
           alignment: Alignment.topCenter,
           child: const DrawerFilterBar(),
+        ),
+      if (ref.watch(activeAgentBackendProvider) == null)
+        SmoothSize(
+          duration: AppMotion.of(context, AppMotion.standard),
+          curve: AppMotion.std,
+          alignment: Alignment.topCenter,
+          child: const DrawerSourceFilterBar(),
         ),
     ];
     final list = ScrollEdgeFade(

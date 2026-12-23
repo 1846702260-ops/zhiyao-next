@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| 展示版本 | `2.1.0-EC0.12`（原生 `2.1.0+14`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
+| 展示版本 | `2.1.0-EC0.12`（原生 `2.1.0+15`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
 | 上游正式版 | [DSH Go `v2.1.0`](https://github.com/ccch1mneyyy/dsh-Go/tree/v2.1.0)（`605d8742`） |
 | 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md) |
 | 本仓 | https://github.com/1846702260-ops/zhiyao-next |
@@ -25,7 +25,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 发行包放在**私有**仓的 Releases，需要 GitHub 登录且对该仓有权限：
 
 - 发行仓：https://github.com/1846702260-ops/zhiyao-next-releases
-- 资产：`Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` + 同名 `.sha256`（最后一版正式发行；`1.9.0-EC0.8` 为已验收候选；`2.1.0-EC0.11` Build13 为固定出包基线（待免费 runner）；`2.1.0-EC0.12` 为后续源码候选，未构建）
+- 资产：`Dsh-ZhiYao-1.9.0-EC0.5-unsigned.ipa` + 同名 `.sha256`（最后一版正式发行；`1.9.0-EC0.8` 为已验收候选；`2.1.0-EC0.11` Build13 为 EC0.11 固定出包基线；`2.1.0-EC0.12` Build14 为体验基线测试包（已发私仓）；Build15 为当前体验修复候选（待构建））
 - 形态：**未签名** IPA。安装前需自行用开发者证书重签（Sideloadly / Xcode / TrollStore 等），
   签名证书与描述文件不进仓库、也不随包提供
 - 校验：下载后用 `.sha256` 比对，或 `shasum -a 256 Dsh-ZhiYao-*.ipa`
@@ -40,7 +40,8 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 | 发行版本 | 源码 |
 |---|---|
-| `2.1.0-EC0.12`（源码候选，未构建） | 分支 `e/zy-core-ec012`（基于 Build13 固定基线 `ca44a734` + D 统一人格候选 `2e89ba15`；Chat/Work 共享陈知遥人格，唯一 MemOS） |
+| `2.1.0-EC0.12` Build14（测试包，未真机验收） | 分支 `e/zy-core-ec012` @ `bf3c8f70f`（Build13 固定基线 + D 统一人格/Work 独立选模/Full 核心保护；唯一 MemOS） |
+| `2.1.0-EC0.12` Build15（体验修复候选，未构建） | 分支 `e/ec012-ux`（在 Build14 上集成了任务卡状态刷新、裸 ID 移除、流式反馈、Chat 状态追问、主人关系提示与 Chat 预设探测复用，以及 Work 会话来源标识/来源筛选/回到原聊天） |
 | `2.1.0-EC0.11` Build13（固定出包基线，待免费 runner） | 分支 `e/zy-core-b03-build13` @ `ca44a734`（Chat 接 DSH 会话底座、独立选模不写 Host 默认、muse-tasks 桥、正式陈知遥人格、唯一 MemOS；已替代 Build12） |
 | `2.1.0-EC0.9`（测试候选，未正式发行） | 分支 `e/ec09-upstream`（整合上游 `v2.1.0` 固定提交 `605d8742` + EC0.8 全部二创成果：Cloudflare 云主机、Chat 独立选模、输入框修复、三页/宠物/品牌） |
 | `1.9.0-EC0.8`（已验收候选，未正式发行） | `e/ec08-cloud-client` @ `0ee34063`（Cloudflare 自有云主机客户端、Chat 独立选模、输入框对齐） |

@@ -20,6 +20,7 @@ import '../../state/home_tabs_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
+import '../../state/work_session_source_state.dart';
 import '../chat/composer.dart';
 import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
 import '../theme/theme.dart' show AppSpace;
@@ -74,6 +75,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   bool _dshChat = false;
   Object? _verifiedGeneration;
   ProviderSubscription<ChatState>? _chatSub;
+  ProviderSubscription<MuseChatOpenRequest?>? _openSub;
   final _recovered = <String>{};
   String get storageKey => 'muse.work.v1.${widget.scope}';
   String get chatStorageKey => 'muse.chat.session.v1.${widget.hostKey}';
@@ -87,6 +89,11 @@ class _ConversationState extends ConsumerState<_Conversation> {
       final connection = next.asData?.value;
       if (connection != null) unawaited(_recoverTasks(connection));
     });
+    _openSub = ref.listenManual(museChatOpenProvider, (_, next) {
+      if (next != null) unawaited(_openChatRequest(next));
+    });
+    final pendingOpen = ref.read(museChatOpenProvider);
+    if (pendingOpen != null) unawaited(_openChatRequest(pendingOpen));
     restore();
   }
 
@@ -147,6 +154,37 @@ class _ConversationState extends ConsumerState<_Conversation> {
     unawaited(_recoverTasks(connection));
   }
 
+  /// Return to the original Chat session from a Work header. This reuses the
+  /// same DSH Chat preset and restores tasks for that Chat; it never creates a
+  /// Work task or adopts a non-Chat session.
+  Future<void> _openChatRequest(MuseChatOpenRequest request) async {
+    if (!mounted || request.hostKey != widget.hostKey) return;
+    final connection = ref.read(activeConnectionProvider).asData?.value;
+    if (connection == null) return;
+    try {
+      final projections = await connection.client.projections(request.chatSessionId);
+      if (projections?.agentPreset != museChatPresetId) return;
+    } on Object {
+      return;
+    }
+    if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(chatStorageKey, request.chatSessionId)) return;
+    if (!mounted) return;
+    pendingRequestId = null;
+    pendingGoal = null;
+    await prefs.remove(pendingKey);
+    if (!mounted) return;
+    setState(() {
+      links.removeWhere((link) => link.startsWith('T'));
+      positions.removeWhere((key, _) => key.startsWith('T'));
+    });
+    _recovered.remove(request.chatSessionId);
+    _attachChatSession(request.chatSessionId);
+    unawaited(_recoverTasks(connection));
+    ref.read(museChatOpenProvider.notifier).consume(request);
+  }
+
   void _attachChatSession(String sessionId) {
     _verifiedGeneration = null;
     _chatSub?.close();
@@ -205,6 +243,23 @@ class _ConversationState extends ConsumerState<_Conversation> {
       );
       _recovered.add(chatRef);
       if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
+      for (final task in tasks) {
+        final workSessionId = task.workSessionId;
+        if (workSessionId == null || workSessionId.isEmpty || task.chatSessionId.isEmpty) continue;
+        final chatSessionId = task.chatSessionId;
+        final taskId = task.taskId;
+        unawaited(
+          () async {
+            try {
+              await ref
+                  .read(workSessionOriginsProvider.notifier)
+                  .markZhiyao(workSessionId, chatSessionId: chatSessionId, taskId: taskId);
+            } catch (_) {
+              // Source labels are best-effort; the task bridge stays authoritative.
+            }
+          }(),
+        );
+      }
       final found = [for (final task in tasks) 'T${task.taskId}'].where((link) => !links.contains(link)).toList();
       // The confirmed goal reached the Host before the app left: its request id
       // is spent, so a later confirmation of the same words is a new task.
@@ -234,6 +289,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   void dispose() {
     widget.parent.drawerAction.removeListener(drawer);
     _verifiedGeneration = null;
+    _openSub?.close();
     _chatSub?.close();
     abort.abort();
     input.dispose();
@@ -476,6 +532,22 @@ class _ConversationState extends ConsumerState<_Conversation> {
             final link = 'T${submitted.task.taskId}';
             final prefs = await SharedPreferences.getInstance();
             if (!current(connection)) return;
+            final workSessionId = submitted.task.workSessionId;
+            if (workSessionId != null && workSessionId.isNotEmpty && submitted.task.chatSessionId.isNotEmpty) {
+              final chatSessionId = submitted.task.chatSessionId;
+              final taskId = submitted.task.taskId;
+              unawaited(
+                () async {
+                  try {
+                    await ref
+                        .read(workSessionOriginsProvider.notifier)
+                        .markZhiyao(workSessionId, chatSessionId: chatSessionId, taskId: taskId);
+                  } catch (_) {
+                    // Source labels are best-effort; the task bridge stays authoritative.
+                  }
+                }(),
+              );
+            }
             if (!await prefs.setStringList(storageKey, [...links, link])) throw StateError('mapping');
             if (!await prefs.remove(pendingKey)) throw StateError('mapping');
             pendingRequestId = null;

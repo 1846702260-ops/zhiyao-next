@@ -27186,6 +27186,27 @@ class L10nZh extends L10n {
   String get autoResumeUntitled => '未命名会话';
 
   @override
+  String get workSourceOwner => '主人创建';
+
+  @override
+  String get workSourceZhiyao => '知遥交办';
+
+  @override
+  String get workSourceUnknown => '来源未知';
+
+  @override
+  String get workSourceAll => '全部来源';
+
+  @override
+  String get workSourceReturnChat => '回到原聊天';
+
+  @override
+  String get workSourceReturnHint => '打开知遥交办此任务的聊天位置';
+
+  @override
+  String get workSourceNone => '没有该来源的会话';
+
+  @override
   String get slimTitle => '精简模式';
 
   @override

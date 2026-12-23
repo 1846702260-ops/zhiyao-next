@@ -28568,6 +28568,27 @@ class L10nEn extends L10n {
   String get autoResumeUntitled => 'Untitled session';
 
   @override
+  String get workSourceOwner => 'Owner-created';
+
+  @override
+  String get workSourceZhiyao => 'From ZhiYao';
+
+  @override
+  String get workSourceUnknown => 'Source unknown';
+
+  @override
+  String get workSourceAll => 'All sources';
+
+  @override
+  String get workSourceReturnChat => 'Back to original chat';
+
+  @override
+  String get workSourceReturnHint => 'Open the chat where ZhiYao handed off this task';
+
+  @override
+  String get workSourceNone => 'No sessions from this source';
+
+  @override
   String get slimTitle => 'Simple mode';
 
   @override

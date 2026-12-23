@@ -712,5 +712,12 @@
   "autoResumeResumed": "已接着做",
   "autoResumeUnflushed": "已恢复，最后一点输出可能没保存下来",
   "autoResumeFailedItem": "没能恢复",
-  "autoResumeUntitled": "未命名会话"
+  "autoResumeUntitled": "未命名会话",
+  "workSourceOwner": "主人创建",
+  "workSourceZhiyao": "知遥交办",
+  "workSourceUnknown": "来源未知",
+  "workSourceAll": "全部来源",
+  "workSourceReturnChat": "回到原聊天",
+  "workSourceReturnHint": "打开知遥交办此任务的聊天位置",
+  "workSourceNone": "没有该来源的会话"
 }

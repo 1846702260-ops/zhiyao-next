@@ -12,7 +12,7 @@ import '../l10n/l10n.dart';
 abstract final class AppInfo {
   /// The numeric version the platform stores: `2.1.0+14`.
   /// `CFBundleShortVersionString` stays `2.1.0`, `CFBundleVersion` is the build number (11).
-  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.1.0+14');
+  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.1.0+15');
 
   /// The version people see: upstream release + fork revision, e.g. `2.1.0-EC0.12`.
   /// Display only: never parsed as semver, never used for signing or channel checks.

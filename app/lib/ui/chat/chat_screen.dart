@@ -55,6 +55,8 @@ import '../../state/reply_versions_state.dart';
 import '../../state/safe_mode_state.dart';
 import '../../state/session_modes.dart';
 import '../../state/sessions_state.dart';
+import '../../state/work_session_source_state.dart';
+import '../../state/home_tabs_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/slim_mode_state.dart';
 import '../../state/usage_state.dart';
@@ -67,6 +69,7 @@ import '../common/fluid_bits.dart';
 import '../common/ui_trace.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
+import '../common/work_session_source_badge.dart';
 import '../features/all_features_page.dart';
 import '../features/session_export_page.dart';
 import '../onboarding/local_install.dart';
@@ -676,6 +679,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         }
         return null;
       }
+      // The source label is best-effort and must never delay creation.
+      unawaited(
+        () async {
+          try {
+            await ref.read(workSessionOriginsProvider.notifier).markOwner(sessionId);
+          } catch (_) {
+            // Source is a quiet label; keep the created session usable.
+          }
+        }(),
+      );
       // A completed create may outlive its page, client or new-chat draft.
       // Check before any selection, migration, deletion or model side effect.
       if (!ownsCreation() || _draftKey != 'new' || ref.read(currentSessionProvider) != null) return null;
@@ -1853,10 +1866,60 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
               ),
             ),
           );
-    final listedTitle = sessionId == null
+    final listed = sessionId == null
         ? null
         : ref.watch(
-            sessionsProvider.select((async) => async.value?.where((s) => s.sessionId == sessionId).firstOrNull?.title),
+            sessionsProvider.select((async) {
+              final s = async.value?.where((s) => s.sessionId == sessionId).firstOrNull;
+              if (s == null) return null;
+              final native = WorkSessionOrigin.fromNativeSession(s);
+              return (
+                title: s.title,
+                subagent: s.isSubagent,
+                source: native.source,
+                chatSessionId: native.chatSessionId,
+                taskId: native.taskId,
+              );
+            }),
+          );
+    final listedTitle = listed?.title;
+    final workOrigins = ref.watch(workSessionOriginsProvider);
+    final nativeOrigin = listed == null
+        ? const WorkSessionOrigin()
+        : WorkSessionOrigin(
+            source: listed.source,
+            chatSessionId: listed.chatSessionId,
+            taskId: listed.taskId,
+          );
+    final storedOrigin = sessionId == null ? null : workOrigins[sessionId];
+    final source = nativeOrigin.source != WorkSessionSource.unknown
+        ? nativeOrigin.source
+        : storedOrigin?.source ?? WorkSessionSource.unknown;
+    final workOrigin = sessionId == null
+        ? null
+        : WorkSessionOrigin(
+            source: source,
+            chatSessionId: nativeOrigin.chatSessionId ?? storedOrigin?.chatSessionId,
+            taskId: nativeOrigin.taskId ?? storedOrigin?.taskId,
+          );
+    final WorkSourceBadge? workSourceBadge = workOrigin == null || listed?.subagent == true
+        ? null
+        : WorkSourceBadge(
+            source: workOrigin.source,
+            onReturn: workOrigin.canReturnToChat
+                ? () {
+                    ref
+                        .read(museChatOpenProvider.notifier)
+                        .open(
+                          MuseChatOpenRequest(
+                            hostKey: workSessionHostKey(host),
+                            chatSessionId: workOrigin.chatSessionId!,
+                            taskId: workOrigin.taskId,
+                          ),
+                        );
+                    ref.read(homeTabProvider.notifier).select(HomeTab.companion);
+                  }
+                : null,
           );
     final pendingModel = ref.watch(pendingModelProvider);
     final newFolder = sessionId == null
@@ -2263,6 +2326,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
                                 onOpenDrawer: widget.onOpenDrawer,
                                 back: widget.back,
+                                sourceBadge: workSourceBadge,
                                 onNewChat: sessionId == null || isChild || widget.back != null
                                     ? null
                                     : () {

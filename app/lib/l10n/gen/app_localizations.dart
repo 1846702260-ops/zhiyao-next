@@ -49746,6 +49746,48 @@ abstract class L10n {
   /// **'未命名会话'**
   String get autoResumeUntitled;
 
+  /// No description provided for @workSourceOwner.
+  ///
+  /// In zh, this message translates to:
+  /// **'主人创建'**
+  String get workSourceOwner;
+
+  /// No description provided for @workSourceZhiyao.
+  ///
+  /// In zh, this message translates to:
+  /// **'知遥交办'**
+  String get workSourceZhiyao;
+
+  /// No description provided for @workSourceUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'来源未知'**
+  String get workSourceUnknown;
+
+  /// No description provided for @workSourceAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部来源'**
+  String get workSourceAll;
+
+  /// No description provided for @workSourceReturnChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'回到原聊天'**
+  String get workSourceReturnChat;
+
+  /// No description provided for @workSourceReturnHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开知遥交办此任务的聊天位置'**
+  String get workSourceReturnHint;
+
+  /// No description provided for @workSourceNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有该来源的会话'**
+  String get workSourceNone;
+
   /// No description provided for @slimTitle.
   ///
   /// In zh, this message translates to:

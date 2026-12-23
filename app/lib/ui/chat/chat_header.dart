@@ -71,6 +71,7 @@ class ChatHeader extends ConsumerStatefulWidget {
     this.onCall,
     this.scrolledUnder,
     this.dshSession = true,
+    this.sourceBadge,
   });
 
   final bool workPage;
@@ -106,6 +107,10 @@ class ChatHeader extends ConsumerStatefulWidget {
   /// Over a DSH conversation: its schedules and its parent agent show. An
   /// external agent's chat (Claude Code, Codex…) has neither.
   final bool dshSession;
+
+  /// A quiet Work source marker, placed beside the title. Null on Chats or
+  /// when the caller has no source to show.
+  final Widget? sourceBadge;
 
   /// 顶栏的高度(不含状态栏),与二级页面的返回键栏一致。列表顶部留白按它算。
   static const barHeight = 56.0;
@@ -250,7 +255,23 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      _ChatHeaderTitle(widget.title, style: titleStyle, parent: widget.dshSession),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: _ChatHeaderTitle(
+                                              widget.title,
+                                              style: titleStyle,
+                                              parent: widget.dshSession,
+                                            ),
+                                          ),
+                                          if (widget.sourceBadge != null)
+                                            Padding(
+                                              padding: const EdgeInsets.only(left: 6),
+                                              child: widget.sourceBadge!,
+                                            ),
+                                        ],
+                                      ),
                                       _StatusLine(
                                         status: Row(
                                           mainAxisSize: MainAxisSize.min,

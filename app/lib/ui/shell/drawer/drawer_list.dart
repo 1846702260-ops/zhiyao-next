@@ -13,6 +13,7 @@ import '../../../state/drawer_view_state.dart';
 import '../../../state/session_attention_state.dart';
 import '../../../state/session_created_state.dart';
 import '../../../state/sessions_state.dart';
+import '../../../state/work_session_source_state.dart';
 import '../../common/empty_view.dart';
 import '../../common/fluid_bits.dart';
 import '../../theme/app_icons.dart';
@@ -57,6 +58,13 @@ class DrawerConversationList extends ConsumerWidget {
     final l10n = context.l10n;
     final blocks = watchDrawerBlocks(ref, now: now);
     if (blocks == null) return const SizedBox.shrink();
+    final sourceFilter = ref.watch(workSessionSourceFilterProvider);
+    if (blocks.isEmpty && sourceFilter != WorkSessionSourceFilter.all) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 56),
+        child: EmptyView(compact: true, icon: AppIcons.question, title: l10n.workSourceNone),
+      );
+    }
     final selecting = !readOnly && ref.watch(drawerSelectionProvider.select((s) => s != null));
     final filter = ref.watch(drawerFilterProvider);
     final current = ref.watch(currentSessionProvider);
@@ -83,23 +91,27 @@ class DrawerConversationList extends ConsumerWidget {
       final title = sessionTitle(s);
       return Consumer(
         key: ValueKey('session-${rowId(id)}'),
-        builder: (context, ref, _) => SessionTile(
-          title: title,
-          running: s.running,
-          current: id == current || rowId(id) == currentGroup,
-          pending: readOnly ? null : pending[id],
-          unread: !readOnly && unread.contains(id),
-          pinned: pinned,
-          indent: inFolder ? SessionTile.folderIndent : 0,
-          selecting: selecting,
-          selected: ref.watch(drawerSelectionProvider.select((s) => s?.contains(id) ?? false)),
-          onTap: selecting ? () => selectionNotifier.toggle(id) : () => onOpen(id),
-          onLongPress: readOnly
-              ? null
-              : selecting
-              ? () => selectionNotifier.toggle(id)
-              : () => onLongPress(s),
-        ),
+        builder: (context, ref, _) {
+          final origin = resolveWorkSessionOrigin(s, ref.watch(workSessionOriginsProvider));
+          return SessionTile(
+            title: title,
+            running: s.running,
+            current: id == current || rowId(id) == currentGroup,
+            pending: readOnly ? null : pending[id],
+            unread: !readOnly && unread.contains(id),
+            pinned: pinned,
+            indent: inFolder ? SessionTile.folderIndent : 0,
+            selecting: selecting,
+            selected: ref.watch(drawerSelectionProvider.select((s) => s?.contains(id) ?? false)),
+            source: origin.source,
+            onTap: selecting ? () => selectionNotifier.toggle(id) : () => onOpen(id),
+            onLongPress: readOnly
+                ? null
+                : selecting
+                ? () => selectionNotifier.toggle(id)
+                : () => onLongPress(s),
+          );
+        },
       );
     }
 

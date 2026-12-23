@@ -5,6 +5,7 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/state/work_session_source_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
@@ -153,6 +154,10 @@ void main() {
     expect((route.posts.single['chat'] as Map)['sessionId'], _chatSession);
     expect(route.posts.single['work'], isEmpty);
     expect(sender.sent, isEmpty);
+    final origins = ProviderScope.containerOf(tester.element(find.byType(MuseChat))).read(workSessionOriginsProvider);
+    expect(origins['session-abc']?.source, WorkSessionSource.zhiyao);
+    expect(origins['session-abc']?.chatSessionId, _chatSession);
+    expect(origins['session-abc']?.taskId, _taskId);
     expect(route.gets, isNotEmpty);
     expect(find.text('done summary'), findsOneWidget);
     route.tasks.add(_task(requestId: route.posts.single['requestId'] as String, summary: 'updated receipt'));
