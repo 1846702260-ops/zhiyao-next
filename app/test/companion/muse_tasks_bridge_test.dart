@@ -103,6 +103,19 @@ void main() {
     await server?.close(force: true);
   });
 
+  test('follow-up reads only the newest task of this Chat', () async {
+    for (final q in ['查到没', '查到了吗？', '有结果了吗']) {
+      expect(museStatusQuestion(q), isTrue);
+    }
+    expect(museStatusQuestion('帮我重新查一下'), isFalse);
+    final task = await latestMuseTask(client!, _chat);
+    expect(task?.taskId, _taskId);
+    expect(task?.summary, 'done summary');
+    expect(gets.single.queryParameters, {'chatSessionId': _chat, 'limit': '1'});
+    await expectLater(latestMuseTask(client!, 'another-chat'), throwsFormatException);
+    expect(posts, isEmpty);
+  });
+
   test('capability gate: muse-tasks present -> available', () async {
     expect(await museTasksAvailable(client!), isTrue);
   });

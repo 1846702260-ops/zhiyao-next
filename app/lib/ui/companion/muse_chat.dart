@@ -72,6 +72,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   // The Chat tab's own DSH session (no tools) and its live state.
   String? _chatSessionId;
   bool _dshChat = false;
+  Object? _verifiedGeneration;
   ProviderSubscription<ChatState>? _chatSub;
   final _recovered = <String>{};
   String get storageKey => 'muse.work.v1.${widget.scope}';
@@ -147,6 +148,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   }
 
   void _attachChatSession(String sessionId) {
+    _verifiedGeneration = null;
     _chatSub?.close();
     _chatSub = ref.listenManual(chatProvider(sessionId), (_, _) {}, fireImmediately: true);
     if (mounted) {
@@ -231,6 +233,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   @override
   void dispose() {
     widget.parent.drawerAction.removeListener(drawer);
+    _verifiedGeneration = null;
     _chatSub?.close();
     abort.abort();
     input.dispose();
@@ -253,6 +256,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
         if (!await prefs.remove(pendingKey)) throw StateError('mapping');
         pendingRequestId = null;
         pendingGoal = null;
+        _verifiedGeneration = null;
         _chatSub?.close();
         _chatSub = null;
         _recovered.clear();
@@ -363,6 +367,30 @@ class _ConversationState extends ConsumerState<_Conversation> {
       error = null;
     });
     try {
+      if (!query && museStatusQuestion(raw)) {
+        final chat = _chatSessionId ?? (await SharedPreferences.getInstance()).getString(chatStorageKey) ?? session;
+        if (!current(connection)) return;
+        if (chat == null || chat.isEmpty) {
+          setState(() => error = l.museNoTask);
+          return;
+        }
+        final generation = connection.client.mux.generation;
+        final task = await latestMuseTask(connection.client, chat, scope: chat == session && !_dshChat ? widget.scope : null);
+        if (!current(connection) || !identical(generation, connection.client.mux.generation)) return;
+        if (task == null) {
+          setState(() => error = l.museNoTask);
+          return;
+        }
+        final link = 'T${task.taskId}';
+        ref.invalidate(museTaskProvider(task.taskId));
+        setState(() {
+          links.remove(link);
+          links.add(link);
+          positions[link] = _displayCount();
+          if (input.text.trim() == raw) input.clear();
+        });
+        return;
+      }
       if (work) {
         if ((check || fresh) && (session == null || session.isEmpty)) {
           setState(() => error = l.museOffline);
@@ -559,7 +587,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final client = connection.client;
     final generation = client.mux.generation;
     bool currentChat() => current(connection) && identical(client.mux.generation, generation);
-    final support = await museDshChatSupport(client);
+    final reuse = generation != null && identical(_verifiedGeneration, generation) && _chatSessionId != null;
+    final support = reuse ? MuseChatSupport.available : await museDshChatSupport(client);
     if (support == MuseChatSupport.unknown) throw StateError('chat preset probe failed');
     if (support == MuseChatSupport.available) {
       if (!currentChat()) return;
@@ -592,6 +621,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
         verbatim: true,
         deliveryAllowed: currentChat,
       );
+      _verifiedGeneration = ok && currentChat() ? generation : null;
       if (!ok) throw StateError('chat send failed');
       if (mounted && input.text.trim() == raw) input.clear();
       return;

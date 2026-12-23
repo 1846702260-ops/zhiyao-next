@@ -155,6 +155,15 @@ void main() {
     expect(sender.sent, isEmpty);
     expect(route.gets, isNotEmpty);
     expect(find.text('done summary'), findsOneWidget);
+    route.tasks.add(_task(requestId: route.posts.single['requestId'] as String, summary: 'updated receipt'));
+    await tester.enterText(find.byType(TextField), '查到没？');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    expect(route.lists.last.queryParameters['limit'], '1');
+    expect(route.gets.last, '/dsh-go/v1/muse/tasks/$_taskId');
+    expect(find.text('updated receipt'), findsOneWidget);
+    expect(route.posts, hasLength(1));
+    expect(sender.sent, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
