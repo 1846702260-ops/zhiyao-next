@@ -493,6 +493,11 @@ def assemble(args):
             destination = source.relative_to(repo).as_posix()
             composer.add(source, repo, 'repository', destination,
                          deletion_reason if destination in deletion_paths else None)
+        # The versioned persona registry is runtime configuration imported by
+        # the bridge; it must travel with lib/ in the packaged runtime.
+        for source in records(bridge / 'persona'):
+            destination = source.relative_to(repo).as_posix()
+            composer.add(source, repo, 'repository', destination)
         dependency_spec = importlib.util.spec_from_file_location('bridge_dependencies',
             repo / 'runtime/lib/bridge_dependencies.py')
         dependency_module = importlib.util.module_from_spec(dependency_spec)
