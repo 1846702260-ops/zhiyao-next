@@ -8,7 +8,7 @@
 #   tooling/ios/zhiyao-build.sh --gate-only # 只跑静态品牌门禁（任意平台，不需 Xcode）
 #
 # 前置（macOS + Xcode）：见 tooling/ios/ZHIYAO-BUILD.md。
-# 产物：build/zhiyao/Dsh-ZhiYao-<上游版本>-EC<二创版本>-unsigned.ipa + .sha256 + archive-info.txt
+# 产物：build/zhiyao/Dsh-ZhiYao-EC<二创版本>-B<内部构建号>-unsigned.ipa + 同名 .sha256 + archive-info.txt
 #       展示版本只进文件名与关于页，不进 iOS 数字字段（CFBundleShortVersionString 仍上游正式版本）。
 set -euo pipefail
 
@@ -18,7 +18,14 @@ mkdir -p "$OUTDIR"
 
 # 展示版本：「上游正式版本-EC二创版本」。可用环境变量覆盖，不自动归零。
 DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-2.1.0-EC0.12}"
-IPA_NAME="Dsh-ZhiYao-${DISPLAY_VERSION}-unsigned.ipa"
+VERSION_LINE="$(sed -nE 's/^version: //p' "$ROOT/app/pubspec.yaml" | head -1)"
+BUILD_NUMBER="${VERSION_LINE##*+}"
+EC_VERSION="${DISPLAY_VERSION#*-}"
+[[ "$EC_VERSION" == EC* && "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || {
+  echo "::error::无法从版本元数据派生发行名（展示版本 $DISPLAY_VERSION，pubspec $VERSION_LINE）" >&2
+  exit 1
+}
+IPA_NAME="Dsh-ZhiYao-${EC_VERSION}-B${BUILD_NUMBER}-unsigned.ipa"
 
 # 1. 静态品牌门禁（任何时候都能跑，先兜住标识一致性）
 echo "== 品牌一致性门禁 =="
