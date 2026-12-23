@@ -50,7 +50,23 @@ Future<String?> progressOffer(DshClient client, String session) async {
   return null;
 }
 
-Future<String> progressReceipt(DshClient client, String session, String link, {bool start = false}) async {
+class MuseProgressReceipt {
+  const MuseProgressReceipt({
+    required this.project,
+    required this.revision,
+    required this.status,
+    required this.session,
+    required this.jobId,
+  });
+
+  final String project;
+  final String revision;
+  final String status;
+  final String session;
+  final String jobId;
+}
+
+Future<MuseProgressReceipt> progressReceipt(DshClient client, String session, String link, {bool start = false}) async {
   final parts = link.split(':');
   if (parts.length != 2 || !_id.hasMatch(parts.first) || !_grant.hasMatch(parts.last)) throw StateError('link');
   final data = await _post(client, [session, ...parts, start ? 'start' : 'read']);
@@ -64,10 +80,16 @@ Future<String> progressReceipt(DshClient client, String session, String link, {b
       !['planned', 'active', 'blocked', 'done'].contains(source['status'])) {
     throw StateError('receipt');
   }
-  return "${parts.first} · ${source['revision']} · ${source['status']}\n$session\n$id";
+  return MuseProgressReceipt(
+    project: parts.first,
+    revision: source['revision'] as String,
+    status: source['status'] as String,
+    session: session,
+    jobId: id,
+  );
 }
 
-final _receipt = FutureProvider.autoDispose.family<String, (String, String)>((ref, key) {
+final _receipt = FutureProvider.autoDispose.family<MuseProgressReceipt, (String, String)>((ref, key) {
   final client = ref.watch(activeConnectionProvider).asData?.value?.client;
   if (client == null) throw StateError('offline');
   return progressReceipt(client, key.$1, key.$2);
@@ -76,14 +98,62 @@ final _receipt = FutureProvider.autoDispose.family<String, (String, String)>((re
 class MuseProgressCard extends ConsumerWidget {
   const MuseProgressCard({super.key, required this.session, required this.link});
   final String session, link;
+
+  String _status(String value, L10n l) => switch (value) {
+    'planned' => l.musePending,
+    'active' => l.museRunning,
+    'blocked' => l.museFailed,
+    'done' => l.museCompleted,
+    _ => l.museUnknown,
+  };
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.l10n;
     final receipt = ref.watch(_receipt((session, link)));
+    final value = receipt.asData?.value;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
-        child: SelectableText(
-          receipt.asData?.value ?? (receipt.isLoading ? context.l10n.musePending : context.l10n.museUnknown),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SelectableText(
+              value == null
+                  ? (receipt.isLoading ? l.musePending : l.museUnknown)
+                  : _status(value.status, l),
+            ),
+            if (value != null) ...[
+              const SizedBox(height: 6),
+              TextButton(
+                key: const ValueKey('muse-progress-details'),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(l.commonDetails),
+                    content: SingleChildScrollView(
+                      child: SelectableText(
+                        [
+                          'project · ${value.project}',
+                          'revision · ${value.revision}',
+                          'status · ${value.status}',
+                          '${l.museSession} · ${value.session}',
+                          'job · ${value.jobId}',
+                        ].join('\n'),
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
+                      ),
+                    ],
+                  ),
+                ),
+                child: Text(l.commonDetails),
+              ),
+            ],
+          ],
         ),
       ),
     );

@@ -66,6 +66,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   final positions = <String, int>{};
   bool busy = false, ready = false;
   String? error;
+  String? _taskNotice;
   // One persisted idempotency key per confirmed work offer; reused on retry.
   String? pendingRequestId;
   String? pendingGoal;
@@ -77,6 +78,43 @@ class _ConversationState extends ConsumerState<_Conversation> {
   String get storageKey => 'muse.work.v1.${widget.scope}';
   String get chatStorageKey => 'muse.chat.session.v1.${widget.hostKey}';
   String get pendingKey => 'muse.work.pending.v1.${widget.hostKey}';
+
+  String? get _latestTaskId {
+    for (final link in links.reversed) {
+      if (link.startsWith('T') && link.length > 1) return link.substring(1);
+    }
+    return null;
+  }
+
+  /// A short question about a task already sent to Work is not a fresh Work
+  /// request. Keep this conservative: a new "查一下…" must still be offered
+  /// as Work; only the follow-up forms listed here reuse the recent task.
+  bool _looksLikeTaskFollowUp(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty || text.length > 32) return false;
+    if (RegExp(
+      r'^(查到|有结果|出结果|结果|进展|怎么样|好了|完成|还在查|还在做|还在跑)',
+    ).hasMatch(text)) {
+      return true;
+    }
+    return RegExp(
+      r'(查到没|查到没有|查到了吗|查到了没|有结果了吗|有结果没|出结果了吗|进展如何|进展怎么样|怎么样了|好了吗|好了没|完成了吗|完成没|结果呢|结果如何)',
+    ).hasMatch(text);
+  }
+
+  String _taskFollowUpText(MuseTask task, L10n l) {
+    final status = switch (task.status) {
+      MuseTaskStatus.pending => l.musePending,
+      MuseTaskStatus.running => l.museRunning,
+      MuseTaskStatus.waitingApproval => l.activityWaitingApproval,
+      MuseTaskStatus.completed => l.museCompleted,
+      MuseTaskStatus.failed => l.museFailed,
+    };
+    final detail = task.summary?.trim().isNotEmpty == true
+        ? task.summary!.trim()
+        : task.detail?.trim();
+    return [status, if (detail != null && detail.isNotEmpty) detail].join('\n');
+  }
 
   @override
   void initState() {
@@ -264,6 +302,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
             links.clear();
             positions.clear();
             error = null;
+            _taskNotice = null;
             input.clear();
           });
         }
@@ -319,10 +358,10 @@ class _ConversationState extends ConsumerState<_Conversation> {
                   const LinearProgressIndicator()
                 else if (rows.isEmpty)
                   ListTile(title: Text(sessions.hasError ? l.museOffline : l.museNoTask)),
-                for (final row in rows)
+                for (final (index, row) in rows.indexed)
                   ListTile(
-                    title: Text(row.title ?? row.sessionId),
-                    subtitle: Text(row.cwd ?? row.sessionId),
+                    title: Text(row.title ?? '${l.museSession} ${index + 1}'),
+                    subtitle: row.cwd == null ? null : Text(row.cwd!),
                     selected: row.sessionId == widget.session,
                     onTap: () => Navigator.pop(ctx, row.sessionId),
                   ),
@@ -356,13 +395,28 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final body = raw.replaceFirst(prefix, '').trim();
     final check = query || body == '查项目进展' || body.toLowerCase() == 'check project progress';
     final explicit = prefix.hasMatch(raw);
-    final natural = !query && !explicit && !check && !fresh && museNaturalWorkIntent(raw);
+    final looksFollowUp = !query && !explicit && !check && !fresh && _looksLikeTaskFollowUp(raw);
+    final followUpTaskId = looksFollowUp ? _latestTaskId : null;
+    final natural = !query && !explicit && !check && !fresh && !looksFollowUp && museNaturalWorkIntent(raw);
     final work = fresh || check || explicit || natural;
     setState(() {
       busy = true;
       error = null;
+      _taskNotice = null;
     });
     try {
+      if (followUpTaskId != null) {
+        // A follow-up reads the recent task only; it must never create a second
+        // Work task or send "查到没" to the no-tools Chat model.
+        final task = await readMuseTask(connection.client, followUpTaskId);
+        if (!mounted || !current(connection)) return;
+        ref.invalidate(museTaskProvider(followUpTaskId));
+        setState(() {
+          _taskNotice = _taskFollowUpText(task, l);
+          if (input.text.trim() == raw) input.clear();
+        });
+        return;
+      }
       if (work) {
         if ((check || fresh) && (session == null || session.isEmpty)) {
           setState(() => error = l.museOffline);
@@ -387,7 +441,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
                   ? l.museNaturalConfirm
                   : fresh
                   ? l.museFixedConfirm
-                  : l.museConfirm}\n\n${connection.label}${session == null || session.isEmpty ? '' : ' · $session'}${check ? '' : '\n\n${offer?.split(':').first ?? body}'}',
+                  : l.museConfirm}\n\n${connection.label}${check ? '' : '\n\n$body'}',
             ),
             actions: [
               TextButton(
@@ -526,7 +580,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
 
       await _sendToChat(raw, connection, host);
     } on Object {
-      if (mounted) setState(() => error = work ? l.museUnknown : l.museError);
+      if (mounted) setState(() => error = work || looksFollowUp ? l.museUnknown : l.museError);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -707,9 +761,9 @@ class _ConversationState extends ConsumerState<_Conversation> {
                 ],
               ),
               Expanded(
-                child: chatState?.loading == true && display.isEmpty && links.isEmpty
+                child: chatState?.loading == true && display.isEmpty && links.isEmpty && _taskNotice == null
                     ? const Center(child: CircularProgressIndicator())
-                    : display.isEmpty && links.isEmpty
+                    : display.isEmpty && links.isEmpty && _taskNotice == null
                         ? Center(
                             child: Padding(
                               padding: const EdgeInsets.all(32),
@@ -720,6 +774,20 @@ class _ConversationState extends ConsumerState<_Conversation> {
                             reverse: true,
                             padding: const EdgeInsets.all(12),
                             children: [
+                              if (_taskNotice != null)
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Container(
+                                    key: const ValueKey('muse-task-notice'),
+                                    margin: const EdgeInsets.symmetric(vertical: 5),
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(18),
+                                      color: colors.surfaceContainerHigh,
+                                    ),
+                                    child: SelectableText(_taskNotice!),
+                                  ),
+                                ),
                               for (var i = display.length; i >= 0; i--) ...[
                                 for (final link in links.reversed)
                                   if ((positions[link] ?? display.length) == i)

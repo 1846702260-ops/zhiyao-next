@@ -8,6 +8,7 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
+import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -177,9 +178,71 @@ void main() {
     expect(route.lists, isNotEmpty);
     expect(route.posts, isEmpty);
     expect(find.text('recovered summary'), findsOneWidget);
+    expect(find.textContaining(_taskId), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('muse-task-details')));
+    await tester.pumpAndSettle();
     expect(find.textContaining(_taskId), findsOneWidget);
+    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+    await tester.pumpAndSettle();
     // The confirmed request id is spent: a later confirmation is a new task.
     expect((await SharedPreferences.getInstance()).getString(pendingKey), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('reopened task card refreshes from running to completed and keeps raw ids in details', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({
+      'muse.chat.session.v1.$_hostKey': _chatSession,
+    });
+    final route = _CoreBRoute()..tasks.add(_task(requestId: _requestId, status: 'running', summary: null));
+    final sender = FakeChatController(
+      _chatSession,
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    await _settle(tester);
+
+    expect(find.text('工作进行中'), findsOneWidget);
+    expect(find.textContaining(_taskId), findsNothing);
+    route.tasks[0] = _task(requestId: _requestId, status: 'completed', summary: 'finished later');
+    await tester.pump(const Duration(seconds: 2));
+    await pumpFrames(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    await pumpFrames(tester);
+    expect(find.text('DSH 已结束本轮'), findsOneWidget);
+    expect(find.text('finished later'), findsOneWidget);
+    expect(find.textContaining(_taskId), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a Chat follow-up reads the recent task instead of dispatching another Work task', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({
+      'muse.chat.session.v1.$_hostKey': _chatSession,
+    });
+    final route = _CoreBRoute()..tasks.add(_task(requestId: _requestId, summary: 'recovered summary'));
+    final sender = FakeChatController(
+      _chatSession,
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    await _settle(tester);
+
+    expect(route.posts, isEmpty);
+    expect(find.byType(MuseTaskCard), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '查到没');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+
+    expect(route.posts, isEmpty);
+    expect(sender.sent, isEmpty);
+    final notice = find.byKey(const ValueKey('muse-task-notice'));
+    expect(notice, findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.textContaining('DSH 已结束本轮')), findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.textContaining('recovered summary')), findsOneWidget);
+    expect(find.textContaining(_taskId), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

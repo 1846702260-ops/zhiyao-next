@@ -8,6 +8,7 @@
 // Safety follows the existing in-repo bridge clients (see muse_progress.dart):
 // loopback-only, bounded bodies, allow-listed statuses, and no redirects.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -312,55 +313,139 @@ final museTaskProvider = FutureProvider.family<MuseTask, String>((ref, taskId) a
 
 String _statusLabel(MuseTaskStatus status, L10n l) => switch (status) {
   MuseTaskStatus.pending => l.musePending,
-  MuseTaskStatus.running => l.commonInProgress,
-  MuseTaskStatus.waitingApproval => l.museConfirm,
-  MuseTaskStatus.completed => l.commonCompleted,
-  MuseTaskStatus.failed => l.commonFailed,
+  MuseTaskStatus.running => l.museRunning,
+  MuseTaskStatus.waitingApproval => l.activityWaitingApproval,
+  MuseTaskStatus.completed => l.museCompleted,
+  MuseTaskStatus.failed => l.museFailed,
 };
 
-class MuseTaskCard extends ConsumerWidget {
+class MuseTaskCard extends ConsumerStatefulWidget {
   const MuseTaskCard({super.key, required this.taskId, required this.session});
   final String taskId;
   final String session;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MuseTaskCard> createState() => _MuseTaskCardState();
+}
+
+class _MuseTaskCardState extends ConsumerState<MuseTaskCard> with WidgetsBindingObserver {
+  static const _refreshEvery = Duration(seconds: 2);
+  Timer? _refresh;
+  MuseTask? _last;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refresh?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshTask();
+  }
+
+  void _refreshTask() {
+    if (!mounted) return;
+    ref.invalidate(museTaskProvider(widget.taskId));
+  }
+
+  void _poll(MuseTask? task) {
+    final shouldPoll = task != null && !task.isTerminal;
+    if (shouldPoll) {
+      _refresh ??= Timer.periodic(_refreshEvery, (_) => _refreshTask());
+    } else {
+      _refresh?.cancel();
+      _refresh = null;
+    }
+  }
+
+  Future<void> _showDetails(L10n l, MuseTask? task) {
+    final lines = <String>[
+      '${l.museSession} · ${task?.workSessionId ?? widget.session}',
+      if (task != null) '${l.museReceipt} · ${task.requestId}',
+      'ID · ${widget.taskId}',
+    ];
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.commonDetails),
+        content: SingleChildScrollView(child: SelectableText(lines.join('\n'))),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l = context.l10n;
     final colors = Theme.of(context).colorScheme;
-    final task = ref.watch(museTaskProvider(taskId));
+    final asyncTask = ref.watch(museTaskProvider(widget.taskId));
+    final value = asyncTask.asData?.value;
+    if (value != null) _last = value;
+    final task = value ?? _last;
+    _poll(task);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SelectableText('${l.museSession} · $session\n${l.museReceipt} · $taskId'),
-            const SizedBox(height: 8),
-            task.when(
-              data: (t) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            if (task != null)
+              Row(
                 children: [
-                  Text(_statusLabel(t.status, l), style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600)),
-                  if (t.pendingApproval) Text(l.museConfirm),
-                  if (t.summary != null) SelectableText(t.summary!),
-                  if (t.detail != null) SelectableText(t.detail!),
-                  const SizedBox(height: 6),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('muse-open-work'),
-                      onPressed: () {
-                        final target = t.workSessionId;
-                        if (target != null && target.isNotEmpty) openMuseWork(ref, target);
-                      },
-                      icon: const Icon(Icons.open_in_new, size: 16),
-                      label: Text(l.navChat),
+                  Expanded(
+                    child: Text(
+                      _statusLabel(task.status, l),
+                      style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600),
                     ),
                   ),
+                  if (!task.isTerminal)
+                    const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                 ],
               ),
-              loading: () => Text(l.musePending),
-              error: (_, __) => Text(l.museOffline),
+            if (task != null && !task.isTerminal)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
+            if (task == null && asyncTask.isLoading)
+              Text(l.musePending, style: TextStyle(color: colors.onSurfaceVariant)),
+            if (task == null && asyncTask.hasError) Text(l.museOffline),
+            if (task != null && asyncTask.hasError) Text(l.museOffline),
+            if (task?.summary != null) SelectableText(task!.summary!),
+            if (task?.detail != null) SelectableText(task!.detail!),
+            const SizedBox(height: 6),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (task != null)
+                  OutlinedButton.icon(
+                    key: const ValueKey('muse-open-work'),
+                    onPressed: () {
+                      final target = task.workSessionId;
+                      if (target != null && target.isNotEmpty) openMuseWork(ref, target);
+                    },
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: Text(l.navChat),
+                  ),
+                TextButton(
+                  key: const ValueKey('muse-task-details'),
+                  onPressed: () => _showDetails(l, task),
+                  child: Text(l.commonDetails),
+                ),
+              ],
             ),
           ],
         ),
