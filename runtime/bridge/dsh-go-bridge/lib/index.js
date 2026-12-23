@@ -54,7 +54,7 @@ const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.u
 const CAPABILITIES = [
   "inventory", "occupancy", "native-ui", "native-stream", "native-media", "native-files",
   "plugin-config", "session-deletion", "companion", "companion-prompt-context", "companion-recall", "companion-signals",
-  "speech", "exec-hosts", "agent-backends", "muse-tasks", "chat-model-selection",
+  "speech", "exec-hosts", "agent-backends", "muse-tasks", "chat-model-selection", "work-model-selection",
 ];
 const ORIGINAL = Symbol.for("cordis.original");
 const GUARDED = Symbol.for("dsh-go.guarded");
@@ -90,7 +90,6 @@ const LEGACY_COMPANION_MEMORY_PATHS = new Set([
   `${COMPANION_ROOT}/recall/revoke`,
   `${COMPANION_ROOT}/phone-memory/bind`,
   `${COMPANION_ROOT}/phone-memory/rebind`,
-  `${COMPANION_ROOT}/prompt-context`,
 ]);
 
 function legacyCompanionMemoryPath(path) {
@@ -652,7 +651,7 @@ export function apply(ctx, config) {
       },
     }), "dsh-go-bridge: native stream");
 
-    const handleChatModel = async (req, res) => {
+    const handleSessionModel = async (req, res, preset) => {
       if (req.method !== "POST") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
       const admission = requestAdmission(webCtx, req);
       if (admission === undefined) return send(res, 503, { error: { code: "chat-model/unavailable", message: "Chat session services are unavailable" } });
@@ -690,7 +689,8 @@ export function apply(ctx, config) {
       }
       if (!found?.agent) return send(res, 404, { error: { code: "chat-model/session-not-found", message: "The Chat session is unavailable" } });
       const agent = found.agent;
-      if (presets.presetForSession(agent.session) !== CHAT_PRESET) {
+      if (presets.presetForSession(agent.session) !== preset) {
+        if (preset === "standard") return send(res, 409, { error: { code: "work-model/wrong-session", message: "Expected a standard Work session" } });
         return send(res, 409, { error: { code: "chat-model/wrong-session", message: "Selection-only model changes are limited to the Chat preset" } });
       }
       const llm = (agent.loopCtx ?? agent.ctx)?.get("llm");
@@ -756,7 +756,8 @@ export function apply(ctx, config) {
         }
         if (await (await getCompanionRoutes()).handle(req, res, path)) return;
       }
-      if (path === `${PREFIX}/v1/chat/model`) return await handleChatModel(req, res);
+      if (path === `${PREFIX}/v1/chat/model`) return await handleSessionModel(req, res, CHAT_PRESET);
+      if (path === `${PREFIX}/v1/work/model`) return await handleSessionModel(req, res, "standard");
       if ((path === MUSE_TASKS_PATH || path.startsWith(`${MUSE_TASKS_PATH}/`)) && await museTaskRoutes.handle(req, res, path, url)) return;
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {

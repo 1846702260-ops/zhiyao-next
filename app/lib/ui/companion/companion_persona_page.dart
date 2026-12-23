@@ -1,14 +1,11 @@
-// 她的设定: her name, what she calls the person, and who she is: the persona
-// text itself, the default one to start from. The app's own rules (the mark
-// format her stage reads, the safety lines) are added after it and not shown
-// here (companion_state.dart). Everything saves as it is typed.
-
+// Display preferences never edit the registered identity.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../companion/companion_state.dart';
+import '../../companion/companion_context.dart';
 import '../../l10n/l10n.dart';
 import '../providers/provider_widgets.dart';
 import '../settings/settings_widgets.dart';
@@ -17,7 +14,7 @@ import '../shell/page_frame.dart';
 class CompanionPersonaPage extends ConsumerStatefulWidget {
   const CompanionPersonaPage({super.key, this.packName, this.whale = true});
 
-  /// Her name in the pack, for the name field's hint and the default persona.
+  /// Pack name for the nickname field hint.
   final String? packName;
 
   /// She is the app's own whale girl, whose default persona is hers.
@@ -30,7 +27,9 @@ class CompanionPersonaPage extends ConsumerStatefulWidget {
 class _CompanionPersonaPageState extends ConsumerState<CompanionPersonaPage> {
   final _name = TextEditingController();
   final _callMe = TextEditingController();
-  final _persona = TextEditingController();
+  late String _original;
+  late Set<String> _styles;
+  bool _stylesEdited = false;
   Timer? _saveTimer;
 
   // Held from the start: what is still unsaved is saved as the page closes,
@@ -46,7 +45,8 @@ class _CompanionPersonaPageState extends ConsumerState<CompanionPersonaPage> {
     final persona = ref.read(companionPersonaProvider);
     _name.text = _nameBefore ?? '';
     _callMe.text = persona.callMe;
-    _persona.text = persona.custom.trim().isNotEmpty ? persona.custom : _defaultFor(_nameBefore);
+    _original = persona.custom;
+    _styles = companionStyle(_original).split('、').where((s) => s.isNotEmpty).toSet();
     // Bind now, not on first use (dispose can't).
     (_names, _personas, _renamed);
   }
@@ -64,14 +64,10 @@ class _CompanionPersonaPageState extends ConsumerState<CompanionPersonaPage> {
     });
     _name.dispose();
     _callMe.dispose();
-    _persona.dispose();
     super.dispose();
   }
 
   String? _given(String text) => text.trim().isEmpty ? null : text.trim();
-
-  /// The default persona under the name she would go by with [name].
-  String _defaultFor(String? name) => companionPersonaPart(name: name ?? widget.packName, whale: widget.whale);
 
   void _edited() {
     _saveTimer?.cancel();
@@ -81,9 +77,7 @@ class _CompanionPersonaPageState extends ConsumerState<CompanionPersonaPage> {
   /// What the fields say now: her name, and the persona settings.
   (String?, CompanionPersonaSettings) _values() {
     final name = _given(_name.text);
-    // Still the default (under whichever name): nothing of their own to keep.
-    final text = _persona.text.trim();
-    final own = text == _defaultFor(name).trim() || text == companionPersonaDefault.trim() ? '' : text;
+    final own = _stylesEdited ? _styles.join('、') : _original;
     return (name, CompanionPersonaSettings(custom: own, callMe: _callMe.text.trim()));
   }
 
@@ -99,13 +93,17 @@ class _CompanionPersonaPageState extends ConsumerState<CompanionPersonaPage> {
   }
 
   void _reset() {
-    setState(() => _persona.text = _defaultFor(_given(_name.text)));
+    setState(() {
+      _stylesEdited = true;
+      _styles.clear();
+    });
     _save();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final labels = l10n.companionPersonaStyles.split('|');
     return AppPage.list(
       title: l10n.companionMenuPersona,
       children: [
@@ -145,13 +143,28 @@ class _CompanionPersonaPageState extends ConsumerState<CompanionPersonaPage> {
                   label: l10n.companionPersonaTextLabel,
                   helper: l10n.companionPersonaTextHelper,
                   trailing: FormSmallButton(label: l10n.companionPersonaReset, onPressed: _reset),
-                  child: TextField(
-                    controller: _persona,
-                    minLines: 10,
-                    maxLines: 24,
-                    keyboardType: TextInputType.multiline,
-                    onChanged: (_) => _edited(),
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.5),
+                  child: Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final (index, style) in companionStyles.indexed)
+                        FilterChip(
+                          label: Text(labels[index]),
+                          selected: _styles.contains(style),
+                          onSelected: _styles.length >= 5 && !_styles.contains(style)
+                              ? null
+                              : (selected) {
+                                  setState(() {
+                                    _stylesEdited = true;
+                                    if (selected) {
+                                      _styles.add(style);
+                                    } else {
+                                      _styles.remove(style);
+                                    }
+                                  });
+                                  _edited();
+                                },
+                        ),
+                    ],
                   ),
                 ),
               ],

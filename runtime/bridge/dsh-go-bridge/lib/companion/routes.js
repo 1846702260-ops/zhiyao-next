@@ -127,7 +127,11 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       } else if (bindingPhone || rebindingPhone) {
         body = validatePhoneBinding(await readJson(req, MAX_BODY_BYTES, true), { rebind: rebindingPhone });
       } else {
-        body = validatePromptContext(await readJson(req, 1024 * 1024));
+        const update = await readJson(req, 1024 * 1024);
+        if (!legacyMemory && (update?.query !== undefined || update?.phoneMemory !== undefined)) {
+          throw new CompanionError(410, 'legacy-memory-disabled', 'Legacy memory is disabled');
+        }
+        body = validatePromptContext(update);
       }
     }
     if (closed) throw new CompanionError(409, 'session-unavailable', 'Companion connection ended; synchronize again');
@@ -179,7 +183,12 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
       return bound;
     }
-    if (!body) return promptContext.info(found.agent);
+    const describe = info => {
+      if (legacyMemory) return info;
+      const { phoneMemory, phoneMemoryVersion, selectedPage, ...profileOnly } = info;
+      return { ...profileOnly, memoryMode: 'automatic' };
+    };
+    if (!body) return describe(promptContext.info(found.agent));
     const memoryTicket = promptContext.captureMemory(found.agent);
     const recalled = body.query === undefined || !memoryTicket.allowed
       ? [] : (await store.getContext({ query: body.query, limit: 6 })).memories;
@@ -195,7 +204,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       await promptContext.flushPhone(found.agent, { bestEffort: true });
       if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
     }
-    return prepared;
+    return describe(prepared);
   }
   const routes = new Map([
     [ROOT, { method: "GET", run: () => {

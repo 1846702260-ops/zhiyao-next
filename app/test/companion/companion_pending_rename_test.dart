@@ -115,7 +115,7 @@ void main() {
       await tester.enterText(nameField, name);
       Navigator.of(tester.element(find.text('她怎么叫你'))).pop();
       await tester.pumpAndSettle();
-      final renamedLine = '「$name」……好，以后我就叫这个名字啦。';
+      final renamedLine = '已将显示昵称改为「$name」。';
       expect(find.text(renamedLine), findsNothing, reason: 'the delayed acknowledgement has not run yet');
       if (switchRooms) {
         final row = find.byWidgetPredicate((w) => w is CompanionRosterRow && !w.active && w.name == '角色 B');
@@ -147,7 +147,8 @@ void main() {
         expect(saved['name'], name);
       }
       final request = chat.last;
-      expect(request['system'], contains(switchRooms ? '角色 B' : name));
+      expect(request['system'], contains(companionPersonaDefault));
+      expect(request['system'], isNot(contains(name)));
       final messages = (request['messages']! as List<Object?>).cast<Map<String, Object?>>();
       final parts = (messages.last['content']! as List<Object?>).cast<Map<String, Object?>>();
       const open = '<companion_context>';

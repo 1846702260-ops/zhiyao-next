@@ -2387,12 +2387,19 @@ class ChatController extends Notifier<ChatState> {
     state = state.copyWith(model: selection);
     try {
       if (!current()) return false;
-      final result = await client.setModelResult(
-        sessionId,
-        provider: selection.provider,
-        model: selection.model,
-        reasoningEffort: selection.reasoningEffort,
-      );
+      final scoped = await client.selectWorkSessionModel(sessionId, selection);
+      if (!current()) return false;
+      final result = scoped
+          ? ModelSelectionResult(
+              selected: selection,
+              defaultSave: const ModelDefaultSave(status: ModelDefaultSaveStatus.skipped),
+            )
+          : await client.setModelResult(
+              sessionId,
+              provider: selection.provider,
+              model: selection.model,
+              reasoningEffort: selection.reasoningEffort,
+            );
       if (!current()) return false;
       _model = result.selected;
       switch (result.defaultSave?.status) {

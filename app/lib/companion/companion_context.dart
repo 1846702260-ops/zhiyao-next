@@ -103,9 +103,10 @@ class CompanionContextProfile {
 }
 
 /// Keep free-form identity text out of both host and stateless prompts.
+const companionStyles = <String>['简洁', '详细', '温柔', '活泼', '幽默', '正式', '自然', '少用表情', '多用表情'];
+
 String companionStyle(String input) {
-  const allowed = {'简洁', '详细', '温柔', '活泼', '幽默', '正式', '自然', '少用表情', '多用表情'};
-  return input.split(RegExp(r'[\s,，、;；。]+')).where(allowed.contains).take(5).join('、');
+  return input.split(RegExp(r'[\s,，、;；。]+')).where(companionStyles.contains).take(5).join('、');
 }
 
 String companionCallMe(String input) =>

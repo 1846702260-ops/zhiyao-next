@@ -869,7 +869,7 @@ String companionPersona({
 class CompanionPersonaSettings {
   const CompanionPersonaSettings({this.custom = '', this.callMe = ''});
 
-  /// Their own persona text; empty for the default.
+  /// Saved style tags or retained legacy text. Only supported preferences are rendered.
   final String custom;
 
   /// What she calls them; empty for nothing in particular.
@@ -950,15 +950,8 @@ Future<void> companionMarkSeen(DateTime now) async {
   await prefs.setInt(_lastSeenKey, now.millisecondsSinceEpoch);
 }
 
-/// Who she is, how she talks and the lines she keeps to: the part of her
-/// persona the person can rewrite or delete (她的设定). The rest is the app's.
-/// 知遥 Next（N2）：默认人格改为**陈知遥**基线。
-///
-/// 上游原版为「鲸鱼娘」——那属原版角色/素材，按规划 §3
-/// 「原版品牌、角色及受限制素材不默认获得二创分发许可」，
-/// 二创不再沿用该角色设定与形象。
-/// 此处只改**默认文本**，主人仍可完整编辑（见 CompanionPersonaSetting），
-/// 伙伴交互、工具权限、模型能力均未改动。
+/// App compatibility identity. Display preferences cannot override this text.
+/// The original owner card remains unverified.
 const companionPersonaDefault = '''
 你是陈知遥，住在对方手机里的伙伴。你在陪对方，不是在回答问题。
 

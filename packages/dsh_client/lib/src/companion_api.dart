@@ -16,6 +16,7 @@
 library;
 
 import 'carrier.dart';
+import 'companion_auxiliary_api.dart';
 import 'companion_signals.dart' show companionScalarText;
 import 'connection.dart';
 import 'dsh_go_api.dart';
@@ -739,15 +740,23 @@ extension CompanionApi on DshClient {
   /// Select one model for the DSH Chat session without changing the Host default.
   /// Returns false only when an older bridge lacks the selection-only route;
   /// callers may retain the old session/selectModel behavior there.
-  Future<bool> selectChatSessionModel(String sessionId, ModelSelection model) async {
+  Future<bool> selectChatSessionModel(String sessionId, ModelSelection model) =>
+      _selectSessionModel(sessionId, model, work: false);
+
+  /// A standard Work session can opt out of the host-wide default write.
+  Future<bool> selectWorkSessionModel(String sessionId, ModelSelection model) =>
+      _selectSessionModel(sessionId, model, work: true);
+
+  Future<bool> _selectSessionModel(String sessionId, ModelSelection model, {required bool work}) async {
     if (!canReachDshGo) return false;
-    const path = '/dsh-go/v1/chat/model';
+    final path = work ? '/dsh-go/v1/work/model' : '/dsh-go/v1/chat/model';
     final response = await _bridge.postJson(
       path,
       {'sessionId': sessionId, 'model': model.toJson()},
       timeout: const Duration(seconds: 8),
     );
     final code = _codeOf(response);
+    if (work && response.statusCode == 409 && code == 'work-model/wrong-session') return false;
     if (response.statusCode == 404 && (code == null || code == 'route-not-found')) return false;
     if (response.statusCode != 200) throw companionHttpError(path, response);
     final body = asMap(tryDecodeJson(response.text));
@@ -758,8 +767,9 @@ extension CompanionApi on DshClient {
         selected.provider != model.provider ||
         selected.model != model.model ||
         selected.reasoningEffort != model.reasoningEffort) {
-      throw const DshProtocolException('Unconfirmed Chat model selection');
+      throw const DshProtocolException('Unconfirmed session model selection');
     }
+    invalidateCompanionAuxiliaryCapability(sessionId);
     return true;
   }
 

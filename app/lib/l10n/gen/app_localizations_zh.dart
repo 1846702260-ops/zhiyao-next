@@ -8386,7 +8386,7 @@ class L10nZh extends L10n {
 
   @override
   String companionRenamed(String name) {
-    return '「$name」……好，以后我就叫这个名字啦。';
+    return '已将显示昵称改为「$name」。';
   }
 
   @override
@@ -8465,10 +8465,10 @@ class L10nZh extends L10n {
   String get companionMenuPersona => '她的设定';
 
   @override
-  String get companionPersonaName => '名字';
+  String get companionPersonaName => '显示昵称';
 
   @override
-  String get companionPersonaNameHelper => '留空用素材包里的名字';
+  String get companionPersonaNameHelper => '仅用于界面显示，留空使用素材包名称';
 
   @override
   String get companionPersonaCallMe => '她怎么叫你';
@@ -8477,22 +8477,25 @@ class L10nZh extends L10n {
   String get companionPersonaCallMeHint => '比如 小周';
 
   @override
-  String get companionPersonaCallMeHelper => '留空就不特别称呼';
+  String get companionPersonaCallMeHelper => '限 16 个字母、汉字、数字或 · _ -，留空不特别称呼';
 
   @override
-  String get companionPersonaText => '人设';
+  String get companionPersonaText => '表达偏好';
 
   @override
-  String get companionPersonaTextLabel => '她是谁、怎么说话';
+  String get companionPersonaTextLabel => '说话风格';
 
   @override
-  String get companionPersonaTextHelper => '性格、身份、口癖和雷区随你写，只有表情动作的标记格式由 App 自动补上。';
+  String get companionPersonaTextHelper => '最多选择五项。昵称和风格不会改变陈知遥的核心身份。';
+
+  @override
+  String get companionPersonaStyles => '简洁|详细|温柔|活泼|幽默|正式|自然|少用表情|多用表情';
 
   @override
   String get companionPersonaReset => '恢复默认';
 
   @override
-  String get companionPersonaFooter => '轻量模式下一句生效；完整模式会在你下次发消息时告诉她。';
+  String get companionPersonaFooter => '下次发送消息时生效。动作和表情可在单独的设置中调整。';
 
   @override
   String get companionMenuMoves => '动作和表情';

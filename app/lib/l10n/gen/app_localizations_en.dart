@@ -8803,7 +8803,7 @@ class L10nEn extends L10n {
 
   @override
   String companionRenamed(String name) {
-    return '\"$name\"... okay, that\'s my name from now on.';
+    return 'Display nickname changed to “$name”.';
   }
 
   @override
@@ -8884,10 +8884,10 @@ class L10nEn extends L10n {
   String get companionMenuPersona => 'About her';
 
   @override
-  String get companionPersonaName => 'Name';
+  String get companionPersonaName => 'Display nickname';
 
   @override
-  String get companionPersonaNameHelper => 'Leave empty for the pack\'s name';
+  String get companionPersonaNameHelper => 'Shown in the app. Leave blank for the pack name.';
 
   @override
   String get companionPersonaCallMe => 'What she calls you';
@@ -8896,23 +8896,27 @@ class L10nEn extends L10n {
   String get companionPersonaCallMeHint => 'e.g. Sam';
 
   @override
-  String get companionPersonaCallMeHelper => 'Leave empty for nothing in particular';
+  String get companionPersonaCallMeHelper => 'Up to 16 letters, numbers or · _ -. Leave blank for no special address.';
 
   @override
-  String get companionPersonaText => 'Persona';
+  String get companionPersonaText => 'Expression preferences';
 
   @override
-  String get companionPersonaTextLabel => 'Who she is and how she talks';
+  String get companionPersonaTextLabel => 'Speaking style';
 
   @override
   String get companionPersonaTextHelper =>
-      'Write her personality, backstory, voice, and boundaries freely; the app only adds expression tags.';
+      'Choose up to five. Nicknames and style do not change Chen Zhiyao’s core identity.';
+
+  @override
+  String get companionPersonaStyles =>
+      'Concise|Detailed|Gentle|Lively|Humorous|Formal|Natural|Fewer expressions|More expressions';
 
   @override
   String get companionPersonaReset => 'Reset';
 
   @override
-  String get companionPersonaFooter => 'Active next reply in Light mode, or on your next message in Full mode.';
+  String get companionPersonaFooter => 'Applies to the next message. Configure expressions and motions separately.';
 
   @override
   String get companionMenuMoves => 'Moves and faces';

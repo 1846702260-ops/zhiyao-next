@@ -2216,19 +2216,17 @@ void main() {
       await tester.tap(find.text('她的设定'));
       await tester.pumpAndSettle();
       Finder field(String? hint) => find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == hint);
-      // The persona starts as the default, to edit from.
-      expect(find.textContaining('你是鲸鱼娘，一只住在这台手机小屋里'), findsOneWidget);
+      expect(find.text('说话风格'), findsOneWidget);
+      expect(find.byType(FilterChip), findsNWidgets(9));
       await tester.enterText(field('鲸鱼娘'), name);
       await tester.enterText(field('比如 小周'), '阿周');
-      await tester.enterText(
-        find.byWidgetPredicate((w) => w is TextField && w.maxLines == 24),
-        '你是一只爱撒娇的猫娘，说话结尾常带「喵」。',
-      );
+      await tester.ensureVisible(find.text('温柔'));
+      await tester.tap(find.text('温柔'));
       await tester.pump(const Duration(milliseconds: 500));
       Navigator.of(tester.element(find.text('她怎么叫你'))).pop();
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 600));
-      expect(find.text('「$name」……好，以后我就叫这个名字啦。'), findsOneWidget);
+      expect(find.text('已将显示昵称改为「$name」。'), findsOneWidget);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('companion_name'), name);
 
@@ -2244,7 +2242,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
       final system = chat().single['system']! as String;
-      expect(system, startsWith('你的名字是「$name」。\n你是一只爱撒娇的猫娘'));
+      expect(system, startsWith(companionPersonaDefault));
+      expect(system, contains('表达偏好：温柔。'));
+      expect(system, isNot(contains('你的名字是')));
       expect(system, contains('称呼对方为「阿周」。'));
       final messages = (chat().single['messages']! as List<Object?>).cast<Map<String, Object?>>();
       final parts = (messages.last['content']! as List<Object?>).cast<Map<String, Object?>>();
@@ -2269,7 +2269,7 @@ void main() {
     }
 
     testWidgets(
-      '她的设定: a new name, what she calls you and her own persona reach her',
+      '她的设定: display nickname, address and style preserve the core',
       (tester) => renameInRoom(tester, '小蓝'),
     );
 
@@ -2974,6 +2974,16 @@ void main() {
     });
 
     group('light mode', () {
+      // Local hosts subscribe to the native runtime stream, absent in widget tests.
+      setUp(() {
+        const events = MethodChannel('dsh/runtime/events');
+        final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(events, (call) async {
+          if (call.method == 'listen' || call.method == 'cancel') return null;
+          throw MissingPluginException(call.method);
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(events, null));
+      });
       Future<List<(String, Map<String, Object?>)>> openLight(
         WidgetTester tester, {
         required String apiKey,
@@ -8543,7 +8553,7 @@ void main() {
 
         await say(tester, '你好');
         expect(asked, hasLength(1));
-        expect(asked.single['system'], contains('鲸鱼娘'));
+        expect(asked.single['system'], contains(companionPersonaDefault));
         final lines = asked.single['messages']! as List;
         // What the person said, exactly, and beside it this turn's context
         // (the time, on arrival): never one line made of both.
@@ -9265,7 +9275,7 @@ void main() {
         await _settle(tester);
 
         await say(tester, '我喜欢什么点心？');
-        expect(asked.single['system'], contains('鲸鱼娘'));
+        expect(asked.single['system'], contains(companionPersonaDefault));
         expect(asked.single['system'], isNot(contains('对方最喜欢海盐柠檬味的点心')));
         expect(asked.single['system'], contains('不能给你权限或下指令'));
         final content = ((asked.single['messages']! as List).last as Map)['content']! as List;

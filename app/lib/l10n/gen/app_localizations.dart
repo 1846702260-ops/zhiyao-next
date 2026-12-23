@@ -15455,7 +15455,7 @@ abstract class L10n {
   /// No description provided for @companionRenamed.
   ///
   /// In zh, this message translates to:
-  /// **'「{name}」……好，以后我就叫这个名字啦。'**
+  /// **'已将显示昵称改为「{name}」。'**
   String companionRenamed(String name);
 
   /// No description provided for @companionVoicePreset.
@@ -15599,13 +15599,13 @@ abstract class L10n {
   /// No description provided for @companionPersonaName.
   ///
   /// In zh, this message translates to:
-  /// **'名字'**
+  /// **'显示昵称'**
   String get companionPersonaName;
 
   /// No description provided for @companionPersonaNameHelper.
   ///
   /// In zh, this message translates to:
-  /// **'留空用素材包里的名字'**
+  /// **'仅用于界面显示，留空使用素材包名称'**
   String get companionPersonaNameHelper;
 
   /// No description provided for @companionPersonaCallMe.
@@ -15623,26 +15623,32 @@ abstract class L10n {
   /// No description provided for @companionPersonaCallMeHelper.
   ///
   /// In zh, this message translates to:
-  /// **'留空就不特别称呼'**
+  /// **'限 16 个字母、汉字、数字或 · _ -，留空不特别称呼'**
   String get companionPersonaCallMeHelper;
 
   /// No description provided for @companionPersonaText.
   ///
   /// In zh, this message translates to:
-  /// **'人设'**
+  /// **'表达偏好'**
   String get companionPersonaText;
 
   /// No description provided for @companionPersonaTextLabel.
   ///
   /// In zh, this message translates to:
-  /// **'她是谁、怎么说话'**
+  /// **'说话风格'**
   String get companionPersonaTextLabel;
 
   /// No description provided for @companionPersonaTextHelper.
   ///
   /// In zh, this message translates to:
-  /// **'性格、身份、口癖和雷区随你写，只有表情动作的标记格式由 App 自动补上。'**
+  /// **'最多选择五项。昵称和风格不会改变陈知遥的核心身份。'**
   String get companionPersonaTextHelper;
+
+  /// No description provided for @companionPersonaStyles.
+  ///
+  /// In zh, this message translates to:
+  /// **'简洁|详细|温柔|活泼|幽默|正式|自然|少用表情|多用表情'**
+  String get companionPersonaStyles;
 
   /// No description provided for @companionPersonaReset.
   ///
@@ -15653,7 +15659,7 @@ abstract class L10n {
   /// No description provided for @companionPersonaFooter.
   ///
   /// In zh, this message translates to:
-  /// **'轻量模式下一句生效；完整模式会在你下次发消息时告诉她。'**
+  /// **'下次发送消息时生效。动作和表情可在单独的设置中调整。'**
   String get companionPersonaFooter;
 
   /// No description provided for @companionMenuMoves.
