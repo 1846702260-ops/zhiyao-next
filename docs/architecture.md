@@ -142,6 +142,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 
 1. **对话流**：UI → `app/lib/state/chat_state.dart`（`autoDispose.family(sessionId)`）→ `DshClient.prompt`（`POST /api/session/prompt`）；下行由引擎 `$events` 经 `DshMux`（首帧必为 `ready`）→ `DshClient.watch()` → `ChatTranscript.apply()` → `ChatState` → `ChatList` + `ChatRowsCache`。
    - Chat 与标准 Work 会话分别经 `/dsh-go/v1/chat/model` 和 `/dsh-go/v1/work/model` 选模。桥校验主人、预设和可用模型，仅改当前会话。旧桥或非标准预设保留原生 RPC 的默认值行为。
+   - Chat 的简短状态追问按当前会话读取最近一条原生任务并刷新同一张卡，不提交目标。成功发送后仅在同一连接代内复用预设探测，仍校验会话投影。宿主在 pre-step 读取 DSH 来源元数据补充称呼上下文，不改工具或授权。
    - Full 的 `/dsh-go/v1/companion/prompt-context` 允许主人提交表达偏好与当轮事件。关闭旧记忆时，查询和手机记忆注入仍返回 410。
    - 失败回合继续：`session/control` → 共享 `SessionControlHub` → `SessionPanelsController` → `ChatState.conversationContinuation`；control 变化不重启 follow，延迟的 follow 快照不覆盖实时资格。`DshClient.continueConversation` 经 `conversation_continuation_api.dart` 发送空 `session/prompt`，主机复核队列与可继续性，拒绝仍保留原错误。
    - *不变量*：业务错误走 HTTP 200 + `result.ok:false`（区分 `DshRemoteException` 与管道故障 `DshCarrierRefusedException`）；每世代先快照、durable 事件 `seq` 严格连续；审批/提问经 `$events/result` 应答并按 `eventId` 去重，发送结果未知重发复用 `requestId`。**流式性能红线**：`ChatScreen.build` 仅 watch 单个 `select` 元组，全量 `ChatState` 仅在 `ChatList.build` watch；`ChatRowsCache` 仅 draft 变化不清 `_built`；抽屉滑动时聊天不得重建。

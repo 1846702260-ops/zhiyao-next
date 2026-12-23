@@ -26,6 +26,7 @@ import { injectArrayCopies } from "./web-array.js";
 import { requestAdmission } from "./companion/request-admission.js";
 import { createUsage } from "./usage.js";
 import { createCompanionScreenLines } from "./companion/screen-lines.js";
+import { withRelationship } from './companion/owner-context.js';
 import { createCompanionPromptContext, CHAT_PRESET, FULL_PRESET, contextId } from './companion/prompt-context.js';
 import { mountCompanionPhoneOwnership } from './companion/phone-ownership.js';
 import { createCompanionStore } from "./companion/store.js";
@@ -439,6 +440,10 @@ export function apply(ctx, config) {
   const companionScreenLines = createCompanionScreenLines({ ctx });
   ctx.provide('dshGoCompanionScreenLines', companionScreenLines);
   ctx.effect(() => () => companionScreenLines.dispose(), 'dsh-go-bridge: companion screen lines');
+  ctx.on('agent/pre-step', async ({ agent }, next) => {
+    const decision = await next();
+    return withRelationship(decision, ctx.get('agentPresets')?.presetForSession(agent.session));
+  });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (isCompanion(agent)) companionPrompt.claim(agent, message, turn);

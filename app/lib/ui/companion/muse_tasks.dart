@@ -235,6 +235,19 @@ Future<MuseTask> readMuseTask(DshClient client, String taskId) async {
   return _task(data['task'] as Map<String, dynamic>);
 }
 
+/// Status questions never submit work or send a prompt.
+bool museStatusQuestion(String raw) => RegExp(
+  r'^(?:查到(?:了)?(?:没(?:有)?|吗)|查得怎么样了?|有结果了?吗|进展如何|做完了?吗|完成了?吗|结果呢|查好了吗)[？?！!。]*$',
+).hasMatch(raw.trim());
+
+Future<MuseTask?> latestMuseTask(DshClient client, String chat, {String? scope}) async {
+  // The Host orders by creation time, including after reconnect.
+  final tasks = await listMuseTasks(client, chatSessionId: chat, scope: scope, limit: 1);
+  if (tasks.isEmpty) return null;
+  if (tasks.first.chatSessionId != chat) throw const FormatException('unrelated task');
+  return tasks.first;
+}
+
 /// Find tasks for a Chat session after the app reopens.
 Future<List<MuseTask>> listMuseTasks(
   DshClient client, {

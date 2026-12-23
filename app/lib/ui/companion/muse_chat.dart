@@ -66,55 +66,18 @@ class _ConversationState extends ConsumerState<_Conversation> {
   final positions = <String, int>{};
   bool busy = false, ready = false;
   String? error;
-  String? _taskNotice;
   // One persisted idempotency key per confirmed work offer; reused on retry.
   String? pendingRequestId;
   String? pendingGoal;
   // The Chat tab's own DSH session (no tools) and its live state.
   String? _chatSessionId;
   bool _dshChat = false;
+  Object? _verifiedGeneration;
   ProviderSubscription<ChatState>? _chatSub;
   final _recovered = <String>{};
   String get storageKey => 'muse.work.v1.${widget.scope}';
   String get chatStorageKey => 'muse.chat.session.v1.${widget.hostKey}';
   String get pendingKey => 'muse.work.pending.v1.${widget.hostKey}';
-
-  String? get _latestTaskId {
-    for (final link in links.reversed) {
-      if (link.startsWith('T') && link.length > 1) return link.substring(1);
-    }
-    return null;
-  }
-
-  /// A short question about a task already sent to Work is not a fresh Work
-  /// request. Keep this conservative: a new "查一下…" must still be offered
-  /// as Work; only the follow-up forms listed here reuse the recent task.
-  bool _looksLikeTaskFollowUp(String raw) {
-    final text = raw.trim();
-    if (text.isEmpty || text.length > 32) return false;
-    if (RegExp(
-      r'^(查到|有结果|出结果|结果|进展|怎么样|好了|完成|还在查|还在做|还在跑)',
-    ).hasMatch(text)) {
-      return true;
-    }
-    return RegExp(
-      r'(查到没|查到没有|查到了吗|查到了没|有结果了吗|有结果没|出结果了吗|进展如何|进展怎么样|怎么样了|好了吗|好了没|完成了吗|完成没|结果呢|结果如何)',
-    ).hasMatch(text);
-  }
-
-  String _taskFollowUpText(MuseTask task, L10n l) {
-    final status = switch (task.status) {
-      MuseTaskStatus.pending => l.musePending,
-      MuseTaskStatus.running => l.museRunning,
-      MuseTaskStatus.waitingApproval => l.activityWaitingApproval,
-      MuseTaskStatus.completed => l.museCompleted,
-      MuseTaskStatus.failed => l.museFailed,
-    };
-    final detail = task.summary?.trim().isNotEmpty == true
-        ? task.summary!.trim()
-        : task.detail?.trim();
-    return [status, if (detail != null && detail.isNotEmpty) detail].join('\n');
-  }
 
   @override
   void initState() {
@@ -185,6 +148,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   }
 
   void _attachChatSession(String sessionId) {
+    _verifiedGeneration = null;
     _chatSub?.close();
     _chatSub = ref.listenManual(chatProvider(sessionId), (_, _) {}, fireImmediately: true);
     if (mounted) {
@@ -269,6 +233,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
   @override
   void dispose() {
     widget.parent.drawerAction.removeListener(drawer);
+    _verifiedGeneration = null;
     _chatSub?.close();
     abort.abort();
     input.dispose();
@@ -291,6 +256,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
         if (!await prefs.remove(pendingKey)) throw StateError('mapping');
         pendingRequestId = null;
         pendingGoal = null;
+        _verifiedGeneration = null;
         _chatSub?.close();
         _chatSub = null;
         _recovered.clear();
@@ -302,7 +268,6 @@ class _ConversationState extends ConsumerState<_Conversation> {
             links.clear();
             positions.clear();
             error = null;
-            _taskNotice = null;
             input.clear();
           });
         }
@@ -395,24 +360,34 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final body = raw.replaceFirst(prefix, '').trim();
     final check = query || body == '查项目进展' || body.toLowerCase() == 'check project progress';
     final explicit = prefix.hasMatch(raw);
-    final looksFollowUp = !query && !explicit && !check && !fresh && _looksLikeTaskFollowUp(raw);
-    final followUpTaskId = looksFollowUp ? _latestTaskId : null;
-    final natural = !query && !explicit && !check && !fresh && !looksFollowUp && museNaturalWorkIntent(raw);
+    final statusQuestion = !query && museStatusQuestion(raw);
+    final natural = !query && !explicit && !check && !fresh && !statusQuestion && museNaturalWorkIntent(raw);
     final work = fresh || check || explicit || natural;
     setState(() {
       busy = true;
       error = null;
-      _taskNotice = null;
     });
     try {
-      if (followUpTaskId != null) {
-        // A follow-up reads the recent task only; it must never create a second
-        // Work task or send "查到没" to the no-tools Chat model.
-        final task = await readMuseTask(connection.client, followUpTaskId);
-        if (!mounted || !current(connection)) return;
-        ref.invalidate(museTaskProvider(followUpTaskId));
+      if (statusQuestion) {
+        final chat = _chatSessionId ?? (await SharedPreferences.getInstance()).getString(chatStorageKey) ?? session;
+        if (!current(connection)) return;
+        if (chat == null || chat.isEmpty) {
+          setState(() => error = l.museNoTask);
+          return;
+        }
+        final generation = connection.client.mux.generation;
+        final task = await latestMuseTask(connection.client, chat, scope: chat == session && !_dshChat ? widget.scope : null);
+        if (!current(connection) || !identical(generation, connection.client.mux.generation)) return;
+        if (task == null) {
+          setState(() => error = l.museNoTask);
+          return;
+        }
+        final link = 'T${task.taskId}';
+        ref.invalidate(museTaskProvider(task.taskId));
         setState(() {
-          _taskNotice = _taskFollowUpText(task, l);
+          links.remove(link);
+          links.add(link);
+          positions[link] = _displayCount();
           if (input.text.trim() == raw) input.clear();
         });
         return;
@@ -580,7 +555,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
 
       await _sendToChat(raw, connection, host);
     } on Object {
-      if (mounted) setState(() => error = work || looksFollowUp ? l.museUnknown : l.museError);
+      if (mounted) setState(() => error = work || statusQuestion ? l.museUnknown : l.museError);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -613,7 +588,8 @@ class _ConversationState extends ConsumerState<_Conversation> {
     final client = connection.client;
     final generation = client.mux.generation;
     bool currentChat() => current(connection) && identical(client.mux.generation, generation);
-    final support = await museDshChatSupport(client);
+    final reuse = generation != null && identical(_verifiedGeneration, generation) && _chatSessionId != null;
+    final support = reuse ? MuseChatSupport.available : await museDshChatSupport(client);
     if (support == MuseChatSupport.unknown) throw StateError('chat preset probe failed');
     if (support == MuseChatSupport.available) {
       if (!currentChat()) return;
@@ -646,6 +622,7 @@ class _ConversationState extends ConsumerState<_Conversation> {
         verbatim: true,
         deliveryAllowed: currentChat,
       );
+      _verifiedGeneration = ok && currentChat() ? generation : null;
       if (!ok) throw StateError('chat send failed');
       if (mounted && input.text.trim() == raw) input.clear();
       return;
@@ -761,9 +738,9 @@ class _ConversationState extends ConsumerState<_Conversation> {
                 ],
               ),
               Expanded(
-                child: chatState?.loading == true && display.isEmpty && links.isEmpty && _taskNotice == null
+                child: chatState?.loading == true && display.isEmpty && links.isEmpty
                     ? const Center(child: CircularProgressIndicator())
-                    : display.isEmpty && links.isEmpty && _taskNotice == null
+                    : display.isEmpty && links.isEmpty
                         ? Center(
                             child: Padding(
                               padding: const EdgeInsets.all(32),
@@ -774,20 +751,6 @@ class _ConversationState extends ConsumerState<_Conversation> {
                             reverse: true,
                             padding: const EdgeInsets.all(12),
                             children: [
-                              if (_taskNotice != null)
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Container(
-                                    key: const ValueKey('muse-task-notice'),
-                                    margin: const EdgeInsets.symmetric(vertical: 5),
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(18),
-                                      color: colors.surfaceContainerHigh,
-                                    ),
-                                    child: SelectableText(_taskNotice!),
-                                  ),
-                                ),
                               for (var i = display.length; i >= 0; i--) ...[
                                 for (final link in links.reversed)
                                   if ((positions[link] ?? display.length) == i)

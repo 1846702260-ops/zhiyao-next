@@ -8,7 +8,6 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
-import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -156,6 +155,15 @@ void main() {
     expect(sender.sent, isEmpty);
     expect(route.gets, isNotEmpty);
     expect(find.text('done summary'), findsOneWidget);
+    route.tasks.add(_task(requestId: route.posts.single['requestId'] as String, summary: 'updated receipt'));
+    await tester.enterText(find.byType(TextField), '查到没？');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    expect(route.lists.last.queryParameters['limit'], '1');
+    expect(route.gets.last, '/dsh-go/v1/muse/tasks/$_taskId');
+    expect(find.text('updated receipt'), findsOneWidget);
+    expect(route.posts, hasLength(1));
+    expect(sender.sent, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -212,36 +220,6 @@ void main() {
     await pumpFrames(tester);
     expect(find.text('DSH 已结束本轮'), findsOneWidget);
     expect(find.text('finished later'), findsOneWidget);
-    expect(find.textContaining(_taskId), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('a Chat follow-up reads the recent task instead of dispatching another Work task', (tester) async {
-    usePhoneView(tester);
-    SharedPreferences.setMockInitialValues({
-      'muse.chat.session.v1.$_hostKey': _chatSession,
-    });
-    final route = _CoreBRoute()..tasks.add(_task(requestId: _requestId, summary: 'recovered summary'));
-    final sender = FakeChatController(
-      _chatSession,
-      const ChatState(loading: false, connection: DshConnectionState.connected),
-    );
-    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
-    await _open(tester, route, sender, action);
-    await _settle(tester);
-
-    expect(route.posts, isEmpty);
-    expect(find.byType(MuseTaskCard), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '查到没');
-    tester.widget<Composer>(find.byType(Composer)).onSend();
-    await _settle(tester);
-
-    expect(route.posts, isEmpty);
-    expect(sender.sent, isEmpty);
-    final notice = find.byKey(const ValueKey('muse-task-notice'));
-    expect(notice, findsOneWidget);
-    expect(find.descendant(of: notice, matching: find.textContaining('DSH 已结束本轮')), findsOneWidget);
-    expect(find.descendant(of: notice, matching: find.textContaining('recovered summary')), findsOneWidget);
     expect(find.textContaining(_taskId), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
