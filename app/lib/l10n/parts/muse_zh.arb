@@ -1,5 +1,6 @@
 {
   "museProgress": "查看上次回执",
+  "museTaskProgress": "任务进度",
   "museUnavailable": "当前未启用项目只读查询，未发单。可查看上次回执。",
   "museFixedConfirm": "仅查询下列 DSH 会话预授权的项目进展快照，不发送聊天记录。",
   "museChatUnavailable": "当前 DSH 未提供聊天能力，未转交工作。",

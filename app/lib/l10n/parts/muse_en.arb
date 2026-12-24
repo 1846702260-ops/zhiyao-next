@@ -1,5 +1,6 @@
 {
   "museProgress": "View last receipt",
+  "museTaskProgress": "Task progress",
   "museUnavailable": "Read-only project lookup is disabled. No request sent. You can view the last receipt.",
   "museFixedConfirm": "Read only the approved project snapshot for this DSH session. Chat history stays here.",
   "museChatUnavailable": "Chat is unavailable on this DSH host. Nothing sent to Work.",

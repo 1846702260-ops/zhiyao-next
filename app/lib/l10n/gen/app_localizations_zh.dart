@@ -17789,6 +17789,9 @@ class L10nZh extends L10n {
   String get museProgress => '查看上次回执';
 
   @override
+  String get museTaskProgress => '任务进度';
+
+  @override
   String get museUnavailable => '当前未启用项目只读查询，未发单。可查看上次回执。';
 
   @override

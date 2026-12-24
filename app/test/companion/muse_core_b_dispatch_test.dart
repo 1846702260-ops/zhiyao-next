@@ -41,13 +41,45 @@ Map<String, dynamic> _task({
   'receipt': summary == null ? null : {'summary': summary, 'seq': 2, 'at': 1},
 };
 
+Map<String, dynamic> _controlTask({
+  String requestId = _requestId,
+  String status = 'completed',
+  String? summary = 'done summary',
+  bool nativeRunning = false,
+  int? nativeTurn = 4,
+  int? nativeEndSeq,
+  String review = 'waiting',
+}) => {
+  ..._task(requestId: requestId, status: status, summary: summary),
+  'control': {
+    'mode': 'analysis',
+    'source': 'zhiyao',
+    'selection': {'provider': 'fixture', 'model': 'small', 'reasoningEffort': 'low'},
+    'supplementAccepted': false,
+    'review': review,
+    'reviewId': 'notice-1',
+  },
+  'native': {
+    'active': true,
+    'running': nativeRunning,
+    'queued': false,
+    'cursor': null,
+    'turn': nativeTurn,
+    'endSeq': nativeEndSeq,
+    'anchorSeq': 5,
+  },
+};
+
 class _CoreBRoute extends HostModelRoute {
   final posts = <Map<String, dynamic>>[];
   final gets = <String>[];
   final lists = <Uri>[];
   final tasks = <Map<String, dynamic>>[];
+  final cancels = <String>[];
+  List<String> capabilities = const ['muse-tasks'];
   Object? responseWorkCreated = true;
   bool failCapabilities = false;
+  bool chatPresetAvailable = true;
 
   ({int status, String contentType, Stream<List<int>> body}) _json(Object value, {int status = 200}) => (
     status: status,
@@ -73,7 +105,7 @@ class _CoreBRoute extends HostModelRoute {
       if (name == 'agentPresets/list') {
         return _json(ok({
           'presets': [
-            {'id': 'dsh-go-companion'},
+            if (chatPresetAvailable) {'id': 'dsh-go-companion'},
           ],
         }));
       }
@@ -84,10 +116,15 @@ class _CoreBRoute extends HostModelRoute {
       if (name == 'session/projections') {
         return _json(ok({'asOfSeq': 0, 'values': {'agentPreset': 'dsh-go-companion'}}));
       }
+      if (name == 'session/cancel') {
+        final request = args['request'] as Map?;
+        cancels.add(request?['sessionId'] as String? ?? '');
+        return _json(ok({'accepted': true}));
+      }
     }
     if (method == 'GET' && uri.path == '/dsh-go/v1/capabilities') {
       if (failCapabilities) return _json({'error': 'unavailable'}, status: 500);
-      return _json({'v': 1, 'bridge': '0.4.0', 'capabilities': ['muse-tasks']});
+      return _json({'v': 1, 'bridge': '0.4.0', 'capabilities': capabilities});
     }
     if (method == 'POST' && uri.path == '/dsh-go/v1/muse/tasks') {
       final request = Map<String, dynamic>.from(body ?? const {});
@@ -123,6 +160,7 @@ Future<void> _open(
   _CoreBRoute route,
   FakeChatController sender,
   ValueNotifier<(CompanionDrawerAction, int)> action,
+  {Map<String, FakeChatController>? chats}
 ) async {
   final client = DshClient(hostModelConnection(route));
   addTearDown(client.close);
@@ -133,7 +171,7 @@ Future<void> _open(
         settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
         activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
         currentSessionProvider.overrideWith(() => FixedSession('project-A')),
-        chatProvider.overrideWith2((_) => sender),
+        chatProvider.overrideWith2((id) => chats?[id] ?? sender),
       ],
     ),
   );
@@ -147,6 +185,27 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
   await pumpFrames(tester);
 }
+
+ChatState _chatState({
+  bool running = false,
+  List<ChatItem> items = const [],
+  List<PendingPrompt> pending = const [],
+  List<TurnTrace> turns = const [],
+}) => ChatState(
+  loading: false,
+  connection: DshConnectionState.connected,
+  running: running,
+  items: items,
+  pending: pending,
+  turns: turns,
+);
+
+TurnTrace _turn(int turn) => TurnTrace(
+  turn: turn,
+  startSeq: 0,
+  start: DateTime(2026),
+  spans: const [],
+);
 
 void main() {
   testWidgets('natural-language Work offer confirms and submits to the DSH task bridge', (tester) async {
@@ -316,6 +375,186 @@ void main() {
     expect(route.posts, isEmpty);
     expect(sender.sent, isEmpty);
     expect(find.textContaining('未自动重发'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('zy-control keeps ordinary Chat input on Chat and refreshes tasks without POST', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({});
+    final route = _CoreBRoute()
+      ..capabilities = const ['muse-tasks', 'zy-control-v1']
+      ..tasks.add(_controlTask());
+    final notice = UserChatItem(
+      seq: 1,
+      time: DateTime(2026),
+      text: 'REVIEW NOTICE',
+      images: const [],
+      files: const [],
+      sourceKind: 'plugin:dsh-go-bridge',
+    );
+    final user = UserChatItem(
+      seq: 2,
+      time: DateTime(2026),
+      text: 'USER LINE',
+      images: const [],
+      files: const [],
+    );
+    final answer = const AssistantChatItem(
+      id: 'a1',
+      text: 'CHAT ANSWER',
+      reasoning: '',
+    );
+    final sender = FakeChatController(
+      _chatSession,
+      _chatState(
+        items: [notice, user, answer],
+        pending: [
+          PendingPrompt(
+            requestId: 'pending-notice',
+            text: 'PENDING NOTICE',
+            time: DateTime(2026),
+            sourceKind: 'plugin:dsh-go-bridge',
+          ),
+        ],
+      ),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    await _settle(tester);
+    expect(route.lists, isEmpty);
+
+    await tester.enterText(find.byType(TextField), _goal);
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+
+    expect(sender.sent, [_goal]);
+    expect(find.byKey(const ValueKey('muse-confirm')), findsNothing);
+    expect(route.posts, isEmpty);
+    expect(route.lists, isNotEmpty);
+    expect(route.lists.last.queryParameters['chatSessionId'], _chatSession);
+    expect(route.lists.last.queryParameters['limit'], '50');
+    expect(find.text('done summary'), findsNothing);
+    expect(find.text('DSH 已结束本轮'), findsNothing);
+    expect(find.text('REVIEW NOTICE'), findsNothing);
+    expect(find.text('PENDING NOTICE'), findsNothing);
+    expect(find.text('CHAT ANSWER'), findsOneWidget);
+    expect(find.text('USER LINE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('muse-open-work')), findsOneWidget);
+
+    // A Chat turn ending refreshes the task list again.
+    route.lists.clear();
+    sender.emit(_chatState(running: true, turns: [_turn(1)], items: [user, answer]));
+    await pumpFrames(tester);
+    sender.emit(_chatState(items: [user, answer]));
+    await _settle(tester);
+    expect(route.lists, isNotEmpty);
+    expect(route.posts, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('zy-control follow-up only reads the already shown task', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey': _chatSession});
+    final route = _CoreBRoute()
+      ..capabilities = const ['muse-tasks', 'zy-control-v1']
+      ..tasks.add(_controlTask());
+    final sender = FakeChatController(_chatSession, _chatState());
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    await _settle(tester);
+    route.lists.clear();
+    route.gets.clear();
+
+    await tester.tap(find.byKey(const ValueKey('muse-progress')));
+    await _settle(tester);
+
+    expect(route.gets, ['/dsh-go/v1/muse/tasks/$_taskId']);
+    expect(route.lists, isEmpty);
+    expect(route.posts, isEmpty);
+    expect(sender.sent, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('control cancel requires the Work turn to still match the original task', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey': _chatSession});
+    final route = _CoreBRoute()
+      ..capabilities = const ['muse-tasks', 'zy-control-v1']
+      ..tasks.add(
+        _controlTask(
+          status: 'running',
+          summary: null,
+          nativeRunning: true,
+          nativeTurn: 4,
+        ),
+      );
+    final chat = FakeChatController(_chatSession, _chatState());
+    final work = FakeChatController(
+      'session-abc',
+      _chatState(running: true, turns: [_turn(5)]),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, chat, action, chats: {_chatSession: chat, 'session-abc': work});
+    await _settle(tester);
+
+    expect(find.byKey(const ValueKey('muse-task-cancel')), findsNothing);
+    work.emit(_chatState(running: true, turns: [_turn(4)]));
+    await pumpFrames(tester);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('muse-task-cancel')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('muse-task-cancel')));
+    await pumpFrames(tester);
+    expect(route.cancels, ['session-abc']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('zy-control keeps legacy Work receipts and the Work session picker out of Chat', (tester) async {
+    usePhoneView(tester);
+    final scope = jsonEncode([HostRef.local.kind.name, HostRef.local.id, 'project-A']);
+    SharedPreferences.setMockInitialValues({
+      'muse.chat.session.v1.$_hostKey': _chatSession,
+      'muse.work.v1.$scope': ['Wreq-legacy0001', 'PlegacyProject', 'T$_taskId'],
+    });
+    final route = _CoreBRoute()
+      ..capabilities = const ['muse-tasks', 'zy-control-v1']
+      ..tasks.add(_controlTask());
+    final sender = FakeChatController(_chatSession, _chatState());
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    await _settle(tester);
+
+    expect(find.byKey(const ValueKey('T$_taskId')), findsOneWidget);
+    expect(find.byKey(const ValueKey('Wreq-legacy0001')), findsNothing);
+    expect(find.byKey(const ValueKey('PlegacyProject')), findsNothing);
+    expect(find.byKey(const ValueKey('muse-session')), findsNothing);
+    expect(find.byKey(const ValueKey('muse-progress')), findsOneWidget);
+    expect(find.text('任务进度'), findsOneWidget);
+    expect(find.text('查看上次回执'), findsNothing);
+    expect(find.byKey(const ValueKey('muse-open-work')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('zy-control never falls back to the auxiliary channel when Chat is unavailable', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({});
+    final route = _CoreBRoute()
+      ..capabilities = const ['muse-tasks', 'zy-control-v1']
+      ..chatPresetAvailable = false;
+    final sender = FakeChatController(_chatSession, _chatState());
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(tester, route, sender, action);
+    await _settle(tester);
+
+    expect(find.text('聊天不调用工具；看起来像交办的消息会先确认再交给 Work。'), findsNothing);
+    expect(find.text('任务进度'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), _goal);
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+
+    expect(sender.sent, isEmpty);
+    expect(route.posts, isEmpty);
+    expect(find.byKey(const ValueKey('muse-confirm')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

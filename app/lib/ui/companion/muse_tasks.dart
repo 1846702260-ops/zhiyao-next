@@ -17,12 +17,84 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/home_tabs_state.dart';
 import '../../state/sessions_state.dart';
 
 /// Stable task status values from the bridge (D contract §5).
 enum MuseTaskStatus { pending, running, waitingApproval, completed, failed }
+
+/// Validated `control` object of a Chat-created analysis task. The bridge owns
+/// creation; Chat only reads task state and never submits one of these.
+class MuseTaskControl {
+  const MuseTaskControl({
+    required this.mode,
+    required this.source,
+    required this.provider,
+    required this.model,
+    required this.reasoningEffort,
+    required this.supplementAccepted,
+    required this.review,
+    required this.reviewId,
+  });
+
+  final String mode;
+  final String source;
+  final String? provider;
+  final String? model;
+  final String? reasoningEffort;
+  final bool? supplementAccepted;
+  final String? review;
+  final String? reviewId;
+}
+
+const _reviews = {'waiting', 'pending', 'queued', 'blocked', 'unconfirmed', 'failed'};
+
+MuseTaskControl _control(Object? raw) {
+  if (raw is! Map) throw const FormatException('invalid control');
+  final mode = raw['mode'];
+  final source = raw['source'];
+  if (mode != 'analysis' || source != 'zhiyao') {
+    throw const FormatException('invalid control');
+  }
+  String? provider, model, reasoningEffort;
+  final selection = raw['selection'];
+  if (selection != null) {
+    if (selection is! Map) throw const FormatException('invalid control selection');
+    final p = selection['provider'];
+    final m = selection['model'];
+    final r = selection['reasoningEffort'];
+    if (p is! String || p.isEmpty || m is! String || m.isEmpty || (r != null && r is! String)) {
+      throw const FormatException('invalid control selection');
+    }
+    provider = p;
+    model = m;
+    if (r is String && r.isNotEmpty) reasoningEffort = r;
+  }
+  final accepted = raw['supplementAccepted'];
+  if (accepted != null && accepted is! bool) {
+    throw const FormatException('invalid control supplement');
+  }
+  final review = raw['review'];
+  if (review != null && (review is! String || !_reviews.contains(review))) {
+    throw const FormatException('invalid control review');
+  }
+  final reviewId = raw['reviewId'];
+  if (reviewId != null && reviewId is! String) {
+    throw const FormatException('invalid control review id');
+  }
+  return MuseTaskControl(
+    mode: mode as String,
+    source: source as String,
+    provider: provider,
+    model: model,
+    reasoningEffort: reasoningEffort,
+    supplementAccepted: accepted as bool?,
+    review: review as String?,
+    reviewId: reviewId as String?,
+  );
+}
 
 MuseTaskStatus? _status(String? value) => switch (value) {
   'pending' => MuseTaskStatus.pending,
@@ -48,6 +120,10 @@ class MuseTask {
     this.workCreated,
     this.summary,
     this.pendingApproval = false,
+    this.control,
+    this.nativeTurn,
+    this.nativeEndSeq,
+    this.nativeRunning,
   });
 
   final String taskId;
@@ -69,6 +145,13 @@ class MuseTask {
   /// True when the native Host is waiting on an approval. The bridge never
   /// approves; E must point the user back to the Work session to decide.
   final bool pendingApproval;
+
+  /// Present only on Chat-created analysis tasks. Its absence is the legacy
+  /// Work task contract; its presence requires a created Work session.
+  final MuseTaskControl? control;
+  final int? nativeTurn;
+  final int? nativeEndSeq;
+  final bool? nativeRunning;
 
   bool get isTerminal =>
       status == MuseTaskStatus.completed || status == MuseTaskStatus.failed;
@@ -129,6 +212,28 @@ Future<MuseTasksSupport> museTasksSupport(DshClient client) async {
 Future<bool> museTasksAvailable(DshClient client) async =>
     (await museTasksSupport(client)) == MuseTasksSupport.available;
 
+/// What the capability probe learned about `zy-control-v1` on this Host.
+enum MuseControlSupport {
+  available,
+  absent,
+  unknown,
+}
+
+Future<MuseControlSupport> museControlSupport(DshClient client) async {
+  try {
+    final caps = await client.readDshGoBridgeCapabilities();
+    if (caps == null) return MuseControlSupport.absent;
+    return caps.capabilities.contains('zy-control-v1')
+        ? MuseControlSupport.available
+        : MuseControlSupport.absent;
+  } catch (_) {
+    return MuseControlSupport.unknown;
+  }
+}
+
+Future<bool> museControlAvailable(DshClient client) async =>
+    (await museControlSupport(client)) == MuseControlSupport.available;
+
 /// Validate one `task` object from the bridge into [MuseTask].
 MuseTask _task(Map<String, dynamic> map) {
   final taskId = map['taskId'] as String?;
@@ -162,6 +267,28 @@ MuseTask _task(Map<String, dynamic> map) {
     if (text != null && text.isNotEmpty) summary = text;
   }
   final pending = (map['pendingInput'] as List?)?.isNotEmpty == true;
+  final rawControl = map['control'];
+  MuseTaskControl? control;
+  if (rawControl != null) {
+    control = _control(rawControl);
+    if (workCreated != true || workSessionId == null) {
+      throw const FormatException('invalid control work');
+    }
+  }
+  final native = map['native'];
+  int? nativeTurn, nativeEndSeq;
+  bool? nativeRunning;
+  if (native is Map) {
+    final turn = native['turn'];
+    final endSeq = native['endSeq'];
+    final running = native['running'];
+    if (turn != null && turn is! int) throw const FormatException('invalid native turn');
+    if (endSeq != null && endSeq is! int) throw const FormatException('invalid native end');
+    if (running != null && running is! bool) throw const FormatException('invalid native running');
+    nativeTurn = turn as int?;
+    nativeEndSeq = endSeq as int?;
+    nativeRunning = running as bool?;
+  }
   return MuseTask(
     taskId: taskId,
     requestId: requestId,
@@ -175,6 +302,10 @@ MuseTask _task(Map<String, dynamic> map) {
     workCreated: workCreated,
     summary: summary,
     pendingApproval: pending,
+    control: control,
+    nativeTurn: nativeTurn,
+    nativeEndSeq: nativeEndSeq,
+    nativeRunning: nativeRunning,
   );
 }
 
@@ -342,16 +473,38 @@ String _statusLabel(MuseTaskStatus status, L10n l) => switch (status) {
   MuseTaskStatus.failed => l.museFailed,
 };
 
-class MuseTaskCard extends ConsumerStatefulWidget {
-  const MuseTaskCard({super.key, required this.taskId, required this.session});
+class MuseTaskCard extends ConsumerWidget {
+  const MuseTaskCard({
+    super.key,
+    required this.taskId,
+    required this.session,
+    this.control = false,
+    this.task,
+  });
+  final String taskId;
+  final String session;
+  final bool control;
+  final MuseTask? task;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (control) {
+      return _ControlTaskCard(task: task);
+    }
+    return _LegacyTaskCard(taskId: taskId, session: session);
+  }
+}
+
+class _LegacyTaskCard extends ConsumerStatefulWidget {
+  const _LegacyTaskCard({required this.taskId, required this.session});
   final String taskId;
   final String session;
 
   @override
-  ConsumerState<MuseTaskCard> createState() => _MuseTaskCardState();
+  ConsumerState<_LegacyTaskCard> createState() => _LegacyTaskCardState();
 }
 
-class _MuseTaskCardState extends ConsumerState<MuseTaskCard> with WidgetsBindingObserver {
+class _LegacyTaskCardState extends ConsumerState<_LegacyTaskCard> with WidgetsBindingObserver {
   static const _refreshEvery = Duration(seconds: 2);
   Timer? _refresh;
   MuseTask? _last;
@@ -413,62 +566,184 @@ class _MuseTaskCardState extends ConsumerState<MuseTaskCard> with WidgetsBinding
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final colors = Theme.of(context).colorScheme;
     final asyncTask = ref.watch(museTaskProvider(widget.taskId));
     final value = asyncTask.asData?.value;
     if (value != null) _last = value;
     final task = value ?? _last;
     _poll(task);
+    return _TaskFrame(
+      task: task,
+      control: false,
+      loading: asyncTask.isLoading,
+      failed: asyncTask.hasError,
+      actions: [
+        if (task != null)
+          OutlinedButton.icon(
+            key: const ValueKey('muse-open-work'),
+            onPressed: () {
+              final target = task.workSessionId;
+              if (target != null && target.isNotEmpty) openMuseWork(ref, target);
+            },
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: Text(l.navChat),
+          ),
+        TextButton(
+          key: const ValueKey('muse-task-details'),
+          onPressed: () => _showDetails(l, task),
+          child: Text(l.commonDetails),
+        ),
+      ],
+    );
+  }
+}
+
+class _ControlTaskCard extends ConsumerWidget {
+  const _ControlTaskCard({this.task});
+  final MuseTask? task;
+
+  Future<void> _showDetails(BuildContext context, L10n l) {
+    final task = this.task;
+    final selection = task?.control;
+    final lines = <String>[
+      if (selection?.provider != null && selection?.model != null)
+        '${l.activityModel} · ${selection!.provider}/${selection.model}'
+            '${selection.reasoningEffort == null ? '' : ' · ${selection.reasoningEffort}'}',
+    ];
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.commonDetails),
+        content: SingleChildScrollView(child: SelectableText(lines.join('\n'))),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.l10n;
+    final task = this.task;
+    final canCancel = task != null &&
+        task.control != null &&
+        task.workCreated == true &&
+        task.workSessionId != null &&
+        task.nativeTurn != null &&
+        task.nativeRunning == true &&
+        task.nativeEndSeq == null &&
+        !task.isTerminal;
+    return _TaskFrame(
+      task: task,
+      control: true,
+      loading: task == null,
+      failed: false,
+      actions: [
+        if (task != null)
+          OutlinedButton.icon(
+            key: const ValueKey('muse-open-work'),
+            onPressed: () {
+              final target = task.workSessionId;
+              if (target != null && target.isNotEmpty) openMuseWork(ref, target);
+            },
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: Text(l.navChat),
+          ),
+        if (canCancel) _ControlCancelButton(task: task),
+        TextButton(
+          key: const ValueKey('muse-task-details'),
+          onPressed: () => _showDetails(context, l),
+          child: Text(l.commonDetails),
+        ),
+      ],
+    );
+  }
+}
+
+class _ControlCancelButton extends ConsumerWidget {
+  const _ControlCancelButton({required this.task});
+  final MuseTask task;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = task.workSessionId!;
+    final state = ref.watch(chatProvider(session));
+    final running = state.runningTurn;
+    if (running == null || running.turn != task.nativeTurn) return const SizedBox.shrink();
+    return TextButton.icon(
+      key: const ValueKey('muse-task-cancel'),
+      onPressed: () async {
+        final client = ref.read(activeConnectionProvider).asData?.value?.client;
+        final live = ref.read(chatProvider(session)).runningTurn;
+        if (client == null || live == null || live.turn != task.nativeTurn) return;
+        try {
+          await client.cancel(session);
+        } on Object {
+          // The next live state refresh shows whether the original turn ended.
+        }
+      },
+      icon: const Icon(Icons.stop_circle_outlined, size: 16),
+      label: Text(context.l10n.commonStop),
+    );
+  }
+}
+
+class _TaskFrame extends StatelessWidget {
+  const _TaskFrame({
+    required this.task,
+    required this.control,
+    required this.loading,
+    required this.failed,
+    required this.actions,
+  });
+  final MuseTask? task;
+  final bool control;
+  final bool loading;
+  final bool failed;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final colors = Theme.of(context).colorScheme;
+    final showStatus = task != null &&
+        (!control || task!.status != MuseTaskStatus.completed);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (task != null)
+            if (showStatus)
               Row(
                 children: [
                   Expanded(
                     child: Text(
-                      _statusLabel(task.status, l),
+                      _statusLabel(task!.status, l),
                       style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600),
                     ),
                   ),
-                  if (!task.isTerminal)
+                  if (!task!.isTerminal)
                     const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                 ],
               ),
-            if (task != null && !task.isTerminal)
+            if (task != null && !task!.isTerminal)
               const Padding(
                 padding: EdgeInsets.only(top: 6),
                 child: LinearProgressIndicator(minHeight: 2),
               ),
-            if (task == null && asyncTask.isLoading)
+            if (task == null && loading)
               Text(l.musePending, style: TextStyle(color: colors.onSurfaceVariant)),
-            if (task == null && asyncTask.hasError) Text(l.museOffline),
-            if (task != null && asyncTask.hasError) Text(l.museOffline),
-            if (task?.summary != null) SelectableText(task!.summary!),
-            if (task?.detail != null) SelectableText(task!.detail!),
+            if (failed) Text(l.museOffline),
+            if (!control && task?.summary != null) SelectableText(task!.summary!),
+            if (!control && task?.detail != null) SelectableText(task!.detail!),
             const SizedBox(height: 6),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (task != null)
-                  OutlinedButton.icon(
-                    key: const ValueKey('muse-open-work'),
-                    onPressed: () {
-                      final target = task.workSessionId;
-                      if (target != null && target.isNotEmpty) openMuseWork(ref, target);
-                    },
-                    icon: const Icon(Icons.open_in_new, size: 16),
-                    label: Text(l.navChat),
-                  ),
-                TextButton(
-                  key: const ValueKey('muse-task-details'),
-                  onPressed: () => _showDetails(l, task),
-                  child: Text(l.commonDetails),
-                ),
-              ],
+              children: actions,
             ),
           ],
         ),

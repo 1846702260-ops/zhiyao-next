@@ -32766,6 +32766,12 @@ abstract class L10n {
   /// **'查看上次回执'**
   String get museProgress;
 
+  /// No description provided for @museTaskProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务进度'**
+  String get museTaskProgress;
+
   /// No description provided for @museUnavailable.
   ///
   /// In zh, this message translates to:

@@ -18632,6 +18632,9 @@ class L10nEn extends L10n {
   String get museProgress => 'View last receipt';
 
   @override
+  String get museTaskProgress => 'Task progress';
+
+  @override
   String get museUnavailable => 'Read-only project lookup is disabled. No request sent. You can view the last receipt.';
 
   @override

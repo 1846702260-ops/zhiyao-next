@@ -21,6 +21,8 @@ Map<String, dynamic> _taskBody({
   String? detail,
   bool pendingInput = false,
   Object? workCreated = true,
+  Map<String, dynamic>? control,
+  Map<String, dynamic>? native,
 }) =>
     {
       'v': 1,
@@ -38,6 +40,8 @@ Map<String, dynamic> _taskBody({
           'link': 'dsh-work://session/session-abc',
           if (!identical(workCreated, _omit)) 'created': workCreated,
         },
+        'control': ?control,
+        'native': ?native,
         'receipt': summary == null
             ? null
             : {'summary': summary, 'seq': 15, 'at': 1797670637273},
@@ -52,6 +56,8 @@ void main() {
   var caps = <String>['inventory', 'muse-tasks'];
   var created = true;
   Object? nextWorkCreated = true;
+  Map<String, dynamic>? nextControl;
+  Map<String, dynamic>? nextNative;
 
   setUp(() async {
     posts.clear();
@@ -59,6 +65,8 @@ void main() {
     caps = <String>['inventory', 'muse-tasks'];
     created = true;
     nextWorkCreated = true;
+    nextControl = null;
+    nextNative = null;
     server = await HttpServer.bind('127.0.0.1', 0);
     server!.listen((req) async {
       final body = await utf8.decodeStream(req);
@@ -84,7 +92,7 @@ void main() {
         req.response
           ..statusCode = 200
           ..headers.contentType = ContentType.json
-          ..write(jsonEncode(_taskBody(workCreated: nextWorkCreated)));
+          ..write(jsonEncode(_taskBody(workCreated: nextWorkCreated, control: nextControl, native: nextNative)));
         await req.response.close();
         return;
       }
@@ -93,7 +101,12 @@ void main() {
         req.response
           ..statusCode = 200
           ..headers.contentType = ContentType.json
-          ..write(jsonEncode({'v': 1, 'tasks': [_taskBody(workCreated: nextWorkCreated)['task']]}));
+          ..write(jsonEncode({
+            'v': 1,
+            'tasks': [
+              _taskBody(workCreated: nextWorkCreated, control: nextControl, native: nextNative)['task'],
+            ],
+          }));
         await req.response.close();
         return;
       }
@@ -203,5 +216,42 @@ void main() {
     expect(tasks, hasLength(1));
     expect(tasks.first.taskId, _taskId);
     expect(gets.single.queryParameters['chatSessionId'], _chat);
+  });
+
+  test('zy-control capability gates the Chat control path', () async {
+    caps = <String>['inventory', 'muse-tasks'];
+    expect(await museControlAvailable(client!), isFalse);
+    caps = <String>['inventory', 'muse-tasks', 'zy-control-v1'];
+    expect(await museControlAvailable(client!), isTrue);
+  });
+
+  test('control task requires a created Work session and carries native turn', () async {
+    nextControl = {
+      'mode': 'analysis',
+      'source': 'zhiyao',
+      'selection': {'provider': 'fixture', 'model': 'small', 'reasoningEffort': 'low'},
+      'supplementAccepted': true,
+      'review': 'waiting',
+      'reviewId': 'notice-1',
+    };
+    nextNative = {'turn': 4, 'endSeq': null, 'running': true};
+    final task = await readMuseTask(client!, _taskId);
+    expect(task.control?.mode, 'analysis');
+    expect(task.control?.source, 'zhiyao');
+    expect(task.control?.provider, 'fixture');
+    expect(task.control?.reviewId, 'notice-1');
+    expect(task.nativeTurn, 4);
+    expect(task.nativeEndSeq, isNull);
+    expect(gets.single.path, '/dsh-go/v1/muse/tasks/$_taskId');
+
+    nextWorkCreated = false;
+    await expectLater(readMuseTask(client!, _taskId), throwsFormatException);
+  });
+
+  test('control task rejects non-analysis or unknown review values', () async {
+    nextControl = {'mode': 'work', 'source': 'zhiyao'};
+    await expectLater(readMuseTask(client!, _taskId), throwsFormatException);
+    nextControl = {'mode': 'analysis', 'source': 'zhiyao', 'review': 'done'};
+    await expectLater(readMuseTask(client!, _taskId), throwsFormatException);
   });
 }
