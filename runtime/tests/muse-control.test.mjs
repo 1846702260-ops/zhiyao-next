@@ -114,10 +114,10 @@ test('tool supplement rejection also supplies an authoritative next-step receipt
 });
 
 import {publicSearch} from '../bridge/dsh-go-bridge/lib/companion/public-search.js';
-test('independent public search sends only the query and never follows result links',async()=>{
+test('independent public search sends only the query and market, never follows result links',async()=>{
   const sources=await publicSearch('Python 官方网站',signal,async(url,opts)=>{
     assert.equal(url.origin+url.pathname,'https://www.bing.com/search');
-    assert.deepEqual([...url.searchParams],[['format','rss'],['q','Python 官方网站']]);
+    assert.deepEqual([...url.searchParams],[['format','rss'],['q','Python 官方网站'],['mkt','zh-CN'],['setlang','zh-hans']]);
     assert.deepEqual(opts,{signal,redirect:'error',credentials:'omit'});
     return new Response('<rss><item><link>http://localhost/</link></item><item><title>A &amp; B</title><link>https://example.org/?a=b&amp;c=d</link><description>摘要</description></item></rss>');
   });
