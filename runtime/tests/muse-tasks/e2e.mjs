@@ -28,6 +28,9 @@ const dshHome = join(homeDir, '.dsh');
 await mkdir(homeDir, { recursive: true });
 await mkdir(dshHome, { recursive: true });
 await mkdir(join(homeDir, 'work'), { recursive: true });
+const fakeBin = join(workRoot, 'fake-bin');
+await mkdir(fakeBin, { recursive: true });
+await writeFile(join(fakeBin, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 
 const checks = [];
 const check = (name, ok, detail) => { checks.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail === undefined ? '' : `  ${JSON.stringify(detail)}`}`); if (!ok) throw new Error(`check failed: ${name}`); };
@@ -67,6 +70,7 @@ function startHost(port = 0) {
     cwd: workRoot,
     env: {
       ...process.env, HOME: homeDir, DSH_HOME: dshHome, TZ: 'Asia/Shanghai', LANG: 'C.UTF-8',
+      PATH: `${fakeBin}:${process.env.PATH}`,
       DEEPSEEK_API_KEY: 'muse-isolated-e2e-key', DEEPSEEK_BASE_URL: mockBase,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -149,6 +153,8 @@ try {
     await waitFor(()=>ended(1),'ordinary chat',8000);
     check('direct chat',(await events()).every(e=>e.type!=='tool/call'));
     check('quick turn disabled reasoning',(await events()).some(e=>e.type==='request/header' && e.data.header.config.reasoningEffort==='off'));
+    const chatTools = [...new Set((await events()).filter(e=>e.type==='request/header').flatMap(e=>(e.data.header.tools??[]).map(t=>t.name)))];
+    check('Chat 有 peer CLI 时仍只暴露 zy_read',chatTools.length===1 && chatTools[0]==='zy_read',chatTools);
     await say('CONTROL_CALC');
     await waitFor(()=>ended(2),'calculation',8000);
     check('calculation result',JSON.stringify(await events()).includes('"text":"36"'));
@@ -194,6 +200,8 @@ try {
   check('A 轮询期间观察到真实 running', polledA.seen.includes('running'), polledA.seen);
   check('A 终态 completed + 回执摘要来自会话日志', polledA.task.status === 'completed' && polledA.task.outcome === 'completed' && typeof polledA.task.receipt?.summary === 'string' && polledA.task.receipt.summary.length > 0, { status: polledA.task.status, receipt: polledA.task.receipt });
   check('A 回执关联同一 Work 会话与 event seq', polledA.task.receipt?.sessionId === taskA.work.sessionId && polledA.task.receipt?.link === taskA.work.link && Number.isInteger(polledA.task.receipt?.seq) && polledA.task.native.endSeq >= polledA.task.receipt.seq, { seq: polledA.task.receipt?.seq, endSeq: polledA.task.native.endSeq, anchorSeq: polledA.task.native.anchorSeq, turn: polledA.task.native.turn });
+  const workTools = [...new Set((await api.rpc('session/events', { request: { address: { kind: 'session', sessionId: taskA.work.sessionId }, maxMessages: 200 } })).records.map(r=>r.event).filter(e=>e.type==='request/header').flatMap(e=>(e.data.header.tools??[]).map(t=>t.name)))];
+  check('标准 Work 保留原生 peers 工具', workTools.includes('peers') && workTools.includes('peers_read'), workTools);
   evidence.taskA = { taskId: polledA.task.taskId, workSessionId: polledA.task.work.sessionId, status: polledA.task.status, seen: polledA.seen, receipt: polledA.task.receipt };
 
   // ---- B. 幂等：重放同键 + 并发同键都不重复执行 ----

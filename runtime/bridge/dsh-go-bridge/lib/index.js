@@ -419,7 +419,11 @@ export function apply(ctx, config) {
   // Its sessions and DSH's talk to each other (agents/peers.js); agent hosts elsewhere reach DSH through ask.json.
   const ask = createDshAsk(() => ctx.get('sessionController'));
   ctx.effect(() => () => ask.close(), 'dsh-go-bridge: ask_dsh');
-  const agentHost = mountAgentHost(ctx, { skips: agent => isCompanion(agent) });
+  // Peer tools bypass a preset's native tool allowlist (Chat's zy_read, zy-analysis's none),
+  // so only the standard Work preset may receive them, even when an agent CLI is on PATH.
+  const agentHost = mountAgentHost(ctx, {
+    skips: agent => ctx.get('agentPresets')?.presetForSession(agent.session) !== 'standard',
+  });
   const hostTerminals = mountHostTerminals(ctx);
   ctx.inject(['sessionController'], () => {
     void ask.publish().catch(error => ctx.logger?.warn?.(`ask_dsh discovery unavailable (${error?.code ?? 'failed'})`));
