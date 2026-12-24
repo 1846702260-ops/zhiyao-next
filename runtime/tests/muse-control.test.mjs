@@ -112,3 +112,30 @@ test('tool supplement rejection also supplies an authoritative next-step receipt
   const next=await control.prepare(agent,{kind:'enter',messages:[]});
   assert.match(next.messages[0].content[0].text,/补充未写入任务/);
 });
+
+import {publicSearch} from '../bridge/dsh-go-bridge/lib/companion/public-search.js';
+test('independent public search sends only the query and never follows result links',async()=>{
+  const sources=await publicSearch('Python 官方网站',signal,async(url,opts)=>{
+    assert.equal(url.origin+url.pathname,'https://www.bing.com/search');
+    assert.deepEqual([...url.searchParams],[['format','rss'],['q','Python 官方网站']]);
+    assert.deepEqual(opts,{signal,redirect:'error',credentials:'omit'});
+    return new Response('<rss><item><link>http://localhost/</link></item><item><title>A &amp; B</title><link>https://example.org/?a=b&amp;c=d</link><description>摘要</description></item></rss>');
+  });
+  assert.deepEqual(sources.sources,[{url:'https://example.org/?a=b&c=d',title:'A & B',summary:'摘要'}]);
+  for (const body of ['<html>blocked</html>','x'.repeat(524289)])
+    await assert.rejects(publicSearch('example',signal,async()=>new Response(body)));
+});
+
+test('public search does not consult the model or retry with other providers',async()=>{
+  const web={selectSearchProvider:assert.fail};
+  const exec={signal,agent:{model:{current:assert.fail}}};
+  const budget={searchProvider:'bing-rss',search:assert.fail};
+  for (const text of ['不要联网搜索 Python','搜索 Python 密钥','Python 是什么','别搜索 Python','别联网搜索 Python','do not search Python'])
+    await lookup(web,budget,'Python',{id:'1',text},exec);
+  const origin={id:'1',text:'联网搜索 Python'};
+  let calls=0;
+  budget.search=(id,provider)=>{calls++;assert.equal(id,'1');assert.equal(provider,'bing-rss');return false;};
+  await lookup(web,budget,'Python',origin,exec);
+  await lookup(web,budget,'Python',origin,exec);
+  assert.equal(calls,1);
+});
