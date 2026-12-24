@@ -506,7 +506,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       ...baseView(entry),
       ...(entry.research ? {control: {
         mode: 'analysis', source: 'zhiyao',
-        selection: entry.selection, review: entry.review ?? 'waiting', reviewId: entry.reviewId ?? null,
+        selection: entry.selection, supplementAccepted: Boolean(entry.supplement), review: entry.review ?? 'waiting', reviewId: entry.reviewId ?? null,
       }} : {}),
       status: derived.status,
       outcome: derived.outcome,
@@ -750,14 +750,17 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } finally { admitting = false; }
   }
 
-  async function supplement(sessionId,note) {
+  async function supplement(sessionId,note,requestId) {
     return index.mutate(doc=>{
       const row = doc.tasks.filter(r=>r.research && r.chat.sessionId===sessionId)
         .sort((a,b)=>b.createdAtMs-a.createdAtMs)[0];
+      const accepted = '补充已写入，最终复核会考虑这项条件。';
+      if (requestId && row?.supplementId === requestId && row.supplement === note) return accepted;
       if (!row || row.review || row.supplement || row.phase!=='submitted')
         return '补充未写入任务。请明确告诉主人这条补充未被采纳，不得确认已记录、已更新或承诺稍后处理。';
       row.supplement = note;
-      return '已把这项条件加入最终复核。';
+      row.supplementId = requestId;
+      return accepted;
     });
   }
 

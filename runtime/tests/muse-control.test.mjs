@@ -77,3 +77,30 @@ test('an explicit host metered grant can authorize a bounded non-free selection'
   const result=await selectAnalysis(agent,[{...route,meteredGrant:true}],'deep');
   assert.equal(result.reasoningEffort,'medium');
 });
+
+test('explicit supplement commits before inference and the tool reuses the receipt',async()=>{
+  let calls=0;
+  const control=createControl(()=>({supplement:async(id,note,request)=>{
+    calls++;
+    assert.equal(id,agent.id);
+    assert.equal(note,'雨天不要步行');
+    assert.equal(request.length,64);
+    return '已写入';
+  }}));
+  claim(control,'补充：雨天不要步行');
+  const result=await control.prepare(agent,{kind:'enter',messages:[{source:{kind:'user'}}]});
+  assert.match(result.messages.at(-1).content[0].text,/已写入/);
+  assert.equal(await control.run({action:'supplement',context:'雨天不要步行'},{agent,signal}),'已写入');
+  assert.equal(calls,1);
+});
+
+test('supplement storage failure, guest and sensitive text cannot yield a positive receipt',async()=>{
+  for (const [text,principal] of [['补充：雨天',undefined],['补充：雨天',{kind:'guest'}],['补充：密码',undefined]]) {
+    let calls=0;
+    const control=createControl(()=>({supplement:async()=>{calls++;throw Error('disk');}}));
+    claim(control,text,principal);
+    const result=await control.prepare(agent,{kind:'enter',messages:[{source:{kind:'user'}}]});
+    assert.equal(calls,principal || text.includes('密码') ? 0 : 1);
+    if (!principal) assert.match(result.messages.at(-1).content[0].text,/未确认/);
+  }
+});

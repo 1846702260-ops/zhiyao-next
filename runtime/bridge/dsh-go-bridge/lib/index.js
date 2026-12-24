@@ -443,7 +443,10 @@ export function apply(ctx, config) {
   ctx.effect(() => () => companionScreenLines.dispose(), 'dsh-go-bridge: companion screen lines');
   ctx.on('agent/pre-step', async ({ agent }, next) => {
     const decision = await next();
-    return withRelationship(decision, ctx.get('agentPresets')?.presetForSession(agent.session));
+    const preset = ctx.get('agentPresets')?.presetForSession(agent.session);
+    const prepared = preset === 'dsh-go-companion' && ctx.get('zyControlPolicy')?.enabled
+      ? await control.prepare(agent,decision) : decision;
+    return withRelationship(prepared,preset);
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   let currentTasks;
