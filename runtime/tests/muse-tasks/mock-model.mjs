@@ -33,7 +33,7 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
-  if (userText.includes('请复核原对话') && userText.includes('18天')) return {kind:'text',text:'总时间[[min:18*35*2+4*20*2]]，合计[[n:4*2*2]]元。'};
+  if ((userText.includes('请复核原对话') || userText.includes('本轮数值复核')) && userText.includes('18天')) return {kind:'text',text:'总时间[[min:18*35*2+4*20*2]]，合计[[n:4*2*2]]元。'};
   if (userText.includes('目标：比较两种通勤方案')) {
     return {kind:'analysis',text:body.tools?.length ? 'unsafe' : '公交省时 15 分钟。'};
   }
