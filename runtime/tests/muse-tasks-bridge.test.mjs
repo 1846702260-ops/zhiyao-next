@@ -344,3 +344,26 @@ test('HTTP 层：非 JSON 415、非法 JSON 400、方法 405、缺 sessionContro
   assert.equal(res.status, 503);
   assert.equal(res.body.error.code, 'muse/unavailable');
 });
+test('controlled worker: strict preset, one admission, durable replay, isolated status',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'zy-controlled-'));
+  t.after(async()=> (await import('node:fs/promises')).rm(root,{recursive:true,force:true}));
+  const h=harness({root});
+  h.ctl.create=async req=>{
+    assert.equal(req.agentPreset,'zy-analysis');
+    return {sessionId:'worker',agentPreset:req.agentPreset};
+  };
+  const input={chat:{sessionId:'chat'},requestId:'test-control',goal:'分析'};
+  await Promise.all([1,2].map(()=>h.routes.research(input,()=>true)));
+  await h.routes.research({...input,requestId:'test-other'},()=>true);
+  await harness({root}).routes.research(input,()=>true);
+  assert.equal(h.calls.prompt.length,1);
+  assert.equal((await h.routes.index.list()).length,1);
+  assert.match(await h.routes.progress('other'),/没有/);
+  assert.match(await h.routes.progress('chat'),/进行/);
+});
+
+test('preset mismatch never prompts a standard agent',async()=>{
+  const h=harness();
+  await assert.rejects(h.routes.research({chat:{sessionId:'x'},requestId:'test-wrong',goal:'x'},()=>true));
+  assert.equal(h.calls.prompt.length,0);
+});

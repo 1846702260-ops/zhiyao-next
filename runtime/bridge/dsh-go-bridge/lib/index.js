@@ -42,6 +42,7 @@ import { AGENTS_CHANNEL_PATH, AGENTS_ROOT, createAgentRoutes } from './agents/ro
 import { mountAgentHost } from './agents/remote.js';
 import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
+import { createControl } from './companion/control.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { activePersona } from '../persona/loader.js';
 
@@ -445,7 +446,12 @@ export function apply(ctx, config) {
     return withRelationship(decision, ctx.get('agentPresets')?.presetForSession(agent.session));
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
+  let currentTasks;
+  const control = createControl(() => currentTasks);
+  ctx.provide('zyControl', control);
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+    if (ctx.get('agentPresets')?.presetForSession(agent.session) === 'dsh-go-companion')
+      control.claim(agent, message, turn);
     if (isCompanion(agent)) companionPrompt.claim(agent, message, turn);
   });
   ctx.on('agent/inbox/discarded', ({ agent, message }) => companionPrompt.discard(agent, message));
@@ -453,7 +459,7 @@ export function apply(ctx, config) {
   ctx.on('session/event', (session, event) => {
     usage.observe(event);
     if (event.type === 'user/message') companionPrompt.commit(session, event.data, event.time);
-    if (event.type === 'turn/end') companionPrompt.end(session);
+    if (event.type === 'turn/end') { control.end(session); companionPrompt.end(session); }
   });
   ctx.on('agent/disposed', ({ agent }) => companionPrompt.retire(agent));
   const companionSignals = createCompanionSignals(ctx);
@@ -577,6 +583,7 @@ export function apply(ctx, config) {
     };
 
     const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody });
+    currentTasks = museTaskRoutes;
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
     const agentRoutes = createAgentRoutes({ send, getHub: agentHost.getHub });
@@ -767,7 +774,10 @@ export function apply(ctx, config) {
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
-        return send(res, 200, { v: 1, bridge: VERSION, capabilities: hostTerminals.available() ? [...CAPABILITIES, 'host-terminal'] : CAPABILITIES });
+        const capabilities = [...CAPABILITIES];
+        if (hostTerminals.available()) capabilities.push('host-terminal');
+        if (ctx.get('zyControlPolicy')?.enabled) capabilities.push('zy-control-v1');
+        return send(res, 200, { v: 1, bridge: VERSION, capabilities });
       }
       if (path === `${PREFIX}/v1/inventory`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });

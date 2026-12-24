@@ -242,7 +242,7 @@ export function deriveTaskStatus({ state, events, promptRequestId, anchorSeq: sa
   if (end !== null && (status === 'completed' || status === 'failed')) {
     let last = null;
     for (const event of list) {
-      if (event.type !== 'assistant/message' || event.seq <= (anchorSeq ?? -1)) continue;
+      if (event.type !== 'assistant/message' || event.seq > end.seq || event.seq <= (anchorSeq ?? -1)) continue;
       if (turn !== null && event.data?.turn !== undefined && event.data.turn !== turn) continue;
       const text = textBlocks(event.data?.message?.content ?? event.data?.content).trim();
       if (text.length > 0) last = { text, seq: event.seq, time: event.time };
@@ -500,6 +500,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   function viewFromDerived(entry, derived) {
     return {
       ...baseView(entry),
+      ...(entry.research ? {control: {
+        mode: 'analysis', source: 'zhiyao',
+        reply: derived.status === 'completed' ? derived.receipt?.summary || '没有可核实的结论。'
+          : derived.status === 'failed' ? '分析未能完成。' : null,
+      }} : {}),
       status: derived.status,
       outcome: derived.outcome,
       detail: derived.detail,
@@ -517,6 +522,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if (entry.phase === 'submitting') {
       return {
         ...baseView(entry),
+        ...(entry.research ? {control: {
+          mode: "analysis", source: "zhiyao", reply: null,
+        }} : {}),
         status: 'pending',
         outcome: 'submitting',
         detail: null,
@@ -528,6 +536,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if (entry.phase === 'submit_failed') {
       return {
         ...baseView(entry),
+        ...(entry.research ? {control: {
+          mode: "analysis", source: "zhiyao", reply: "未能启动分析。",
+        }} : {}),
         status: 'failed',
         outcome: 'submit_failed',
         detail: entry.lastError ?? '宿主未受理该任务',
@@ -567,13 +578,14 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
 
   async function submitNew(input, key) {
     const { taskId, promptRequestId } = deriveIds(key);
-    const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work);
+    const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research);
     const timestamp = now();
     const entry = {
       taskId,
       key,
       requestId: input.requestId,
       chat: input.chat,
+      ...(input.research ? {research: true} : {}),
       goal: input.goal,
       title: input.title ?? defaultTitle(input.goal),
       work: { sessionId: workSessionId, promptRequestId, created: sessionCreated },
@@ -596,7 +608,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return { entry: updated ?? entry, created: true };
   }
 
-  async function createWorkSession(work) {
+  async function createWorkSession(work, research) {
     const ctl = controller();
     if (work.sessionId !== undefined) {
       try { await readState(work.sessionId); } catch (error) { throw controllerFailure('work', error); }
@@ -604,7 +616,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const target = createTarget(work);
     try {
-      const result = await ctl.create(target);
+      const result = await ctl.create(research ? {...target, agentPreset: 'zy-analysis'} : target);
+      if (research && result?.agentPreset !== 'zy-analysis') throw new Error('Restricted preset unavailable');
       if (typeof result?.sessionId !== 'string' || result.sessionId.length === 0) {
         throw new MuseTaskError(502, 'muse/work-create-failed', '宿主未返回新建的 Work 会话');
       }
@@ -652,6 +665,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     try {
       if (path === MUSE_TASKS_PATH) {
         if (req.method === 'POST') {
+          if (webCtx.get?.('zyControlPolicy')?.enabled) {
+            req.resume?.();
+            send(res, 403, {v: 1, error: {code: 'muse/manual-work-required', message: '请在独立工作会话中确认执行。'}});
+            return true;
+          }
           if (!isJson(req)) { req.resume?.(); send(res, 415, { v: 1, error: { code: 'muse/unsupported-media-type', message: 'content-type 必须是 application/json' } }); return true; }
           let body;
           try {
@@ -702,5 +720,36 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
   }
 
-  return { handle, index };
+  // Only the trusted in-process tool can request a restricted worker. Never
+  // deserialize its budget or preset from a client POST.
+  let admitting = false;
+  async function research(input, reserve) {
+    if (admitting) return '已有任务正在提交。';
+    admitting = true;
+    try {
+      const key = idemKey(input.chat, input.requestId);
+      const entries = await index.list();
+      if (entries.some(row => row.key === key)) return '已收到该任务，不重复执行。';
+      for (const row of entries.filter(row => row.research && !['completed', 'failed'].includes(row.lastStatus))) {
+        const task = await liveView(row);
+        if (!['completed','failed','cancelled'].includes(task.status) || task.outcome === 'unavailable')
+          return '已有后台任务，请等待完成。';
+      }
+      if (await reserve(input.requestId) !== true) return '没有可用额度，未委派。';
+      await submitNew({...input, work: {}, research: true}, key);
+      return '已开始后台分析，可以继续聊天。';
+    } finally { admitting = false; }
+  }
+
+  async function progress(sessionId) {
+    const row = (await index.list()).filter(r => r.research && r.chat.sessionId === sessionId)
+      .sort((a,b) => b.createdAtMs - a.createdAtMs)[0];
+    if (!row) return '当前对话没有后台分析。';
+    const t = await liveView(row);
+    if (t.status === 'completed') return t.receipt?.summary || '没有可核实的结论。';
+    if (t.status === 'failed') return '分析未能完成。';
+    return '分析还在进行中。';
+  }
+
+  return { handle, index, research, progress };
 }

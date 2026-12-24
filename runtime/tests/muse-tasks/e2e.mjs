@@ -37,8 +37,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const patchText = await readFile(join(bridgeDir, 'cordis.patch.yml'), 'utf8');
 const [head, sharedRaw] = patchText.split('    # --- shared rows ---\n');
 if (sharedRaw === undefined) throw new Error('cordis.patch.yml: shared rows marker not found');
-const shared = sharedRaw
+let shared = sharedRaw
   .replace('name: dsh-go-bridge/companion/full-context', `name: ${join(bridgeDir, 'lib', 'companion', 'full-context.js')}`);
+const control = process.env.MUSE_CONTROL_TEST === '1';
+if (control) {
+  const {controlOverlay} = await import(join(bridgeDir,'lib','companion','control-overlay.js'));
+  shared = controlOverlay(shared, bridgeDir) + `
+    - id: test-budget
+      name: ${join(here,'budget.mjs')}
+`;
+}
 const overlay = `- insert:\n    - id: dsh-go-bridge\n      name: ${join(bridgeDir, 'lib', 'index.js')}\n      config:\n        appExecHosts: true\n${shared}`;
 const overlayPath = join(workRoot, 'overlay.yml');
 await writeFile(overlayPath, overlay);
@@ -117,7 +125,7 @@ let host = startHost(0);
 let exitCode = 1;
 const evidence = { workRoot, dshPrefix, startedAt: new Date().toISOString() };
 try {
-  await waitFor(() => host.url, 'dsh web startup', 180000);
+  await waitFor(() => { if (host.child.exitCode !== null) throw Error('host exited'); return host.url; }, 'dsh web startup', 180000);
   const hostPort = new URL(host.url).port;
   evidence.host = { url: host.url.replace(/token=.*/, 'token=<redacted>'), port: hostPort };
   let cookie = await login(host.url);
@@ -126,6 +134,45 @@ try {
   const caps = await api.get('/dsh-go/v1/capabilities');
   check('capabilities 含 muse-tasks', caps.status === 200 && caps.body.capabilities.includes('muse-tasks'), caps.body.capabilities.slice(-3));
 
+  if (control) {
+    check('opt-in control capability',caps.body.capabilities.includes('zy-control-v1'));
+    check('unrestricted POST blocked',(await api.post(TASKS,{v:1,requestId:'manual-1234',
+      chat:{sessionId:'chat'},goal:'test'})).status===403);
+    const chat = await api.rpc('session/create', {request:{agentPreset:'dsh-go-companion',cwd:workRoot}});
+    const sessionId = chat.sessionId;
+    const say = text => api.rpc('session/prompt',{request:{sessionId,requestId:crypto.randomUUID(),
+      mode:'queue',content:[{type:'text',text}]}});
+    const events = async () => (await api.rpc('session/events', {request:{
+      address:{kind:'session',sessionId},maxMessages:200}})).records.map(r=>r.event);
+    const ended = async n => (await events()).filter(e=>e.type==='turn/end' && e.data.reason.kind==='completed').length >= n;
+    await say('普通闲聊');
+    await waitFor(()=>ended(1),'ordinary chat',8000);
+    check('direct chat',(await events()).every(e=>e.type!=='tool/call'));
+    await say('CONTROL_CALC');
+    await waitFor(()=>ended(2),'calculation',8000);
+    check('calculation result',JSON.stringify(await events()).includes('"text":"36"'));
+    await say('CONTROL_ANALYSIS');
+    const list = async () => (await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks;
+    await waitFor(async () => (await list()).length, 'automatic task', 10000);
+    const [row] = await list();
+    check('analysis started',row?.control?.mode === 'analysis');
+    await say('继续聊天');
+    await waitFor(()=>ended(4),'continued chat',10000);
+    check('work still active during chat',(await list())[0].status==='running');
+    const done = await pollTask(api,row.taskId,t=>t.status==='completed');
+    check('analysis receipt',!!done.task.receipt?.summary);
+    check('worker saw no tools',done.task.receipt.summary==='公交省时 15 分钟。');
+    check('natural reply',done.task.control.reply===done.task.receipt.summary);
+    await say('CONTROL_ANALYSIS');
+    await waitFor(()=>ended(5),'budget',8000);
+    check('budget refused',JSON.stringify(await events()).includes('没有可用额度'));
+    await stopHost(host);
+    host = startHost(0);
+    await waitFor(()=>host.url,'restart',15000);
+    api = client(host.url,await login(host.url));
+    check('restored task',(await list())[0]?.taskId===row.taskId && (await list())[0]?.control.reply==='公交省时 15 分钟。');
+    check('single work',(await list()).length===1);
+  } else {
   // ---- A. 自然请求 → 真实 Work 任务 → 运行 → 完成回执 ----
   const goalA = '帮我调研 zhiyao-next 的开源项目并整理三条结论';
   const bodyA = { v: 1, requestId: 'chatreq-A-0001', chat: { sessionId: 'chat-demo', scope: 'e2e-host' }, goal: goalA, title: '调研开源项目' };
@@ -202,6 +249,7 @@ try {
   check('本机任务索引文件 0600 且只含极小字段', (indexStat.mode & 0o777) === 0o600 && indexDoc.v === 1 && Array.isArray(indexDoc.tasks) && indexDoc.tasks.length === 3 && Object.keys(indexDoc.tasks[0]).sort().join(',') === 'anchorSeq,chat,createdAtMs,goal,key,lastError,lastOutcome,lastStatus,phase,requestId,taskId,title,updatedAtMs,work', { bytes: indexStat.size, tasks: indexDoc.tasks.length });
   evidence.index = { path: 'DSH_HOME/dsh-go/muse-tasks.json', bytes: indexStat.size, mode: '0600', tasks: indexDoc.tasks.length };
 
+  }
   evidence.ok = true;
   exitCode = 0;
   console.log('\nALL CHECKS PASSED (' + checks.length + ')');
