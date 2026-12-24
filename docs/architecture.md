@@ -329,3 +329,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
   - [`docs/design/workshop.md`](design/workshop.md) — 创意工坊客户端与 Worker 接口设计
   - [`docs/design/delta-update.md`](design/delta-update.md) — Android 增量更新包与自更新安装校验
   - [`docs/design/usage-metrics.md`](design/usage-metrics.md) — 匿名使用统计日账本与 Worker 上报报表
+
+### EC0.13 隔离主控候选
+
+[接入与验证](design/zy-control.md) · `runtime/bridge/dsh-go-bridge/lib/companion/control-overlay.js` 为隔离配置显式加载 Chat 白名单和无工具分析预设。宿主能力 `zy-control-v1` 使用原 Muse 任务索引和原生事件。普通配置不启用。

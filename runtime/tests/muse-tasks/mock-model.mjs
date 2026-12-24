@@ -33,6 +33,18 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
+  if (userText.includes('请复核原对话') && userText.includes('18天')) return {kind:'text',text:'总时间[[min:18*35*2+4*20*2]]，合计[[n:4*2*2]]元。'};
+  if (userText.includes('目标：比较两种通勤方案')) {
+    return {kind:'analysis',text:body.tools?.length ? 'unsafe' : '公交省时 15 分钟。'};
+  }
+  if (body.tools?.some(t => t.name === 'zy_read')) {
+    if (body.tools.length !== 1) return {kind:'text', text:'unexpected tools'+body.tools.map(t=>t.name).join(',')};
+    if (userText.includes('补充只看时间')) return {kind:'approval',tool:'zy_read',input:{action:'supplement',context:'只看时间'}};
+    if (userText.includes('CONTROL_ANALYSIS')) return {kind:'approval', tool:'zy_read',
+      input:{action:'research', objective:'比较两种通勤方案', context:'步行 35 分钟，公交 20 分钟，票价 2 元，往返', criteria:'按时间给出建议'}};
+    if (userText.includes('CONTROL_CALC')) return {kind:'approval', tool:'zy_read',
+      input:{action:'calculate',delivery:'direct',a:12,b:3,op:'*'}};
+  }
   if (userText.includes('审批探针')) return { kind: 'approval', tool: body.tools?.find?.((t) => t.name === 'bash') ? 'bash' : undefined };
   return { kind: 'text', text: '任务已完成（合成回执）：已读取目标并整理结论，隔离宿主记录见本会话。' };
 }
@@ -46,7 +58,7 @@ async function respond(req, res) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
   sse(res, 'message_start', { message: { id: `msg_${Date.now()}`, type: 'message', role: 'assistant', model: body.model ?? 'deepseek-flash', content: [], usage: { input_tokens: 12, output_tokens: 1 } } });
   if (plan.kind === 'approval') {
-    const input = {
+    const input = plan.input ?? {
       description: '隔离验收：申请越权执行示例命令',
       command: 'echo approval-probe-ok',
       sandbox_permissions: 'danger-full-access',
@@ -60,6 +72,7 @@ async function respond(req, res) {
     res.end();
     return;
   }
+  if (plan.kind === 'analysis') await sleep(6800);
   if (plan.kind === 'text') await sleep(DELAY_MS);
   sse(res, 'content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
   sse(res, 'content_block_delta', { index: 0, delta: { type: 'text_delta', text: plan.text } });
@@ -69,7 +82,7 @@ async function respond(req, res) {
   res.end();
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.main) {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', `http://${HOST}`);
     if (req.method === 'GET' && url.pathname === '/models') {
