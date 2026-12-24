@@ -145,12 +145,14 @@ try {
     const events = async () => (await api.rpc('session/events', {request:{
       address:{kind:'session',sessionId},maxMessages:200}})).records.map(r=>r.event);
     const ended = async n => (await events()).filter(e=>e.type==='turn/end' && e.data.reason.kind==='completed').length >= n;
-    await say('普通闲聊');
+    await say('快答，普通闲聊');
     await waitFor(()=>ended(1),'ordinary chat',8000);
     check('direct chat',(await events()).every(e=>e.type!=='tool/call'));
+    check('quick turn disabled reasoning',(await events()).some(e=>e.type==='request/header' && e.data.header.config.reasoningEffort==='off'));
     await say('CONTROL_CALC');
     await waitFor(()=>ended(2),'calculation',8000);
     check('calculation result',JSON.stringify(await events()).includes('"text":"36"'));
+    check('direct arithmetic without a synthesis call',(await events()).some(e=>e.type==='assistant/message' && e.data.message.content.some(c=>c.text==='36')));
     await say('CONTROL_ANALYSIS');
     const list = async () => (await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks;
     await waitFor(async () => (await list()).length, 'automatic task', 10000);

@@ -12,7 +12,7 @@
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
 import {selectAnalysis} from './companion/control-model.js';
-import {createReview} from './companion/control-review.js';
+import {createReview,notice} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -127,21 +127,26 @@ export function deriveIds(key) {
   return { taskId, promptRequestId: `${taskId}-p` };
 }
 
+function matchesPrompt(message, id) {
+  return message?.source?.rpcId === id ||
+    (message?.source?.kind === 'plugin:dsh-go-bridge' && message.id === id);
+}
+
 /**
  * 从会话日志里定位本任务的锚点与所属 turn。
  * @param {object[]} events 会话事件（按 seq 升序）
- * @param {string} promptRequestId 提交时写入 user message source.rpcId 的请求 ID
+ * @param {string} promptRequestId 原生用户请求 ID 或分析简报的插件消息 ID
  * @returns {{anchorSeq: number|null, turn: number|null, end: object|null}}
  */
 export function locateTaskTurn(events, promptRequestId) {
   let anchorSeq = null;
   for (const event of events) {
     if (event.type === 'agent/inbox/spliced' && Array.isArray(event.data?.inserted)
-      && event.data.inserted.some((m) => m?.source?.rpcId === promptRequestId)) {
+      && event.data.inserted.some((m) => matchesPrompt(m,promptRequestId))) {
       anchorSeq = event.seq;
       break;
     }
-    if (event.type === 'user/message' && event.data?.source?.rpcId === promptRequestId) {
+    if (event.type === 'user/message' && matchesPrompt(event.data,promptRequestId)) {
       anchorSeq = anchorSeq === null ? event.seq : Math.min(anchorSeq, event.seq);
     }
   }
@@ -438,7 +443,15 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const signal = new AbortController().signal;
     let accepted;
     try {
-      accepted = await controller().prompt({
+      if (entry.research && webCtx.get('zyControlPolicy')?.enabled) {
+        // MemOS recalls and captures direct user prompts. Use a native
+        // plugin message for the derived brief and retain the original anchor.
+        const {agent} = await controller().resolveAgent(entry.work.sessionId);
+        if (webCtx.get('agentPresets')?.presetForSession(agent.session)!=='zy-analysis')
+          throw Error('Restricted preset unavailable');
+        agent.followup({...notice(entry.goal),id:entry.work.promptRequestId});
+        accepted = {accepted:true};
+      } else accepted = await controller().prompt({
         requestId: entry.work.promptRequestId,
         sessionId: entry.work.sessionId,
         mode: 'queue',

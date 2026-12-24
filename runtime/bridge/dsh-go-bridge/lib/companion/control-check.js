@@ -1,5 +1,6 @@
 // Only applied to the bridge's own current-turn notices. Never interpret
 // expressions in ordinary chat, tool output, or historical messages.
+export const directPrefix = '本轮已核实的只读结果：';
 export const receiptPrefix = '本轮补充的唯一有效回执：';
 export const formulaPrefix = '本轮数值复核：';
 export const failed = '这次计算没有通过核对，我暂时不能确认合计。';
@@ -63,9 +64,13 @@ export function renderReport(text, numbers) {
   try {
     const allowed=new Set([...numbers,'0','1','2','60','100']);
     const marker=/\[\[(n|min):([^\[\]]{1,160})\]\]/g;
-    const prose=text.replace(marker,' ');
+    // Permit a zero baseline and a single unit in rate labels. Other
+    // bare derived quantities must still go through the evaluator.
+    const prose=text.replace(marker,' ').normalize('NFKC')
+      .replace(/(?<![\d.])0(?=元|分钟|小时)/gu,'零')
+      .replace(/(每(?:省|节省|少用)?)1(?=小时|分钟|天|次|公里)/gu,'$1一');
     if (prose.includes('[[') || prose.includes(']]') ||
-        (prose.normalize('NFKC').match(/\d+(?:\.\d+)?/g)??[]).some(x=>!numbers.includes(x))) return failed;
+        (prose.match(/\d+(?:\.\d+)?/g)??[]).some(x=>!numbers.includes(x))) return failed;
     let count=0;
     const rendered=text.replace(marker,(_,kind,expr)=>{
       if (++count>64 || !/[+*/×÷−-]/u.test(expr)) throw Error('missing calculation');
@@ -85,9 +90,10 @@ export function renderReport(text, numbers) {
 }
 
 export function transformFor(messages) {
-  const last=messages?.findLast(m=>m.role!=='developer' && m.source?.kind!=='runtime-context');
+  const last=messages?.findLast(m=>m.role!=='developer' && m.source?.kind!=='runtime-context' && m.source?.kind!=='plugin:memos-local-memory');
   if (last?.source?.kind!=='plugin:dsh-go-bridge' || last.source.form!=='notice') return;
   const text=last.content?.[0]?.text;
+  if (text?.startsWith(directPrefix)) return text.slice(directPrefix.length);
   if (text?.startsWith(receiptPrefix)) {
     const accepted=text.slice(receiptPrefix.length).startsWith('补充已写入');
     return accepted?'已把这条补充写入任务，最终复核时会一起考虑。':'未确认这条补充已写入任务，请先查看当前任务状态。';

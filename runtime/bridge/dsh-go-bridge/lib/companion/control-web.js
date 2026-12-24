@@ -18,9 +18,10 @@ export async function lookup(web, budget, query, origin, exec) {
   if (typeof query !== 'string' || !/^[\p{L}\p{N} ·，。？、-]{2,64}$/u.test(query) ||
       !origin.text.includes(query) || /密码|密钥|令牌|身份证|电话|邮箱|token|secret|\d{7}|[a-z0-9_-]{24}/i.test(query))
     return '请提供可公开查询的简短主题。';
+  if (!budget?.search) return '当前没有已授权的联网搜索额度，无法核实实时信息。';
   const provider = exec.agent.model.current()?.provider;
   const search = web?.selectSearchProvider(provider);
-  if (!search || !budget?.search || !(await web.searchReady(provider)) ||
+  if (!search || !(await web.searchReady(provider)) ||
       await budget.search(origin.id,search.id,provider) !== true)
     return '当前没有已授权的联网搜索额度，无法核实实时信息。';
   const result = await search.search({query,maxResults:4,llmProvider:provider},

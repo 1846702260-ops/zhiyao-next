@@ -43,7 +43,7 @@ function decide(body) {
     if (userText.includes('CONTROL_ANALYSIS')) return {kind:'approval', tool:'zy_read',
       input:{action:'research', objective:'比较两种通勤方案', context:'步行 35 分钟，公交 20 分钟，票价 2 元，往返', criteria:'按时间给出建议'}};
     if (userText.includes('CONTROL_CALC')) return {kind:'approval', tool:'zy_read',
-      input:{action:'calculate',a:12,b:3,op:'*'}};
+      input:{action:'calculate',delivery:'direct',a:12,b:3,op:'*'}};
   }
   if (userText.includes('审批探针')) return { kind: 'approval', tool: body.tools?.find?.((t) => t.name === 'bash') ? 'bash' : undefined };
   return { kind: 'text', text: '任务已完成（合成回执）：已读取目标并整理结论，隔离宿主记录见本会话。' };

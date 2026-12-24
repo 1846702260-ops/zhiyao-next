@@ -42,3 +42,9 @@ test('multiple blocks are checked together, with no partial or truncated answer'
   assert.equal((await run('max-tokens'))[1].text,failed);
   await assert.rejects(Array.fromAsync(checkedStream(blocks,String)),/Incomplete/);
 });
+
+test('rate label and free baseline do not invalidate a checked total',()=>{
+  const label='费用0元，每省1小时花费[[n:(4*2*2)/((22*2*35-(18*2*35+4*2*20))/60)]]元';
+  assert.equal(renderReport(label,inputs),'费用0元，每省1小时花费8元');
+  assert.equal(renderReport('费用1180元，'+label,inputs),failed);
+});

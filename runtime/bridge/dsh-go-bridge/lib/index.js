@@ -784,7 +784,11 @@ export function apply(ctx, config) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
         const capabilities = [...CAPABILITIES];
         if (hostTerminals.available()) capabilities.push('host-terminal');
-        if (ctx.get('zyControlPolicy')?.enabled) capabilities.push('zy-control-v1');
+        const policy=ctx.get('zyControlPolicy');
+        if (policy?.enabled) {
+          void policy.warm?.();
+          capabilities.push('zy-control-v1');
+        }
         return send(res, 200, { v: 1, bridge: VERSION, capabilities });
       }
       if (path === `${PREFIX}/v1/inventory`) {
