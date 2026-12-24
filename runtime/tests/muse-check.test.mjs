@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {checkedStream,failed,renderReport,transformFor,receiptPrefix} from '../bridge/dsh-go-bridge/lib/companion/control-check.js';
+import {calculationHint,formulaPrefix,checkedStream,failed,renderReport,transformFor,receiptPrefix} from '../bridge/dsh-go-bridge/lib/companion/control-check.js';
 import {notice} from '../bridge/dsh-go-bridge/lib/companion/control-review.js';
 
 const inputs=['18','35','4','20','2','22'];
@@ -47,4 +47,18 @@ test('rate label and free baseline do not invalidate a checked total',()=>{
   const label='费用0元，每省1小时花费[[n:(4*2*2)/((22*2*35-(18*2*35+4*2*20))/60)]]元';
   assert.equal(renderReport(label,inputs),'费用0元，每省1小时花费8元');
   assert.equal(renderReport('费用1180元，'+label,inputs),failed);
+});
+
+test('initial numeric brief enables review even without a numeric supplement',()=>{
+  const brief='18天步行加4天公交，比较总时间';
+  for (const note of [undefined,'简短一点']) {
+    assert.ok(calculationHint(note,brief).startsWith(formulaPrefix+'["18","4"]\n'));
+  }
+  assert.ok(calculationHint('计算4天总价','每天8元').startsWith(formulaPrefix));
+  assert.equal(calculationHint(undefined,'比较2026年两种通勤方案的优缺点'),'');
+});
+
+test('explicit formula requests retain the checked arithmetic',()=>{
+  const transform=transformFor([notice(calculationHint(undefined,'列出18天步行加4天公交总时间算式，每天70分钟或40分钟'))]);
+  assert.equal(transform('[[min:18*70+4*40]]'),'18×70+4×40 = 1420分钟（23小时40分）');
 });

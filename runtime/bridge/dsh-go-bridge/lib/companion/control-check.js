@@ -6,10 +6,10 @@ export const formulaPrefix = '本轮数值复核：';
 export const failed = '这次计算没有通过核对，我暂时不能确认合计。';
 
 export function calculationHint(note, brief) {
-  if (!note || !/计算|算出|合计|总计|总时间|总费用|总价|总时长/.test(note) ||
-      !/\d/.test(note)) return '';
+  const requested = text => /计算|算出|合计|总计|总时间|总费用|总价|总时长|列出.*算式/.test(text) && /\d/.test(text);
+  if (!requested(note) && !requested(brief)) return '';
   const numbers = [...new Set((brief+' '+note).match(/\d+(?:\.\d+)?/g) ?? [])];
-  return formulaPrefix+JSON.stringify(numbers)+'\n所有派生数值必须用宿主计算标记，禁止直接写出估算的答案。' +
+  return formulaPrefix+JSON.stringify(numbers)+'\n'+(/算式|列式/.test(brief+' '+note)?'展示算式。':'')+'所有派生数值必须用宿主计算标记，禁止直接写出估算的答案。' +
     '例如总价写 [[n:3*8+2*4]]元，总分钟写 [[min:3*20+2*15]]（宿主自动显示分钟和时分）。' +
     '仅用上述原始数值和常数0、1、2、60、100，支持括号和四则运算。禁止复制示例，按实际数据列式。'+
     '原始数值可直接写。不要重复手算结果。\n';
@@ -60,7 +60,7 @@ function evaluate(text, allowed) {
   return b<0n?[-a,-b]:[a,b];
 }
 
-export function renderReport(text, numbers) {
+export function renderReport(text, numbers, show=false) {
   try {
     const allowed=new Set([...numbers,'0','1','2','60','100']);
     const marker=/\[\[(n|min):([^\[\]]{1,160})\]\]/g;
@@ -75,15 +75,16 @@ export function renderReport(text, numbers) {
     const rendered=text.replace(marker,(_,kind,expr)=>{
       if (++count>64 || !/[+*/×÷−-]/u.test(expr)) throw Error('missing calculation');
       const [a,b]=evaluate(expr,allowed);
+      const prefix=show?expr.replace(/\s/g,'').replaceAll('*','×').replaceAll('/','÷')+' = ':'';
       if (kind==='min') {
         if (a<0n || a%b) throw Error('non-integral duration');
         const m=a/b;
-        return m+'分钟（'+m/60n+'小时'+m%60n+'分）';
+        return prefix+m+'分钟（'+m/60n+'小时'+m%60n+'分）';
       }
-      if (a%b===0n) return String(a/b);
+      if (a%b===0n) return prefix+String(a/b);
       const value=a<0n?-a:a;
       const scaled=(value*200n+b)/(2n*b);
-      return (value*100n%b?'约':'')+(a<0n?'-':'')+scaled/100n+'.'+String(scaled%100n).padStart(2,'0');
+      return prefix+(value*100n%b?'约':'')+(a<0n?'-':'')+scaled/100n+'.'+String(scaled%100n).padStart(2,'0');
     });
     return count ? rendered : failed;
   } catch { return failed; }
@@ -100,7 +101,7 @@ export function transformFor(messages) {
   }
   if (text?.startsWith(formulaPrefix)) {
     const numbers=JSON.parse(text.slice(formulaPrefix.length).split('\n',1)[0]);
-    return answer=>renderReport(answer,numbers);
+    return answer=>renderReport(answer,numbers,text.split('\n',2)[1]?.startsWith('展示算式。'));
   }
 }
 
