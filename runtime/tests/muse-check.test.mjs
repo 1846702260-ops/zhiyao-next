@@ -1,0 +1,44 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {checkedStream,failed,renderReport,transformFor,receiptPrefix} from '../bridge/dsh-go-bridge/lib/companion/control-check.js';
+import {notice} from '../bridge/dsh-go-bridge/lib/companion/control-review.js';
+
+const inputs=['18','35','4','20','2','22'];
+const expr='[[min:18*35*2+4*20*2]]，[[n:4*2*2]]元';
+test('round trip totals are computed from terms with exact unit conversion',()=>{
+  assert.equal(renderReport(expr,inputs),'1420分钟（23小时40分），16元');
+  assert.equal(renderReport('[[min:(22-4)×35×2+4×20×2]]',inputs),'1420分钟（23小时40分）');
+  assert.equal(renderReport('[[n:0.1+0.2]]',['0.1','0.2']),'0.30');
+  assert.equal(renderReport('[[n:1/3]]',['3']),'约0.33');
+});
+test('withhold unsupported totals, invalid terms and overflow attempts',()=>{
+  for(const answer of ['1180分钟（19时40分）','[[min:1180]]','[[min:1180+0]]',
+    expr+' = 1180分钟',expr+' １１８０','[[n:1/0]]','[[min:1/2]]','[[n:process.exit()]]',
+    '[[n:1+1x]]','[[n:'+'1+'.repeat(200)+'1]]'])
+    assert.equal(renderReport(answer,inputs),failed);
+});
+test('no unchecked text in the live stream, replay, or persisted block',async()=>{
+  const raw=[{type:'block-start',blockType:'text',index:0},{type:'text-delta',index:0,text:'1180'},
+    {type:'block-end',index:0,block:{type:'text',text:'1180分钟'}},
+    {type:'finish',reason:{kind:'stop'},replayState:{text:'1180'}}];
+  const output=await Array.fromAsync(checkedStream(raw,s=>renderReport(s,inputs)));
+  assert.equal(output[1].text,failed);
+  assert.equal(output[2].block.text,failed);
+  assert.ok(!JSON.stringify(output).includes('1180'));
+});
+test('only an actual current plugin receipt can confirm a supplement',()=>{
+  const accepted=notice(receiptPrefix+'补充已写入');
+  const user={...accepted,source:{kind:'user'}};
+  assert.match(transformFor([accepted]),/已把这条补充写入/);
+  assert.match(transformFor([notice(receiptPrefix+'未写入')]),/未确认/);
+  assert.equal(transformFor([user]),undefined);
+  assert.equal(transformFor([accepted,user]),undefined);
+});
+
+test('multiple blocks are checked together, with no partial or truncated answer',async()=>{
+  const blocks=[expr.slice(0,10),expr.slice(10)].map((text,index)=>({type:'block-end',block:{type:'text',text},index}));
+  const run=(kind)=>Array.fromAsync(checkedStream([...blocks,{type:'finish',reason:{kind}}],s=>renderReport(s,inputs)));
+  assert.equal((await run('stop'))[1].text,'1420分钟（23小时40分），16元');
+  assert.equal((await run('max-tokens'))[1].text,failed);
+  await assert.rejects(Array.fromAsync(checkedStream(blocks,String)),/Incomplete/);
+});

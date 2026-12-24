@@ -104,3 +104,11 @@ test('supplement storage failure, guest and sensitive text cannot yield a positi
     if (!principal) assert.match(result.messages.at(-1).content[0].text,/未确认/);
   }
 });
+
+test('tool supplement rejection also supplies an authoritative next-step receipt',async()=>{
+  const control=createControl(()=>({supplement:async()=> '补充未写入任务。'}));
+  claim(control,'请再考虑下雨');
+  await control.run({action:'supplement',context:'下雨'},{agent,signal});
+  const next=await control.prepare(agent,{kind:'enter',messages:[]});
+  assert.match(next.messages[0].content[0].text,/补充未写入任务/);
+});

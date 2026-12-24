@@ -1,4 +1,5 @@
 // Opt-in Chat preset plugin. No URL, shell, arbitrary RPC or model parameter.
+import {receiptPrefix} from './control-check.js';
 import {notice} from './control-review.js';
 import {nativeWeather, lookup} from './control-web.js';
 import { createHash } from 'node:crypto';
@@ -56,17 +57,19 @@ export function createControl(getRoutes) {
     // The task index serializes this write with review admission.
     async prepare(agent, decision) {
       const origin = turns.get(agent.session);
-      if (!origin?.id || origin.receipt || decision.kind !== 'enter' ||
-          !decision.messages.some(m=>m.source?.kind==='user')) return decision;
-      const note = /^\s*补充[：:]\s*([\s\S]+)$/u.exec(origin.text)?.[1]?.trim();
-      if (!note) return decision;
-      try {
-        if (brief({objective:note,criteria:'复核'}))
-          origin.receipt = await getRoutes().supplement(agent.id,note,origin.id);
-      } catch { /* Unconfirmed writes must never be acknowledged. */ }
-      origin.receipt ??= '未确认补充已写入，不得声称已添加。';
-      return {...decision,messages:[...decision.messages,notice(
-        '本轮补充的唯一有效回执：'+origin.receipt+' 只简短转述本次回执，不再调用工具。')]};
+      if (!origin?.id || origin.presented || decision.kind !== 'enter') return decision;
+      if (!origin.receipt) {
+        if (!decision.messages.some(m=>m.source?.kind==='user')) return decision;
+        const note = /^\s*补充[：:]\s*([\s\S]+)$/u.exec(origin.text)?.[1]?.trim();
+        if (!note) return decision;
+        try {
+          if (brief({objective:note,criteria:'复核'}))
+            origin.receipt = await getRoutes().supplement(agent.id,note,origin.id);
+        } catch { /* Unconfirmed writes must never be acknowledged. */ }
+        origin.receipt ??= '未确认补充已写入，不得声称已添加。';
+      }
+      origin.presented=true;
+      return {...decision,messages:[...decision.messages,notice(receiptPrefix+origin.receipt)]};
     },
     end(session) { turns.delete(session); },
     async run(args, exec, reserve, web, budget) {
@@ -93,7 +96,9 @@ export function createControl(getRoutes) {
         if (!/补充|再考虑|还要考虑|另外考虑/.test(origin.text) || typeof note !== 'string' ||
             !note.trim() || !origin.text.includes(note) || !brief({objective:note,criteria:'复核'}))
           return '请明确要补充到当前分析的条件。';
-        return routes.supplement(chat.sessionId,note,origin.id);
+        try { origin.receipt = await routes.supplement(chat.sessionId,note,origin.id); }
+        catch { origin.receipt = '未确认补充已写入，不得声称已添加。'; }
+        return origin.receipt;
       }
       if (args.action === 'status') return routes.progress(chat.sessionId);
       if (args.action !== 'research' || /不委派|不要.{0,4}(交办|委派|后台)|自己回答|快答/.test(origin.text))

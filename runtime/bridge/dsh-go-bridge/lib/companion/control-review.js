@@ -1,3 +1,4 @@
+import {calculationHint} from './control-check.js';
 import {randomUUID} from 'node:crypto';
 
 export function notice(text) {
@@ -29,6 +30,8 @@ export function createReview(ctx, index, liveView) {
         const target = doc.tasks.find(r=>r.key===row.key);
         if (!target || target.review) return false;
         if (target.supplement) message.content[0].text += '\n主人补充条件：' + JSON.stringify(target.supplement);
+        if (result.status==='completed')
+          message.content[0].text=calculationHint(target.supplement,row.goal)+message.content[0].text;
         target.review = 'pending';
         target.reviewId = message.id;
         return true;

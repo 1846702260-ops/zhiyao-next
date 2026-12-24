@@ -156,15 +156,16 @@ try {
     await waitFor(async () => (await list()).length, 'automatic task', 10000);
     const [row] = await list();
     check('analysis started',row?.control?.mode === 'analysis' && row.control.selection?.provider==='deepseek-official');
-    await say('补充只看时间');
+    await say('补充：算出18天步行和4天公交的总时间和费用');
     await waitFor(()=>ended(4),'continued chat',10000);
+    check('durable local receipt',JSON.stringify(await events()).includes('已把这条补充写入任务'));
     check('work still active during chat',(await list())[0].status==='running');
     const done = await pollTask(api,row.taskId,t=>t.status==='completed');
     check('analysis receipt',!!done.task.receipt?.summary);
     check('worker saw no tools',done.task.receipt.summary==='公交省时 15 分钟。');
     await waitFor(()=>ended(5),'native review',8000);
     const reviewed=async()=> (await events()).filter(e=>e.type==='assistant/message' &&
-      e.data.message.content.some(c=>c.text==='建议坐公交，比步行节省 15 分钟。')).length;
+      e.data.message.content.some(c=>c.text==='总时间1420分钟（23小时40分），合计16元。')).length;
     check('review persisted in Chat',await reviewed()===1);
     check('no receipt mirroring',!('reply' in done.task.control));
     await say('CONTROL_ANALYSIS');
@@ -176,6 +177,9 @@ try {
     api = client(host.url,await login(host.url));
     check('restored task',(await list())[0]?.taskId===row.taskId && (await list())[0]?.control.review==='queued' && await reviewed()===1);
     check('single work',(await list()).length===1);
+    await say('补充：这是迟到的条件');
+    await waitFor(()=>ended(7),'late receipt',8000);
+    check('no false confirmation after restart',JSON.stringify(await events()).includes('未确认这条补充已写入任务'));
   } else {
   // ---- A. 自然请求 → 真实 Work 任务 → 运行 → 完成回执 ----
   const goalA = '帮我调研 zhiyao-next 的开源项目并整理三条结论';
