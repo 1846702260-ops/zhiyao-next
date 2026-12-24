@@ -367,3 +367,24 @@ test('preset mismatch never prompts a standard agent',async()=>{
   await assert.rejects(h.routes.research({chat:{sessionId:'x'},requestId:'test-wrong',goal:'x'},()=>true));
   assert.equal(h.calls.prompt.length,0);
 });
+
+test('controlled analysis never reports truncated work as a finished answer', async t=>{
+  const root=await mkdtemp(join(tmpdir(),'zy-truncated-'));
+  t.after(async()=> (await import('node:fs/promises')).rm(root,{recursive:true,force:true}));
+  const h=harness({root});
+  h.ctl.create=async req=>({sessionId:'worker',agentPreset:req.agentPreset});
+  await h.routes.research({chat:{sessionId:'c'},requestId:'test-trunc',goal:'分析'},()=>true);
+  const [row]=await h.routes.index.list();
+  h.ctl.events=async()=>({records:[
+    {seq:1,type:'agent/inbox/spliced',data:{inserted:[{source:{kind:'user',rpcId:row.work.promptRequestId}}]}},
+    {seq:2,type:'turn/start',data:{turn:1}},
+    {seq:3,type:'assistant/message',data:{turn:1,content:[{type:'text',text:'未完成'}]}},
+    {seq:4,type:'turn/end',data:{turn:1,reason:{kind:'max-tokens'}}},
+  ].map(event=>({event}))});
+  const {body:{task}}=await h.call(get(MUSE_TASKS_PATH+'/'+row.taskId));
+  assert.equal(task.status,'failed');
+  assert.equal(task.outcome,'max_tokens');
+  assert.equal(task.receipt,null);
+  await h.routes.index.mutate(doc=>{doc.tasks[0].review='queued';});
+  assert.match(await h.routes.supplement('c','来迟了'),/未写入/);
+});

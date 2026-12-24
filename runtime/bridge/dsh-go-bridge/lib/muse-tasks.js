@@ -500,6 +500,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   function viewFromDerived(entry, derived) {
+    if (entry.research && derived.outcome === 'max_tokens')
+      derived = {...derived, status:'failed', receipt:null};
     return {
       ...baseView(entry),
       ...(entry.research ? {control: {
@@ -753,7 +755,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const row = doc.tasks.filter(r=>r.research && r.chat.sessionId===sessionId)
         .sort((a,b)=>b.createdAtMs-a.createdAtMs)[0];
       if (!row || row.review || row.supplement || row.phase!=='submitted')
-        return '当前没有可补充的分析，或已进入复核。';
+        return '补充未写入任务。请明确告诉主人这条补充未被采纳，不得确认已记录、已更新或承诺稍后处理。';
       row.supplement = note;
       return '已把这项条件加入最终复核。';
     });

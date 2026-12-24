@@ -67,3 +67,13 @@ test('native search: no network without current user text and a separate budget'
   assert.equal(calls,1);
   await assert.rejects(nativeWeather(web)(new URL('https://example.org'),{signal}),/blocked/);
 });
+
+test('an explicit host metered grant can authorize a bounded non-free selection',async()=>{
+  const llm={resolveModelInfo:async()=>({reasoning:{efforts:[{id:'high'},{id:'medium'}]}}),
+    resolveCallConfig:async config=>assert.equal(config.reasoningEffort,'medium')};
+  const agent={ctx:{get:()=>llm},model:{select:()=>{}}};
+  const route={provider:'fixture',model:'fixed',efforts:['medium'],free:false};
+  await assert.rejects(selectAnalysis(agent,[route],'deep'));
+  const result=await selectAnalysis(agent,[{...route,meteredGrant:true}],'deep');
+  assert.equal(result.reasoningEffort,'medium');
+});

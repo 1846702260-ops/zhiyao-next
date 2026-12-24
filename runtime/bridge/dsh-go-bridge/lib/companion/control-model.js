@@ -1,9 +1,9 @@
-// Only host-approved, zero-incremental-cost candidates. Never infer cost
+// Only host-approved free or explicitly metered candidates. Never infer cost
 // from a provider name, and never change either existing Chat or Work.
 export async function selectAnalysis(agent, routes, depth) {
   const llm = (agent.loopCtx ?? agent.ctx).get('llm');
   for (const route of routes) {
-    if (route.free !== true || !route.provider || !route.model || !Array.isArray(route.efforts)) continue;
+    if ((route.free !== true && route.meteredGrant !== true) || !route.provider || !route.model || !Array.isArray(route.efforts)) continue;
     const {provider, model} = route;
     const info = await llm.resolveModelInfo(provider, model);
     const available = info.reasoning?.efforts.map(e=>e.id) ?? [];
