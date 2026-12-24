@@ -11,6 +11,8 @@
 //   POST /dsh-go/v1/muse/tasks            提交（幂等：requestId + chat 作用域）
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
+import {selectAnalysis} from './companion/control-model.js';
+import {createReview} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -502,8 +504,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       ...baseView(entry),
       ...(entry.research ? {control: {
         mode: 'analysis', source: 'zhiyao',
-        reply: derived.status === 'completed' ? derived.receipt?.summary || '没有可核实的结论。'
-          : derived.status === 'failed' ? '分析未能完成。' : null,
+        selection: entry.selection, review: entry.review ?? 'waiting', reviewId: entry.reviewId ?? null,
       }} : {}),
       status: derived.status,
       outcome: derived.outcome,
@@ -523,7 +524,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       return {
         ...baseView(entry),
         ...(entry.research ? {control: {
-          mode: "analysis", source: "zhiyao", reply: null,
+          mode: "analysis", source: "zhiyao", review: "waiting",
         }} : {}),
         status: 'pending',
         outcome: 'submitting',
@@ -537,7 +538,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       return {
         ...baseView(entry),
         ...(entry.research ? {control: {
-          mode: "analysis", source: "zhiyao", reply: "未能启动分析。",
+          mode: "analysis", source: "zhiyao", review: "failed",
         }} : {}),
         status: 'failed',
         outcome: 'submit_failed',
@@ -579,13 +580,19 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   async function submitNew(input, key) {
     const { taskId, promptRequestId } = deriveIds(key);
     const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research);
+    let selection;
+    if (input.research && webCtx.get('zyControlPolicy')?.enabled) {
+      const {agent} = await controller().resolveAgent(workSessionId);
+      const routes = await webCtx.get('zyResearchBudget').routes(input.requestId);
+      selection = await selectAnalysis(agent,routes,input.depth);
+    }
     const timestamp = now();
     const entry = {
       taskId,
       key,
       requestId: input.requestId,
       chat: input.chat,
-      ...(input.research ? {research: true} : {}),
+      ...(input.research ? {research: true, selection} : {}),
       goal: input.goal,
       title: input.title ?? defaultTitle(input.goal),
       work: { sessionId: workSessionId, promptRequestId, created: sessionCreated },
@@ -741,15 +748,26 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } finally { admitting = false; }
   }
 
+  async function supplement(sessionId,note) {
+    return index.mutate(doc=>{
+      const row = doc.tasks.filter(r=>r.research && r.chat.sessionId===sessionId)
+        .sort((a,b)=>b.createdAtMs-a.createdAtMs)[0];
+      if (!row || row.review || row.supplement || row.phase!=='submitted')
+        return '当前没有可补充的分析，或已进入复核。';
+      row.supplement = note;
+      return '已把这项条件加入最终复核。';
+    });
+  }
+
   async function progress(sessionId) {
     const row = (await index.list()).filter(r => r.research && r.chat.sessionId === sessionId)
       .sort((a,b) => b.createdAtMs - a.createdAtMs)[0];
     if (!row) return '当前对话没有后台分析。';
     const t = await liveView(row);
-    if (t.status === 'completed') return t.receipt?.summary || '没有可核实的结论。';
+    if (t.status === 'completed') return row.review === 'queued' ? '已提交复核，请结合对话中的最终答复。' : '分析已经完成，结果尚未确认。';
     if (t.status === 'failed') return '分析未能完成。';
     return '分析还在进行中。';
   }
 
-  return { handle, index, research, progress };
+  return { handle, index, research, progress, supplement, onEnd:createReview(webCtx,index,liveView) };
 }

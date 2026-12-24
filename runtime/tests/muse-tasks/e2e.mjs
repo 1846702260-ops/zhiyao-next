@@ -155,22 +155,26 @@ try {
     const list = async () => (await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks;
     await waitFor(async () => (await list()).length, 'automatic task', 10000);
     const [row] = await list();
-    check('analysis started',row?.control?.mode === 'analysis');
-    await say('继续聊天');
+    check('analysis started',row?.control?.mode === 'analysis' && row.control.selection?.provider==='deepseek-official');
+    await say('补充只看时间');
     await waitFor(()=>ended(4),'continued chat',10000);
     check('work still active during chat',(await list())[0].status==='running');
     const done = await pollTask(api,row.taskId,t=>t.status==='completed');
     check('analysis receipt',!!done.task.receipt?.summary);
     check('worker saw no tools',done.task.receipt.summary==='公交省时 15 分钟。');
-    check('natural reply',done.task.control.reply===done.task.receipt.summary);
+    await waitFor(()=>ended(5),'native review',8000);
+    const reviewed=async()=> (await events()).filter(e=>e.type==='assistant/message' &&
+      e.data.message.content.some(c=>c.text==='建议坐公交，比步行节省 15 分钟。')).length;
+    check('review persisted in Chat',await reviewed()===1);
+    check('no receipt mirroring',!('reply' in done.task.control));
     await say('CONTROL_ANALYSIS');
-    await waitFor(()=>ended(5),'budget',8000);
+    await waitFor(()=>ended(6),'budget',8000);
     check('budget refused',JSON.stringify(await events()).includes('没有可用额度'));
     await stopHost(host);
     host = startHost(0);
     await waitFor(()=>host.url,'restart',15000);
     api = client(host.url,await login(host.url));
-    check('restored task',(await list())[0]?.taskId===row.taskId && (await list())[0]?.control.reply==='公交省时 15 分钟。');
+    check('restored task',(await list())[0]?.taskId===row.taskId && (await list())[0]?.control.review==='queued' && await reviewed()===1);
     check('single work',(await list()).length===1);
   } else {
   // ---- A. 自然请求 → 真实 Work 任务 → 运行 → 完成回执 ----

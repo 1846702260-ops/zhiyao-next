@@ -33,11 +33,13 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
+  if (userText.includes('请复核原对话') && userText.includes('只看时间')) return {kind:'text',text:'建议坐公交，比步行节省 15 分钟。'};
   if (userText.includes('目标：比较两种通勤方案')) {
     return {kind:'analysis',text:body.tools?.length ? 'unsafe' : '公交省时 15 分钟。'};
   }
   if (body.tools?.some(t => t.name === 'zy_read')) {
     if (body.tools.length !== 1) return {kind:'text', text:'unexpected tools'+body.tools.map(t=>t.name).join(',')};
+    if (userText.includes('补充只看时间')) return {kind:'approval',tool:'zy_read',input:{action:'supplement',context:'只看时间'}};
     if (userText.includes('CONTROL_ANALYSIS')) return {kind:'approval', tool:'zy_read',
       input:{action:'research', objective:'比较两种通勤方案', context:'步行 30 分钟，公交 15 分钟', criteria:'按时间给出建议'}};
     if (userText.includes('CONTROL_CALC')) return {kind:'approval', tool:'zy_read',
@@ -70,7 +72,7 @@ async function respond(req, res) {
     res.end();
     return;
   }
-  if (plan.kind === 'analysis') await sleep(5500);
+  if (plan.kind === 'analysis') await sleep(6800);
   if (plan.kind === 'text') await sleep(DELAY_MS);
   sse(res, 'content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
   sse(res, 'content_block_delta', { index: 0, delta: { type: 'text_delta', text: plan.text } });

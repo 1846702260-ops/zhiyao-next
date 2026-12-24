@@ -37,3 +37,33 @@ test('weather sends coordinates only, rejects stale or unsupported replies',asyn
   await assert.rejects(weather('广州',signal,request));
   assert.equal(calls,1);
 });
+
+import {selectAnalysis} from '../bridge/dsh-go-bridge/lib/companion/control-model.js';
+import {lookup,nativeWeather} from '../bridge/dsh-go-bridge/lib/companion/control-web.js';
+
+test('analysis only selects intersection of live capabilities and zero-cost grants',async()=>{
+  let chosen;
+  const llm={resolveModelInfo:async()=>({reasoning:{efforts:[{id:'medium'},{id:'low'}]}}),
+    resolveCallConfig:async config=>assert.equal(config.provider,'local')};
+  const worker={ctx:{get:()=>llm},model:{select:r=>{chosen=r;}}};
+  const route={provider:'local',model:'a',free:true,efforts:['high','medium','low']};
+  await selectAnalysis(worker,[{...route,free:false,provider:'paid'},route],'deep');
+  assert.equal(chosen.reasoningEffort,'medium');
+  await selectAnalysis(worker,[route],'normal');
+  assert.equal(chosen.reasoningEffort,'low');
+  await assert.rejects(selectAnalysis(worker,[{...route,efforts:['high']}],'deep'));
+});
+
+test('native search: no network without current user text and a separate budget',async()=>{
+  let calls=0;
+  const provider={id:'fixture',search:async()=>{calls++;return {sources:[{url:'https://example.org',summary:'example'}]};}};
+  const web={selectSearchProvider:()=>provider,searchReady:async()=>true};
+  const exec={signal,agent:{model:{current:()=>({provider:'local'})}}};
+  const origin={id:'r',text:'查今日热点'};
+  await lookup(web,null,'今日热点',origin,exec);
+  await lookup(web,{search:()=>true},'其它消息',origin,exec);
+  assert.equal(calls,0);
+  assert.match(await lookup(web,{search:()=>true},'今日热点',origin,exec),/example.org/);
+  assert.equal(calls,1);
+  await assert.rejects(nativeWeather(web)(new URL('https://example.org'),{signal}),/blocked/);
+});

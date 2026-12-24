@@ -459,7 +459,12 @@ export function apply(ctx, config) {
   ctx.on('session/event', (session, event) => {
     usage.observe(event);
     if (event.type === 'user/message') companionPrompt.commit(session, event.data, event.time);
-    if (event.type === 'turn/end') { control.end(session); companionPrompt.end(session); }
+    if (event.type === 'turn/end') {
+      control.end(session);
+      companionPrompt.end(session);
+      if (ctx.get('zyControlPolicy')?.enabled && currentTasks)
+        setImmediate(() => currentTasks.onEnd(session.id).catch(() => console.warn('zy-control: review unavailable')));
+    }
   });
   ctx.on('agent/disposed', ({ agent }) => companionPrompt.retire(agent));
   const companionSignals = createCompanionSignals(ctx);
