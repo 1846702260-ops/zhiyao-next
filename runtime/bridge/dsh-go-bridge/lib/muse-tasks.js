@@ -11,8 +11,8 @@
 //   POST /dsh-go/v1/muse/tasks            提交（幂等：requestId + chat 作用域）
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
-import {selectAnalysis} from './companion/control-model.js';
-import {createReview,notice} from './companion/control-review.js';
+import {selectAnalysis,applyApprovedSelection} from './companion/control-model.js';
+import {createReview,notice,pendingReviewWorkSessions} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -520,6 +520,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       ...(entry.research ? {control: {
         mode: 'analysis', source: 'zhiyao',
         selection: entry.selection, supplementAccepted: Boolean(entry.supplement), review: entry.review ?? 'waiting', reviewId: entry.reviewId ?? null,
+        ...(entry.deliveredAt ? { deliveredAt: entry.deliveredAt, deliveredMessageId: entry.deliveredMessageId ?? null } : {}),
+        ...(entry.reviewReattempted ? { reviewReattempted: true } : {}),
       }} : {}),
       status: derived.status,
       outcome: derived.outcome,
@@ -607,14 +609,87 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return viewFromDerived(entry, derived);
   }
 
+  /** Trusted in-process model/budget snapshot for restricted research tasks (never from HTTP). */
+  function taskModelSnapshotOf(input) {
+    const tm = input.taskModel;
+    if (tm === undefined || tm === null) return null;
+    const snap = tm && typeof tm === 'object' && !Array.isArray(tm) ? tm.snapshot : null;
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap) ||
+        typeof snap.id !== 'string' || snap.id.length === 0 ||
+        typeof snap.owner !== 'string' || snap.owner.length === 0 ||
+        typeof snap.nativeRequestId !== 'string' || snap.nativeRequestId.length === 0 ||
+        !snap.selection || typeof snap.selection.provider !== 'string' || typeof snap.selection.model !== 'string') {
+      throw new MuseTaskError(400, 'muse/model-snapshot-invalid', '模型/预算快照需包含 id/owner/nativeRequestId/selection');
+    }
+    if (snap.nativeRequestId !== input.requestId) {
+      throw new MuseTaskError(409, 'muse/model-snapshot-mismatch', '模型快照与本次任务请求键不一致');
+    }
+    const maxTasks = Number.isInteger(snap.maxTasks) && snap.maxTasks > 0 ? Math.min(snap.maxTasks, 4) : 1;
+    return { snap, maxTasks };
+  }
+
+  async function approvedRoutesForTask(requestId) {
+    const budget = webCtx.get('zyResearchBudget');
+    if (typeof budget?.routes !== 'function') {
+      throw new MuseTaskError(409, 'muse/model-not-authorized', '宿主未提供已授权模型路线，未发起请求');
+    }
+    const routes = await budget.routes(requestId);
+    if (!Array.isArray(routes) || routes.length === 0) {
+      throw new MuseTaskError(409, 'muse/model-not-authorized', '宿主没有已授权的分析模型路线，未发起请求');
+    }
+    return routes;
+  }
+
+  function routeCoversSelection(routes, selection) {
+    const route = (Array.isArray(routes) ? routes : []).find((r) => r && r.provider === selection.provider &&
+      r.model === selection.model && (r.free === true || r.meteredGrant === true) && Array.isArray(r.efforts));
+    if (!route) {
+      throw new MuseTaskError(409, 'muse/model-not-authorized', '后台模型不在已授权路线中（或授权已撤销），未发起请求');
+    }
+    if (selection.reasoningEffort !== undefined && !route.efforts.includes(selection.reasoningEffort) && !route.efforts.includes('default')) {
+      throw new MuseTaskError(409, 'muse/model-not-authorized', '所选推理强度未获授权，未发起请求');
+    }
+    return route;
+  }
+
+  async function assertSnapshotCapacity(snapshotInfo, key) {
+    const rows = await index.list();
+    const used = rows.filter((r) => r && r.research && r.growthSnapshotId === snapshotInfo.snap.id && r.key !== key).length;
+    if (used >= snapshotInfo.maxTasks) {
+      throw new MuseTaskError(409, 'muse/model-snapshot-exhausted', '模型/预算快照已达有效限额，不能重放再用');
+    }
+  }
+
   async function submitNew(input, key) {
     const { taskId, promptRequestId } = deriveIds(key);
+    const snapshotInfo = taskModelSnapshotOf(input);
+    let routes = null;
+    let plannedSelection = null;
+    if (input.research && snapshotInfo) {
+      // Validate the trusted growth snapshot BEFORE creating a Work session or any model request.
+      routes = await approvedRoutesForTask(input.requestId);
+      routeCoversSelection(routes, snapshotInfo.snap.selection);
+      await assertSnapshotCapacity(snapshotInfo, key);
+      plannedSelection = { ...snapshotInfo.snap.selection };
+    }
     const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research);
     let selection;
-    if (input.research && webCtx.get('zyControlPolicy')?.enabled) {
+    if (input.research && snapshotInfo) {
+      // Native per-task config: select the approved growth model on THIS Work session's agent.
+      // Never changes the host default here; no fallback to selectAnalysis or another provider.
       const {agent} = await controller().resolveAgent(workSessionId);
-      const routes = await webCtx.get('zyResearchBudget').routes(input.requestId);
-      selection = await selectAnalysis(agent,routes,input.depth);
+      if (webCtx.get('agentPresets')?.presetForSession(agent.session) !== 'zy-analysis') {
+        throw new MuseTaskError(409, 'muse/model-unavailable', '受限工作预设不可用，未发起请求');
+      }
+      try {
+        selection = await applyApprovedSelection(agent, routes, plannedSelection);
+      } catch (error) {
+        throw new MuseTaskError(409, 'muse/model-not-authorized', `后台模型不可用或未获授权：${summarize(error?.message ?? error)}`);
+      }
+    } else if (input.research && webCtx.get('zyControlPolicy')?.enabled) {
+      const {agent} = await controller().resolveAgent(workSessionId);
+      const budgetRoutes = await webCtx.get('zyResearchBudget').routes(input.requestId);
+      selection = await selectAnalysis(agent, budgetRoutes, input.depth);
     }
     const timestamp = now();
     const entry = {
@@ -622,7 +697,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       key,
       requestId: input.requestId,
       chat: input.chat,
-      ...(input.research ? {research: true, selection} : {}),
+      ...(input.research ? {research: true, selection, ...(snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {})} : {}),
       goal: input.goal,
       title: input.title ?? defaultTitle(input.goal),
       work: { sessionId: workSessionId, promptRequestId, created: sessionCreated },
@@ -773,6 +848,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     admitting = true;
     try {
       const key = idemKey(input.chat, input.requestId);
+      if (input.taskModel) {
+        // Trusted in-process growth snapshot: reject clearly before any admission reserve or model request.
+        const snapshotInfo = taskModelSnapshotOf(input);
+        const routes = await approvedRoutesForTask(input.requestId);
+        routeCoversSelection(routes, snapshotInfo.snap.selection);
+        await assertSnapshotCapacity(snapshotInfo, key);
+      }
       const entries = await index.list();
       if (entries.some(row => row.key === key)) return '已收到该任务，不重复执行。';
       for (const row of entries.filter(row => row.research && !['completed', 'failed'].includes(row.lastStatus))) {
@@ -814,5 +896,85 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return '分析还在进行中。';
   }
 
-  return { handle, index, research, progress, supplement, onEnd:createReview(webCtx,index,liveView) };
+  const reviewEnd = createReview(webCtx, index, liveView);
+
+  /**
+   * Reconcile review rows of one Chat against native session events:
+   *   - notice (reviewId) present in Chat events + a later assistant text reply => review="delivered"
+   *     (records deliveredAt/deliveredMessageId; proves the natural report actually reached Chat)
+   *   - queued/unconfirmed rows are checked in native events FIRST: a notice already present is never
+   *     re-queued; only an "unconfirmed" row whose notice is confirmed absent in readable events may be
+   *     re-admitted once through the same createReview gate (bounded by reviewReattempted).
+   */
+  async function reconcileChatReviews(chatSessionId) {
+    const rows = (await index.list()).filter((r) => r && r.research && r.chat?.sessionId === chatSessionId && ['queued', 'unconfirmed', 'delivered'].includes(r.review));
+    if (rows.length === 0) return { checked: 0, delivered: 0, readmitted: 0 };
+    let events = [];
+    let eventsReadable = false;
+    try { events = await readEvents(chatSessionId); eventsReadable = true; } catch { eventsReadable = false; }
+    const summary = { checked: rows.length, delivered: 0, readmitted: 0 };
+    for (const row of rows) {
+      const noticeIdx = events.findIndex((ev) => ev.type === 'user/message' && ev.data?.id && ev.data.id === row.reviewId);
+      const assistantAfter = noticeIdx >= 0
+        ? events.slice(noticeIdx + 1).find((ev) => ev.type === 'assistant/message' && (ev.data?.message?.content ?? []).some((b) => b?.type === 'text' && typeof b.text === 'string' && b.text.trim().length > 0))
+        : null;
+      if (noticeIdx >= 0) {
+        if (row.review === 'delivered') continue;
+        if (assistantAfter) {
+          await index.mutate((doc) => {
+            const t = doc.tasks.find((r) => r.key === row.key);
+            if (t && t.review !== 'delivered') {
+              t.review = 'delivered';
+              t.deliveredAt = now();
+              t.deliveredMessageId = assistantAfter.data?.message?.id ?? null;
+            }
+          });
+          summary.delivered += 1;
+        }
+        // notice present but no assistant reply yet: stays queued (already in Chat inbox), never re-queued.
+        continue;
+      }
+      if (row.review === 'unconfirmed' && eventsReadable && !row.reviewReattempted) {
+        // Notice confirmed absent in native Chat events: allow exactly one re-admission via createReview.
+        await index.mutate((doc) => {
+          const t = doc.tasks.find((r) => r.key === row.key);
+          if (t && t.review === 'unconfirmed' && !t.reviewReattempted) {
+            t.review = null;
+            t.reviewId = null;
+            t.reviewReattempted = true;
+          }
+        });
+        summary.readmitted += 1;
+      }
+    }
+    return summary;
+  }
+
+  /**
+   * Retry review admission for rows that never got a review state (e.g. Work finished while
+   * the original Chat agent was inactive). Reuses the exact same onEnd/createReview admission
+   * (budget.review gate, one review per row). queued/unconfirmed rows are reconciled against
+   * native events first and are NOT re-queued blindly.
+   */
+  async function retryReviews() {
+    let retried = 0;
+    const reconciled = { checked: 0, delivered: 0, readmitted: 0 };
+    try {
+      const rows = await index.list();
+      const chatIds = [...new Set(rows.filter((r) => r && r.research && ['queued', 'unconfirmed'].includes(r.review)).map((r) => r.chat?.sessionId).filter(Boolean))];
+      for (const cid of chatIds) {
+        try {
+          const r = await reconcileChatReviews(cid);
+          reconciled.checked += r.checked; reconciled.delivered += r.delivered; reconciled.readmitted += r.readmitted;
+        } catch { /* next retry */ }
+      }
+      const freshRows = await index.list();
+      for (const workSessionId of pendingReviewWorkSessions(freshRows)) {
+        retried += 1;
+        try { await reviewEnd(workSessionId); } catch { /* retry next startup/turn */ }
+      }
+    } catch { /* index unavailable */ }
+    return { checked: retried, reconciled };
+  }
+  return { handle, index, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }
