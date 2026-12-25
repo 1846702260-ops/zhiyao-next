@@ -452,6 +452,53 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('an existing Chat session follows the Host gaining zy-control-v1', (tester) async {
+    usePhoneView(tester);
+    final scope = jsonEncode([HostRef.local.kind.name, HostRef.local.id, 'project-A']);
+    SharedPreferences.setMockInitialValues({
+      'muse.chat.session.v1.$_hostKey': _chatSession,
+      'muse.work.v1.$scope': ['Wreq-legacy0001', 'PlegacyProject'],
+    });
+    final route = _CoreBRoute();
+    const answer = AssistantChatItem(id: 'a1', text: 'CHAT ANSWER', reasoning: '');
+    final sender = FakeChatController(_chatSession, _chatState(items: [answer]));
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await _open(
+      tester,
+      route,
+      sender,
+      action,
+      chats: {
+        _chatSession: sender,
+        'project-A': FakeChatController('project-A', _chatState()),
+      },
+    );
+    await _settle(tester);
+
+    expect(find.byKey(const ValueKey('muse-session')), findsOneWidget);
+    expect(find.text('查看上次回执'), findsOneWidget);
+
+    route.capabilities = const ['muse-tasks', 'zy-control-v1'];
+    route.tasks.add(_controlTask());
+    sender.sent.clear();
+    route.lists.clear();
+    await tester.enterText(find.byType(TextField), _goal);
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+
+    expect(find.byKey(const ValueKey('muse-confirm')), findsNothing);
+    expect(route.posts, isEmpty);
+    expect(sender.sent, [_goal]);
+    expect(find.byKey(const ValueKey('muse-session')), findsNothing);
+    expect(find.text('查看上次回执'), findsNothing);
+    expect(find.text('任务进度'), findsOneWidget);
+    expect(find.byKey(const ValueKey('Wreq-legacy0001')), findsNothing);
+    expect(find.byKey(const ValueKey('PlegacyProject')), findsNothing);
+    expect(route.lists, isNotEmpty);
+    expect(find.text('CHAT ANSWER'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('zy-control follow-up only reads the already shown task', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey': _chatSession});
