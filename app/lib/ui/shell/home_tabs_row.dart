@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/home_tabs_state.dart';
+import '../../state/shell_skin_state.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
@@ -39,62 +40,67 @@ class HomeTabsRow extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final current = ref.watch(homeTabProvider);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-      child: GlassSurface(
-        tier: GlassTier.card,
-        borderRadius: AppShape.radiusLg,
-        padding: const EdgeInsets.all(4),
-        child: Row(
-          children: [
-            for (final tab in HomeTab.values)
-              Expanded(
-                child: Semantics(
-                  button: true,
-                  selected: tab == current,
-                  child: InkWell(
-                    key: ValueKey('home-tab-${tab.id}'),
-                    borderRadius: BorderRadius.circular(AppShape.md),
-                    onTap: () {
-                      ref.read(homeTabProvider.notifier).select(tab);
-                      onClose();
-                    },
-                    child: Container(
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: tab == current ? theme.colorScheme.primary.withValues(alpha: 0.14) : null,
-                        borderRadius: BorderRadius.circular(AppShape.md),
+    final glass = ref.watch(glassSkinProvider);
+    final tabs = Row(
+      children: [
+        for (final tab in HomeTab.values)
+          Expanded(
+            child: Semantics(
+              button: true,
+              selected: tab == current,
+              child: InkWell(
+                key: ValueKey('home-tab-${tab.id}'),
+                borderRadius: BorderRadius.circular(AppShape.md),
+                onTap: () {
+                  ref.read(homeTabProvider.notifier).select(tab);
+                  onClose();
+                },
+                child: Container(
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tab == current ? theme.colorScheme.primary.withValues(alpha: glass ? 0.20 : 0.12) : null,
+                    borderRadius: BorderRadius.circular(glass ? 18 : AppShape.md),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        iconOf(tab),
+                        size: 17,
+                        color: tab == current ? theme.colorScheme.primary : colors.textTertiary,
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            iconOf(tab),
-                            size: 17,
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          labelOf(l10n, tab),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontSize: 13.5,
                             color: tab == current ? theme.colorScheme.primary : colors.textTertiary,
+                            fontWeight: tab == current ? FontWeight.w600 : FontWeight.w500,
                           ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              labelOf(l10n, tab),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                fontSize: 13.5,
-                                color: tab == current ? theme.colorScheme.primary : colors.textTertiary,
-                                fontWeight: tab == current ? FontWeight.w600 : FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
-          ],
-        ),
+            ),
+          ),
+      ],
+    );
+    if (!glass) {
+      return Padding(padding: const EdgeInsets.fromLTRB(10, 0, 10, 6), child: tabs);
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+      child: GlassSurface(
+        tier: GlassTier.chrome,
+        stadium: true,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: tabs,
       ),
     );
   }

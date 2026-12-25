@@ -17882,6 +17882,45 @@ class L10nZh extends L10n {
   String get navGoals => '目标';
 
   @override
+  String get skinGlassTitle => '玻璃质感主题';
+
+  @override
+  String get skinGlassSubtitle => '悬浮磨砂底栏、半透明输入框与抽屉；关闭后使用经典开放式底栏';
+
+  @override
+  String get homeFeedInterestHint => '说说你感兴趣的方向…';
+
+  @override
+  String get homeFeedInterestSend => '写成工作草稿';
+
+  @override
+  String get homeIdeasNote => '讨论、采纳、转目标与暂存将在自主模块接入后开放。';
+
+  @override
+  String get homeGoalsCreate => '创建目标';
+
+  @override
+  String get homeGoalCatStudy => '学习';
+
+  @override
+  String get homeGoalCatWork => '工作';
+
+  @override
+  String get homeGoalCatHealth => '健康';
+
+  @override
+  String get homeGoalCatFinance => '财务';
+
+  @override
+  String get homeGoalCatCustom => '自定义';
+
+  @override
+  String get homeGoalsMore => '更多';
+
+  @override
+  String get homeGoalsOpenInWork => '在工作页查看';
+
+  @override
   String get homeFeedEmpty => '暂时没有新动态';
 
   @override
@@ -17895,9 +17934,6 @@ class L10nZh extends L10n {
 
   @override
   String get homeGoalsOpenWork => '去工作设置目标';
-
-  @override
-  String get homeGoalsRound => '第 {rounds} 轮';
 
   @override
   String get homeGoalsActive => '进行中';

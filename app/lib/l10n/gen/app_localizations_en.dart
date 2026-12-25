@@ -18726,6 +18726,46 @@ class L10nEn extends L10n {
   String get navGoals => 'Goals';
 
   @override
+  String get skinGlassTitle => 'Glass texture theme';
+
+  @override
+  String get skinGlassSubtitle =>
+      'Floating frosted dock, translucent composer and drawers; off keeps the classic open bottom bar';
+
+  @override
+  String get homeFeedInterestHint => 'What would you like to explore?';
+
+  @override
+  String get homeFeedInterestSend => 'Draft in Work';
+
+  @override
+  String get homeIdeasNote => 'Discussion, adoption, goal conversion and saving open when the autonomy module lands.';
+
+  @override
+  String get homeGoalsCreate => 'Create a goal';
+
+  @override
+  String get homeGoalCatStudy => 'Study';
+
+  @override
+  String get homeGoalCatWork => 'Work';
+
+  @override
+  String get homeGoalCatHealth => 'Health';
+
+  @override
+  String get homeGoalCatFinance => 'Finance';
+
+  @override
+  String get homeGoalCatCustom => 'Custom';
+
+  @override
+  String get homeGoalsMore => 'More';
+
+  @override
+  String get homeGoalsOpenInWork => 'Open in Work';
+
+  @override
   String get homeFeedEmpty => 'Nothing new yet';
 
   @override
@@ -18739,9 +18779,6 @@ class L10nEn extends L10n {
 
   @override
   String get homeGoalsOpenWork => 'Set a goal in Work';
-
-  @override
-  String get homeGoalsRound => 'Round {rounds}';
 
   @override
   String get homeGoalsActive => 'Active';

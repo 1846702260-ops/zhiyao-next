@@ -1389,12 +1389,10 @@ class _SessionWatch {
       if (firstSeq > _lastSeq + 1) {
         final filled = await _fill(from: _lastSeq + 1, before: firstSeq, through: snapshot.cursor);
         _checkHistoryOwner(epoch);
-        if (options.includeSyncEvents) {
-          var expected = _lastSeq + 1;
-          for (final event in filled) {
-            if (event.seq != expected++) throw const _Resync('incomplete snapshot history repair');
-          }
-          if (expected != firstSeq) throw const _Resync('incomplete snapshot history repair');
+        // 服务端可能因字节预算裁剪过一页的最旧端；只凭 cursor/hasMore 判断完整
+        // 不可靠，必须核对实际 seq 是否逐条覆盖 [from, firstSeq-1]。
+        if (!_covers(filled, from: _lastSeq + 1, to: firstSeq - 1)) {
+          throw const _Resync('incomplete snapshot history repair');
         }
         events = [...filled, ...events];
       }
@@ -1419,9 +1417,11 @@ class _SessionWatch {
           final epoch = _epoch!;
           final filled = await _fill(from: _lastSeq + 1, before: event.seq, through: event.seq - 1);
           _checkHistoryOwner(epoch);
-          if (filled.isEmpty || filled.first.seq != _lastSeq + 1 || filled.last.seq != event.seq - 1) {
-            throw _Resync('unrepairable gap before seq ${event.seq}');
-          }
+        // 历史补齐也走小页，单次响应受服务端字节预算约束，避免长会话一页几 MB；
+        // 逐条 seq 覆盖才算修好，缺口交给下一轮快照重试。
+        if (!_covers(filled, from: _lastSeq + 1, to: event.seq - 1)) {
+          throw _Resync('unrepairable gap before seq ${event.seq}');
+        }
           filled.forEach(_emit);
         }
         _lastSeq = event.seq;
@@ -1447,6 +1447,19 @@ class _SessionWatch {
     }
   }
 
+  /// 每次补齐请求的页大小：小页按需补差，避免 500 条一次把长会话整段拉回。
+  static const _repairPageSize = 100;
+
+  /// [events] 是否从 [from] 到 [to] 逐条连续（包含两端；[to] < [from] 视为空区间成立）。
+  static bool _covers(List<SessionLogEvent> events, {required int from, required int to}) {
+    if (to < from) return events.isEmpty;
+    if (events.length != to - from + 1) return false;
+    for (var i = 0; i < events.length; i++) {
+      if (events[i].seq != from + i) return false;
+    }
+    return true;
+  }
+
   Future<List<SessionLogEvent>> _fill({required int from, required int before, required int through}) async {
     final epoch = _epoch!;
     final out = <SessionLogEvent>[];
@@ -1455,7 +1468,12 @@ class _SessionWatch {
       _checkHistoryOwner(epoch);
       final HistoryPage page;
       try {
-        page = await client.history(sessionId, throughSeq: through, beforeSeq: beforeSeq, maxMessages: 500);
+        page = await client.history(
+          sessionId,
+          throughSeq: through,
+          beforeSeq: beforeSeq,
+          maxMessages: _repairPageSize,
+        );
       } catch (_) {
         // Closing the client keeps the original terminal error contract;
         // only a live successor must be protected from stale recovery.

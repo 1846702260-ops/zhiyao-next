@@ -32952,6 +32952,84 @@ abstract class L10n {
   /// **'目标'**
   String get navGoals;
 
+  /// No description provided for @skinGlassTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'玻璃质感主题'**
+  String get skinGlassTitle;
+
+  /// No description provided for @skinGlassSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'悬浮磨砂底栏、半透明输入框与抽屉；关闭后使用经典开放式底栏'**
+  String get skinGlassSubtitle;
+
+  /// No description provided for @homeFeedInterestHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'说说你感兴趣的方向…'**
+  String get homeFeedInterestHint;
+
+  /// No description provided for @homeFeedInterestSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'写成工作草稿'**
+  String get homeFeedInterestSend;
+
+  /// No description provided for @homeIdeasNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'讨论、采纳、转目标与暂存将在自主模块接入后开放。'**
+  String get homeIdeasNote;
+
+  /// No description provided for @homeGoalsCreate.
+  ///
+  /// In zh, this message translates to:
+  /// **'创建目标'**
+  String get homeGoalsCreate;
+
+  /// No description provided for @homeGoalCatStudy.
+  ///
+  /// In zh, this message translates to:
+  /// **'学习'**
+  String get homeGoalCatStudy;
+
+  /// No description provided for @homeGoalCatWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作'**
+  String get homeGoalCatWork;
+
+  /// No description provided for @homeGoalCatHealth.
+  ///
+  /// In zh, this message translates to:
+  /// **'健康'**
+  String get homeGoalCatHealth;
+
+  /// No description provided for @homeGoalCatFinance.
+  ///
+  /// In zh, this message translates to:
+  /// **'财务'**
+  String get homeGoalCatFinance;
+
+  /// No description provided for @homeGoalCatCustom.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义'**
+  String get homeGoalCatCustom;
+
+  /// No description provided for @homeGoalsMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多'**
+  String get homeGoalsMore;
+
+  /// No description provided for @homeGoalsOpenInWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'在工作页查看'**
+  String get homeGoalsOpenInWork;
+
   /// No description provided for @homeFeedEmpty.
   ///
   /// In zh, this message translates to:
@@ -32981,12 +33059,6 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'去工作设置目标'**
   String get homeGoalsOpenWork;
-
-  /// No description provided for @homeGoalsRound.
-  ///
-  /// In zh, this message translates to:
-  /// **'第 {rounds} 轮'**
-  String get homeGoalsRound;
 
   /// No description provided for @homeGoalsActive.
   ///

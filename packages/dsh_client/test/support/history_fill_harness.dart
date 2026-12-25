@@ -91,11 +91,15 @@ class HistoryFillHarness {
   int opens = 0;
   bool replacementComplete = false;
 
+  /// From this follow open (1-based) on, the snapshot carries seq 1..cursor.
+  int fullAfterOpen = 1 << 30;
+
   static Future<HistoryFillHarness> start({
     required int cursor,
     required Map<int, List<Map<String, Object?>>> pages,
     bool includeSyncEvents = true,
     Set<int> lastPages = const {},
+    int? fullAfterOpen,
   }) async {
     final host = await FakeDsh.start();
     final connection = DshConnection(host.baseUri);
@@ -107,6 +111,7 @@ class HistoryFillHarness {
       rethrow;
     }
     final harness = HistoryFillHarness._(host, HeldHistoryClient(connection), cursor, pages);
+    if (fullAfterOpen != null) harness.fullAfterOpen = fullAfterOpen;
     host.handlers['session/page'] = (args) {
       final request = Map<String, Object?>.from(args['request']! as Map);
       harness.requests.add(request);
@@ -125,7 +130,7 @@ class HistoryFillHarness {
       harness.opens++;
       final records = harness.opens == 1
           ? [historyFrame(0)]
-          : harness.replacementComplete
+          : harness.replacementComplete || harness.opens >= harness.fullAfterOpen
           ? [for (var seq = 1; seq <= cursor; seq++) historyFrame(seq)]
           : [historyFrame(cursor)];
       socket.item(id, historySnapshot(harness.opens == 1 ? 0 : cursor, records));

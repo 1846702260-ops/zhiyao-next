@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../state/composer_quote.dart' show splitQuote;
+import '../../../state/shell_skin_state.dart' show ShellSkinScope;
 import '../../common/expand_reveal.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -149,7 +150,18 @@ class UserBubble extends StatelessWidget {
 
     // Its own semantics node, carrying the text; a screen reader's long-press
     // opens the menu.
-    final Decoration bubbleDecoration = themeStyle.pack == null
+    final glassSkin = ShellSkinScope.glassOf(context);
+    final Decoration bubbleDecoration = glassSkin && themeStyle.pack == null
+        ? ShapeDecoration(
+            // 玻璃主题：气泡轻透明并带一圈细边缘高光，仍保持文字对比度。
+            color: surfaces.userBubble.withValues(alpha: 0.62),
+            shape: AppShape.outlined(
+              scheme.onSurface.withValues(alpha: 0.16),
+              radius: AppShape.lg,
+              width: 0.6,
+            ),
+          )
+        : themeStyle.pack == null
         ? ShapeDecoration(color: surfaces.userBubble, shape: AppShape.bubble)
         : switch (bubbleVariant) {
             ThemeUserBubbleStyle.soft => ShapeDecoration(color: surfaces.userBubble, shape: themeStyle.bubbleShape()),

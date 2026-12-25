@@ -20,6 +20,7 @@ import 'remote/remote_background.dart';
 import 'state/app_info.dart';
 import 'state/exec_host_bridge_state.dart' show execHostBridgeStatusProvider;
 import 'state/appearance_state.dart';
+import 'state/shell_skin_state.dart' show glassSkinProvider, ShellSkinScope;
 import 'state/live_activity_state.dart' show liveActivityProvider;
 import 'state/locale_state.dart';
 import 'state/notify_state.dart' show notifyChannelProvider;
@@ -322,7 +323,9 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
             textScramble: performance.textScramble && !reduced,
             dynamicToolbar: performance.dynamicToolbar && !reduced,
             child: ThemeRevealHost(
-              child: Stack(
+              child: ShellSkinScope(
+                glass: ref.watch(glassSkinProvider),
+                child: Stack(
                 fit: StackFit.expand,
                 children: [
                   LaunchUnder(
@@ -332,6 +335,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
                   ),
                   const LaunchLayer(),
                 ],
+                ),
               ),
             ),
           ),

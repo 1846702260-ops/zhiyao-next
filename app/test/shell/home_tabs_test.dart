@@ -227,18 +227,16 @@ void main() {
     expect(find.byKey(const ValueKey('brand')).hitTestable(), findsOneWidget);
   });
 
-  testWidgets('动态、点子、目标顶部菜单按钮都能打开全局左抽屉', (tester) async {
-    for (final (tab, button) in [
-      (HomeTab.feed, 'home-feed-menu'),
-      (HomeTab.ideas, 'home-ideas-menu'),
-      (HomeTab.goals, 'home-goals-menu'),
-    ]) {
+  for (final (tab, button) in [
+    (HomeTab.feed, 'home-feed-menu'),
+    (HomeTab.ideas, 'home-ideas-menu'),
+    (HomeTab.goals, 'home-goals-menu'),
+  ]) {
+    testWidgets('${tab.name} 顶部菜单按钮打开全局左抽屉', (tester) async {
       await _pumpShell(tester, startTab: tab);
       await tester.tap(find.byKey(ValueKey(button)));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('brand')).hitTestable(), findsOneWidget, reason: '$tab 顶部按钮应打开全局左抽屉');
-      await tester.tapAt(const Offset(380, 200));
-      await tester.pumpAndSettle();
-    }
-  });
+    });
+  }
 }

@@ -483,10 +483,26 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // Keep the phone's cross-device HiveNode mesh link alive while connected to a paired computer.
     if (!desktop) ref.listen<void>(hiveAcrossBridgeProvider, (_, _) {});
 
+    // 五页共用一份 Deck：手机与桌面都从同一组页面挂载，切页不重建。
+    final deck = _PageDeck(
+      key: _pages,
+      tab: tab,
+      children: [
+        MuseChat(onOpenLeft: _openDrawer, onOpenRight: () => _slideOpen(_quickPanel), drawerAction: _companionAction),
+        chat,
+        FeedPage(onOpenLeft: _openDrawer),
+        IdeasPage(onOpenLeft: _openDrawer),
+        GoalsPage(onOpenLeft: _openDrawer),
+      ],
+    );
+
     // A computer has its own window frame (no drawer or quick panel to pull):
     // skip mobile-only MediaQuery / adaptive-layout / drawer watches so resizing
     // the desktop window never rebuilds HomeShell or its chat subtree.
     if (desktop) {
+      // 桌面端也能到达五页：对话区承载同一套 Deck，底部切页；会话详情只属于
+      // 聊天/工作，切到动态/点子/目标时不再挂着对话详情。
+      final panelOn = companion || tab == HomeTab.chat;
       return SafeModeNoticeListener(
         child: PhoneStopWatcher(
           child: AnnotatedRegion<SystemUiOverlayStyle>(
@@ -507,8 +523,15 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                       child: const Center(child: HomeTabTitleToast()),
                     ),
                     DesktopFrame(
-                      chat: chat,
-                      panel: external
+                      chat: Column(
+                        children: [
+                          Expanded(child: deck),
+                          const HomeBottomBar(),
+                        ],
+                      ),
+                      panel: !panelOn
+                          ? null
+                          : external
                           ? const AgentDetailPanel(key: ValueKey('agent-detail-panel'))
                           : sessionId == null
                           ? null
@@ -552,17 +575,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
         if (mounted) _quickPanel.value = 0;
       });
     }
-    final deck = _PageDeck(
-      key: _pages,
-      tab: tab,
-      children: [
-        MuseChat(onOpenLeft: _openDrawer, onOpenRight: () => _slideOpen(_quickPanel), drawerAction: _companionAction),
-        chat,
-        FeedPage(onOpenLeft: _openDrawer),
-        IdeasPage(onOpenLeft: _openDrawer),
-        GoalsPage(onOpenLeft: _openDrawer),
-      ],
-    );
     return SafeModeNoticeListener(
       child: PhoneStopWatcher(
         child: ListenableBuilder(
@@ -654,7 +666,22 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                               ),
                             ),
                           ),
-                          if (MediaQuery.viewInsetsOf(context).bottom == 0) const HomeBottomBar(),
+                          // 键盘弹出时底栏平滑收起，收起后恢复；输入框自己跟随键盘。
+                          // 减少动画/测试环境直接切换，避免零时长 AnimatedSize 在布局中自扰动。
+                          ClipRect(
+                            child: AppMotion.reduced(context)
+                                ? (MediaQuery.viewInsetsOf(context).bottom == 0
+                                      ? const HomeBottomBar()
+                                      : const SizedBox(width: double.infinity))
+                                : AnimatedSize(
+                                    duration: AppMotion.of(context, AppMotion.standard),
+                                    curve: AppMotion.enter,
+                                    alignment: Alignment.bottomCenter,
+                                    child: MediaQuery.viewInsetsOf(context).bottom == 0
+                                        ? const HomeBottomBar()
+                                        : const SizedBox(width: double.infinity),
+                                  ),
+                          ),
                         ],
                       ),
                       Positioned(

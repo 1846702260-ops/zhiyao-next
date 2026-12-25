@@ -16,6 +16,7 @@ import '../../../l10n/l10n.dart';
 import '../../../state/android_features.dart';
 import '../../../state/appearance_state.dart';
 import '../../../state/settings_state.dart';
+import '../../../state/shell_skin_state.dart';
 import '../../../ui_config/ui_config.dart';
 import '../../../wallpaper/wallpaper_import.dart';
 import '../../common/expand_reveal.dart';
@@ -94,6 +95,20 @@ class AppearancePage extends ConsumerWidget {
         SettingsSection(
           title: l10n.hubThemeLightDark,
           children: [SpotAnchor(spot: Spots.darkMode, child: const ThemeModePicker())],
+        ),
+        SettingsSection(
+          title: l10n.pluginsTheme,
+          children: [
+            SettingsSwitchTile(
+              key: const ValueKey('shell-skin-switch'),
+              title: l10n.skinGlassTitle,
+              subtitle: l10n.skinGlassSubtitle,
+              value: ref.watch(glassSkinProvider),
+              onChanged: (value) => unawaited(
+                ref.read(shellSkinProvider.notifier).select(value ? ShellSkin.glass : ShellSkin.classic),
+              ),
+            ),
+          ],
         ),
         SettingsSection(
           title: l10n.navAppearanceEffects,

@@ -23,7 +23,7 @@ void main() {
         final result = await h.guard(h.recovered.future);
         expect(result.events.map((e) => e.seq), List.generate(11, (i) => i + 1));
         expect(h.requests.map((r) => r['beforeSeq']), [11, 7, 5]);
-        expect(h.requests.every((r) => r['throughSeq'] == 11 && r['maxMessages'] == 500), isTrue);
+        expect(h.requests.every((r) => r['throughSeq'] == 11 && r['maxMessages'] == 100), isTrue);
         expect(h.snapshots, hasLength(2));
       } finally {
         await h.close();
@@ -32,15 +32,22 @@ void main() {
     });
   }
 
-  test('an empty usable page ends the existing non-sync repair without another request', () async {
+  test('an empty usable page leaves a seq gap, so the snapshot resyncs instead of publishing it', () async {
     final pages = _unequalPages();
     pages[7] = [historyFrame(0), historyFrame(7), historyFrame(12)];
-    final h = await HistoryFillHarness.start(cursor: 11, pages: pages, includeSyncEvents: false);
+    final h = await HistoryFillHarness.start(
+      cursor: 11,
+      pages: pages,
+      includeSyncEvents: false,
+      fullAfterOpen: 3,
+    );
     try {
       h.reconnect();
       final result = await h.guard(h.recovered.future);
-      expect(result.events.map((e) => e.seq), [7, 8, 9, 10, 11]);
+      expect(result.events.map((e) => e.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       expect(h.requests.map((r) => r['beforeSeq']), [11, 7]);
+      expect(h.opens, 3);
+      expect(h.snapshots, hasLength(2));
     } finally {
       await h.close();
     }
@@ -63,17 +70,20 @@ void main() {
     expect(h.errors, isEmpty);
   });
 
-  test('hasMore false stops non-sync snapshot repair at the supplied page', () async {
+  test('hasMore false stops snapshot repair once seq 1..cursor is covered', () async {
     final h = await HistoryFillHarness.start(
       cursor: 11,
-      pages: _unequalPages(),
+      pages: {
+        11: [for (var seq = 7; seq <= 12; seq++) historyFrame(seq)],
+        7: [for (var seq = 1; seq <= 7; seq++) historyFrame(seq)],
+      },
       includeSyncEvents: false,
       lastPages: {7},
     );
     try {
       h.reconnect();
       final result = await h.guard(h.recovered.future);
-      expect(result.events.map((e) => e.seq), [5, 6, 7, 8, 9, 10, 11]);
+      expect(result.events.map((e) => e.seq), List.generate(11, (i) => i + 1));
       expect(h.requests.map((r) => r['beforeSeq']), [11, 7]);
     } finally {
       await h.close();

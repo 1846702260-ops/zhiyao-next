@@ -2009,6 +2009,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final approval = chat?.approval;
     final question = chat?.question;
     final remoteStatus = local ? null : watchHostStatus(ref, host, showRelayPath: true);
+    // 本机也显示真实链路/引擎状态（运行中 / 启动中 / 已停止…），不再用主机名
+    // 或猜测的「在线」冒充连接状态。
+    final localLink = local ? watchHostStatus(ref, host) : null;
     // The link and the conversation recover separately, even on the same client.
     final linkReady = remoteStatus?.tone == StatusTone.ok;
     // The live region reads out what is waiting, or how the turn ended.
@@ -2040,6 +2043,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         spoken: linkReady && sessionStatus == null ? spoken : null,
       ),
       null when sessionStatus != null => sessionStatus,
+      null when localLink != null => HeaderStatus(localLink.tone, localLink.label, spoken: spoken),
       null when conn != null => HeaderStatus(StatusTone.ok, conn.label, spoken: spoken),
       _ => _localOfflineStatus(
         starting: starting,
