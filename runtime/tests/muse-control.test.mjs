@@ -36,6 +36,19 @@ test('weather sends coordinates only, rejects stale or unsupported replies',asyn
   await weather('invalid',signal,request);
   await assert.rejects(weather('广州',signal,request));
   assert.equal(calls,1);
+
+  let yangjiangCalls=0;
+  const yangjiangRequest=async(url)=>{
+    yangjiangCalls++;
+    assert.equal(url.hostname,'api.open-meteo.com');
+    assert.equal(url.searchParams.get('latitude'),'21.86');
+    assert.equal(url.searchParams.get('longitude'),'111.98');
+    return {ok:true,json:async()=>({current:{time:new Date().toISOString().slice(0,16),temperature_2m:15.3,weather_code:3}})};
+  };
+  const yj=JSON.parse(await weather('阳江',signal,yangjiangRequest));
+  assert.equal(yj.city,'阳江');
+  assert.equal(yj.celsius,15.3);
+  assert.equal(yangjiangCalls,1);
 });
 
 import {selectAnalysis} from '../bridge/dsh-go-bridge/lib/companion/control-model.js';

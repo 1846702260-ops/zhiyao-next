@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 
 const cities = new Map(Object.entries({
   广州: [23.13, 113.26], 深圳: [22.54, 114.06], 北京: [39.90, 116.40], 上海: [31.23, 121.47],
+  // Open-Meteo geocoding returns multiple unrelated "阳江" entries; pin the prefecture seat.
+  阳江: [21.86, 111.98],
 }));
 
 export async function weather(city, signal, request = fetch) {
