@@ -17,7 +17,7 @@ OUTDIR="$ROOT/build/zhiyao"
 mkdir -p "$OUTDIR"
 
 # 展示版本：「上游正式版本-EC二创版本」。可用环境变量覆盖，不自动归零。
-DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-2.1.0-EC0.12}"
+DISPLAY_VERSION="${ZY_DISPLAY_VERSION:-2.1.0-EC0.13}"
 VERSION_LINE="$(sed -nE 's/^version: //p' "$ROOT/app/pubspec.yaml" | head -1)"
 BUILD_NUMBER="${VERSION_LINE##*+}"
 EC_VERSION="${DISPLAY_VERSION#*-}"
