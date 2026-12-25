@@ -576,8 +576,23 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
       throw error;
     }
-    try { events = await readEvents(entry.work.sessionId); } catch { events = []; }
-    const derived = deriveTaskStatus({ state, events, promptRequestId: entry.work.promptRequestId, anchorSeq: entry.anchorSeq ?? null });
+    // Terminal sessions with an unchanged state cursor reuse the derived view,
+    // avoiding a 60-message history read on every task poll.
+    const cacheKey = state?.cursor !== undefined && state?.running === false && state?.active === false && state?.queued === false
+      ? `${state.cursor}:${state.running}:${state.active}:${state.queued}:${Array.isArray(state.pendingInput) ? state.pendingInput.length : 0}`
+      : null;
+    const cached = cacheKey !== null ? liveViewCache.get(entry.taskId) : undefined;
+    let derived;
+    if (cached && cached.key === cacheKey) {
+      derived = cached.derived;
+    } else {
+      try { events = await readEvents(entry.work.sessionId); } catch { events = []; }
+      derived = deriveTaskStatus({ state, events, promptRequestId: entry.work.promptRequestId, anchorSeq: entry.anchorSeq ?? null });
+      if (cacheKey !== null) {
+        if (liveViewCache.size >= 200) liveViewCache.delete(liveViewCache.keys().next().value);
+        liveViewCache.set(entry.taskId, { key: cacheKey, derived });
+      }
+    }
     // 惰性把最后观察到的状态写回索引（只更新既有行，不改语义）。
     if (entry.lastStatus !== derived.status || entry.lastOutcome !== derived.outcome) {
       void index.mutate((doc) => {
@@ -752,6 +767,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   // Only the trusted in-process tool can request a restricted worker. Never
   // deserialize its budget or preset from a client POST.
   let admitting = false;
+  const liveViewCache = new Map();
   async function research(input, reserve) {
     if (admitting) return '已有任务正在提交。';
     admitting = true;

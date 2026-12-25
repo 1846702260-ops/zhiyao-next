@@ -1,5 +1,6 @@
 import {checkedStream,receiptStream,transformFor} from './control-check.js';
 import {chatCandidates,selectChatTurn} from './control-model.js';
+import {wrapController,unwrapController} from './history-budget.js';
 
 export function apply(ctx) {
   ctx.on('llm-pi-ai/request-headers',(request,headers,next)=>{
@@ -47,6 +48,11 @@ export function apply(ctx) {
     });
     scope.on('agent/disposed',({agent})=>restores.delete(agent.session));
     scope.effect(()=>()=>{for (const session of restores.keys()) restore(session);});
+  });
+  ctx.inject(['sessionController'], scope => {
+    const controller = scope.get('sessionController');
+    wrapController(controller);
+    scope.effect?.(() => () => unwrapController(controller));
   });
   ctx.provide('zyControlPolicy', Object.freeze({enabled: true, warm:()=>warm()}));
 }
