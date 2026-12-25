@@ -22,6 +22,7 @@
     "lib/config-source.js",
     "lib/client.js",
     "lib/companion/*.js",
+    "lib/zy-life/*.js",
     "lib/native/*.js",
     "lib/exec-hosts/*.js",
     "lib/agents/*.js",
