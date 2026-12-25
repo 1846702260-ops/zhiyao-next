@@ -17,3 +17,14 @@ test('capRecords trims oldest records to byte budget while keeping newest and or
   assert.equal(capRecords(huge,{maxBytes:100,maxRecords:10}).records.length,1);
   assert.equal(capRecords([],{maxBytes:100,maxRecords:10}).records.length,0);
 });
+
+test('optional wire stream stripping keeps message content and removes only replay stream', async()=>{
+  const {capRecords: cap} = await import('../bridge/dsh-go-bridge/lib/companion/history-budget.js');
+  const rec = {type:'event',event:{type:'assistant/message',seq:5,data:{turn:1,step:1,message:{role:'assistant',content:[{type:'text',text:'hello'}]},stream:[{type:'chunk'}]}}};
+  const stripped = cap([rec],{maxBytes:100000,maxRecords:10,stripStreamHistory:true});
+  assert.equal('stream' in stripped.records[0].event.data,false);
+  assert.equal(stripped.records[0].event.data.message.content[0].text,'hello');
+  assert.equal('stream' in rec.event.data,true,'source record must not be mutated');
+  const kept = cap([rec],{maxBytes:100000,maxRecords:10,stripStreamHistory:false});
+  assert.equal('stream' in kept.records[0].event.data,true);
+});

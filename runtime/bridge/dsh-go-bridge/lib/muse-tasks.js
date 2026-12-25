@@ -578,8 +578,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     // Terminal sessions with an unchanged state cursor reuse the derived view,
     // avoiding a 60-message history read on every task poll.
-    const cacheKey = state?.cursor !== undefined && state?.running === false && state?.active === false && state?.queued === false
-      ? `${state.cursor}:${state.running}:${state.active}:${state.queued}:${Array.isArray(state.pendingInput) ? state.pendingInput.length : 0}`
+    const cacheKey = typeof state?.cursor === 'number' && state?.running === false && state?.active === false
+      ? `${state.cursor}:${state.running}:${state.active}:${Array.isArray(state.queue) ? state.queue.length : 0}:${Array.isArray(state.pendingInput) ? state.pendingInput.length : 0}`
       : null;
     const cached = cacheKey !== null ? liveViewCache.get(entry.taskId) : undefined;
     let derived;
