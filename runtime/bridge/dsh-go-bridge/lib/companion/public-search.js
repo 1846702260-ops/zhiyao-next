@@ -46,12 +46,19 @@ async function fetchOnce(query, signal, request) {
 }
 
 export async function publicSearch(query,signal,request=fetch,{retryDelayMs=1500}={}) {
+  let result;
   try {
-    return await fetchOnce(query,signal,request);
+    result = await fetchOnce(query,signal,request);
   } catch (first) {
     if (String(first?.message).includes('too large')) throw first;
     if (signal?.aborted) throw first;
     await sleep(retryDelayMs, signal);
     return await fetchOnce(query,signal,request);
   }
+  // Bing RSS transient throttling returns a valid RSS document with zero items.
+  if (result.sources.length === 0) {
+    await sleep(retryDelayMs, signal);
+    return await fetchOnce(query,signal,request);
+  }
+  return result;
 }
