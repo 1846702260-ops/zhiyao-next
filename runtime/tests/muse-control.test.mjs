@@ -139,3 +139,20 @@ test('public search does not consult the model or retry with other providers',as
   await lookup(web,budget,'Python',origin,exec);
   assert.equal(calls,1);
 });
+
+test('negated fabrication does not suppress public search, while negated search still does',async()=>{
+  const web={selectSearchProvider:assert.fail};
+  const exec={signal,agent:{model:{current:assert.fail}}};
+  let calls=0;
+  const budget={searchProvider:'bing-rss',search:async()=>{calls++;return false;}};
+  for (const text of ['搜索 Python，不要编造结果','不要编造没有返回的内容，搜索 Python','特别搜索 Python']) {
+    calls=0;
+    await lookup(web,budget,'Python',{id:'1',text},exec);
+    assert.equal(calls,1,text);
+  }
+  for (const text of ['不要搜索 Python','别联网搜索 Python','不要帮我查 Python','禁止搜索 Python']) {
+    calls=0;
+    await lookup(web,budget,'Python',{id:'1',text},exec);
+    assert.equal(calls,0,text);
+  }
+});
