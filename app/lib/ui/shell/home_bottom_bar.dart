@@ -16,6 +16,15 @@ import 'home_tabs_row.dart';
 class HomeBottomBar extends ConsumerWidget {
   const HomeBottomBar({super.key});
 
+  /// 不含系统底部的自身高度：底栏槽位按它固定占位，键盘内边距再扣除它。
+  static const classicHeight = 52.0;
+  static const glassHeight = 60.0;
+
+  /// 底栏在当前屏上的完整高度（含底部安全区）。`viewPadding` 不受键盘影响，
+  /// 所以键盘开合时这个值保持稳定，槽位不会忽大忽小导致输入框回弹。
+  static double heightOf(BuildContext context, {required bool glass}) =>
+      MediaQuery.viewPaddingOf(context).bottom + (glass ? glassHeight : classicHeight);
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final glass = ref.watch(glassSkinProvider);
@@ -109,13 +118,16 @@ class _ClassicBottomBar extends ConsumerWidget {
       color: theme.colorScheme.surface,
       child: SafeArea(
         top: false,
+        // 用 viewPadding 固定底部安全区：键盘弹出时 padding 会归零，但槽位
+        // 高度必须稳定，否则收起瞬间会产生二次位移（输入框回弹）。
+        minimum: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom),
         child: DecoratedBox(
           decoration: BoxDecoration(
             border: Border(top: BorderSide(color: theme.dividerColor.withValues(alpha: 0.55), width: 0.5)),
           ),
           child: Padding(
             key: const ValueKey('home-bottom-bar'),
-            padding: const EdgeInsets.fromLTRB(6, 3, 6, 3),
+            padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
             child: const _TabsRow(
               style: _TabStyle(
                 height: 50,
@@ -140,9 +152,11 @@ class _GlassBottomBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return SafeArea(
       top: false,
+      minimum: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom),
       child: Padding(
         key: const ValueKey('home-bottom-bar'),
-        padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+        // 继续下移贴近屏幕底部，给输入框留下贴紧的细间距。
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
         child: GlassSurface(
           tier: GlassTier.chrome,
           stadium: true,

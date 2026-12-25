@@ -496,7 +496,8 @@ void main() {
     expect(sender.sent, [_goal]);
     expect(find.byKey(const ValueKey('muse-session')), findsNothing);
     expect(find.text('查看上次回执'), findsNothing);
-    expect(find.text('任务进度'), findsOneWidget);
+    expect(find.text('任务进度'), findsNothing);
+    expect(find.byKey(const ValueKey('muse-progress')), findsNothing);
     expect(find.byKey(const ValueKey('Wreq-legacy0001')), findsNothing);
     expect(find.byKey(const ValueKey('PlegacyProject')), findsNothing);
     expect(route.lists, isNotEmpty);
@@ -504,7 +505,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('zy-control follow-up only reads the already shown task', (tester) async {
+  testWidgets('zy-control chat hides the task-progress entry and fetches no task detail', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey': _chatSession});
     final route = _CoreBRoute()
@@ -517,11 +518,10 @@ void main() {
     route.lists.clear();
     route.gets.clear();
 
-    await tester.tap(find.byKey(const ValueKey('muse-progress')));
-    await _settle(tester);
-
-    expect(route.gets, ['/dsh-go/v1/muse/tasks/$_taskId']);
-    expect(route.lists, isEmpty);
+    // 主人反馈：聊天页下方「任务进度」入口已删除，也不会再自动拉任务详情。
+    expect(find.byKey(const ValueKey('muse-progress')), findsNothing);
+    expect(find.text('任务进度'), findsNothing);
+    expect(route.gets, isEmpty);
     expect(route.posts, isEmpty);
     expect(sender.sent, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -580,8 +580,8 @@ void main() {
     expect(find.byKey(const ValueKey('Wreq-legacy0001')), findsNothing);
     expect(find.byKey(const ValueKey('PlegacyProject')), findsNothing);
     expect(find.byKey(const ValueKey('muse-session')), findsNothing);
-    expect(find.byKey(const ValueKey('muse-progress')), findsOneWidget);
-    expect(find.text('任务进度'), findsOneWidget);
+    expect(find.byKey(const ValueKey('muse-progress')), findsNothing);
+    expect(find.text('任务进度'), findsNothing);
     expect(find.text('查看上次回执'), findsNothing);
     expect(find.byKey(const ValueKey('muse-open-work')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -599,7 +599,8 @@ void main() {
     await _settle(tester);
 
     expect(find.text('聊天不调用工具；看起来像交办的消息会先确认再交给 Work。'), findsNothing);
-    expect(find.text('任务进度'), findsOneWidget);
+    expect(find.text('任务进度'), findsNothing);
+    expect(find.byKey(const ValueKey('muse-progress')), findsNothing);
     await tester.enterText(find.byType(TextField), _goal);
     tester.widget<Composer>(find.byType(Composer)).onSend();
     await _settle(tester);

@@ -19,6 +19,7 @@ import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/home_tabs_state.dart';
+import '../../state/shell_skin_state.dart';
 import '../../state/android_features.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
 import '../../state/hive_state.dart' show hiveAcrossBridgeProvider;
@@ -189,20 +190,28 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     return _innerEdge(context).clamp(244.0, size.width - 56);
   }
 
-  /// 左抽屉的宽度：有岛时镜像，其余屏宽用抽屉自己原来的宽度（横屏/平板的
-  /// 侧栏宽度），不硬拉成半屏。
+  /// 左抽屉的宽度：手机上占屏幕 80%（主人反馈），最少 244、最多留 56 给正文；
+  /// 横屏/平板沿用侧栏宽度。
   double _drawerWidthFor(BuildContext context) {
-    if (_mirroredSides(context)) return _mirroredWidth(context);
+    final size = MediaQuery.sizeOf(context);
+    if (_mirroredSides(context)) {
+      return (size.width * 0.8).clamp(244.0, size.width - 56);
+    }
     return math.min(
       AdaptiveMetrics.sidebarWidth + MediaQuery.paddingOf(context).left,
-      MediaQuery.sizeOf(context).width - 56,
+      size.width - 56,
     );
   }
 
-  /// 右抽屉（快捷入口）的宽度，规则同左：有岛镜像，其余同以前。
+  /// 右抽屉（快捷入口/聊天右抽屉）的宽度保持原规则，不随左抽屉放大。
   double _panelWidthFor(BuildContext context) {
     if (_mirroredSides(context)) return _mirroredWidth(context);
-    if (ref.read(homeTabProvider) == HomeTab.companion) return _drawerWidthFor(context);
+    if (ref.read(homeTabProvider) == HomeTab.companion) {
+      return math.min(
+        AdaptiveMetrics.sidebarWidth + MediaQuery.paddingOf(context).left,
+        MediaQuery.sizeOf(context).width - 56,
+      );
+    }
     final hasConversation =
         ref.read(currentSessionProvider) != null || ref.read(activeAgentBackendProvider) != null;
     return math.min(
@@ -549,6 +558,15 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     final width = _drawerWidthFor(context);
     final panelWidth = _panelWidthFor(context);
     final prefs = ref.watch(layoutPrefsProvider);
+    // 底栏固定占槽，页面看到的内边距减去底栏高度：输入框贴紧底栏，键盘
+    // 升降时只剩一次线性位移（不再先落下再被底栏展开顶起而回弹）。
+    final barHeight = HomeBottomBar.heightOf(context, glass: ref.watch(glassSkinProvider));
+    final media = MediaQuery.of(context);
+    final pageMedia = media.copyWith(
+      padding: media.padding.copyWith(bottom: math.max(0.0, media.padding.bottom - barHeight)),
+      viewPadding: media.viewPadding.copyWith(bottom: math.max(0.0, media.viewPadding.bottom - barHeight)),
+      viewInsets: media.viewInsets.copyWith(bottom: math.max(0.0, media.viewInsets.bottom - barHeight)),
+    );
     // Multi-select in a list on screen (the open drawer, or the sidebar):
     // back ends it before anything else.
     final selecting = ref.watch(drawerSelectionProvider.select((s) => s != null));
@@ -638,7 +656,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                                       if (!sidebar) ..._drawerGestures,
                                       if (quickPanelOn) ..._quickPanelGestures,
                                     },
-                                    child: KeyedSubtree(key: _deckKey, child: deck),
+                                    child: MediaQuery(
+                                      data: pageMedia,
+                                      child: KeyedSubtree(key: _deckKey, child: deck),
+                                    ),
                                   ),
                             sidebar: SessionsDrawer(
                               key: const ValueKey('persistent-sidebar'),
@@ -666,21 +687,12 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                               ),
                             ),
                           ),
-                          // 键盘弹出时底栏平滑收起，收起后恢复；输入框自己跟随键盘。
-                          // 减少动画/测试环境直接切换，避免零时长 AnimatedSize 在布局中自扰动。
-                          ClipRect(
-                            child: AppMotion.reduced(context)
-                                ? (MediaQuery.viewInsetsOf(context).bottom == 0
-                                      ? const HomeBottomBar()
-                                      : const SizedBox(width: double.infinity))
-                                : AnimatedSize(
-                                    duration: AppMotion.of(context, AppMotion.standard),
-                                    curve: AppMotion.enter,
-                                    alignment: Alignment.bottomCenter,
-                                    child: MediaQuery.viewInsetsOf(context).bottom == 0
-                                        ? const HomeBottomBar()
-                                        : const SizedBox(width: double.infinity),
-                                  ),
+                          // 固定高度槽位：键盘弹出时由系统键盘盖住底栏，槽位高度
+                          // 不变，避免键盘收起时页面二次位移导致输入框回弹。
+                          SizedBox(
+                            key: const ValueKey('home-bottom-slot'),
+                            height: barHeight,
+                            child: const HomeBottomBar(),
                           ),
                         ],
                       ),
@@ -700,6 +712,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                             animation: _drawer,
                             width: width,
                             drawer: SessionsDrawer(
+                              key: const ValueKey('home-left-drawer'),
                               onClose: _closeDrawer,
                               onOpen: _openDestination,
                               identityBarHeight: _identityBar,

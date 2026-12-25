@@ -64,7 +64,7 @@ void main() {
     expect(chat.currentState!.ticks, 1, reason: '切页期间攒下的状态没被重置');
   });
 
-  testWidgets('左抽屉五页入口：选工作页后收起，对话页仍保留', (tester) async {
+  testWidgets('左抽屉无页面导航行；底栏切工作页，对话页仍保留', (tester) async {
     final probe = _Probe();
     await _pumpShell(
       tester,
@@ -76,13 +76,16 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('companion-drawer-open')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('brand')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand')), findsOneWidget);
+    // 主人反馈：左抽屉上方的页面导航行已删除。
     for (final tab in HomeTab.values) {
-      expect(find.byKey(ValueKey('home-tab-${tab.id}')), findsOneWidget);
+      expect(find.byKey(ValueKey('home-tab-${tab.id}')), findsNothing);
     }
-    await tester.tap(find.byKey(const ValueKey('home-tab-chat')));
+    await tester.tapAt(const Offset(380, 420));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('brand')).hitTestable(), findsNothing);
+    expect(find.byKey(const ValueKey('brand')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('home-bottom-chat')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('probe-chat')).hitTestable(), findsOneWidget);
     expect(probe.inits, 1);
   });

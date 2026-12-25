@@ -1,4 +1,5 @@
-// EC0.14 视觉证据：五页 / 经典与玻璃双主题 / 左抽屉 / 键盘收起底栏。
+// EC0.14 视觉证据：五页 / 经典与玻璃双主题 / 左抽屉。
+// （键盘升降与输入框贴底间距由 ec014_feedback_test 做几何断言，不在此截图。）
 // 这些是 Flutter 测试引擎渲染的界面截图（真实 widget 树 + 真实字体），
 // 不是 iOS/Android 真机截图；真机验收仍需主人在设备上确认。
 
@@ -130,13 +131,5 @@ void main() {
     await pumpShell(tester, brightness: Brightness.dark);
     await tester.pump(const Duration(milliseconds: 200));
     await _shot(tester, key, '11-glass-dark-chat');
-  });
-
-  testWidgets('keyboard inset hides the bottom bar', (tester) async {
-    await pumpShell(tester);
-    tester.view.viewInsets = const FakeViewPadding(bottom: 300 * 2);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await _shot(tester, key, '12-classic-keyboard-open');
   });
 }

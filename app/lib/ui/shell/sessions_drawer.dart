@@ -69,7 +69,6 @@ import 'drawer/drawer_list.dart';
 import 'drawer/drawer_source_filter_bar.dart';
 import 'drawer/selection_bars.dart';
 import 'drawer/session_deletion.dart';
-import 'home_tabs_row.dart';
 import 'session_search_page.dart';
 
 export '../../state/drawer_view_state.dart' show SessionDay, sessionDayOf;
@@ -206,8 +205,6 @@ class SessionsDrawer extends ConsumerWidget {
                 ),
               ),
       ),
-      // 三页的入口：手势之外，抽屉里必须点得到。
-      if (!selecting) HomeTabsRow(onClose: onClose),
       SafeModeBanner(
         padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
         onDetails: () => onOpen(DrawerDestination.engine),

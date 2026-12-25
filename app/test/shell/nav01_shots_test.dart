@@ -86,20 +86,17 @@ void main() {
     await pumpShell(tester);
     await _shot(tester, key, '01-chat');
 
-    await openDrawer(tester);
-    await tester.tap(find.byKey(const ValueKey('home-tab-feed')));
+    await tester.tap(find.byKey(const ValueKey('home-bottom-feed')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await _shot(tester, key, '02-feed');
 
-    await openDrawer(tester);
-    await tester.tap(find.byKey(const ValueKey('home-tab-companion')));
+    await tester.tap(find.byKey(const ValueKey('home-bottom-companion')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await _shot(tester, key, '03-companion');
 
-    await openDrawer(tester);
-    await tester.tap(find.byKey(const ValueKey('home-tab-chat')));
+    await tester.tap(find.byKey(const ValueKey('home-bottom-chat')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await openDrawer(tester);

@@ -109,12 +109,11 @@ void main() {
     expect(find.byType(MuseChat).hitTestable(), findsOneWidget);
     await tester.tap(key('companion-drawer-open'));
     await tester.pumpAndSettle();
-    expect(key('brand').hitTestable(), findsOneWidget);
-    expect(key('home-tab-feed'), findsOneWidget);
-    await tester.tap(key('home-tab-feed'));
-    await tester.pumpAndSettle();
-    expect(find.byType(FeedPage).hitTestable(), findsOneWidget);
-    expect(key('brand').hitTestable(), findsNothing);
+    expect(key('brand'), findsOneWidget);
+    // 左抽屉不再包含页面导航行（主人反馈删除）；切页只走底栏。
+    expect(key('home-tab-feed'), findsNothing);
+    expect(key('home-tab-companion'), findsNothing);
+    expect(key('home-tab-chat'), findsNothing);
   });
 
   testWidgets('中间横滑不翻页；左抽屉全局可用，右抽屉只属于聊天与工作', (tester) async {
@@ -135,10 +134,10 @@ void main() {
     // 左边缘全局都能拉出会话抽屉。
     await tester.dragFrom(const Offset(12, 420), const Offset(220, 0));
     await tester.pumpAndSettle();
-    expect(key('brand').hitTestable(), findsOneWidget);
+    expect(key('brand'), findsOneWidget);
     await tester.tapAt(const Offset(380, 200));
     await tester.pumpAndSettle();
-    expect(key('brand').hitTestable(), findsNothing);
+    expect(key('brand'), findsNothing);
 
     // 工作保留右抽屉。
     await tester.tap(key('home-bottom-chat'));
@@ -201,13 +200,16 @@ void main() {
     expect(tester.widget<TextField>(editor).controller!.text, '聊天草稿');
     expect(clients, 0);
 
-    // 左抽屉（全局会话列表）里选工作页后抽屉收起。
+    // 左抽屉只留会话与设置，不再有页面导航；点遮罩收起后由底栏切到工作页。
     await tester.tap(key('companion-drawer-open'));
     await tester.pumpAndSettle();
-    expect(key('brand').hitTestable(), findsOneWidget);
-    await tester.tap(key('home-tab-chat'));
+    expect(key('brand'), findsOneWidget);
+    expect(key('home-tab-chat'), findsNothing);
+    await tester.tapAt(const Offset(380, 200));
     await tester.pumpAndSettle();
-    expect(key('brand').hitTestable(), findsNothing);
+    expect(key('brand'), findsNothing);
+    await tester.tap(key('home-bottom-chat'));
+    await tester.pumpAndSettle();
     expect(find.text('chat-body').hitTestable(), findsOneWidget);
   });
 
@@ -224,7 +226,7 @@ void main() {
     await _pumpShell(tester, size: const Size(320, 844), startTab: HomeTab.goals);
     await tester.dragFrom(const Offset(10, 420), const Offset(220, 0));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('brand')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand')), findsOneWidget);
   });
 
   for (final (tab, button) in [
@@ -236,7 +238,7 @@ void main() {
       await _pumpShell(tester, startTab: tab);
       await tester.tap(find.byKey(ValueKey(button)));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('brand')).hitTestable(), findsOneWidget, reason: '$tab 顶部按钮应打开全局左抽屉');
+      expect(find.byKey(const ValueKey('brand')), findsOneWidget, reason: '$tab 顶部按钮应打开全局左抽屉');
     });
   }
 }

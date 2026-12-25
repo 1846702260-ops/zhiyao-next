@@ -1165,18 +1165,22 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                       icon: const Icon(Icons.folder_outlined),
                       label: Text(l.museSession),
                     ),
-                  TextButton.icon(
-                    key: const ValueKey('muse-progress'),
-                    onPressed: busy || !ready ? null : () => send(query: true),
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: Text(_control ? l.museTaskProgress : l.museProgress),
-                  ),
+                  // zy-control 聊天页不再展示「任务进度」入口（主人反馈移除）；
+                  // 旧的非控制聊天保留原有进度按钮。
+                  if (!_control)
+                    TextButton.icon(
+                      key: const ValueKey('muse-progress'),
+                      onPressed: busy || !ready ? null : () => send(query: true),
+                      icon: const Icon(Icons.fact_check_outlined),
+                      label: Text(l.museProgress),
+                    ),
                 ],
               ),
               SafeArea(
                 top: false,
                 left: false,
                 right: false,
+                // 底部安全区由壳底栏槽位消费；这里只留与工作页一致的 8dp 贴底间距。
                 minimum: const EdgeInsets.only(top: 6, bottom: 8),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
