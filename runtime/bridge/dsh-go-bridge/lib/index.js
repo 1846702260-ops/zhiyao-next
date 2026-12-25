@@ -44,6 +44,7 @@ import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
 import { createControl } from './companion/control.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
+import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
 import { activePersona } from '../persona/loader.js';
 
 export const name = "dsh-go-bridge";
@@ -596,6 +597,7 @@ export function apply(ctx, config) {
 
     const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody });
     currentTasks = museTaskRoutes;
+    const zyLifeRoutes = createZyLifeRoutes(webCtx, { send, readBody });
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
     const agentRoutes = createAgentRoutes({ send, getHub: agentHost.getHub });
@@ -783,6 +785,7 @@ export function apply(ctx, config) {
       if (path === `${PREFIX}/v1/chat/model`) return await handleSessionModel(req, res, CHAT_PRESET);
       if (path === `${PREFIX}/v1/work/model`) return await handleSessionModel(req, res, "standard");
       if ((path === MUSE_TASKS_PATH || path.startsWith(`${MUSE_TASKS_PATH}/`)) && await museTaskRoutes.handle(req, res, path, url)) return;
+      if ((path === ZY_LIFE_ROOT || path.startsWith(`${ZY_LIFE_ROOT}/`)) && await zyLifeRoutes.handle(req, res, path, url, peer)) return;
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });

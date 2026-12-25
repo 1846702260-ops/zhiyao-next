@@ -1,0 +1,367 @@
+// HTTP routes for the zy-life contract (versioned: zy-life/1).
+//
+// Mounted under the existing /dsh-go prefix, so the bridge's owner admission guard
+// applies to every route without exception. Discovery: GET /dsh-go/v1/zy/catalog.
+import { createZyLife, ROOT, CONTRACT, SCHEDULE_MODES, IDEA_STATUSES, GOAL_PHASES, GOAL_STAGES, FEED_VERIFICATIONS, FEED_ACTIONS } from './service.js';
+import { createZyStore } from './store.js';
+import { ZyLifeError, invalid, fail } from './errors.js';
+
+export { ROOT };
+
+const MAX_BODY = 64 * 1024;
+const JSON_TYPE = 'application/json';
+
+function isJson(req) {
+  return String(req.headers?.['content-type'] ?? '').split(';', 1)[0].trim().toLowerCase() === JSON_TYPE;
+}
+
+function methodNotAllowed(send, res, allowed) {
+  res.setHeader?.('allow', allowed.join(', '));
+  send(res, 405, { v: 1, error: { code: 'zy/method-not-allowed', message: 'method not allowed', allowed } });
+}
+
+function errorResponse(send, res, error) {
+  if (error instanceof ZyLifeError) {
+    const body = { v: 1, error: { code: error.code, message: error.message } };
+    if (error.details !== undefined) body.error.details = error.details;
+    send(res, error.status, body);
+    return;
+  }
+  const status = Number.isInteger(error?.status) ? error.status : 500;
+  send(res, status, { v: 1, error: { code: status >= 500 ? 'zy/internal' : 'zy/invalid-request', message: status >= 500 ? '内部错误' : String(error?.message ?? '请求无效') } });
+}
+
+function makeReadJson(readBody) {
+  return async function readJson(req) {
+    if (!isJson(req)) {
+      req.resume?.();
+      fail('zy/unsupported-media-type', 415, 'content-type 必须是 application/json');
+    }
+    let raw;
+    try {
+      raw = await readBody(req, MAX_BODY);
+    } catch (error) {
+      const tooLarge = error?.status === 413;
+      fail(tooLarge ? 'zy/too-large' : 'zy/invalid-json', tooLarge ? 413 : 400, tooLarge ? '请求体过大' : '请求体读取失败');
+    }
+    if (raw === undefined || raw === null || raw.length === 0) return {};
+    try {
+      const value = JSON.parse(raw.toString('utf8'));
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) invalid('请求体必须是 JSON 对象');
+      return value;
+    } catch (error) {
+      if (error instanceof ZyLifeError) throw error;
+      fail('zy/invalid-json', 400, '请求体不是合法 JSON');
+    }
+  };
+}
+
+function requestIdOf(req, body) {
+  const header = req.headers?.['idempotency-key'];
+  if (typeof header === 'string' && header.trim() !== '') return header.trim().slice(0, 120);
+  if (typeof body?.requestId === 'string' && body.requestId.trim() !== '') return body.requestId.trim().slice(0, 120);
+  return undefined;
+}
+
+function ownerOf(webCtx, req, peer) {
+  try {
+    const connection = webCtx?.get?.('connection');
+    const admission = peer !== undefined ? { peer } : typeof connection?.admit === 'function' ? connection.admit(req) : undefined;
+    const principal = admission?.peer?.principal;
+    if (principal?.kind === 'owner' && typeof principal.id === 'string' && principal.id.length > 0) return principal.id;
+  } catch { /* fall through to single-owner default */ }
+  return 'owner';
+}
+
+export const CATALOG = Object.freeze({
+  contract: CONTRACT,
+  capabilities: [
+    'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
+    'ideas', 'ideas-to-goal', 'ideas-to-work',
+    'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-links',
+    'schedule',
+  ],
+  enums: {
+    feedVerifications: FEED_VERIFICATIONS,
+    feedActions: FEED_ACTIONS,
+    ideaStatuses: IDEA_STATUSES,
+    goalPhases: GOAL_PHASES,
+    goalStages: GOAL_STAGES,
+    scheduleModes: SCHEDULE_MODES,
+  },
+  permissions: {
+    scope: 'host-owner-only',
+    notes: [
+      '所有路由都在 /dsh-go 前缀下，由宿主 owner 鉴权统一守护。',
+      'feedInstruction 不是权限授权，不能绕过预算/工具限制。',
+      '单次探索默认只读；有副作用/外发/付费调用需 schedule.approvals 中主人显式批准。',
+    ],
+  },
+  idempotency: {
+    requestId: '请求头 Idempotency-Key 或请求体 requestId（1..120 字符）。同一 requestId 重复提交返回同一结果。',
+    naturalKeys: ['feed/items/:id/to-idea 对同一动态天然幂等', 'ideas/:id/to-goal、to-work 与 goals/:id/to-work 对同一来源只创建一次'],
+  },
+  pagination: { params: ['cursor', 'limit(1..50, 默认 20)'], nextCursor: '不透明字符串，null 表示结束' },
+  dataIsolation: '业务状态按 owner 分文件存储（<DSH_HOME>/zy-life/<owner>/state.json）；不含 MemOS 长期记忆。',
+});
+
+/**
+ * @param {object} webCtx
+ * @param {{send: Function, readBody: Function, now?: () => number, io?: any, filePath?: string, home?: string,
+ *          service?: ReturnType<typeof createZyLife>, generator?: Function, workAdapter?: object,
+ *          isForegroundBusy?: () => boolean, tickIntervalMs?: number}} deps
+ */
+export function createZyLifeRoutes(webCtx, deps) {
+  const { send, readBody, now = Date.now, io, filePath, home, service, generator, workAdapter, isForegroundBusy } = deps;
+  const readJson = makeReadJson(readBody);
+  const services = new Map();
+  const created = [];
+
+  function serviceFor(ownerKey) {
+    if (service) return service;
+    let svc = services.get(ownerKey);
+    if (!svc) {
+      const store = createZyStore({ owner: ownerKey, home, io, now, ...(filePath ? { filePath } : {}) });
+      svc = createZyLife({ store, now, generator, workAdapter, isForegroundBusy });
+      services.set(ownerKey, svc);
+      created.push(svc);
+    }
+    return svc;
+  }
+
+  async function handle(req, res, path, url, peer) {
+    if (path !== ROOT && !path.startsWith(`${ROOT}/`)) return false;
+    const svc = serviceFor(ownerOf(webCtx, req, peer));
+    const method = req.method;
+    const sub = path === ROOT ? '' : path.slice(ROOT.length);
+    const query = url?.searchParams;
+    const q = (name) => query?.get(name) ?? undefined;
+    const get = method === 'GET' || method === 'HEAD';
+    try {
+      if (sub === '' || sub === '/catalog') {
+        if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
+        send(res, 200, { v: 1, contract: CONTRACT, ...CATALOG });
+        return true;
+      }
+
+      // ---------------- feed
+      if (sub === '/feed/instruction') {
+        if (get) { send(res, 200, { v: 1, instruction: await svc.getFeedInstruction() }); return true; }
+        if (method === 'PUT' || method === 'PATCH') {
+          const body = await readJson(req);
+          const instruction = await svc.setFeedInstruction({ text: body.text, expectedVersion: body.expectedVersion });
+          send(res, 200, { v: 1, instruction });
+          return true;
+        }
+        return methodNotAllowed(send, res, ['GET', 'HEAD', 'PUT']), true;
+      }
+      if (sub === '/feed/explore') {
+        if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+        const body = await readJson(req);
+        const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems });
+        send(res, result.deduplicated ? 200 : 201, { v: 1, run: result.run, items: result.items, deduplicated: Boolean(result.deduplicated) });
+        return true;
+      }
+      if (sub === '/feed/items') {
+        if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
+        const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
+        const readFilter = q('read') === 'true' ? true : q('read') === 'false' ? false : undefined;
+        const out = await svc.listFeedItems({ cursor: q('cursor'), limit, status: q('status'), read: readFilter });
+        send(res, 200, { v: 1, ...out });
+        return true;
+      }
+      const feedItemMatch = /^\/feed\/items\/([^/]+)(?:\/(feedback|to-idea))?$/.exec(sub);
+      if (feedItemMatch) {
+        const id = decodeURIComponent(feedItemMatch[1]);
+        const action = feedItemMatch[2];
+        if (!action) {
+          if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
+          send(res, 200, { v: 1, item: await svc.getFeedItem(id) });
+          return true;
+        }
+        if (action === 'feedback') {
+          if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+          const body = await readJson(req);
+          const item = await svc.feedbackFeedItem(id, body.action);
+          send(res, 200, { v: 1, item });
+          return true;
+        }
+        if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+        const body = await readJson(req);
+        const out = await svc.feedItemToIdea(id, { requestId: requestIdOf(req, body) });
+        send(res, out.deduplicated ? 200 : 201, { v: 1, idea: out.idea, deduplicated: out.deduplicated });
+        return true;
+      }
+
+      // ---------------- ideas
+      if (sub === '/ideas') {
+        if (get) {
+          const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
+          const out = await svc.listIdeas({ cursor: q('cursor'), limit, status: q('status') });
+          send(res, 200, { v: 1, ...out });
+          return true;
+        }
+        if (method === 'POST') {
+          const body = await readJson(req);
+          const out = await svc.createIdea({
+            title: body.title, description: body.description, source: body.source,
+            relatedFeedId: body.relatedFeedId, requestId: requestIdOf(req, body),
+          });
+          send(res, out.deduplicated ? 200 : 201, { v: 1, idea: out.idea, deduplicated: out.deduplicated });
+          return true;
+        }
+        return methodNotAllowed(send, res, ['GET', 'HEAD', 'POST']), true;
+      }
+      const ideaMatch = /^\/ideas\/([^/]+)(?:\/(to-goal|to-work))?$/.exec(sub);
+      if (ideaMatch) {
+        const id = decodeURIComponent(ideaMatch[1]);
+        const action = ideaMatch[2];
+        if (!action) {
+          if (get) { send(res, 200, { v: 1, idea: await svc.getIdea(id) }); return true; }
+          if (method === 'PATCH' || method === 'PUT') {
+            const body = await readJson(req);
+            const idea = await svc.updateIdea(id, body);
+            send(res, 200, { v: 1, idea });
+            return true;
+          }
+          return methodNotAllowed(send, res, ['GET', 'HEAD', 'PATCH']), true;
+        }
+        if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+        const body = await readJson(req);
+        if (action === 'to-goal') {
+          const out = await svc.ideaToGoal(id, { requestId: requestIdOf(req, body), title: body.title, important: body.important === true });
+          send(res, out.deduplicated ? 200 : 201, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
+          return true;
+        }
+        const out = await svc.ideaToWork(id, { requestId: requestIdOf(req, body) });
+        send(res, out.deduplicated ? 200 : 201, { v: 1, work: out.work, deduplicated: out.deduplicated });
+        return true;
+      }
+
+      // ---------------- goals
+      if (sub === '/goals') {
+        if (get) {
+          const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
+          const out = await svc.listGoals({ cursor: q('cursor'), limit, phase: q('phase'), status: q('status') });
+          send(res, 200, { v: 1, ...out });
+          return true;
+        }
+        if (method === 'POST') {
+          const body = await readJson(req);
+          const out = await svc.createGoal({
+            title: body.title, description: body.description, category: body.category,
+            nextStep: body.nextStep, important: body.important === true, source: body.source,
+            requestId: requestIdOf(req, body),
+          });
+          send(res, out.deduplicated ? 200 : 201, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
+          return true;
+        }
+        return methodNotAllowed(send, res, ['GET', 'HEAD', 'POST']), true;
+      }
+      const goalMatch = /^\/goals\/([^/]+)(?:\/(evidence|pause|resume|complete|to-work|work-outcome))?$/.exec(sub);
+      if (goalMatch) {
+        const id = decodeURIComponent(goalMatch[1]);
+        const action = goalMatch[2];
+        if (!action) {
+          if (get) { send(res, 200, { v: 1, goal: await svc.getGoal(id) }); return true; }
+          if (method === 'PATCH' || method === 'PUT') {
+            const body = await readJson(req);
+            const goal = await svc.updateGoal(id, body);
+            send(res, 200, { v: 1, goal });
+            return true;
+          }
+          return methodNotAllowed(send, res, ['GET', 'HEAD', 'PATCH']), true;
+        }
+        if (action === 'work-outcome') {
+          if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+          const body = await readJson(req);
+          const out = await svc.recordWorkOutcome({ goalId: id, taskId: body.taskId, outcome: body.outcome, requestId: requestIdOf(req, body) });
+          send(res, out.deduplicated ? 200 : 200, { v: 1, goal: out.goal, work: out.work, deduplicated: out.deduplicated });
+          return true;
+        }
+        if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+        const body = action === 'pause' || action === 'resume' ? (method === 'POST' ? await readJson(req).catch(() => ({})) : {}) : await readJson(req);
+        if (action === 'evidence') {
+          const out = await svc.addGoalEvidence(id, { text: body.text, kind: body.kind ?? 'owner', source: body.source, requestId: requestIdOf(req, body) });
+          send(res, 200, { v: 1, goal: out.goal, evidence: out.evidence, deduplicated: out.deduplicated });
+          return true;
+        }
+        if (action === 'pause') { send(res, 200, { v: 1, goal: await svc.pauseGoal(id) }); return true; }
+        if (action === 'resume') { send(res, 200, { v: 1, goal: await svc.resumeGoal(id) }); return true; }
+        if (action === 'complete') {
+          const out = await svc.completeGoal(id, { actor: body.actor === 'auto' ? 'auto' : 'owner', note: body.note, requestId: requestIdOf(req, body) });
+          send(res, 200, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
+          return true;
+        }
+        const out = await svc.goalToWork(id, { requestId: requestIdOf(req, body) });
+        send(res, out.deduplicated ? 200 : 201, { v: 1, work: out.work, deduplicated: out.deduplicated });
+        return true;
+      }
+
+      if (sub === '/work-links') {
+        if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
+        const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
+        const out = await svc.listWorkLinks({ goalId: q('goalId'), ideaId: q('ideaId'), cursor: q('cursor'), limit });
+        send(res, 200, { v: 1, ...out });
+        return true;
+      }
+
+      // ---------------- schedule
+      if (sub === '/schedule') {
+        if (get) { send(res, 200, { v: 1, schedule: await svc.getSchedule() }); return true; }
+        if (method === 'PUT' || method === 'PATCH') {
+          const body = await readJson(req);
+          const schedule = await svc.updateSchedule(body);
+          send(res, 200, { v: 1, schedule });
+          return true;
+        }
+        return methodNotAllowed(send, res, ['GET', 'HEAD', 'PUT']), true;
+      }
+      if (sub === '/schedule/stop') {
+        if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+        const body = await readJson(req).catch(() => ({}));
+        send(res, 200, { v: 1, schedule: await svc.emergencyStop(body.reason) });
+        return true;
+      }
+      if (sub === '/schedule/resume') {
+        if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+        send(res, 200, { v: 1, schedule: await svc.clearEmergencyStop() });
+        return true;
+      }
+      if (sub === '/schedule/tick') {
+        if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+        await readJson(req).catch(() => ({}));
+        const out = await svc.tick();
+        send(res, 200, { v: 1, ...out });
+        return true;
+      }
+      if (sub === '/schedule/runs') {
+        if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
+        const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
+        const out = await svc.listRuns({ cursor: q('cursor'), limit });
+        send(res, 200, { v: 1, ...out });
+        return true;
+      }
+
+      send(res, 404, { v: 1, error: { code: 'zy/route-not-found', message: 'not found' } });
+      return true;
+    } catch (error) {
+      errorResponse(send, res, error);
+      return true;
+    }
+  }
+
+  // Background scheduler tick for live hosts. unref so it never keeps a process alive.
+  const tickIntervalMs = deps.tickIntervalMs ?? 60_000;
+  let timer = null;
+  if (tickIntervalMs > 0) {
+    timer = setInterval(() => {
+      for (const svc of services.values()) {
+        svc.tick().catch(() => {});
+      }
+    }, tickIntervalMs);
+    timer.unref?.();
+  }
+
+  return { handle, services, dispose() { if (timer) clearInterval(timer); } };
+}

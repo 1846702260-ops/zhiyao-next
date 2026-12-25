@@ -1,0 +1,1151 @@
+// zy-life: feed / ideas / goals business loop and the autonomous scheduler core.
+//
+// Business state only. Long-term memory remains MemOS; nothing here is written to or
+// read from MemOS. The modules are intentionally storage-agnostic: callers pass a
+// `store` (see store.js) plus optional adapters:
+//   - generator: produces feed candidates (in production: public search + model;
+//     in isolated drills: synthetic data / simulated model)
+//   - workAdapter: submits Work to the existing EC0.13 task system and reports
+//     task outcomes back
+import { createHash } from 'node:crypto';
+import { invalid, notFound, conflict, unsupported, fail } from './errors.js';
+
+export const CONTRACT = 'zy-life/1';
+export const ROOT = '/dsh-go/v1/zy';
+
+export const FEED_VERIFICATIONS = ['verified', 'unverified', 'rumor'];
+export const FEED_ACTIONS = ['read', 'like', 'dislike', 'discuss'];
+export const IDEA_STATUSES = ['open', 'adopted', 'parked', 'converted', 'archived'];
+export const IDEA_MANUAL_STATUSES = ['open', 'adopted', 'parked', 'archived'];
+export const GOAL_PHASES = ['active', 'paused', 'completed'];
+export const GOAL_STAGES = ['planned', 'in_progress', 'review', 'done', 'blocked'];
+export const SCHEDULE_MODES = ['off', 'eco', 'balanced', 'active', 'custom'];
+
+export const MODE_DEFAULTS = Object.freeze({
+  eco: { intervalMinutes: 360, maxRunsPerDay: 2, maxItemsPerRun: 3 },
+  balanced: { intervalMinutes: 120, maxRunsPerDay: 6, maxItemsPerRun: 5 },
+  active: { intervalMinutes: 30, maxRunsPerDay: 16, maxItemsPerRun: 5 },
+});
+
+const DEFAULT_FEED_INSTRUCTION =
+  '保持内容简洁直接、可快速浏览、避免点击诱饵；关注开源社区 AI 动向、重要热点、阳江新闻、各平台吃瓜新闻、各大模型免费 API。' +
+  '新闻、优惠核对来源和时效，传闻标注未核实，免费 API 注明条件与截止时间。';
+
+const CST_OFFSET_MS = 8 * 60 * 60 * 1000;
+const MAX_INSTRUCTION_CHARS = 2000;
+// Candidates scored below this are treated as low-value noise and dropped.
+export const MIN_VALUE_SCORE = 0.3;
+
+// ---------------------------------------------------------------- utilities
+
+const copy = (value) => structuredClone(value);
+const iso = (ms) => new Date(ms).toISOString();
+const pad = (n, width = 4) => String(n).padStart(width, '0');
+
+function requireText(value, name, max) {
+  if (typeof value !== 'string') invalid(`${name} 必须是字符串`);
+  const text = value.trim();
+  if (text.length === 0) invalid(`${name} 不能为空`);
+  if (text.length > max) invalid(`${name} 超过最大长度 ${max}`);
+  return text;
+}
+
+function optionalText(value, name, max) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') invalid(`${name} 必须是字符串`);
+  const text = value.trim();
+  if (text.length > max) invalid(`${name} 超过最大长度 ${max}`);
+  return text;
+}
+
+function requireUrl(value, name) {
+  let url;
+  try { url = new URL(String(value)); } catch { return invalid(`${name} 不是合法 URL`); }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') invalid(`${name} 仅支持 http/https`);
+  if (url.username || url.password) invalid(`${name} 不允许携带凭据`);
+  return url.href;
+}
+
+function encodeCursor(offset) { return Buffer.from(`o:${offset}`, 'utf8').toString('base64url'); }
+function decodeCursor(cursor) {
+  if (cursor === undefined || cursor === null || cursor === '') return 0;
+  let text;
+  try { text = Buffer.from(String(cursor), 'base64url').toString('utf8'); } catch { return invalid('cursor 非法'); }
+  const m = /^o:(\d+)$/.exec(text);
+  if (!m) return invalid('cursor 非法');
+  const offset = Number(m[1]);
+  if (!Number.isSafeInteger(offset) || offset < 0) invalid('cursor 非法');
+  return offset;
+}
+
+function page(items, { cursor, limit = 20 } = {}) {
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50) invalid('limit 必须是 1..50 的整数');
+  const offset = decodeCursor(cursor);
+  const slice = items.slice(offset, offset + limit);
+  const nextOffset = offset + slice.length;
+  return { items: slice, nextCursor: nextOffset < items.length ? encodeCursor(nextOffset) : null };
+}
+
+const normalizeKey = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+const dedupeKeyOf = (title, url) => createHash('sha256').update(`${normalizeKey(title)}|${url ?? ''}`).digest('hex').slice(0, 24);
+
+function localParts(ms) {
+  const cst = new Date(ms + CST_OFFSET_MS);
+  return {
+    date: cst.toISOString().slice(0, 10),
+    hour: cst.getUTCHours(),
+    minute: cst.getUTCMinutes(),
+  };
+}
+
+function inWindow(ms, window) {
+  const { hour } = localParts(ms);
+  return hour >= window.startHour && hour < window.endHour;
+}
+
+function windowStartAfter(ms, window) {
+  // Next startHour (CST) strictly after `ms` when outside the window.
+  const { hour } = localParts(ms);
+  const cst = new Date(ms + CST_OFFSET_MS);
+  const dayStart = Date.UTC(cst.getUTCFullYear(), cst.getUTCMonth(), cst.getUTCDate()) - CST_OFFSET_MS;
+  if (hour < window.startHour) return dayStart + window.startHour * 3600e3;
+  return dayStart + 24 * 3600e3 + window.startHour * 3600e3;
+}
+
+function effectiveSchedule(schedule) {
+  const mode = schedule.mode;
+  if (mode === 'custom') {
+    const c = schedule.custom;
+    return {
+      intervalMinutes: c.intervalMinutes,
+      maxRunsPerDay: c.maxRunsPerDay,
+      maxItemsPerRun: c.maxItemsPerRun,
+    };
+  }
+  const d = MODE_DEFAULTS[mode];
+  if (!d) return null;
+  return {
+    intervalMinutes: d.intervalMinutes,
+    maxRunsPerDay: Math.min(d.maxRunsPerDay, schedule.budget.maxRunsPerDay),
+    maxItemsPerRun: Math.min(d.maxItemsPerRun, schedule.budget.maxItemsPerRun),
+  };
+}
+
+function computeNextRun(schedule, fromMs) {
+  const eff = effectiveSchedule(schedule);
+  if (!eff) return null;
+  let next = fromMs + eff.intervalMinutes * 60e3;
+  if (!inWindow(next, schedule.timeWindow)) next = windowStartAfter(next, schedule.timeWindow);
+  return iso(next);
+}
+
+// ---------------------------------------------------------------- views
+
+function feedInstructionView(doc) {
+  return {
+    text: doc.feedInstruction.text,
+    version: doc.feedInstruction.version,
+    updatedAt: doc.feedInstruction.updatedAt,
+    defaultExample: DEFAULT_FEED_INSTRUCTION,
+    note: '指令驱动下一次探索，显式指令优先于 MemOS 兴趣；指令不是权限授权，不绕过预算/工具限制，保存不触发付费任务。',
+  };
+}
+
+function itemView(item) {
+  return copy(item);
+}
+
+function ideaView(idea) { return copy(idea); }
+function goalView(goal) { return copy(goal); }
+
+function scheduleView(schedule, nowMs = Date.now()) {
+  const eff = effectiveSchedule(schedule);
+  const today = localParts(nowMs).date;
+  const runsToday = schedule.runsToday.date === today ? schedule.runsToday : { date: today, count: 0, modelUnits: 0 };
+  return {
+    mode: schedule.mode,
+    enabled: schedule.enabled,
+    emergencyStopped: schedule.emergencyStopped,
+    stopReason: schedule.stopReason,
+    timeWindow: copy(schedule.timeWindow),
+    budget: copy(schedule.budget),
+    custom: copy(schedule.custom),
+    approvals: copy(schedule.approvals),
+    effective: eff,
+    nextRunAt: schedule.nextRunAt,
+    lastRunAt: schedule.lastRunAt,
+    lastResult: schedule.lastResult ? copy(schedule.lastResult) : null,
+    runsToday: copy(runsToday),
+  };
+}
+
+// ---------------------------------------------------------------- factory
+
+/**
+ * @param {object} opts
+ * @param {ReturnType<import('./store.js').createZyStore>} opts.store
+ * @param {() => number} [opts.now]
+ * @param {Function|null} [opts.generator]
+ * @param {object|null} [opts.workAdapter]
+ * @param {() => boolean} [opts.isForegroundBusy]
+ */
+export function createZyLife({ store, now = Date.now, generator = null, workAdapter = null, isForegroundBusy = null } = {}) {
+  if (!store) throw new Error('createZyLife requires a store');
+
+  // ------------------------------------------------------------ feed: instruction
+
+  async function getFeedInstruction() {
+    const doc = await store.read();
+    return feedInstructionView(doc);
+  }
+
+  async function setFeedInstruction({ text, expectedVersion } = {}) {
+    if (typeof text !== 'string') invalid('text 必须是字符串');
+    const trimmed = text.trim();
+    if (trimmed.length > MAX_INSTRUCTION_CHARS) invalid(`text 超过最大长度 ${MAX_INSTRUCTION_CHARS}`);
+    return store.mutate((doc) => {
+      if (expectedVersion !== undefined && expectedVersion !== null && expectedVersion !== doc.feedInstruction.version) {
+        conflict('feedInstruction 版本冲突', { expectedVersion, actualVersion: doc.feedInstruction.version });
+      }
+      doc.feedInstruction = {
+        text: trimmed,
+        version: doc.feedInstruction.version + 1,
+        updatedAt: iso(now()),
+      };
+      return feedInstructionView(doc);
+    });
+  }
+
+  // ------------------------------------------------------------ feed: items & exploration
+
+  function sanitizeCandidate(candidate, { minValueScore = MIN_VALUE_SCORE } = {}) {
+    if (candidate === null || typeof candidate !== 'object') return { ok: false, reason: 'not-object' };
+    const title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
+    const summary = typeof candidate.summary === 'string' ? candidate.summary.trim() : '';
+    const whyCreated = typeof candidate.whyCreated === 'string' ? candidate.whyCreated.trim() : '';
+    if (title.length === 0 || title.length > 140) return { ok: false, reason: 'invalid-title' };
+    if (summary.length < 5 || summary.length > 600) return { ok: false, reason: 'invalid-summary' };
+    if (whyCreated.length === 0 || whyCreated.length > 400) return { ok: false, reason: 'missing-why-created' };
+    if (typeof candidate.valueScore === 'number' && !Number.isNaN(candidate.valueScore) && candidate.valueScore < minValueScore) {
+      return { ok: false, reason: 'low-value' };
+    }
+    let url;
+    try { url = requireUrl(candidate.source?.url, 'source.url'); } catch { return { ok: false, reason: 'invalid-source-url' }; }
+    const sourceTitle = typeof candidate.source?.title === 'string' ? candidate.source.title.trim().slice(0, 160) : '';
+    const publishedAt = typeof candidate.source?.publishedAt === 'string' && !Number.isNaN(Date.parse(candidate.source.publishedAt))
+      ? iso(Date.parse(candidate.source.publishedAt)) : null;
+    const verification = FEED_VERIFICATIONS.includes(candidate.verification) ? candidate.verification : 'unverified';
+    const evidenceRaw = Array.isArray(candidate.evidence) ? candidate.evidence : [];
+    const evidence = evidenceRaw
+      .map((entry) => (typeof entry === 'string' ? { ref: entry.trim(), quote: null } : entry))
+      .filter((entry) => entry && typeof entry.ref === 'string' && entry.ref.trim().length > 0)
+      .slice(0, 6)
+      .map((entry) => ({
+        ref: entry.ref.slice(0, 500),
+        quote: typeof entry.quote === 'string' && entry.quote.trim().length > 0 ? entry.quote.trim().slice(0, 500) : null,
+      }));
+    if (evidence.length === 0) return { ok: false, reason: 'missing-evidence' };
+    let actionSuggestion = null;
+    if (candidate.actionSuggestion && typeof candidate.actionSuggestion === 'object') {
+      const label = typeof candidate.actionSuggestion.label === 'string' ? candidate.actionSuggestion.label.trim().slice(0, 40) : '';
+      const kind = candidate.actionSuggestion.kind === 'start' ? 'start' : candidate.actionSuggestion.kind === 'discuss' ? 'discuss' : null;
+      if (label.length > 0 && kind) actionSuggestion = { label, kind };
+    }
+    return {
+      ok: true,
+      value: {
+        title: title.slice(0, 140),
+        summary: summary.slice(0, 600),
+        whyCreated: whyCreated.slice(0, 400),
+        source: { url, title: sourceTitle, publishedAt },
+        verification,
+        evidence,
+        actionSuggestion,
+        dedupeKey: dedupeKeyOf(title, url),
+      },
+    };
+  }
+
+  function buildItem(doc, value, at) {
+    doc.counters.feed += 1;
+    return {
+      id: `feed-${pad(doc.counters.feed)}`,
+      title: value.title,
+      summary: value.summary,
+      whyCreated: value.whyCreated,
+      source: value.source,
+      verification: value.verification,
+      evidence: value.evidence,
+      actionSuggestion: value.actionSuggestion,
+      dedupeKey: value.dedupeKey,
+      createdAt: at,
+      updatedAt: at,
+      status: { read: false, feedback: null, discussed: false },
+      linkedIdeaId: null,
+      linkedGoalIds: [],
+      linkedTaskIds: [],
+      updates: [],
+    };
+  }
+
+  /**
+   * Run one exploration pass. Idempotent by `requestId`: the same id returns the same run
+   * and never produces duplicate items. Generator output is validated before persistence:
+   * a candidate without source URL + evidence + whyCreated is dropped (never fabricated).
+   */
+  async function explore({ requestId, trigger = 'manual', maxItems, budgetUnits } = {}) {
+    if (!generator) unsupported('未配置探索生成能力，无法生成动态（不造假数据）');
+    if (requestId !== undefined && (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 120)) {
+      invalid('requestId 必须是 1..120 字符的字符串');
+    }
+    const pre = await store.read();
+    const idemKind = `explore:${requestId ?? ''}`;
+    if (requestId && pre.idem[requestId]) {
+      const seen = pre.idem[requestId];
+      if (seen.kind === 'explore') {
+        const run = pre.runs.find((r) => r.id === seen.id);
+        const items = pre.feedItems.filter((i) => i.runId === seen.id);
+        if (run) return { run: copy(run), items: items.map(itemView), deduplicated: true };
+      }
+    }
+    const eff = effectiveSchedule(pre.schedule) ?? { maxItemsPerRun: 5, maxRunsPerDay: 6, intervalMinutes: 120 };
+    const limitItems = Number.isInteger(maxItems) && maxItems > 0 ? Math.min(maxItems, 20) : eff.maxItemsPerRun;
+    const unitsRemaining = Number.isInteger(budgetUnits) && budgetUnits >= 0 ? budgetUnits : pre.schedule.budget.maxModelUnitsPerDay;
+    const existingKeys = new Set(pre.feedItems.map((i) => i.dedupeKey));
+    const instruction = pre.feedInstruction.text || DEFAULT_FEED_INSTRUCTION;
+
+    if (generator.requiresPaidModel === true && pre.schedule.approvals?.paidModel !== true) {
+      const skipped = await store.mutate((doc) => {
+        doc.counters.run += 1;
+        const run = {
+          id: `run-${pad(doc.counters.run)}`,
+          kind: 'explore',
+          trigger,
+          result: 'skipped',
+          reason: 'paid-model-not-approved',
+          at: iso(now()),
+          requestId: requestId ?? null,
+          produced: 0,
+          duplicates: 0,
+          invalid: 0,
+          budgetUsed: 0,
+          itemIds: [],
+        };
+        doc.runs.unshift(run);
+        doc.runs = doc.runs.slice(0, 200);
+        if (requestId) doc.idem[requestId] = { kind: 'explore', id: run.id, at: iso(now()) };
+        doc.schedule.lastResult = { runId: run.id, result: 'skipped', reason: 'paid-model-not-approved', at: run.at };
+        return run;
+      });
+      return { run: skipped, items: [], skipped: 'paid-model-not-approved' };
+    }
+
+    let produced;
+    try {
+      produced = await generator({
+        instruction,
+        existingKeys: [...existingKeys],
+        maxItems: limitItems,
+        budgetUnits: unitsRemaining,
+        trigger,
+        now: now(),
+      });
+    } catch (error) {
+      const failed = await store.mutate((doc) => {
+        doc.counters.run += 1;
+        const run = {
+          id: `run-${pad(doc.counters.run)}`,
+          kind: 'explore',
+          trigger,
+          result: 'failed',
+          reason: 'generator-error',
+          error: String(error?.message ?? error).slice(0, 300),
+          at: iso(now()),
+          requestId: requestId ?? null,
+          produced: 0,
+          duplicates: 0,
+          invalid: 0,
+          budgetUsed: 0,
+          itemIds: [],
+        };
+        doc.runs.unshift(run);
+        doc.runs = doc.runs.slice(0, 200);
+        if (requestId) doc.idem[requestId] = { kind: 'explore', id: run.id, at: iso(now()) };
+        doc.schedule.lastResult = { runId: run.id, result: 'failed', reason: 'generator-error', at: run.at };
+        return run;
+      });
+      return { run: failed, items: [], failed: true };
+    }
+
+    const rawCandidates = Array.isArray(produced) ? produced : Array.isArray(produced?.items) ? produced.items : [];
+    const budgetUsed = Number.isFinite(produced?.budgetUsed) ? Math.max(0, produced.budgetUsed) : 0;
+    const overBudget = budgetUsed > unitsRemaining;
+
+    return store.mutate((doc) => {
+      if (requestId && doc.idem[requestId]) {
+        const seen = doc.idem[requestId];
+        if (seen.kind === 'explore') {
+          const run = doc.runs.find((r) => r.id === seen.id);
+          if (run) return { run: copy(run), items: doc.feedItems.filter((i) => i.runId === seen.id).map(itemView), deduplicated: true };
+        }
+      }
+      const at = iso(now());
+      const keys = new Set(doc.feedItems.map((i) => i.dedupeKey));
+      const created = [];
+      let duplicates = 0;
+      let invalidCount = 0;
+      let overLimit = 0;
+      if (!overBudget) {
+        for (const candidate of rawCandidates) {
+          if (created.length >= limitItems) { overLimit += 1; continue; }
+          const verdict = sanitizeCandidate(candidate);
+          if (!verdict.ok) { invalidCount += 1; continue; }
+          if (keys.has(verdict.value.dedupeKey)) { duplicates += 1; continue; }
+          keys.add(verdict.value.dedupeKey);
+          const item = buildItem(doc, verdict.value, at);
+          item.runId = null; // filled after run id is known
+          created.push(item);
+        }
+      }
+      doc.counters.run += 1;
+      const runId = `run-${pad(doc.counters.run)}`;
+      for (const item of created) {
+        item.runId = runId;
+        doc.feedItems.unshift(item);
+      }
+      const run = {
+        id: runId,
+        kind: 'explore',
+        trigger,
+        result: overBudget ? 'rejected-budget' : 'ok',
+        reason: overBudget ? 'budget-overrun' : null,
+        at,
+        requestId: requestId ?? null,
+        candidateCount: rawCandidates.length,
+        produced: created.length,
+        duplicates,
+        invalid: invalidCount,
+        overLimit,
+        budgetUsed,
+        itemIds: created.map((i) => i.id),
+      };
+      doc.runs.unshift(run);
+      doc.runs = doc.runs.slice(0, 200);
+      if (requestId) doc.idem[requestId] = { kind: 'explore', id: runId, at };
+      doc.schedule.lastResult = { runId, result: run.result, reason: run.reason, produced: created.length, at };
+      return { run: copy(run), items: created.map(itemView) };
+    });
+  }
+
+  async function listFeedItems({ cursor, limit, status, read } = {}) {
+    const doc = await store.read();
+    let items = doc.feedItems;
+    if (status === 'unread') items = items.filter((i) => !i.status.read);
+    if (status === 'liked') items = items.filter((i) => i.status.feedback === 'like');
+    if (status === 'disliked') items = items.filter((i) => i.status.feedback === 'dislike');
+    if (status === 'discussed') items = items.filter((i) => i.status.discussed);
+    if (read === true) items = items.filter((i) => i.status.read);
+    if (read === false) items = items.filter((i) => !i.status.read);
+    const paged = page([...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)), { cursor, limit });
+    return { items: paged.items.map(itemView), nextCursor: paged.nextCursor };
+  }
+
+  async function getFeedItem(id) {
+    const doc = await store.read();
+    const item = doc.feedItems.find((i) => i.id === id);
+    if (!item) notFound('动态不存在');
+    return itemView(item);
+  }
+
+  async function feedbackFeedItem(id, action) {
+    if (!FEED_ACTIONS.includes(action)) invalid(`action 必须是 ${FEED_ACTIONS.join('/')}`);
+    return store.mutate((doc) => {
+      const item = doc.feedItems.find((i) => i.id === id);
+      if (!item) notFound('动态不存在');
+      const at = iso(now());
+      if (action === 'read') item.status.read = true;
+      if (action === 'like') { item.status.feedback = item.status.feedback === 'like' ? null : 'like'; item.status.read = true; }
+      if (action === 'dislike') { item.status.feedback = item.status.feedback === 'dislike' ? null : 'dislike'; item.status.read = true; }
+      if (action === 'discuss') { item.status.discussed = true; item.status.read = true; }
+      item.updatedAt = at;
+      const view = itemView(item);
+      if (action === 'discuss') {
+        view.discuss = { feedItemId: item.id, contextRef: { kind: 'feed_item', id: item.id }, entry: 'chat' };
+      }
+      return view;
+    });
+  }
+
+  // ------------------------------------------------------------ ideas
+
+  function buildIdea(doc, { title, description, source, relatedFeedId }, at) {
+    doc.counters.idea += 1;
+    return {
+      id: `idea-${pad(doc.counters.idea)}`,
+      title,
+      description,
+      source: source ?? { kind: 'manual' },
+      status: 'open',
+      relatedFeedId: relatedFeedId ?? null,
+      convertedTo: null,
+      discussed: false,
+      createdAt: at,
+      updatedAt: at,
+    };
+  }
+
+  async function createIdea({ title, description, source, relatedFeedId, requestId } = {}) {
+    const cleanTitle = requireText(title, 'title', 140);
+    const cleanDescription = optionalText(description, 'description', 2000);
+    const kind = source?.kind === 'feed' ? 'feed' : 'manual';
+    return store.mutate((doc) => {
+      if (requestId) {
+        const seen = doc.idem[requestId];
+        if (seen && seen.kind === 'idea-create') {
+          const idea = doc.ideas.find((i) => i.id === seen.id);
+          if (idea) return { idea: ideaView(idea), deduplicated: true };
+        }
+      }
+      if (relatedFeedId !== undefined && relatedFeedId !== null) {
+        const item = doc.feedItems.find((i) => i.id === relatedFeedId);
+        if (!item) notFound('关联动态不存在');
+        if (item.linkedIdeaId) {
+          const existing = doc.ideas.find((i) => i.id === item.linkedIdeaId);
+          if (existing) return { idea: ideaView(existing), deduplicated: true };
+        }
+      }
+      const duplicate = doc.ideas.find((i) => i.status !== 'archived'
+        && normalizeKey(i.title) === normalizeKey(cleanTitle)
+        && normalizeKey(i.source?.feedItemId ?? '') === normalizeKey(relatedFeedId ?? ''));
+      if (duplicate) return { idea: ideaView(duplicate), deduplicated: true };
+      const at = iso(now());
+      const idea = buildIdea(doc, {
+        title: cleanTitle,
+        description: cleanDescription,
+        source: { kind, ...(relatedFeedId ? { feedItemId: relatedFeedId } : {}) },
+        relatedFeedId: relatedFeedId ?? null,
+      }, at);
+      doc.ideas.unshift(idea);
+      if (relatedFeedId) {
+        const item = doc.feedItems.find((i) => i.id === relatedFeedId);
+        if (item) { item.linkedIdeaId = idea.id; item.updatedAt = at; }
+      }
+      if (requestId) doc.idem[requestId] = { kind: 'idea-create', id: idea.id, at };
+      return { idea: ideaView(idea), deduplicated: false };
+    });
+  }
+
+  async function feedItemToIdea(itemId, { requestId } = {}) {
+    const doc = await store.read();
+    const item = doc.feedItems.find((i) => i.id === itemId);
+    if (!item) notFound('动态不存在');
+    if (item.linkedIdeaId) {
+      const existing = doc.ideas.find((i) => i.id === item.linkedIdeaId);
+      if (existing) return { idea: ideaView(existing), deduplicated: true };
+    }
+    return createIdea({
+      title: item.title,
+      description: item.summary,
+      source: { kind: 'feed', feedItemId: item.id },
+      relatedFeedId: item.id,
+      requestId,
+    });
+  }
+
+  async function listIdeas({ cursor, limit, status } = {}) {
+    const doc = await store.read();
+    let ideas = doc.ideas;
+    if (status !== undefined) {
+      if (!IDEA_STATUSES.includes(status)) invalid(`status 必须是 ${IDEA_STATUSES.join('/')}`);
+      ideas = ideas.filter((i) => i.status === status);
+    }
+    const paged = page(ideas, { cursor, limit });
+    return { items: paged.items.map(ideaView), nextCursor: paged.nextCursor };
+  }
+
+  async function getIdea(id) {
+    const doc = await store.read();
+    const idea = doc.ideas.find((i) => i.id === id);
+    if (!idea) notFound('点子不存在');
+    return ideaView(idea);
+  }
+
+  async function updateIdea(id, patch = {}) {
+    const allowed = ['status', 'description', 'discussed', 'title'];
+    for (const key of Object.keys(patch)) if (!allowed.includes(key)) invalid(`不支持更新字段 ${key}`);
+    return store.mutate((doc) => {
+      const idea = doc.ideas.find((i) => i.id === id);
+      if (!idea) notFound('点子不存在');
+      if (patch.title !== undefined) idea.title = requireText(patch.title, 'title', 140);
+      if (patch.description !== undefined) idea.description = optionalText(patch.description, 'description', 2000);
+      if (patch.discussed !== undefined) {
+        if (typeof patch.discussed !== 'boolean') invalid('discussed 必须是布尔值');
+        idea.discussed = patch.discussed;
+      }
+      if (patch.status !== undefined) {
+        if (patch.status === 'converted') conflict('converted 只能通过转目标/交 Work 达成');
+        if (!IDEA_MANUAL_STATUSES.includes(patch.status)) invalid(`status 必须是 ${IDEA_MANUAL_STATUSES.join('/')}`);
+        if (idea.status === 'converted') conflict('已转化的点子不能直接改状态');
+        idea.status = patch.status;
+      }
+      idea.updatedAt = iso(now());
+      return ideaView(idea);
+    });
+  }
+
+  function buildGoal(doc, { title, description, category, nextStep, important, source }, at) {
+    doc.counters.goal += 1;
+    return {
+      id: `goal-${pad(doc.counters.goal)}`,
+      title,
+      description,
+      category: category ?? 'other',
+      phase: 'active',
+      stage: 'planned',
+      nextStep: nextStep ?? '',
+      important: important === true,
+      requiresOwnerConfirm: important === true,
+      source: source ?? { kind: 'manual' },
+      evidence: [],
+      progress: { evidenceCount: 0, lastEvidenceAt: null },
+      works: [],
+      createdAt: at,
+      updatedAt: at,
+      completedAt: null,
+      completedBy: null,
+    };
+  }
+
+  async function ideaToGoal(ideaId, { requestId, title, important = false } = {}) {
+    return store.mutate((doc) => {
+      const idea = doc.ideas.find((i) => i.id === ideaId);
+      if (!idea) notFound('点子不存在');
+      if (requestId) {
+        const seen = doc.idem[requestId];
+        if (seen && seen.kind === 'idea-to-goal') {
+          const goal = doc.goals.find((g) => g.id === seen.id);
+          if (goal) return { goal: goalView(goal), deduplicated: true };
+        }
+      }
+      if (idea.convertedTo?.kind === 'goal') {
+        const goal = doc.goals.find((g) => g.id === idea.convertedTo.id);
+        if (goal) return { goal: goalView(goal), deduplicated: true };
+      }
+      if (idea.convertedTo) conflict('该点子已转 Work，不能重复转目标');
+      const at = iso(now());
+      const goal = buildGoal(doc, {
+        title: title !== undefined ? requireText(title, 'title', 140) : idea.title,
+        description: idea.description ?? '',
+        category: 'other',
+        nextStep: '',
+        important: important === true,
+        source: { kind: 'idea', ideaId: idea.id, ...(idea.relatedFeedId ? { feedItemId: idea.relatedFeedId } : {}) },
+      }, at);
+      doc.goals.unshift(goal);
+      idea.status = 'converted';
+      idea.convertedTo = { kind: 'goal', id: goal.id };
+      idea.updatedAt = at;
+      if (idea.relatedFeedId) {
+        const item = doc.feedItems.find((i) => i.id === idea.relatedFeedId);
+        if (item && !item.linkedGoalIds.includes(goal.id)) { item.linkedGoalIds.push(goal.id); item.updatedAt = at; }
+      }
+      if (requestId) doc.idem[requestId] = { kind: 'idea-to-goal', id: goal.id, at };
+      return { goal: goalView(goal), deduplicated: false };
+    });
+  }
+
+  async function ideaToWork(ideaId, { requestId } = {}) {
+    if (!workAdapter || typeof workAdapter.createWork !== 'function') {
+      unsupported('未配置 EC0.13 任务适配，无法交 Work');
+    }
+    const idea = await getIdea(ideaId);
+    return submitWork({ kind: 'idea', refId: idea.id, title: idea.title, description: idea.description, requestId });
+  }
+
+  // ------------------------------------------------------------ goals
+
+  async function createGoal({ title, description, category, nextStep, important, source, requestId } = {}) {
+    const cleanTitle = requireText(title, 'title', 140);
+    const cleanDescription = optionalText(description, 'description', 2000);
+    const cleanNextStep = optionalText(nextStep, 'nextStep', 500);
+    const cleanCategory = optionalText(category, 'category', 40) || 'other';
+    return store.mutate((doc) => {
+      if (requestId) {
+        const seen = doc.idem[requestId];
+        if (seen && seen.kind === 'goal-create') {
+          const goal = doc.goals.find((g) => g.id === seen.id);
+          if (goal) return { goal: goalView(goal), deduplicated: true };
+        }
+      }
+      const at = iso(now());
+      const goal = buildGoal(doc, {
+        title: cleanTitle, description: cleanDescription, category: cleanCategory,
+        nextStep: cleanNextStep, important: important === true, source: source ?? { kind: 'manual' },
+      }, at);
+      doc.goals.unshift(goal);
+      if (requestId) doc.idem[requestId] = { kind: 'goal-create', id: goal.id, at };
+      return { goal: goalView(goal), deduplicated: false };
+    });
+  }
+
+  async function listGoals({ cursor, limit, phase, status } = {}) {
+    const doc = await store.read();
+    let goals = doc.goals;
+    const want = phase ?? status;
+    if (want !== undefined) {
+      if (!GOAL_PHASES.includes(want)) invalid(`phase 必须是 ${GOAL_PHASES.join('/')}`);
+      goals = goals.filter((g) => g.phase === want);
+    }
+    const paged = page(goals, { cursor, limit });
+    return { items: paged.items.map(goalView), nextCursor: paged.nextCursor };
+  }
+
+  async function getGoal(id) {
+    const doc = await store.read();
+    const goal = doc.goals.find((g) => g.id === id);
+    if (!goal) notFound('目标不存在');
+    return goalView(goal);
+  }
+
+  async function updateGoal(id, patch = {}) {
+    const allowed = ['title', 'description', 'category', 'nextStep', 'stage', 'important', 'expectedUpdatedAt'];
+    for (const key of Object.keys(patch)) if (!allowed.includes(key)) invalid(`不支持更新字段 ${key}`);
+    return store.mutate((doc) => {
+      const goal = doc.goals.find((g) => g.id === id);
+      if (!goal) notFound('目标不存在');
+      if (patch.expectedUpdatedAt !== undefined && patch.expectedUpdatedAt !== goal.updatedAt) {
+        conflict('目标已被更新，请先刷新', { expectedUpdatedAt: patch.expectedUpdatedAt, actualUpdatedAt: goal.updatedAt });
+      }
+      if (patch.title !== undefined) goal.title = requireText(patch.title, 'title', 140);
+      if (patch.description !== undefined) goal.description = optionalText(patch.description, 'description', 2000);
+      if (patch.category !== undefined) goal.category = optionalText(patch.category, 'category', 40) || 'other';
+      if (patch.nextStep !== undefined) goal.nextStep = optionalText(patch.nextStep, 'nextStep', 500);
+      if (patch.stage !== undefined) {
+        if (!GOAL_STAGES.includes(patch.stage)) invalid(`stage 必须是 ${GOAL_STAGES.join('/')}`);
+        goal.stage = patch.stage;
+      }
+      if (patch.important !== undefined) {
+        if (typeof patch.important !== 'boolean') invalid('important 必须是布尔值');
+        goal.important = patch.important;
+        if (patch.important) goal.requiresOwnerConfirm = true;
+      }
+      goal.updatedAt = iso(now());
+      return goalView(goal);
+    });
+  }
+
+  function addEvidenceTo(doc, goal, { text, kind = 'owner', source = null, taskId = null }, at) {
+    const evidence = {
+      id: `ev-${goal.evidence.length + 1}`,
+      kind,
+      text,
+      source,
+      taskId,
+      at,
+    };
+    goal.evidence.push(evidence);
+    goal.progress = { evidenceCount: goal.evidence.length, lastEvidenceAt: at };
+    goal.updatedAt = at;
+    return evidence;
+  }
+
+  async function addGoalEvidence(id, { text, kind = 'owner', source = null, requestId } = {}) {
+    const cleanText = requireText(text, 'text', 1000);
+    const allowedKinds = ['owner', 'work', 'research', 'review'];
+    if (!allowedKinds.includes(kind)) invalid(`kind 必须是 ${allowedKinds.join('/')}`);
+    return store.mutate((doc) => {
+      const goal = doc.goals.find((g) => g.id === id);
+      if (!goal) notFound('目标不存在');
+      if (requestId && doc.idem[requestId]) {
+        const seen = doc.idem[requestId];
+        if (seen.kind === 'goal-evidence') {
+          const stored = goal.evidence.find((e) => e.id === seen.id);
+          if (stored) return { goal: goalView(goal), evidence: copy(stored), deduplicated: true };
+        }
+      }
+      const duplicate = goal.evidence.find((e) => e.text === cleanText && e.kind === kind);
+      if (duplicate) return { goal: goalView(goal), evidence: copy(duplicate), deduplicated: true };
+      const at = iso(now());
+      const evidence = addEvidenceTo(doc, goal, { text: cleanText, kind, source }, at);
+      if (requestId) doc.idem[requestId] = { kind: 'goal-evidence', id: evidence.id, at };
+      return { goal: goalView(goal), evidence: copy(evidence), deduplicated: false };
+    });
+  }
+
+  async function pauseGoal(id) {
+    return store.mutate((doc) => {
+      const goal = doc.goals.find((g) => g.id === id);
+      if (!goal) notFound('目标不存在');
+      if (goal.phase === 'completed') conflict('已完成目标不能暂停');
+      if (goal.phase === 'paused') return goalView(goal);
+      goal.phase = 'paused';
+      goal.updatedAt = iso(now());
+      return goalView(goal);
+    });
+  }
+
+  async function resumeGoal(id) {
+    return store.mutate((doc) => {
+      const goal = doc.goals.find((g) => g.id === id);
+      if (!goal) notFound('目标不存在');
+      if (goal.phase === 'completed') conflict('已完成目标不能恢复');
+      if (goal.phase === 'active') return goalView(goal);
+      goal.phase = 'active';
+      goal.updatedAt = iso(now());
+      return goalView(goal);
+    });
+  }
+
+  async function completeGoal(id, { actor = 'owner', note, requestId } = {}) {
+    if (!['owner', 'auto'].includes(actor)) invalid('actor 只能是 owner 或 auto');
+    const cleanNote = note === undefined ? '' : optionalText(note, 'note', 1000);
+    return store.mutate((doc) => {
+      const goal = doc.goals.find((g) => g.id === id);
+      if (!goal) notFound('目标不存在');
+      if (goal.phase === 'completed') return { goal: goalView(goal), deduplicated: true };
+      if (actor === 'auto') {
+        if (goal.requiresOwnerConfirm) conflict('重要目标需主人确认后才能完成', { code: 'zy/owner-confirm-required' });
+        if (goal.evidence.length === 0) conflict('无进展证据，不能自动标记完成', { code: 'zy/evidence-required' });
+      }
+      const at = iso(now());
+      if (cleanNote.length > 0) addEvidenceTo(doc, goal, { text: cleanNote, kind: 'owner' }, at);
+      goal.phase = 'completed';
+      goal.stage = 'done';
+      goal.completedAt = at;
+      goal.completedBy = actor;
+      goal.updatedAt = at;
+      if (requestId) doc.idem[requestId] = { kind: 'goal-complete', id: goal.id, at };
+      return { goal: goalView(goal), deduplicated: false };
+    });
+  }
+
+  // ------------------------------------------------------------ Work integration (EC0.13)
+
+  function workLink(doc, { kind, refId, title, taskId, status, at }) {
+    doc.counters.work += 1;
+    const link = {
+      id: `work-${pad(doc.counters.work)}`,
+      kind,
+      refId,
+      title,
+      taskId,
+      status: status ?? 'submitted',
+      createdAt: at,
+      updatedAt: at,
+      outcome: null,
+    };
+    doc.workLinks.unshift(link);
+    return link;
+  }
+
+  async function submitWork({ kind, refId, title, description, requestId }) {
+    if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
+    const idemKeyName = `${kind}-to-work:${refId}`;
+    const pre = await store.read();
+    if (requestId && pre.idem[requestId]?.kind === idemKeyName) {
+      const seen = pre.idem[requestId];
+      const link = pre.workLinks.find((l) => l.id === seen.id);
+      if (link) return { work: copy(link), deduplicated: true };
+    }
+    // Prevent duplicate active Work for the same source.
+    const existing = pre.workLinks.find((l) => l.kind === kind && l.refId === refId && !['failed', 'cancelled'].includes(l.status));
+    if (existing) return { work: copy(existing), deduplicated: true };
+
+    const submitted = await workAdapter.createWork({ kind, refId, title, description });
+    if (!submitted || typeof submitted.taskId !== 'string' || submitted.taskId.length === 0) {
+      fail('zy/work-unavailable', 502, 'EC0.13 任务适配未返回有效 taskId');
+    }
+    return store.mutate((doc) => {
+      const at = iso(now());
+      const link = workLink(doc, { kind, refId, title, taskId: submitted.taskId, status: submitted.status ?? 'submitted', at });
+      if (kind === 'idea') {
+        const idea = doc.ideas.find((i) => i.id === refId);
+        if (idea) {
+          idea.status = 'converted';
+          idea.convertedTo = { kind: 'work', id: link.id, taskId: link.taskId };
+          idea.updatedAt = at;
+        }
+      } else {
+        const goal = doc.goals.find((g) => g.id === refId);
+        if (goal) {
+          goal.works.push({ linkId: link.id, taskId: link.taskId, status: link.status, submittedAt: at });
+          if (goal.stage === 'planned') goal.stage = 'in_progress';
+          goal.updatedAt = at;
+          if (goal.source?.feedItemId) {
+            const item = doc.feedItems.find((i) => i.id === goal.source.feedItemId);
+            if (item && !item.linkedTaskIds.includes(link.taskId)) {
+              item.linkedTaskIds.push(link.taskId);
+              if (!item.linkedGoalIds.includes(goal.id)) item.linkedGoalIds.push(goal.id);
+              item.updatedAt = at;
+            }
+          }
+        }
+      }
+      if (requestId) doc.idem[requestId] = { kind: `${kind}-to-work:${refId}`, id: link.id, at };
+      return { work: copy(link), deduplicated: false };
+    });
+  }
+
+  async function goalToWork(goalId, { requestId } = {}) {
+    const goal = await getGoal(goalId);
+    return submitWork({ kind: 'goal', refId: goal.id, title: goal.title, description: goal.description, requestId });
+  }
+
+  /**
+   * Record the outcome of a linked Work task, then feed it back into the goal and the
+   * original feed item (复核 → 目标进展/动态反馈).
+   */
+  async function recordWorkOutcome({ goalId, taskId, outcome, requestId } = {}) {
+    if (typeof taskId !== 'string' || taskId.length === 0) invalid('taskId 不能为空');
+    if (!outcome || typeof outcome !== 'object' || !['completed', 'failed', 'running', 'cancelled'].includes(outcome.status)) {
+      invalid('outcome.status 必须是 completed/failed/running/cancelled');
+    }
+    const summary = optionalText(outcome.summary, 'outcome.summary', 1000);
+    return store.mutate((doc) => {
+      const goal = doc.goals.find((g) => g.id === goalId);
+      if (!goal) notFound('目标不存在');
+      const link = doc.workLinks.find((l) => l.taskId === taskId && l.refId === goalId);
+      if (!link) notFound('该目标没有关联这个 Work 任务');
+      if (requestId && doc.idem[requestId]) {
+        const seen = doc.idem[requestId];
+        if (seen.kind === 'work-outcome' && seen.id === taskId) {
+          return { goal: goalView(goal), work: copy(link), deduplicated: true };
+        }
+      }
+      const at = iso(now());
+      const already = link.outcome && link.outcome.status === outcome.status && link.outcome.summary === summary;
+      link.status = outcome.status;
+      link.updatedAt = at;
+      if (!already) {
+        link.outcome = { status: outcome.status, summary, at };
+        const entry = goal.works.find((w) => w.taskId === taskId);
+        if (entry) { entry.status = outcome.status; entry.updatedAt = at; }
+        const existingOutcome = goal.evidence.find((e) => e.taskId === taskId && e.kind === (outcome.status === 'completed' ? 'work' : 'review') && e.text === (summary || `Work ${outcome.status}`));
+        if (!existingOutcome) {
+          addEvidenceTo(doc, goal, {
+            text: summary || `Work ${outcome.status}`,
+            kind: outcome.status === 'completed' ? 'work' : 'review',
+            source: { kind: 'work', taskId },
+            taskId,
+          }, at);
+        }
+        if (outcome.status === 'completed') {
+          if (goal.stage !== 'done') goal.stage = 'review';
+          if (outcome.nextStep !== undefined) goal.nextStep = optionalText(outcome.nextStep, 'outcome.nextStep', 500);
+        } else if (outcome.status === 'failed' && goal.phase === 'active') {
+          goal.stage = 'blocked';
+        }
+        if (goal.source?.feedItemId) {
+          const item = doc.feedItems.find((i) => i.id === goal.source.feedItemId);
+          if (item) {
+            if (!item.linkedTaskIds.includes(taskId)) item.linkedTaskIds.push(taskId);
+            item.updates.unshift({
+              at,
+              kind: 'work-outcome',
+              taskId,
+              text: outcome.status === 'completed' ? `Work 已完成：${summary || '已交付'}` : `Work 状态：${outcome.status}${summary ? `：${summary}` : ''}`,
+            });
+            item.updates = item.updates.slice(0, 20);
+            item.updatedAt = at;
+          }
+        }
+        goal.updatedAt = at;
+      }
+      if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
+      return { goal: goalView(goal), work: copy(link), deduplicated: Boolean(already) };
+    });
+  }
+
+  async function listWorkLinks({ goalId, ideaId, cursor, limit } = {}) {
+    const doc = await store.read();
+    let links = doc.workLinks;
+    if (goalId !== undefined) links = links.filter((l) => l.kind === 'goal' && l.refId === goalId);
+    if (ideaId !== undefined) links = links.filter((l) => l.kind === 'idea' && l.refId === ideaId);
+    const paged = page(links, { cursor, limit });
+    return { items: paged.items.map(copy), nextCursor: paged.nextCursor };
+  }
+
+  // ------------------------------------------------------------ schedule
+
+  async function getSchedule() {
+    const doc = await store.read();
+    return scheduleView(doc.schedule, now());
+  }
+
+  async function updateSchedule(patch = {}) {
+    const allowed = ['mode', 'timeWindow', 'budget', 'custom', 'approvals'];
+    for (const key of Object.keys(patch)) if (!allowed.includes(key)) invalid(`不支持字段 ${key}`);
+    return store.mutate((doc) => {
+      const s = doc.schedule;
+      if (patch.mode !== undefined) {
+        if (!SCHEDULE_MODES.includes(patch.mode)) invalid(`mode 必须是 ${SCHEDULE_MODES.join('/')}`);
+        if (s.emergencyStopped && patch.mode !== 'off') conflict('紧急停止中，请先恢复后再修改调度模式');
+        s.mode = patch.mode;
+      }
+      if (patch.timeWindow !== undefined) {
+        const { startHour, endHour } = patch.timeWindow ?? {};
+        if (!Number.isInteger(startHour) || startHour < 0 || startHour > 23) invalid('timeWindow.startHour 必须是 0..23');
+        if (!Number.isInteger(endHour) || endHour < 1 || endHour > 24) invalid('timeWindow.endHour 必须是 1..24');
+        if (startHour >= endHour) invalid('timeWindow.startHour 必须小于 endHour');
+        s.timeWindow = { startHour, endHour };
+      }
+      if (patch.budget !== undefined) {
+        const { maxRunsPerDay, maxItemsPerRun, maxModelUnitsPerDay } = patch.budget ?? {};
+        if (maxRunsPerDay !== undefined && (!Number.isInteger(maxRunsPerDay) || maxRunsPerDay < 1 || maxRunsPerDay > 96)) invalid('budget.maxRunsPerDay 必须是 1..96');
+        if (maxItemsPerRun !== undefined && (!Number.isInteger(maxItemsPerRun) || maxItemsPerRun < 1 || maxItemsPerRun > 20)) invalid('budget.maxItemsPerRun 必须是 1..20');
+        if (maxModelUnitsPerDay !== undefined && (!Number.isInteger(maxModelUnitsPerDay) || maxModelUnitsPerDay < 0)) invalid('budget.maxModelUnitsPerDay 必须是非负整数');
+        s.budget = {
+          maxRunsPerDay: maxRunsPerDay ?? s.budget.maxRunsPerDay,
+          maxItemsPerRun: maxItemsPerRun ?? s.budget.maxItemsPerRun,
+          maxModelUnitsPerDay: maxModelUnitsPerDay ?? s.budget.maxModelUnitsPerDay,
+        };
+      }
+      if (patch.custom !== undefined) {
+        const { intervalMinutes, maxRunsPerDay, maxItemsPerRun } = patch.custom ?? {};
+        if (intervalMinutes !== undefined && (!Number.isInteger(intervalMinutes) || intervalMinutes < 5 || intervalMinutes > 1440)) invalid('custom.intervalMinutes 必须是 5..1440');
+        if (maxRunsPerDay !== undefined && (!Number.isInteger(maxRunsPerDay) || maxRunsPerDay < 1 || maxRunsPerDay > 96)) invalid('custom.maxRunsPerDay 必须是 1..96');
+        if (maxItemsPerRun !== undefined && (!Number.isInteger(maxItemsPerRun) || maxItemsPerRun < 1 || maxItemsPerRun > 20)) invalid('custom.maxItemsPerRun 必须是 1..20');
+        s.custom = {
+          intervalMinutes: intervalMinutes ?? s.custom.intervalMinutes,
+          maxRunsPerDay: maxRunsPerDay ?? s.custom.maxRunsPerDay,
+          maxItemsPerRun: maxItemsPerRun ?? s.custom.maxItemsPerRun,
+        };
+      }
+      if (patch.approvals !== undefined) {
+        const next = { ...s.approvals };
+        for (const key of ['paidModel', 'externalSideEffects', 'unattendedRun']) {
+          if (patch.approvals[key] !== undefined) {
+            if (typeof patch.approvals[key] !== 'boolean') invalid(`approvals.${key} 必须是布尔值`);
+            next[key] = patch.approvals[key];
+          }
+        }
+        if (next.externalSideEffects && !next.unattendedRun) invalid('启用外部副作用需同时声明 unattendedRun 授权');
+        s.approvals = next;
+      }
+      const nowMs = now();
+      const eff = effectiveSchedule(s);
+      if (s.mode === 'off') {
+        s.enabled = false;
+        s.nextRunAt = null;
+      } else {
+        s.enabled = true;
+        s.nextRunAt = computeNextRun(s, nowMs);
+      }
+      const view = scheduleView(s, nowMs);
+      view.effective = eff;
+      return view;
+    });
+  }
+
+  async function emergencyStop(reason = '') {
+    return store.mutate((doc) => {
+      const s = doc.schedule;
+      s.emergencyStopped = true;
+      s.enabled = false;
+      s.stopReason = optionalText(reason, 'reason', 200) || null;
+      s.nextRunAt = null;
+      return scheduleView(s, now());
+    });
+  }
+
+  async function clearEmergencyStop() {
+    return store.mutate((doc) => {
+      const s = doc.schedule;
+      if (!s.emergencyStopped) return scheduleView(s, now());
+      s.emergencyStopped = false;
+      s.stopReason = null;
+      if (s.mode !== 'off') {
+        s.enabled = true;
+        s.nextRunAt = computeNextRun(s, now());
+      }
+      return scheduleView(s, now());
+    });
+  }
+
+  async function listRuns({ cursor, limit } = {}) {
+    const doc = await store.read();
+    const paged = page(doc.runs, { cursor, limit });
+    return { items: paged.items.map(copy), nextCursor: paged.nextCursor };
+  }
+
+  /**
+   * One scheduler tick. Durable `nextRunAt` decides whether a run is due; a restart
+   * never replays missed runs in bulk — at most a single due run happens, then the
+   * next slot is computed strictly in the future.
+   */
+  async function tick({ nowMs = now() } = {}) {
+    const doc = await store.read();
+    const s = doc.schedule;
+    if (s.emergencyStopped) return { ran: false, reason: 'emergency-stopped', schedule: scheduleView(s, nowMs) };
+    if (s.mode === 'off' || !s.enabled) return { ran: false, reason: 'disabled', schedule: scheduleView(s, nowMs) };
+    if (!generator) return { ran: false, reason: 'unsupported', schedule: scheduleView(s, nowMs) };
+    if (!s.nextRunAt) {
+      const updated = await store.mutate((d) => {
+        d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
+        return scheduleView(d.schedule, nowMs);
+      });
+      return { ran: false, reason: 'scheduled', schedule: updated };
+    }
+    const due = Date.parse(s.nextRunAt);
+    if (nowMs < due) return { ran: false, reason: 'not-due', nextRunAt: s.nextRunAt, schedule: scheduleView(s, nowMs) };
+    const eff = effectiveSchedule(s);
+    if (!inWindow(nowMs, s.timeWindow)) {
+      const updated = await store.mutate((d) => {
+        d.schedule.nextRunAt = iso(windowStartAfter(nowMs, d.schedule.timeWindow));
+        return scheduleView(d.schedule, nowMs);
+      });
+      return { ran: false, reason: 'outside-window', schedule: updated };
+    }
+    const today = localParts(nowMs).date;
+    const runsToday = s.runsToday.date === today ? s.runsToday : { date: today, count: 0, modelUnits: 0 };
+    if (runsToday.count >= Math.min(eff.maxRunsPerDay, s.budget.maxRunsPerDay)) {
+      const updated = await store.mutate((d) => {
+        d.schedule.nextRunAt = iso(windowStartAfter(nowMs + 24 * 3600e3, d.schedule.timeWindow));
+        return scheduleView(d.schedule, nowMs);
+      });
+      return { ran: false, reason: 'daily-budget', schedule: updated };
+    }
+    if (typeof isForegroundBusy === 'function' && isForegroundBusy() === true) {
+      const updated = await store.mutate((d) => {
+        d.schedule.nextRunAt = iso(nowMs + 5 * 60e3);
+        return scheduleView(d.schedule, nowMs);
+      });
+      return { ran: false, reason: 'foreground-busy', schedule: updated };
+    }
+    if (generator.requiresPaidModel === true && s.approvals?.paidModel !== true) {
+      const result = await explore({ trigger: 'schedule' }); // records a skipped run
+      const updated = await store.mutate((d) => {
+        d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
+        return scheduleView(d.schedule, nowMs);
+      });
+      return { ran: false, reason: 'paid-model-not-approved', run: result.run, schedule: updated };
+    }
+    const unitsRemaining = Math.max(0, s.budget.maxModelUnitsPerDay - runsToday.modelUnits);
+    const explored = await explore({ trigger: 'schedule', budgetUnits: unitsRemaining });
+    const schedule = await store.mutate((d) => {
+      const at = iso(nowMs);
+      if (d.schedule.runsToday.date !== today) d.schedule.runsToday = { date: today, count: 0, modelUnits: 0 };
+      const ran = explored.run?.result === 'ok';
+      if (ran) d.schedule.runsToday.count += 1;
+      d.schedule.runsToday.modelUnits += explored.run?.budgetUsed ?? 0;
+      d.schedule.lastRunAt = at;
+      d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
+      return scheduleView(d.schedule, nowMs);
+    });
+    return { ran: explored.run?.result === 'ok', reason: explored.run?.result === 'ok' ? null : explored.run?.reason ?? 'no-items', run: explored.run, items: explored.items ?? [], schedule };
+  }
+
+  return {
+    store,
+    // feed
+    getFeedInstruction, setFeedInstruction, explore, listFeedItems, getFeedItem, feedbackFeedItem, feedItemToIdea,
+    // ideas
+    createIdea, listIdeas, getIdea, updateIdea, ideaToGoal, ideaToWork,
+    // goals
+    createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, listWorkLinks,
+    // schedule
+    getSchedule, updateSchedule, emergencyStop, clearEmergencyStop, tick, listRuns,
+  };
+}
+
+export { DEFAULT_FEED_INSTRUCTION };
