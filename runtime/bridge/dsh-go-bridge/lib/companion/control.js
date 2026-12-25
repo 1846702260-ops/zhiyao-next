@@ -100,7 +100,7 @@ export function createControl(getRoutes) {
       if (origin.receipt) return origin.receipt;
       if (args.action === 'env') return JSON.stringify(envInfo());
       if (args.action === 'read') return readPublic(web, args.url, exec.signal);
-      if (args.action === 'search') return lookup(web,budget,args.query,origin,exec,{maxSearchesPerTurn:2});
+      if (args.action === 'search') return lookup(web,budget,args.query,origin,exec,{maxSearchesPerTurn:3});
       if (args.action === 'weather') {
         if (!origin.text.includes(args.city) || !web || !/^[\p{Script=Han}]{2,10}$/u.test(args.city) || /密码|令牌|密钥|身份证/.test(args.city)) return '请确认查询城市。';
         const result=await weather(args.city,exec.signal,nativeWeather(web));
