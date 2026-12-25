@@ -145,14 +145,20 @@ final currentPetPackProvider = Provider<PetPack?>((ref) {
   return ref.watch(petPackProvider(id)).value;
 });
 
-/// Defaults follow the actual current pages: Muse has no preset pet, Work
-/// inherits the global choice. The global pack and overlay remain untouched.
+/// Defaults follow the migrated layout: the pet now lives on the Chat page, so
+/// Chat inherits the global choice unless the user explicitly sets it to
+/// 「不显示」；Work 不再渲染宠物，但保留独立设置值不丢。The global pack and
+/// overlay remain untouched.
 final petPagePackIdProvider = Provider.family<String, String>((ref, page) {
   final prefs = ref.watch(petPrefsProvider);
   if (!prefs.loaded) return noPetId;
-  final fallback = page == petPageChat ? noPetId : prefs.packId;
-  final id = resolvePagePackId(global: fallback, chatOverride: prefs.chatPackOverride,
-    workOverride: prefs.workPackOverride, page: page);
+  final fallback = prefs.packId;
+  final id = resolvePagePackId(
+    global: fallback,
+    chatOverride: prefs.chatPackOverride,
+    workOverride: prefs.workPackOverride,
+    page: page,
+  );
   if (id != fallback && isUserPet(id)) {
     final user = ref.watch(userPetsProvider).value;
     if (user != null && !user.any((p) => p.id == id)) return fallback;

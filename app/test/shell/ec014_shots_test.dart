@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/pets/pet_prefs.dart';
+import 'package:dsh_app/pets/pet_signals.dart' show petPackProvider;
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/home_tabs_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
@@ -18,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../pets/support.dart' show deepy;
 import 'golden_harness.dart';
 
 const _out = 'build/ec014-shots';
@@ -50,9 +52,12 @@ void main() {
     tester.view.viewPadding = const FakeViewPadding(top: 59 * 2, bottom: 34 * 2);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      goldenApp(
-        home: RepaintBoundary(key: key, child: const HomeShell()),
+      RepaintBoundary(
+        key: key,
+        child: goldenApp(
+        home: const HomeShell(),
         brightness: brightness,
+        animations: true,
         overrides: [
           localRuntimeProvider.overrideWith(
             () => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus)),
@@ -60,11 +65,17 @@ void main() {
           settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
           sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
           petPrefsProvider.overrideWith(_LoadedPet.new),
+          petPackProvider.overrideWith((_, _) async => deepy),
         ],
+        ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
+    // PetLayer settles its perch after a few geometry frames.
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
   }
 
   Future<void> tapTab(WidgetTester tester, HomeTab tab) async {
@@ -75,6 +86,7 @@ void main() {
 
   testWidgets('classic five pages and glass skin', (tester) async {
     await pumpShell(tester);
+    expect(find.byKey(const ValueKey('pet-body')), findsOneWidget, reason: 'chat page should show the migrated pet');
     await _shot(tester, key, '01-classic-chat');
 
     await tapTab(tester, HomeTab.chat);

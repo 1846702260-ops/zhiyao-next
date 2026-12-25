@@ -31,22 +31,23 @@ void main() {
     }
     final first = await open();
     final setter = first.read(petPrefsProvider.notifier);
-    expect(first.read(petPagePackIdProvider(petPageChat)), noPetId);
-    expect(first.read(petPagePackIdProvider(petPageWork)), defaultPetId);
-    await setter.setChatPack(defaultPetId);
-    await setter.setWorkPack(noPetId);
+    // 宠物已迁到聊天页：未显式设置时聊天页继承全局宠物（不再默认清空）。
     expect(first.read(petPagePackIdProvider(petPageChat)), defaultPetId);
+    expect(first.read(petPagePackIdProvider(petPageWork)), defaultPetId);
+    await setter.setChatPack(noPetId);
+    await setter.setWorkPack(noPetId);
+    expect(first.read(petPagePackIdProvider(petPageChat)), noPetId);
     expect(first.read(petPagePackIdProvider(petPageWork)), noPetId);
     expect(first.read(petPrefsProvider).packId, defaultPetId);
 
     final reopened = await open();
-    expect(reopened.read(petPagePackIdProvider(petPageChat)), defaultPetId);
+    expect(reopened.read(petPagePackIdProvider(petPageChat)), noPetId);
     expect(reopened.read(petPagePackIdProvider(petPageWork)), noPetId);
     final reopenedSetter = reopened.read(petPrefsProvider.notifier);
     await reopenedSetter.setWorkPack(null);
     expect(reopened.read(petPagePackIdProvider(petPageWork)), defaultPetId);
     await reopenedSetter.setChatPack(null);
-    expect(reopened.read(petPagePackIdProvider(petPageChat)), noPetId);
+    expect(reopened.read(petPagePackIdProvider(petPageChat)), defaultPetId);
     expect(reopened.read(petPrefsProvider).packId, defaultPetId);
 
     await reopenedSetter.setPack(noPetId);
@@ -70,12 +71,30 @@ void main() {
     ));
     await pumpFrames(tester);
     final pet = find.byKey(const ValueKey('pet-body'));
-    expect(pet, findsNothing);
+    // 宠物已迁到聊天页：未单独关闭时聊天页默认继承全局宠物。
+    expect(pet, findsOneWidget);
     final ctx = tester.element(find.byType(MuseChat));
     final c = ProviderScope.containerOf(ctx);
+
+    // 聊天页单独选「不显示」：只改聊天页自己的设置，工作页设置不动。
     PetSettingsPage.open(ctx);
     await tester.pumpAndSettle();
     final chatSettings = find.byKey(const ValueKey('pet-setting-chat'));
+    await tester.ensureVisible(chatSettings);
+    await tester.tap(chatSettings);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.byKey(ValueKey('pet-option-$noPetId'))));
+    await tester.pumpAndSettle();
+    expect(c.read(petPrefsProvider).chatPackOverride, noPetId);
+    expect(c.read(petPrefsProvider).workPackOverride, isNull);
+    expect(c.read(petPrefsProvider).packId, defaultPetId);
+    Navigator.of(tester.element(find.byType(PetSettingsPage))).pop();
+    await tester.pumpAndSettle();
+    expect(pet, findsNothing);
+
+    // 再选回真正内置宠物：真实 Muse 渲染所选宠物，并落在聊天页头部栖位。
+    PetSettingsPage.open(ctx);
+    await tester.pumpAndSettle();
     await tester.ensureVisible(chatSettings);
     await tester.tap(chatSettings);
     await tester.pumpAndSettle();
