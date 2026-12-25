@@ -81,6 +81,7 @@ export const CATALOG = Object.freeze({
     'ideas', 'ideas-to-goal', 'ideas-to-work',
     'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-auto-sync', 'work-links',
     'sources', 'source-controls', 'autonomous-retrieval', 'source-evolution', 'instruction-versioning',
+    'growth-model-selection',
     'schedule',
   ],
   media: {
@@ -97,6 +98,7 @@ export const CATALOG = Object.freeze({
     goalPhases: GOAL_PHASES,
     goalStages: GOAL_STAGES,
     scheduleModes: SCHEDULE_MODES,
+    growthModelCostClasses: ['free', 'paid', 'unknown'],
   },
   permissions: {
     scope: 'host-owner-only',
@@ -131,7 +133,7 @@ export function createZyLifeRoutes(webCtx, deps) {
     let svc = services.get(ownerKey);
     if (!svc) {
       const store = createZyStore({ owner: ownerKey, home, io, now, ...(filePath ? { filePath } : {}) });
-      svc = createZyLife({ store, now, generator, workAdapter, isForegroundBusy });
+      svc = createZyLife({ store, now, generator, workAdapter, isForegroundBusy, modelInspector: deps.modelInspector ?? null, contextLoader: deps.contextLoader ?? null });
       services.set(ownerKey, svc);
       created.push(svc);
     }
@@ -172,7 +174,7 @@ export function createZyLifeRoutes(webCtx, deps) {
       if (sub === '/feed/explore') {
         if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
         const body = await readJson(req);
-        const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems });
+        const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems, authorizePaidModel: body.authorizePaidModel, authorizeUnknownCost: body.authorizeUnknownCost });
         if (result.run?.result === 'failed') {
           fail('zy/explore-failed', 502, `探索生成失败：${result.run.error ?? '未知原因'}`, { runId: result.run.id, reason: result.run.reason });
         }

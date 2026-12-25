@@ -73,15 +73,35 @@ function briefText(value, max) {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function workGoalText({ kind, refId, title, description }) {
+/** Stable native request key for one (kind, refId, chat) tuple — replay/idempotency anchor. */
+export function nativeWorkRequestId({ kind, refId, chatSessionId } = {}) {
+  const ref = typeof chatSessionId === 'string' && chatSessionId.length > 0 && chatSessionId.length <= 200 && /^[\x21-\x7e]+$/.test(chatSessionId)
+    ? chatSessionId : null;
+  const chatFingerprint = createHash('sha256').update(ref ?? 'zy-life-synthetic').digest('hex').slice(0, 8);
+  let requestId = `zylife-${kind}-${refId}-${chatFingerprint}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 120);
+  if (requestId.length < 8) requestId = requestId.padEnd(8, '0');
+  return requestId;
+}
+
+/**
+ * Structured research brief reusing the same objective / context / criteria shape as
+ * companion control.js. Objective/context/criteria are separated explicitly and the user's
+ * original description is passed through (bounded, not lossy for the first 1200 chars) so
+ * concrete data and constraints (prices, capacities, budget ceilings) reach the Work worker.
+ */
+export function buildWorkBrief({ kind, refId, title, description } = {}) {
   const subject = kind === 'goal' ? '目标' : '点子';
-  const parts = [
-    `请围绕以下${subject}做一次只读公开资料研究（只使用公开信息，不修改本机文件，不执行任何外部副作用）：`,
-    `标题：${briefText(title, 120)}`,
-  ];
-  if (description) parts.push(`背景：${briefText(description, 500)}`);
-  parts.push(`交付要求：给出简洁结论（不超过约 800 字），列出关键依据来源链接；区分已核实事实、推断与未核实信息；如资料不足或访问受限请如实说明，不要编造。`);
-  return parts.join('\n');
+  const safeTitle = briefText(title, 120) || `${subject} ${refId ?? ''}`.trim();
+  const objective = `围绕${subject}「${safeTitle}」完成一次只读公开资料研究，给出可核验的结论与建议。`;
+  const background = briefText(description, 1200);
+  const context = background || '（未提供额外背景；标题即全部需求）';
+  const criteria = [
+    '1. 只使用公开资料，不修改本机文件，不执行任何外部副作用。',
+    '2. 必须直接回答原始描述中的具体问题，逐一核对其中出现的所有数值与约束（如价格、容量、预算上限、数量等）；不得遗漏或改写这些数据。若给出预算上限/硬约束，必须将其视为硬性筛选条件：超出预算的方案不得作为推荐首选，只能在表格中注明超出金额并说明不可选；最终推荐必须落在满足全部硬约束的方案内并给出明确理由。比较类问题需逐一列出方案。',
+    '3. 若资料不足/关键数据缺失/访问受限，须明确说明缺失项或追问所需资料，不得空跑后宣称成功，不得编造。',
+    '4. 给出简洁结论（不超过约 800 字）并附关键依据来源链接；区分已核实事实、推断与未核实信息。',
+  ].join('\n');
+  return `【目标 objective】${objective}\n【必要背景 context】${context}\n【交付要求 criteria】${criteria}`;
 }
 
 /**
@@ -112,27 +132,28 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
     available: true,
     adapterName: 'ec013-muse-tasks-research',
 
-    async createWork({ kind, refId, title, description, chatSessionId }) {
+    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId }) {
       const reserve = webCtx?.get?.('zyResearchBudget')?.reserve;
       if (typeof reserve !== 'function') {
         unsupported('宿主未配置委派授权预算（zyResearchBudget.reserve），无法提交真实 Work');
       }
-      // Real original Chat session when supplied; otherwise a synthetic scope-only reference
-      // (never a fabricated Chat session, and no Chat writeback is attempted for it).
+      // Real original Chat session when supplied (validated by service); otherwise a synthetic
+      // scope-only reference (never a fabricated Chat session, no Chat writeback attempted).
       const chatRef = typeof chatSessionId === 'string' && chatSessionId.length > 0 && chatSessionId.length <= 200 && /^[\x21-\x7e]+$/.test(chatSessionId)
         ? chatSessionId : null;
-      const chatFingerprint = createHash('sha256').update(chatRef ?? 'zy-life-synthetic').digest('hex').slice(0, 8);
-      const requestId = `zylife-${kind}-${refId}-${chatFingerprint}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 120);
-      if (requestId.length < 8) requestId.padEnd(8, '0');
+      const requestId = typeof nativeRequestId === 'string' && /^[A-Za-z0-9_-]{8,120}$/.test(nativeRequestId)
+        ? nativeRequestId : nativeWorkRequestId({ kind, refId, chatSessionId: chatRef });
       const chat = { sessionId: chatRef ?? `zylife-${kind}-${refId}`.slice(0, 200), scope: 'zy-life' };
-      const goal = workGoalText({ kind, refId, title, description });
+      const goal = buildWorkBrief({ kind, refId, title, description });
       let message;
       try {
         message = await museTaskRoutes.research({ chat, requestId, goal, depth: 'normal' }, reserve);
       } catch (error) {
-        fail('zy/work-unavailable', 502, `EC0.13 任务委派失败：${briefText(error?.message ?? error, 200)}`);
+        // The native write-ahead entry may or may not exist: mark unconfirmed so the caller
+        // queries the native index before retrying with the same stable request key.
+        fail('zy/work-unconfirmed', 502, `EC0.13 任务委派结果未确认：${briefText(error?.message ?? error, 200)}`);
       }
-      // research() returns human text; a rejection budget/limit returns text without a task row.
+      // research() returns human text; a budget/limit rejection returns text without a row.
       const key = `${chat.scope}\u0000${requestId}`;
       const row = await museTaskRoutes.index.get(key);
       if (!row) {
@@ -144,6 +165,17 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
         message: typeof message === 'string' ? message : undefined,
         workSessionId: row.work?.sessionId ?? null,
       };
+    },
+
+    /** Query the existing native muse index for an already-accepted task (no re-dispatch). */
+    async findWorkByRequest({ kind, refId, chatSessionId, nativeRequestId }) {
+      const requestId = typeof nativeRequestId === 'string' && nativeRequestId.length > 0
+        ? nativeRequestId : nativeWorkRequestId({ kind, refId, chatSessionId });
+      const key = `zy-life\u0000${requestId}`;
+      let row = null;
+      try { row = await museTaskRoutes.index.get(key); } catch { row = null; }
+      if (!row || typeof row.taskId !== 'string') return null;
+      return { taskId: row.taskId, status: 'submitted', workSessionId: row.work?.sessionId ?? null, requestId };
     },
 
     async getWork(taskId) {

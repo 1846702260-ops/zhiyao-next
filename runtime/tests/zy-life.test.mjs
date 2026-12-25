@@ -1250,3 +1250,323 @@ test('context awareness in service: recentContext/evidence ids passed to generat
   assert.equal(res.items.some((i) => i.title === '引用不存在证据的条目'), false, 'unknown evidence ref stripped -> whyCreated empty -> rejected');
   assert.equal(res.run.filtered['invalid-evidence-ref'], 1);
 });
+
+// ---------------------------------------------------------------- round 6: growth model selection & Chat/Work loop
+
+import { createHostModelInspector, normalizeGrowthSelection, classifySelectionCost } from '../bridge/dsh-go-bridge/lib/zy-life/model-adapter.js';
+import { buildWorkBrief, nativeWorkRequestId, createMuseWorkAdapter } from '../bridge/dsh-go-bridge/lib/zy-life/work-adapter.js';
+import { pendingReviewWorkSessions, createReview } from '../bridge/dsh-go-bridge/lib/companion/control-review.js';
+
+test('model-adapter: selection normalization, registry availability, free/paid/unknown from trusted sources only', async () => {
+  assert.deepEqual(normalizeGrowthSelection({ provider: 'p1', model: 'm1', reasoningEffort: 'low' }), { provider: 'p1', model: 'm1', reasoningEffort: 'low' });
+  assert.equal(normalizeGrowthSelection(null), null);
+  assert.throws(() => normalizeGrowthSelection({ provider: 'p1', model: 'm1', apiKey: 'x' }), /不支持字段/);
+  assert.throws(() => normalizeGrowthSelection({ provider: 'p1' }), /provider\/model/);
+  assert.throws(() => normalizeGrowthSelection({ provider: 'p 1', model: 'm1' }), /provider\/model/);
+
+  // cost classification uses only trusted budget route / explicit classifier
+  const sel = { provider: 'p1', model: 'grant-m' };
+  assert.equal(classifySelectionCost(null, sel).costClass, 'unknown');
+  assert.equal(classifySelectionCost({ route: { provider: 'p1', model: 'grant-m', meteredGrant: false } }, sel).costClass, 'free');
+  assert.equal(classifySelectionCost({ route: { provider: 'p1', model: 'grant-m', meteredGrant: true } }, sel).costClass, 'paid');
+  assert.equal(classifySelectionCost({ route: { provider: 'p1', model: 'grant-m', free: true } }, sel).costClass, 'free');
+  assert.equal(classifySelectionCost({ route: { provider: 'p1', model: 'other' } }, sel).costClass, 'unknown');
+  assert.equal(classifySelectionCost({ route: { provider: 'p1', model: 'grant-m', meteredGrant: true }, isAuthorized: () => false }, sel).costClass, 'unknown');
+  assert.equal(classifySelectionCost({ route: { provider: 'p1', model: 'grant-m', meteredGrant: true, efforts: ['low'] } }, { provider: 'p1', model: 'grant-m', reasoningEffort: 'high' }).costClass, 'unknown');
+  assert.equal(classifySelectionCost({ costClass: () => 'paid', route: { provider: 'p1', model: 'grant-m', free: true } }, sel).costClass, 'paid');
+  assert.equal(classifySelectionCost({ chatRoutes: [{ provider: 'p1', model: 'grant-m', meteredGrant: true, efforts: ['low'] }] }, sel).costClass, 'paid');
+  assert.equal(classifySelectionCost({ chatRoutes: [{ provider: 'p1', model: 'grant-m', meteredGrant: true, efforts: ['low'] }] }, { provider: 'p1', model: 'grant-m', reasoningEffort: 'high' }).costClass, 'unknown');
+
+  let configMode = 'ok';
+  const webCtx = { get(name) {
+    if (name === 'llm') return {
+      listProviders: () => [{ id: 'p1' }, { id: 'p2' }],
+      listModels: async (provider) => provider === 'p1' ? [{ id: 'grant-m' }, { id: 'free-m' }, { id: 'broken' }] : [],
+      resolveCallConfig: async (s) => { if (configMode === 'throw' || s.model === 'broken') throw new Error('route down'); return {}; },
+    };
+    if (name === 'zyResearchBudget') return {
+      route: { provider: 'p1', model: 'grant-m', meteredGrant: true, efforts: ['low'] },
+      isAuthorized: (s) => s.provider === 'p1' && s.model === 'grant-m' && (s.reasoningEffort === undefined || s.reasoningEffort === 'low'),
+    };
+    return undefined;
+  } };
+  const insp = createHostModelInspector({ webCtx, now: () => Date.parse('2026-12-26T03:00:00.000Z') });
+  const none = await insp.inspect(null);
+  assert.equal(none.configured, false);
+  assert.equal(none.reason, 'growth-model-not-configured');
+  const good = await insp.inspect({ provider: 'p1', model: 'grant-m', reasoningEffort: 'low' });
+  assert.equal(good.available, true);
+  assert.equal(good.costClass, 'paid');
+  assert.equal(good.costSource, 'trusted-route-metered-grant');
+  const notGranted = await insp.inspect({ provider: 'p1', model: 'free-m' });
+  assert.equal(notGranted.available, true);
+  assert.equal(notGranted.costClass, 'unknown', 'no trusted cost basis => unknown');
+  const badModel = await insp.inspect({ provider: 'p1', model: 'nope' });
+  assert.equal(badModel.available, false);
+  assert.match(badModel.reason, /model-not-in-provider-catalog/);
+  configMode = 'throw';
+  const broken = await insp.inspect({ provider: 'p1', model: 'grant-m' });
+  assert.equal(broken.available, false);
+  assert.match(broken.reason, /model-unavailable/);
+  const badProv = await insp.inspect({ provider: 'nope', model: 'grant-m' });
+  assert.equal(badProv.available, false);
+  assert.match(badProv.reason, /provider-not-registered/);
+});
+
+test('growth model policy: no implicit host default, no silent switch, explicit authorization per cost class, schedule needs unattended approval', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let genArgs = null; let calls = 0;
+  const gen = async (args) => { calls += 1; genArgs = args; return { budgetUsed: 2, items: [], usage: { calls: 2, totalTokens: 10 } }; };
+  gen.requiresPaidModel = true;
+  // inspector reflects the persisted selection (like the real host adapter)
+  const inspector = { async inspect(sel) {
+    if (!sel) return { configured: false, selection: null, available: false, costClass: 'unknown', reason: 'growth-model-not-configured' };
+    if (sel.model === 'missing') return { configured: true, selection: sel, available: false, costClass: 'unknown', reason: 'model-not-in-provider-catalog' };
+    if (sel.model === 'paid-m') return { configured: true, selection: sel, available: true, costClass: 'paid', costSource: 'trusted-route', reason: null };
+    if (sel.model === 'unknown-m') return { configured: true, selection: sel, available: true, costClass: 'unknown', costSource: 'no-basis', reason: null };
+    return { configured: true, selection: sel, available: true, costClass: 'free', costSource: 'trusted-free', reason: null };
+  } };
+  const life = createZyLife({ store, generator: gen, modelInspector: inspector, now: () => Date.parse('2026-12-26T03:00:00.000Z') });
+  // null selection: manual rejected, schedule skipped, zero calls, never falls back to host default
+  await assert.rejects(() => life.explore({ requestId: 'g0' }), (e) => e.code === 'zy/model-not-configured' && e.status === 409);
+  await life.updateSchedule({ mode: 'custom', timeWindow: { startHour: 0, endHour: 24 }, budget: { maxModelUnitsPerDay: 9, maxRunsPerDay: 3 }, custom: { intervalMinutes: 60, maxRunsPerDay: 3, maxItemsPerRun: 2 }, approvals: { paidModel: true, unattendedRun: true } });
+  await store.mutate((d) => { d.schedule.nextRunAt = '2026-12-26T03:00:00.000Z'; });
+  const tick0 = await life.tick();
+  assert.equal(tick0.ran, false);
+  assert.equal(tick0.reason, 'growth-model-not-configured');
+  assert.equal(calls, 0);
+  // invalid model selection stored via PUT is rejected by shape; unavailable model returns clear reason, 0 calls
+  await assert.rejects(() => life.updateSchedule({ growthModelSelection: { provider: 'p', model: 'm', token: 'x' } }), (e) => e.code === 'zy/invalid-request');
+  await life.updateSchedule({ growthModelSelection: { provider: 'p', model: 'missing' } });
+  const stMissing = await life.getSchedule();
+  assert.equal(stMissing.growthModelStatus.available, false);
+  assert.equal(stMissing.growthModelStatus.reason, 'model-not-in-provider-catalog');
+  await assert.rejects(() => life.explore({ requestId: 'g1' }), (e) => e.code === 'zy/model-unavailable');
+  assert.equal(calls, 0);
+  // paid model: manual requires explicit this-time authorization
+  await life.updateSchedule({ growthModelSelection: { provider: 'p', model: 'paid-m' } });
+  const stPaid = await life.getSchedule();
+  assert.equal(stPaid.growthModelStatus.costClass, 'paid');
+  assert.equal(stPaid.growthModelStatus.available, true);
+  await assert.rejects(() => life.explore({ requestId: 'g2' }), (e) => e.code === 'zy/model-authorization-required' && e.status === 409);
+  assert.equal(calls, 0);
+  const paidRun = await life.explore({ requestId: 'g3', authorizePaidModel: true });
+  assert.equal(paidRun.run.result, 'ok');
+  assert.equal(calls, 1);
+  assert.deepEqual(genArgs.modelSelection, { provider: 'p', model: 'paid-m' });
+  assert.equal(paidRun.run.growthModel.selection.model, 'paid-m');
+  assert.equal(paidRun.run.growthModel.costClass, 'paid');
+  assert.equal(paidRun.run.authorization, 'manual-explicit-paid');
+  // unknown cost: requires both explicit flags
+  await life.updateSchedule({ growthModelSelection: { provider: 'p', model: 'unknown-m' } });
+  await assert.rejects(() => life.explore({ requestId: 'g4', authorizePaidModel: true }), (e) => e.code === 'zy/model-cost-unknown');
+  assert.equal(calls, 1);
+  const unknownRun = await life.explore({ requestId: 'g5', authorizePaidModel: true, authorizeUnknownCost: true });
+  assert.equal(unknownRun.run.result, 'ok');
+  assert.equal(genArgs.modelSelection.model, 'unknown-m');
+  assert.equal(unknownRun.run.authorization, 'manual-explicit-unknown-cost');
+  // free model works without paid flags; still limited by per-run cap & schedule quota
+  await life.updateSchedule({ growthModelSelection: { provider: 'p', model: 'free-m' } });
+  const freeRun = await life.explore({ requestId: 'g6' });
+  assert.equal(freeRun.run.result, 'ok');
+  assert.equal(freeRun.run.growthModel.costClass, 'free');
+  assert.equal(freeRun.run.authorization, 'manual-explicit-owner-request');
+  // scheduled paid model requires approvals.paidModel AND approvals.unattendedRun
+  await life.updateSchedule({ growthModelSelection: { provider: 'p', model: 'paid-m' }, approvals: { paidModel: true, unattendedRun: false } });
+  await store.mutate((d) => { d.schedule.nextRunAt = '2026-12-26T03:00:00.000Z'; });
+  const tickNoUnattended = await life.tick();
+  assert.equal(tickNoUnattended.ran, false);
+  assert.equal(tickNoUnattended.reason, 'paid-authorization-required');
+  await life.updateSchedule({ approvals: { paidModel: true, unattendedRun: true } });
+  await store.mutate((d) => { d.schedule.nextRunAt = '2026-12-26T03:00:00.000Z'; });
+  const tickOk = await life.tick();
+  assert.equal(tickOk.ran, true);
+  assert.equal(genArgs.modelSelection.model, 'paid-m');
+  // generator module must no longer read agentDefaultModel (no implicit host default)
+  const src = fs.readFileSync(new URL('../bridge/dsh-go-bridge/lib/zy-life/generator.js', import.meta.url), 'utf8');
+  assert.equal(src.includes("get('agentDefaultModel')"), false);
+  assert.equal(src.includes('resolveSelection'), false);
+});
+
+test('atomic workLink: submitting placeholder + single active link, native-index rescue, unconfirmed vs retriable, unique taskId upsert', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let release; const gate = new Promise((r) => { release = r; });
+  let adapterCalls = 0; let seenNative = [];
+  let behavior = 'normal';
+  const adapter = {
+    async createWork(args) {
+      adapterCalls += 1; seenNative.push(args.nativeRequestId);
+      if (behavior === 'normal') { await gate; return { taskId: 'task-1', status: 'submitted', workSessionId: 'ws-1' }; }
+      if (behavior === 'throw-but-accepted') { throw Object.assign(new Error('network reset'), { code: 'zy/work-unconfirmed' }); }
+      if (behavior === 'unconfirmed') { throw Object.assign(new Error('no accept'), { code: 'zy/work-unconfirmed' }); }
+      if (behavior === 'retriable') { throw Object.assign(new Error('budget temp'), { code: 'zy/work-unavailable' }); }
+      return null;
+    },
+    async findWorkByRequest({ nativeRequestId }) { return behavior === 'throw-but-accepted' ? { taskId: 'task-1', status: 'submitted', workSessionId: 'ws-1', requestId: nativeRequestId } : null; },
+    async getWork() { return { status: 'completed', summary: 'ok' }; },
+  };
+  const life = createZyLife({ store, generator: mockGenerator(), workAdapter: adapter, now: () => Date.parse('2026-12-26T03:00:00.000Z') });
+  const { goal } = await life.createGoal({ title: '原子占位测试目标' });
+  const p1 = life.goalToWork(goal.id, { requestId: 'w-1' });
+  for (let i = 0; i < 50; i += 1) { const d = await store.read(); if (d.workLinks.some((l) => l.status === 'submitting')) break; await new Promise((r) => setTimeout(r, 5)); }
+  let doc = await store.read();
+  assert.equal(doc.workLinks.length, 1);
+  assert.equal(doc.workLinks[0].status, 'submitting');
+  assert.equal(doc.workLinks[0].taskId, null);
+  assert.ok(doc.workLinks[0].nativeRequestId.length >= 8);
+  // concurrent duplicate submits (different requestId) do not create another link or dispatch
+  const dup1 = await life.goalToWork(goal.id, { requestId: 'w-1-dup' });
+  assert.equal(dup1.deduplicated, true);
+  assert.equal(dup1.work.id, doc.workLinks[0].id);
+  assert.equal(dup1.pending, true);
+  assert.equal(adapterCalls, 1);
+  release();
+  const bound = await p1;
+  assert.equal(bound.work.taskId, 'task-1');
+  assert.equal(bound.work.status, 'submitted');
+  doc = await store.read();
+  assert.equal(doc.workLinks.length, 1, 'no duplicate workLink');
+  const g = doc.goals.find((x) => x.id === goal.id);
+  assert.equal(g.works.length, 1);
+  assert.equal(g.works[0].taskId, 'task-1');
+  // same requestId after completion returns same link dedup
+  const again = await life.goalToWork(goal.id, { requestId: 'w-1' });
+  assert.equal(again.deduplicated, true);
+  assert.equal(adapterCalls, 1);
+
+  // rescue: adapter threw unconfirmed but native index already accepted -> bind existing native task, no retry dispatch
+  behavior = 'throw-but-accepted';
+  const { goal: g2 } = await life.createGoal({ title: '救援目标' });
+  const rescued = await life.goalToWork(g2.id, { requestId: 'w-2' });
+  assert.equal(rescued.work.taskId, 'task-1');
+  assert.equal(rescued.deduplicated, false);
+  doc = await store.read();
+  const l2 = doc.workLinks.find((l) => l.refId === g2.id);
+  assert.equal(l2.status, 'submitted');
+  assert.equal(l2.taskId, 'task-1');
+
+  // unconfirmed (not accepted): link marked unconfirmed; retry returns existing unconfirmed, no new dispatch
+  behavior = 'unconfirmed';
+  const { goal: g3 } = await life.createGoal({ title: '未确认目标' });
+  const callsBefore = adapterCalls;
+  await assert.rejects(() => life.goalToWork(g3.id, { requestId: 'w-3' }), (e) => e.code === 'zy/work-unconfirmed');
+  doc = await store.read();
+  const l3 = doc.workLinks.find((l) => l.refId === g3.id);
+  assert.equal(l3.status, 'unconfirmed');
+  const retryUnc = await life.goalToWork(g3.id, { requestId: 'w-3-retry' });
+  assert.equal(retryUnc.deduplicated, true);
+  assert.equal(retryUnc.work.status, 'unconfirmed');
+  assert.equal(adapterCalls, callsBefore + 1, 'unconfirmed link is not blindly re-dispatched');
+
+  // retriable failure: same link reused on retry with same stable native request key
+  behavior = 'retriable';
+  const { goal: g4 } = await life.createGoal({ title: '可重试目标' });
+  await assert.rejects(() => life.goalToWork(g4.id, { requestId: 'w-4' }), (e) => e.code === 'zy/work-unavailable');
+  doc = await store.read();
+  const l4 = doc.workLinks.find((l) => l.refId === g4.id);
+  assert.equal(l4.status, 'failed-retriable');
+  const nativeKey = l4.nativeRequestId;
+  behavior = 'normal';
+  release = () => {};
+  const retried = await life.goalToWork(g4.id, { requestId: 'w-4-retry' });
+  assert.equal(retried.work.id, l4.id, 'retry reuses the same local link');
+  assert.equal(retried.work.taskId, 'task-1');
+  doc = await store.read();
+  assert.equal(doc.workLinks.filter((l) => l.refId === g4.id).length, 1);
+  assert.equal(seenNative[seenNative.length - 1], nativeKey, 'stable native request key reused on retry');
+});
+
+test('chatSessionId must be a real companion Chat session in owner scope; invalid/other-preset is rejected and never fabricated', async () => {
+  const dir = tmp();
+  const nowMs = Date.parse('2026-12-26T03:00:00.000Z');
+  writeSession(dir, { id: 'aaaa1111-0000-4000-8000-000000000001', preset: 'dsh-go-companion', mtimeMs: nowMs - 3600e3, messages: [{ role: 'user', id: 'u1', at: nowMs - 3500e3, text: '真实 companion 对话' }] });
+  writeSession(dir, { id: 'cccc3333-0000-4000-8000-000000000003', preset: 'zy-analysis', mtimeMs: nowMs - 1800e3, messages: [{ role: 'user', id: 'u3', at: nowMs - 1700e3, text: '工作会话' }] });
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let captured = [];
+  const adapter = { async createWork(args) { captured.push(args); return { taskId: 'task-chat', status: 'submitted', workSessionId: 'ws-chat' }; }, async getWork() { return { status: 'completed', summary: 'ok' }; } };
+  const life = createZyLife({ store, generator: mockGenerator(), workAdapter: adapter, dshHome: dir, now: () => nowMs });
+  // valid companion session (with or without 'session-' prefix)
+  const g1 = await life.createGoal({ title: '带真实Chat目标', chatSessionId: 'session-aaaa1111-0000-4000-8000-000000000001' });
+  assert.equal(g1.goal.chatSessionId, 'session-aaaa1111-0000-4000-8000-000000000001');
+  const w1 = await life.goalToWork(g1.goal.id, { requestId: 'cw-1' });
+  assert.equal(captured[0].chatSessionId, 'session-aaaa1111-0000-4000-8000-000000000001');
+  assert.equal(w1.work.chatSessionId, 'session-aaaa1111-0000-4000-8000-000000000001');
+  // work-session preset rejected -> no original Chat, goal chatSessionId null + reason noted, Work still created with synthetic scope
+  const g2 = await life.createGoal({ title: '非Chat会话目标', chatSessionId: 'session-cccc3333-0000-4000-8000-000000000003' });
+  assert.equal(g2.goal.chatSessionId, null);
+  assert.equal(g2.goal.chatRefRejected, 'not-a-companion-chat-session');
+  await life.goalToWork(g2.goal.id, { requestId: 'cw-2' });
+  assert.equal(captured[1].chatSessionId, undefined, 'no fabricated chat ref passed to Work');
+  // non-existent / fake chat id rejected
+  const g3 = await life.createGoal({ title: '假会话目标', chatSessionId: 'chat-demo-1' });
+  assert.equal(g3.goal.chatSessionId, null);
+  assert.equal(g3.goal.chatRefRejected, 'invalid-session-id-format');
+  await life.goalToWork(g3.goal.id, { requestId: 'cw-3' });
+  assert.equal(captured[2].chatSessionId, undefined);
+  // discuss on item with fake chat id: rejected, discuss view notes rejection, item chatSessionId not set
+  const feed = await life.explore({ requestId: 'cw-feed' });
+  const item = feed.items[0];
+  const disc = await life.feedbackFeedItem(item.id, 'discuss', { chatSessionId: 'session-cccc3333-0000-4000-8000-000000000003' });
+  assert.equal(disc.chatSessionId, null);
+  assert.equal(disc.discuss.chatSessionId, null);
+  assert.equal(disc.discuss.chatRefRejected, 'not-a-companion-chat-session');
+});
+
+test('brief quality: structured objective/context/criteria carries user data & constraints to Work; review retry helper + active-agent admission', async () => {
+  const brief = buildWorkBrief({ kind: 'goal', refId: 'goal-1', title: '帮我比较推荐', description: '候选 A ¥480/8GB，候选 B ¥560/16GB，预算 ¥550。后续：帮我比较推荐。' });
+  for (const needle of ['目标 objective', '必要背景 context', '交付要求 criteria', '¥480/8GB', '¥560/16GB', '预算 ¥550', '逐一核对', '不得遗漏', '比较类问题', '硬性筛选条件', '超出预算的方案不得作为推荐首选']) {
+    assert.ok(brief.includes(needle), `brief should include ${needle}`);
+  }
+  assert.ok(brief.length < 2600);
+  // adapter passes the structured brief to muse research (captured) and looks up the row by stable key
+  let capturedInput = null;
+  const museTaskRoutes = {
+    handle: async () => true,
+    index: { get: async (key) => key === `zy-life\u0000${nativeWorkRequestId({ kind: 'goal', refId: 'goal-1', chatSessionId: 'session-real-1' })}` ? { taskId: 'task-brief', work: { sessionId: 'ws-brief' } } : null },
+    research: async (input) => { capturedInput = input; return '已开始后台分析'; },
+  };
+  const webCtx = { get: (name) => name === 'zyResearchBudget' ? { reserve: async () => true } : undefined };
+  const adapter = createMuseWorkAdapter({ webCtx, museTaskRoutes });
+  const reqKey = nativeWorkRequestId({ kind: 'goal', refId: 'goal-1', chatSessionId: 'session-real-1' });
+  const out = await adapter.createWork({ kind: 'goal', refId: 'goal-1', title: '帮我比较推荐', description: '候选 A ¥480/8GB，候选 B ¥560/16GB，预算 ¥550。后续：帮我比较推荐。', chatSessionId: 'session-real-1', nativeRequestId: reqKey });
+  assert.equal(out.taskId, 'task-brief');
+  assert.equal(capturedInput.requestId, reqKey);
+  assert.ok(capturedInput.goal.includes('¥480/8GB') && capturedInput.goal.includes('预算 ¥550'));
+  assert.ok(capturedInput.goal.startsWith('【目标 objective】'));
+  assert.equal(await adapter.findWorkByRequest({ kind: 'goal', refId: 'goal-1', chatSessionId: 'session-real-1', nativeRequestId: reqKey }).then((r) => r.taskId), 'task-brief');
+  assert.equal(await adapter.findWorkByRequest({ kind: 'goal', refId: 'goal-x', chatSessionId: 'session-real-1' }), null);
+
+  // review retry: reuse createReview; inactive chat agent => review stays unset (pending retry), active agent => queued once
+  let active = false; const followups = [];
+  const rows = [{ key: 'k1', taskId: 'task-1', research: true, goal: '比较 A/B', chat: { sessionId: 'chat-1', scope: 'zy-life' }, work: { sessionId: 'ws-1' }, review: undefined, reviewId: null }];
+  const index = {
+    list: async () => rows,
+    mutate: async (fn) => fn({ tasks: rows }),
+  };
+  const liveView = async () => ({ status: 'completed', outcome: 'done', receipt: { summary: 'A 更合适，B 超预算 10 元' } });
+  const ctx = {
+    get(name) {
+      if (name === 'agents') return { get: (sid) => sid === 'chat-1' && active ? { session: { id: 'chat-1' }, model: { current: () => ({ provider: 'p', model: 'm' }) }, followup: (msg) => followups.push(msg) } : undefined };
+      if (name === 'agentPresets') return { presetForSession: () => 'dsh-go-companion' };
+      if (name === 'zyResearchBudget') return { review: async () => true };
+      return undefined;
+    },
+  };
+  const onEnd = createReview(ctx, index, liveView);
+  assert.deepEqual(pendingReviewWorkSessions(rows), ['ws-1']);
+  await onEnd('ws-1');
+  assert.equal(rows[0].review, undefined, 'inactive chat agent: no review admitted yet');
+  assert.equal(followups.length, 0);
+  assert.deepEqual(pendingReviewWorkSessions(rows), ['ws-1'], 'still pending retry');
+  active = true;
+  await onEnd('ws-1');
+  assert.equal(rows[0].review, 'queued');
+  assert.ok(rows[0].reviewId);
+  assert.equal(followups.length, 1);
+  assert.ok(followups[0].content[0].text.includes('比较 A/B') || followups[0].content[0].text.includes('A 更合适'));
+  assert.deepEqual(pendingReviewWorkSessions(rows), [], 'queued row not retried');
+  await onEnd('ws-1');
+  assert.equal(followups.length, 1, 'no duplicate review delivery');
+});

@@ -12,7 +12,7 @@
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
 import {selectAnalysis} from './companion/control-model.js';
-import {createReview,notice} from './companion/control-review.js';
+import {createReview,notice,pendingReviewWorkSessions} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -814,5 +814,22 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return '分析还在进行中。';
   }
 
-  return { handle, index, research, progress, supplement, onEnd:createReview(webCtx,index,liveView) };
+  const reviewEnd = createReview(webCtx, index, liveView);
+  /**
+   * Retry review admission for rows that never got a review state (e.g. Work finished while
+   * the original Chat agent was inactive). Reuses the exact same onEnd/createReview admission
+   * (budget.review gate, one review per row, queued/unconfirmed rows are NOT re-delivered).
+   */
+  async function retryReviews() {
+    let retried = 0;
+    try {
+      const rows = await index.list();
+      for (const workSessionId of pendingReviewWorkSessions(rows)) {
+        retried += 1;
+        try { await reviewEnd(workSessionId); } catch { /* retry next startup/turn */ }
+      }
+    } catch { /* index unavailable */ }
+    return { checked: retried };
+  }
+  return { handle, index, research, progress, supplement, onEnd: reviewEnd, retryReviews };
 }

@@ -214,3 +214,29 @@ export function queryLeakViolation(query, recentContextItems = []) {
   }
   return null;
 }
+
+/**
+ * Verify that a chatSessionId refers to a real companion Chat session under this DSH_HOME
+ * (owner scope) — existing session directory + session header preset is companion Chat.
+ * Never fabricates a session.
+ */
+export function verifyCompanionChatSession({ home, chatSessionId } = {}) {
+  if (!home) return { ok: false, reason: 'no-dsh-home' };
+  const raw = String(chatSessionId ?? '').trim().replace(/^session-/, '');
+  if (!/^[0-9a-fA-F-]{8,72}$/.test(raw)) return { ok: false, reason: 'invalid-session-id-format' };
+  const root = path.join(home, 'sessions');
+  let workspaces = [];
+  try { workspaces = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return { ok: false, reason: 'sessions-storage-unavailable' }; }
+  const dirName = `session-${raw}`;
+  for (const ws of workspaces) {
+    const file = path.join(root, ws.name, dirName, 'session.v4.jsonl.zstd');
+    try {
+      if (!fs.statSync(file).isFile()) continue;
+      const parsed = parseSessionBuffer(fs.readFileSync(file));
+      if (!parsed || !parsed.header) continue;
+      if (!isCompanionChat(parsed.header)) return { ok: false, reason: 'not-a-companion-chat-session' };
+      return { ok: true, sessionId: String(parsed.header.id ?? dirName), preset: String(parsed.header.agentPreset ?? '') };
+    } catch { /* try next workspace */ }
+  }
+  return { ok: false, reason: 'session-not-found-in-owner-scope' };
+}

@@ -57,6 +57,9 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
       budget: { maxRunsPerDay: 6, maxItemsPerRun: 5, maxModelUnitsPerDay: 0 },
       custom: { intervalMinutes: 120, maxRunsPerDay: 6, maxItemsPerRun: 5 },
       approvals: { paidModel: false, externalSideEffects: false, unattendedRun: false },
+      // Independent background model for zy-life growth runs (provider/model only, never secrets).
+      // null means "not configured" — growth runs must not fall back to the host default model.
+      growthModelSelection: null,
       nextRunAt: null,
       lastRunAt: null,
       lastResult: null,

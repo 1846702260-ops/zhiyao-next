@@ -282,15 +282,6 @@ export function createZyLifeGenerator({ webCtx, memosUrl, now = Date.now, warn =
     }
   }
 
-  function resolveSelection() {
-    try {
-      const defaults = webCtx?.get?.('agentDefaultModel');
-      const selection = typeof defaults?.currentSelection === 'function' ? defaults.currentSelection() : undefined;
-      if (selection?.provider && selection?.model) return selection;
-    } catch { /* ignore */ }
-    return null;
-  }
-
   async function callModel({ selection, system, input, maxTokens = 1600, signal, modelState }) {
     const llm = webCtx?.get?.('llm');
     if (!llm || typeof llm.prepareCall !== 'function') throw new Error('宿主 LLM 运行时或 prepareCall 不可用');
@@ -322,7 +313,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, now = Date.now, warn =
     return { text, usage, finishKind: finish?.kind ?? null };
   }
 
-  const generator = async ({ instruction, existingKeys = [], existingTitles = [], goals = [], feedback = { liked: [], disliked: [] }, sources = [], recentContext = [], contextAvailable = false, memoriesQuery = null, maxItems = 5, budgetUnits, trigger = 'manual', nowIso, signal: externalSignal = null } = {}) => {
+  const generator = async ({ instruction, existingKeys = [], existingTitles = [], goals = [], feedback = { liked: [], disliked: [] }, sources = [], recentContext = [], contextAvailable = false, memoriesQuery = null, modelSelection = null, maxItems = 5, budgetUnits, trigger = 'manual', nowIso, signal: externalSignal = null } = {}) => {
     const controller = new AbortController();
     const overall = setTimeout(() => controller.abort(new Error('zy-life generator timeout')), MODEL_TIMEOUT_MS);
     const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
@@ -332,7 +323,16 @@ export function createZyLifeGenerator({ webCtx, memosUrl, now = Date.now, warn =
     const started = Date.now();
     const cleanInstruction = compact(instruction, 1200);
     const activeSources = Array.isArray(sources) ? sources.slice(0, 12) : [];
-    const selection = resolveSelection();
+    // Round 6: the model MUST come from the preflight snapshot (schedule.growthModelSelection).
+    // Never read agentDefaultModel/host default here, never fall back to another provider.
+    const selection = modelSelection && typeof modelSelection.provider === 'string' && typeof modelSelection.model === 'string'
+      ? { provider: modelSelection.provider, model: modelSelection.model, ...(typeof modelSelection.reasoningEffort === 'string' ? { reasoningEffort: modelSelection.reasoningEffort } : {}) }
+      : null;
+    if (!selection) {
+      const err = new Error('未提供已授权的后台模型快照 modelSelection，拒绝隐式使用宿主默认模型');
+      err.zyUsage = { calls: 0, stage: 'pre-call', reason: 'model-not-configured' };
+      throw err;
+    }
     const modelState = {
       calls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
       record(usage) {

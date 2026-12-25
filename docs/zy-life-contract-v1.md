@@ -465,3 +465,49 @@ POST /dsh-go/v1/zy/feed/items/feed-0002/feedback {"action":"like"|"dislike"|"rea
 - 真实竞态：同 requestId 并发等待 26s 返回同一 `run-0003`；不同 requestId 并发 409（details runId=run-0005）；在途 tick=`in-flight`。急停：`run-0006` 中途 abort→`result=cancelled/reason=emergency-stop`、实际 calls=1/tokens 3107、`aborted=true`、produced=0、动态列表不变、预留 `cancelled/actualUnits=1`、急停中手动 409、tick=`emergency-stopped`、resume 恢复。
 - 真崩溃重启：到期定时 `run-0007` 运行中 `kill -9` 宿主，重启后自动对账→`result=failed/reason=interrupted-by-restart`、`budgetUsed=3`（保守上界）、`usage.tokensUnknown=true`、预留 `interrupted/actualUnits=3`、`activeRun=null`、`nextRunAt` 为未来时点、tick=`not-due` 无重放无新 run。
 - 消耗：本轮 7 个 run 共报告 19 次调用、input 44296 / output 21804 / total **66100 tokens**（含调试/竞态真实运行、急停部分消耗 3107、孤儿保守 3 次无 tokens 标注）；Work/模型单价未内置（`estimatedCost=null`）。
+
+## 15. EC0.15 独立后台选模、Chat/Work 闭环与交接（第六轮，2026-12-26）
+
+### 15.1 独立后台选模 `schedule.growthModelSelection`
+- 存储（业务真源 `state.schedule.growthModelSelection`）：`null`（未配置，默认）或 `{provider, model, reasoningEffort?}`；**不持久化密钥**；未知字段/非法格式 → 400 `zy/invalid-request`。
+- 校验与状态：宿主 `ctx.llm.listProviders/listModels/resolveCallConfig` 校验可用性；费用分类仅用可信 host budget（`chatRoutes`/`route` 匹配 + effort 授权 + `meteredGrant/free`），无依据一律 `unknown`。
+- `GET /schedule` / `PUT /schedule` 响应附加：
+```json
+"growthModelSelection":{"provider":"antdigital-maas","model":"deepseek-v4.1-flash-1214"},
+"growthModelStatus":{"configured":true,"selection":{"provider":"antdigital-maas","model":"deepseek-v4.1-flash-1214"},
+  "available":true,"costClass":"paid","costSource":"trusted-route-metered-grant","reason":null,"checkedAt":"..."}
+```
+未配置：`configured:false, available:false, costClass:"unknown", reason:"growth-model-not-configured"`。catalog 能力位 `growth-model-selection`，枚举 `growthModelCostClasses:["free","paid","unknown"]`。
+- **运行快照**：每次探索在原子 preflight 内复核 selection 未被并发修改，并将其与费用/授权/预算一起写入 `run.growthModel = {configured, selection, costClass, costSource, legacyInspector:false}`；预检后配置变更 → 409 `zy/conflict {reason:"growth-model-changed"}`。
+- **不隐式读宿主默认/不暗换**：generator 必须接收 preflight 传入的 `modelSelection`（已移除 `agentDefaultModel`/`resolveSelection`）；Chat/Work 各自选模不受影响。
+- **费用授权矩阵**：
+  | 分类 | 手动探索 | 定时探索 |
+  |---|---|---|
+  | free | 允许（仍受 per-run 3 调用上限与预算/频率约束） | 允许（需 `maxModelUnitsPerDay` 剩余≥2，预扣/实结不变） |
+  | paid | 必须 `authorizePaidModel:true`（本次显式，不写持久批准） | 必须 `approvals.paidModel:true` **且** `approvals.unattendedRun:true` |
+  | unknown | 必须 `authorizePaidModel:true` **且** `authorizeUnknownCost:true` | 同 paid 双批准 |
+- **错误/跳过原因**：手动 409 `zy/model-not-configured`、`zy/model-unavailable`、`zy/model-authorization-required`、`zy/model-cost-unknown`（均 0 模型调用、不切换模型）；定时 skipped run `reason`：`growth-model-not-configured` / `growth-model-unavailable:<why>` / `paid-authorization-required` / `unknown-cost-not-authorized` / `model-budget-exhausted`。
+- 手动探索示例：`POST /feed/explore {"maxItems":2,"authorizePaidModel":true,"requestId":"r6"}` → `run.growthModel.selection` 与 `run.authorization:"manual-explicit-paid"` 可见。
+
+### 15.2 真实 Chat 会话校验（chatSessionId）
+- `feedback discuss`、`feed/to-idea`、`ideas/to-goal`、`goals`、`to-work` 接受 `chatSessionId` 前校验：必须在本 owner `DSH_HOME/sessions` 下存在真实会话文件且 header `agentPreset` 为 companion Chat（`dsh-go-companion*`）；work/standard/不存在/格式非法一律拒绝。
+- 拒绝结果：不落库该 chatRef（`chatSessionId:null`），响应对象带 `chatRefRejected`（如 `invalid-session-id-format`、`not-a-companion-chat-session`、`session-not-found-in-owner-scope`）；discuss 的 `discuss.chatRefRejected` 同样标注；Work 以合成 `zy-life` scope 执行、**不虚构会话、不投递**。旧隔离单测无会话存储时保留 ASCII 兼容（live 宿主强制校验）。
+
+### 15.3 Work 关联原子性与恢复
+- `submitWork`：单次 `store.mutate` 预检创建占位 `workLink{status:"submitting", taskId:null, nativeRequestId:"zylife-<kind>-<refId>-<chatFp>", chatSessionId}` 并登记 idem，再释放锁派单；**同源并发/重复**返回同一 link（`deduplicated:true, pending:true`），不二次派单；`failed-retriable` 重试复用同一 link 与同一原生 requestId；绑定阶段按 `taskId` 唯一 upsert（同源同 kind 重复合并）。
+- 派单异常：先调 `adapter.findWorkByRequest` 查询现有 muse 原生 index（`zy-life\0<requestId>`）；已受理则绑定原任务（救援）；否则 `unconfirmed`（不自动重派，后续重复提交返回既有 unconfirmed）或 `failed-retriable`（可重试），分别返回 502 `zy/work-unconfirmed` / `zy/work-unavailable`。
+
+### 15.4 Brief 质量与 review 自然回写
+- Work brief 采用三段结构：`【目标 objective】/【必要背景 context】/【交付要求 criteria】`；用户原始描述保留（≤1200 字）不丢失数值/约束；criteria 明确**预算上限为硬性筛选条件**：超预算方案不得作首选、必须注明超出金额、推荐须落在满足全部硬约束方案内；资料不足须追问/说明，不得空跑宣称成功；交付≤800 字含来源。
+- review 复用 `control-review.createReview`：新增 `museTaskRoutes.retryReviews()`（宿主 `turn/end` 与启动 5.5s 恢复时调用），仅对 `research && !review` 的 Work 会话重新走同一 admission（budget.review 门控、每行仅一次）；`queued/unconfirmed` 不重复投递、不新建消息队列。隔离宿主无活跃 companion Chat agent 时 `control.review="waiting"`（真实缺口，不伪造已汇报）；活跃 agent 时单测验证 `queued + reviewId` 且不重复。
+
+### 15.5 B17/E 兼容与交接
+- E 读 `GET /schedule` 的 `growthModelSelection/growthModelStatus`：`available:false` → 显示后端选模不可用原因；`costClass=paid|unknown` 时手动探索需显式 `authorizePaidModel:true`（unknown 还需 `authorizeUnknownCost:true`）。B17 无此字段：后台模型未配置时返回 409 `zy/model-not-configured`，可降级提示“请在管理端配置后台模型”；**Chat/Work 常规通道不受影响**。
+- 最小联调：`DSH_ZY_URL=http://127.0.0.1:3080 DSH_ZY_TOKEN=<launch token> node deploy/zy-life/smoke.mjs`（只读检查 catalog/schedule/分页/指令版本，输出 SMOKE OK；不打印 token、不改审批）。隔离启动沿用 §10.4 + `ZY_SEARXNG_URL`（SearXNG 方案包 `deploy/searxng/`，可用 `drill.sh` 启停）。
+- 变更文件：`lib/zy-life/{model-adapter,chat-context,service,generator,work-adapter,routes,store}.js`、`lib/companion/control-review.js`、`lib/muse-tasks.js`、`lib/index.js`、`tests/zy-life.test.mjs`、`deploy/zy-life/smoke.mjs`。回滚：仅回退本候选提交即可；数据新增字段 `schedule.growthModelSelection`、`run.growthModel`、`workLink.{nativeRequestId,submittedAt,boundAt,chatRefRejected}` 均为可选增量，旧状态文件可直接加载（normalizeDoc 补默认 null）。
+
+### 15.6 第六轮隔离验证摘要（`run/host-d-30/{evidence-r6.json,e2e-results-r6.json}`）
+- 单测 **31/31**、隔离演练 **12/12**、真实 HTTP E2E **13/13**、smoke 脚本 SMOKE OK。
+- 真实选模：`PUT /schedule` 配置 `antdigital-maas/deepseek-v4.1-flash-1214` → `available:true, costClass:"paid", costSource:"trusted-route-metered-grant"`；未配置手动 409 `zy/model-not-configured`；未显式授权付费 409 `zy/model-authorization-required`（0 调用）；显式 `authorizePaidModel:true` 真实运行 `run-0001`：3 次调用 10819 tokens、产出 2 条近期动态、`growthModel.costClass=paid`、`authorization=manual-explicit-paid`；定时缺 `unattendedRun` → `run-0002` skipped `paid-authorization-required` 0 调用。
+- 真实 Chat/Work：假 chat id 被拒（`chatSessionId=null, chatRefRejected=invalid-session-id-format`）；真实 companion 会话 `session-0a130b2c-…` 通过校验并绑定 muse 任务行 `chat.sessionId`；Work #1（goal-0002）结论对预算上限表述含糊（“可放宽则 B 否则 A”）→ 强化 brief 硬约束规则后 Work #2（goal-0003，muse-3K5wB6cX5rA1ve-_BxuBV-）正确输出“**推荐候选 A（¥480/8GB）；B ¥560 超出 ¥550 预算 ¥10，不可选**”；完成后自动回写 goal 证据、`feed-0001` 变为 `corrected`【已更正】并保留 revisions；workLink 唯一且含 `nativeRequestId`、真实 chat；muse 行 `control.review="waiting"`（无活跃 Chat agent，未投递，如实标注）。
+- 本轮 zy-life 真实模型消耗：**3 次调用，input 7093 / output 3726 / total 10819 tokens**（手动显式授权本次付费测试额度）；2 个真实 Work 任务记入宿主既有 budget 审计；未新增付费授权、未开启常驻调度（收尾恢复 off + growthModelSelection=null + approvals false）。
