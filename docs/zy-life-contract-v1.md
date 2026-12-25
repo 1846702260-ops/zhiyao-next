@@ -218,3 +218,80 @@ env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u al
 - Work 委派仅覆盖只读研究任务（zy-analysis）；带副作用的 Work 仍走主人既有 Work 流程确认，未自动化。
 - 未复用 D 现有 Chat 复核提示链路（本次由 `work-sync` 取回结果并回写目标/动态）；如需将复核提示回投原 Chat，可后续接 `createReview`。
 - 图片/图表等结构化媒体字段未启用（当前动态为纯文本字段，契约允许后续加可选 `media` 字段，不影响现有字段）。
+
+## 11. 动态质量、自主探索策略与自然回写（第三轮，2026-12-26）
+
+### 11.1 时间与质量字段（zy-life/1 兼容增量字段）
+动态对象新增：
+- `eventAt`（事件发生/发布/更新日期，来源未明确时为 null）、`publishedAt`（文章发布日期）、`fetchedAt`（抓取/阅读时间）、`generatedAt`（生成时间）。抓取时间永不替代事件时间。
+- `freshness`：`fresh`（≤30 天）/`background`（>30 天旧资料）/`unknown-date`（无日期）；`timeNotice` 人类可读时间提示。
+- `verification` 枚举增加 `corrected`（系统更正）；`verificationNote` 记录降级/更正依据。
+- `canonicalUrl`（规范化去重键）、`entity`（核心实体/事件 slug）、`topic`。
+- `terms`（免费 API/优惠类条目的资格/有效期/限制）。
+- `revisions[]`（修订记录：`{at,kind,previous:{title,summary,verification,eventAt},note,taskId?}`）、`correctedAt`、`correctionTaskId`、`chatSessionId`、`progressCount`。
+
+强制规则（服务端校验，模型/外部不可绕过）：
+- 正文引文命中**不等于**已核实：`verified` 仅当存在逐字 quote 且 (`primarySource=true` 或 evidence 含 ≥2 个不同域名交叉来源) 且事件时间可判定；否则降级 `unverified` 并写 `verificationNote`。
+- 旧闻/无日期：事件时间早于 30 天 → `freshness=background`，标题加`【背景·YYYY-MM-DD】`，摘要前置时间提示，`actionSuggestion` 置 null，verification 降级；无日期 → `unknown-date`，含“最新/今日”等时效措辞时前置时间提示并降级。
+- 传闻（`rumor`）摘要若未含“未核实/传闻”字样自动补前缀 `⚠️ 传闻（未核实）：`。
+- 免费 API/额度/优惠类（标题/摘要/topic 命中）必须含 `terms`（≥4 字：资格、有效期/截止、限制），否则该候选丢弃（`filtered['missing-terms']`）。
+- 候选拒绝/过滤原因写入 `run.filtered`（如 `missing-terms`、`low-value`、`disliked-topic`、`duplicate-entity`）。
+
+### 11.2 跨轮去重、进展更新与反馈
+- 去重键：规范化 URL（去 tracking/锚点/www/尾斜杠）+ 标题 hash（`dedupeKey`）；同 `entity` 命中已有条目：仅当 `newProgress=true` 且 `eventAt` 严格更新（>1 天）时更新原条目（追加 `updates(kind=progress)` 与 `revisions(kind=progress)`、更新 `eventAt`），否则计重复。
+- 反馈：`like` 的主题进入下一轮探索自主发现查询（`run.usage.queries` 可见）与模型输入 `feedback.liked`；`dislike` 的主题/实体在下一轮被过滤（`run.dislikedSkipped` / `filtered['disliked-topic']`）。
+- 允许零条：来源不相关/旧闻/重复时 `produced=0` 且 `result=ok`，不为凑数输出。
+
+### 11.3 Work 复核、自动幂等回写与更正
+- 自动回写路径（无需手动 `work-sync`）：
+  1. 宿主 `session/event` → `turn/end`：Work 会话结束当轮即触发 `autoSyncForSession(sessionId)`（短重试仅针对 pending，幂等键 `auto-sync:<taskId>`）；
+  2. 提交 `POST /goals/:id/to-work` 后立即尝试一次幂等结算（覆盖任务提交即终态/漏事件）；
+  3. 宿主启动 4s 后执行一次 `recoverPendingWork()`（覆盖重启丢失事件）；
+  4. 手动 `POST /goals/:id/work-sync` 保留为兜底。
+- 更正：当关联 Work 完成且其来源动态存在时，原动态自动变为 `verification="corrected"`，标题加`【已更正】`，摘要改为`【已更正·YYYY-MM-DD 复核 Work <taskId>】以复核结论为准：…`，`correctedAt/correctionTaskId` 记录；旧标题/摘要/核验/时间保存在 `revisions(kind=work-correction).previous`，原来源保留；`status.read=false` 提醒重读。
+- 证据：目标写入 `evidence(kind=work, taskId, text)`，`stage→review`（不自动 mark completed）。
+- `workLink` 新增 `workSessionId` 与 `chatSessionId`。
+- 未完成限制：隔离宿主无活跃的真实 `dsh-go-companion` Chat agent，故 Chat 侧复核提示（既有 `createReview` 投递给原 Chat）未在真实 Chat 中实测；已验证任务行 `chat.sessionId` 绑定真实 `chatSessionId`、事件/恢复回写到目标/动态与 `discuss` 上下文链路。无原 Chat 时使用合成 scope，不虚构会话、不投递。
+
+### 11.4 预算预留与实际记账
+- 每次探索在调用生成器前写入 `reservations[]`：`{id, at, trigger, reservedUnits:1, status:'reserved'}`；调用后结算：
+  - 成功：`status='settled'`，`actualUnits=usage.calls`，记录 input/output/total tokens；
+  - 失败（模型已调用/未知）：`status='consumed-failed'`，按已报告 `calls` 计（缺省 1），记录可得 tokens；
+  - 调用前失败（如搜索无来源）：`calls=0`，`actualUnits=0`。
+- `run.usage` 与 `reservations` 共同构成完整消耗记录（含失败）。
+
+### 11.5 富媒体契约
+- `catalog.media = { supported:false, note:… }`：zy-life/1 **明确不支持**媒体字段产出；动态仅文本+来源+证据+时间字段。E 端忽略可选 media 即可；未来若启用将作为兼容附加字段（仅真实可访问素材/可靠数据）。
+
+### 11.6 E 接入示例
+```http
+# 1) 列表（含 freshness/verification/修正）
+GET /dsh-go/v1/zy/feed/items?limit=20&status=unread
+
+# 2) 讨论：把原帖+核验+证据带入 Chat
+POST /dsh-go/v1/zy/feed/items/feed-0001/feedback
+{"action":"discuss","chatSessionId":"<当前Chat会话ID>"}
+→ { item: { discuss: { feedItemId, contextRef:{kind:"feed_item",id,url,verification}, post:{title,summary,whyCreated,freshness,eventAt,timeNotice}, evidence, chatSessionId } } }
+
+# 3) 立即开始：转点子→目标→真实 Work（带原 Chat 关联）
+POST /dsh-go/v1/zy/feed/items/feed-0001/to-idea  {"requestId":"r1","chatSessionId":"<ChatID>"}
+POST /dsh-go/v1/zy/ideas/idea-0001/to-goal   {"requestId":"r2"}
+POST /dsh-go/v1/zy/goals/goal-0001/to-work   {"requestId":"r3"}
+# 返回 work { taskId, workSessionId, chatSessionId, status }
+# 完成后由 turn/end 事件 / 提交后即时结算 / 重启恢复 自动幂等回写；
+# 轮询目标与动态即可看到 evidence(kind=work) 与 verification="corrected" 更正。
+
+# 4) 兜底手动同步
+POST /dsh-go/v1/zy/goals/goal-0001/work-sync {"taskId":"muse-…"}
+
+# 5) 反馈
+POST /dsh-go/v1/zy/feed/items/feed-0002/feedback {"action":"dislike"}   # 下轮过滤同主题
+POST /dsh-go/v1/zy/feed/items/feed-0001/feedback {"action":"like"}      # 进入下轮探索方向
+```
+E 端展示建议：`freshness=background` 显示日期与“背景”标签；`verification=corrected` 显示【已更正】徽标并用 `revisions[0].previous` 提供“查看原内容”；`unverified` 显示未核实；`rumor` 显示传闻；无 `terms` 的免费类条目不会出现。
+
+### 11.7 第三轮隔离验证摘要（`run/host-d-30/evidence-r3.json`、`e2e-results-r3.json`）
+- 单测 `zy-life.test.mjs` 16/16；隔离演练 12/12；真实 HTTP 断言 14/14。
+- 真实探索（新 owner 状态）：`run-0001` 产出 1 条旧闻 `feed-0001` → 模型自标“2026-07-29 发布，非近期”，服务判定 `background` + `【背景·2026-07-29】` + 降级 unverified + action=null；`run-0003` 产出近期 `feed-0002`（阳江今日天气，高德页面逐字 quote，whyCreated 引用 MemOS 回忆“此前也查过阳江天气”）；`run-0002/0004` 因来源泛化模型按规则输出 0 条（允许零条）；`run-0005` 验证点赞反馈 → 下一轮 `queries=['阳江新闻','科技热点新闻','开源ai']`。
+- 真实 Work 自动闭环：`goal-0001 → Work muse-37GfIxk3qdWg5ZcWDKPQP8`（由启动恢复自动结算）使 `feed-0001` 变为 `corrected` + `【已更正】…` + 摘要更正 + `revisions[0].previous.title` 保留 `【背景·2026-07-29】…`；`goal-0002（chatSessionId=chat-demo-2）→ Work muse-W7wXvUpXqXYpDxBzeofMmY` 由 **turn/end 事件自动回写**（未手动 work-sync）：目标写入 work 证据，`feed-0002` 变为 `corrected` 并保留修订；muse 任务行 `chat.sessionId=chat-demo-2`。
+- 消耗（本轮新 owner 状态）：真实模型调用 5 次，input 12436 / output 4413 / total **16849 tokens**（含空数组/低价值过滤跑次），`reservations` 均结算；Work 任务 2 个走既有预算审计；调度默认 `off`、approvals 全 false。

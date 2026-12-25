@@ -77,10 +77,18 @@ export const CATALOG = Object.freeze({
   contract: CONTRACT,
   capabilities: [
     'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
+    'feed-quality-time', 'feed-corrections', 'feed-dedup-semantic',
     'ideas', 'ideas-to-goal', 'ideas-to-work',
-    'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-links',
+    'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-auto-sync', 'work-links',
     'schedule',
   ],
+  media: {
+    supported: false,
+    note: 'zy-life/1 本轮不产出图片/图表等媒体字段；动态仅含文本、来源、证据与时间字段。E 端可忽略可选 media 字段，未来若启用将作为兼容的附加字段（仅真实可访问素材/可靠数据）。',
+  },
+  editing: {
+    corrections: 'Work 复核发现错误时，原动态自动变为 verification="corrected"，标题加【已更正】，摘要改写为更正版，旧内容保存在 revisions 与 updates。',
+  },
   enums: {
     feedVerifications: FEED_VERIFICATIONS,
     feedActions: FEED_ACTIONS,
@@ -185,13 +193,13 @@ export function createZyLifeRoutes(webCtx, deps) {
         if (action === 'feedback') {
           if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
           const body = await readJson(req);
-          const item = await svc.feedbackFeedItem(id, body.action);
+          const item = await svc.feedbackFeedItem(id, body.action, { chatSessionId: body.chatSessionId });
           send(res, 200, { v: 1, item });
           return true;
         }
         if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
         const body = await readJson(req);
-        const out = await svc.feedItemToIdea(id, { requestId: requestIdOf(req, body) });
+        const out = await svc.feedItemToIdea(id, { requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId });
         send(res, out.deduplicated ? 200 : 201, { v: 1, idea: out.idea, deduplicated: out.deduplicated });
         return true;
       }
@@ -208,7 +216,7 @@ export function createZyLifeRoutes(webCtx, deps) {
           const body = await readJson(req);
           const out = await svc.createIdea({
             title: body.title, description: body.description, source: body.source,
-            relatedFeedId: body.relatedFeedId, requestId: requestIdOf(req, body),
+            relatedFeedId: body.relatedFeedId, chatSessionId: body.chatSessionId, requestId: requestIdOf(req, body),
           });
           send(res, out.deduplicated ? 200 : 201, { v: 1, idea: out.idea, deduplicated: out.deduplicated });
           return true;
@@ -232,11 +240,11 @@ export function createZyLifeRoutes(webCtx, deps) {
         if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
         const body = await readJson(req);
         if (action === 'to-goal') {
-          const out = await svc.ideaToGoal(id, { requestId: requestIdOf(req, body), title: body.title, important: body.important === true });
+          const out = await svc.ideaToGoal(id, { requestId: requestIdOf(req, body), title: body.title, important: body.important === true, chatSessionId: body.chatSessionId });
           send(res, out.deduplicated ? 200 : 201, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
           return true;
         }
-        const out = await svc.ideaToWork(id, { requestId: requestIdOf(req, body) });
+        const out = await svc.ideaToWork(id, { requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId });
         send(res, out.deduplicated ? 200 : 201, { v: 1, work: out.work, deduplicated: out.deduplicated });
         return true;
       }
@@ -254,7 +262,7 @@ export function createZyLifeRoutes(webCtx, deps) {
           const out = await svc.createGoal({
             title: body.title, description: body.description, category: body.category,
             nextStep: body.nextStep, important: body.important === true, source: body.source,
-            requestId: requestIdOf(req, body),
+            chatSessionId: body.chatSessionId, requestId: requestIdOf(req, body),
           });
           send(res, out.deduplicated ? 200 : 201, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
           return true;
@@ -304,8 +312,16 @@ export function createZyLifeRoutes(webCtx, deps) {
           send(res, 200, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
           return true;
         }
-        const out = await svc.goalToWork(id, { requestId: requestIdOf(req, body) });
+        const out = await svc.goalToWork(id, { requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId });
         send(res, out.deduplicated ? 200 : 201, { v: 1, work: out.work, deduplicated: out.deduplicated });
+        // Reliable immediate writeback attempt: if the task is already terminal (or the
+        // session turn ended before we observed it), settle it idempotently once.
+        if (out.work?.taskId) {
+          const taskId = out.work.taskId;
+          setImmediate(() => {
+            svc.syncWorkOutcome({ goalId: id, taskId, requestId: `auto-sync:${taskId}` }).catch(() => {});
+          });
+        }
         return true;
       }
 
@@ -362,6 +378,51 @@ export function createZyLifeRoutes(webCtx, deps) {
     }
   }
 
+  /** Called by the host on session/event turn/end so completed Work writes back automatically. */
+  async function onSessionTurnEnd(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1_200 * attempt));
+      let pending = 0;
+      for (const svc of services.values()) {
+        try {
+          const out = await svc.autoSyncForSession(sessionId);
+          if (typeof out?.pending === 'number' && out.pending > 0) pending += out.pending;
+        } catch { /* retry via GET/work-sync or startup recovery */ }
+      }
+      if (pending === 0) break;
+    }
+  }
+
+  /** Startup recovery: poll pending goal Work links once (idempotent). */
+  async function recover() {
+    for (const svc of services.values()) {
+      try { await svc.recoverPendingWork(); } catch { /* ignore */ }
+    }
+  }
+
+  // Eagerly create the default/owner service so turn/end hooks and recovery work even
+  // before the first HTTP request arrives.
+  if (!service) {
+    try { serviceFor('owner'); } catch { /* storage unavailable; requests will surface it */ }
+  }
+
+  // Existing host event stream: a Work session finishing a turn triggers automatic,
+  // idempotent outcome writeback (no extra timer/poller/scheduler).
+  if (typeof webCtx?.on === 'function') {
+    try {
+      webCtx.on('session/event', (session, event) => {
+        if (event?.type !== 'turn/end') return;
+        const sid = typeof session === 'string' ? session : session?.id;
+        if (typeof sid !== 'string' || sid.length === 0) return;
+        setImmediate(() => { void onSessionTurnEnd(sid); });
+      });
+    } catch { /* older host without lifecycle event */ }
+  }
+
+  const recoveryTimer = setTimeout(() => { void recover(); }, deps.recoveryDelayMs ?? 4_000);
+  recoveryTimer.unref?.();
+
   // Background scheduler tick for live hosts. unref so it never keeps a process alive.
   const tickIntervalMs = deps.tickIntervalMs ?? 60_000;
   let timer = null;
@@ -374,5 +435,11 @@ export function createZyLifeRoutes(webCtx, deps) {
     timer.unref?.();
   }
 
-  return { handle, services, dispose() { if (timer) clearInterval(timer); } };
+  return {
+    handle, services, onSessionTurnEnd, recover,
+    dispose() {
+      if (timer) clearInterval(timer);
+      clearTimeout(recoveryTimer);
+    },
+  };
 }

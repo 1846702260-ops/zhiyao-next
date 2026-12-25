@@ -13,7 +13,7 @@ import { invalid, notFound, conflict, unsupported, fail } from './errors.js';
 export const CONTRACT = 'zy-life/1';
 export const ROOT = '/dsh-go/v1/zy';
 
-export const FEED_VERIFICATIONS = ['verified', 'unverified', 'rumor'];
+export const FEED_VERIFICATIONS = ['verified', 'unverified', 'rumor', 'corrected'];
 export const FEED_ACTIONS = ['read', 'like', 'dislike', 'discuss'];
 export const IDEA_STATUSES = ['open', 'adopted', 'parked', 'converted', 'archived'];
 export const IDEA_MANUAL_STATUSES = ['open', 'adopted', 'parked', 'archived'];
@@ -35,6 +35,12 @@ const CST_OFFSET_MS = 8 * 60 * 60 * 1000;
 const MAX_INSTRUCTION_CHARS = 2000;
 // Candidates scored below this are treated as low-value noise and dropped.
 export const MIN_VALUE_SCORE = 0.3;
+// Event/publish dates older than this are "background" (must be dated explicitly).
+export const STALE_DAYS = 30;
+// Statement-date keywords that must not appear on undated/stale items as if fresh.
+const FRESH_CLAIM_RE = /(刚刚|今天|今日|昨日|昨天|本周|最新发布|newly released|just released)/i;
+const FREE_TERMS_RE = /(免费\s*(API|api|额度|调用|模型|套餐|试用|领取|资源)|限免|优惠|折扣|白嫖)/;
+const RUMOR_WORDS_RE = /(未核实|传闻|据说|小道消息|待证实)/;
 
 // ---------------------------------------------------------------- utilities
 
@@ -56,6 +62,14 @@ function optionalText(value, name, max) {
   const text = value.trim();
   if (text.length > max) invalid(`${name} 超过最大长度 ${max}`);
   return text;
+}
+
+function optionalChatRef(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > 200 || !/^[\x21-\x7e]+$/.test(value)) {
+    invalid('chatSessionId 需为 1–200 位可见 ASCII（真实 Chat 会话 ID）');
+  }
+  return value;
 }
 
 function requireUrl(value, name) {
@@ -88,6 +102,59 @@ function page(items, { cursor, limit = 20 } = {}) {
 
 const normalizeKey = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 const dedupeKeyOf = (title, url) => createHash('sha256').update(`${normalizeKey(title)}|${url ?? ''}`).digest('hex').slice(0, 24);
+
+// Normalized URL for cross-round dedupe: drop tracking params, fragment, trailing slash, www.
+function canonicalUrlOf(rawUrl) {
+  try {
+    const url = new URL(String(rawUrl));
+    const drop = new Set(['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'spm', 'from', 'share_token', 'fbclid', 'gclid']);
+    for (const key of [...url.searchParams.keys()]) {
+      if (drop.has(key.toLowerCase()) || key.toLowerCase().startsWith('utm_')) url.searchParams.delete(key);
+    }
+    url.hash = '';
+    url.hostname = url.hostname.toLowerCase().replace(/^www\./, '');
+    let pathname = url.pathname.replace(/\/+$/, '');
+    return `${url.protocol}//${url.hostname}${url.port ? `:${url.port}` : ''}${pathname}${url.search ? `?${url.searchParams.toString()}` : ''}`;
+  } catch {
+    return String(rawUrl ?? '').trim();
+  }
+}
+
+function domainOf(rawUrl) {
+  try { return new URL(String(rawUrl)).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
+}
+
+function parseDateMs(value) {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function dateOnly(ms) {
+  const d = new Date(ms + CST_OFFSET_MS);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Decide freshness & a human time notice from event/publish date. */
+function freshnessOf({ eventAt, publishedAt }, nowMs) {
+  const eventMs = parseDateMs(eventAt) ?? parseDateMs(publishedAt);
+  if (eventMs === null) {
+    return { freshness: 'unknown-date', timeNotice: '来源未给出可核实的发布/事件时间，时效未确认。', eventMs: null };
+  }
+  const ageDays = Math.floor((nowMs - eventMs) / 86400e3);
+  if (ageDays > STALE_DAYS) {
+    const months = Math.max(1, Math.round(ageDays / 30));
+    return {
+      freshness: 'background',
+      timeNotice: `事件/发布时间 ${dateOnly(eventMs)}（距生成约 ${months} 个月），仅为背景资料，不代表近期新进展。`,
+      eventMs,
+    };
+  }
+  if (ageDays < -1) {
+    return { freshness: 'unknown-date', timeNotice: `来源时间 ${dateOnly(eventMs)} 晚于当前时间，时间待核。`, eventMs };
+  }
+  return { freshness: 'fresh', timeNotice: `时间 ${dateOnly(eventMs)}（约 ${Math.max(0, ageDays)} 天内）。`, eventMs };
+}
 
 function normalizeUsage(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -227,10 +294,10 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
 
   // ------------------------------------------------------------ feed: items & exploration
 
-  function sanitizeCandidate(candidate, { minValueScore = MIN_VALUE_SCORE } = {}) {
+  function sanitizeCandidate(candidate, { minValueScore = MIN_VALUE_SCORE, nowMs = now() } = {}) {
     if (candidate === null || typeof candidate !== 'object') return { ok: false, reason: 'not-object' };
-    const title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
-    const summary = typeof candidate.summary === 'string' ? candidate.summary.trim() : '';
+    let title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
+    let summary = typeof candidate.summary === 'string' ? candidate.summary.trim() : '';
     const whyCreated = typeof candidate.whyCreated === 'string' ? candidate.whyCreated.trim() : '';
     if (title.length === 0 || title.length > 140) return { ok: false, reason: 'invalid-title' };
     if (summary.length < 5 || summary.length > 600) return { ok: false, reason: 'invalid-summary' };
@@ -240,10 +307,11 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     }
     let url;
     try { url = requireUrl(candidate.source?.url, 'source.url'); } catch { return { ok: false, reason: 'invalid-source-url' }; }
+    const canonicalUrl = canonicalUrlOf(url);
     const sourceTitle = typeof candidate.source?.title === 'string' ? candidate.source.title.trim().slice(0, 160) : '';
-    const publishedAt = typeof candidate.source?.publishedAt === 'string' && !Number.isNaN(Date.parse(candidate.source.publishedAt))
-      ? iso(Date.parse(candidate.source.publishedAt)) : null;
-    const verification = FEED_VERIFICATIONS.includes(candidate.verification) ? candidate.verification : 'unverified';
+    const publishedAt = parseDateMs(candidate.source?.publishedAt) !== null ? iso(parseDateMs(candidate.source.publishedAt)) : null;
+    const eventAt = parseDateMs(candidate.eventAt) !== null ? iso(parseDateMs(candidate.eventAt)) : null;
+    const originalTitle = title.slice(0, 140);
     const evidenceRaw = Array.isArray(candidate.evidence) ? candidate.evidence : [];
     const evidence = evidenceRaw
       .map((entry) => (typeof entry === 'string' ? { ref: entry.trim(), quote: null } : entry))
@@ -254,8 +322,48 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         quote: typeof entry.quote === 'string' && entry.quote.trim().length > 0 ? entry.quote.trim().slice(0, 500) : null,
       }));
     if (evidence.length === 0) return { ok: false, reason: 'missing-evidence' };
+    const topic = typeof candidate.topic === 'string' ? candidate.topic.trim().toLowerCase().slice(0, 40) : '';
+    const entity = typeof candidate.entity === 'string' ? candidate.entity.trim().toLowerCase().replace(/\s+/g, '-').slice(0, 60) : '';
+    const evidenceDomains = new Set(evidence.map((entry) => domainOf(entry.ref)).filter(Boolean));
+    const hasQuote = evidence.some((entry) => entry.quote !== null);
+    const crossVerified = evidenceDomains.size >= 2;
+    const primarySource = candidate.primarySource === true;
+    const fresh = freshnessOf({ eventAt, publishedAt }, nowMs);
+
+    // Free API / discount claims must state eligibility, expiry and limits; otherwise not pushed.
+    let terms = null;
+    if (FREE_TERMS_RE.test(`${originalTitle} ${summary} ${topic}`)) {
+      const raw = candidate.terms;
+      const text = typeof raw === 'string' ? raw.trim()
+        : raw && typeof raw === 'object' ? [raw.eligibility, raw.expiry, raw.limits].filter((v) => typeof v === 'string' && v.trim() !== '').join('；') : '';
+      if (text.length < 4) return { ok: false, reason: 'missing-terms' };
+      terms = text.slice(0, 200);
+    }
+
+    let verification = ['verified', 'unverified', 'rumor'].includes(candidate.verification) ? candidate.verification : 'unverified';
+    let verificationNote = null;
+    if (verification === 'verified') {
+      if (!hasQuote) { verification = 'unverified'; verificationNote = '无正文逐字引文，降级为未核实'; }
+      else if (!(primarySource || crossVerified)) { verification = 'unverified'; verificationNote = '仅单一非官方来源且无交叉核验；引文命中不等于事实已核实'; }
+      else if (fresh.eventMs === null) { verification = 'unverified'; verificationNote = '缺少事件/发布时间，无法确认时效'; }
+    }
+    if (verification === 'rumor' && !RUMOR_WORDS_RE.test(`${originalTitle} ${summary}`)) {
+      summary = `⚠️ 传闻（未核实）：${summary}`.slice(0, 600);
+    }
+    // Stale or undated material is never presented as fresh news.
+    if (fresh.freshness === 'background') {
+      if (verification === 'verified') { verification = 'unverified'; verificationNote = `${fresh.timeNotice}`; }
+      summary = `【${fresh.timeNotice}】${summary}`.slice(0, 600);
+      title = `【背景·${dateOnly(fresh.eventMs)}】${originalTitle}`.slice(0, 140);
+    } else if (fresh.freshness === 'unknown-date') {
+      if (verification === 'verified') { verification = 'unverified'; verificationNote = fresh.timeNotice; }
+    }
+    if (FRESH_CLAIM_RE.test(`${originalTitle} ${summary}`) && fresh.freshness !== 'fresh') {
+      if (verification === 'verified') { verification = 'unverified'; verificationNote = verificationNote ?? '含时效性措辞但事件时间未确认或已过期'; }
+      if (fresh.freshness === 'unknown-date') summary = `【${fresh.timeNotice}】${summary}`.slice(0, 600);
+    }
     let actionSuggestion = null;
-    if (candidate.actionSuggestion && typeof candidate.actionSuggestion === 'object') {
+    if (fresh.freshness !== 'background' && candidate.actionSuggestion && typeof candidate.actionSuggestion === 'object') {
       const label = typeof candidate.actionSuggestion.label === 'string' ? candidate.actionSuggestion.label.trim().slice(0, 40) : '';
       const kind = candidate.actionSuggestion.kind === 'start' ? 'start' : candidate.actionSuggestion.kind === 'discuss' ? 'discuss' : null;
       if (label.length > 0 && kind) actionSuggestion = { label, kind };
@@ -263,14 +371,26 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return {
       ok: true,
       value: {
-        title: title.slice(0, 140),
-        summary: summary.slice(0, 600),
+        title,
+        summary,
         whyCreated: whyCreated.slice(0, 400),
         source: { url, title: sourceTitle, publishedAt },
+        canonicalUrl,
+        eventAt,
+        publishedAt,
+        fetchedAt: iso(nowMs),
+        freshness: fresh.freshness,
+        timeNotice: fresh.timeNotice,
         verification,
+        verificationNote,
         evidence,
         actionSuggestion,
-        dedupeKey: dedupeKeyOf(title, url),
+        terms,
+        topic,
+        entity,
+        newProgress: candidate.newProgress === true,
+        primarySource,
+        dedupeKey: dedupeKeyOf(originalTitle, canonicalUrl),
       },
     };
   }
@@ -283,10 +403,25 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       summary: value.summary,
       whyCreated: value.whyCreated,
       source: value.source,
+      canonicalUrl: value.canonicalUrl,
+      eventAt: value.eventAt,
+      publishedAt: value.publishedAt,
+      fetchedAt: value.fetchedAt,
+      generatedAt: at,
+      freshness: value.freshness,
+      timeNotice: value.timeNotice,
       verification: value.verification,
+      verificationNote: value.verificationNote,
       evidence: value.evidence,
+      terms: value.terms,
+      topic: value.topic,
+      entity: value.entity,
       actionSuggestion: value.actionSuggestion,
       dedupeKey: value.dedupeKey,
+      revisions: [],
+      correctedAt: null,
+      correctionTaskId: null,
+      chatSessionId: null,
       createdAt: at,
       updatedAt: at,
       status: { read: false, feedback: null, discussed: false },
@@ -325,6 +460,16 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     const existingKeys = new Set(pre.feedItems.map((i) => i.dedupeKey));
     const existingTitles = pre.feedItems.slice(0, 30).map((i) => i.title);
     const instruction = pre.feedInstruction.text || DEFAULT_FEED_INSTRUCTION;
+    const activeGoals = pre.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({
+      title: String(g.title ?? '').slice(0, 60), nextStep: String(g.nextStep ?? '').slice(0, 80), stage: g.stage,
+    }));
+    const likedItems = pre.feedItems.filter((i) => i.status?.feedback === 'like');
+    const dislikedItems = pre.feedItems.filter((i) => i.status?.feedback === 'dislike');
+    const topicKeyOf = (item) => String(item.topic || item.entity || '').trim().toLowerCase();
+    const feedbackContext = {
+      liked: [...new Set(likedItems.map((i) => topicKeyOf(i) || i.title).filter(Boolean).map((s) => String(s).slice(0, 40)))].slice(0, 5),
+      disliked: [...new Set(dislikedItems.map((i) => topicKeyOf(i) || i.title).filter(Boolean).map((s) => String(s).slice(0, 40)))].slice(0, 5),
+    };
 
     if (trigger === 'schedule' && generator.requiresPaidModel === true && pre.schedule.approvals?.paidModel !== true) {
       const skipped = await store.mutate((doc) => {
@@ -352,18 +497,35 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       return { run: skipped, items: [], skipped: 'paid-model-not-approved' };
     }
 
+    // Reserve budget before the generator call; settle with actual usage afterwards.
+    const reservationId = await store.mutate((doc) => {
+      doc.counters.reservation = (doc.counters.reservation ?? 0) + 1;
+      const rid = `resv-${pad(doc.counters.reservation)}`;
+      doc.reservations = [{ id: rid, at: iso(now()), trigger, reservedUnits: 1, status: 'reserved' }, ...(doc.reservations ?? [])].slice(0, 200);
+      return rid;
+    });
+    const settleReservation = (doc, fields) => {
+      const entry = (doc.reservations ?? []).find((r) => r.id === reservationId);
+      if (entry) Object.assign(entry, fields);
+    };
+
     let produced;
     try {
       produced = await generator({
         instruction,
         existingKeys: [...existingKeys],
         existingTitles,
+        goals: activeGoals,
+        feedback: feedbackContext,
         maxItems: limitItems,
         budgetUnits: unitsRemaining,
         trigger,
         now: now(),
+        nowIso: iso(now()),
       });
     } catch (error) {
+      const failureUsage = normalizeUsage(error?.zyUsage);
+      const failedUnits = failureUsage && Number.isFinite(failureUsage.calls) ? Math.max(0, failureUsage.calls) : 1;
       const failed = await store.mutate((doc) => {
         doc.counters.run += 1;
         const run = {
@@ -378,11 +540,20 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           produced: 0,
           duplicates: 0,
           invalid: 0,
-          budgetUsed: 0,
+          budgetUsed: failedUnits,
+          ...(failureUsage ? { usage: failureUsage } : {}),
           itemIds: [],
         };
         doc.runs.unshift(run);
         doc.runs = doc.runs.slice(0, 200);
+        settleReservation(doc, {
+          status: 'consumed-failed',
+          actualUnits: failedUnits,
+          inputTokens: failureUsage?.inputTokens ?? null,
+          outputTokens: failureUsage?.outputTokens ?? null,
+          totalTokens: failureUsage?.totalTokens ?? null,
+          runId: run.id,
+        });
         if (requestId) doc.idem[requestId] = { kind: 'explore', id: run.id, at: iso(now()) };
         doc.schedule.lastResult = { runId: run.id, result: 'failed', reason: 'generator-error', at: run.at };
         return run;
@@ -404,20 +575,59 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         }
       }
       const at = iso(now());
+      const nowMs = Date.parse(at);
       const keys = new Set(doc.feedItems.map((i) => i.dedupeKey));
+      const byCanonical = new Map(doc.feedItems.filter((i) => i.canonicalUrl).map((i) => [i.canonicalUrl, i]));
+      const byEntity = new Map(doc.feedItems.filter((i) => i.entity).map((i) => [i.entity, i]));
+      const dislikedKeys = new Set(doc.feedItems.filter((i) => i.status?.feedback === 'dislike')
+        .flatMap((i) => [i.topic, i.entity].filter(Boolean).map((s) => String(s).toLowerCase())));
       const created = [];
+      const updatedItemIds = [];
       let duplicates = 0;
       let invalidCount = 0;
       let overLimit = 0;
+      let dislikedSkipped = 0;
+      let progressUpdated = 0;
+      const filtered = {};
       if (!overBudget) {
         for (const candidate of rawCandidates) {
           if (created.length >= limitItems) { overLimit += 1; continue; }
-          const verdict = sanitizeCandidate(candidate);
-          if (!verdict.ok) { invalidCount += 1; continue; }
-          if (keys.has(verdict.value.dedupeKey)) { duplicates += 1; continue; }
-          keys.add(verdict.value.dedupeKey);
-          const item = buildItem(doc, verdict.value, at);
+          const verdict = sanitizeCandidate(candidate, { nowMs });
+          if (!verdict.ok) { invalidCount += 1; filtered[verdict.reason] = (filtered[verdict.reason] ?? 0) + 1; continue; }
+          const value = verdict.value;
+          if ((value.topic && dislikedKeys.has(value.topic)) || (value.entity && dislikedKeys.has(value.entity))) {
+            dislikedSkipped += 1;
+            filtered['disliked-topic'] = (filtered['disliked-topic'] ?? 0) + 1;
+            continue;
+          }
+          if (keys.has(value.dedupeKey) || (value.canonicalUrl && byCanonical.has(value.canonicalUrl))) {
+            duplicates += 1;
+            continue;
+          }
+          const existing = value.entity ? byEntity.get(value.entity) : undefined;
+          if (existing) {
+            const existingEvent = parseDateMs(existing.eventAt) ?? parseDateMs(existing.publishedAt);
+            const newEvent = parseDateMs(value.eventAt) ?? parseDateMs(value.publishedAt);
+            const newer = newEvent !== null && (existingEvent === null || newEvent > existingEvent + 86400e3);
+            if (value.newProgress && newer) {
+              existing.updates.unshift({ at, kind: 'progress', text: value.summary.slice(0, 200), source: value.source.url, eventAt: value.eventAt ?? value.publishedAt ?? null });
+              existing.revisions.push({ at, kind: 'progress', previous: { title: existing.title, summary: existing.summary, eventAt: existing.eventAt }, note: value.whyCreated });
+              existing.eventAt = value.eventAt ?? existing.eventAt;
+              existing.updatedAt = at;
+              existing.progressCount = (existing.progressCount ?? 0) + 1;
+              if (!updatedItemIds.includes(existing.id)) updatedItemIds.push(existing.id);
+              progressUpdated += 1;
+            } else {
+              duplicates += 1;
+              filtered['duplicate-entity'] = (filtered['duplicate-entity'] ?? 0) + 1;
+            }
+            continue;
+          }
+          keys.add(value.dedupeKey);
+          if (value.canonicalUrl) byCanonical.set(value.canonicalUrl, null);
+          const item = buildItem(doc, value, at);
           item.runId = null; // filled after run id is known
+          if (value.entity) byEntity.set(value.entity, item);
           created.push(item);
         }
       }
@@ -437,15 +647,27 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         requestId: requestId ?? null,
         candidateCount: rawCandidates.length,
         produced: created.length,
+        updated: progressUpdated,
+        updatedItemIds,
         duplicates,
         invalid: invalidCount,
         overLimit,
+        dislikedSkipped,
+        filtered,
         budgetUsed,
         ...(usageRecord ? { usage: usageRecord } : {}),
         itemIds: created.map((i) => i.id),
       };
       doc.runs.unshift(run);
       doc.runs = doc.runs.slice(0, 200);
+      settleReservation(doc, {
+        status: overBudget ? 'rejected' : 'settled',
+        actualUnits: usageRecord?.calls ?? budgetUsed,
+        inputTokens: usageRecord?.inputTokens ?? null,
+        outputTokens: usageRecord?.outputTokens ?? null,
+        totalTokens: usageRecord?.totalTokens ?? null,
+        runId,
+      });
       if (requestId) doc.idem[requestId] = { kind: 'explore', id: runId, at };
       doc.schedule.lastResult = { runId, result: run.result, reason: run.reason, produced: created.length, at };
       return { run: copy(run), items: created.map(itemView) };
@@ -472,8 +694,9 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return itemView(item);
   }
 
-  async function feedbackFeedItem(id, action) {
+  async function feedbackFeedItem(id, action, { chatSessionId } = {}) {
     if (!FEED_ACTIONS.includes(action)) invalid(`action 必须是 ${FEED_ACTIONS.join('/')}`);
+    const chatRef = optionalChatRef(chatSessionId);
     return store.mutate((doc) => {
       const item = doc.feedItems.find((i) => i.id === id);
       if (!item) notFound('动态不存在');
@@ -481,11 +704,22 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       if (action === 'read') item.status.read = true;
       if (action === 'like') { item.status.feedback = item.status.feedback === 'like' ? null : 'like'; item.status.read = true; }
       if (action === 'dislike') { item.status.feedback = item.status.feedback === 'dislike' ? null : 'dislike'; item.status.read = true; }
-      if (action === 'discuss') { item.status.discussed = true; item.status.read = true; }
+      if (action === 'discuss') {
+        item.status.discussed = true; item.status.read = true;
+        if (chatRef) item.chatSessionId = chatRef;
+      }
       item.updatedAt = at;
       const view = itemView(item);
       if (action === 'discuss') {
-        view.discuss = { feedItemId: item.id, contextRef: { kind: 'feed_item', id: item.id }, entry: 'chat' };
+        // Context handed to Chat: original post + verification + minimal evidence refs.
+        view.discuss = {
+          feedItemId: item.id,
+          entry: 'chat',
+          contextRef: { kind: 'feed_item', id: item.id, url: item.source?.url ?? null, verification: item.verification },
+          post: { title: item.title, summary: item.summary, whyCreated: item.whyCreated, freshness: item.freshness, eventAt: item.eventAt ?? item.publishedAt ?? null, timeNotice: item.timeNotice ?? null },
+          evidence: (item.evidence ?? []).slice(0, 3),
+          chatSessionId: item.chatSessionId ?? null,
+        };
       }
       return view;
     });
@@ -493,7 +727,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
 
   // ------------------------------------------------------------ ideas
 
-  function buildIdea(doc, { title, description, source, relatedFeedId }, at) {
+  function buildIdea(doc, { title, description, source, relatedFeedId, chatSessionId }, at) {
     doc.counters.idea += 1;
     return {
       id: `idea-${pad(doc.counters.idea)}`,
@@ -502,6 +736,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       source: source ?? { kind: 'manual' },
       status: 'open',
       relatedFeedId: relatedFeedId ?? null,
+      chatSessionId: chatSessionId ?? null,
       convertedTo: null,
       discussed: false,
       createdAt: at,
@@ -509,10 +744,11 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     };
   }
 
-  async function createIdea({ title, description, source, relatedFeedId, requestId } = {}) {
+  async function createIdea({ title, description, source, relatedFeedId, chatSessionId, requestId } = {}) {
     const cleanTitle = requireText(title, 'title', 140);
     const cleanDescription = optionalText(description, 'description', 2000);
     const kind = source?.kind === 'feed' ? 'feed' : 'manual';
+    const chatRef = optionalChatRef(chatSessionId);
     return store.mutate((doc) => {
       if (requestId) {
         const seen = doc.idem[requestId];
@@ -534,23 +770,22 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         && normalizeKey(i.source?.feedItemId ?? '') === normalizeKey(relatedFeedId ?? ''));
       if (duplicate) return { idea: ideaView(duplicate), deduplicated: true };
       const at = iso(now());
+      const relatedItem = relatedFeedId ? doc.feedItems.find((i) => i.id === relatedFeedId) : undefined;
       const idea = buildIdea(doc, {
         title: cleanTitle,
         description: cleanDescription,
         source: { kind, ...(relatedFeedId ? { feedItemId: relatedFeedId } : {}) },
         relatedFeedId: relatedFeedId ?? null,
+        chatSessionId: chatRef ?? relatedItem?.chatSessionId ?? null,
       }, at);
       doc.ideas.unshift(idea);
-      if (relatedFeedId) {
-        const item = doc.feedItems.find((i) => i.id === relatedFeedId);
-        if (item) { item.linkedIdeaId = idea.id; item.updatedAt = at; }
-      }
+      if (relatedItem) { relatedItem.linkedIdeaId = idea.id; relatedItem.updatedAt = at; }
       if (requestId) doc.idem[requestId] = { kind: 'idea-create', id: idea.id, at };
       return { idea: ideaView(idea), deduplicated: false };
     });
   }
 
-  async function feedItemToIdea(itemId, { requestId } = {}) {
+  async function feedItemToIdea(itemId, { requestId, chatSessionId } = {}) {
     const doc = await store.read();
     const item = doc.feedItems.find((i) => i.id === itemId);
     if (!item) notFound('动态不存在');
@@ -563,6 +798,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       description: item.summary,
       source: { kind: 'feed', feedItemId: item.id },
       relatedFeedId: item.id,
+      chatSessionId: chatSessionId ?? item.chatSessionId ?? undefined,
       requestId,
     });
   }
@@ -608,7 +844,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     });
   }
 
-  function buildGoal(doc, { title, description, category, nextStep, important, source }, at) {
+  function buildGoal(doc, { title, description, category, nextStep, important, source, chatSessionId }, at) {
     doc.counters.goal += 1;
     return {
       id: `goal-${pad(doc.counters.goal)}`,
@@ -621,6 +857,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       important: important === true,
       requiresOwnerConfirm: important === true,
       source: source ?? { kind: 'manual' },
+      chatSessionId: chatSessionId ?? null,
       evidence: [],
       progress: { evidenceCount: 0, lastEvidenceAt: null },
       works: [],
@@ -631,7 +868,8 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     };
   }
 
-  async function ideaToGoal(ideaId, { requestId, title, important = false } = {}) {
+  async function ideaToGoal(ideaId, { requestId, title, important = false, chatSessionId } = {}) {
+    const chatRef = optionalChatRef(chatSessionId);
     return store.mutate((doc) => {
       const idea = doc.ideas.find((i) => i.id === ideaId);
       if (!idea) notFound('点子不存在');
@@ -648,6 +886,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       }
       if (idea.convertedTo) conflict('该点子已转 Work，不能重复转目标');
       const at = iso(now());
+      const relatedItem = idea.relatedFeedId ? doc.feedItems.find((i) => i.id === idea.relatedFeedId) : undefined;
       const goal = buildGoal(doc, {
         title: title !== undefined ? requireText(title, 'title', 140) : idea.title,
         description: idea.description ?? '',
@@ -655,35 +894,34 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         nextStep: '',
         important: important === true,
         source: { kind: 'idea', ideaId: idea.id, ...(idea.relatedFeedId ? { feedItemId: idea.relatedFeedId } : {}) },
+        chatSessionId: chatRef ?? idea.chatSessionId ?? relatedItem?.chatSessionId ?? null,
       }, at);
       doc.goals.unshift(goal);
       idea.status = 'converted';
       idea.convertedTo = { kind: 'goal', id: goal.id };
       idea.updatedAt = at;
-      if (idea.relatedFeedId) {
-        const item = doc.feedItems.find((i) => i.id === idea.relatedFeedId);
-        if (item && !item.linkedGoalIds.includes(goal.id)) { item.linkedGoalIds.push(goal.id); item.updatedAt = at; }
-      }
+      if (relatedItem && !relatedItem.linkedGoalIds.includes(goal.id)) { relatedItem.linkedGoalIds.push(goal.id); relatedItem.updatedAt = at; }
       if (requestId) doc.idem[requestId] = { kind: 'idea-to-goal', id: goal.id, at };
       return { goal: goalView(goal), deduplicated: false };
     });
   }
 
-  async function ideaToWork(ideaId, { requestId } = {}) {
+  async function ideaToWork(ideaId, { requestId, chatSessionId } = {}) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') {
       unsupported('未配置 EC0.13 任务适配，无法交 Work');
     }
     const idea = await getIdea(ideaId);
-    return submitWork({ kind: 'idea', refId: idea.id, title: idea.title, description: idea.description, requestId });
+    return submitWork({ kind: 'idea', refId: idea.id, title: idea.title, description: idea.description, requestId, chatSessionId });
   }
 
   // ------------------------------------------------------------ goals
 
-  async function createGoal({ title, description, category, nextStep, important, source, requestId } = {}) {
+  async function createGoal({ title, description, category, nextStep, important, source, chatSessionId, requestId } = {}) {
     const cleanTitle = requireText(title, 'title', 140);
     const cleanDescription = optionalText(description, 'description', 2000);
     const cleanNextStep = optionalText(nextStep, 'nextStep', 500);
     const cleanCategory = optionalText(category, 'category', 40) || 'other';
+    const chatRef = optionalChatRef(chatSessionId);
     return store.mutate((doc) => {
       if (requestId) {
         const seen = doc.idem[requestId];
@@ -696,6 +934,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       const goal = buildGoal(doc, {
         title: cleanTitle, description: cleanDescription, category: cleanCategory,
         nextStep: cleanNextStep, important: important === true, source: source ?? { kind: 'manual' },
+        chatSessionId: chatRef,
       }, at);
       doc.goals.unshift(goal);
       if (requestId) doc.idem[requestId] = { kind: 'goal-create', id: goal.id, at };
@@ -836,7 +1075,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
 
   // ------------------------------------------------------------ Work integration (EC0.13)
 
-  function workLink(doc, { kind, refId, title, taskId, status, at }) {
+  function workLink(doc, { kind, refId, title, taskId, status, at, workSessionId = null, chatSessionId = null }) {
     doc.counters.work += 1;
     const link = {
       id: `work-${pad(doc.counters.work)}`,
@@ -845,6 +1084,8 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       title,
       taskId,
       status: status ?? 'submitted',
+      workSessionId,
+      chatSessionId,
       createdAt: at,
       updatedAt: at,
       outcome: null,
@@ -853,8 +1094,9 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return link;
   }
 
-  async function submitWork({ kind, refId, title, description, requestId }) {
+  async function submitWork({ kind, refId, title, description, requestId, chatSessionId }) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
+    const explicitChatRef = optionalChatRef(chatSessionId);
     const idemKeyName = `${kind}-to-work:${refId}`;
     const pre = await store.read();
     if (requestId && pre.idem[requestId]?.kind === idemKeyName) {
@@ -866,13 +1108,21 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     const existing = pre.workLinks.find((l) => l.kind === kind && l.refId === refId && !['failed', 'cancelled'].includes(l.status));
     if (existing) return { work: copy(existing), deduplicated: true };
 
-    const submitted = await workAdapter.createWork({ kind, refId, title, description });
+    const sourceEntity = kind === 'idea'
+      ? pre.ideas.find((i) => i.id === refId)
+      : pre.goals.find((g) => g.id === refId);
+    const chatRef = explicitChatRef ?? sourceEntity?.chatSessionId ?? null;
+
+    const submitted = await workAdapter.createWork({ kind, refId, title, description, ...(chatRef ? { chatSessionId: chatRef } : {}) });
     if (!submitted || typeof submitted.taskId !== 'string' || submitted.taskId.length === 0) {
       fail('zy/work-unavailable', 502, 'EC0.13 任务适配未返回有效 taskId');
     }
     return store.mutate((doc) => {
       const at = iso(now());
-      const link = workLink(doc, { kind, refId, title, taskId: submitted.taskId, status: submitted.status ?? 'submitted', at });
+      const link = workLink(doc, {
+        kind, refId, title, taskId: submitted.taskId, status: submitted.status ?? 'submitted', at,
+        workSessionId: submitted.workSessionId ?? null, chatSessionId: chatRef,
+      });
       if (kind === 'idea') {
         const idea = doc.ideas.find((i) => i.id === refId);
         if (idea) {
@@ -901,9 +1151,9 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     });
   }
 
-  async function goalToWork(goalId, { requestId } = {}) {
+  async function goalToWork(goalId, { requestId, chatSessionId } = {}) {
     const goal = await getGoal(goalId);
-    return submitWork({ kind: 'goal', refId: goal.id, title: goal.title, description: goal.description, requestId });
+    return submitWork({ kind: 'goal', refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId });
   }
 
   /**
@@ -961,6 +1211,26 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
               text: outcome.status === 'completed' ? `Work 已完成：${summary || '已交付'}` : `Work 状态：${outcome.status}${summary ? `：${summary}` : ''}`,
             });
             item.updates = item.updates.slice(0, 20);
+            // A completed verification Work may correct the original post: mark it, rewrite
+            // the summary prominently, keep the old text in revisions and retain sources.
+            if (outcome.status === 'completed' && summary && !item.correctedAt) {
+              const correctedSummary = `【已更正·${dateOnly(Date.parse(at))} 复核 Work ${taskId}】以复核结论为准：${summary}`.slice(0, 600);
+              item.revisions.push({
+                at,
+                kind: 'work-correction',
+                taskId,
+                previous: { title: item.title, summary: item.summary, verification: item.verification, eventAt: item.eventAt ?? item.publishedAt ?? null },
+                note: 'Work 复核发现原摘要/时间有误，已更正；原内容保留于本修订记录与 updates。',
+              });
+              const baseTitle = item.title.replace(/^【背景·[^】]+】/, '');
+              item.title = `【已更正】${baseTitle}`.slice(0, 140);
+              item.summary = correctedSummary;
+              item.verification = 'corrected';
+              item.verificationNote = 'Work 复核后已更正，详见 summary 与 revisions';
+              item.correctedAt = at;
+              item.correctionTaskId = taskId;
+              item.status.read = false;
+            }
             item.updatedAt = at;
           }
         }
@@ -1000,6 +1270,43 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     };
     const recorded = await recordWorkOutcome({ goalId, taskId, outcome, requestId });
     return { goal: recorded.goal, work: { ...copy(info), outcome: recorded.work.outcome }, deduplicated: recorded.deduplicated, pending: false };
+  }
+
+  /**
+   * Automatic idempotent writeback triggered when a tracked Work session ends its turn
+   * (session/event turn/end). No timer and no second poller: it reuses the same
+   * syncWorkOutcome path and dedupes on `auto-sync:<taskId>`.
+   */
+  async function autoSyncForSession(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return { checked: 0, updated: 0 };
+    if (!workAdapter || typeof workAdapter.getWork !== 'function') return { checked: 0, updated: 0, unsupported: true };
+    const doc = await store.read();
+    const links = doc.workLinks.filter((l) => l.kind === 'goal' && l.workSessionId === sessionId && !['completed', 'failed', 'cancelled'].includes(l.status));
+    let updated = 0;
+    let pending = 0;
+    for (const link of links) {
+      try {
+        const out = await syncWorkOutcome({ goalId: link.refId, taskId: link.taskId, requestId: `auto-sync:${link.taskId}` });
+        if (out.pending !== true) updated += 1;
+        else pending += 1;
+      } catch { pending += 1; /* stay pending; next event/GET/recovery retries idempotently */ }
+    }
+    return { checked: links.length, updated, pending };
+  }
+
+  /** Minimal reliable recovery after a restart: poll pending goal Work links once. */
+  async function recoverPendingWork() {
+    if (!workAdapter || typeof workAdapter.getWork !== 'function') return { checked: 0, updated: 0 };
+    const doc = await store.read();
+    const links = doc.workLinks.filter((l) => l.kind === 'goal' && ['submitted', 'running'].includes(l.status));
+    let updated = 0;
+    for (const link of links) {
+      try {
+        const out = await syncWorkOutcome({ goalId: link.refId, taskId: link.taskId, requestId: `recover:${link.taskId}` });
+        if (out.pending !== true) updated += 1;
+      } catch { /* retry later via GET/work-sync or next turn/end */ }
+    }
+    return { checked: links.length, updated };
   }
 
   // ------------------------------------------------------------ schedule
@@ -1179,7 +1486,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     // ideas
     createIdea, listIdeas, getIdea, updateIdea, ideaToGoal, ideaToWork,
     // goals
-    createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, syncWorkOutcome, listWorkLinks,
+    createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, syncWorkOutcome, autoSyncForSession, recoverPendingWork, listWorkLinks,
     // schedule
     getSchedule, updateSchedule, emergencyStop, clearEmergencyStop, tick, listRuns,
   };

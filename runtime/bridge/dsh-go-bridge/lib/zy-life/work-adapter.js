@@ -7,7 +7,7 @@
 //   - records a durable task id in the existing muse-tasks index (EC0.13 task system).
 // Task status/outcomes are read back through the same route's GET endpoint so we never
 // duplicate execution or ledger logic.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fail, unsupported } from './errors.js';
 
 const TASK_PATH = '/dsh-go/v1/muse/tasks';
@@ -112,14 +112,19 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
     available: true,
     adapterName: 'ec013-muse-tasks-research',
 
-    async createWork({ kind, refId, title, description }) {
+    async createWork({ kind, refId, title, description, chatSessionId }) {
       const reserve = webCtx?.get?.('zyResearchBudget')?.reserve;
       if (typeof reserve !== 'function') {
         unsupported('宿主未配置委派授权预算（zyResearchBudget.reserve），无法提交真实 Work');
       }
-      const requestId = `zylife-${kind}-${refId}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 120);
+      // Real original Chat session when supplied; otherwise a synthetic scope-only reference
+      // (never a fabricated Chat session, and no Chat writeback is attempted for it).
+      const chatRef = typeof chatSessionId === 'string' && chatSessionId.length > 0 && chatSessionId.length <= 200 && /^[\x21-\x7e]+$/.test(chatSessionId)
+        ? chatSessionId : null;
+      const chatFingerprint = createHash('sha256').update(chatRef ?? 'zy-life-synthetic').digest('hex').slice(0, 8);
+      const requestId = `zylife-${kind}-${refId}-${chatFingerprint}`.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 120);
       if (requestId.length < 8) requestId.padEnd(8, '0');
-      const chat = { sessionId: `zylife-${kind}-${refId}`.slice(0, 200), scope: 'zy-life' };
+      const chat = { sessionId: chatRef ?? `zylife-${kind}-${refId}`.slice(0, 200), scope: 'zy-life' };
       const goal = workGoalText({ kind, refId, title, description });
       let message;
       try {

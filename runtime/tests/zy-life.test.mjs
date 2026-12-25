@@ -142,7 +142,12 @@ test('feed feedback: read/like/dislike toggle and discuss carries chat context',
   item = await life.feedbackFeedItem(id, 'dislike');
   assert.equal(item.status.feedback, 'dislike');
   item = await life.feedbackFeedItem(id, 'discuss');
-  assert.deepEqual(item.discuss.contextRef, { kind: 'feed_item', id });
+  assert.equal(item.discuss.contextRef.kind, 'feed_item');
+  assert.equal(item.discuss.contextRef.id, id);
+  assert.match(item.discuss.contextRef.url, /^https:\/\//);
+  assert.ok(item.discuss.contextRef.verification);
+  assert.equal(item.discuss.post.title.includes('DeepSeek'), true);
+  assert.ok(Array.isArray(item.discuss.evidence) && item.discuss.evidence.length > 0);
   assert.equal(item.status.discussed, true);
   await assert.rejects(() => life.feedbackFeedItem(id, 'nope'), (e) => e.code === 'zy/invalid-request');
 });
@@ -496,3 +501,299 @@ function send(res, status, body) {
 async function readBody(req) {
   return Buffer.from(req.__payload ?? '');
 }
+
+// ---------------------------------------------------------------- round 3: quality, strategy, writeback
+
+import { deriveQueries, GENERATOR_SYSTEM } from '../bridge/dsh-go-bridge/lib/zy-life/generator.js';
+
+const DAY = 86400e3;
+
+test('quality: event vs publish time, stale/undated labeling, verification downgrade rules, terms and rumor labeling', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  const nowMs = Date.parse('2026-12-26T02:00:00.000Z');
+  const life = createZyLife({ store, now: () => nowMs, generator: async () => ({
+    budgetUsed: 1,
+    usage: { provider: 'mock', model: 'mock', calls: 1, inputTokens: 10, outputTokens: 10, totalTokens: 20 },
+    items: [
+      { // fresh, primary source, verbatim quote → verified stays
+        title: '新模型今日开源发布', summary: '官方仓库今日发布新模型，Apache 2.0。', whyCreated: '相关开源 AI 动向。',
+        source: { url: 'https://github.com/acme/model', title: 'acme/model', publishedAt: '2026-12-25' },
+        eventAt: '2026-12-25', verification: 'verified', primarySource: true,
+        evidence: [{ ref: 'https://github.com/acme/model', quote: '官方仓库今日发布新模型' }],
+        topic: '开源ai', entity: 'acme-model', valueScore: 0.9,
+      },
+      { // stale old event presented as release → background + 【背景·date】 + downgrade + no action suggestion
+        title: 'OpenAI 开源 gpt-oss 模型', summary: 'OpenAI 开源两款权重模型，可免费下载商用。', whyCreated: '关注开源模型。',
+        source: { url: 'https://example.org/old-gpt-oss', title: '自媒体文章', publishedAt: '2026-12-20' },
+        eventAt: '2025-08-05', verification: 'verified', primarySource: false,
+        evidence: [{ ref: 'https://example.org/old-gpt-oss', quote: 'OpenAI 开源两款权重模型' }],
+        actionSuggestion: { label: '立即开始', kind: 'start' }, topic: '开源ai', entity: 'openai-gpt-oss-release', valueScore: 0.8,
+      },
+      { // undated fresh-claim wording → downgraded + time notice
+        title: '最新发布：某新模型榜单', summary: '今日最新发布的信息。', whyCreated: '关注热点。',
+        source: { url: 'https://example.org/undated' }, verification: 'verified', primarySource: true,
+        evidence: [{ ref: 'https://example.org/undated', quote: '今日最新发布的信息' }],
+        topic: '榜单', entity: 'undated-list', valueScore: 0.7,
+      },
+      { // single non-official source with quote claiming verified → downgraded with note
+        title: '单来源报道称某公司发布新品', summary: '某自媒体称公司发布新品。', whyCreated: '关注热点。',
+        source: { url: 'https://selfmedia.example/x', publishedAt: '2026-12-24' },
+        eventAt: '2026-12-24', verification: 'verified', primarySource: false,
+        evidence: [{ ref: 'https://selfmedia.example/x', quote: '公司发布新品' }],
+        topic: '热点', entity: 'new-thing', valueScore: 0.6,
+      },
+      { // two independent domains → verified allowed without primarySource
+        title: '多来源交叉核验的消息', summary: '两家独立媒体均确认同一事实。', whyCreated: '交叉验证。',
+        source: { url: 'https://a-news.example/p1', publishedAt: '2026-12-25' },
+        eventAt: '2026-12-25', verification: 'verified', primarySource: false,
+        evidence: [{ ref: 'https://a-news.example/p1', quote: '两家媒体确认' }, { ref: 'https://b-news.example/p2', quote: null }],
+        topic: '热点', entity: 'cross-check', valueScore: 0.8,
+      },
+      { // rumor without 未核实 wording → auto-prefixed
+        title: '某平台将送福利', summary: '网传某平台即将发放奖励。', whyCreated: '吃瓜。',
+        source: { url: 'https://rumor.example/r1', publishedAt: '2026-12-25' },
+        eventAt: '2026-12-25', verification: 'rumor',
+        evidence: [{ ref: 'https://rumor.example/r1' }],
+        topic: '吃瓜', entity: 'rumor-welfare', valueScore: 0.5,
+      },
+      { // free API without terms → rejected
+        title: '某大模型免费 API 无限额度', summary: '注册即可免费调用 API。', whyCreated: '关注免费 API。',
+        source: { url: 'https://api.example/free', publishedAt: '2026-12-25' },
+        eventAt: '2026-12-25', verification: 'unverified',
+        evidence: [{ ref: 'https://api.example/free' }],
+        topic: '免费api', entity: 'free-api-x', valueScore: 0.8,
+      },
+      { // free API with terms → accepted with terms stored
+        title: '某大模型免费 API 限时额度', summary: '每日免费额度，需实名。', whyCreated: '关注免费 API。', terms: '资格：实名注册；截止：2027-01-31；限制：每日 50 万 token，非商用',
+        source: { url: 'https://api2.example/free', publishedAt: '2026-12-25' },
+        eventAt: '2026-12-25', verification: 'unverified',
+        evidence: [{ ref: 'https://api2.example/free' }],
+        topic: '免费api', entity: 'free-api-y', valueScore: 0.8,
+      },
+    ],
+  }) });
+  const { run, items } = await life.explore({ requestId: 'q1', maxItems: 8 });
+  assert.equal(run.result, 'ok');
+  assert.equal(run.filtered['missing-terms'], 1, 'free API without terms dropped');
+  const byEntity = Object.fromEntries(items.map((i) => [i.entity, i]));
+
+  const fresh = byEntity['acme-model'];
+  assert.equal(fresh.freshness, 'fresh');
+  assert.equal(fresh.verification, 'verified');
+  assert.equal(fresh.eventAt, '2026-12-25T00:00:00.000Z');
+  assert.equal(fresh.publishedAt, '2026-12-25T00:00:00.000Z');
+  assert.ok(fresh.fetchedAt && fresh.generatedAt, 'fetched/generated times recorded separately');
+
+  const old = byEntity['openai-gpt-oss-release'];
+  assert.equal(old.freshness, 'background');
+  assert.match(old.title, /^【背景·2025-08-05】/);
+  assert.match(old.summary, /背景资料/);
+  assert.equal(old.verification, 'unverified');
+  assert.equal(old.actionSuggestion, null, 'background items carry no start action');
+
+  const undated = byEntity['undated-list'];
+  assert.equal(undated.freshness, 'unknown-date');
+  assert.equal(undated.verification, 'unverified');
+  assert.match(undated.summary, /时间提示|来源未给出/);
+
+  const single = byEntity['new-thing'];
+  assert.equal(single.verification, 'unverified');
+  assert.match(single.verificationNote, /引文命中不等于事实已核实/);
+
+  const cross = byEntity['cross-check'];
+  assert.equal(cross.verification, 'verified', 'cross-domain evidence allows verified');
+
+  const rumor = byEntity['rumor-welfare'];
+  assert.equal(rumor.verification, 'rumor');
+  assert.match(rumor.summary, /未核实/);
+
+  const freeWithTerms = byEntity['free-api-y'];
+  assert.ok(freeWithTerms.terms.includes('截止'));
+  assert.equal(byEntity['free-api-x'], undefined);
+});
+
+test('dedupe by canonical URL and entity; feedback filters disliked topics; newProgress updates existing item', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let calls = [];
+  const gen = async (args) => {
+    calls.push(args);
+    const nowMs = Date.parse('2026-12-26T02:00:00.000Z');
+    return {
+      budgetUsed: 1,
+      usage: { provider: 'mock', model: 'mock', calls: 1 },
+      items: [
+        { title: '旧标题', summary: '实体条目初始摘要内容。', whyCreated: '关注热点。', source: { url: 'https://example.org/a/?utm_source=rss', publishedAt: '2026-12-20' }, eventAt: '2026-12-20', verification: 'unverified', evidence: [{ ref: 'https://example.org/a/?utm_source=rss' }], topic: '榜单', entity: 'list-x', valueScore: 0.8 },
+        { title: '另一个榜单', summary: '同主题不同实体的新条目。', whyCreated: '关注热点。', source: { url: 'https://example.org/b/', publishedAt: '2026-12-21' }, eventAt: '2026-12-21', verification: 'unverified', evidence: [{ ref: 'https://example.org/b/' }], topic: '榜单', entity: 'list-y', valueScore: 0.8 },
+        { title: '实体新进展', summary: '同一实体出现更晚的事件新进展。', whyCreated: '关注该实体后续。', source: { url: 'https://example.org/a-new', publishedAt: '2026-12-25' }, eventAt: '2026-12-25', verification: 'unverified', evidence: [{ ref: 'https://example.org/a-new' }], topic: '热点', entity: 'list-x', newProgress: true, valueScore: 0.9 },
+      ],
+    };
+  };
+  const life = createZyLife({ store, now: () => Date.parse('2026-12-26T02:00:00.000Z'), generator: gen });
+  await life.createGoal({ title: '持续跟进开源生态', nextStep: '盯紧新榜单', important: false });
+  const first = await life.explore({ requestId: 'd1' });
+  // list-x created, list-y created; progress candidate deduped because same newProgress but eventAt newer than list-x → updates existing list-x
+  const ids = Object.fromEntries(first.items.map((i) => [i.entity, i]));
+  assert.ok(ids['list-x'] && ids['list-y']);
+  const createdForX = first.items.find((i) => i.entity === 'list-x');
+  // after creation list-x should have received nothing yet (single batch: created before progress check? see below)
+  const feedAfter = await life.listFeedItems();
+  const xItem = feedAfter.items.find((i) => i.entity === 'list-x');
+  assert.equal(xItem.canonicalUrl, 'https://example.org/a');
+
+  // feedback: dislike the '榜单' item list-y, then next round topic '榜单' candidates are dropped
+  await life.feedbackFeedItem(ids['list-y'].id, 'dislike');
+  const second = await life.explore({ requestId: 'd2' });
+  assert.equal(second.run.dislikedSkipped, 2, 'disliked-topic candidates filtered; the other entity is already deduped');
+  assert.equal(second.run.filtered['disliked-topic'], 2);
+  // generator received feedback + goals context
+  const lastArgs = calls[calls.length - 1];
+  assert.ok(lastArgs.feedback.liked.length === 0);
+  assert.ok(lastArgs.feedback.disliked.includes('榜单'));
+  assert.ok(lastArgs.goals.some((g) => g.title.includes('开源生态')));
+
+  // canonical URL dedupe across params: new candidate same page with tracking params and new title, different entity
+  const gen2 = async () => ({ budgetUsed: 1, items: [
+    { title: '换了标题的同页', summary: '同 URL 规范化的条目内容。', whyCreated: '关注热点。', source: { url: 'https://www.example.org/a?utm_campaign=z', publishedAt: '2026-12-22' }, eventAt: '2026-12-22', verification: 'unverified', evidence: [{ ref: 'https://www.example.org/a?utm_campaign=z' }], topic: '新闻', entity: 'other-entity', valueScore: 0.8 },
+  ] });
+  const life2 = createZyLife({ store, now: () => Date.parse('2026-12-26T02:00:00.000Z'), generator: gen2 });
+  const third = await life2.explore({ requestId: 'd3' });
+  assert.equal(third.items.length, 0);
+  assert.equal(third.run.duplicates, 1, 'canonical URL dedupe');
+});
+
+test('progress update: same entity with newer event and newProgress updates existing item instead of duplicating', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  const nowMs = Date.parse('2026-12-26T02:00:00.000Z');
+  let round = 0;
+  const life = createZyLife({ store, now: () => nowMs, generator: async () => {
+    round += 1;
+    return { budgetUsed: 1, items: round === 1 ? [
+      { title: '某项目 1.0 发布', summary: '项目发布 1.0 版本。', whyCreated: '关注开源项目。', source: { url: 'https://example.org/proj/v1' }, eventAt: '2026-12-10', verification: 'unverified', evidence: [{ ref: 'https://example.org/proj/v1' }], topic: '开源ai', entity: 'proj-x', valueScore: 0.8 },
+    ] : [
+      { title: '某项目 1.1 发布', summary: '项目发布 1.1 版本，新增推理加速。', whyCreated: '关注该项目的实质新进展。', source: { url: 'https://example.org/proj/v11' }, eventAt: '2026-12-25', verification: 'unverified', evidence: [{ ref: 'https://example.org/proj/v11' }], topic: '开源ai', entity: 'proj-x', newProgress: true, valueScore: 0.9 },
+    ] };
+  } });
+  const first = await life.explore({ requestId: 'p1' });
+  assert.equal(first.items.length, 1);
+  const second = await life.explore({ requestId: 'p2' });
+  assert.equal(second.items.length, 0);
+  assert.equal(second.run.updated, 1);
+  assert.deepEqual(second.run.updatedItemIds, [first.items[0].id]);
+  const item = await life.getFeedItem(first.items[0].id);
+  assert.equal(item.updates[0].kind, 'progress');
+  assert.equal(item.revisions.length, 1);
+  assert.equal(item.revisions[0].kind, 'progress');
+  assert.equal(item.eventAt, '2026-12-25T00:00:00.000Z');
+});
+
+test('budget: reservation before call, actual settlement, failure consumption recorded', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  const okGen = async () => ({ budgetUsed: 1, usage: { provider: 'p', model: 'm', calls: 1, inputTokens: 11, outputTokens: 7, totalTokens: 18 }, items: [] });
+  const life = createZyLife({ store, generator: okGen });
+  await life.explore({ requestId: 'b1' });
+  let doc = await store.read();
+  assert.equal(doc.reservations[0].status, 'settled');
+  assert.equal(doc.reservations[0].actualUnits, 1);
+  assert.equal(doc.reservations[0].totalTokens, 18);
+
+  const failGen = async () => { const e = new Error('model exploded'); e.zyUsage = { provider: 'p', model: 'm', calls: 1, inputTokens: 5, outputTokens: 2, totalTokens: 7, failed: true }; throw e; };
+  const lifeFail = createZyLife({ store, generator: failGen });
+  const failed = await lifeFail.explore({ requestId: 'b2' });
+  assert.equal(failed.run.result, 'failed');
+  assert.equal(failed.run.budgetUsed, 1);
+  assert.equal(failed.run.usage.totalTokens, 7);
+  doc = await store.read();
+  assert.equal(doc.reservations[0].status, 'consumed-failed');
+  assert.equal(doc.reservations[0].actualUnits, 1);
+  assert.equal(doc.reservations[0].totalTokens, 7);
+
+  const preFail = async () => { const e = new Error('no sources'); e.zyUsage = { calls: 0, stage: 'pre-call' }; throw e; };
+  const lifePre = createZyLife({ store, generator: preFail });
+  const pre = await lifePre.explore({ requestId: 'b3' });
+  assert.equal(pre.run.budgetUsed, 0);
+  doc = await store.read();
+  assert.equal(doc.reservations[0].actualUnits, 0);
+});
+
+test('chat linkage, auto writeback on session end, correction of original item and idempotency; recovery pass', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  const submitted = [];
+  const outcomes = new Map();
+  const adapter = {
+    async createWork(args) {
+      submitted.push(args);
+      const taskId = `task-${submitted.length}`;
+      outcomes.set(taskId, { status: 'running' });
+      return { taskId, status: 'submitted', workSessionId: 'ws-1' };
+    },
+    async getWork(taskId) { return { taskId, ...outcomes.get(taskId) }; },
+  };
+  const life = createZyLife({ store, generator: mockGenerator(), workAdapter: adapter, now: () => Date.parse('2026-12-26T02:00:00.000Z') });
+  const { items } = await life.explore({ requestId: 'c1' });
+  const item = items.find((i) => i.title.includes('DeepSeek'));
+  // discuss with real chat session id → stored on item
+  await life.feedbackFeedItem(item.id, 'discuss', { chatSessionId: 'chat-real-1' });
+  assert.equal((await life.getFeedItem(item.id)).chatSessionId, 'chat-real-1');
+  const { idea } = await life.feedItemToIdea(item.id, { requestId: 'c-idea' });
+  assert.equal(idea.chatSessionId, 'chat-real-1');
+  const { goal } = await life.ideaToGoal(idea.id, { requestId: 'c-goal' });
+  assert.equal(goal.chatSessionId, 'chat-real-1');
+  const { work } = await life.goalToWork(goal.id, { requestId: 'c-work' });
+  assert.equal(submitted[0].chatSessionId, 'chat-real-1', 'real chat linked to EC0.13 Work');
+  assert.equal(work.workSessionId, 'ws-1');
+
+  // still running → pending, no evidence yet
+  const pending = await life.autoSyncForSession('ws-1');
+  assert.equal(pending.updated, 0);
+  assert.equal(pending.pending, 1);
+  // worker completes with a correcting summary
+  outcomes.set(work.taskId, { status: 'completed', summary: '## 结论 更正：该模型发布于 2025-08，并非近期；许可与参数基本属实。' });
+  const done = await life.autoSyncForSession('ws-1');
+  assert.equal(done.updated, 1);
+  const goalAfter = await life.getGoal(goal.id);
+  assert.ok(goalAfter.evidence.some((e) => e.kind === 'work'));
+  assert.equal(goalAfter.stage, 'review');
+  const corrected = await life.getFeedItem(item.id);
+  assert.equal(corrected.verification, 'corrected');
+  assert.match(corrected.title, /^【已更正】/);
+  assert.match(corrected.summary, /^【已更正·.+复核 Work/);
+  assert.equal(corrected.revisions.length, 1);
+  assert.equal(corrected.revisions[0].kind, 'work-correction');
+  assert.equal(corrected.revisions[0].previous.title, item.title);
+  assert.ok(corrected.source.url.startsWith('https://'), 'source retained after correction');
+  assert.equal(corrected.correctionTaskId, work.taskId);
+  // idempotent: another auto sync does not duplicate evidence/revisions
+  const again = await life.autoSyncForSession('ws-1');
+  assert.equal(again.checked, 0);
+  const goalAgain = await life.getGoal(goal.id);
+  assert.equal(goalAgain.evidence.length, goalAfter.evidence.length);
+  assert.equal((await life.getFeedItem(item.id)).revisions.length, 1);
+
+  // recovery pass picks up other pending goal links
+  const { goal: g2 } = await life.createGoal({ title: '恢复测试目标' });
+  const { work: w2 } = await life.goalToWork(g2.id, { requestId: 'r-work' });
+  const rec1 = await life.recoverPendingWork();
+  assert.equal(rec1.checked, 1);
+  assert.equal(rec1.updated, 0);
+  outcomes.set(w2.taskId, { status: 'completed', summary: '恢复后完成的结论' });
+  const rec2 = await life.recoverPendingWork();
+  assert.equal(rec2.updated, 1);
+  assert.equal((await life.getGoal(g2.id)).evidence[0].kind, 'work');
+});
+
+test('deriveQueries adds one autonomous discovery query; prompt encodes truthfulness rules', () => {
+  const q1 = deriveQueries('关注开源社区AI动向、阳江新闻', { goals: [], feedback: { liked: [], disliked: [] } });
+  assert.ok(q1.length >= 2 && q1.length <= 3);
+  assert.ok(q1.includes('开源大模型发布'));
+  assert.equal(q1[q1.length - 1], '近期科技重要进展', 'default discovery when no goals/likes');
+  const q2 = deriveQueries('关注开源社区AI动向', { goals: [{ title: '跟进 Kimi 生态', nextStep: '看Kimi K3评测' }], feedback: { liked: ['kimi'], disliked: [] } });
+  assert.ok(q2.includes('kimi'));
+  for (const needle of ['eventAt', 'primarySource', 'eventAt', 'terms', 'entity', 'newProgress', 'feedback.disliked', '不要为凑数输出']) {
+    assert.ok(GENERATOR_SYSTEM.includes(needle), `prompt should mention ${needle}`);
+  }
+});
