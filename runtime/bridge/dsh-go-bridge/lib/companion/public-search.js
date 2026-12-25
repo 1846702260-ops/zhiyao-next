@@ -10,6 +10,10 @@ export async function publicSearch(query,signal,request=fetch) {
   const url=new URL('https://www.bing.com/search');
   url.searchParams.set('format','rss');
   url.searchParams.set('q',query);
+  // Bing geolocates this host to Japan and returns unrelated Japanese pages
+  // for Chinese queries; pin the app's Chinese market.
+  url.searchParams.set('mkt','zh-CN');
+  url.searchParams.set('setlang','zh-hans');
   const response=await request(url,{signal,redirect:'error',credentials:'omit'});
   if (!response.ok) throw Error('search unavailable');
   let xml='',size=0;

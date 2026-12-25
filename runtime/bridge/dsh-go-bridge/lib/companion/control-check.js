@@ -10,9 +10,10 @@ export function calculationHint(note, brief) {
   if (!requested(note) && !requested(brief)) return '';
   const numbers = [...new Set((brief+' '+note).match(/\d+(?:\.\d+)?/g) ?? [])];
   return formulaPrefix+JSON.stringify(numbers)+'\n'+(/算式|列式/.test(brief+' '+note)?'展示算式。':'')+'所有派生数值必须用宿主计算标记，禁止直接写出估算的答案。' +
-    '例如总价写 [[n:3*8+2*4]]元，总分钟写 [[min:3*20+2*15]]（宿主自动显示分钟和时分）。' +
-    '仅用上述原始数值和常数0、1、2、60、100，支持括号和四则运算。禁止复制示例，按实际数据列式。'+
-    '原始数值可直接写。不要重复手算结果。\n';
+    '语法示例（只示范标记写法，禁止照抄数值或结果）：总价写 [[n:2*60]]元，总分钟写 [[min:2*60]]（宿主自动显示分钟和时分）。' +
+    '仅用上述原始数值和常数0、1、2、60、100，支持括号和四则运算。'+
+    '标记外只能写列出的原始数值及0、1、2、60、100；证据或回执里已经算好的时长、合计、金额、单价等派生数值不得写在标记外，也不能作为算式操作数，需要时用原始数值重新列式。'+
+    '不要用数字编号列表，不要重复手算结果。\n';
 }
 
 // Exact rational arithmetic, no eval. Limit the grammar, operands, and

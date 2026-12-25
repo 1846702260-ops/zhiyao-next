@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {calculationHint,formulaPrefix,checkedStream,failed,renderReport,transformFor,receiptPrefix} from '../bridge/dsh-go-bridge/lib/companion/control-check.js';
-import {notice} from '../bridge/dsh-go-bridge/lib/companion/control-review.js';
+import {notice,createReview} from '../bridge/dsh-go-bridge/lib/companion/control-review.js';
 
 const inputs=['18','35','4','20','2','22'];
 const expr='[[min:18*35*2+4*20*2]]，[[n:4*2*2]]元';
@@ -56,6 +56,35 @@ test('initial numeric brief enables review even without a numeric supplement',()
   }
   assert.ok(calculationHint('计算4天总价','每天8元').startsWith(formulaPrefix));
   assert.equal(calculationHint(undefined,'比较2026年两种通勤方案的优缺点'),'');
+});
+
+test('calculation hint uses allowed example operands and rejects evidence-derived numbers',()=>{
+  const hint=calculationHint(undefined,'18天步行加4天公交，比较总时间');
+  assert.match(hint,/禁止照抄数值或结果/);
+  assert.match(hint,/证据或回执里已经算好的/);
+  assert.match(hint,/不要用数字编号列表/);
+  for (const [,expr] of hint.matchAll(/\[\[(?:n|min):([^\]]+)\]\]/g))
+    for (const n of expr.match(/\d+(?:\.\d+)?/g)??[]) assert.ok(['18','4','0','1','2','60','100'].includes(n),n);
+});
+
+test('numeric review notice ends with marker and no-evidence-number reminder',async()=>{
+  const task={key:'t1',research:{mode:'analysis'},work:{sessionId:'work'},chat:{sessionId:'chat'},taskId:'task',
+    goal:'18天步行加4天公交，比较总时间'};
+  const selection={provider:'p',model:'m'};
+  let followed;
+  const agent={session:'s',model:{current:()=>selection},followup:message=>{followed=message;}};
+  const doc={tasks:[task]};
+  const ctx={get:name=>({
+    agents:new Map([['chat',agent]]),
+    agentPresets:{presetForSession:()=> 'dsh-go-companion'},
+    zyResearchBudget:{review:async()=>true},
+  })[name]};
+  const index={list:async()=>doc.tasks,mutate:async fn=>fn(doc)};
+  const onEnd=createReview(ctx,index,async()=>({status:'completed',outcome:'ok',receipt:{summary:'合计1420分钟，16元'}}));
+  await onEnd('work');
+  const text=followed.content[0].text;
+  assert.ok(text.indexOf('{"brief"')<text.indexOf('输出前核对：'));
+  assert.match(text,/输出前核对：[\s\S]*\[\[n:\.\.\.\]\] 或 \[\[min:\.\.\.\]\][\s\S]*不得照抄证据中已经算好的数值/);
 });
 
 test('explicit formula requests retain the checked arithmetic',()=>{
