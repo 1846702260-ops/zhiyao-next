@@ -420,6 +420,9 @@ export function createZyLifeRoutes(webCtx, deps) {
   /** Startup recovery: poll pending goal Work links once (idempotent). */
   async function recover() {
     for (const svc of services.values()) {
+      // Reconcile orphaned running explorations conservatively first (never replay paid calls),
+      // then settle pending goal Work links idempotently.
+      try { await svc.reconcileRuns?.(); } catch { /* ignore */ }
       try { await svc.recoverPendingWork(); } catch { /* ignore */ }
     }
   }

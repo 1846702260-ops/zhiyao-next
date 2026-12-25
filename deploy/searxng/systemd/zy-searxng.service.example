@@ -1,0 +1,31 @@
+# Example systemd *user* unit for the pinned SearXNG backend (loopback only).
+# NOT installed by install.sh. Edit paths/user placeholders before use.
+# Copy to ~/.config/systemd/user/zy-searxng.service then:
+#   systemctl --user daemon-reload && systemctl --user enable --now zy-searxng.service
+[Unit]
+Description=zy-life SearXNG meta-search backend (loopback 127.0.0.1 only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=SEARXNG_SETTINGS_PATH=%h/.local/share/zy-searxng/config/settings.yml
+Environment=SEARXNG_BIND_ADDRESS=127.0.0.1
+Environment=SEARXNG_PORT=8899
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=%h/.local/share/zy-searxng/searxng
+ExecStart=%h/.local/share/zy-searxng/searxng/.venv/bin/python %h/.local/share/zy-searxng/searxng/searx/webapp.py
+Restart=on-failure
+RestartSec=3
+# Conservative resource caps derived from measured ~100MB RSS under light use
+MemoryHigh=256M
+MemoryMax=400M
+CPUQuota=150%
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/zy-searxng %h/.config/zy-searxng
+
+[Install]
+WantedBy=default.target

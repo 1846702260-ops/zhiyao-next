@@ -9,6 +9,7 @@
 //     task outcomes back
 import { createHash } from 'node:crypto';
 import { invalid, notFound, conflict, unsupported, fail } from './errors.js';
+import { loadRecentChatContext } from './chat-context.js';
 
 export const CONTRACT = 'zy-life/1';
 export const ROOT = '/dsh-go/v1/zy';
@@ -283,8 +284,9 @@ function withInstruction(view, instruction) {
  * @param {object|null} [opts.workAdapter]
  * @param {() => boolean} [opts.isForegroundBusy]
  */
-export function createZyLife({ store, now = Date.now, generator = null, workAdapter = null, isForegroundBusy = null } = {}) {
+export function createZyLife({ store, now = Date.now, generator = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null } = {}) {
   if (!store) throw new Error('createZyLife requires a store');
+  let flight = null; // single-flight per owner: {token, requestId, runId, status, promise, controller, cancelRequested}
 
   // ------------------------------------------------------------ feed: instruction
 
@@ -378,14 +380,24 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return stats;
   }
 
-  function sanitizeCandidate(candidate, { minValueScore = MIN_VALUE_SCORE, nowMs = now() } = {}) {
+  function sanitizeCandidate(candidate, { minValueScore = MIN_VALUE_SCORE, nowMs = now(), allowedEvidenceIds = null } = {}) {
     if (candidate === null || typeof candidate !== 'object') return { ok: false, reason: 'not-object' };
     let title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
     let summary = typeof candidate.summary === 'string' ? candidate.summary.trim() : '';
-    const whyCreated = typeof candidate.whyCreated === 'string' ? candidate.whyCreated.trim() : '';
+    let whyCreated = typeof candidate.whyCreated === 'string' ? candidate.whyCreated.trim() : '';
     if (title.length === 0 || title.length > 140) return { ok: false, reason: 'invalid-title' };
     if (summary.length < 5 || summary.length > 600) return { ok: false, reason: 'invalid-summary' };
     if (whyCreated.length === 0 || whyCreated.length > 400) return { ok: false, reason: 'missing-why-created' };
+    // whyCreated may only cite context evidence ids that actually exist in this run's registry.
+    if (/ctx-[a-z0-9-]+/i.test(whyCreated)) {
+      const allowed = allowedEvidenceIds instanceof Set ? allowedEvidenceIds : new Set(Array.isArray(allowedEvidenceIds) ? allowedEvidenceIds : []);
+      for (const ref of [...new Set(whyCreated.match(/ctx-[a-z0-9-]+/gi) ?? [])]) {
+        if (!allowed.has(ref)) {
+          whyCreated = whyCreated.split(ref).join('').replace(/[（(]\s*[)）]/g, '').replace(/依据近期对话\s*/g, '').replace(/\s{2,}/g, ' ').trim();
+        }
+      }
+      if (whyCreated.length < 4) return { ok: false, reason: 'invalid-evidence-ref' };
+    }
     if (typeof candidate.valueScore === 'number' && !Number.isNaN(candidate.valueScore) && candidate.valueScore < minValueScore) {
       return { ok: false, reason: 'low-value' };
     }
@@ -521,177 +533,279 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
    * and never produces duplicate items. Generator output is validated before persistence:
    * a candidate without source URL + evidence + whyCreated is dropped (never fabricated).
    */
-  async function explore({ requestId, trigger = 'manual', maxItems, budgetUnits } = {}) {
+  function reconcileRunsInDoc(doc, nowMs) {
+    const at = iso(nowMs);
+    let changed = false;
+    for (const run of doc.runs) {
+      if (run.status !== 'running') continue;
+      run.status = 'done';
+      run.result = 'failed';
+      run.reason = 'interrupted-by-restart';
+      run.finishedAt = at;
+      run.budgetUsed = run.reservedUnits ?? 0;
+      run.actualUnits = run.reservedUnits ?? 0;
+      run.usage = {
+        calls: run.reservedUnits ?? 0,
+        tokensUnknown: true,
+        usageNote: 'orphan running run reconciled on startup; actual usage unknown, conservative reserved upper bound applied',
+        interrupted: true,
+      };
+      if (doc.schedule?.lastResult?.runId === run.id) {
+        doc.schedule.lastResult = { runId: run.id, result: 'failed', reason: 'interrupted-by-restart', produced: 0, at };
+      }
+      changed = true;
+    }
+    for (const resv of doc.reservations ?? []) {
+      if (resv.status !== 'reserved') continue;
+      const run = doc.runs.find((r) => r.id === resv.runId);
+      if (run && run.status === 'running') continue;
+      resv.status = 'interrupted';
+      resv.actualUnits = resv.reservedUnits ?? 0;
+      resv.settledAt = at;
+      resv.note = 'orphan reservation reconciled; conservative reserved upper bound applied';
+      changed = true;
+    }
+    if (doc.activeRun) { doc.activeRun = null; changed = true; }
+    return changed;
+  }
+
+  function recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason, nowMs, dueSlot = null }) {
+    doc.counters.run += 1;
+    const runId = `run-${pad(doc.counters.run)}`;
+    const at = iso(nowMs);
+    const run = {
+      id: runId, kind: 'explore', trigger, status: 'done', result: 'skipped', reason,
+      instructionVersion, dueSlot, requestId: requestId ?? null, startedAt: at, finishedAt: at,
+      reservedUnits: 0, budgetUsed: 0, actualUnits: 0, produced: 0, duplicates: 0, invalid: 0,
+      itemIds: [], updatedItemIds: [], usage: null,
+    };
+    doc.runs.unshift(run);
+    doc.runs = doc.runs.slice(0, 200);
+    if (requestId) doc.idem[requestId] = { kind: 'explore', id: runId, at };
+    if (trigger === 'schedule') {
+      doc.schedule.lastResult = { runId, result: 'skipped', reason, at };
+      doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
+    }
+    return { kind: 'skipped', run: copy(run), reason };
+  }
+
+  /**
+   * Run one exploration pass with strict per-owner run control:
+   *  - single flight (scheduled tick and manual explore share it)
+   *  - atomic preflight inside one store.mutate: reconcile orphans, idempotency, emergency stop,
+   *    authorization, remaining daily units, reserve units, register running run + reservation + idem
+   *    and advance the scheduled slot BEFORE releasing the lock (never awaits model in the lock)
+   *  - external abort signal (emergency stop) propagated to the generator
+   *  - settlement in one mutate: actual calls/tokens (failures count; unknown => conservative bound),
+   *    unused quota released, run finalized, nextRunAt already advanced at preflight
+   */
+  async function explore({ requestId, trigger = 'manual', maxItems, budgetUnits, authorizePaidModel } = {}) {
     if (!generator) unsupported('未配置探索生成能力，无法生成动态（不造假数据）');
     if (requestId !== undefined && (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 120)) {
       invalid('requestId 必须是 1..120 字符的字符串');
     }
-    const pre = await store.read();
-    const idemKind = `explore:${requestId ?? ''}`;
-    if (requestId && pre.idem[requestId]) {
-      const seen = pre.idem[requestId];
-      if (seen.kind === 'explore') {
-        const run = pre.runs.find((r) => r.id === seen.id);
-        const items = pre.feedItems.filter((i) => i.runId === seen.id);
-        if (run) return { run: copy(run), items: items.map(itemView), deduplicated: true };
+    if (!['manual', 'schedule'].includes(trigger)) invalid('trigger 必须是 manual/schedule');
+    if (flight) {
+      if (requestId && flight.requestId === requestId) return flight.promise;
+      if (trigger === 'schedule') {
+        return { ran: false, reason: 'in-flight', running: true, runId: flight.runId ?? null, requestId: flight.requestId ?? null, items: [] };
       }
+      conflict('已有探索正在运行，请等待完成或先急停', { runId: flight.runId ?? null, status: flight.status ?? 'starting', requestId: flight.requestId ?? null });
     }
-    const eff = effectiveSchedule(pre.schedule) ?? { maxItemsPerRun: 5, maxRunsPerDay: 6, intervalMinutes: 120 };
-    const limitItems = Number.isInteger(maxItems) && maxItems > 0 ? Math.min(maxItems, 20) : eff.maxItemsPerRun;
-    const unitsRemaining = Number.isInteger(budgetUnits) && budgetUnits >= 0
-      ? budgetUnits
-      : (trigger === 'schedule' ? pre.schedule.budget.maxModelUnitsPerDay : Number.MAX_SAFE_INTEGER);
-    const existingKeys = new Set(pre.feedItems.map((i) => i.dedupeKey));
-    const existingTitles = pre.feedItems.slice(0, 30).map((i) => i.title);
-    const instruction = pre.feedInstruction.text || DEFAULT_FEED_INSTRUCTION;
-    const instructionVersion = pre.feedInstruction.version;
-    const activeGoals = pre.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({
-      title: String(g.title ?? '').slice(0, 60), nextStep: String(g.nextStep ?? '').slice(0, 80), stage: g.stage,
-    }));
-    const likedItems = pre.feedItems.filter((i) => i.status?.feedback === 'like');
-    const dislikedItems = pre.feedItems.filter((i) => i.status?.feedback === 'dislike');
-    const topicKeyOf = (item) => String(item.topic || item.entity || '').trim().toLowerCase();
-    const feedbackContext = {
-      liked: [...new Set(likedItems.map((i) => topicKeyOf(i) || i.title).filter(Boolean).map((s) => String(s).slice(0, 40)))].slice(0, 5),
-      disliked: [...new Set(dislikedItems.map((i) => topicKeyOf(i) || i.title).filter(Boolean).map((s) => String(s).slice(0, 40)))].slice(0, 5),
-    };
+    const token = {};
+    flight = { token, requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
+    const runPromise = exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, token });
+    const wrapped = runPromise.then(
+      (value) => { if (flight && flight.token === token) flight = null; return value; },
+      (error) => { if (flight && flight.token === token) flight = null; throw error; },
+    );
+    flight.promise = wrapped;
+    return wrapped;
+  }
 
-    if (trigger === 'schedule' && generator.requiresPaidModel === true && pre.schedule.approvals?.paidModel !== true) {
-      const skipped = await store.mutate((doc) => {
-        doc.counters.run += 1;
-        const run = {
-          id: `run-${pad(doc.counters.run)}`,
-          kind: 'explore',
-          trigger,
-          result: 'skipped',
-          reason: 'paid-model-not-approved',
-          instructionVersion,
-          at: iso(now()),
-          requestId: requestId ?? null,
-          produced: 0,
-          duplicates: 0,
-          invalid: 0,
-          budgetUsed: 0,
-          itemIds: [],
-        };
-        doc.runs.unshift(run);
-        doc.runs = doc.runs.slice(0, 200);
-        if (requestId) doc.idem[requestId] = { kind: 'explore', id: run.id, at: iso(now()) };
-        doc.schedule.lastResult = { runId: run.id, result: 'skipped', reason: 'paid-model-not-approved', at: run.at };
-        return run;
-      });
-      return { run: skipped, items: [], skipped: 'paid-model-not-approved' };
-    }
-    if (trigger === 'schedule' && unitsRemaining < 2) {
-      const skipped = await store.mutate((doc) => {
-        doc.counters.run += 1;
-        const run = {
-          id: `run-${pad(doc.counters.run)}`,
-          kind: 'explore',
-          trigger,
-          result: 'skipped',
-          reason: 'model-budget-exhausted',
-          instructionVersion,
-          at: iso(now()),
-          requestId: requestId ?? null,
-          produced: 0, duplicates: 0, invalid: 0, budgetUsed: 0,
-          itemIds: [],
-        };
-        doc.runs.unshift(run);
-        doc.runs = doc.runs.slice(0, 200);
-        if (requestId) doc.idem[requestId] = { kind: 'explore', id: run.id, at: iso(now()) };
-        doc.schedule.lastResult = { runId: run.id, result: 'skipped', reason: 'model-budget-exhausted', at: run.at };
-        return run;
-      });
-      return { run: skipped, items: [], skipped: 'model-budget-exhausted' };
-    }
-
-    // Reserve budget before the generator call; settle with actual usage afterwards.
-    const reservationId = await store.mutate((doc) => {
+  async function exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, token }) {
+    const startedAtMs = now();
+    const pre = await store.mutate((doc) => {
+      reconcileRunsInDoc(doc, startedAtMs);
+      if (requestId && doc.idem[requestId]?.kind === 'explore') {
+        const seen = doc.idem[requestId];
+        const run = doc.runs.find((r) => r.id === seen.id);
+        if (run) return { kind: 'idem', run: copy(run) };
+      }
+      const s = doc.schedule;
+      if (s.emergencyStopped) {
+        if (trigger === 'schedule') return { kind: 'skipped-no-run', reason: 'emergency-stopped' };
+        conflict('紧急停止中，请先恢复后再探索');
+      }
+      const nowMs = startedAtMs;
+      const instructionText = doc.feedInstruction.text || DEFAULT_FEED_INSTRUCTION;
+      const instructionVersion = doc.feedInstruction.version;
+      const eff = effectiveSchedule(s) ?? { maxItemsPerRun: 5, maxRunsPerDay: 6, intervalMinutes: 120 };
+      const limitItems = Number.isInteger(maxItems) && maxItems > 0 ? Math.min(maxItems, 20) : eff.maxItemsPerRun;
+      const today = localParts(nowMs).date;
+      const runsToday = s.runsToday.date === today ? { ...s.runsToday } : { date: today, count: 0, modelUnits: 0 };
+      let reservedUnits = 0;
+      let dueSlot = null;
+      if (trigger === 'schedule') {
+        if (generator.requiresPaidModel === true && s.approvals?.paidModel !== true) {
+          return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'paid-model-not-approved', nowMs });
+        }
+        dueSlot = typeof s.nextRunAt === 'string' ? s.nextRunAt : null;
+        if (!dueSlot || Number.isNaN(Date.parse(dueSlot))) {
+          return { kind: 'skipped-no-run', reason: 'no-slot' };
+        }
+        if (nowMs < Date.parse(dueSlot)) {
+          return { kind: 'skipped-no-run', reason: 'not-due' };
+        }
+        const remaining = Math.max(0, s.budget.maxModelUnitsPerDay - runsToday.modelUnits);
+        const cap = Math.min(remaining, Number.isInteger(budgetUnits) ? Math.max(0, budgetUnits) : remaining);
+        if (cap < 2) {
+          return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'model-budget-exhausted', nowMs, dueSlot });
+        }
+        reservedUnits = Math.min(3, cap);
+      } else {
+        // Manual exploration: the authenticated owner request is an explicit this-time model
+        // authorization, capped at 3 calls per run; it never changes schedule approvals/quota.
+        if (authorizePaidModel === false) conflict('未授权本次模型调用');
+        reservedUnits = 3;
+      }
+      doc.counters.run += 1;
+      const runId = `run-${pad(doc.counters.run)}`;
       doc.counters.reservation = (doc.counters.reservation ?? 0) + 1;
-      const rid = `resv-${pad(doc.counters.reservation)}`;
-      doc.reservations = [{ id: rid, at: iso(now()), trigger, reservedUnits: 1, status: 'reserved' }, ...(doc.reservations ?? [])].slice(0, 200);
-      return rid;
+      const resvId = `resv-${pad(doc.counters.reservation)}`;
+      const startedAt = iso(nowMs);
+      const run = {
+        id: runId, kind: 'explore', trigger, status: 'running', result: null, reason: null,
+        instructionVersion, dueSlot, requestId: requestId ?? null, startedAt, finishedAt: null,
+        reservedUnits, budgetUsed: 0, actualUnits: 0, produced: 0, duplicates: 0, invalid: 0, updated: 0,
+        itemIds: [], updatedItemIds: [], budgetDate: runsToday.date,
+        authorization: trigger === 'manual' ? 'manual-explicit-owner-request' : 'unattended-schedule-approved',
+        usage: null,
+      };
+      doc.runs.unshift(run);
+      doc.runs = doc.runs.slice(0, 200);
+      doc.reservations = [{ id: resvId, runId, at: startedAt, trigger, reservedUnits, status: 'reserved', requestId: requestId ?? null }, ...(doc.reservations ?? [])].slice(0, 200);
+      if (trigger === 'schedule') {
+        runsToday.modelUnits += reservedUnits;
+        s.runsToday = runsToday;
+        s.lastResult = { runId, result: 'running', at: startedAt };
+        s.nextRunAt = computeNextRun(s, nowMs);
+      }
+      doc.activeRun = { runId, trigger, startedAt, reservedUnits, requestId: requestId ?? null };
+      if (requestId) doc.idem[requestId] = { kind: 'explore', id: runId, at: startedAt };
+      const activeGoals = doc.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({ title: String(g.title ?? '').slice(0, 60), nextStep: String(g.nextStep ?? '').slice(0, 80), stage: g.stage }));
+      const likedItems = doc.feedItems.filter((i) => i.status?.feedback === 'like');
+      const dislikedItems = doc.feedItems.filter((i) => i.status?.feedback === 'dislike');
+      const topicKeyOf = (item) => String(item.topic || item.entity || '').trim().toLowerCase();
+      const feedbackContext = {
+        liked: [...new Set(likedItems.map((i) => topicKeyOf(i) || i.title).filter(Boolean).map((x) => String(x).slice(0, 40)))].slice(0, 5),
+        disliked: [...new Set(dislikedItems.map((i) => topicKeyOf(i) || i.title).filter(Boolean).map((x) => String(x).slice(0, 40)))].slice(0, 5),
+      };
+      return {
+        kind: 'run', run: copy(run), reservationId: resvId,
+        instruction: instructionText, instructionVersion, limitItems,
+        existingKeys: doc.feedItems.map((i) => i.dedupeKey),
+        existingTitles: doc.feedItems.slice(0, 30).map((i) => i.title),
+        activeGoals, feedbackContext,
+        activeSources: doc.sources.filter((x) => x.status === 'active').slice(0, 12).map(sourceView),
+      };
     });
-    const settleReservation = (doc, fields) => {
-      const entry = (doc.reservations ?? []).find((r) => r.id === reservationId);
-      if (entry) Object.assign(entry, fields);
-    };
 
-    let produced;
+    if (flight && flight.token === token) {
+      flight.runId = pre.run?.id ?? null;
+      flight.status = pre.kind === 'run' ? 'running' : pre.kind;
+    }
+    if (pre.kind === 'idem') {
+      const docNow = await store.read();
+      return { run: pre.run, items: docNow.feedItems.filter((i) => i.runId === pre.run.id).map(itemView), deduplicated: true };
+    }
+    if (pre.kind === 'skipped') return { run: pre.run, items: [], skipped: pre.run.reason };
+    if (pre.kind === 'skipped-no-run') return { run: null, items: [], skipped: pre.reason };
+
+    // ---- recent real Chat context (read-only, bounded, degraded gracefully)
+    let recentContext = { available: false, items: [], evidenceIds: [], degradedReason: 'not-loaded' };
+    try {
+      const loader = typeof contextLoader === 'function' ? contextLoader : loadRecentChatContext;
+      const loaded = await loader({ home: dshHome, instruction: pre.instruction, goals: pre.activeGoals, nowMs: startedAtMs });
+      if (loaded && Array.isArray(loaded.items)) {
+        recentContext = {
+          available: loaded.available === true,
+          items: loaded.items.slice(0, 6),
+          evidenceIds: Array.isArray(loaded.evidenceIds) ? loaded.evidenceIds.slice(0, 6) : loaded.items.map((i) => i.evidenceId).filter(Boolean),
+          degradedReason: loaded.degradedReason ?? null,
+        };
+      } else {
+        recentContext = { available: false, items: [], evidenceIds: [], degradedReason: 'invalid-context' };
+      }
+    } catch (error) { recentContext = { available: false, items: [], evidenceIds: [], degradedReason: `loader-error: ${String(error?.message ?? error).slice(0, 140)}` }; }
+
+    const controller = new AbortController();
+    if (flight && flight.token === token) {
+      flight.controller = controller;
+      if (flight.cancelRequested) controller.abort(new Error('emergency-stop'));
+    }
+
+    let produced = null;
+    let failure = null;
     try {
       produced = await generator({
-        instruction,
-        existingKeys: [...existingKeys],
-        existingTitles,
-        goals: activeGoals,
-        feedback: feedbackContext,
-        sources: pre.sources.filter((src) => src.status === 'active').slice(0, 12).map(sourceView),
-        maxItems: limitItems,
-        budgetUnits: unitsRemaining,
+        instruction: pre.instruction,
+        existingKeys: pre.existingKeys,
+        existingTitles: pre.existingTitles,
+        goals: pre.activeGoals,
+        feedback: pre.feedbackContext,
+        sources: pre.activeSources,
+        recentContext: recentContext.items,
+        contextEvidenceIds: recentContext.evidenceIds,
+        contextAvailable: recentContext.available === true,
+        maxItems: pre.limitItems,
+        budgetUnits: pre.run.reservedUnits,
         trigger,
         now: now(),
         nowIso: iso(now()),
+        signal: controller.signal,
       });
     } catch (error) {
-      const failureUsage = normalizeUsage(error?.zyUsage);
-      const failedUnits = failureUsage && Number.isFinite(failureUsage.calls) ? Math.max(0, failureUsage.calls) : 1;
-      const failed = await store.mutate((doc) => {
-        doc.counters.run += 1;
-        const run = {
-          id: `run-${pad(doc.counters.run)}`,
-          kind: 'explore',
-          trigger,
-          result: 'failed',
-          reason: 'generator-error',
-          error: String(error?.message ?? error).slice(0, 300),
-          instructionVersion,
-          at: iso(now()),
-          requestId: requestId ?? null,
-          produced: 0,
-          duplicates: 0,
-          invalid: 0,
-          budgetUsed: failedUnits,
-          ...(failureUsage ? { usage: failureUsage } : {}),
-          itemIds: [],
-        };
-        doc.runs.unshift(run);
-        doc.runs = doc.runs.slice(0, 200);
-        settleReservation(doc, {
-          status: 'consumed-failed',
-          actualUnits: failedUnits,
-          inputTokens: failureUsage?.inputTokens ?? null,
-          outputTokens: failureUsage?.outputTokens ?? null,
-          totalTokens: failureUsage?.totalTokens ?? null,
-          runId: run.id,
-        });
-        if (requestId) doc.idem[requestId] = { kind: 'explore', id: run.id, at: iso(now()) };
-        doc.schedule.lastResult = { runId: run.id, result: 'failed', reason: 'generator-error', at: run.at };
-        return run;
-      });
-      return { run: failed, items: [], failed: true };
+      failure = error;
+    }
+    const cancelledRequested = Boolean(flight && flight.token === token && flight.cancelRequested);
+    const usageFromError = failure ? normalizeUsage(failure?.zyUsage) : null;
+    const usageRecord = normalizeUsage(produced?.usage) ?? usageFromError;
+    const abortedBySignal = Boolean(failure && (failure?.name === 'AbortError' || failure?.code === 'ABORT_ERR' || failure?.zyUsage?.aborted === true || cancelledRequested || String(failure?.message ?? '').toLowerCase().includes('abort')));
+    let actualUnits;
+    let usageNote = null;
+    if (produced) {
+      actualUnits = Number.isFinite(produced.budgetUsed) ? Math.max(1, produced.budgetUsed) : (usageRecord?.calls ?? 1);
+    } else if (failure && abortedBySignal) {
+      actualUnits = usageRecord && Number.isFinite(usageRecord.calls) ? Math.max(0, usageRecord.calls) : pre.run.reservedUnits;
+      usageNote = 'aborted/cancelled; in-flight remote calls may still be billed; token usage may be partial or unknown';
+    } else if (usageRecord && Number.isFinite(usageRecord.calls)) {
+      actualUnits = Math.max(0, usageRecord.calls);
+    } else {
+      actualUnits = pre.run.reservedUnits;
+      usageNote = 'unknown usage after failure; conservative reserved upper bound applied';
     }
 
-    const rawCandidates = Array.isArray(produced) ? produced : Array.isArray(produced?.items) ? produced.items : [];
-    const budgetUsed = Number.isFinite(produced?.budgetUsed) ? Math.max(0, produced.budgetUsed) : 0;
-    const usageRecord = normalizeUsage(produced?.usage);
-    const overBudget = budgetUsed > unitsRemaining;
-
     return store.mutate((doc) => {
-      if (requestId && doc.idem[requestId]) {
-        const seen = doc.idem[requestId];
-        if (seen.kind === 'explore') {
-          const run = doc.runs.find((r) => r.id === seen.id);
-          if (run) return { run: copy(run), items: doc.feedItems.filter((i) => i.runId === seen.id).map(itemView), deduplicated: true };
-        }
+      const run = doc.runs.find((r) => r.id === pre.run.id);
+      if (!run) notFound('运行记录丢失');
+      if (run.status !== 'running') {
+        return { run: copy(run), items: doc.feedItems.filter((i) => i.runId === run.id).map(itemView), deduplicated: true };
       }
       const at = iso(now());
       const nowMs = Date.parse(at);
+      const cancelledFinal = Boolean(cancelledRequested || doc.schedule.emergencyStopped || run.cancelRequested === true);
+      const failedFinal = !cancelledFinal && !produced;
+      const overBudget = !cancelledFinal && !failedFinal && produced
+        ? (Number.isFinite(produced.budgetUsed) ? produced.budgetUsed : 0) > pre.run.reservedUnits
+        : false;
+      const rawCandidates = produced && !cancelledFinal ? (Array.isArray(produced) ? produced : Array.isArray(produced.items) ? produced.items : []) : [];
+      const allowedEvidenceIds = new Set(Array.isArray(recentContext.evidenceIds) ? recentContext.evidenceIds : []);
       const keys = new Set(doc.feedItems.map((i) => i.dedupeKey));
       const byCanonical = new Map(doc.feedItems.filter((i) => i.canonicalUrl).map((i) => [i.canonicalUrl, i]));
       const byEntity = new Map(doc.feedItems.filter((i) => i.entity).map((i) => [i.entity, i]));
       const dislikedKeys = new Set(doc.feedItems.filter((i) => i.status?.feedback === 'dislike')
-        .flatMap((i) => [i.topic, i.entity].filter(Boolean).map((s) => String(s).toLowerCase())));
+        .flatMap((i) => [i.topic, i.entity].filter(Boolean).map((x) => String(x).toLowerCase())));
       const created = [];
       const updatedItemIds = [];
       let duplicates = 0;
@@ -700,10 +814,10 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       let dislikedSkipped = 0;
       let progressUpdated = 0;
       const filtered = {};
-      if (!overBudget) {
+      if (!overBudget && !cancelledFinal && !failedFinal) {
         for (const candidate of rawCandidates) {
-          if (created.length >= limitItems) { overLimit += 1; continue; }
-          const verdict = sanitizeCandidate(candidate, { nowMs });
+          if (created.length >= pre.limitItems) { overLimit += 1; continue; }
+          const verdict = sanitizeCandidate(candidate, { nowMs, allowedEvidenceIds });
           if (!verdict.ok) { invalidCount += 1; filtered[verdict.reason] = (filtered[verdict.reason] ?? 0) + 1; continue; }
           const value = verdict.value;
           if ((value.topic && dislikedKeys.has(value.topic)) || (value.entity && dislikedKeys.has(value.entity))) {
@@ -737,53 +851,68 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           keys.add(value.dedupeKey);
           if (value.canonicalUrl) byCanonical.set(value.canonicalUrl, null);
           const item = buildItem(doc, value, at);
-          item.runId = null; // filled after run id is known
+          item.runId = run.id;
           if (value.entity) byEntity.set(value.entity, item);
           created.push(item);
         }
       }
-      const sourceOpsStats = applySourceOps(doc, produced?.sourceOps, at);
-      doc.counters.run += 1;
-      const runId = `run-${pad(doc.counters.run)}`;
-      for (const item of created) {
-        item.runId = runId;
-        doc.feedItems.unshift(item);
+      const sourceOpsStats = (!cancelledFinal && !failedFinal && produced)
+        ? applySourceOps(doc, produced?.sourceOps, at)
+        : { discovered: 0, updated: 0, paused: 0, retired: 0, resumed: 0 };
+      for (const item of created) doc.feedItems.unshift(item);
+
+      const finalResult = cancelledFinal ? 'cancelled' : failedFinal ? 'failed' : overBudget ? 'rejected-budget' : 'ok';
+      const finalReason = cancelledFinal
+        ? (doc.schedule.emergencyStopped ? 'emergency-stop' : 'aborted')
+        : failedFinal ? 'generator-error' : overBudget ? 'budget-overrun' : null;
+      const finalUnits = cancelledFinal && !(usageRecord && Number.isFinite(usageRecord.calls))
+        ? (pre.run.reservedUnits ?? 0)
+        : Math.max(0, actualUnits);
+      const finalUsage = usageRecord
+        ? { ...usageRecord, ...(cancelledFinal ? { aborted: true } : {}), ...(usageNote ? { usageNote } : {}) }
+        : (finalUnits > 0 ? { calls: finalUnits, tokensUnknown: true, ...(usageNote ? { usageNote } : {}) } : undefined);
+
+      // Quota settlement (schedule only): runsToday already includes reserved units from preflight.
+      if (trigger === 'schedule') {
+        const budgetDate = run.budgetDate ?? localParts(nowMs).date;
+        if (doc.schedule.runsToday.date === budgetDate) {
+          const delta = finalUnits - (run.reservedUnits ?? 0);
+          doc.schedule.runsToday.modelUnits = Math.max(0, doc.schedule.runsToday.modelUnits + delta);
+          if (finalResult === 'ok') doc.schedule.runsToday.count += 1;
+        } else {
+          doc.schedule.runsToday = { date: localParts(nowMs).date, count: finalResult === 'ok' ? 1 : 0, modelUnits: finalUnits };
+        }
+        if (doc.schedule.emergencyStopped) doc.schedule.nextRunAt = null;
+        else if (!doc.schedule.nextRunAt) doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
+        doc.schedule.lastResult = { runId: run.id, result: finalResult, reason: finalReason, produced: created.length, at };
       }
-      const run = {
-        id: runId,
-        kind: 'explore',
-        trigger,
-        result: overBudget ? 'rejected-budget' : 'ok',
-        reason: overBudget ? 'budget-overrun' : null,
-        instructionVersion,
-        at,
-        requestId: requestId ?? null,
-        candidateCount: rawCandidates.length,
-        produced: created.length,
-        updated: progressUpdated,
-        updatedItemIds,
-        duplicates,
-        invalid: invalidCount,
-        overLimit,
-        dislikedSkipped,
-        filtered,
-        budgetUsed,
-        sourceOps: sourceOpsStats,
-        ...(usageRecord ? { usage: usageRecord } : {}),
+      Object.assign(run, {
+        status: 'done', result: finalResult, reason: finalReason,
+        error: failure ? String(failure?.message ?? failure).slice(0, 300) : null,
+        finishedAt: at, reservedUnits: run.reservedUnits, budgetUsed: finalUnits, actualUnits: finalUnits,
+        produced: created.length, duplicates, invalid: invalidCount, overLimit, dislikedSkipped, filtered,
+        updated: progressUpdated, updatedItemIds, candidateCount: rawCandidates.length, sourceOps: sourceOpsStats,
         itemIds: created.map((i) => i.id),
-      };
-      doc.runs.unshift(run);
-      doc.runs = doc.runs.slice(0, 200);
-      settleReservation(doc, {
-        status: overBudget ? 'rejected' : 'settled',
-        actualUnits: usageRecord?.calls ?? budgetUsed,
-        inputTokens: usageRecord?.inputTokens ?? null,
-        outputTokens: usageRecord?.outputTokens ?? null,
-        totalTokens: usageRecord?.totalTokens ?? null,
-        runId,
+        contextAvailable: recentContext.available === true,
+        contextEvidenceIds: recentContext.evidenceIds ?? [],
+        contextDegradedReason: recentContext.degradedReason ?? null,
+        latencyMs: nowMs - Date.parse(run.startedAt),
+        ...(finalUsage ? { usage: finalUsage } : {}),
       });
-      if (requestId) doc.idem[requestId] = { kind: 'explore', id: runId, at };
-      doc.schedule.lastResult = { runId, result: run.result, reason: run.reason, produced: created.length, at };
+      const resv = (doc.reservations ?? []).find((r) => r.runId === run.id);
+      if (resv) {
+        Object.assign(resv, {
+          status: cancelledFinal ? 'cancelled' : failedFinal ? 'consumed-failed' : overBudget ? 'rejected' : 'settled',
+          actualUnits: finalUnits,
+          inputTokens: finalUsage?.inputTokens ?? null,
+          outputTokens: finalUsage?.outputTokens ?? null,
+          totalTokens: finalUsage?.totalTokens ?? null,
+          settledAt: at,
+          ...(cancelledFinal ? { note: 'cancelled; in-flight remote calls may still be billed' } : {}),
+          ...(failedFinal && usageNote ? { note: usageNote } : {}),
+        });
+      }
+      if (doc.activeRun?.runId === run.id) doc.activeRun = null;
       return { run: copy(run), items: created.map(itemView) };
     });
   }
@@ -1496,14 +1625,25 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
   }
 
   async function emergencyStop(reason = '') {
-    return store.mutate((doc) => {
+    const reasonText = optionalText(reason, 'reason', 200) || null;
+    const view = await store.mutate((doc) => {
       const s = doc.schedule;
       s.emergencyStopped = true;
       s.enabled = false;
-      s.stopReason = optionalText(reason, 'reason', 200) || null;
+      s.stopReason = reasonText;
       s.nextRunAt = null;
+      if (doc.activeRun) {
+        doc.activeRun.cancelRequested = true;
+        const run = doc.runs.find((r) => r.id === doc.activeRun.runId);
+        if (run && run.status === 'running') run.cancelRequested = true;
+      }
       return withInstruction(scheduleView(s, now()), doc.feedInstruction);
     });
+    if (flight) {
+      flight.cancelRequested = true;
+      try { flight.controller?.abort(new Error('emergency-stop')); } catch { /* ignore */ }
+    }
+    return view;
   }
 
   async function clearEmergencyStop() {
@@ -1520,6 +1660,13 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     });
   }
 
+  async function reconcileRuns() {
+    return store.mutate((doc) => {
+      const changed = reconcileRunsInDoc(doc, now());
+      return { reconciled: changed };
+    });
+  }
+
   async function listRuns({ cursor, limit } = {}) {
     const doc = await store.read();
     const paged = page(doc.runs, { cursor, limit });
@@ -1527,11 +1674,15 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
   }
 
   /**
-   * One scheduler tick. Durable `nextRunAt` decides whether a run is due; a restart
-   * never replays missed runs in bulk — at most a single due run happens, then the
-   * next slot is computed strictly in the future.
+   * One scheduler tick. Durable `nextRunAt` decides whether a run is due; single flight is
+   * enforced by explore(); restart never replays missed runs in bulk and orphaned running
+   * runs are reconciled conservatively instead of re-executing paid calls.
    */
   async function tick({ nowMs = now() } = {}) {
+    if (flight) {
+      const docNow = await store.read();
+      return { ran: false, reason: 'in-flight', runId: flight.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
+    }
     const doc = await store.read();
     const s = doc.schedule;
     if (s.emergencyStopped) return { ran: false, reason: 'emergency-stopped', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
@@ -1570,27 +1721,21 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       });
       return { ran: false, reason: 'foreground-busy', schedule: updated };
     }
-    if (generator.requiresPaidModel === true && s.approvals?.paidModel !== true) {
-      const result = await explore({ trigger: 'schedule' }); // records a skipped run
-      const updated = await store.mutate((d) => {
-        d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
-        return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
-      });
-      return { ran: false, reason: 'paid-model-not-approved', run: result.run, schedule: updated };
+    // Authorization / model quota / emergency stop are re-validated atomically inside explore()'s preflight.
+    const explored = await explore({ trigger: 'schedule' });
+    if (explored.running) {
+      const docNow = await store.read();
+      return { ran: false, reason: 'in-flight', runId: explored.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
     }
-    const unitsRemaining = Math.max(0, s.budget.maxModelUnitsPerDay - runsToday.modelUnits);
-    const explored = await explore({ trigger: 'schedule', budgetUnits: unitsRemaining });
-    const schedule = await store.mutate((d) => {
-      const at = iso(nowMs);
-      if (d.schedule.runsToday.date !== today) d.schedule.runsToday = { date: today, count: 0, modelUnits: 0 };
-      const ran = explored.run?.result === 'ok';
-      if (ran) d.schedule.runsToday.count += 1;
-      d.schedule.runsToday.modelUnits += explored.run?.budgetUsed ?? 0;
-      d.schedule.lastRunAt = at;
-      d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
-      return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
-    });
-    return { ran: explored.run?.result === 'ok', reason: explored.run?.result === 'ok' ? null : explored.run?.reason ?? 'no-items', run: explored.run, items: explored.items ?? [], schedule };
+    const schedule = await getSchedule();
+    const okRun = explored.run?.result === 'ok' && explored.run?.status === 'done';
+    return {
+      ran: okRun,
+      reason: okRun ? null : (explored.skipped ?? explored.run?.reason ?? 'no-items'),
+      run: explored.run,
+      items: explored.items ?? [],
+      schedule,
+    };
   }
 
   async function listSources({ status, cursor, limit } = {}) {
@@ -1630,7 +1775,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     store,
     // feed
     getFeedInstruction, setFeedInstruction, explore, listFeedItems, getFeedItem, feedbackFeedItem, feedItemToIdea,
-    listSources, updateSource,
+    listSources, updateSource, reconcileRuns,
     // ideas
     createIdea, listIdeas, getIdea, updateIdea, ideaToGoal, ideaToWork,
     // goals

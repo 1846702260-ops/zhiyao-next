@@ -926,8 +926,327 @@ test('schedule exploration skips when model budget units < 2', async () => {
   let calls = 0;
   const life = createZyLife({ store, now: () => Date.parse('2026-12-26T03:00:00.000Z'), generator: async () => { calls += 1; return { items: [], budgetUsed: 2 }; } });
   await life.updateSchedule({ mode: 'custom', custom: { intervalMinutes: 5 }, budget: { maxModelUnitsPerDay: 1 }, approvals: { paidModel: true } });
+  await store.mutate((d) => { d.schedule.nextRunAt = '2026-01-01T00:00:00.000Z'; });
   const res = await life.explore({ trigger: 'schedule', budgetUnits: 1 });
   assert.equal(res.run.result, 'skipped');
   assert.equal(res.run.reason, 'model-budget-exhausted');
   assert.equal(calls, 0, 'no model call when budget < 2');
+});
+
+// ---------------------------------------------------------------- round 5: run control & real chat context
+
+import zlib from 'node:zlib';
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadRecentChatContext, queryLeakViolation, redactSensitive } from '../bridge/dsh-go-bridge/lib/zy-life/chat-context.js';
+
+test('run control: single flight, same requestId dedup, different request conflicts, tick reports in-flight, atomic reservation settlement', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let resolveGate; const gate = new Promise((r) => { resolveGate = r; });
+  let calls = 0;
+  let capturedArgs = null;
+  const gen = async (args) => {
+    calls += 1;
+    capturedArgs = args;
+    if (calls === 1) await gate; // hang until released
+    return { budgetUsed: 2, usage: { provider: 'p', model: 'm', calls: 2, inputTokens: 20, outputTokens: 10, totalTokens: 30 }, items: [] };
+  };
+  gen.requiresPaidModel = true;
+  const life = createZyLife({ store, generator: gen, now: () => Date.parse('2026-12-26T03:00:00.000Z') });
+
+  const p1 = life.explore({ requestId: 'race-a' });
+  // wait until preflight persisted running state
+  for (let i = 0; i < 50; i += 1) {
+    const doc = await store.read();
+    if (doc.runs.some((r) => r.status === 'running')) break;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  let doc = await store.read();
+  const running = doc.runs.find((r) => r.status === 'running');
+  assert.ok(running, 'running run persisted at preflight');
+  assert.equal(running.reservedUnits, 3, 'manual reservation capped at 3');
+  assert.equal(running.instructionVersion, 0);
+  assert.equal(running.status, 'running');
+  assert.equal(doc.activeRun?.runId, running.id);
+  assert.equal(doc.reservations[0].status, 'reserved');
+  assert.equal(doc.reservations[0].reservedUnits, 3);
+  // same requestId while in flight -> same promise/result, no second generator call
+  const same = await Promise.race([
+    life.explore({ requestId: 'race-a' }).then((v) => ({ kind: 'same-result', v })),
+    new Promise((r) => setTimeout(() => r({ kind: 'pending' }), 40)),
+  ]);
+  assert.equal(same.kind, 'pending', 'same requestId should await in-flight promise (not start a new run)');
+  // different requestId manual -> conflict; tick -> in-flight
+  await assert.rejects(() => life.explore({ requestId: 'race-b' }), (e) => e.code === 'zy/conflict' && e.status === 409 && e.details?.runId === running.id);
+  await life.updateSchedule({ mode: 'custom', custom: { intervalMinutes: 60 }, budget: { maxModelUnitsPerDay: 8 }, approvals: { paidModel: true } });
+  const tickWhile = await life.tick();
+  assert.equal(tickWhile.ran, false);
+  assert.equal(tickWhile.reason, 'in-flight');
+  assert.equal(calls, 1, 'only one generator invocation started');
+  resolveGate();
+  const r1 = await p1;
+  assert.equal(r1.run.status, 'done');
+  assert.equal(r1.run.result, 'ok');
+  assert.equal(r1.run.budgetUsed, 2);
+  assert.equal(r1.run.usage.totalTokens, 30);
+  assert.equal(r1.run.authorization, 'manual-explicit-owner-request');
+  assert.ok(capturedArgs.signal instanceof AbortSignal, 'abort signal passed to generator');
+  doc = await store.read();
+  assert.equal(doc.reservations[0].status, 'settled');
+  assert.equal(doc.reservations[0].actualUnits, 2);
+  assert.equal(doc.reservations[0].totalTokens, 30);
+  assert.equal(doc.activeRun, null);
+  // completed requestId idempotent re-request returns same run without generator call
+  const r1again = await life.explore({ requestId: 'race-a' });
+  assert.equal(r1again.deduplicated, true);
+  assert.equal(r1again.run.id, r1.run.id);
+  assert.equal(calls, 1);
+  // manual run must NOT touch schedule unattended quota
+  assert.equal(doc.schedule.runsToday.modelUnits, 0);
+});
+
+test('run control: scheduled tick reserves units atomically, advances slot at preflight, settles actual calls, concurrent tick in-flight', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let clock = Date.parse('2026-12-26T03:00:00.000Z');
+  let resolveGate; const gate = new Promise((r) => { resolveGate = r; });
+  let calls = 0;
+  const gen = async () => { calls += 1; await gate; return { budgetUsed: 2, usage: { calls: 2, inputTokens: 5, outputTokens: 5, totalTokens: 10 }, items: [] }; };
+  gen.requiresPaidModel = true;
+  const life = createZyLife({ store, generator: gen, now: () => clock });
+  await life.updateSchedule({ mode: 'custom', custom: { intervalMinutes: 60, maxRunsPerDay: 3, maxItemsPerRun: 2 }, budget: { maxRunsPerDay: 3, maxItemsPerRun: 2, maxModelUnitsPerDay: 5 }, timeWindow: { startHour: 0, endHour: 24 }, approvals: { paidModel: true } });
+  await store.mutate((d) => { d.schedule.nextRunAt = '2026-12-26T03:00:00.000Z'; });
+  const t1 = life.tick();
+  for (let i = 0; i < 60; i += 1) {
+    const doc = await store.read();
+    if (doc.runs.some((r) => r.status === 'running')) break;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  let doc = await store.read();
+  const run = doc.runs.find((r) => r.status === 'running');
+  assert.equal(run.reservedUnits, 3, 'remaining 5 => cap min(3,5)=3');
+  assert.equal(doc.schedule.runsToday.modelUnits, 3, 'reserved units counted in-flight');
+  assert.ok(Date.parse(doc.schedule.nextRunAt) > clock, 'slot advanced at preflight so restart cannot replay due slot');
+  const t2 = await life.tick();
+  assert.equal(t2.ran, false);
+  assert.equal(t2.reason, 'in-flight');
+  assert.equal(calls, 1);
+  resolveGate();
+  const r1 = await t1;
+  assert.equal(r1.ran, true);
+  doc = await store.read();
+  assert.equal(doc.schedule.runsToday.modelUnits, 2, '3 reserved adjusted to actual 2');
+  assert.equal(doc.schedule.runsToday.count, 1);
+  assert.equal(doc.reservations[0].status, 'settled');
+  assert.equal(doc.reservations[0].actualUnits, 2);
+});
+
+test('emergency stop: aborts in-flight exploration, zero new calls, cancelled run consumes actual usage, no items persisted; schedule has no nextRunAt', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let callsStarted = 0;
+  let markStarted; const started = new Promise((r) => { markStarted = r; });
+  const gen = async ({ signal }) => {
+    callsStarted += 1;
+    markStarted();
+    // Simulate a long network/model phase that respects abort; if aborted it must not proceed to call 2.
+    await new Promise((_, reject) => {
+      const t = setTimeout(() => reject(new Error('should have been aborted')), 5000);
+      signal.addEventListener('abort', () => {
+        clearTimeout(t);
+        const err = new Error('aborted'); err.name = 'AbortError';
+        err.zyUsage = { calls: 1, inputTokens: 12, outputTokens: 4, totalTokens: 16, aborted: true };
+        reject(err);
+      }, { once: true });
+    });
+    callsStarted += 1; // must never reach here after abort
+    return { budgetUsed: 2, items: [] };
+  };
+  gen.requiresPaidModel = true;
+  const life = createZyLife({ store, generator: gen, now: () => Date.parse('2026-12-26T03:00:00.000Z') });
+  await life.updateSchedule({ mode: 'custom', custom: { intervalMinutes: 60, maxRunsPerDay: 3 }, budget: { maxRunsPerDay: 3, maxItemsPerRun: 2, maxModelUnitsPerDay: 6 }, timeWindow: { startHour: 0, endHour: 24 }, approvals: { paidModel: true } });
+  await store.mutate((d) => { d.schedule.nextRunAt = '2026-12-26T03:00:00.000Z'; });
+  const exploring = life.explore({ trigger: 'schedule' });
+  await started;
+  const stopped = await life.emergencyStop('急停演练');
+  assert.equal(stopped.emergencyStopped, true);
+  assert.equal(stopped.scheduled, false);
+  assert.equal(stopped.nextRunAt, null);
+  const res = await exploring;
+  assert.equal(res.run.result, 'cancelled');
+  assert.equal(res.run.reason, 'emergency-stop');
+  assert.equal(res.run.budgetUsed, 1, 'actual started call counted');
+  assert.equal(res.run.usage.aborted, true);
+  assert.equal(res.run.usage.totalTokens, 16);
+  assert.equal(res.items.length, 0, 'cancelled run must not persist new items');
+  assert.equal(callsStarted, 1, 'no further model calls after abort');
+  const doc = await store.read();
+  assert.equal(doc.reservations[0].status, 'cancelled');
+  assert.equal(doc.reservations[0].actualUnits, 1);
+  assert.equal(doc.schedule.runsToday.modelUnits, 1, 'reserved 3 released to actual 1');
+  assert.equal(doc.schedule.nextRunAt, null);
+  // manual explore is blocked while emergency stop is active
+  await assert.rejects(() => life.explore({ requestId: 'after-stop' }), (e) => e.code === 'zy/conflict');
+  const tickStopped = await life.tick();
+  assert.equal(tickStopped.reason, 'emergency-stopped');
+});
+
+test('restart reconciliation: orphan running run becomes interrupted with conservative usage, slot not replayed, same requestId idem returns interrupted', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  const nowMs = Date.parse('2026-12-26T03:00:00.000Z');
+  const today = '2026-12-26';
+  await store.mutate((d) => {
+    d.schedule = { ...d.schedule, mode: 'custom', enabled: true, approvals: { paidModel: true, externalSideEffects: false, unattendedRun: false }, timeWindow: { startHour: 0, endHour: 24 }, budget: { maxRunsPerDay: 3, maxItemsPerRun: 2, maxModelUnitsPerDay: 6 }, custom: { intervalMinutes: 60, maxRunsPerDay: 3, maxItemsPerRun: 2 }, runsToday: { date: today, count: 0, modelUnits: 3 }, nextRunAt: '2026-12-26T04:00:00.000Z', lastResult: { runId: 'run-0001', result: 'running', at: new Date(nowMs).toISOString() } };
+    d.counters.run = 1; d.counters.reservation = 1;
+    d.runs = [{ id: 'run-0001', kind: 'explore', trigger: 'schedule', status: 'running', result: null, reason: null, instructionVersion: 1, dueSlot: '2026-12-26T03:00:00.000Z', requestId: 'orphan-req', startedAt: new Date(nowMs - 60000).toISOString(), finishedAt: null, reservedUnits: 3, budgetUsed: 0, actualUnits: 0, produced: 0, duplicates: 0, invalid: 0, itemIds: [], updatedItemIds: [], budgetDate: today, usage: null }];
+    d.reservations = [{ id: 'resv-0001', runId: 'run-0001', at: new Date(nowMs - 60000).toISOString(), trigger: 'schedule', reservedUnits: 3, status: 'reserved', requestId: 'orphan-req' }];
+    d.activeRun = { runId: 'run-0001', trigger: 'schedule', startedAt: new Date(nowMs - 60000).toISOString(), reservedUnits: 3, requestId: 'orphan-req' };
+    d.idem['orphan-req'] = { kind: 'explore', id: 'run-0001', at: new Date(nowMs - 60000).toISOString() };
+  });
+  let genCalls = 0;
+  const gen = async () => { genCalls += 1; return { budgetUsed: 2, items: [] }; };
+  gen.requiresPaidModel = true;
+  const life = createZyLife({ store, generator: gen, now: () => nowMs });
+  const rec = await life.reconcileRuns();
+  assert.equal(rec.reconciled, true);
+  let doc = await store.read();
+  const run = doc.runs.find((r) => r.id === 'run-0001');
+  assert.equal(run.status, 'done');
+  assert.equal(run.result, 'failed');
+  assert.equal(run.reason, 'interrupted-by-restart');
+  assert.equal(run.budgetUsed, 3, 'conservative reserved upper bound');
+  assert.equal(run.usage.tokensUnknown, true);
+  assert.equal(doc.reservations[0].status, 'interrupted');
+  assert.equal(doc.reservations[0].actualUnits, 3);
+  assert.equal(doc.activeRun, null);
+  assert.equal(doc.schedule.runsToday.modelUnits, 3, 'conservative bound retained');
+  // tick: nextRunAt in the future → not-due, no replay
+  const tick = await life.tick();
+  assert.equal(tick.ran, false);
+  assert.equal(tick.reason, 'not-due');
+  assert.equal(genCalls, 0);
+  // same requestId → returns interrupted run without invoking generator
+  const idem = await life.explore({ requestId: 'orphan-req' });
+  assert.equal(idem.deduplicated, true);
+  assert.equal(idem.run.reason, 'interrupted-by-restart');
+  assert.equal(genCalls, 0);
+});
+
+test('manual vs unattended authorization separated: manual works while schedule off/paid unapproved; schedule remains blocked and quota untouched', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let calls = 0;
+  const gen = async ({ trigger }) => { calls += 1; return { budgetUsed: 2, items: [], usage: { calls: 2, totalTokens: 9, trigger } }; };
+  gen.requiresPaidModel = true;
+  const life = createZyLife({ store, generator: gen, now: () => Date.parse('2026-12-26T03:00:00.000Z') });
+  const manual = await life.explore({ requestId: 'm-1' });
+  assert.equal(manual.run.result, 'ok');
+  assert.equal(manual.run.authorization, 'manual-explicit-owner-request');
+  let doc = await store.read();
+  assert.equal(doc.schedule.approvals.paidModel, false, 'manual run must not persist paid approval');
+  assert.equal(doc.schedule.mode, 'off');
+  assert.equal(doc.schedule.runsToday.modelUnits, 0, 'manual run does not consume unattended quota');
+  await assert.rejects(() => life.explore({ requestId: 'm-2', authorizePaidModel: false }), (e) => e.code === 'zy/conflict');
+  // scheduled due without paid approval → skipped run, zero model calls
+  await life.updateSchedule({ mode: 'custom', custom: { intervalMinutes: 60 }, budget: { maxModelUnitsPerDay: 5 }, timeWindow: { startHour: 0, endHour: 24 } });
+  await store.mutate((d) => { d.schedule.nextRunAt = '2026-12-26T03:00:00.000Z'; });
+  const tick = await life.tick();
+  assert.equal(tick.ran, false);
+  assert.equal(tick.reason, 'paid-model-not-approved');
+  assert.equal(calls, 1, 'only the manual call happened');
+  assert.equal(tick.run.status, 'done');
+  assert.equal(tick.run.result, 'skipped');
+  assert.equal(tick.run.authorization ?? null, null);
+});
+
+function writeSession(dir, { id, preset, messages, mtimeMs }) {
+  const d = path.join(dir, 'sessions', '--workspace--', `session-${id}`);
+  fs.mkdirSync(d, { recursive: true });
+  const lines = [JSON.stringify({ type: 'session', version: 4, id: `session-${id}`, createdAt: mtimeMs, cwd: '/tmp/ws', agentPreset: preset })];
+  for (const m of messages) {
+    if (m.role === 'user') {
+      lines.push(JSON.stringify({ type: 'user/message', seq: lines.length, time: m.at, data: { id: m.id, role: 'user', source: { kind: m.sourceKind ?? 'user' }, content: [{ type: 'text', text: m.text }] } }));
+    } else {
+      lines.push(JSON.stringify({ type: 'assistant/message', seq: lines.length, time: m.at, data: { turn: 1, step: 1, message: { id: m.id, role: 'assistant', content: [{ type: 'text', text: m.text }, { type: 'tool-call', name: 'zy_read', arguments: '{}' }] }, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } } }));
+    }
+  }
+  const file = path.join(d, 'session.v4.jsonl.zstd');
+  fs.writeFileSync(file, zlib.zstdCompressSync(Buffer.from(lines.join('\n') + '\n')));
+  fs.utimesSync(file, new Date(mtimeMs), new Date(mtimeMs));
+}
+
+test('recent chat context: reads only companion chat, redacts sensitive data, bounds items with evidence ids, feeds MemOS query; leak gate blocks PII/verbatim', async () => {
+  const dir = tmp();
+  const nowMs = Date.parse('2026-12-26T03:00:00.000Z');
+  writeSession(dir, { id: 'aaaa1111-0000-4000-8000-000000000001', preset: 'dsh-go-companion', mtimeMs: nowMs - 3600e3, messages: [
+    { role: 'user', id: 'u1', at: nowMs - 3500e3, text: '帮我看看苹果15二手价格，我邮箱 test.person@example.com 手机 13800138000' },
+    { role: 'assistant', id: 'a1', at: nowMs - 3400e3, text: '好的，我可以帮你查一下苹果15的二手行情价格范围。' },
+  ] });
+  writeSession(dir, { id: 'bbbb2222-0000-4000-8000-000000000002', preset: 'dsh-go-companion', mtimeMs: nowMs - 7200e3, messages: [
+    { role: 'user', id: 'u2', at: nowMs - 7100e3, text: '今天阳江天气怎么样，要不要带伞' },
+    { role: 'assistant', id: 'a2', at: nowMs - 7000e3, text: '阳江今天多云转晴，气温 18 到 24 度。' },
+  ] });
+  writeSession(dir, { id: 'cccc3333-0000-4000-8000-000000000003', preset: 'zy-analysis', mtimeMs: nowMs - 1000e3, messages: [
+    { role: 'user', id: 'u3', at: nowMs - 900e3, text: '这是工作分析会话里的私密内容 apple 价格 不应进入 chat context 12345678' },
+  ] });
+  writeSession(dir, { id: 'dddd4444-0000-4000-8000-000000000004', preset: 'dsh-go-companion', mtimeMs: nowMs - 100e3, messages: [
+    { role: 'user', id: 'u4', at: nowMs - 90e3, sourceKind: 'plugin:dsh-go-bridge', text: 'plugin notice 不应进入上下文' },
+    { role: 'user', id: 'u5', at: nowMs - 80e3, text: '<system-reminder>runtime hidden</system-reminder> 只看真实用户消息' },
+  ] });
+  const ctx = loadRecentChatContext({ home: dir, instruction: '关注苹果手机 二手 价格', goals: [], nowMs });
+  assert.equal(ctx.available, true);
+  assert.ok(ctx.items.length >= 2);
+  assert.ok(ctx.items.every((i) => i.evidenceId.startsWith('ctx-')));
+  const allText = ctx.items.map((i) => i.text).join(' ');
+  assert.ok(!allText.includes('test.person@example.com'), 'email redacted');
+  assert.ok(!allText.includes('13800138000'), 'phone redacted');
+  assert.ok(!allText.includes('工作分析会话'), 'zy-analysis work session excluded');
+  assert.ok(!allText.includes('plugin notice'), 'plugin notices excluded');
+  assert.ok(!allText.includes('runtime hidden'), 'system reminder stripped');
+  assert.ok(ctx.items.some((i) => i.role === 'user' && i.text.includes('苹果15')));
+  assert.ok(ctx.memoQuery.startsWith('关注苹果手机'), 'explicit instruction first in MemOS query');
+  // leak gate
+  assert.equal(queryLeakViolation('苹果15 二手 价格 2026', ctx.items), null);
+  assert.equal(queryLeakViolation('我的邮箱 test.person@example.com', ctx.items), 'email');
+  assert.equal(queryLeakViolation('13800138000', ctx.items), 'phone');
+  assert.equal(queryLeakViolation('帮我看看苹果15二手价格', ctx.items), 'verbatim-recent-chat');
+  assert.equal(queryLeakViolation('我的秘密密码是多少', ctx.items), 'sensitive-keyword');
+  assert.ok(redactSensitive('key sk_test_abcdefghijklmnopqrstuvwxyz end').includes('[脱敏凭据]'));
+  // degraded when no sessions dir
+  const none = loadRecentChatContext({ home: path.join(dir, 'missing'), instruction: 'x' });
+  assert.equal(none.available, false);
+});
+
+test('context awareness in service: recentContext/evidence ids passed to generator; whyCreated may only cite existing evidence ids', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let captured = null;
+  const life = createZyLife({
+    store,
+    now: () => Date.parse('2026-12-26T03:00:00.000Z'),
+    contextLoader: async () => ({ available: true, items: [{ evidenceId: 'ctx-01-abcd1234', role: 'user', text: '最近在看苹果15二手价格', at: null }], evidenceIds: ['ctx-01-abcd1234'], degradedReason: null }),
+    generator: async (args) => {
+      captured = args;
+      const base = { summary: '苹果 15 二手行情近期动态摘要。', source: { url: 'https://example.org/iphone15', publishedAt: '2026-12-25' }, eventAt: '2026-12-25', verification: 'unverified', evidence: [{ ref: 'https://example.org/iphone15' }], valueScore: 0.8, topic: '数码', entity: 'iphone15-used' };
+      return { budgetUsed: 2, items: [
+        { ...base, title: '苹果 15 二手价格观察', whyCreated: '你近期在关注苹果 15 二手价格，这条行情可作参考（依据近期对话 ctx-01-abcd1234）。' },
+        { ...base, title: '引用不存在证据的条目', entity: 'iphone15-badref', whyCreated: '（依据近期对话 ctx-99-deadbeef）' },
+      ] };
+    },
+  });
+  const res = await life.explore({ requestId: 'ctx-1' });
+  assert.ok(captured, 'generator called');
+  assert.equal(captured.recentContext.length, 1);
+  assert.equal(captured.recentContext[0].evidenceId, 'ctx-01-abcd1234');
+  assert.deepEqual(captured.contextEvidenceIds, ['ctx-01-abcd1234']);
+  assert.equal(captured.contextAvailable, true);
+  assert.equal(res.run.contextAvailable, true);
+  assert.deepEqual(res.run.contextEvidenceIds, ['ctx-01-abcd1234']);
+  const okItem = res.items.find((i) => i.title === '苹果 15 二手价格观察');
+  assert.ok(okItem, 'valid item kept');
+  assert.ok(okItem.whyCreated.includes('ctx-01-abcd1234'));
+  assert.equal(res.items.some((i) => i.title === '引用不存在证据的条目'), false, 'unknown evidence ref stripped -> whyCreated empty -> rejected');
+  assert.equal(res.run.filtered['invalid-evidence-ref'], 1);
 });

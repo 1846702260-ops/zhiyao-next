@@ -338,3 +338,130 @@ E 端展示建议：`freshness=background` 显示日期与“背景”标签；`
 - 版本/调度：保存 v2/v3 仅返回 `appliesTo: next-run` 且不触发运行；`schedule` 返回 `timezone=Asia/Shanghai`、`scheduled/nextRunAt` 真实值（custom 模式真实未来时点；off/急停时 null + planNote），`effectiveInstructionVersion` 与实际版本一致；历史 run/动态保留旧版本（`feed-0001` runId=run-0001 v1 未被新指令改写，仅 Work 更正）。
 - 共享检索 Work：目标 `goal-0001 → Work muse-svRJULI78WCf0Dqzq6LxC1`（chat-demo-r4）；worker 期间宿主预算审计出现 6 次 `search` 记录（走同一 publicSearch/SearXNG 通道），完成后 turn/end 自动回写 `evidence(kind=work)` 并使 `feed-0001` `corrected`+`【已更正】`+修订保留。
 - 消耗：本状态 3 轮探索共 9 次真实模型调用，input 18772 / output 10305 / total **29077 tokens**；Work 任务消耗记入既有 `budget-dir/budget.jsonl`；`estimatedCost=null`。
+
+## 13. E 接入契约收口（第五轮，2026-12-26；保持 zy-life/1 兼容）
+
+> 面向 E（B17 旧客户端兼容）：仅新增可选增量字段与新接口，原有 zy-life/1 字段/路径/语义保持。所有路由在 `/dsh-go/v1/zy` 前缀下，宿主 owner 鉴权统一守护，未登录 401。富媒体仍**明确不支持**（`catalog.media.supported=false`，动态仅文本/来源/证据/时间字段）。
+
+### 13.1 catalog 能力清单（`GET /dsh-go/v1/zy/catalog`）
+```json
+{"v":1,"contract":"zy-life/1","capabilities":[
+  "feed-instruction","feed-explore","feed-items","feed-feedback","feed-to-idea",
+  "feed-quality-time","feed-corrections","feed-dedup-semantic",
+  "ideas","ideas-to-goal","ideas-to-work",
+  "goals","goals-evidence","goals-to-work","work-outcome","work-sync","work-auto-sync","work-links",
+  "sources","source-controls","autonomous-retrieval","source-evolution","instruction-versioning",
+  "schedule"],
+ "media":{"supported":false,"note":"..."},
+ "enums":{"feedVerifications":["verified","unverified","rumor","corrected"],"...":"..."}}
+```
+E 端启动时按 `capabilities` 做特性探测；未知能力/字段忽略即可（前向兼容）。
+
+### 13.2 分页约定（feed / ideas / goals / sources / work-links / runs）
+- 列表接口统一 `?limit=1..50&cursor=<opaque>` → 响应 `{v:1, items:[...], nextCursor: string|null}`；`nextCursor=null` 表示结束。
+- 适用：`GET /feed/items`、`GET /ideas`、`GET /goals`、`GET /sources`、`GET /work-links`、`GET /schedule/runs`。
+- 过滤：`feed/items?status=unread|liked|disliked|discussed`、`read=true|false`；`ideas?status=`；`goals?phase=`；`sources?status=active|paused|retired`。
+- 示例：`GET /feed/items?limit=20` → `{"v":1,"items":[{"id":"feed-0003","title":"...","whyCreated":"...","verification":"corrected","freshness":"background","revisions":[...]}],"nextCursor":"bzoy"}`；空态用 `{"items":[],"nextCursor":null}`。
+
+### 13.3 核心对象与展示约定
+- **动态 item 关键字段**：`id,title,summary,whyCreated,source{url,title,publishedAt},canonicalUrl,eventAt,publishedAt,fetchedAt,generatedAt,freshness(fresh|background|unknown-date),timeNotice,verification(verified|unverified|rumor|corrected),verificationNote,evidence[{ref,quote}],terms,topic,entity,actionSuggestion,revisions[],correctedAt,correctionTaskId,chatSessionId,status{read,feedback,discussed},linkedIdeaId,linkedGoalIds,linkedTaskIds,updates[],runId`。
+- **whyCreated**：入口展示“为什么推荐”；必须来自真实指令/MemOS/目标/反馈/近期对话证据；若引用近期对话仅允许 `（依据近期对话 ctx-XX-xxxxxxxx）` 且 ID 必须存在于该次运行 `contextEvidenceIds`（未知引用会被剔除/整条拒绝）。E 可直接展示文本。
+- **纠错展示**：`verification==="corrected"` 显示【已更正】徽标；`revisions[0].previous` 提供“查看原内容”（旧 title/summary/verification/eventAt）；`updates[kind=work-outcome]` 为 Work 回写；`correctionTaskId` 可跳 Work。
+- **时间/旧闻**：`freshness==="background"` 显示日期与“背景资料”标签（标题已含【背景·YYYY-MM-DD】）；`unknown-date` 显示时间未确认；`timeNotice` 可直接展示。
+- **来源演进 source 字段**：`id,url,domain,title,kind(rss|feed|api|web),origin,status(active|paused|retired),checks,successes,failures,consecutiveFailures,avgLatencyMs,qualityScore,lastCheckedAt,lastSuccessAt,lastError,note`。
+- **run 字段**：`id,trigger(manual|schedule),status(running|done),result(ok|skipped|failed|rejected-budget|cancelled|null),reason,instructionVersion,dueSlot,requestId,startedAt,finishedAt,reservedUnits,budgetUsed,actualUnits,usage{calls,tokens,...trace?,aborted?},produced,duplicates,invalid,updated,filtered,sourceOps,itemIds,contextAvailable,contextEvidenceIds,authorization`。
+
+### 13.4 接口示例（请求/响应）
+```http
+# 1) 指令：保存（不触发运行）与读取
+PUT /dsh-go/v1/zy/feed/instruction
+{"text":"关注阳江近期新闻与本地热点，核对来源与时效","expectedVersion":2}
+→ 200
+{"v":1,"instruction":{"text":"...","version":3,"updatedAt":"...","appliesTo":"next-run","note":"更改已保存，将在下一版动态生效…"},
+ "appliesTo":"next-run","note":"更改已保存，将在下一版动态生效（历史动态与正在运行的批次保留其原指令版本）。",
+ "schedule":{"mode":"off","enabled":false,"scheduled":false,"nextRunAt":null,"timezone":"Asia/Shanghai","effectiveInstructionVersion":3,"planNote":"调度未启用（off/暂停），无计划时间；保存指令不会触发运行。"}}
+GET /dsh-go/v1/zy/feed/instruction → {"v":1,"instruction":{...}}
+
+# 2) 调度状态（真实 nextRunAt/时区/生效版本；关闭/暂停/急停无计划时间）
+GET /dsh-go/v1/zy/schedule
+→ {"v":1,"schedule":{"mode":"custom","enabled":true,"scheduled":true,"timezone":"Asia/Shanghai",
+   "nextRunAt":"2026-12-26T00:00:00.000Z","planNote":null,"effectiveInstructionVersion":3,
+   "instructionSavedAt":"...","budget":{...},"approvals":{...},"runsToday":{"date":"2026-12-26","count":1,"modelUnits":2}}}
+PUT /dsh-go/v1/zy/schedule  {"mode":"off"} → {"scheduled":false,"nextRunAt":null,"planNote":"调度未启用..."}
+
+# 3) 手动探索（owner 显式本次授权，上限 3 次模型调用，不改调度配额）
+POST /dsh-go/v1/zy/feed/explore   {"maxItems":3,"requestId":"r-1"}
+→ 201 {"v":1,"run":{"id":"run-0004","status":"done","result":"ok","produced":2,"duplicates":0,
+   "instructionVersion":3,"authorization":"manual-explicit-owner-request",
+   "usage":{"calls":3,"inputTokens":...,"outputTokens":...,"totalTokens":...,"queries":[...],"searchProviders":["searxng"],"trace":[...]}},
+   "items":[{...}]}
+# 运行中重复同一 requestId → 等待并返回同一 run（不重复调用）；不同 requestId 并发 → 409：
+#   {"v":1,"error":{"code":"zy/conflict","message":"已有探索正在运行，请等待完成或先急停","details":{"runId":"run-0004","status":"running"}}}
+# 探索失败（非取消）→ 502 {"error":{"code":"zy/explore-failed","message":"探索生成失败：...","details":{"runId":"run-0005","reason":"generator-error"}}}
+
+# 4) 急停/恢复：关闭调度并取消当前探索（不影响独立 Chat/Work）
+POST /dsh-go/v1/zy/schedule/stop   {"reason":"..."} → {"schedule":{"emergencyStopped":true,"scheduled":false,"nextRunAt":null,"planNote":"紧急停止中，无计划时间（恢复前不会安排运行）。"}}
+POST /dsh-go/v1/zy/schedule/resume {}            → 恢复后按模式重算真实 nextRunAt
+# 急停中被取消的 run：result="cancelled", reason="emergency-stop", usage.aborted=true, 不落盘新动态；在途远端请求可能仍计费
+
+# 5) 讨论 / 立即开始（携带原帖与证据进入 Chat；带原 Chat 关联）
+POST /dsh-go/v1/zy/feed/items/feed-0001/feedback {"action":"discuss","chatSessionId":"<当前Chat会话ID>"}
+→ 200 {"v":1,"item":{"id":"feed-0001","status":{"discussed":true},
+   "discuss":{"feedItemId":"feed-0001","entry":"chat",
+     "contextRef":{"kind":"feed_item","id":"feed-0001","url":"https://...","verification":"verified"},
+     "post":{"title":"...","summary":"...","whyCreated":"...","freshness":"fresh","eventAt":"...","timeNotice":"..."},
+     "evidence":[{"ref":"https://...","quote":"..."}],"chatSessionId":"<ChatID>"}}}
+POST /dsh-go/v1/zy/feed/items/feed-0001/to-idea {"requestId":"r1","chatSessionId":"<ChatID>"} → 201 {"idea":{...,"chatSessionId":"<ChatID>"}}
+POST /dsh-go/v1/zy/ideas/idea-0001/to-goal   {"requestId":"r2"} → 201 {"goal":{...}}
+POST /dsh-go/v1/zy/goals/goal-0001/to-work   {"requestId":"r3"} → 201 {"work":{"id":"work-0001","taskId":"muse-...","workSessionId":"session-...","chatSessionId":"<ChatID>","status":"submitted"}}
+# 完成后自动幂等回写（turn/end / 提交后即时 / 重启恢复），无需手动；兜底：
+POST /dsh-go/v1/zy/goals/goal-0001/work-sync {"taskId":"muse-...","requestId":"r4"}
+# 失败/被拒错误码：400 zy/invalid-request、401（未登录）、404 zy/not-found、405 zy/method-not-allowed、
+#   409 zy/conflict（版本冲突/并发运行/紧急停止）、501 zy/unsupported（功能未配置）、502 zy/work-unavailable / zy/explore-failed。
+
+# 6) 来源目录与来源控制
+GET  /dsh-go/v1/zy/sources?status=active&limit=20 → {"v":1,"items":[{source}...],"nextCursor":null}
+POST /dsh-go/v1/zy/sources/src-0005/action {"action":"pause","note":"..."}   # pause|resume|retire（retire 终态）
+→ {"v":1,"source":{...,"status":"paused","note":"..."}}
+
+# 7) 反馈
+POST /dsh-go/v1/zy/feed/items/feed-0002/feedback {"action":"like"|"dislike"|"read"|"discuss"}
+```
+- `Idempotency-Key` 头或请求体 `requestId`（1..120）同义；同 requestId 重复提交返回同一结果（`deduplicated:true`，HTTP 200）。运行中重复 requestId 等待并返回同一 run。
+- 运行态查询：`POST /schedule/tick` 在运行中返回 `{"ran":false,"reason":"in-flight","runId":"...","schedule":{...}}`；`GET /schedule/runs?limit=20` 可见 `status:running` 及后续 `status:done/result`。
+
+### 13.5 E 端空态/异常展示约定
+- 动态列表为空：显示“本轮探索未找到合适内容（允许零条，不凑数）”，不展示占位假数据；若 `run.usage.queries` 存在可在详情展示本轮真实检索词。
+- 探索返回 502 `zy/explore-failed`：提示“本轮未生成动态，可稍后重试”，不伪造内容。
+- 409 `已有探索正在运行`：禁用按钮并等待，或提示“可急停”；同一 requestId 重试安全。
+- 423/无：急停后手动探索返回 409 `紧急停止中，请先恢复后再探索`；调度显示“无计划时间”。
+- 401：重新走宿主 owner 登录；501：该能力未配置（如未配置 Work 适配或生成器）。
+- 指令保存成功提示：“更改已保存，将在下一版动态生效” + 真实 `schedule.nextRunAt`（若 `scheduled=false` 则显示 `planNote` 的“无计划时间”，不显示倒计时）。
+- 纠错项展示【已更正】+ 原内容折叠；`background` 项展示日期/背景标签；`rumor` 展示未经验证提示；`media` 字段当前不存在，E 不应要求。
+
+## 14. 自主运行控制、上下文感知与 SearXNG 交付（第五轮，2026-12-26）
+
+### 14.1 运行控制（`service.js` explore/tick/emergencyStop）
+- **单 flight**：每个 owner 由一个内存 `flight` 串行化；手动 explore 与定时 tick 共享。同 `requestId` 运行中并发 → 等待并返回同一 run（不重复调用）；不同 requestId 并发 → HTTP 409 `zy/conflict`（details: runId/status/requestId）；tick 运行中 → `{ran:false, reason:'in-flight', runId}`。
+- **原子预检**（单次 `store.mutate`，不在锁内 await 模型）：先 `reconcileRunsInDoc`（孤儿 running→interrupted），再检查 requestId 幂等、emergency/授权/剩余额度，随后生成 `runId` 并持久化 `run(status=running, reservedUnits=min(3, remaining|3), instructionVersion, dueSlot, trigger, authorization)`、`reservations(status=reserved)`、`idem`，定时运行在预检即扣减 `runsToday.modelUnits += reservedUnits` 并推进 `nextRunAt`（重启不重放到期槽）。
+- **执行与取消**：`AbortController` 传入 generator 外部 `signal`（与内部超时用 `AbortSignal.any` 合并），贯穿 plan/search/check/read/model stream；急停写状态并 abort 当前 flight；取消后不再新增调用、不落盘新动态。
+- **结算**（单次 mutate）：按实际 `calls/tokens` 计入（失败也计；未知用保守上界并标 `tokensUnknown/usageNote`）；定时配额按 `actualUnits - reservedUnits` 修正并成功才累加 `runsToday.count`；预留状态 `settled / consumed-failed / cancelled / interrupted / rejected`；`activeRun` 清理；`run` 终结（`ok/failed/rejected-budget/cancelled/skipped`）。
+- **授权边界**：手动探索=登录 owner 的本次显式授权（每次上限 3 次模型调用），不写入/不改调度批准与配额；定时探索必须 `approvals.paidModel=true` 且剩余额度 ≥2，否则记录 skipped run 且 0 模型调用。急停期间手动探索 409；手动不取消主人独立 Chat/Work。
+- 模型调用预算：自主探索每次需 2–3 单位；定时额度不足记 `skipped/model-budget-exhausted`。
+
+### 14.2 近期真实上下文（`lib/zy-life/chat-context.js`）
+- 只读解析 `<DSH_HOME>/sessions/<workspace>/session-*/session.v4.jsonl.zstd`（Node 内置 zstd）：仅 companion Chat 会话（排除 zy-analysis/standard/其他），跳过 plugin notice/runtime-context/memos recall 等非用户消息；脱敏邮箱/手机号/证件号/凭据并截断 ≤180 字；最多扫 24 个会话、选最近相关 ≤2 会话 ≤6 条消息；每条分配 `evidenceId=ctx-XX-<session8>`；`memoQuery = 指令 + 目标 nextStep + 近期用户片段`（显式指令在前）。
+- 上下文与 `contextEvidenceIds` 传入 PLAN/REFINE/COMPOSE；提示词规定其为只读参考、与最新指令冲突以指令为准、不得原样写入公开查询；`whyCreated` 引用近期对话只能使用存在的 `ctx-…` ID，未知引用被剔除/整条拒绝（`invalid-evidence-ref`）。
+- **程序门控** `queryLeakViolation`：邮箱/手机号/证件号/敏感关键词，或查询中出现近期对话 ≥10 字连续原文 → 拦截该查询并记 `trace[blocked:true, reason]`；上下文不可得时 `contextAvailable=false` 并写 `contextDegradedReason`（不构造假身份）。
+
+### 14.3 SearXNG 可复现交付包（`deploy/searxng/`）
+- 文件：`README.md`、`settings.min.yml`（无真实密钥）、`requirements.lock`、`searxng-upstream.txt`（固定 commit `9d6818d9a5`、AGPL-3.0）、`scripts/install.sh`、`scripts/drill.sh`（start/stop/restart/status/health）、`systemd/zy-searxng.service.example`（用户级 unit，MemoryHigh=256M/MemoryMax=400M/CPUQuota=150%）、`systemd/searxng.env.example`。
+- 实测：drill start→健康→`provider=searxng`；drill stop→同一查询自动回退 `provider=bing-rss`（6 条，371ms）；drill restart→健康、RSS ≈77.7MB；仅绑定 127.0.0.1:8899。未安装 systemd 常驻、未改 3080/3081。
+- AGPL：第三方源码不随仓库分发；install 按固定 commit 拉取到仓库外；合规说明见包 README/upstream 文件。
+
+### 14.4 第五轮隔离验证摘要（`run/host-d-30/{evidence-r5.json,e2e-results-r5.json}`）
+- 单测 **26/26**、隔离演练 **12/12**、真实 HTTP E2E **15/15**。
+- 真实上下文：`run-0001`（v1 通用指令）`contextAvailable=true`、6 条真实近期对话证据（如 抖音热点、闲鱼苹果15），模型查询变为 `['抖音热榜 2026年12月','iPhone15 二手行情 2026','本地AI工具 16G内存 2026']`，产出 2 条苹果官方近期动态，`feed-0002 whyCreated` 引用 `ctx-03-9a76fcd8`（存在于注册表）；`run-0002`（v2 显式指令忽略近期对话、专注阳江）查询全为阳江且无抖音/苹果——指令覆盖旧偏好。
+- 真实竞态：同 requestId 并发等待 26s 返回同一 `run-0003`；不同 requestId 并发 409（details runId=run-0005）；在途 tick=`in-flight`。急停：`run-0006` 中途 abort→`result=cancelled/reason=emergency-stop`、实际 calls=1/tokens 3107、`aborted=true`、produced=0、动态列表不变、预留 `cancelled/actualUnits=1`、急停中手动 409、tick=`emergency-stopped`、resume 恢复。
+- 真崩溃重启：到期定时 `run-0007` 运行中 `kill -9` 宿主，重启后自动对账→`result=failed/reason=interrupted-by-restart`、`budgetUsed=3`（保守上界）、`usage.tokensUnknown=true`、预留 `interrupted/actualUnits=3`、`activeRun=null`、`nextRunAt` 为未来时点、tick=`not-due` 无重放无新 run。
+- 消耗：本轮 7 个 run 共报告 19 次调用、input 44296 / output 21804 / total **66100 tokens**（含调试/竞态真实运行、急停部分消耗 3107、孤儿保守 3 次无 tokens 标注）；Work/模型单价未内置（`estimatedCost=null`）。
