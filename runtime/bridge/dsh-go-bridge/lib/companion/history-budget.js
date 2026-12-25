@@ -20,7 +20,7 @@ function recordBytes(record) {
 }
 
 export function capRecords(records, { maxBytes = DEFAULT_MAX_BYTES, maxRecords = DEFAULT_MAX_RECORDS, stripStreamHistory = DEFAULT_STRIP_STREAM } = {}) {
-  if (!Array.isArray(records) || records.length === 0) return { records, trimmed: false };
+  if (!Array.isArray(records) || records.length === 0) return { records, trimmed: false, stripped: false };
   if (stripStreamHistory) records = records.map(stripStream);
   let bytes = 0;
   let start = records.length;
@@ -33,14 +33,15 @@ export function capRecords(records, { maxBytes = DEFAULT_MAX_BYTES, maxRecords =
     start = i;
   }
   const trimmed = start > 0;
-  return { records: trimmed ? records.slice(start) : records, trimmed, bytes };
+  return { records: trimmed ? records.slice(start) : records, trimmed, stripped: stripStreamHistory, bytes };
 }
 
 function capPage(page, opts) {
   if (!page || !Array.isArray(page.records)) return page;
   const capped = capRecords(page.records, opts);
-  if (!capped.trimmed) return page;
-  return { ...page, records: capped.records, hasMore: true };
+  const changed = capped.trimmed || capped.stripped;
+  if (!changed) return page;
+  return { ...page, records: capped.records, hasMore: capped.trimmed ? true : page.hasMore };
 }
 
 export function wrapController(controller, opts = {}) {
