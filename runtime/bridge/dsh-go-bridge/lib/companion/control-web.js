@@ -23,7 +23,7 @@ export async function lookup(web, budget, query, origin, exec) {
   let result;
   if (budget.searchProvider==='bing-rss') {
     if (!/搜索|搜一下|搜一搜|联网查|网上查|上网查|网搜|web search/i.test(origin.text) ||
-        /不要|不用|禁止|别.{0,6}(搜|查|联网)|不许|不准|不想|无需|do not search|never search|不可公开|隐私|密码|密钥|令牌|住址|身份证|电话|邮箱|secret|token|password|api.?key|sk-/i.test(origin.text))
+        /(?:不要|不用|不许|不准|禁止|不想|无需)(?:(?:再|先|帮我|给我|为我|替我|直接|自己|擅自|偷偷|联网|上网|网上|在线|用|使用|调用|进行|做|开启|继续|随便|去|工具|在|乱|一下)){0,4}(?:搜|查|联网|web search)|(?<!(?:特|区|分|告|类|级|性|识))别(?:(?:再|先|帮我|给我|为我|替我|直接|自己|擅自|偷偷|联网|上网|网上|在线|用|使用|调用|进行|做|开启|继续|随便|去|工具|在|乱|一下)){0,4}(?:搜|查|联网|web search)|do not search|never search|不可公开|隐私|密码|密钥|令牌|住址|身份证|电话|邮箱|secret|token|password|api.?key|sk-/i.test(origin.text))
       return '请明确要求搜索可公开的关键词。';
     if (origin.searched) return '本轮已使用公开搜索。';
     origin.searched=true;
