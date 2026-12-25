@@ -56,3 +56,14 @@ export function createReview(ctx, index, liveView) {
     }
   };
 }
+
+/** Work session ids whose research rows still need a review admission (no review state yet). */
+export function pendingReviewWorkSessions(rows) {
+  const out = new Set();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || !row.research || row.review) continue;
+    const sid = row.work?.sessionId;
+    if (typeof sid === 'string' && sid.length > 0) out.add(sid);
+  }
+  return [...out];
+}

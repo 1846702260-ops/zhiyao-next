@@ -1,0 +1,146 @@
+// Durable, owner-scoped JSON store for zy-life business state.
+//
+// Business state (feed items, ideas, goals, schedule settings, run ledger) is NOT
+// long-term memory: MemOS stays the single long-term memory source. This file only
+// holds the operational records of the zy-life modules so they survive restarts.
+//
+// Isolation: each owner gets a separate file (`<DSH_HOME>/zy-life/<ownerKey>/state.json`),
+// and every mutating call is serialized through an in-process queue so concurrent
+// requests cannot interleave a stale snapshot.
+import * as fsp from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const queues = new Map();
+
+function serialized(key, operation) {
+  const run = (queues.get(key) ?? Promise.resolve()).then(operation);
+  const tail = run.then(() => {}, () => {});
+  queues.set(key, tail);
+  void tail.then(() => { if (queues.get(key) === tail) queues.delete(key); });
+  return run;
+}
+
+export const ZY_STORE_VERSION = 1;
+
+/** Normalize an owner identity into a filesystem-safe directory key. */
+export function ownerKeyOf(owner) {
+  const raw = typeof owner === 'string' && owner.trim() !== '' ? owner.trim() : 'owner';
+  if (/^[a-z0-9_-]{1,32}$/i.test(raw)) return raw;
+  return createHash('sha256').update(raw).digest('hex').slice(0, 16);
+}
+
+export function defaultStorePath({ owner = 'owner', home } = {}) {
+  const root = home || process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
+  return join(root, 'zy-life', ownerKeyOf(owner), 'state.json');
+}
+
+export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
+  return {
+    v: ZY_STORE_VERSION,
+    owner,
+    revision: 0,
+    createdAt: now,
+    updatedAt: now,
+    feedInstruction: { text: '', version: 0, updatedAt: null },
+    feedItems: [],
+    ideas: [],
+    goals: [],
+    workLinks: [],
+    schedule: {
+      mode: 'off',
+      enabled: false,
+      emergencyStopped: false,
+      stopReason: null,
+      timeWindow: { startHour: 8, endHour: 23 },
+      budget: { maxRunsPerDay: 6, maxItemsPerRun: 5, maxModelUnitsPerDay: 0 },
+      custom: { intervalMinutes: 120, maxRunsPerDay: 6, maxItemsPerRun: 5 },
+      approvals: { paidModel: false, externalSideEffects: false, unattendedRun: false },
+      // Independent background model for zy-life growth runs (provider/model only, never secrets).
+      // null means "not configured" — growth runs must not fall back to the host default model.
+      growthModelSelection: null,
+      nextRunAt: null,
+      lastRunAt: null,
+      lastResult: null,
+      runsToday: { date: null, count: 0, modelUnits: 0 },
+    },
+    runs: [],
+    reservations: [],
+    sources: [],
+    idem: {},
+    counters: { feed: 0, idea: 0, goal: 0, work: 0, run: 0, reservation: 0, source: 0 },
+  };
+}
+
+/** Coerce older/partial files onto the current shape without inventing content. */
+function normalizeDoc(raw, { owner, now }) {
+  const base = emptyDoc({ owner, now });
+  if (raw === null || typeof raw !== 'object') return base;
+  const doc = { ...base, ...raw };
+  doc.feedInstruction = { ...base.feedInstruction, ...(raw.feedInstruction ?? {}) };
+  doc.schedule = { ...base.schedule, ...(raw.schedule ?? {}) };
+  doc.schedule.timeWindow = { ...base.schedule.timeWindow, ...(raw.schedule?.timeWindow ?? {}) };
+  doc.schedule.budget = { ...base.schedule.budget, ...(raw.schedule?.budget ?? {}) };
+  doc.schedule.custom = { ...base.schedule.custom, ...(raw.schedule?.custom ?? {}) };
+  doc.schedule.approvals = { ...base.schedule.approvals, ...(raw.schedule?.approvals ?? {}) };
+  doc.schedule.runsToday = { ...base.schedule.runsToday, ...(raw.schedule?.runsToday ?? {}) };
+  doc.counters = { ...base.counters, ...(raw.counters ?? {}) };
+  for (const key of ['feedItems', 'ideas', 'goals', 'workLinks', 'runs', 'reservations', 'sources']) {
+    if (!Array.isArray(doc[key])) doc[key] = [];
+  }
+  if (doc.idem === null || typeof doc.idem !== 'object' || Array.isArray(doc.idem)) doc.idem = {};
+  doc.owner = owner;
+  doc.v = ZY_STORE_VERSION;
+  return doc;
+}
+
+/**
+ * @param {{filePath?: string, owner?: string, home?: string, io?: typeof fsp, now?: () => number}} opts
+ */
+export function createZyStore({ filePath, owner = 'owner', home, io = fsp, now = Date.now } = {}) {
+  const path = filePath ?? defaultStorePath({ owner, home });
+
+  async function load() {
+    let raw;
+    try {
+      raw = await io.readFile(path, 'utf8');
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw Object.assign(new Error('zy-life state file is not valid JSON'), { code: 'zy/corrupt-store', status: 500 });
+    }
+    return parsed;
+  }
+
+  async function save(doc) {
+    await io.mkdir(dirname(path), { recursive: true });
+    const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+    await io.writeFile(temporary, JSON.stringify(doc, null, 2), { mode: 0o600 });
+    await io.rename(temporary, path);
+  }
+
+  async function read() {
+    const raw = await load();
+    return normalizeDoc(raw, { owner, now: now() });
+  }
+
+  /** Apply a mutation against the latest persisted document; persist only when it returns normally. */
+  async function mutate(fn) {
+    return serialized(path, async () => {
+      const doc = normalizeDoc(await load(), { owner, now: now() });
+      const result = await fn(doc);
+      doc.revision = (doc.revision ?? 0) + 1;
+      doc.updatedAt = now();
+      await save(doc);
+      return result;
+    });
+  }
+
+  return { path, owner, read, mutate, load };
+}

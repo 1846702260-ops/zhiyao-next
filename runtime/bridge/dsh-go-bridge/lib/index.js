@@ -44,6 +44,10 @@ import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
 import { createControl } from './companion/control.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
+import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
+import { createZyLifeGenerator } from './zy-life/generator.js';
+import { createHostModelInspector } from './zy-life/model-adapter.js';
+import { createMuseWorkAdapter } from './zy-life/work-adapter.js';
 import { activePersona } from '../persona/loader.js';
 
 export const name = "dsh-go-bridge";
@@ -469,8 +473,20 @@ export function apply(ctx, config) {
     if (event.type === 'turn/end') {
       control.end(session);
       companionPrompt.end(session);
-      if (ctx.get('zyControlPolicy')?.enabled && currentTasks)
-        setImmediate(() => currentTasks.onEnd(session.id).catch(() => console.warn('zy-control: review unavailable')));
+      if (currentTasks) {
+        setImmediate(() => {
+          if (ctx.get('zyControlPolicy')?.enabled)
+            currentTasks.onEnd(session.id).catch(() => console.warn('zy-control: review unavailable'));
+          // Confirm natural-report delivery against native Chat events (notice reviewId + assistant
+          // reply => review="delivered"); queued/unconfirmed rows are never re-queued blindly.
+          if (typeof currentTasks.reconcileChatReviews === 'function')
+            currentTasks.reconcileChatReviews(session.id).catch(() => {});
+          // Recovery path: retry review admission for research rows that never got a review state
+          // (e.g. Work finished while the original Chat agent was inactive); uses the same createReview.
+          if (typeof currentTasks.retryReviews === 'function')
+            currentTasks.retryReviews().catch(() => {});
+        });
+      }
     }
   });
   ctx.on('agent/disposed', ({ agent }) => companionPrompt.retire(agent));
@@ -596,6 +612,21 @@ export function apply(ctx, config) {
 
     const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody });
     currentTasks = museTaskRoutes;
+    const zyLifeRoutes = createZyLifeRoutes(webCtx, {
+      send,
+      readBody,
+      generator: createZyLifeGenerator({
+        webCtx,
+        memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+      }),
+      workAdapter: createMuseWorkAdapter({ webCtx, museTaskRoutes }),
+      modelInspector: createHostModelInspector({ webCtx }),
+    });
+    // Startup recovery for review admission (same createReview rules; no new message queue).
+    const reviewRetryTimer = setTimeout(() => {
+      try { currentTasks?.retryReviews?.().catch(() => {}); } catch { /* ignore */ }
+    }, 5_500);
+    reviewRetryTimer.unref?.();
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
     const agentRoutes = createAgentRoutes({ send, getHub: agentHost.getHub });
@@ -783,6 +814,7 @@ export function apply(ctx, config) {
       if (path === `${PREFIX}/v1/chat/model`) return await handleSessionModel(req, res, CHAT_PRESET);
       if (path === `${PREFIX}/v1/work/model`) return await handleSessionModel(req, res, "standard");
       if ((path === MUSE_TASKS_PATH || path.startsWith(`${MUSE_TASKS_PATH}/`)) && await museTaskRoutes.handle(req, res, path, url)) return;
+      if ((path === ZY_LIFE_ROOT || path.startsWith(`${ZY_LIFE_ROOT}/`)) && await zyLifeRoutes.handle(req, res, path, url, peer)) return;
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
