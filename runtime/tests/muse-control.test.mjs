@@ -185,7 +185,7 @@ import {publicSearch} from '../bridge/dsh-go-bridge/lib/companion/public-search.
 test('independent public search sends only the query and market, never follows result links',async()=>{
   const sources=await publicSearch('Python 官方网站',signal,async(url,opts)=>{
     assert.equal(url.origin+url.pathname,'https://cn.bing.com/search');
-    assert.deepEqual([...url.searchParams],[['format','rss'],['q','Python 官方网站'],['mkt','zh-CN'],['setlang','zh-hans'],['count','10']]);
+    assert.deepEqual([...url.searchParams],[['format','rss'],['q','Python官方网站'],['mkt','zh-CN'],['setlang','zh-hans'],['count','10']]);
     assert.equal(opts.redirect,'error');
     assert.equal(opts.credentials,'omit');
     assert.match(opts.headers['Accept-Language'],/zh-CN/);

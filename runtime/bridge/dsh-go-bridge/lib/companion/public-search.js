@@ -15,10 +15,18 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason ?? new Error('aborted')); }, { once: true });
 });
 
+function normalizeQuery(query) {
+  const collapsed = String(query).replace(/\s+/g, ' ').trim();
+  // Bing RSS degrades space-separated Chinese keywords into single-character matches;
+  // compact CJK queries retrieve far better. General query hygiene, no site specifics.
+  const compact = /[\u3400-\u9fff]/.test(collapsed) ? collapsed.replace(/\s+/g, '') : collapsed;
+  return compact.slice(0, 32);
+}
+
 async function fetchOnce(query, signal, request) {
   const url=new URL('https://cn.bing.com/search');
   url.searchParams.set('format','rss');
-  url.searchParams.set('q',query);
+  url.searchParams.set('q',normalizeQuery(query));
   // Bing geolocates this host to Japan and returns unrelated Japanese pages
   // for Chinese queries; pin the app's Chinese market.
   url.searchParams.set('mkt','zh-CN');
