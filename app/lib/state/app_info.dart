@@ -10,18 +10,18 @@ import '../l10n/l10n.dart';
 /// 展示版本 = 「上游正式版本-EC二创版本」；原生数字版本仍走 [version]，
 /// 不把展示后缀塞进 iOS 数字字段，也不破坏 semver 解析。
 abstract final class AppInfo {
-  /// The numeric version the platform stores: `2.1.0+16`.
-  /// `CFBundleShortVersionString` stays `2.1.0`, `CFBundleVersion` is the build number (16).
-  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.1.0+16');
+  /// The numeric version the platform stores: `2.1.0+17`.
+  /// `CFBundleShortVersionString` stays `2.1.0`, `CFBundleVersion` is the build number (17).
+  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.1.0+17');
 
-  /// The version people see: upstream release + fork revision, e.g. `2.1.0-EC0.13`.
+  /// The version people see: upstream release + fork revision, e.g. `2.1.0-EC0.14`.
   /// Display only: never parsed as semver, never used for signing or channel checks.
   static const displayVersion = String.fromEnvironment(
     'ZY_DISPLAY_VERSION',
-    defaultValue: '2.1.0-EC0.13',
+    defaultValue: '2.1.0-EC0.14',
   );
 
-  /// "Dsh ZhiYao (2.1.0-EC0.13)" — about page, diagnostics header, release notes.
+  /// "Dsh ZhiYao (2.1.0-EC0.14)" — about page, diagnostics header, release notes.
   static String get versionLabel => '$name ($displayVersion)';
 
   /// The app's formal name, as the phone shows it and everywhere in the app.
