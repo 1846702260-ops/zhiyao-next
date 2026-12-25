@@ -64,8 +64,9 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
     },
     runs: [],
     reservations: [],
+    sources: [],
     idem: {},
-    counters: { feed: 0, idea: 0, goal: 0, work: 0, run: 0, reservation: 0 },
+    counters: { feed: 0, idea: 0, goal: 0, work: 0, run: 0, reservation: 0, source: 0 },
   };
 }
 
@@ -82,7 +83,7 @@ function normalizeDoc(raw, { owner, now }) {
   doc.schedule.approvals = { ...base.schedule.approvals, ...(raw.schedule?.approvals ?? {}) };
   doc.schedule.runsToday = { ...base.schedule.runsToday, ...(raw.schedule?.runsToday ?? {}) };
   doc.counters = { ...base.counters, ...(raw.counters ?? {}) };
-  for (const key of ['feedItems', 'ideas', 'goals', 'workLinks', 'runs', 'reservations']) {
+  for (const key of ['feedItems', 'ideas', 'goals', 'workLinks', 'runs', 'reservations', 'sources']) {
     if (!Array.isArray(doc[key])) doc[key] = [];
   }
   if (doc.idem === null || typeof doc.idem !== 'object' || Array.isArray(doc.idem)) doc.idem = {};

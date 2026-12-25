@@ -160,7 +160,7 @@ function normalizeUsage(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   try {
     const json = JSON.stringify(value);
-    if (json.length > 16384) return null;
+    if (json.length > 49152) return null;
     return JSON.parse(json);
   } catch { return null; }
 }
@@ -223,7 +223,8 @@ function feedInstructionView(doc) {
     version: doc.feedInstruction.version,
     updatedAt: doc.feedInstruction.updatedAt,
     defaultExample: DEFAULT_FEED_INSTRUCTION,
-    note: '指令驱动下一次探索，显式指令优先于 MemOS 兴趣；指令不是权限授权，不绕过预算/工具限制，保存不触发付费任务。',
+    appliesTo: 'next-run',
+    note: '更改已保存，将在下一版动态生效（已生成历史与正在运行的批次保留其原指令版本）；显式指令优先于 MemOS 兴趣；指令不是权限授权，不绕过预算/工具限制，保存不触发付费任务。',
   };
 }
 
@@ -238,20 +239,37 @@ function scheduleView(schedule, nowMs = Date.now()) {
   const eff = effectiveSchedule(schedule);
   const today = localParts(nowMs).date;
   const runsToday = schedule.runsToday.date === today ? schedule.runsToday : { date: today, count: 0, modelUnits: 0 };
+  const scheduled = schedule.enabled === true && schedule.emergencyStopped !== true &&
+    typeof schedule.nextRunAt === 'string' && !Number.isNaN(Date.parse(schedule.nextRunAt));
+  const planNote = scheduled ? null
+    : schedule.emergencyStopped ? '紧急停止中，无计划时间（恢复前不会安排运行）。'
+    : (schedule.mode === 'off' || !schedule.enabled) ? '调度未启用（off/暂停），无计划时间；保存指令不会触发运行。'
+    : '暂无计划时间。';
   return {
     mode: schedule.mode,
     enabled: schedule.enabled,
     emergencyStopped: schedule.emergencyStopped,
     stopReason: schedule.stopReason,
+    timezone: 'Asia/Shanghai',
+    scheduled,
+    planNote,
     timeWindow: copy(schedule.timeWindow),
     budget: copy(schedule.budget),
     custom: copy(schedule.custom),
     approvals: copy(schedule.approvals),
     effective: eff,
-    nextRunAt: schedule.nextRunAt,
+    nextRunAt: scheduled ? schedule.nextRunAt : null,
     lastRunAt: schedule.lastRunAt,
     lastResult: schedule.lastResult ? copy(schedule.lastResult) : null,
     runsToday: copy(runsToday),
+  };
+}
+
+function withInstruction(view, instruction) {
+  return {
+    ...view,
+    effectiveInstructionVersion: instruction?.version ?? null,
+    instructionSavedAt: instruction?.updatedAt ?? null,
   };
 }
 
@@ -293,6 +311,72 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
   }
 
   // ------------------------------------------------------------ feed: items & exploration
+
+  function sourceView(src) {
+    return {
+      id: src.id, url: src.url, domain: src.domain, title: src.title, kind: src.kind, origin: src.origin,
+      status: src.status, discoveredAt: src.discoveredAt, lastCheckedAt: src.lastCheckedAt, lastSuccessAt: src.lastSuccessAt,
+      checks: src.checks, successes: src.successes, failures: src.failures, consecutiveFailures: src.consecutiveFailures,
+      avgLatencyMs: src.avgLatencyMs, qualityScore: src.qualityScore, itemsProduced: src.itemsProduced, lastError: src.lastError, note: src.note, updatedAt: src.updatedAt,
+    };
+  }
+
+  /** Persist model-discovered / checked sources as business state (not a memory system). */
+  function applySourceOps(doc, ops, at) {
+    const stats = { discovered: 0, updated: 0, paused: 0, retired: 0, resumed: 0 };
+    if (!ops || typeof ops !== 'object') return stats;
+    const find = (url) => doc.sources.find((s) => s.canonicalUrl === canonicalUrlOf(url));
+    const checks = Array.isArray(ops.checks) ? ops.checks.slice(0, 8) : [];
+    for (const check of checks) {
+      if (typeof check?.url !== 'string' || !/^https?:\/\//i.test(check.url)) continue;
+      let src = find(check.url);
+      if (!src) {
+        doc.counters.source += 1;
+        src = {
+          id: `src-${pad(doc.counters.source)}`,
+          url: check.url.slice(0, 400), canonicalUrl: canonicalUrlOf(check.url), domain: domainOf(check.url),
+          title: typeof check.title === 'string' && check.title.trim() ? check.title.trim().slice(0, 120) : domainOf(check.url),
+          kind: ['rss', 'feed', 'api', 'web'].includes(check.kind) ? check.kind : 'web',
+          origin: check.origin === 'subscribed' ? 'model-subscribed' : 'model-discovered',
+          status: 'active', discoveredAt: at, lastCheckedAt: null, lastSuccessAt: null,
+          checks: 0, successes: 0, failures: 0, consecutiveFailures: 0, avgLatencyMs: null,
+          qualityScore: null, itemsProduced: 0, lastError: null, note: null, updatedAt: at,
+        };
+        doc.sources.unshift(src);
+        stats.discovered += 1;
+      }
+      src.checks += 1;
+      src.lastCheckedAt = at;
+      if (check.ok === true) {
+        src.successes += 1; src.consecutiveFailures = 0; src.lastSuccessAt = at; src.lastError = null;
+        const latency = Number.isFinite(check.latencyMs) ? check.latencyMs : null;
+        if (latency !== null) src.avgLatencyMs = src.avgLatencyMs === null ? Math.round(latency) : Math.round(src.avgLatencyMs * 0.7 + latency * 0.3);
+        const rate = src.successes / Math.max(1, src.checks);
+        const speed = Math.max(0, 0.3 - ((src.avgLatencyMs ?? 3000) / 15000));
+        src.qualityScore = Number(Math.min(1, rate * 0.7 + speed).toFixed(2));
+        if (src.status === 'paused' && src.note === '连续失败≥3，自动暂停') { src.status = 'active'; src.note = '检查恢复正常，自动恢复'; }
+      } else {
+        src.failures += 1; src.consecutiveFailures += 1;
+        src.lastError = String(check.error ?? 'check failed').slice(0, 150);
+        if (src.consecutiveFailures >= 3 && src.status === 'active') { src.status = 'paused'; src.note = '连续失败≥3，自动暂停'; stats.paused += 1; }
+      }
+      src.updatedAt = at;
+      stats.updated += 1;
+    }
+    const controls = Array.isArray(ops.controls) ? ops.controls.slice(0, 8) : [];
+    for (const ctrl of controls) {
+      if (typeof ctrl?.url !== 'string' || !['pause', 'resume', 'retire'].includes(ctrl.action)) continue;
+      const src = find(ctrl.url);
+      if (!src) continue;
+      if (ctrl.action === 'pause' && src.status !== 'retired') { src.status = 'paused'; stats.paused += 1; }
+      else if (ctrl.action === 'resume' && src.status !== 'retired') { src.status = 'active'; src.consecutiveFailures = 0; stats.resumed += 1; }
+      else if (ctrl.action === 'retire') { src.status = 'retired'; stats.retired += 1; }
+      if (typeof ctrl.reason === 'string' && ctrl.reason.trim()) src.note = ctrl.reason.trim().slice(0, 150);
+      src.updatedAt = at;
+    }
+    doc.sources = doc.sources.slice(0, 100);
+    return stats;
+  }
 
   function sanitizeCandidate(candidate, { minValueScore = MIN_VALUE_SCORE, nowMs = now() } = {}) {
     if (candidate === null || typeof candidate !== 'object') return { ok: false, reason: 'not-object' };
@@ -460,6 +544,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     const existingKeys = new Set(pre.feedItems.map((i) => i.dedupeKey));
     const existingTitles = pre.feedItems.slice(0, 30).map((i) => i.title);
     const instruction = pre.feedInstruction.text || DEFAULT_FEED_INSTRUCTION;
+    const instructionVersion = pre.feedInstruction.version;
     const activeGoals = pre.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({
       title: String(g.title ?? '').slice(0, 60), nextStep: String(g.nextStep ?? '').slice(0, 80), stage: g.stage,
     }));
@@ -480,6 +565,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           trigger,
           result: 'skipped',
           reason: 'paid-model-not-approved',
+          instructionVersion,
           at: iso(now()),
           requestId: requestId ?? null,
           produced: 0,
@@ -495,6 +581,29 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         return run;
       });
       return { run: skipped, items: [], skipped: 'paid-model-not-approved' };
+    }
+    if (trigger === 'schedule' && unitsRemaining < 2) {
+      const skipped = await store.mutate((doc) => {
+        doc.counters.run += 1;
+        const run = {
+          id: `run-${pad(doc.counters.run)}`,
+          kind: 'explore',
+          trigger,
+          result: 'skipped',
+          reason: 'model-budget-exhausted',
+          instructionVersion,
+          at: iso(now()),
+          requestId: requestId ?? null,
+          produced: 0, duplicates: 0, invalid: 0, budgetUsed: 0,
+          itemIds: [],
+        };
+        doc.runs.unshift(run);
+        doc.runs = doc.runs.slice(0, 200);
+        if (requestId) doc.idem[requestId] = { kind: 'explore', id: run.id, at: iso(now()) };
+        doc.schedule.lastResult = { runId: run.id, result: 'skipped', reason: 'model-budget-exhausted', at: run.at };
+        return run;
+      });
+      return { run: skipped, items: [], skipped: 'model-budget-exhausted' };
     }
 
     // Reserve budget before the generator call; settle with actual usage afterwards.
@@ -517,6 +626,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         existingTitles,
         goals: activeGoals,
         feedback: feedbackContext,
+        sources: pre.sources.filter((src) => src.status === 'active').slice(0, 12).map(sourceView),
         maxItems: limitItems,
         budgetUnits: unitsRemaining,
         trigger,
@@ -535,6 +645,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           result: 'failed',
           reason: 'generator-error',
           error: String(error?.message ?? error).slice(0, 300),
+          instructionVersion,
           at: iso(now()),
           requestId: requestId ?? null,
           produced: 0,
@@ -631,6 +742,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           created.push(item);
         }
       }
+      const sourceOpsStats = applySourceOps(doc, produced?.sourceOps, at);
       doc.counters.run += 1;
       const runId = `run-${pad(doc.counters.run)}`;
       for (const item of created) {
@@ -643,6 +755,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         trigger,
         result: overBudget ? 'rejected-budget' : 'ok',
         reason: overBudget ? 'budget-overrun' : null,
+        instructionVersion,
         at,
         requestId: requestId ?? null,
         candidateCount: rawCandidates.length,
@@ -655,6 +768,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         dislikedSkipped,
         filtered,
         budgetUsed,
+        sourceOps: sourceOpsStats,
         ...(usageRecord ? { usage: usageRecord } : {}),
         itemIds: created.map((i) => i.id),
       };
@@ -1313,7 +1427,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
 
   async function getSchedule() {
     const doc = await store.read();
-    return scheduleView(doc.schedule, now());
+    return withInstruction(scheduleView(doc.schedule, now()), doc.feedInstruction);
   }
 
   async function updateSchedule(patch = {}) {
@@ -1375,7 +1489,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         s.enabled = true;
         s.nextRunAt = computeNextRun(s, nowMs);
       }
-      const view = scheduleView(s, nowMs);
+      const view = withInstruction(scheduleView(s, nowMs), doc.feedInstruction);
       view.effective = eff;
       return view;
     });
@@ -1388,21 +1502,21 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       s.enabled = false;
       s.stopReason = optionalText(reason, 'reason', 200) || null;
       s.nextRunAt = null;
-      return scheduleView(s, now());
+      return withInstruction(scheduleView(s, now()), doc.feedInstruction);
     });
   }
 
   async function clearEmergencyStop() {
     return store.mutate((doc) => {
       const s = doc.schedule;
-      if (!s.emergencyStopped) return scheduleView(s, now());
+      if (!s.emergencyStopped) return withInstruction(scheduleView(s, now()), doc.feedInstruction);
       s.emergencyStopped = false;
       s.stopReason = null;
       if (s.mode !== 'off') {
         s.enabled = true;
         s.nextRunAt = computeNextRun(s, now());
       }
-      return scheduleView(s, now());
+      return withInstruction(scheduleView(s, now()), doc.feedInstruction);
     });
   }
 
@@ -1420,23 +1534,23 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
   async function tick({ nowMs = now() } = {}) {
     const doc = await store.read();
     const s = doc.schedule;
-    if (s.emergencyStopped) return { ran: false, reason: 'emergency-stopped', schedule: scheduleView(s, nowMs) };
-    if (s.mode === 'off' || !s.enabled) return { ran: false, reason: 'disabled', schedule: scheduleView(s, nowMs) };
-    if (!generator) return { ran: false, reason: 'unsupported', schedule: scheduleView(s, nowMs) };
+    if (s.emergencyStopped) return { ran: false, reason: 'emergency-stopped', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
+    if (s.mode === 'off' || !s.enabled) return { ran: false, reason: 'disabled', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
+    if (!generator) return { ran: false, reason: 'unsupported', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     if (!s.nextRunAt) {
       const updated = await store.mutate((d) => {
         d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
-        return scheduleView(d.schedule, nowMs);
+        return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
       });
       return { ran: false, reason: 'scheduled', schedule: updated };
     }
     const due = Date.parse(s.nextRunAt);
-    if (nowMs < due) return { ran: false, reason: 'not-due', nextRunAt: s.nextRunAt, schedule: scheduleView(s, nowMs) };
+    if (nowMs < due) return { ran: false, reason: 'not-due', nextRunAt: s.nextRunAt, schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     const eff = effectiveSchedule(s);
     if (!inWindow(nowMs, s.timeWindow)) {
       const updated = await store.mutate((d) => {
         d.schedule.nextRunAt = iso(windowStartAfter(nowMs, d.schedule.timeWindow));
-        return scheduleView(d.schedule, nowMs);
+        return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
       });
       return { ran: false, reason: 'outside-window', schedule: updated };
     }
@@ -1445,14 +1559,14 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     if (runsToday.count >= Math.min(eff.maxRunsPerDay, s.budget.maxRunsPerDay)) {
       const updated = await store.mutate((d) => {
         d.schedule.nextRunAt = iso(windowStartAfter(nowMs + 24 * 3600e3, d.schedule.timeWindow));
-        return scheduleView(d.schedule, nowMs);
+        return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
       });
       return { ran: false, reason: 'daily-budget', schedule: updated };
     }
     if (typeof isForegroundBusy === 'function' && isForegroundBusy() === true) {
       const updated = await store.mutate((d) => {
         d.schedule.nextRunAt = iso(nowMs + 5 * 60e3);
-        return scheduleView(d.schedule, nowMs);
+        return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
       });
       return { ran: false, reason: 'foreground-busy', schedule: updated };
     }
@@ -1460,7 +1574,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       const result = await explore({ trigger: 'schedule' }); // records a skipped run
       const updated = await store.mutate((d) => {
         d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
-        return scheduleView(d.schedule, nowMs);
+        return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
       });
       return { ran: false, reason: 'paid-model-not-approved', run: result.run, schedule: updated };
     }
@@ -1474,15 +1588,49 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       d.schedule.runsToday.modelUnits += explored.run?.budgetUsed ?? 0;
       d.schedule.lastRunAt = at;
       d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
-      return scheduleView(d.schedule, nowMs);
+      return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
     });
     return { ran: explored.run?.result === 'ok', reason: explored.run?.result === 'ok' ? null : explored.run?.reason ?? 'no-items', run: explored.run, items: explored.items ?? [], schedule };
+  }
+
+  async function listSources({ status, cursor, limit } = {}) {
+    const doc = await store.read();
+    let list = doc.sources;
+    if (status !== undefined) {
+      if (!['active', 'paused', 'retired'].includes(status)) invalid('status 必须是 active/paused/retired');
+      list = list.filter((s) => s.status === status);
+    }
+    const paged = page(list, { cursor, limit });
+    return { items: paged.items.map(sourceView), nextCursor: paged.nextCursor };
+  }
+
+  async function updateSource(id, { action, note, title, kind } = {}) {
+    return store.mutate((doc) => {
+      const src = doc.sources.find((s) => s.id === id);
+      if (!src) notFound('信息源不存在');
+      const at = iso(now());
+      if (action !== undefined) {
+        if (!['pause', 'resume', 'retire'].includes(action)) invalid('action 必须是 pause/resume/retire');
+        if (action === 'pause' && src.status !== 'retired') { src.status = 'paused'; src.note = optionalText(note, 'note', 150) || '主人/接口暂停'; }
+        if (action === 'resume' && src.status !== 'retired') { src.status = 'active'; src.consecutiveFailures = 0; src.note = optionalText(note, 'note', 150) || null; }
+        if (action === 'retire') { src.status = 'retired'; src.note = optionalText(note, 'note', 150) || '已淘汰'; }
+      }
+      if (title !== undefined) src.title = requireText(title, 'title', 120);
+      if (kind !== undefined) {
+        if (!['rss', 'feed', 'api', 'web'].includes(kind)) invalid('kind 必须是 rss/feed/api/web');
+        src.kind = kind;
+      }
+      if (note !== undefined && action === undefined) src.note = optionalText(note, 'note', 150) || null;
+      src.updatedAt = at;
+      return sourceView(src);
+    });
   }
 
   return {
     store,
     // feed
     getFeedInstruction, setFeedInstruction, explore, listFeedItems, getFeedItem, feedbackFeedItem, feedItemToIdea,
+    listSources, updateSource,
     // ideas
     createIdea, listIdeas, getIdea, updateIdea, ideaToGoal, ideaToWork,
     // goals

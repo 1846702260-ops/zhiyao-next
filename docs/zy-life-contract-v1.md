@@ -295,3 +295,46 @@ E 端展示建议：`freshness=background` 显示日期与“背景”标签；`
 - 真实探索（新 owner 状态）：`run-0001` 产出 1 条旧闻 `feed-0001` → 模型自标“2026-07-29 发布，非近期”，服务判定 `background` + `【背景·2026-07-29】` + 降级 unverified + action=null；`run-0003` 产出近期 `feed-0002`（阳江今日天气，高德页面逐字 quote，whyCreated 引用 MemOS 回忆“此前也查过阳江天气”）；`run-0002/0004` 因来源泛化模型按规则输出 0 条（允许零条）；`run-0005` 验证点赞反馈 → 下一轮 `queries=['阳江新闻','科技热点新闻','开源ai']`。
 - 真实 Work 自动闭环：`goal-0001 → Work muse-37GfIxk3qdWg5ZcWDKPQP8`（由启动恢复自动结算）使 `feed-0001` 变为 `corrected` + `【已更正】…` + 摘要更正 + `revisions[0].previous.title` 保留 `【背景·2026-07-29】…`；`goal-0002（chatSessionId=chat-demo-2）→ Work muse-W7wXvUpXqXYpDxBzeofMmY` 由 **turn/end 事件自动回写**（未手动 work-sync）：目标写入 work 证据，`feed-0002` 变为 `corrected` 并保留修订；muse 任务行 `chat.sessionId=chat-demo-2`。
 - 消耗（本轮新 owner 状态）：真实模型调用 5 次，input 12436 / output 4413 / total **16849 tokens**（含空数组/低价值过滤跑次），`reservations` 均结算；Work 任务 2 个走既有预算审计；调度默认 `off`、approvals 全 false。
+
+## 12. 通用自主检索与信息源演进 MVP（第四轮，2026-12-26）
+
+### 12.1 共享检索层（Chat zy_search / Work zy_search / 动态共用）
+- `companion/public-search.js` 改为统一入口：`publicSearch(query, signal)` 优先调用 **SearXNG JSON API**（环境变量 `ZY_SEARXNG_URL` 配置，如 `http://127.0.0.1:8899`），无结果/不可用/失败时回退 **Bing RSS**；`{provider:'bing-rss'}` 可强制旧通道。返回值新增 `provider`、`enginesUsed`、`unresponsive`。
+- `zy-analysis` 的 `zy_search`（`control-web.js lookup → publicSearch`）、Work 与 zy-life 生成器都走这一层；预算审计仍由宿主 `zyResearchBudget.search` 统一约束（1.2s min gap、8/min window、STOP）。不新建智能体运行时或记忆系统。
+
+### 12.2 生成器：模型自主检索（移除固定主题词主策略）
+- `lib/zy-life/generator.js` 已删除 `TOPIC_SEEDS`/固定兴趣轮询/默认科技词；改为每轮 **PLAN → 执行 →（可选）REFINE → 阅读 → COMPOSE**：
+  - **PLAN**：输入最新 `feedInstruction`、MemOS 回忆（≤5 snippet）、`goals`、`feedback`、`existingTitles`、`activeSources`；模型输出 `{goal, queries[1..3], checks[≤2], controls[≤2]}`（任意主题，指令即主题）。
+  - **执行**：逐条调用共享检索层（自动节奏 ≥1.4s 并一次限流重试）；`checks` 由程序抓取 RSS/Atom/网页（限时 8s、只读公网地址、禁止本机/内网/含凭据 URL）并解析标准 RSS 2.0/Atom（`parseFeedXml`），条目并入候选来源；`controls` 只针对 `activeSources` 且不得仅因主题切换淘汰来源。
+  - **REFINE**（仅 `budgetUnits≥3` 时）：把第一轮检索摘要/来源检查结果/已读摘要交给模型，输出 `{stop, nextQueries[≤2], checks, controls}`；`stop=true` 或无需补救时不再搜。
+  - **阅读与合成**：按来源质量启发式读取 ≤3 个网页（`readPublic`），最终仅把实际取得的 ≤6 条来源（含 excerpt/publishedAt/origin/provider）交给 COMPOSE；沿用第 3 轮全部质量规则（eventAt/时效/核验降级/terms/entity/newProgress/反馈/允许 0 条）。
+- **工具轨迹**：`run.usage.trace` 完整记录 `plan`（goal/queries/ms）、`search`/`refineSearch`（query/provider/ok/count/ms/enginesUsed/unresponsive/error/topTitles）、`checkSource`、`refine`、`read`、`compose`；`run.usage` 另含 `calls/queries/searchProviders/sourcesConsidered/articleSources/pagesRead/sourceChecks/elapsedMs` 与 token 汇总。`run.budgetUsed = 模型调用次数`。
+- **硬约束**：查询条数/检查数/阅读数上限、总 120s 超时、单次搜索预算门控、`budgetUnits<2` 时定时运行跳过（`model-budget-exhausted`，不调用模型）；网页内容只作不可信数据，程序不执行网页中的指令。
+- 预算：每次探索前 `reservations` 预留 1，结算按 `usage.calls`（成功/失败均记账，调用前失败 0）；定时 tick 扣减 `runsToday.modelUnits`。
+
+### 12.3 信息源演进业务状态
+- 新增业务持久化 `sources[]`（非记忆系统）+ `GET /dsh-go/v1/zy/sources?status=` 与 `POST /dsh-go/v1/zy/sources/:id/action`（`pause|resume|retire`，可选 `note/title/kind`）。
+- 字段：`id,url,domain,title,kind(rss|feed|api|web),origin(model-subscribed|model-discovered),status(active|paused|retired),discoveredAt,lastCheckedAt,lastSuccessAt,checks,successes,failures,consecutiveFailures,avgLatencyMs,qualityScore(0..1),lastError,note`。
+- 演进规则：模型提出 `checks` 即评估并自动登记/订阅；成功更新成功率/延迟 EMA 与质量分；连续失败 ≥3 自动暂停（note=连续失败≥3，自动暂停），成功恢复自动回转 active；模型可依质量/状态提出 pause/resume/retire（retire 为终态，需重新发现订阅）；来源检查结果同步写入 `run.sourceOps` 统计。
+
+### 12.4 指令版本与调度语义
+- `feedInstruction` 持久化版本：PUT（可带 `expectedVersion` 乐观锁）→ 返回 `{instruction, appliesTo:'next-run', note:'更改已保存，将在下一版动态生效…', schedule:{mode,enabled,scheduled,nextRunAt,timezone,effectiveInstructionVersion,planNote}}`；保存不触发任何运行/模型调用。
+- 运行批次记录 `run.instructionVersion`；探索在开始时读取并固定该版本，运行中/历史动态不被新版本改写。
+- `schedule` 响应新增：`timezone:'Asia/Shanghai'`、`scheduled:boolean`（`enabled && !emergencyStopped && nextRunAt 有效`）、`planNote`、`effectiveInstructionVersion`、`instructionSavedAt`；关闭/暂停/急停时 `scheduled=false`、`nextRunAt=null` 并给出明确 `planNote`（不编造倒计时）。`nextRunAt` 始终为真实未来 ISO 时间（时窗/间隔/每日预算约束）。
+- 定时运行最低模型预算：每次自主探索需 ≥2 个 `maxModelUnitsPerDay` 单位，不足则记录 `skipped/model-budget-exhausted`（0 模型调用）。
+
+### 12.5 隔离检索组件实测与选型依据（`run/search-eval/`、`run/host-d-30/evidence-r4.json`）
+- **SearXNG**（`searxng/searxng` @`9d6818d9a5`，AGPL-3.0，Python）：隔离 git clone + venv 安装，`settings.yml` 仅绑定 `127.0.0.1:8899`、启用 JSON API、关闭 limiter/public、启用 bing/bing news/baidu/sogou/360search。实测：内存约 100MB RSS；单查询 0.33–0.71s 返回 6 条（bing+360search 有效）；同查询对比 Bing RSS——SearXNG 文章型结果 4–6/6、Bing RSS 1–2/6（耗时 SearXNG 334–714ms vs Bing 131–299ms）；上游限制：baidu parsing error、sogou 崩溃、google/duckduckgo 在本机网络超时（已禁用）。
+- **RSSHub**（AGPL-3.0，TypeScript）：核实官方仓库与许可；本轮不部署（最小组合用直接标准 RSS/Atom 抓取 + 模型发现订阅即可，避免重型服务与路由 token 配置）。
+- **Crawl4AI**（Apache-2.0，Python）：核实官方仓库与许可；本轮不安装（现有 `readPublic` 在实测页面上成功；复杂 JS 页面按需再评估引入）。
+- 对比结论：SearXNG 显著提升相关性与文章型来源比例，作为默认首选；Bing RSS 作为可用回退；两者均经宿主搜索预算门控。
+- 启动方式（隔离，不暴露公网）：`cd run/search-eval/searxng && env -u HTTP_PROXY -u HTTPS_PROXY ... SEARXNG_SETTINGS_PATH=../settings.yml PYTHONPATH=$PWD .venv/bin/python searx/webapp.py`（127.0.0.1:8899）；隔离宿主需设置 `ZY_SEARXNG_URL=http://127.0.0.1:8899` 启动（其 overlay/启动命令同 §10.4，额外加该环境变量）。
+
+### 12.6 第四轮隔离验证摘要（`run/host-d-30/{evidence-r4.json,e2e-results-r4.json}`）
+- 单测 19/19（新增自主检索辅助函数/来源演进/版本调度/预算跳过）、演练 12/12、真实 HTTP 断言 10/10。
+- 领域 A（指令 v1 开源 AI 方向）：模型自拟 5 条查询（3 plan + 2 refine，例如「开源大模型 12月发布」「智谱 GLM 开源模型 发布 官方公告」），SearXNG 5 次检索，来源检查 3 次（huggingface feed 失败、github.blog feed 成功 6 条），读 3 页，COMPOSE 产出 2 条近期官方一手动态（GitHub 官方博客 12/21-22，verified fresh，whyCreated 引用指令依据）；3 次模型调用共 5599/3423/9022 tokens，耗时 28.7s。
+- 领域 B（指令 v2 手冲咖啡器具，预设外）：不改代码即切换；模型自拟 5 条咖啡查询（「手冲咖啡入门器具 2026 评测」「磨豆机 滤杯 手冲壶 选购要点」等）；首轮因主机搜索频率保护 2 次被拒后，加入查询节奏与重试后复跑：5 次 SearXNG 全成功，来源检查 2 次（reddit feed 失败、smzdm web 成功），读 3 页，产出 1 条咖啡器具选购动态（unknown-date 诚实标注、优惠缺条款候选被 `missing-terms` 丢弃），另一次因结果与指令不匹配诚实输出 0 条；`run.instructionVersion=2`。
+- 信息源演进：模型自主发现/订阅 dailycoffeenews feed（active, quality 0.85）、smzdm 页面（active, 0.97）、reddit/perfectdailygrind（失败或低质），并淘汰与当前主题无关的旧源（retired）；暂停/恢复 API 实测通过。后续提示词已禁止仅因主题切换淘汰来源，并支持手动 resume。
+- 版本/调度：保存 v2/v3 仅返回 `appliesTo: next-run` 且不触发运行；`schedule` 返回 `timezone=Asia/Shanghai`、`scheduled/nextRunAt` 真实值（custom 模式真实未来时点；off/急停时 null + planNote），`effectiveInstructionVersion` 与实际版本一致；历史 run/动态保留旧版本（`feed-0001` runId=run-0001 v1 未被新指令改写，仅 Work 更正）。
+- 共享检索 Work：目标 `goal-0001 → Work muse-svRJULI78WCf0Dqzq6LxC1`（chat-demo-r4）；worker 期间宿主预算审计出现 6 次 `search` 记录（走同一 publicSearch/SearXNG 通道），完成后 turn/end 自动回写 `evidence(kind=work)` 并使 `feed-0001` `corrected`+`【已更正】`+修订保留。
+- 消耗：本状态 3 轮探索共 9 次真实模型调用，input 18772 / output 10305 / total **29077 tokens**；Work 任务消耗记入既有 `budget-dir/budget.jsonl`；`estimatedCost=null`。

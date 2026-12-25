@@ -282,7 +282,7 @@ test('schedule: modes, budget, time window, foreground priority, emergency stop,
   const custom = await life.updateSchedule({
     mode: 'custom',
     custom: { intervalMinutes: 60, maxRunsPerDay: 2, maxItemsPerRun: 2 },
-    budget: { maxRunsPerDay: 2, maxItemsPerRun: 2 },
+    budget: { maxRunsPerDay: 2, maxItemsPerRun: 2, maxModelUnitsPerDay: 12 },
     timeWindow: { startHour: 8, endHour: 23 },
   });
   assert.equal(custom.enabled, true);
@@ -374,8 +374,8 @@ test('schedule: paid model calls are never made without explicit owner approval'
   const runs = await life.listRuns();
   assert.equal(runs.items[0].result, 'skipped');
   assert.equal(runs.items[0].reason, 'paid-model-not-approved');
-  // explicit approval by owner switches behavior; simulated budget still honored
-  await life.updateSchedule({ approvals: { paidModel: true } });
+  // explicit approval by owner switches behavior; explicit model budget unit is set
+  await life.updateSchedule({ budget: { maxModelUnitsPerDay: 10 }, approvals: { paidModel: true } });
   clock = Date.parse((await life.getSchedule()).nextRunAt) + 1000;
   const tick2 = await life.tick();
   assert.equal(called, 1);
@@ -504,7 +504,8 @@ async function readBody(req) {
 
 // ---------------------------------------------------------------- round 3: quality, strategy, writeback
 
-import { deriveQueries, GENERATOR_SYSTEM } from '../bridge/dsh-go-bridge/lib/zy-life/generator.js';
+import { GENERATOR_SYSTEM, PLAN_SYSTEM, REFINE_SYSTEM, parseFeedXml, validPublicUrl, looksLikeArticle } from '../bridge/dsh-go-bridge/lib/zy-life/generator.js';
+import { publicSearch, searxngSearch } from '../bridge/dsh-go-bridge/lib/companion/public-search.js';
 
 const DAY = 86400e3;
 
@@ -786,14 +787,147 @@ test('chat linkage, auto writeback on session end, correction of original item a
   assert.equal((await life.getGoal(g2.id)).evidence[0].kind, 'work');
 });
 
-test('deriveQueries adds one autonomous discovery query; prompt encodes truthfulness rules', () => {
-  const q1 = deriveQueries('关注开源社区AI动向、阳江新闻', { goals: [], feedback: { liked: [], disliked: [] } });
-  assert.ok(q1.length >= 2 && q1.length <= 3);
-  assert.ok(q1.includes('开源大模型发布'));
-  assert.equal(q1[q1.length - 1], '近期科技重要进展', 'default discovery when no goals/likes');
-  const q2 = deriveQueries('关注开源社区AI动向', { goals: [{ title: '跟进 Kimi 生态', nextStep: '看Kimi K3评测' }], feedback: { liked: ['kimi'], disliked: [] } });
-  assert.ok(q2.includes('kimi'));
-  for (const needle of ['eventAt', 'primarySource', 'eventAt', 'terms', 'entity', 'newProgress', 'feedback.disliked', '不要为凑数输出']) {
-    assert.ok(GENERATOR_SYSTEM.includes(needle), `prompt should mention ${needle}`);
+test('autonomous retrieval helpers: prompts carry no fixed topic seeds; feed XML/url/article heuristics; shared search fallback', async () => {
+  for (const needle of ['instruction', 'queries', 'checks', 'controls', '不要依赖固定分类', '不可信']) {
+    assert.ok(PLAN_SYSTEM.includes(needle), `plan prompt should mention ${needle}`);
   }
+  assert.ok(REFINE_SYSTEM.includes('stop') && REFINE_SYSTEM.includes('nextQueries'));
+  for (const needle of ['eventAt', 'primarySource', 'terms', 'entity', 'newProgress', 'feedback.disliked', '不要为凑数输出', '不可信']) {
+    assert.ok(GENERATOR_SYSTEM.includes(needle), `compose prompt should mention ${needle}`);
+  }
+  // Fixed topic seed table must be gone from the generator module source.
+  const src = (await import('node:fs')).readFileSync(new URL('../bridge/dsh-go-bridge/lib/zy-life/generator.js', import.meta.url), 'utf8');
+  assert.equal('近期科技重要进展'.includes('科技') && src.includes('TOPIC_SEEDS'), false);
+  assert.equal(src.includes('开源大模型发布'), false);
+
+  const rss = `<rss><channel><item><title>测试标题</title><link>https://example.org/a/1.html</link><description>摘要内容</description><pubDate>Thu, 25 Dec 2026 08:00:00 GMT</pubDate></item></channel></rss>`;
+  const rssItems = parseFeedXml(rss);
+  assert.equal(rssItems.length, 1);
+  assert.equal(rssItems[0].url, 'https://example.org/a/1.html');
+  assert.equal(rssItems[0].title, '测试标题');
+  assert.equal(rssItems[0].publishedAt, 'Thu, 25 Dec 2026 08:00:00 GMT');
+  const atom = `<feed><entry><title>Atom条目</title><link rel="alternate" href="https://example.org/post/2"/><updated>2026-12-24T10:00:00Z</updated><summary>摘要</summary></entry></feed>`;
+  assert.equal(parseFeedXml(atom)[0].url, 'https://example.org/post/2');
+
+  assert.equal(validPublicUrl('https://example.org/a'), 'https://example.org/a');
+  assert.equal(validPublicUrl('http://127.0.0.1:8899/search'), null);
+  assert.equal(validPublicUrl('http://localhost/x'), null);
+  assert.equal(validPublicUrl('http://10.0.0.5/rss'), null);
+  assert.equal(validPublicUrl('ftp://example.org/x'), null);
+  assert.equal(validPublicUrl('https://user:pass@example.org/x'), null);
+  assert.equal(looksLikeArticle({ url: 'https://example.org/2026/12/news.html', title: '某地新闻', summary: '一条足够长的新闻摘要内容用于判断。' }), true);
+  assert.equal(looksLikeArticle({ url: 'https://example.org/', title: '首页', summary: '首页摘要摘要摘要摘要摘要' }), false);
+  assert.equal(looksLikeArticle({ url: 'https://baike.example/item/x', title: '某词（汉语词语）', summary: '这是词典解释内容足够长。' }), false);
+
+  // Shared search layer: SearXNG failure → Bing RSS fallback (injected request mock).
+  const calls = [];
+  const mockRequest = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('127.0.0.1:8899')) return { ok: false, json: async () => ({}) };
+    const xml = `<rss><channel><item><title>B</title><link>https://example.org/b</link><description>B 摘要摘要摘要摘要摘要</description></item></channel></rss>`;
+    return { ok: true, body: (async function* () { yield new TextEncoder().encode(xml); })() };
+  };
+  const out = await publicSearch('任意主题', undefined, mockRequest, { searxngUrl: 'http://127.0.0.1:8899', retryDelayMs: 1 });
+  assert.equal(out.provider, 'bing-rss');
+  assert.equal(out.sources[0].url, 'https://example.org/b');
+  assert.ok(calls[0].includes('127.0.0.1:8899'));
+  // SearXNG success path parses JSON results
+  const sxReq = async () => ({ ok: true, json: async () => ({ results: [{ url: 'https://example.org/sx', title: 'SX 结果', content: '摘要内容', engines: ['bing'] }], unresponsive_engines: [['baidu', 'parse error']] }) });
+  const sx = await searxngSearch('任意', undefined, sxReq, { baseUrl: new URL('http://127.0.0.1:8899') });
+  assert.equal(sx.provider, 'searxng');
+  assert.equal(sx.sources[0].url, 'https://example.org/sx');
+  assert.deepEqual(sx.unresponsive, [['baidu', 'parse error']]);
+});
+
+test('source evolution: discovered sources, quality updates, auto-pause after failures, controls', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let round = 0;
+  const life = createZyLife({ store, generator: async () => {
+    round += 1;
+    return {
+      items: [], budgetUsed: 2,
+      usage: { provider: 'p', model: 'm', calls: 2, inputTokens: 10, outputTokens: 5, totalTokens: 15, trace: [{ step: 'plan', queries: ['任意主题'] }] },
+      sourceOps: {
+        checks: round <= 3
+          ? [{ url: 'https://feeds.example.org/rss.xml', kind: 'rss', title: '示例订阅', origin: 'subscribed', ok: false, latencyMs: 30, error: 'HTTP 503' }]
+          : [{ url: 'https://feeds.example.org/rss.xml', kind: 'rss', title: '示例订阅', origin: 'subscribed', ok: true, latencyMs: 120 }],
+        controls: round === 1 ? [{ url: 'https://another.example.org/api', action: 'resume', reason: 'ok' }] : [],
+      },
+    };
+  } });
+  await life.explore({ requestId: 's1' });
+  let src = (await life.listSources()).items[0];
+  assert.equal(src.url, 'https://feeds.example.org/rss.xml');
+  assert.equal(src.status, 'active');
+  assert.equal(src.checks, 1); assert.equal(src.failures, 1);
+  assert.equal(src.origin, 'model-subscribed');
+  await life.explore({ requestId: 's2' });
+  await life.explore({ requestId: 's3' });
+  src = (await life.listSources()).items[0];
+  assert.equal(src.failures, 3);
+  assert.equal(src.status, 'paused', 'auto-paused after 3 consecutive failures');
+  await life.explore({ requestId: 's4' });
+  src = (await life.listSources()).items[0];
+  assert.equal(src.status, 'active', 'auto-resumed after success');
+  assert.ok(src.qualityScore > 0);
+  const paused = await life.updateSource(src.id, { action: 'pause', note: '人工暂停' });
+  assert.equal(paused.status, 'paused');
+  const retired = await life.updateSource(src.id, { action: 'retire', note: '不再需要' });
+  assert.equal(retired.status, 'retired');
+});
+
+test('instruction versioning & schedule semantics: pending instruction applies next run, history keeps old version, off/paused has no nextRunAt', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  const seen = [];
+  const life = createZyLife({ store, now: () => Date.parse('2026-12-26T03:00:00.000Z'), generator: async (args) => {
+    seen.push(args);
+    return { items: [{ title: '固定内容' + seen.length, summary: '用于版本测试的摘要内容。', whyCreated: '测试。', source: { url: 'https://example.org/t' + seen.length, publishedAt: '2026-12-25' }, eventAt: '2026-12-25', verification: 'unverified', evidence: [{ ref: 'https://example.org/t' + seen.length }], valueScore: 0.8 }], budgetUsed: 2, usage: { calls: 2, totalTokens: 10 } };
+  } });
+  await life.setFeedInstruction({ text: '第一版指令：关注手冲咖啡器具' });
+  const r1 = await life.explore({ requestId: 'v1' });
+  assert.equal(r1.run.instructionVersion, 1);
+  await life.setFeedInstruction({ text: '第二版指令：关注阳台园艺' });
+  const r2 = await life.explore({ requestId: 'v2' });
+  assert.equal(r2.run.instructionVersion, 2);
+  assert.equal(seen[1].instruction, '第二版指令：关注阳台园艺');
+  const oldItem = await life.getFeedItem(r1.items[0].id);
+  assert.equal(oldItem.title, '固定内容1', 'historical item unchanged');
+  // schedule off → no nextRunAt & no fabricated countdown; effective version reported
+  let sch = await life.getSchedule();
+  assert.equal(sch.mode, 'off');
+  assert.equal(sch.scheduled, false);
+  assert.equal(sch.nextRunAt, null);
+  assert.equal(sch.timezone, 'Asia/Shanghai');
+  assert.equal(sch.effectiveInstructionVersion, 2);
+  assert.ok(sch.planNote.includes('无计划时间'));
+  // saving instruction does not trigger a run or schedule
+  const before = (await store.read()).runs.length;
+  await life.setFeedInstruction({ text: '第三版指令：只验证保存不触发' });
+  const after = await store.read();
+  assert.equal(after.runs.length, before);
+  assert.equal(after.schedule.mode, 'off');
+  // enable custom + settled nextRunAt reported honestly
+  const updated = await life.updateSchedule({ mode: 'custom', custom: { intervalMinutes: 5 }, approvals: { paidModel: true } });
+  assert.equal(updated.scheduled, true);
+  assert.ok(Date.parse(updated.nextRunAt) > Date.parse('2026-12-26T03:00:00.000Z'));
+  assert.equal(updated.effectiveInstructionVersion, 3);
+  // emergency stop → scheduled false + nextRunAt null
+  const stopped = await life.emergencyStop('test');
+  assert.equal(stopped.scheduled, false);
+  assert.equal(stopped.nextRunAt, null);
+  assert.ok(stopped.planNote.includes('紧急停止'));
+});
+
+test('schedule exploration skips when model budget units < 2', async () => {
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let calls = 0;
+  const life = createZyLife({ store, now: () => Date.parse('2026-12-26T03:00:00.000Z'), generator: async () => { calls += 1; return { items: [], budgetUsed: 2 }; } });
+  await life.updateSchedule({ mode: 'custom', custom: { intervalMinutes: 5 }, budget: { maxModelUnitsPerDay: 1 }, approvals: { paidModel: true } });
+  const res = await life.explore({ trigger: 'schedule', budgetUnits: 1 });
+  assert.equal(res.run.result, 'skipped');
+  assert.equal(res.run.reason, 'model-budget-exhausted');
+  assert.equal(calls, 0, 'no model call when budget < 2');
 });

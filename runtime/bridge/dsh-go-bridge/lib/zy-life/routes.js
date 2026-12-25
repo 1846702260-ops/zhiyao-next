@@ -80,6 +80,7 @@ export const CATALOG = Object.freeze({
     'feed-quality-time', 'feed-corrections', 'feed-dedup-semantic',
     'ideas', 'ideas-to-goal', 'ideas-to-work',
     'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-auto-sync', 'work-links',
+    'sources', 'source-controls', 'autonomous-retrieval', 'source-evolution', 'instruction-versioning',
     'schedule',
   ],
   media: {
@@ -158,7 +159,12 @@ export function createZyLifeRoutes(webCtx, deps) {
         if (method === 'PUT' || method === 'PATCH') {
           const body = await readJson(req);
           const instruction = await svc.setFeedInstruction({ text: body.text, expectedVersion: body.expectedVersion });
-          send(res, 200, { v: 1, instruction });
+          const schedule = await svc.getSchedule();
+          send(res, 200, {
+            v: 1, instruction, appliesTo: 'next-run',
+            note: '更改已保存，将在下一版动态生效（历史动态与正在运行的批次保留其原指令版本）。',
+            schedule: { mode: schedule.mode, enabled: schedule.enabled, scheduled: schedule.scheduled, nextRunAt: schedule.nextRunAt, timezone: schedule.timezone, effectiveInstructionVersion: schedule.effectiveInstructionVersion, planNote: schedule.planNote },
+          });
           return true;
         }
         return methodNotAllowed(send, res, ['GET', 'HEAD', 'PUT']), true;
@@ -334,6 +340,23 @@ export function createZyLifeRoutes(webCtx, deps) {
       }
 
       // ---------------- schedule
+      if (sub === '/sources') {
+        if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
+        const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
+        const out = await svc.listSources({ status: q('status'), cursor: q('cursor'), limit });
+        send(res, 200, { v: 1, ...out });
+        return true;
+      }
+      const sourceMatch = /^\/sources\/([^/]+)(?:\/(action))?$/.exec(sub);
+      if (sourceMatch) {
+        if (method !== 'POST' && method !== 'PATCH') return methodNotAllowed(send, res, ['POST', 'PATCH']), true;
+        const body = await readJson(req);
+        const id = decodeURIComponent(sourceMatch[1]);
+        const action = sourceMatch[2] ? body.action : body.action;
+        const source = await svc.updateSource(id, { action, note: body.note, title: body.title, kind: body.kind });
+        send(res, 200, { v: 1, source });
+        return true;
+      }
       if (sub === '/schedule') {
         if (get) { send(res, 200, { v: 1, schedule: await svc.getSchedule() }); return true; }
         if (method === 'PUT' || method === 'PATCH') {

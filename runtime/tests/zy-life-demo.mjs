@@ -65,7 +65,7 @@ async function simulatedGenerator({ instruction, existingKeys, maxItems, now }) 
       valueScore: 0.9,
     },
   ];
-  return { budgetUsed: 0, items: batch.slice(0, maxItems ?? batch.length), instructionHash: String(instruction.length) };
+  return { budgetUsed: 2, items: batch.slice(0, maxItems ?? batch.length), instructionHash: String(instruction.length) };
 }
 
 // --- simulated EC0.13 task adapter (no real Work submitted)
@@ -141,7 +141,7 @@ check('A2 默认候选环境调度关闭', offView.mode === 'off' && offView.ena
 const configured = await sched.updateSchedule({
   mode: 'custom',
   custom: { intervalMinutes: 60, maxRunsPerDay: 3, maxItemsPerRun: 2 },
-  budget: { maxRunsPerDay: 3, maxItemsPerRun: 2, maxModelUnitsPerDay: 0 },
+  budget: { maxRunsPerDay: 3, maxItemsPerRun: 2, maxModelUnitsPerDay: 12 },
   timeWindow: { startHour: 8, endHour: 23 },
 });
 const notDue = await sched.tick();
@@ -177,7 +177,7 @@ const paidSched = createZyLife({
   store: createZyStore({ filePath: join(outDir, 'paid-state.json'), owner: 'owner' }),
   generator: paidGenerator, now: () => paidClock,
 });
-await paidSched.updateSchedule({ mode: 'balanced' });
+await paidSched.updateSchedule({ mode: 'balanced', budget: { maxModelUnitsPerDay: 10 } });
 paidClock = Date.parse((await paidSched.getSchedule()).nextRunAt) + 1000;
 const paidTick = await paidSched.tick();
 check('A2 未授权真实付费/外部副作用为零', paidTick.reason === 'paid-model-not-approved' && paidCalls === 0, { paidCalls });
