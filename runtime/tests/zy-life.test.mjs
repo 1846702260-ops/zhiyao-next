@@ -385,7 +385,7 @@ test('budget overrun from generator rejects the whole batch (no items persisted)
   const overGen = async () => ({ budgetUsed: 999, items: [{ title: '超预算', summary: '不应被保存的候选内容', whyCreated: '测试预算', source: { url: 'https://example.org/x' }, evidence: [{ ref: 'https://example.org/x' }], valueScore: 1 }] });
   const life = createZyLife({ store, generator: overGen });
   await life.updateSchedule({ mode: 'custom', custom: { intervalMinutes: 60 }, budget: { maxModelUnitsPerDay: 10 } });
-  const res = await life.explore({ requestId: 'over' });
+  const res = await life.explore({ requestId: 'over', budgetUnits: 10 });
   assert.equal(res.run.result, 'rejected-budget');
   assert.equal(res.items.length, 0);
   const items = await life.listFeedItems();

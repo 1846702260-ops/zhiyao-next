@@ -78,7 +78,7 @@ export const CATALOG = Object.freeze({
   capabilities: [
     'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
     'ideas', 'ideas-to-goal', 'ideas-to-work',
-    'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-links',
+    'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-links',
     'schedule',
   ],
   enums: {
@@ -159,6 +159,9 @@ export function createZyLifeRoutes(webCtx, deps) {
         if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
         const body = await readJson(req);
         const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems });
+        if (result.run?.result === 'failed') {
+          fail('zy/explore-failed', 502, `探索生成失败：${result.run.error ?? '未知原因'}`, { runId: result.run.id, reason: result.run.reason });
+        }
         send(res, result.deduplicated ? 200 : 201, { v: 1, run: result.run, items: result.items, deduplicated: Boolean(result.deduplicated) });
         return true;
       }
@@ -258,7 +261,7 @@ export function createZyLifeRoutes(webCtx, deps) {
         }
         return methodNotAllowed(send, res, ['GET', 'HEAD', 'POST']), true;
       }
-      const goalMatch = /^\/goals\/([^/]+)(?:\/(evidence|pause|resume|complete|to-work|work-outcome))?$/.exec(sub);
+      const goalMatch = /^\/goals\/([^/]+)(?:\/(evidence|pause|resume|complete|to-work|work-outcome|work-sync))?$/.exec(sub);
       if (goalMatch) {
         const id = decodeURIComponent(goalMatch[1]);
         const action = goalMatch[2];
@@ -271,6 +274,14 @@ export function createZyLifeRoutes(webCtx, deps) {
             return true;
           }
           return methodNotAllowed(send, res, ['GET', 'HEAD', 'PATCH']), true;
+        }
+        if (action === 'work-sync') {
+          if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+          const body = await readJson(req);
+          if (typeof body.taskId !== 'string' || body.taskId.length === 0) invalid('taskId 不能为空');
+          const out = await svc.syncWorkOutcome({ goalId: id, taskId: body.taskId, requestId: requestIdOf(req, body) });
+          send(res, 200, { v: 1, goal: out.goal, work: out.work, pending: out.pending === true, deduplicated: out.deduplicated });
+          return true;
         }
         if (action === 'work-outcome') {
           if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;

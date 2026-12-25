@@ -45,6 +45,8 @@ import { createDshAsk } from './agents/dsh-ask.js';
 import { createControl } from './companion/control.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
+import { createZyLifeGenerator } from './zy-life/generator.js';
+import { createMuseWorkAdapter } from './zy-life/work-adapter.js';
 import { activePersona } from '../persona/loader.js';
 
 export const name = "dsh-go-bridge";
@@ -597,7 +599,15 @@ export function apply(ctx, config) {
 
     const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody });
     currentTasks = museTaskRoutes;
-    const zyLifeRoutes = createZyLifeRoutes(webCtx, { send, readBody });
+    const zyLifeRoutes = createZyLifeRoutes(webCtx, {
+      send,
+      readBody,
+      generator: createZyLifeGenerator({
+        webCtx,
+        memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+      }),
+      workAdapter: createMuseWorkAdapter({ webCtx, museTaskRoutes }),
+    });
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
     const agentRoutes = createAgentRoutes({ send, getHub: agentHost.getHub });

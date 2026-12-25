@@ -89,6 +89,15 @@ function page(items, { cursor, limit = 20 } = {}) {
 const normalizeKey = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 const dedupeKeyOf = (title, url) => createHash('sha256').update(`${normalizeKey(title)}|${url ?? ''}`).digest('hex').slice(0, 24);
 
+function normalizeUsage(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  try {
+    const json = JSON.stringify(value);
+    if (json.length > 16384) return null;
+    return JSON.parse(json);
+  } catch { return null; }
+}
+
 function localParts(ms) {
   const cst = new Date(ms + CST_OFFSET_MS);
   return {
@@ -310,11 +319,14 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     }
     const eff = effectiveSchedule(pre.schedule) ?? { maxItemsPerRun: 5, maxRunsPerDay: 6, intervalMinutes: 120 };
     const limitItems = Number.isInteger(maxItems) && maxItems > 0 ? Math.min(maxItems, 20) : eff.maxItemsPerRun;
-    const unitsRemaining = Number.isInteger(budgetUnits) && budgetUnits >= 0 ? budgetUnits : pre.schedule.budget.maxModelUnitsPerDay;
+    const unitsRemaining = Number.isInteger(budgetUnits) && budgetUnits >= 0
+      ? budgetUnits
+      : (trigger === 'schedule' ? pre.schedule.budget.maxModelUnitsPerDay : Number.MAX_SAFE_INTEGER);
     const existingKeys = new Set(pre.feedItems.map((i) => i.dedupeKey));
+    const existingTitles = pre.feedItems.slice(0, 30).map((i) => i.title);
     const instruction = pre.feedInstruction.text || DEFAULT_FEED_INSTRUCTION;
 
-    if (generator.requiresPaidModel === true && pre.schedule.approvals?.paidModel !== true) {
+    if (trigger === 'schedule' && generator.requiresPaidModel === true && pre.schedule.approvals?.paidModel !== true) {
       const skipped = await store.mutate((doc) => {
         doc.counters.run += 1;
         const run = {
@@ -345,6 +357,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       produced = await generator({
         instruction,
         existingKeys: [...existingKeys],
+        existingTitles,
         maxItems: limitItems,
         budgetUnits: unitsRemaining,
         trigger,
@@ -379,6 +392,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
 
     const rawCandidates = Array.isArray(produced) ? produced : Array.isArray(produced?.items) ? produced.items : [];
     const budgetUsed = Number.isFinite(produced?.budgetUsed) ? Math.max(0, produced.budgetUsed) : 0;
+    const usageRecord = normalizeUsage(produced?.usage);
     const overBudget = budgetUsed > unitsRemaining;
 
     return store.mutate((doc) => {
@@ -427,6 +441,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         invalid: invalidCount,
         overLimit,
         budgetUsed,
+        ...(usageRecord ? { usage: usageRecord } : {}),
         itemIds: created.map((i) => i.id),
       };
       doc.runs.unshift(run);
@@ -965,6 +980,28 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return { items: paged.items.map(copy), nextCursor: paged.nextCursor };
   }
 
+  /**
+   * Poll the real Work task through the adapter and, once it reaches a terminal state,
+   * record the outcome (evidence + feed update) through recordWorkOutcome.
+   */
+  async function syncWorkOutcome({ goalId, taskId, requestId } = {}) {
+    if (!workAdapter || typeof workAdapter.getWork !== 'function') {
+      unsupported('未配置 EC0.13 任务状态读取适配，无法复核 Work 结果');
+    }
+    const goal = await getGoal(goalId);
+    if (!goal.works.some((w) => w.taskId === taskId)) notFound('该目标没有关联这个 Work 任务');
+    const info = await workAdapter.getWork(taskId);
+    if (info.status === 'running') {
+      return { goal, work: copy(info), pending: true, deduplicated: false };
+    }
+    const outcome = {
+      status: info.status,
+      ...(typeof info.summary === 'string' && info.summary.trim().length > 0 ? { summary: info.summary.trim().slice(0, 900) } : {}),
+    };
+    const recorded = await recordWorkOutcome({ goalId, taskId, outcome, requestId });
+    return { goal: recorded.goal, work: { ...copy(info), outcome: recorded.work.outcome }, deduplicated: recorded.deduplicated, pending: false };
+  }
+
   // ------------------------------------------------------------ schedule
 
   async function getSchedule() {
@@ -1142,7 +1179,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     // ideas
     createIdea, listIdeas, getIdea, updateIdea, ideaToGoal, ideaToWork,
     // goals
-    createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, listWorkLinks,
+    createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, syncWorkOutcome, listWorkLinks,
     // schedule
     getSchedule, updateSchedule, emergencyStop, clearEmergencyStop, tick, listRuns,
   };

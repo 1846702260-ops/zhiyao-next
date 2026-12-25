@@ -107,6 +107,7 @@ Idempotency-Key: explore-20261225-01
 | POST | `/dsh-go/v1/zy/goals/:id/complete` | 体 `{actor:"owner"|"auto",note?,requestId?}`；`auto` 完成必须已有证据（否则 409），重要目标须主人确认；`owner` 可附 `note` 并记为证据 |
 | POST | `/dsh-go/v1/zy/goals/:id/to-work` | 经 EC0.13 适配提交独立 Work；重复提交幂等；目标 `stage→in_progress`，关联动态补 `linkedTaskIds` |
 | POST | `/dsh-go/v1/zy/goals/:id/work-outcome` | 体 `{taskId,outcome:{status:completed|failed|running|cancelled,summary?,nextStep?},requestId?}`；复核结果回写：`evidence(kind=work|review)`、`stage→review`（完成时）、动态 `updates` 追加 `work-outcome` 反馈 |
+| POST | `/dsh-go/v1/zy/goals/:id/work-sync` | 体 `{taskId,requestId?}`；经 EC0.13 适配器读取任务状态：运行中返回 `pending:true`，到终态自动执行回写（等价 work-outcome）。**E 接入推荐用此接口取回复核结果** |
 | GET | `/dsh-go/v1/zy/work-links` | `goalId|ideaId,cursor,limit` 查 Work 关联台账 |
 
 闭环串联：`feed/items/:id/to-idea` → `ideas/:id/to-goal` → `goals/:id/to-work` → `goals/:id/work-outcome` → 动态 `updates`/`linkedTaskIds` + 目标证据/阶段；`goals/:id/complete`。
@@ -169,3 +170,51 @@ cd runtime
 node --test tests/zy-life.test.mjs          # 10/10
 node tests/zy-life-demo.mjs ../run/zy-life-demo   # 12 checks, allPassed=true
 ```
+
+## 10. 真实接入与隔离宿主验收（第二轮，2026-12-26）
+
+### 10.1 真实 generator（`lib/zy-life/generator.js`）
+- **模型**：`ctx.llm.prepareCall` + `stream`，模型来自宿主 `agentDefaultModel.currentSelection()`（本轮为 `antdigital-maas / deepseek-v4.1-flash-1214`）。
+- **公开搜索/网页阅读**：先过 `zyResearchBudget.search('zy-life','bing-rss')`（沿用既有审计/频率/STOP），再调 `publicSearch` 与 `readPublic`（与 zy-analysis 只读工具同一实现）；每轮最多 2 个检索词、6 条来源、阅读 2 个网页正文（每页摘要 ≤1200 字）。
+- **MemOS 召回**：`ZY_LIFE_MEMOS_URL`（官方插件 viewer REST `GET /api/v1/memory/search?q=…&top=5&agent=deepseek-harness`），每次最多取 5 条 snippet（≤200 字），完整记忆不注入。
+- **真实性约束**：模型仅能从本轮实际取得的 URL 选来源；`evidence.ref` 不在来源列表则丢弃该条；`quote` 必须是抓取正文逐字子串（空白归一后比对），否则 quote 置 null 且 `verification` 降级 `unverified`；无 `whyCreated`/无来源/低价值(<0.3)候选丢弃。
+- **token/usage 记录**：每次探索的 `run.usage` 持久化：`provider, model, calls, inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, finishKind, estimatedCost(null: 未内置单价，按控制台账单), memosHits/memosAvailable, queries, sourcesConsidered, pagesRead, sourcePreview, modelPreview, trigger, budgetUnits, at`。`budgetUsed=1`（1 次模型调用），受调度 `maxModelUnitsPerDay` 约束。
+- **门禁**：`generator.requiresPaidModel=true` → **定时(无人值守)探索**需 `schedule.approvals.paidModel=true` 才调用模型，否则记 skipped 且 0 调用；手动 `POST /feed/explore`（owner 鉴权）允许直接执行。探索失败不返回 201：HTTP 502 `zy/explore-failed`。
+- 搜索词由 `feedInstruction` 主题匹配生成（当前内置：开源大模型发布/开源AI项目、大模型免费API/免费大模型API、阳江新闻/阳江天气、科技热点新闻/今日热点新闻；无匹配时取指令前 12 字）。
+
+### 10.2 真实 Work 适配器（`lib/zy-life/work-adapter.js`）
+- 复用既有 `muse-tasks` 路由 `research()`：创建独立 `zy-analysis` 只读 Work 会话、先钉 read-only 权限、经 `zyResearchBudget.reserve` 授权/审计/限频、任务 ID 记入既有 muse-tasks 索引（`muse-<digest>`）。
+- 状态读取走同一路由的 `GET /dsh-go/v1/muse/tasks/:id`（无重复执行/台账逻辑）；`POST /goals/:id/work-sync` 轮询到终态后把结果摘要（截断 900 字）写入目标证据（`kind=work`）并在来源动态追加 `updates(kind=work-outcome)`；`taskId` 加入动态 `linkedTaskIds`。
+- 支持 `supplementWork`（对应 muse `supplement`）；取消/外部副作用 Work 不在自动范围，仍由主人既有 Work 流程确认。
+- 未配置 `zyResearchBudget.reserve` 时返回 `zy/unsupported` 501，不假成功。
+
+### 10.3 调度与原生 `dsh-schedule` 的映射结论
+- 核实：`@deepseek-ai/dsh-schedule` 是宿主级持久化提醒，**只能把 prompt 投递到 agent Session**（已有/新建），没有 HTTP 回调、预算、模式、紧急停止、审批语义。若强行复用，需要额外常驻 agent 会话解释 prompt 再调 bridge，等于引入第二触发源/第二 agent 运行时——与"只有一个实际触发源"冲突。
+- 结论：**不复用原生 schedule**。本模块调度核心为唯一触发源：`setInterval(60s)` 定时 tick 与 `POST /schedule/tick` 调用同一个 `tick()`；`nextRunAt` 持久化，重启只补最近一次、下一时点严格在未来；设置 `mode=off` 时无任何触发。默认状态 `mode=off`、`approvals` 全 false。
+- 隔离实测：默认 off → custom + 未批准付费时由于到期 tick 记 `skipped/paid-model-not-approved`（0 产出、0 模型调用）→ 批准 `paidModel` 后由于到期 tick **真实执行**（`run-0010`，trigger=schedule，产出 1 条新动态 feed-0006，使用 2667/631/3298 tokens）→ `POST /schedule/stop` 后 `emergency-stopped` → `resume` 重算未来时点 → 重启宿主后 tick=`not-due`（不重跑）→ 结束时恢复 `mode=off, paidModel=false`。
+
+### 10.4 隔离宿主与真实 HTTP E2E
+- 独立实例：`run/host-d-30`（端口 **3090**、MemOS viewer **18826**、独立 DSH_HOME/BudgetDir/令牌/数据副本），不触碰 3080/3081、E 分支或共享配置。
+- 启动方式（run 目录内，清理代理变量以避免 dsh-http-proxy 把不可用代理装入 dispatcher）：
+```bash
+cd run/host-d-30
+env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy -u NO_PROXY -u no_proxy \
+  DSH_HOME=$PWD/dsh-home ZY_BUDGET_DIR=$PWD/budget-dir DSH_FIXED_LAUNCH_TOKEN=<本目录 .launch_token> \
+  ZY_LIFE_MEMOS_URL=http://127.0.0.1:18826 PATH=/home/zhiyao/.local/node24/bin:$PATH \
+  /home/zhiyao/.local/node24/bin/node /home/zhiyao/.local/dsh-app/node_modules/@deepseek-ai/dsh/lib/bin.js \
+  zy-core-b --patch $PWD/overlay.yml --no-open --host 127.0.0.1 --port 3090
+```
+- E2E 结果（`run/host-d-30/e2e-results.json`，12/12 通过）：未登录 401；owner 登录后 catalog 可发现（`zy-life/1`，含 `work-sync`）；分页 page1/page2 不重复；同 requestId 幂等（200 + deduplicated）；`feedInstruction expectedVersion` 冲突 409；goal `expectedUpdatedAt` 冲突 409；未知资源 404 `zy/not-found`；不支持方法 405 `zy/method-not-allowed`；真实动态含来源/whyCreated/证据/Work 反馈；目标完成且含 work 证据；work-links 可查 `muse-` 任务。
+
+### 10.5 真实闭环与消耗摘要（`run/host-d-30/evidence.json`）
+- 真实动态：6 条（feed-0001..0006），均含真实来源 URL、whyCreated、evidence、verification（有抓取正文 quote 的条目可核验；无正文的为 unverified）；其中 feed-0003（OpenAI gpt-oss 开源模型报道，quote 逐字来自搜狐正文）、feed-0004、feed-0005、feed-0006 为新闻/榜单类。
+- 真实闭环：feed-0003 → idea-0001 → goal-0001 → Work `muse-37GfIxk3qdWg5ZcWDKPQP8`（zy-analysis 只读任务，completed，复核指出自媒体两处错误：发布时间应为 2025-08）→ `work-sync` 写入 evidence(kind=work) 并追加动态 update → owner 确认完成 goal-0001（phase=completed, stage=done, 无伪造百分比）。
+- 真实模型消耗（仅本轮隔离宿主内记录）：**6 次调用**，input 10016 / output 5911 / total 17335 tokens（6 次中 2 次因模型返回空数组未产出，1 次因预算上限被拒、token 已记录；费用未内置单价，以控制台为准）。Work 研究任务另由宿主既有预算/计量体系记录（`budget-dir/budget.jsonl`）。
+- 调试期间失败/拒绝记录如实保留在 `runs` 台账（run-0001 skipped；run-0002/0003 generator-error 因代理注入导致 fetch 失败后已修正；run-0004 rejected-budget 后修正手动探索不套用调度日预算；run-0005/0006 空数组后优化提示词与搜索词）。
+
+### 10.6 本轮剩余限制
+- 未部署到正式/测试现用宿主；`3080/3081` 未触碰；候选改动仅推送到 `d/zy-feed-goals-mvp-01` 分支。
+- MemOS 召回走隔离宿主自带官方插件 viewer REST（数据为 `memos-ec012` 快照副本）；未修改 `memos-ec012` 正式数据目录。
+- Work 委派仅覆盖只读研究任务（zy-analysis）；带副作用的 Work 仍走主人既有 Work 流程确认，未自动化。
+- 未复用 D 现有 Chat 复核提示链路（本次由 `work-sync` 取回结果并回写目标/动态）；如需将复核提示回投原 Chat，可后续接 `createReview`。
+- 图片/图表等结构化媒体字段未启用（当前动态为纯文本字段，契约允许后续加可选 `media` 字段，不影响现有字段）。
