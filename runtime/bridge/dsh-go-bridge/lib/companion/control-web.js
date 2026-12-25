@@ -60,9 +60,13 @@ export async function lookup(web, budget, query, origin, exec, opts = {}) {
     }
     let result;
     try {
-      result = await publicSearch(q, AbortSignal.any([exec.signal, AbortSignal.timeout(12000)]));
-    } catch {
-      return jsonResult({ok:false, kind:'unavailable', message:'公开搜索服务当前未接通或网络超时，本次未取得结果（非额度耗尽、非权限拒绝）。'});
+      result = await publicSearch(q, AbortSignal.any([exec.signal, AbortSignal.timeout(14000)]));
+    } catch (e) {
+      const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+      try { process.stderr.write(`zy_read search error: ${timeout ? 'timeout' : 'network'} ${String(e?.code || e?.name || 'Error')} ${String(e?.message || '').slice(0, 160)}\n`); } catch {}
+      return jsonResult({ok:false, kind: timeout ? 'timeout' : 'unavailable', message: timeout
+        ? '公开搜索请求超时，本次未取得结果（非额度耗尽、非权限拒绝）。'
+        : '公开搜索服务连接异常或返回异常响应，本次未取得结果（非额度耗尽、非权限拒绝）。'});
     }
     const sources = (result.sources || []).slice(0, 4).filter(s => /^https:\/\//i.test(s.url)).map(s => ({
       title: String(s.title ?? '').slice(0, 120), url: s.url.slice(0, 400),

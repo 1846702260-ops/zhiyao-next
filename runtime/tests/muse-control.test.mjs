@@ -184,14 +184,25 @@ test('tool supplement rejection also supplies an authoritative next-step receipt
 import {publicSearch} from '../bridge/dsh-go-bridge/lib/companion/public-search.js';
 test('independent public search sends only the query and market, never follows result links',async()=>{
   const sources=await publicSearch('Python 官方网站',signal,async(url,opts)=>{
-    assert.equal(url.origin+url.pathname,'https://www.bing.com/search');
-    assert.deepEqual([...url.searchParams],[['format','rss'],['q','Python 官方网站'],['mkt','zh-CN'],['setlang','zh-hans']]);
-    assert.deepEqual(opts,{signal,redirect:'error',credentials:'omit'});
+    assert.equal(url.origin+url.pathname,'https://cn.bing.com/search');
+    assert.deepEqual([...url.searchParams],[['format','rss'],['q','Python 官方网站'],['mkt','zh-CN'],['setlang','zh-hans'],['count','10']]);
+    assert.equal(opts.redirect,'error');
+    assert.equal(opts.credentials,'omit');
+    assert.match(opts.headers['Accept-Language'],/zh-CN/);
     return new Response('<rss><item><link>http://localhost/</link></item><item><title>A &amp; B</title><link>https://example.org/?a=b&amp;c=d</link><description>摘要</description></item></rss>');
   });
   assert.deepEqual(sources.sources,[{url:'https://example.org/?a=b&c=d',title:'A & B',summary:'摘要'}]);
   for (const body of ['<html>blocked</html>','x'.repeat(524289)])
-    await assert.rejects(publicSearch('example',signal,async()=>new Response(body)));
+    await assert.rejects(publicSearch('example',signal,async()=>new Response(body),{retryDelayMs:0}));
+  // Transient empty/invalid response is retried once (throttled RSS burst protection).
+  let tries=0;
+  const retried=await publicSearch('retry-probe',signal,async()=>{
+    tries++;
+    if (tries===1) return new Response('<rss><channel></channel></rss>');
+    return new Response('<rss><channel><item><title>ok</title><link>https://example.org/ok</link><description>d</description></item></channel></rss>');
+  },{retryDelayMs:0});
+  assert.equal(tries,2);
+  assert.equal(retried.sources.length,1);
 });
 
 test('public search does not consult the model or retry with other providers',async()=>{

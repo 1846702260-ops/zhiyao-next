@@ -1,20 +1,31 @@
 // No account, model configuration, cookies or arbitrary destination.
+// Uses the public Bing RSS endpoint (cn.bing.com avoids the 302 redirect that
+// www.bing.com returns to direct connections). Rate limiting lives in the host
+// budget; a single short retry absorbs transient empty-RSS throttling.
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 function field(item,tag) {
   const raw=item.match(new RegExp('<'+tag+'>([\\s\\S]*?)</'+tag+'>','i'))?.[1]??'';
   return raw.replace(/&(amp|quot|apos|lt|gt|#39);/g,(_,k)=>({
     amp:'&',quot:'"',apos:"'",lt:'<',gt:'>','#39':"'"
   })[k]).trim();
 }
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) return reject(signal.reason ?? new Error('aborted'));
+  const timer = setTimeout(resolve, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason ?? new Error('aborted')); }, { once: true });
+});
 
-export async function publicSearch(query,signal,request=fetch) {
-  const url=new URL('https://www.bing.com/search');
+async function fetchOnce(query, signal, request) {
+  const url=new URL('https://cn.bing.com/search');
   url.searchParams.set('format','rss');
   url.searchParams.set('q',query);
   // Bing geolocates this host to Japan and returns unrelated Japanese pages
   // for Chinese queries; pin the app's Chinese market.
   url.searchParams.set('mkt','zh-CN');
   url.searchParams.set('setlang','zh-hans');
-  const response=await request(url,{signal,redirect:'error',credentials:'omit'});
+  url.searchParams.set('count','10');
+  const response=await request(url,{signal,redirect:'error',credentials:'omit',
+    headers:{'User-Agent':UA,'Accept-Language':'zh-CN,zh;q=0.9'}});
   if (!response.ok) throw Error('search unavailable');
   let xml='',size=0;
   const decoder=new TextDecoder();
@@ -29,7 +40,18 @@ export async function publicSearch(query,signal,request=fetch) {
     const link=URL.parse(field(item,'link'));
     if (!link || link.protocol!=='https:' || link.username || link.password || link.href.length>400) continue;
     sources.push({url:link.href,title:field(item,'title'),summary:field(item,'description')});
-    if (sources.length===4) break;
+    if (sources.length===6) break;
   }
   return {sources};
+}
+
+export async function publicSearch(query,signal,request=fetch,{retryDelayMs=1500}={}) {
+  try {
+    return await fetchOnce(query,signal,request);
+  } catch (first) {
+    if (String(first?.message).includes('too large')) throw first;
+    if (signal?.aborted) throw first;
+    await sleep(retryDelayMs, signal);
+    return await fetchOnce(query,signal,request);
+  }
 }
