@@ -1,7 +1,6 @@
 // No account, model configuration, cookies or arbitrary destination.
-// Uses the public Bing RSS endpoint (cn.bing.com avoids the 302 redirect that
-// www.bing.com returns to direct connections). Rate limiting lives in the host
-// budget; a single short retry absorbs transient empty-RSS throttling.
+// Public Bing RSS. The host owns the budget. Ordinary Chat can use the
+// existing retry slot for a second fixed Bing endpoint without following redirects.
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 function field(item,tag) {
   const raw=item.match(new RegExp('<'+tag+'>([\\s\\S]*?)</'+tag+'>','i'))?.[1]??'';
@@ -43,11 +42,17 @@ async function fetchOnce(query, signal, request) {
   }
   xml+=decoder.decode();
   if (!/<rss\b/i.test(xml)) throw Error('invalid search response');
+  return parseFeed(xml);
+}
+
+export function parseFeed(xml) {
   const sources=[];
   for (const [item] of xml.matchAll(/<item>[\s\S]*?<\/item>/gi)) {
     const link=URL.parse(field(item,'link'));
     if (!link || link.protocol!=='https:' || link.username || link.password || link.href.length>400) continue;
-    sources.push({url:link.href,title:field(item,'title'),summary:field(item,'description')});
+    const pubDate=field(item,'pubDate');
+    sources.push({url:link.href,title:field(item,'title'),summary:field(item,'description'),
+      ...(pubDate ? {feedDate:pubDate.slice(0,64)} : {})});
     if (sources.length===6) break;
   }
   return {sources};
