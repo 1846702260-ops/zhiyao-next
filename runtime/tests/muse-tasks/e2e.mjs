@@ -170,7 +170,11 @@ try {
     check('work still active during chat',(await list())[0].status==='running');
     const done = await pollTask(api,row.taskId,t=>t.status==='completed');
     check('analysis receipt',!!done.task.receipt?.summary);
-    check('worker saw no tools',done.task.receipt.summary==='公交省时 15 分钟。');
+    check('worker used scoped read-only tool set',done.task.receipt.summary==='公交省时 15 分钟。',done.task.receipt.summary);
+    const wEvs = (await api.rpc('session/events', { request: { address: { kind: 'session', sessionId: row.work.sessionId }, maxMessages: 200 } })).records.map(r=>r.event);
+    const wTools = [...new Set(wEvs.filter(e=>e.type==='request/header').flatMap(e=>(e.data.header.tools??[]).map(t=>t.name)))].sort();
+    check('worker tools are only zy_search and zy_web_read', JSON.stringify(wTools)===JSON.stringify(['zy_search','zy_web_read']), wTools);
+    check('worker pinned to read-only permission preset', wEvs.some(e=>e.type==='permission/preset' && e.data?.preset==='read-only') && !wEvs.some(e=>e.type==='permission/preset' && e.data?.preset==='danger-full-access'), wEvs.filter(e=>e.type.startsWith('permission')).map(e=>({type:e.type, data:e.data})));
     await waitFor(()=>ended(5),'native review',8000);
     const reviewed=async()=> (await events()).filter(e=>e.type==='assistant/message' &&
       e.data.message.content.some(c=>c.text==='总时间1420分钟（23小时40分），合计16元。')).length;
@@ -202,6 +206,7 @@ try {
   check('A 回执关联同一 Work 会话与 event seq', polledA.task.receipt?.sessionId === taskA.work.sessionId && polledA.task.receipt?.link === taskA.work.link && Number.isInteger(polledA.task.receipt?.seq) && polledA.task.native.endSeq >= polledA.task.receipt.seq, { seq: polledA.task.receipt?.seq, endSeq: polledA.task.native.endSeq, anchorSeq: polledA.task.native.anchorSeq, turn: polledA.task.native.turn });
   const workTools = [...new Set((await api.rpc('session/events', { request: { address: { kind: 'session', sessionId: taskA.work.sessionId }, maxMessages: 200 } })).records.map(r=>r.event).filter(e=>e.type==='request/header').flatMap(e=>(e.data.header.tools??[]).map(t=>t.name)))];
   check('标准 Work 保留原生 peers 工具', workTools.includes('peers') && workTools.includes('peers_read'), workTools);
+  check('标准 Work 不泄漏研究/Chat 专用工具', !workTools.includes('zy_search') && !workTools.includes('zy_web_read') && !workTools.includes('zy_read'), workTools);
   evidence.taskA = { taskId: polledA.task.taskId, workSessionId: polledA.task.work.sessionId, status: polledA.task.status, seen: polledA.seen, receipt: polledA.task.receipt };
 
   // ---- B. 幂等：重放同键 + 并发同键都不重复执行 ----

@@ -35,7 +35,9 @@ function decide(body) {
   }
   if ((userText.includes('请复核原对话') || userText.includes('本轮数值复核')) && userText.includes('18天')) return {kind:'text',text:'总时间[[min:18*35*2+4*20*2]]，合计[[n:4*2*2]]元。'};
   if (userText.includes('目标：比较两种通勤方案')) {
-    return {kind:'analysis',text:body.tools?.length ? 'unsafe' : '公交省时 15 分钟。'};
+    const names = (body.tools || []).map(t => t.name).sort();
+    const ok = names.length === 2 && names[0] === 'zy_search' && names[1] === 'zy_web_read';
+    return {kind:'analysis',text:ok ? '公交省时 15 分钟。' : 'unsafe'};
   }
   if (body.tools?.some(t => t.name === 'zy_read')) {
     if (body.tools.length !== 1) return {kind:'text', text:'unexpected tools'+body.tools.map(t=>t.name).join(',')};
