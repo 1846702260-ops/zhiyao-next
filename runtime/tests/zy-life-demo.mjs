@@ -86,6 +86,7 @@ const check = (name, pass, detail) => { checks.push({ name, pass: Boolean(pass),
 const clockStart = Date.parse('2026-12-25T02:00:00.000Z'); // 10:00 CST
 const store = createZyStore({ filePath: storeFile, owner: 'owner' });
 const demo = createZyLife({ store, generator: simulatedGenerator, workAdapter, now: () => clockStart });
+await demo.updateSchedule({ budget: { maxModelUnitsPerDay: 60 } });
 
 const instruction = await demo.setFeedInstruction({
   text: '保持内容简洁直接、可快速浏览、避免点击诱饵；关注开源社区AI动向、重要热点、阳江新闻、各平台吃瓜新闻、各大模型免费API。新闻/优惠核对来源和时效，传闻标注未核实。',

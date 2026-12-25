@@ -511,3 +511,98 @@ POST /dsh-go/v1/zy/feed/items/feed-0002/feedback {"action":"like"|"dislike"|"rea
 - 真实选模：`PUT /schedule` 配置 `antdigital-maas/deepseek-v4.1-flash-1214` → `available:true, costClass:"paid", costSource:"trusted-route-metered-grant"`；未配置手动 409 `zy/model-not-configured`；未显式授权付费 409 `zy/model-authorization-required`（0 调用）；显式 `authorizePaidModel:true` 真实运行 `run-0001`：3 次调用 10819 tokens、产出 2 条近期动态、`growthModel.costClass=paid`、`authorization=manual-explicit-paid`；定时缺 `unattendedRun` → `run-0002` skipped `paid-authorization-required` 0 调用。
 - 真实 Chat/Work：假 chat id 被拒（`chatSessionId=null, chatRefRejected=invalid-session-id-format`）；真实 companion 会话 `session-0a130b2c-…` 通过校验并绑定 muse 任务行 `chat.sessionId`；Work #1（goal-0002）结论对预算上限表述含糊（“可放宽则 B 否则 A”）→ 强化 brief 硬约束规则后 Work #2（goal-0003，muse-3K5wB6cX5rA1ve-_BxuBV-）正确输出“**推荐候选 A（¥480/8GB）；B ¥560 超出 ¥550 预算 ¥10，不可选**”；完成后自动回写 goal 证据、`feed-0001` 变为 `corrected`【已更正】并保留 revisions；workLink 唯一且含 `nativeRequestId`、真实 chat；muse 行 `control.review="waiting"`（无活跃 Chat agent，未投递，如实标注）。
 - 本轮 zy-life 真实模型消耗：**3 次调用，input 7093 / output 3726 / total 10819 tokens**（手动显式授权本次付费测试额度）；2 个真实 Work 任务记入宿主既有 budget 审计；未新增付费授权、未开启常驻调度（收尾恢复 off + growthModelSelection=null + approvals false）。
+
+## 16. 第七轮：成长模型/预算贯穿、统一额度账本、WorkLink 重启对账与活跃 Chat 自然汇报（2026-12-26）
+
+> 保持 `zy-life/1` 兼容：仅新增可选增量字段/接口；E 端对未知字段忽略即可。原有 `growthModelSelection`、单 flight、急停、重启对账、Work 自动回写、纠错、来源演进等行为保持不变。
+
+### 16.1 成长模型/预算贯穿委派（per-task 原生配置）
+- 由**成长运行产出动态**（`goal.source.feedItemId → feedItem.runId → run.growthModel`，且 `configured=true`、`legacyInspector!==true`）派生的目标，交 Work 时携带不可变快照并写入 `workLink.growthSnapshot`：
+```json
+"growthSnapshot":{"id":"gws-ab1db85d4efbfa05","owner":"owner","runId":"run-0001",
+  "nativeRequestId":"zylife-goal-goal-0001-9d893c31",
+  "selection":{"provider":"antdigital-maas","model":"deepseek-v4.1-flash-1214"},
+  "costClass":"paid","maxTasks":1,"issuedAt":"2026-12-25T23:06:43.109Z"}
+```
+  - 绑定 `owner + 源 run + 稳定原生请求键 nativeRequestId`，`maxTasks=1`（一次性，防止重放/换任务复用）。
+  - 派发前服务端复核：`growthModelSelection` 仍等于快照选择、paid/unknown 批准仍有效（paid 需 `approvals.paidModel=true`；unknown 需 `paidModel && unattendedRun`）、宿主模型仍可用；否则 **409** `zy/work-model-revoked`（`details.reason: growth-model-changed-or-revoked | paid-approval-revoked | unknown-cost-approval-revoked`）或 `zy/work-model-unavailable`，**0 次模型请求**，workLink 置 `failed-retriable` 并记录 error（可修复后重试）。
+  - 原生 muse 路由（内部可信调用，HTTP 不可传 `taskModel`）再次校验 `zyResearchBudget.routes(requestId)` 覆盖该选择与 effort、快照容量，然后通过 `applyApprovedSelection` 在该 Work **自有会话**上执行 `agent.model.select(resolved)`（原生 per-task config），不改宿主默认、不回落 `selectAnalysis`/其它 provider。失败一律 `409 zy/work-model-*`（映射到 `muse/model-not-authorized | muse/model-snapshot-exhausted | muse/model-snapshot-mismatch | muse/model-unavailable`），不创建任务提示。
+  - 原生 muse 行新增 `selection`（含实际 effort）与 `growthSnapshotId`（E 可只读核对：`GET /dsh-go/v1/muse/tasks/:id` 的 `control.selection`、以及 Work 会话 `model/selection` 事件）。
+  - 非成长来源（用户手动创建/发起的目标、点子）不带快照，继续走既有 `selectAnalysis` 路线，行为不变；Chat/用户主动 Work 的选模彼此独立。
+- 相关能力位：`catalog.capabilities` 新增 `growth-model-delegation`、`work-link-reconcile`。
+
+### 16.2 统一模型额度账本（手动与定时共用）
+- `schedule.runsToday` 扩展（兼容增量）：`{date, count, modelUnits, reservedUnits, additions:[{requestId,units,at,note}]}`；`modelUnits`=已结算实际消耗，`reservedUnits`=在途预留，`additions`=手动显式追加的已批准额度。`scheduleView.runsToday` 原样返回。
+- 额度公式（每次探索在原子 preflight 中计算）：
+  - `limit = budget.maxModelUnitsPerDay + Σ additions.units`
+  - `remaining = max(0, limit - modelUnits - reservedUnits)`
+  - `reserveCap = min(3, remaining, 本次上限 budgetUnits|3)`；**`reserveCap < 2`（不足最低 PLAN+COMPOSE 两次）即拒绝**：手动返回 **409** `zy/model-budget-exhausted`，`details:{remaining,limit,consumed,reserved,required:2}`；定时记 `skipped/model-budget-exhausted` 且 0 调用。
+  - 预检即 `reservedUnits += reserveCap` 并写 `reservations{trigger, budgetDate, reservedUnits, status:'reserved'}`；结算（成功/失败/取消/预算超限）按实际 `calls` 结算：`reservedUnits -= reservedUnits; modelUnits += actualUnits`，状态 `settled | consumed-failed | cancelled | rejected | interrupted`；失败且用量未知用保守上界（预留单位）；重启孤儿对账同规则。
+  - 手动与定时共用同一账本与同一已批准额度；布尔授权（`authorizePaidModel`、`approvals.*`）只决定“该模型可否调用”，**不会突破已批准额度**；免费模型同样受该额度与频率/单 flight 约束。
+  - 手动追加额度：`POST /feed/explore {..., "approvedAdditionalUnits": 1..30}`（必须同时提供 `requestId`，按 requestId 幂等，只记入一次 `runsToday.additions`；`requestId` 重放返回同一 run）。
+  - 手动探索仍不修改 `schedule.approvals`，不增加定时 `runsToday.count`（仅定时 `result=ok` 才 `count++`）。
+- 兼容提示（B17/E）：未配置已批准额度（默认 0）时手动探索现在返回 409 `zy/model-budget-exhausted`；E 应展示错误 `message`，并在管理端先 `PUT /schedule {"budget":{"maxModelUnitsPerDay":N}}`（或请求带 `approvedAdditionalUnits`）。
+
+### 16.3 WorkLink 原子性与重启对账
+- `workLink` 新增/明确字段：`nativeRequestId`（稳定原生请求键 `zylife-<kind>-<refId>-<chatFp>`）、`growthSnapshot?`、`probe?:{at,result:'not-found'|'probe-error',error?}`、`error`。
+- `submitWork` 流程：单 mutate 预检创建 `submitting` 占位（`taskId:null`）→ 释放锁 `validateGrowthSnapshotForDispatch` + 派单 → 成功则按 `taskId` 唯一 upsert 绑定并修复 idea/goal/feed 投影；派单失败先 `findWorkByRequest` 查询原生 index（key `zy-life\0<requestId>`，或按 `requestId + scope` 扫描）→ 已受理则绑定原任务（救援）；否则 `unconfirmed`（`502 zy/work-unconfirmed`，`details:{linkId,status}`，不自动重派）或 `failed-retriable`（`502 zy/work-unavailable`，复用同一 link+同一 key 可重试）。适配器返回 truthy 但无有效 `taskId` 视同失败（`failed-retriable`），不盲信成功。
+- **对账触发**：宿主启动恢复（`POST /schedule/tick` 同路径的启动恢复 → `recoverPendingWork → reconcileWorkLinks`）、显式 `POST /work-links/reconcile`、以及 `to-work` 命中 `submitting/unconfirmed` 且无 `taskId` 时按需探查。
+  - 对每条 `!taskId && status∈{submitting,unconfirmed}`：查询原生 index（`owner + nativeRequestId + refs`）；**找到** → 原子绑定相同 `taskId`、`workSessionId`、`boundAt`，并修复 `goal.works`/`idea.convertedTo`/`feed.linkedTaskIds|linkedGoalIds` 投影（重复对账/重启幂等，唯一 link、唯一原生任务行、同 taskId）；
+  - **不存在或查询失败** → 保持明确 `pending/unconfirmed`（`submitting` 在启动对账时记为 `unconfirmed` 并写 `probe`）。**不盲重发**；仅当明确 `retry:true`（且此前 probe 确认未受理）时沿原 link + 原 `nativeRequestId` 重新派单（原生 prompt 对同一 requestId 幂等）。
+  - 请求：`POST /goals/:id/to-work` / `POST /ideas/:id/to-work` 可带 `{"retry":true,"requestId":"..."}`；响应 `{"work":{...}}`。
+  - 对账响应：`POST /work-links/reconcile` → `{"v":1,"checked":N,"bound":N,"pending":N,"errors":N,"items":[{"id":"work-0002","result":"bound|pending|probe-error","taskId":"muse-..."}]}`。
+
+### 16.4 自然汇报到达状态机（原 Chat）
+- `muse` 任务 `control` 增加：`review∈{waiting,pending,queued,blocked,unconfirmed,delivered}`、`reviewId`（=投递给原 Chat 的 notice 消息 id）、交付确认后 `deliveredAt`、`deliveredMessageId`（原 Chat 最终助手消息 id）；`reviewReattempted` 标记已重投一次。
+- 状态流转：`waiting`（尚无 review）→ `pending`（原生事件核对/预算门控）→ `queued`（已 followup 入原 Chat）→ **`delivered`**（在原 Chat 原生事件中找到 `user/message.data.id === reviewId`，且其后存在带文本的 `assistant/message`；记录 `deliveredAt/deliveredMessageId`）。`blocked`=review 预算拒绝；`unconfirmed`=followup 结果不确定。
+- 核对规则：宿主 `turn/end` 时对当前会话执行 `reconcileChatReviews(sessionId)`；启动恢复/每次 `turn/end` 的 `retryReviews()` 先对 `queued/unconfirmed` 行核对原 Chat 原生事件：notice 已存在绝不重入队；`unconfirmed` 且事件可读、notice 确认不存在时允许**一次**重新走 `createReview` 准入（`reviewReattempted`），避免循环/重复。Chat 暂不活跃（未加载）时无 review 行保持 `waiting`；重新打开/宿主重启后恢复**同任务同结果一次**并最终 `delivered`。无原 Chat（合成 scope）不投递、状态保持 `waiting`。
+- E 端展示：`control.review==='delivered'` 可显示“已回报原 Chat”；`reviewId` 可点击定位原 Chat 消息；`waiting/pending/queued` 显示“待原 Chat 回报”。
+
+### 16.5 E 接入样例（第七轮真实证据）
+```json
+// 1) 目标委派 Work（带成长快照）
+POST /dsh-go/v1/zy/goals/goal-0001/to-work  {"requestId":"r7-work"}
+→ 201 {"v":1,"work":{"id":"work-0001","kind":"goal","refId":"goal-0001",
+  "taskId":"muse-Ww1JgREYULwY4vg0UuPjm9","nativeRequestId":"zylife-goal-goal-0001-9d893c31",
+  "status":"submitted","chatSessionId":"session-7cf2370d-1592-4ba6-8694-05c707a972ce",
+  "growthSnapshot":{"id":"gws-ab1db85d4efbfa05","owner":"owner","runId":"run-0001",
+    "nativeRequestId":"zylife-goal-goal-0001-9d893c31",
+    "selection":{"provider":"antdigital-maas","model":"deepseek-v4.1-flash-1214"},
+    "costClass":"paid","maxTasks":1,"issuedAt":"2026-12-25T23:06:43.109Z"}}}
+
+// 2) 原生任务视图（控制/配送/选模）
+GET /dsh-go/v1/muse/tasks/muse-Ww1JgREYULwY4vg0UuPjm9
+→ {"task":{"status":"completed","chat":{"sessionId":"session-7cf2370d-...","scope":"zy-life"},
+   "control":{"mode":"analysis","source":"zhiyao",
+     "selection":{"provider":"antdigital-maas","model":"deepseek-v4.1-flash-1214","reasoningEffort":"low"},
+     "review":"delivered","reviewId":"235d68c5-8253-4da2-b873-648b7699d993",
+     "deliveredAt":"2026-12-25T23:08:1x.xxxZ","deliveredMessageId":"f51ba795-27aa-4c8d-xxxx"}}}
+
+// 3) 显式对账 + retry 语义
+POST /dsh-go/v1/zy/work-links/reconcile  {} → {"v":1,"checked":0,"bound":0,"pending":0,"errors":0,"items":[]}
+POST /dsh-go/v1/zy/goals/goal-0002/to-work  {"requestId":"r-retry","retry":true}  // 仅在 probe 确认未受理后使用；复用同 link+同 nativeRequestId
+// 错误：409 {"error":{"code":"zy/work-model-revoked","message":"后台模型快照已失效（paid-approval-revoked）…","details":{"reason":"paid-approval-revoked"}}}
+//       409 {"error":{"code":"zy/model-budget-exhausted","message":"已批准模型额度不足…","details":{"remaining":1,"limit":4,"consumed":3,"reserved":0,"required":2}}}
+//       502 {"error":{"code":"zy/work-unconfirmed","message":"EC0.13 任务委派结果未确认…","details":{"linkId":"work-0004","status":"unconfirmed"}}}
+
+// 4) 手动探索额度与追加
+POST /dsh-go/v1/zy/feed/explore {"requestId":"r7-explore-01","maxItems":2,"authorizePaidModel":true}
+→ 201 {"v":1,"run":{"id":"run-0001","trigger":"manual","status":"done","result":"ok","instructionVersion":1,
+   "reservedUnits":3,"budgetUsed":3,"actualUnits":3,"authorization":"manual-explicit-paid",
+   "growthModel":{"configured":true,"selection":{...},"costClass":"paid","costSource":"trusted-route-metered-grant","legacyInspector":false},
+   "usage":{"calls":3,"inputTokens":7794,"outputTokens":3200,"totalTokens":10994}},
+   "items":[{"id":"feed-0001","title":"...","verification":"unverified","freshness":"unknown-date"}]}
+// 额度不足：409 zy/model-budget-exhausted；需要追加：POST /feed/explore {"requestId":"qa","approvedAdditionalUnits":2,"authorizePaidModel":true}
+```
+- 启动/回退：沿用 §10.4/§14.3/§15.5（隔离宿主 3090 + `ZY_SEARXNG_URL`，SearXNG 用 `deploy/searxng/scripts/drill.sh` 启停；不设则自动回退 Bing RSS）。回退本提交即可；新增字段均为可选增量，旧 `state.json` 可由 `normalizeDoc` 补默认（`workLink.growthSnapshot/probe` 可选、`runsToday.reservedUnits/additions` 缺失视为 0/[]）。
+
+### 16.6 第七轮隔离验证摘要（`run/host-d-30/{evidence-r7.json,e2e-results-r7.json}`）
+- 单测 **38/38**、隔离演练 **12/12**、真实 HTTP E2E **22/22**。
+- 真实成长探索：`run-0001` 手动显式授权（`authorization=manual-explicit-paid`，保留 3→结算 3，`runsToday.modelUnits=3/reservedUnits=0/additions=[]`，`resv-0001 settled actual=3 totalTokens=10994`）；3 次调用 10994 tokens 产出 `feed-0001`。
+- 成长模型贯穿：`work-0001` 快照 `gws-ab1db85d4efbfa05`（owner/runId/nativeRequestId/maxTasks=1）；原生 muse 行 `selection={antdigital-maas, deepseek-v4.1-flash-1214, effort=low}`、`growthSnapshotId=gws-ab1…`；Work 会话原生 `model/selection` 与之一致（未改全局默认）。
+- 活跃 Chat 自然汇报（A）：真实合成 companion Chat `session-7cf2370d-…`，`feed-0001 discuss → to-idea → to-goal → to-work → Work 完成 → createReview queued → followup → 助手自然汇报 → delivered`；`reviewId` `235d68c5-8253-4da2-b873-648b7699d993` 即 Chat 原生 `user/message`（seq 23），随后 `assistant/message` seq 24 复算 A 480/预算 550/B 超 10 并给结论；目标 `evidence(kind=work)`、`feed-0001` `corrected`+修订保留。
+- Chat 暂关/重启恢复（B）：Chat `session-9d9d78ce-…` 重启后 `active:false`；Work `muse-fLmB87zuKdP20nr7lvthcA` 完成时 `review=waiting, reviewId=null` 且 Chat 无新消息；重新打开 Chat 后 `turn/end → retryReviews` 仅入队一次（`reviewId=3992f140-4ca6-4215-825c-7117c003f721`，Chat 原生 seq 40 notice + seq 42 助手汇报），`delivered`；再次重启无重复（Chat 消息数保持 11、notice 仅 1 条）。
+- 无原 Chat（C）：`muse-VZzTUP-B6nPyvFfm_LVplb` `chat={sessionId:'zylife-goal-goal-0003',scope:'zy-life'}`、`review=waiting, reviewId=null`，未投递、未造会话。
+- WorkLink 真实故障注入：对已完成真实任务 `muse-fLmB87zuKdP20nr7lvthcA` 本地注入“原生已受理、本地绑定丢失”（link `taskId=null/status=submitting`、goal.works 清空、feed linked 移除）→ 重启宿主：启动对账按原生索引恢复**同一 taskId**（无新任务/行数不变）、修复 goal.works/stage/feed 关联与 evidence（幂等修复后 `works=completed, stage=review`）；`POST /work-links/reconcile` 返回 `checked:0`。
+- 回归：额度 0/1 拒绝、2→reserve 2、3→reserve 3、结算/失败保守上界、free 受限、paid 布尔授权不越额度、手动追加幂等；快照撤销/不可用/重放拒绝；重启绑定同 taskId/不盲重发/健康探测错误保持 pending/truthy 无 taskId 拒绝。
+- 收尾已恢复 `mode=off`、`growthModelSelection=null`、`approvals=false`、`budget.maxModelUnitsPerDay=0`；隔离宿主与 SearXNG 验收后已停；3080/3081、E 工作树未动，未部署/出包。

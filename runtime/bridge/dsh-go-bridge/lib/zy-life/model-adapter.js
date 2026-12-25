@@ -2,6 +2,7 @@
 // Validates a saved growthModelSelection against the host LLM registry and classifies
 // its cost using ONLY trusted host sources (zyResearchBudget route/authorization).
 // No price guesswork: without a trusted basis the class is "unknown".
+import { createHash } from 'node:crypto';
 const ALLOWED_KEYS = new Set(['provider', 'model', 'reasoningEffort']);
 const ID_RE = /^[A-Za-z0-9._:\/-]{1,120}$/;
 
@@ -148,4 +149,47 @@ export function createHostModelInspector({ webCtx, now = Date.now } = {}) {
   }
 
   return { inspect, normalizeSelection: normalizeGrowthSelection, classifyCost: (sel) => classifySelectionCost(webCtx?.get?.('zyResearchBudget'), sel) };
+}
+
+/**
+ * Build an immutable growth model/budget snapshot bound to owner + source run + the
+ * link's stable native request key. maxTasks=1: one approved delegation per snapshot,
+ * so replaying/reusing the snapshot for another task is rejected. It is persisted with
+ * the workLink and re-validated before dispatch and inside the native task route.
+ */
+export function buildGrowthWorkSnapshot({ owner, runId, nativeRequestId, selection, costClass, issuedAt }) {
+  if (typeof nativeRequestId !== 'string' || nativeRequestId.length < 8) return null;
+  let sel;
+  try { sel = normalizeGrowthSelection(selection); } catch { return null; }
+  if (!sel) return null;
+  const digest = [owner ?? 'owner', runId ?? '', nativeRequestId, sel.provider, sel.model, sel.reasoningEffort ?? ''].join('|');
+  const id = `gws-${createHash('sha256').update(digest).digest('hex').slice(0, 16)}`;
+  return {
+    id,
+    owner: owner ?? 'owner',
+    runId: runId ?? null,
+    nativeRequestId,
+    selection: sel,
+    costClass: ['free', 'paid', 'unknown'].includes(costClass) ? costClass : 'unknown',
+    maxTasks: 1,
+    issuedAt: issuedAt ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * Re-validate a persisted growth snapshot against the CURRENT schedule: if the growth model
+ * selection changed/cleared, or paid/unknown approval was revoked, the snapshot is no longer
+ * usable (fail clearly, no model request). Returns {ok:true} or {ok:false, reason}.
+ */
+export function growthSnapshotPolicy(snapshot, schedule) {
+  if (!snapshot || typeof snapshot !== 'object') return { ok: true };
+  const current = schedule?.growthModelSelection ?? null;
+  const same = current && current.provider === snapshot.selection?.provider && current.model === snapshot.selection?.model &&
+    (current.reasoningEffort ?? null) === (snapshot.selection?.reasoningEffort ?? null);
+  if (!same) return { ok: false, reason: 'growth-model-changed-or-revoked' };
+  if (snapshot.costClass === 'paid' && schedule?.approvals?.paidModel !== true) return { ok: false, reason: 'paid-approval-revoked' };
+  if (snapshot.costClass === 'unknown' && (schedule?.approvals?.paidModel !== true || schedule?.approvals?.unattendedRun !== true)) {
+    return { ok: false, reason: 'unknown-cost-approval-revoked' };
+  }
+  return { ok: true };
 }

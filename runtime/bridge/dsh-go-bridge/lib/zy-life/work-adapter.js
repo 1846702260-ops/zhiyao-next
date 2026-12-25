@@ -132,7 +132,7 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
     available: true,
     adapterName: 'ec013-muse-tasks-research',
 
-    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId }) {
+    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot }) {
       const reserve = webCtx?.get?.('zyResearchBudget')?.reserve;
       if (typeof reserve !== 'function') {
         unsupported('宿主未配置委派授权预算（zyResearchBudget.reserve），无法提交真实 Work');
@@ -147,8 +147,19 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
       const goal = buildWorkBrief({ kind, refId, title, description });
       let message;
       try {
-        message = await museTaskRoutes.research({ chat, requestId, goal, depth: 'normal' }, reserve);
+        // Trusted in-process per-task model snapshot: the native route applies the approved growth
+        // selection as this Work session's own model config (never a generic HTTP model choice).
+        message = await museTaskRoutes.research({
+          chat, requestId, goal, depth: 'normal',
+          ...(growthSnapshot ? { taskModel: { snapshot: growthSnapshot } } : {}),
+        }, reserve);
       } catch (error) {
+        const code = typeof error?.code === 'string' ? error.code : '';
+        if (code.startsWith('muse/model-')) {
+          // No approved/available model route (or snapshot revoked/exhausted): explicit failure,
+          // no model request was issued and no retry is attempted.
+          fail('zy/work-model-unavailable', 409, `后台模型委派被拒绝：${briefText(error?.message ?? error, 200)}`, { reason: code });
+        }
         // The native write-ahead entry may or may not exist: mark unconfirmed so the caller
         // queries the native index before retrying with the same stable request key.
         fail('zy/work-unconfirmed', 502, `EC0.13 任务委派结果未确认：${briefText(error?.message ?? error, 200)}`);
@@ -167,15 +178,36 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
       };
     },
 
-    /** Query the existing native muse index for an already-accepted task (no re-dispatch). */
+    /**
+     * Query the existing native muse index for an already-accepted task (no re-dispatch).
+     * Looks up the stable key first, then scans rows for the same owner/scope + requestId so a
+     * restarted process can reconcile a remote-accepted-but-locally-unbound link. Returns null
+     * ONLY when the native index is readable and has no matching row; a lookup error throws so
+     * callers keep the link pending/unconfirmed instead of mistaking "unknown" for "absent".
+     */
     async findWorkByRequest({ kind, refId, chatSessionId, nativeRequestId }) {
       const requestId = typeof nativeRequestId === 'string' && nativeRequestId.length > 0
         ? nativeRequestId : nativeWorkRequestId({ kind, refId, chatSessionId });
       const key = `zy-life\u0000${requestId}`;
-      let row = null;
-      try { row = await museTaskRoutes.index.get(key); } catch { row = null; }
-      if (!row || typeof row.taskId !== 'string') return null;
-      return { taskId: row.taskId, status: 'submitted', workSessionId: row.work?.sessionId ?? null, requestId };
+      let row = await museTaskRoutes.index.get(key);
+      if (!row && typeof museTaskRoutes.index.list === 'function') {
+        const rows = await museTaskRoutes.index.list();
+        row = (Array.isArray(rows) ? rows : []).find((r) => r && r.requestId === requestId && (r.chat?.scope === 'zy-life' || r.chat?.sessionId)) ?? null;
+      }
+      if (!row) return null;
+      if (typeof row.taskId !== 'string' || row.taskId.length === 0) {
+        // Malformed native row: report a lookup error so callers do not treat it as "not accepted"
+        // nor as a bound task.
+        const err = new Error('native muse task row has no valid taskId');
+        err.code = 'zy/work-invalid-row';
+        throw err;
+      }
+      return {
+        taskId: row.taskId,
+        status: row.phase === 'submit_failed' ? 'submit_failed' : 'submitted',
+        workSessionId: typeof row.work?.sessionId === 'string' && row.work.sessionId.length > 0 ? row.work.sessionId : null,
+        requestId,
+      };
     },
 
     async getWork(taskId) {

@@ -68,3 +68,35 @@ export function selectChatTurn(agent,message,choices,policy) {
     if (same(agent.model.current(),choice.selection)) agent.model.select(current);
   };
 }
+
+/**
+ * Apply an EXPLICIT already-approved selection as the native per-task model config for one
+ * restricted Work session. Trusted in-process callers only (never HTTP input). The selection
+ * must be covered by the current approved route list (free or meteredGrant), its effort must
+ * be available and approved, and resolveCallConfig must pass; otherwise it throws with a
+ * clear reason and issues no model request. It only selects on this session's agent (no host
+ * default change, no silent switch to another provider/model).
+ */
+export async function applyApprovedSelection(agent, routes, selection) {
+  const llm = (agent.loopCtx ?? agent.ctx).get('llm');
+  if (!selection || typeof selection.provider !== 'string' || typeof selection.model !== 'string')
+    throw Error('No approved analysis selection was provided');
+  const route = (Array.isArray(routes) ? routes : []).find(r => r && r.provider === selection.provider &&
+    r.model === selection.model && (r.free === true || r.meteredGrant === true) && Array.isArray(r.efforts));
+  if (!route) throw Error('Selected model is not in the approved route list or authorization was revoked');
+  const info = await llm.resolveModelInfo(route.provider, route.model);
+  const available = info?.reasoning?.efforts?.map(e => e.id) ?? [];
+  let effort = selection.reasoningEffort;
+  if (effort !== undefined) {
+    if (!available.includes(effort) || !route.efforts.includes(effort))
+      throw Error('Requested reasoning effort is not approved or unavailable');
+  } else {
+    effort = ['low', 'medium', 'off'].find(id => available.includes(id) && route.efforts.includes(id));
+    if (!effort && route.efforts.includes('default')) effort = undefined;
+    else if (!effort) throw Error('No approved reasoning effort is available for the selected model');
+  }
+  const resolved = { provider: route.provider, model: route.model, ...(effort ? { reasoningEffort: effort } : {}) };
+  await llm.resolveCallConfig(resolved);
+  agent.model.select(resolved);
+  return resolved;
+}

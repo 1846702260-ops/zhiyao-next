@@ -477,6 +477,10 @@ export function apply(ctx, config) {
         setImmediate(() => {
           if (ctx.get('zyControlPolicy')?.enabled)
             currentTasks.onEnd(session.id).catch(() => console.warn('zy-control: review unavailable'));
+          // Confirm natural-report delivery against native Chat events (notice reviewId + assistant
+          // reply => review="delivered"); queued/unconfirmed rows are never re-queued blindly.
+          if (typeof currentTasks.reconcileChatReviews === 'function')
+            currentTasks.reconcileChatReviews(session.id).catch(() => {});
           // Recovery path: retry review admission for research rows that never got a review state
           // (e.g. Work finished while the original Chat agent was inactive); uses the same createReview.
           if (typeof currentTasks.retryReviews === 'function')

@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto';
 import { invalid, notFound, conflict, unsupported, fail } from './errors.js';
 import { loadRecentChatContext } from './chat-context.js';
-import { normalizeGrowthSelection } from './model-adapter.js';
+import { normalizeGrowthSelection, buildGrowthWorkSnapshot, growthSnapshotPolicy } from './model-adapter.js';
 import { verifyCompanionChatSession } from './chat-context.js';
 import { nativeWorkRequestId } from './work-adapter.js';
 import fs from 'node:fs';
@@ -241,10 +241,31 @@ function itemView(item) {
 function ideaView(idea) { return copy(idea); }
 function goalView(goal) { return copy(goal); }
 
+function normalizeLedger(shaped, today) {
+  if (!shaped || shaped.date !== today) return { date: today, count: 0, modelUnits: 0, reservedUnits: 0, additions: [] };
+  return {
+    date: today,
+    count: Number(shaped.count ?? 0),
+    modelUnits: Number(shaped.modelUnits ?? 0),
+    reservedUnits: Number(shaped.reservedUnits ?? 0),
+    additions: Array.isArray(shaped.additions) ? shaped.additions : [],
+  };
+}
+
+/** Unified approved model quota: approved daily amount + explicit manual additions - consumed - reserved. */
+function modelQuota(schedule, ledger) {
+  const approved = Math.max(0, Number(schedule?.budget?.maxModelUnitsPerDay ?? 0));
+  const additions = (ledger.additions ?? []).reduce((sum, a) => sum + (Number(a?.units) || 0), 0);
+  const limit = approved + additions;
+  const consumed = Number(ledger.modelUnits ?? 0);
+  const reserved = Number(ledger.reservedUnits ?? 0);
+  return { approved, additions, limit, consumed, reserved, remaining: Math.max(0, limit - consumed - reserved) };
+}
+
 function scheduleView(schedule, nowMs = Date.now()) {
   const eff = effectiveSchedule(schedule);
   const today = localParts(nowMs).date;
-  const runsToday = schedule.runsToday.date === today ? schedule.runsToday : { date: today, count: 0, modelUnits: 0 };
+  const runsToday = normalizeLedger(schedule.runsToday, today);
   const scheduled = schedule.enabled === true && schedule.emergencyStopped !== true &&
     typeof schedule.nextRunAt === 'string' && !Number.isNaN(Date.parse(schedule.nextRunAt));
   const planNote = scheduled ? null
@@ -581,6 +602,12 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       if (doc.schedule?.lastResult?.runId === run.id) {
         doc.schedule.lastResult = { runId: run.id, result: 'failed', reason: 'interrupted-by-restart', produced: 0, at };
       }
+      if (doc.schedule?.runsToday) {
+        const ledger = normalizeLedger(doc.schedule.runsToday, doc.schedule.runsToday.date ?? localParts(nowMs).date);
+        ledger.reservedUnits = Math.max(0, ledger.reservedUnits - (run.reservedUnits ?? 0));
+        ledger.modelUnits += run.budgetUsed ?? run.reservedUnits ?? 0;
+        doc.schedule.runsToday = ledger;
+      }
       changed = true;
     }
     for (const resv of doc.reservations ?? []) {
@@ -627,7 +654,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
    *  - settlement in one mutate: actual calls/tokens (failures count; unknown => conservative bound),
    *    unused quota released, run finalized, nextRunAt already advanced at preflight
    */
-  async function explore({ requestId, trigger = 'manual', maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost } = {}) {
+  async function explore({ requestId, trigger = 'manual', maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvedAdditionalUnits } = {}) {
     if (!generator) unsupported('未配置探索生成能力，无法生成动态（不造假数据）');
     if (requestId !== undefined && (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 120)) {
       invalid('requestId 必须是 1..120 字符的字符串');
@@ -642,7 +669,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     }
     const token = {};
     flight = { token, requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
-    const runPromise = exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, token });
+    const runPromise = exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvedAdditionalUnits, token });
     const wrapped = runPromise.then(
       (value) => { if (flight && flight.token === token) flight = null; return value; },
       (error) => { if (flight && flight.token === token) flight = null; throw error; },
@@ -651,7 +678,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return wrapped;
   }
 
-  async function exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, token }) {
+  async function exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvedAdditionalUnits, token }) {
     const startedAtMs = now();
     const preRead = await store.read();
     const rawSelection = preRead.schedule.growthModelSelection ?? null;
@@ -690,7 +717,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       const eff = effectiveSchedule(s) ?? { maxItemsPerRun: 5, maxRunsPerDay: 6, intervalMinutes: 120 };
       const limitItems = Number.isInteger(maxItems) && maxItems > 0 ? Math.min(maxItems, 20) : eff.maxItemsPerRun;
       const today = localParts(nowMs).date;
-      const runsToday = s.runsToday.date === today ? { ...s.runsToday } : { date: today, count: 0, modelUnits: 0 };
+      const ledger = normalizeLedger(s.runsToday, today);
       let reservedUnits = 0;
       let dueSlot = null;
       const costClass = strictModel ? (selectionInspection?.costClass ?? 'unknown') : 'free';
@@ -731,17 +758,33 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         if (nowMs < Date.parse(dueSlot)) {
           return { kind: 'skipped-no-run', reason: 'not-due' };
         }
-        const remaining = Math.max(0, s.budget.maxModelUnitsPerDay - runsToday.modelUnits);
-        const cap = Math.min(remaining, Number.isInteger(budgetUnits) ? Math.max(0, budgetUnits) : remaining);
-        if (cap < 2) {
+      } else {
+        if (!strictModel && authorizePaidModel === false) conflict('未授权本次模型调用');
+      }
+      // ---- Unified approved model quota ledger (manual & schedule share one ledger).
+      // Boolean model authorization never exceeds the approved amount; a manual top-up must be
+      // declared explicitly in the request and is recorded in the same ledger (idempotent per requestId).
+      if (approvedAdditionalUnits !== undefined) {
+        if (trigger !== 'manual') invalid('approvedAdditionalUnits 仅支持手动探索');
+        if (!Number.isInteger(approvedAdditionalUnits) || approvedAdditionalUnits < 1 || approvedAdditionalUnits > 30) invalid('approvedAdditionalUnits 必须是 1..30 的整数');
+        if (!requestId) invalid('手动追加额度需要 requestId 以便记入同一账本并防重放');
+        if (!ledger.additions.some((a) => a.requestId === requestId)) {
+          ledger.additions.push({ requestId, units: approvedAdditionalUnits, at: iso(nowMs), note: 'manual-explicit-approved-additional' });
+        }
+      }
+      const quota = modelQuota(s, ledger);
+      const perRunCap = Number.isInteger(budgetUnits) ? Math.max(0, budgetUnits) : 3;
+      const reserveCap = Math.min(3, quota.remaining, perRunCap);
+      if (reserveCap < 2) {
+        if (trigger === 'schedule') {
+          s.runsToday = ledger;
           return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'model-budget-exhausted', nowMs, dueSlot });
         }
-        reservedUnits = Math.min(3, cap);
-      } else {
-        // Manual exploration: capped at 3 calls per run; never changes schedule approvals/quota.
-        if (!strictModel && authorizePaidModel === false) conflict('未授权本次模型调用');
-        reservedUnits = 3;
+        fail('zy/model-budget-exhausted', 409,
+          `已批准模型额度不足：剩余 ${quota.remaining} 单位，低于最低 PLAN+COMPOSE 2 次（已批准 ${quota.limit}，已用 ${quota.consumed}，已预留 ${quota.reserved}）。如需追加请在本次请求显式声明 approvedAdditionalUnits（另有已批准额度并记入同一账本）。`,
+          { remaining: quota.remaining, limit: quota.limit, consumed: quota.consumed, reserved: quota.reserved, required: 2 });
       }
+      reservedUnits = reserveCap;
       doc.counters.run += 1;
       const runId = `run-${pad(doc.counters.run)}`;
       doc.counters.reservation = (doc.counters.reservation ?? 0) + 1;
@@ -751,7 +794,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         id: runId, kind: 'explore', trigger, status: 'running', result: null, reason: null,
         instructionVersion, dueSlot, requestId: requestId ?? null, startedAt, finishedAt: null,
         reservedUnits, budgetUsed: 0, actualUnits: 0, produced: 0, duplicates: 0, invalid: 0, updated: 0,
-        itemIds: [], updatedItemIds: [], budgetDate: runsToday.date,
+        itemIds: [], updatedItemIds: [], budgetDate: ledger.date,
         growthModel: { configured: Boolean(strictModel ? selectionInspection?.configured : true), selection: snapshotSelection, costClass, costSource: selectionInspection?.costSource ?? 'unit-no-inspector', legacyInspector: !strictModel },
         authorization: trigger === 'manual'
           ? (strictModel && costClass === 'paid' ? 'manual-explicit-paid' : strictModel && costClass === 'unknown' ? 'manual-explicit-unknown-cost' : 'manual-explicit-owner-request')
@@ -760,10 +803,10 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       };
       doc.runs.unshift(run);
       doc.runs = doc.runs.slice(0, 200);
-      doc.reservations = [{ id: resvId, runId, at: startedAt, trigger, reservedUnits, status: 'reserved', requestId: requestId ?? null }, ...(doc.reservations ?? [])].slice(0, 200);
+      doc.reservations = [{ id: resvId, runId, at: startedAt, trigger, budgetDate: ledger.date, reservedUnits, status: 'reserved', requestId: requestId ?? null }, ...(doc.reservations ?? [])].slice(0, 200);
+      ledger.reservedUnits += reservedUnits;
+      s.runsToday = ledger;
       if (trigger === 'schedule') {
-        runsToday.modelUnits += reservedUnits;
-        s.runsToday = runsToday;
         s.lastResult = { runId, result: 'running', at: startedAt };
         s.nextRunAt = computeNextRun(s, nowMs);
       }
@@ -950,16 +993,22 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         ? { ...usageRecord, ...(cancelledFinal ? { aborted: true } : {}), ...(usageNote ? { usageNote } : {}) }
         : (finalUnits > 0 ? { calls: finalUnits, tokensUnknown: true, ...(usageNote ? { usageNote } : {}) } : undefined);
 
-      // Quota settlement (schedule only): runsToday already includes reserved units from preflight.
+      // Unified ledger settlement (manual & schedule): release this run's reservation, consume
+      // actual units (failures/cancels/unknown conservative bounds are already in finalUnits).
+      const budgetDate = run.budgetDate ?? localParts(nowMs).date;
+      if (doc.schedule.runsToday?.date && doc.schedule.runsToday.date !== budgetDate) {
+        // Day rolled over mid-run: keep today's ledger and conservatively account consumed units.
+        const todayLedger = normalizeLedger(doc.schedule.runsToday, localParts(nowMs).date);
+        todayLedger.modelUnits += finalUnits;
+        doc.schedule.runsToday = todayLedger;
+      } else {
+        const settledLedger = normalizeLedger(doc.schedule.runsToday, budgetDate);
+        settledLedger.reservedUnits = Math.max(0, settledLedger.reservedUnits - (run.reservedUnits ?? 0));
+        settledLedger.modelUnits = Math.max(0, settledLedger.modelUnits + finalUnits);
+        if (trigger === 'schedule' && finalResult === 'ok') settledLedger.count += 1;
+        doc.schedule.runsToday = settledLedger;
+      }
       if (trigger === 'schedule') {
-        const budgetDate = run.budgetDate ?? localParts(nowMs).date;
-        if (doc.schedule.runsToday.date === budgetDate) {
-          const delta = finalUnits - (run.reservedUnits ?? 0);
-          doc.schedule.runsToday.modelUnits = Math.max(0, doc.schedule.runsToday.modelUnits + delta);
-          if (finalResult === 'ok') doc.schedule.runsToday.count += 1;
-        } else {
-          doc.schedule.runsToday = { date: localParts(nowMs).date, count: finalResult === 'ok' ? 1 : 0, modelUnits: finalUnits };
-        }
         if (doc.schedule.emergencyStopped) doc.schedule.nextRunAt = null;
         else if (!doc.schedule.nextRunAt) doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
         doc.schedule.lastResult = { runId: run.id, result: finalResult, reason: finalReason, produced: created.length, at };
@@ -1424,7 +1473,90 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return link;
   }
 
-  async function submitWork({ kind, refId, title, description, requestId, chatSessionId }) {
+  const inFlightWorkLinks = new Set();
+
+  /** Repair idea/goal/feed projections for a bound work link (idempotent, same taskId). */
+  function projectWorkBinding(doc, link, at) {
+    if (link.kind === 'idea') {
+      const idea = doc.ideas.find((i) => i.id === link.refId);
+      if (idea) {
+        idea.status = 'converted';
+        idea.convertedTo = { kind: 'work', id: link.id, taskId: link.taskId };
+        idea.updatedAt = at;
+      }
+      return;
+    }
+    const goal = doc.goals.find((g) => g.id === link.refId);
+    if (!goal) return;
+    if (!goal.works.some((w) => w.taskId === link.taskId)) {
+      goal.works.push({ linkId: link.id, taskId: link.taskId, status: link.status, submittedAt: at });
+    }
+    if (goal.stage === 'planned') goal.stage = 'in_progress';
+    if (link.chatSessionId && !goal.chatSessionId) goal.chatSessionId = link.chatSessionId;
+    goal.updatedAt = at;
+    if (goal.source?.feedItemId) {
+      const item = doc.feedItems.find((i) => i.id === goal.source.feedItemId);
+      if (item && !item.linkedTaskIds.includes(link.taskId)) {
+        item.linkedTaskIds.push(link.taskId);
+        if (!item.linkedGoalIds.includes(goal.id)) item.linkedGoalIds.push(goal.id);
+        item.updatedAt = at;
+      }
+    }
+  }
+
+  /** Bind a resolved native task to the local link with a unique upsert by native taskId. */
+  function bindWorkInDoc(doc, { linkId, kind, refId, submitted, at }) {
+    let link = doc.workLinks.find((l) => l.id === linkId);
+    if (!link) notFound('本地 Work 关联丢失');
+    const duplicate = doc.workLinks.find((l) => l.id !== link.id && l.kind === kind && l.refId === refId && l.taskId === submitted.taskId);
+    if (duplicate) {
+      doc.workLinks = doc.workLinks.filter((l) => l.id !== link.id);
+      link = duplicate;
+    }
+    link.taskId = submitted.taskId;
+    link.workSessionId = submitted.workSessionId ?? link.workSessionId ?? null;
+    link.status = submitted.status === 'submit_failed' ? 'unconfirmed' : (submitted.status ?? 'submitted');
+    link.updatedAt = at;
+    link.submittedAt = link.submittedAt ?? at;
+    link.boundAt = link.boundAt ?? at;
+    link.error = submitted.status === 'submit_failed' ? 'native prompt submit_failed' : null;
+    projectWorkBinding(doc, link, at);
+    return { work: copy(link), deduplicated: false };
+  }
+
+  /** Query ONLY the native muse index for a link whose remote acceptance is unknown. */
+  async function probeExistingLink(link) {
+    if (!workAdapter || typeof workAdapter.findWorkByRequest !== 'function') return { status: 'error', error: 'adapter-no-probe' };
+    try {
+      const found = await workAdapter.findWorkByRequest({
+        kind: link.kind, refId: link.refId, chatSessionId: link.chatSessionId ?? null, nativeRequestId: link.nativeRequestId,
+      });
+      if (!found) return { status: 'absent' };
+      if (typeof found.taskId !== 'string' || found.taskId.length === 0) return { status: 'error', error: 'invalid-task-row' };
+      const bound = await store.mutate((doc) => bindWorkInDoc(doc, { linkId: link.id, kind: link.kind, refId: link.refId, submitted: found, at: iso(now()) }));
+      return { status: 'bound', ...bound };
+    } catch (error) {
+      return { status: 'error', error: String(error?.message ?? error).slice(0, 160) };
+    }
+  }
+
+  /** Re-validate a persisted growth snapshot against current schedule/model availability. */
+  async function validateGrowthSnapshotForDispatch(link) {
+    if (!link?.growthSnapshot) return;
+    const doc = await store.read();
+    const policy = growthSnapshotPolicy(link.growthSnapshot, doc.schedule);
+    if (!policy.ok) {
+      fail('zy/work-model-revoked', 409, `后台模型快照已失效（${policy.reason}）：模型选择或授权已变更/撤销，未发起 Work 模型请求`, { reason: policy.reason, selection: link.growthSnapshot.selection });
+    }
+    if (modelInspector && typeof modelInspector.inspect === 'function') {
+      const st = await modelInspector.inspect(link.growthSnapshot.selection);
+      if (st?.available !== true) {
+        fail('zy/work-model-unavailable', 409, `后台模型不可用：${st?.reason ?? 'unavailable'}（未发起 Work 模型请求）`, { selection: link.growthSnapshot.selection, reason: st?.reason ?? null });
+      }
+    }
+  }
+
+  async function submitWork({ kind, refId, title, description, requestId, chatSessionId, retry = false }) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
     const rawChat = optionalChatRef(chatSessionId);
     const explicitResolved = resolveChatRef(rawChat);
@@ -1434,7 +1566,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       if (requestId && doc.idem[requestId]?.kind === idemKeyName) {
         const seen = doc.idem[requestId];
         const link = doc.workLinks.find((l) => l.id === seen.id);
-        if (link && link.status !== 'failed-retriable') return { kind: 'existing', link: copy(link), deduplicated: true };
+        if (link && link.status !== 'failed-retriable' && link.taskId) return { kind: 'existing', link: copy(link), deduplicated: true };
       }
       const entity = kind === 'idea' ? doc.ideas.find((i) => i.id === refId) : doc.goals.find((g) => g.id === refId);
       if (!entity) notFound(kind === 'idea' ? '点子不存在' : '目标不存在');
@@ -1447,126 +1579,192 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       }
       const existing = doc.workLinks.find((l) => l.kind === kind && l.refId === refId && !['failed', 'cancelled'].includes(l.status));
       if (existing) {
-        if (existing.status === 'failed-retriable' && !existing.taskId) {
-          // Retry reuses the SAME local link and the SAME stable native request key (no duplicate link).
+        if (existing.taskId) return { kind: 'existing', link: copy(existing), deduplicated: true };
+        if (existing.status === 'failed-retriable') {
+          if (existing.growthSnapshot) {
+            const policy = growthSnapshotPolicy(existing.growthSnapshot, doc.schedule);
+            if (!policy.ok) fail('zy/work-model-revoked', 409, `后台模型快照已失效（${policy.reason}），未发起 Work 模型请求`, { reason: policy.reason });
+          }
           existing.status = 'submitting';
           existing.error = null;
           existing.updatedAt = iso(now());
           return {
-            kind: 'created', link: copy(existing),
+            kind: 'dispatch', link: copy(existing),
             description: description ?? entity.description ?? '', title: title ?? entity.title,
           };
         }
-        return {
-          kind: existing.status === 'submitting' && !existing.taskId ? 'existing-pending' : 'existing',
-          link: copy(existing), deduplicated: true,
-        };
+        if (existing.status === 'unconfirmed' && retry === true) {
+          if (existing.growthSnapshot) {
+            const policy = growthSnapshotPolicy(existing.growthSnapshot, doc.schedule);
+            if (!policy.ok) fail('zy/work-model-revoked', 409, `后台模型快照已失效（${policy.reason}），未发起 Work 模型请求`, { reason: policy.reason });
+          }
+          // Legitimate explicit retry after the caller confirmed "not accepted": same link + same
+          // stable native request key; the native route remains idempotent for that key.
+          existing.status = 'submitting';
+          existing.error = null;
+          existing.updatedAt = iso(now());
+          return {
+            kind: 'dispatch', link: copy(existing),
+            description: description ?? entity.description ?? '', title: title ?? entity.title,
+          };
+        }
+        // submitting / unconfirmed without explicit retry: probe the native index before deciding.
+        return { kind: 'probe', link: copy(existing), deduplicated: true };
       }
       const at = iso(now());
       doc.counters.work += 1;
       const nativeRequestId = nativeWorkRequestId({ kind, refId, chatSessionId: chatRef });
+      // Growth-originated goal (source feed item produced by a growth run) carries the approved
+      // growth model/budget snapshot down to the native Work task (per-task config, no silent
+      // switch, no host-default fallback). Non-growth goals keep the legacy path untouched.
+      let growthSnapshot = null;
+      if (kind === 'goal' && entity.source?.feedItemId) {
+        const item = doc.feedItems.find((i) => i.id === entity.source.feedItemId);
+        const srcRun = item?.runId ? doc.runs.find((r) => r.id === item.runId) : null;
+        const gm = srcRun?.growthModel;
+        if (gm && gm.configured === true && gm.legacyInspector !== true && gm.selection) {
+          growthSnapshot = buildGrowthWorkSnapshot({
+            owner: doc.owner, runId: srcRun.id, nativeRequestId, selection: gm.selection, costClass: gm.costClass, issuedAt: at,
+          });
+          if (!growthSnapshot) fail('zy/work-model-unavailable', 409, '成长模型快照无效，无法委派（未发起模型请求）');
+          const policy = growthSnapshotPolicy(growthSnapshot, doc.schedule);
+          if (!policy.ok) {
+            fail('zy/work-model-revoked', 409, `后台模型选择或授权已变更/撤销（${policy.reason}），未发起 Work 模型请求`, { reason: policy.reason, selection: growthSnapshot.selection });
+          }
+        }
+      }
       const link = {
         id: `work-${pad(doc.counters.work)}`, kind, refId, title: title ?? entity.title,
         taskId: null, status: 'submitting', nativeRequestId, workSessionId: null,
         chatSessionId: chatRef, ...(rejectedReason ? { chatRefRejected: rejectedReason } : {}),
+        ...(growthSnapshot ? { growthSnapshot } : {}),
         createdAt: at, updatedAt: at, submittedAt: null, boundAt: null, outcome: null,
       };
       doc.workLinks.unshift(link);
       if (requestId) doc.idem[requestId] = { kind: idemKeyName, id: link.id, at };
       return {
-        kind: 'created', link: copy(link),
+        kind: 'dispatch', link: copy(link),
         description: description ?? entity.description ?? '', title: title ?? entity.title,
       };
     });
-    if (pre.kind === 'existing' || pre.kind === 'existing-pending') {
-      return { work: pre.link, deduplicated: true, ...(pre.kind === 'existing-pending' ? { pending: true } : {}) };
+    if (pre.kind === 'existing') return { work: pre.link, deduplicated: true };
+    if (pre.kind === 'probe') {
+      const link = pre.link;
+      const probe = await probeExistingLink(link);
+      if (probe.status === 'bound') return { work: probe.work, deduplicated: true, rescued: true };
+      if (probe.status === 'error') return { work: link, deduplicated: true, pending: link.status !== 'unconfirmed', probeError: probe.error };
+      // Confirmed absent in the native index: never blind re-dispatch. Explicit retry on an
+      // unconfirmed link is handled by the caller passing retry=true; submitting stays pending.
+      return { work: link, deduplicated: true, pending: true, probe: { at: iso(now()), result: 'not-found' } };
     }
+
     const linkId = pre.link.id;
     const nativeRequestId = pre.link.nativeRequestId;
     const chatRef = pre.link.chatSessionId;
+    inFlightWorkLinks.add(linkId);
     let submitted = null;
     let dispatchError = null;
     try {
+      await validateGrowthSnapshotForDispatch(pre.link);
       submitted = await workAdapter.createWork({
         kind, refId, title: pre.title, description: pre.description,
         ...(chatRef ? { chatSessionId: chatRef } : {}), nativeRequestId,
+        ...(pre.link.growthSnapshot ? { growthSnapshot: pre.link.growthSnapshot } : {}),
       });
       if (!submitted || typeof submitted.taskId !== 'string' || submitted.taskId.length === 0) {
         dispatchError = Object.assign(new Error('EC0.13 任务适配未返回有效 taskId'), { code: 'zy/work-unavailable' });
+        submitted = null;
       }
     } catch (error) {
       dispatchError = error;
+      submitted = null;
+    }
+    if (dispatchError && ['zy/work-model-unavailable', 'zy/work-model-revoked'].includes(dispatchError.code)) {
+      // Model/authorization rejected before any model request: explicit reason, no rescue/retry loop.
+      await store.mutate((doc) => {
+        const l = doc.workLinks.find((x) => x.id === linkId);
+        if (l && l.status === 'submitting' && !l.taskId) {
+          l.status = 'failed-retriable';
+          l.error = String(dispatchError.message).slice(0, 240);
+          l.updatedAt = iso(now());
+        }
+      });
+      inFlightWorkLinks.delete(linkId);
+      fail(dispatchError.code, dispatchError.status ?? 409, dispatchError.message, dispatchError.details);
     }
     if (!submitted) {
       // Rescue: query the existing native index before any retry decision; never blind re-dispatch.
       let rescued = null;
-      if (typeof workAdapter.findWorkByRequest === 'function') {
-        try { rescued = await workAdapter.findWorkByRequest({ kind, refId, chatSessionId: chatRef, nativeRequestId }); } catch { rescued = null; }
-      }
+      try {
+        rescued = typeof workAdapter.findWorkByRequest === 'function'
+          ? await workAdapter.findWorkByRequest({ kind, refId, chatSessionId: chatRef, nativeRequestId }) : null;
+      } catch { rescued = null; }
       if (rescued && typeof rescued.taskId === 'string' && rescued.taskId.length > 0) {
         submitted = { ...rescued, status: rescued.status ?? 'submitted' };
       } else {
         const unconfirmed = dispatchError?.code === 'zy/work-unconfirmed';
         const failStatus = unconfirmed ? 'unconfirmed' : 'failed-retriable';
-        await store.mutate((doc) => {
+        const failed = await store.mutate((doc) => {
           const l = doc.workLinks.find((x) => x.id === linkId);
           if (l && l.status === 'submitting') {
             l.status = failStatus;
             l.error = String(dispatchError?.message ?? dispatchError).slice(0, 240);
             l.updatedAt = iso(now());
           }
+          return l ? copy(l) : null;
         });
-        if (unconfirmed) fail('zy/work-unconfirmed', 502, `EC0.13 任务委派结果未确认：${String(dispatchError?.message ?? dispatchError).slice(0, 200)}`);
+        inFlightWorkLinks.delete(linkId);
+        if (unconfirmed) {
+          // Explicit unconfirmed state persisted on the link; never auto-redispatched. Callers may
+          // reconcile (probe native index) or pass retry=true only after confirming not accepted.
+          fail('zy/work-unconfirmed', 502, `EC0.13 任务委派结果未确认：${String(dispatchError?.message ?? dispatchError).slice(0, 200)}`, { linkId, status: failed?.status ?? 'unconfirmed' });
+        }
         fail('zy/work-unavailable', 502, `EC0.13 任务委派失败：${String(dispatchError?.message ?? dispatchError).slice(0, 200)}`);
       }
     }
     // ---- Bind atomically with a unique upsert by native taskId.
-    return store.mutate((doc) => {
-      const at = iso(now());
-      let link = doc.workLinks.find((l) => l.id === linkId);
-      if (!link) notFound('本地 Work 关联丢失');
-      const duplicate = doc.workLinks.find((l) => l.id !== link.id && l.kind === kind && l.refId === refId && l.taskId === submitted.taskId);
-      if (duplicate) {
-        doc.workLinks = doc.workLinks.filter((l) => l.id !== link.id);
-        link = duplicate;
-      }
-      link.taskId = submitted.taskId;
-      link.workSessionId = submitted.workSessionId ?? link.workSessionId ?? null;
-      link.status = submitted.status ?? 'submitted';
-      link.updatedAt = at;
-      link.submittedAt = link.submittedAt ?? at;
-      link.boundAt = link.boundAt ?? at;
-      if (kind === 'idea') {
-        const idea = doc.ideas.find((i) => i.id === refId);
-        if (idea) {
-          idea.status = 'converted';
-          idea.convertedTo = { kind: 'work', id: link.id, taskId: link.taskId };
-          idea.updatedAt = at;
-        }
-      } else {
-        const goal = doc.goals.find((g) => g.id === refId);
-        if (goal) {
-          if (!goal.works.some((w) => w.taskId === link.taskId)) goal.works.push({ linkId: link.id, taskId: link.taskId, status: link.status, submittedAt: at });
-          if (goal.stage === 'planned') goal.stage = 'in_progress';
-          if (link.chatSessionId && !goal.chatSessionId) goal.chatSessionId = link.chatSessionId;
-          goal.updatedAt = at;
-          if (goal.source?.feedItemId) {
-            const item = doc.feedItems.find((i) => i.id === goal.source.feedItemId);
-            if (item && !item.linkedTaskIds.includes(link.taskId)) {
-              item.linkedTaskIds.push(link.taskId);
-              if (!item.linkedGoalIds.includes(goal.id)) item.linkedGoalIds.push(goal.id);
-              item.updatedAt = at;
-            }
-          }
-        }
-      }
-      return { work: copy(link), deduplicated: false };
-    });
+    const bound = await store.mutate((doc) => bindWorkInDoc(doc, { linkId, kind, refId, submitted, at: iso(now()) }));
+    inFlightWorkLinks.delete(linkId);
+    return bound;
   }
 
-  async function goalToWork(goalId, { requestId, chatSessionId } = {}) {
+  /**
+   * Restart/state-recovery reconciliation for WorkLinks stuck between "submitting/unconfirmed"
+   * and "bound": query the native muse index by owner+stable nativeRequestId; bind atomically to
+   * the same taskId and repair projections when present; otherwise keep an explicit
+   * pending/unconfirmed state with probe metadata (never blind re-dispatch, never a new task DB).
+   */
+  async function reconcileWorkLinks() {
+    if (!workAdapter || typeof workAdapter.findWorkByRequest !== 'function') return { checked: 0, bound: 0, pending: 0, errors: 0 };
+    const doc = await store.read();
+    const targets = doc.workLinks.filter((l) => !l.taskId && ['submitting', 'unconfirmed'].includes(l.status) && !inFlightWorkLinks.has(l.id));
+    const summary = { checked: targets.length, bound: 0, pending: 0, errors: 0, items: [] };
+    for (const link of targets) {
+      const probe = await probeExistingLink(link);
+      if (probe.status === 'bound') {
+        summary.bound += 1;
+        summary.items.push({ id: link.id, result: 'bound', taskId: probe.work?.taskId ?? null });
+        continue;
+      }
+      summary.pending += 1;
+      if (probe.status === 'error') summary.errors += 1;
+      const at = iso(now());
+      const updated = await store.mutate((d) => {
+        const l = d.workLinks.find((x) => x.id === link.id);
+        if (!l || l.taskId) return l ? copy(l) : null;
+        if (l.status === 'submitting') l.status = 'unconfirmed';
+        l.probe = { at, result: probe.status === 'error' ? 'probe-error' : 'not-found', ...(probe.error ? { error: probe.error } : {}) };
+        l.updatedAt = at;
+        return copy(l);
+      });
+      summary.items.push({ id: link.id, result: probe.status === 'error' ? 'probe-error' : 'pending', status: updated?.status ?? link.status });
+    }
+    return summary;
+  }
+
+  async function goalToWork(goalId, { requestId, chatSessionId, retry = false } = {}) {
     const goal = await getGoal(goalId);
-    return submitWork({ kind: 'goal', refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId });
+    return submitWork({ kind: 'goal', refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId, retry });
   }
 
   /**
@@ -1648,6 +1846,19 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           }
         }
         goal.updatedAt = at;
+      } else {
+        // Idempotent projection repair (e.g. restart reconciliation bound a task whose outcome was
+        // already recorded): ensure goal work entry / stage / feed linkage are consistent without
+        // duplicating evidence or revisions.
+        const entry = goal.works.find((w) => w.taskId === taskId);
+        if (!entry) goal.works.push({ linkId: link.id, taskId, status: outcome.status, submittedAt: at });
+        else if (entry.status !== outcome.status) { entry.status = outcome.status; entry.updatedAt = at; }
+        if (outcome.status === 'completed' && goal.stage !== 'done' && goal.stage !== 'review') goal.stage = 'review';
+        if (goal.source?.feedItemId) {
+          const item = doc.feedItems.find((i) => i.id === goal.source.feedItemId);
+          if (item && !item.linkedTaskIds.includes(taskId)) { item.linkedTaskIds.push(taskId); item.updatedAt = at; }
+        }
+        goal.updatedAt = at;
       }
       if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
       return { goal: goalView(goal), work: copy(link), deduplicated: Boolean(already) };
@@ -1710,6 +1921,9 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
   /** Minimal reliable recovery after a restart: poll pending goal Work links once. */
   async function recoverPendingWork() {
     if (!workAdapter || typeof workAdapter.getWork !== 'function') return { checked: 0, updated: 0 };
+    // First reconcile unbound submitting/unconfirmed links against the native index (same taskId).
+    let reconciled = null;
+    try { reconciled = await reconcileWorkLinks(); } catch { reconciled = null; }
     const doc = await store.read();
     const links = doc.workLinks.filter((l) => l.kind === 'goal' && ['submitted', 'running'].includes(l.status));
     let updated = 0;
@@ -1719,7 +1933,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         if (out.pending !== true) updated += 1;
       } catch { /* retry later via GET/work-sync or next turn/end */ }
     }
-    return { checked: links.length, updated };
+    return { checked: links.length, updated, reconciled };
   }
 
   // ------------------------------------------------------------ schedule
@@ -1905,7 +2119,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       return { ran: false, reason: 'outside-window', schedule: updated };
     }
     const today = localParts(nowMs).date;
-    const runsToday = s.runsToday.date === today ? s.runsToday : { date: today, count: 0, modelUnits: 0 };
+    const runsToday = normalizeLedger(s.runsToday, today);
     if (runsToday.count >= Math.min(eff.maxRunsPerDay, s.budget.maxRunsPerDay)) {
       const updated = await store.mutate((d) => {
         d.schedule.nextRunAt = iso(windowStartAfter(nowMs + 24 * 3600e3, d.schedule.timeWindow));
@@ -1974,7 +2188,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     store,
     // feed
     getFeedInstruction, setFeedInstruction, explore, listFeedItems, getFeedItem, feedbackFeedItem, feedItemToIdea,
-    listSources, updateSource, reconcileRuns,
+    listSources, updateSource, reconcileRuns, reconcileWorkLinks,
     // ideas
     createIdea, listIdeas, getIdea, updateIdea, ideaToGoal, ideaToWork,
     // goals

@@ -81,7 +81,7 @@ export const CATALOG = Object.freeze({
     'ideas', 'ideas-to-goal', 'ideas-to-work',
     'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-auto-sync', 'work-links',
     'sources', 'source-controls', 'autonomous-retrieval', 'source-evolution', 'instruction-versioning',
-    'growth-model-selection',
+    'growth-model-selection', 'growth-model-delegation', 'work-link-reconcile',
     'schedule',
   ],
   media: {
@@ -174,7 +174,7 @@ export function createZyLifeRoutes(webCtx, deps) {
       if (sub === '/feed/explore') {
         if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
         const body = await readJson(req);
-        const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems, authorizePaidModel: body.authorizePaidModel, authorizeUnknownCost: body.authorizeUnknownCost });
+        const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems, authorizePaidModel: body.authorizePaidModel, authorizeUnknownCost: body.authorizeUnknownCost, approvedAdditionalUnits: body.approvedAdditionalUnits, budgetUnits: body.budgetUnits });
         if (result.run?.result === 'failed') {
           fail('zy/explore-failed', 502, `探索生成失败：${result.run.error ?? '未知原因'}`, { runId: result.run.id, reason: result.run.reason });
         }
@@ -252,7 +252,7 @@ export function createZyLifeRoutes(webCtx, deps) {
           send(res, out.deduplicated ? 200 : 201, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
           return true;
         }
-        const out = await svc.ideaToWork(id, { requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId });
+        const out = await svc.ideaToWork(id, { requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId, retry: body.retry === true });
         send(res, out.deduplicated ? 200 : 201, { v: 1, work: out.work, deduplicated: out.deduplicated });
         return true;
       }
@@ -320,7 +320,7 @@ export function createZyLifeRoutes(webCtx, deps) {
           send(res, 200, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
           return true;
         }
-        const out = await svc.goalToWork(id, { requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId });
+        const out = await svc.goalToWork(id, { requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId, retry: body.retry === true });
         send(res, out.deduplicated ? 200 : 201, { v: 1, work: out.work, deduplicated: out.deduplicated });
         // Reliable immediate writeback attempt: if the task is already terminal (or the
         // session turn ended before we observed it), settle it idempotently once.
@@ -337,6 +337,13 @@ export function createZyLifeRoutes(webCtx, deps) {
         if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
         const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
         const out = await svc.listWorkLinks({ goalId: q('goalId'), ideaId: q('ideaId'), cursor: q('cursor'), limit });
+        send(res, 200, { v: 1, ...out });
+        return true;
+      }
+      if (sub === '/work-links/reconcile') {
+        if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+        await readJson(req);
+        const out = await svc.reconcileWorkLinks();
         send(res, 200, { v: 1, ...out });
         return true;
       }
