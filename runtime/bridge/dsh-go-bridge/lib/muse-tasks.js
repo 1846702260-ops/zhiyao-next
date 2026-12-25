@@ -640,6 +640,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     try {
       const result = await ctl.create(research ? {...target, agentPreset: 'zy-analysis'} : target);
       if (research && result?.agentPreset !== 'zy-analysis') throw new Error('Restricted preset unavailable');
+      // Unattended workers must never inherit the host's danger-full-access / never default.
+      // Pin durable read-only sandbox + ask approval BEFORE the first prompt is submitted.
+      if (research) {
+        const perm = webCtx.get?.('permissionPresets');
+        const sessionObj = webCtx.get?.('sessions')?.get?.(result.sessionId);
+        if (perm && sessionObj) perm.set(sessionObj, 'read-only');
+      }
       if (typeof result?.sessionId !== 'string' || result.sessionId.length === 0) {
         throw new MuseTaskError(502, 'muse/work-create-failed', '宿主未返回新建的 Work 会话');
       }
@@ -757,7 +764,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         if (!['completed','failed','cancelled'].includes(task.status) || task.outcome === 'unavailable')
           return '已有后台任务，请等待完成。';
       }
-      if (await reserve(input.requestId) !== true) return '没有可用额度，未委派。';
+      const admitted = await reserve(input.requestId);
+      if (admitted !== true) {
+        return (admitted && typeof admitted === 'object' && typeof admitted.reason === 'string')
+          ? admitted.reason : '没有可用额度，未委派。';
+      }
       await submitNew({...input, work: {}, research: true}, key);
       return '已开始后台分析，可以继续聊天。';
     } finally { admitting = false; }

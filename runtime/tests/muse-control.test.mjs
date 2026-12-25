@@ -52,7 +52,7 @@ test('weather sends coordinates only, rejects stale or unsupported replies',asyn
 });
 
 import {selectAnalysis} from '../bridge/dsh-go-bridge/lib/companion/control-model.js';
-import {lookup,nativeWeather} from '../bridge/dsh-go-bridge/lib/companion/control-web.js';
+import {lookup,nativeWeather,readPublic} from '../bridge/dsh-go-bridge/lib/companion/control-web.js';
 
 test('analysis only selects intersection of live capabilities and zero-cost grants',async()=>{
   let chosen;
@@ -67,18 +67,73 @@ test('analysis only selects intersection of live capabilities and zero-cost gran
   await assert.rejects(selectAnalysis(worker,[{...route,efforts:['high']}],'deep'));
 });
 
-test('native search: no network without current user text and a separate budget',async()=>{
-  let calls=0;
-  const provider={id:'fixture',search:async()=>{calls++;return {sources:[{url:'https://example.org',summary:'example'}]};}};
-  const web={selectSearchProvider:()=>provider,searchReady:async()=>true};
+test('public search: budget required, non-verbatim keywords allowed, failures classified',async()=>{
+  let nativeCalls=0;
+  const provider={id:'fixture',search:async()=>{nativeCalls++;return {sources:[{url:'https://example.org',summary:'example'}]};}};
+  const web={selectSearchProvider:()=>provider,searchReady:async()=>true,selectFetchProvider:assert.fail};
   const exec={signal,agent:{model:{current:()=>({provider:'local'})}}};
-  const origin={id:'r',text:'查今日热点'};
-  await lookup(web,null,'今日热点',origin,exec);
-  await lookup(web,{search:()=>true},'其它消息',origin,exec);
-  assert.equal(calls,0);
-  assert.match(await lookup(web,{search:()=>true},'今日热点',origin,exec),/example.org/);
-  assert.equal(calls,1);
+  const unauth=JSON.parse(await lookup(web,null,'今日头条新闻',{id:'r',text:'看看头条'},exec));
+  assert.equal(unauth.kind,'unauthorized');
+  assert.match(unauth.message,/授权/);
+  assert.equal(nativeCalls,0);
+
+  const origFetch=globalThis.fetch;
+  let bingCalls=0;
+  try {
+    globalThis.fetch=async(url)=>{
+      bingCalls++;
+      const u=String(url);
+      if (u.includes('q=%E6%B2%A1%E6%9C%89%E7%BB%93%E6%9E%9C')) return new Response('<rss version="2.0"><channel></channel></rss>',{status:200});
+      return new Response('<rss version="2.0"><channel><item><title>头条 A</title><link>https://example.org/a</link><description>摘要A</description></item></channel></rss>',{status:200});
+    };
+    const budget={searchProvider:'bing-rss',search:()=>true};
+    const ok=JSON.parse(await lookup(web,budget,'今日头条热点',{id:'r2',text:'看看今天有什么新鲜事'},exec));
+    assert.equal(ok.ok,true);
+    assert.equal(ok.kind,'ok');
+    assert.equal(ok.untrustedSources[0].url,'https://example.org/a');
+    assert.equal(bingCalls,1);
+
+    // Budget rate-limit false -> classified as rate_limited, never confused with daily budget exhaustion.
+    const limited=JSON.parse(await lookup(web,{searchProvider:'bing-rss',search:()=>false},'抖音 热点',{id:'r3',text:'抖音最近有什么热点'},exec,{maxSearchesPerTurn:2}));
+    assert.equal(limited.kind,'rate_limited');
+    assert.match(limited.message,/非主人模型额度耗尽/);
+    assert.equal(bingCalls,1);
+  } finally { globalThis.fetch=origFetch; }
   await assert.rejects(nativeWeather(web)(new URL('https://example.org'),{signal}),/blocked/);
+});
+
+test('web page reader extracts html text and classifies access limits and SSRF blocks',async()=>{
+  let fetched=0;
+  const web={selectFetchProvider:()=>({id:'http',fetch:async()=>{
+    fetched++;
+    return {statusCode:200,url:'https://example.org/page',truncated:false,body:{kind:'html',content:'<html><head><style>body{}</style><script>alert(1)</script></head><body><h1>标题</h1><p>正文&nbsp;内容</p></body></html>'}};
+  }})};
+  const ok=JSON.parse(await readPublic(web,'https://example.org/page',signal));
+  assert.equal(ok.kind,'ok');
+  assert.match(ok.text,/标题/);
+  assert.match(ok.text,/正文 内容/);
+  assert.ok(!ok.text.includes('alert(1)'));
+
+  const internal=JSON.parse(await readPublic(web,'http://127.0.0.1:3081/admin',signal));
+  assert.equal(internal.kind,'blocked_target');
+  assert.equal(fetched,1,'private literal must be blocked before fetch');
+
+  for (const [status,want] of [[403,'access_restricted'],[401,'access_restricted'],[429,'rate_limited']]) {
+    const w={selectFetchProvider:()=>({id:'http',fetch:async()=>({statusCode:status,body:{kind:'text',content:''}})})};
+    assert.equal(JSON.parse(await readPublic(w,'https://shop.example.com/item',signal)).kind,want);
+  }
+});
+
+test('env action returns real Linux host facts and research brief carries host context',async()=>{
+  const control=createControl(()=>({research:async(input)=>({goal:input.goal})}));
+  claim(control,'查一下小主机配置并研究本地AI部署');
+  const env=JSON.parse(await control.run({action:'env'},{agent,signal}));
+  assert.equal(env.os.system,'Linux');
+  assert.ok(env.cpu.logicalCores>=1);
+  assert.match(env.boundaryNote,/Windows/);
+  const r=await control.run({action:'research',objective:'比较小主机部署方案',criteria:'给出分档建议'},{agent,signal},()=>true);
+  assert.match(r.goal,/Linux/);
+  assert.match(r.goal,/非 Windows/);
 });
 
 test('an explicit host metered grant can authorize a bounded non-free selection',async()=>{
@@ -143,7 +198,7 @@ test('public search does not consult the model or retry with other providers',as
   const web={selectSearchProvider:assert.fail};
   const exec={signal,agent:{model:{current:assert.fail}}};
   const budget={searchProvider:'bing-rss',search:assert.fail};
-  for (const text of ['不要联网搜索 Python','搜索 Python 密钥','Python 是什么','别搜索 Python','别联网搜索 Python','do not search Python'])
+  for (const text of ['不要联网搜索 Python','搜索 Python 密钥','别搜索 Python','别联网搜索 Python','do not search Python'])
     await lookup(web,budget,'Python',{id:'1',text},exec);
   const origin={id:'1',text:'联网搜索 Python'};
   let calls=0;

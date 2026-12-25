@@ -352,8 +352,20 @@ test('controlled worker: strict preset, one admission, durable replay, isolated 
     assert.equal(req.agentPreset,'zy-analysis');
     return {sessionId:'worker',agentPreset:req.agentPreset};
   };
+  const permCalls=[];
+  h.services.permissionPresets={set:(sessionObj,name)=>{ if (name!=='read-only') throw new Error('bad preset'); permCalls.push(name); }};
+  h.services.sessions={get:(id)=>id==='worker'?{id}:undefined};
   const input={chat:{sessionId:'chat'},requestId:'test-control',goal:'分析'};
   await Promise.all([1,2].map(()=>h.routes.research(input,()=>true)));
+  assert.deepEqual(permCalls,['read-only']);
+  // Fail closed: if permission pinning throws, worker prompt is never submitted.
+  const h2=harness({root:await mkdtemp(join(tmpdir(),'zy-perm-fail-'))});
+  h2.ctl.create=async req=>({sessionId:'w2',agentPreset:req.agentPreset});
+  h2.services.sessions={get:()=>({id:'w2'})};
+  h2.services.permissionPresets={set:()=>{ throw new Error('permission backend down'); }};
+  await assert.rejects(h2.routes.research({chat:{sessionId:'chat2'},requestId:'test-perm-fail',goal:'分析'},()=>true));
+  assert.equal(h2.calls.prompt.length,0);
+  await new Promise(r=>setTimeout(r,50));
   await h.routes.research({...input,requestId:'test-other'},()=>true);
   await harness({root}).routes.research(input,()=>true);
   assert.equal(h.calls.prompt.length,1);
