@@ -82,7 +82,7 @@ void main() {
     expect(find.byKey(const ValueKey('companion-home-page')).hitTestable(), findsOneWidget);
 
     await _backgroundAndBack(tester);
-    await _goTo(tester, open, 'overview');
+    await _goTo(tester, open, 'feed');
     await _goTo(tester, open, 'companion');
     await _goTo(tester, open, 'chat');
     await _backgroundAndBack(tester);
@@ -184,11 +184,7 @@ Future<VoidCallback> _pumpShell(
 }
 
 Future<void> _goTo(WidgetTester tester, VoidCallback open, String tab) async {
-  if (find.byKey(ValueKey('home-tab-$tab')).hitTestable().evaluate().isEmpty) {
-    open();
-    await tester.pumpAndSettle();
-  }
-  await tester.tap(find.byKey(ValueKey('home-tab-$tab')));
+  await tester.tap(find.byKey(ValueKey('home-bottom-$tab')));
   await tester.pumpAndSettle();
 }
 

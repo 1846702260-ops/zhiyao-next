@@ -1,4 +1,4 @@
-// EC0.9 UX polish: switching 总览 / 聊天 / 工作 briefly shows the current
+// EC0.9 UX polish: switching 动态 / 聊天 / 工作 briefly shows the current
 // page name under the pet. It is an overlay that takes no layout, never
 // intercepts taps, replaces its text at once on rapid switches, and fades
 // away after ~1.7 s.
@@ -51,11 +51,11 @@ void main() {
     final c = await _pumpShell(tester);
     expect(_toast, findsNothing);
 
-    c.read(homeTabProvider.notifier).select(HomeTab.overview);
+    c.read(homeTabProvider.notifier).select(HomeTab.feed);
     await tester.pump();
     await tester.pump();
     expect(_toast, findsOneWidget);
-    expect(_toastText(tester), '总览');
+    expect(_toastText(tester), '动态');
     expect(_toast.hitTestable(), findsNothing, reason: 'ignore pointer overlay');
     final toastRect = tester.getRect(_toast);
     expect(toastRect.center.dx, closeTo(390 / 2, 1));
@@ -79,10 +79,10 @@ void main() {
 
   testWidgets('rapid switches replace the text without stacking and restart the timer', (tester) async {
     final c = await _pumpShell(tester);
-    c.read(homeTabProvider.notifier).select(HomeTab.overview);
+    c.read(homeTabProvider.notifier).select(HomeTab.feed);
     await tester.pump();
     await tester.pump();
-    expect(_toastText(tester), '总览');
+    expect(_toastText(tester), '动态');
 
     await tester.pump(const Duration(milliseconds: 900));
     c.read(homeTabProvider.notifier).select(HomeTab.companion);
@@ -106,11 +106,11 @@ void main() {
 
   testWidgets('with motion enabled it fades out before leaving the tree', (tester) async {
     final c = await _pumpShell(tester, animations: true);
-    c.read(homeTabProvider.notifier).select(HomeTab.overview);
+    c.read(homeTabProvider.notifier).select(HomeTab.feed);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(_toast, findsOneWidget);
-    expect(_toastText(tester), '总览');
+    expect(_toastText(tester), '动态');
 
     await tester.pump(const Duration(milliseconds: 1700));
     await tester.pump();

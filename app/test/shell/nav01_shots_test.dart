@@ -82,15 +82,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  testWidgets('overview, companion, both drawers', (tester) async {
+  testWidgets('feed, companion, both drawers', (tester) async {
     await pumpShell(tester);
     await _shot(tester, key, '01-chat');
 
     await openDrawer(tester);
-    await tester.tap(find.byKey(const ValueKey('home-tab-overview')));
+    await tester.tap(find.byKey(const ValueKey('home-tab-feed')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    await _shot(tester, key, '02-overview');
+    await _shot(tester, key, '02-feed');
 
     await openDrawer(tester);
     await tester.tap(find.byKey(const ValueKey('home-tab-companion')));

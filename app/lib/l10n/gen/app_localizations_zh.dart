@@ -17873,6 +17873,45 @@ class L10nZh extends L10n {
   String get navCompanion => '聊天';
 
   @override
+  String get navFeed => '动态';
+
+  @override
+  String get navIdeas => '点子';
+
+  @override
+  String get navGoals => '目标';
+
+  @override
+  String get homeFeedEmpty => '暂时没有新动态';
+
+  @override
+  String get homeIdeasEmpty => '暂时没有点子';
+
+  @override
+  String get homeGoalsEmpty => '当前会话还没有目标';
+
+  @override
+  String get homeGoalsHint => '用 /goal 给工作定一个明确目标。';
+
+  @override
+  String get homeGoalsOpenWork => '去工作设置目标';
+
+  @override
+  String get homeGoalsRound => '第 {rounds} 轮';
+
+  @override
+  String get homeGoalsActive => '进行中';
+
+  @override
+  String get homeGoalsPaused => '已暂停';
+
+  @override
+  String get homeGoalsBlocked => '受阻';
+
+  @override
+  String get homeGoalsComplete => '已完成';
+
+  @override
   String get navPages => '页面';
 
   @override

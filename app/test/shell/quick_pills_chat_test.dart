@@ -121,7 +121,7 @@ void main() {
     await reveal();
     expect(add, findsNothing);
     final container = ProviderScope.containerOf(tester.element(area), listen: false);
-    container.read(homeTabProvider.notifier).select(HomeTab.overview);
+    container.read(homeTabProvider.notifier).select(HomeTab.feed);
     await tester.pump();
     container.read(homeTabProvider.notifier).select(HomeTab.chat);
     await tester.pump();

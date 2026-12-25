@@ -32934,6 +32934,84 @@ abstract class L10n {
   /// **'聊天'**
   String get navCompanion;
 
+  /// No description provided for @navFeed.
+  ///
+  /// In zh, this message translates to:
+  /// **'动态'**
+  String get navFeed;
+
+  /// No description provided for @navIdeas.
+  ///
+  /// In zh, this message translates to:
+  /// **'点子'**
+  String get navIdeas;
+
+  /// No description provided for @navGoals.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标'**
+  String get navGoals;
+
+  /// No description provided for @homeFeedEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂时没有新动态'**
+  String get homeFeedEmpty;
+
+  /// No description provided for @homeIdeasEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂时没有点子'**
+  String get homeIdeasEmpty;
+
+  /// No description provided for @homeGoalsEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前会话还没有目标'**
+  String get homeGoalsEmpty;
+
+  /// No description provided for @homeGoalsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'用 /goal 给工作定一个明确目标。'**
+  String get homeGoalsHint;
+
+  /// No description provided for @homeGoalsOpenWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'去工作设置目标'**
+  String get homeGoalsOpenWork;
+
+  /// No description provided for @homeGoalsRound.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {rounds} 轮'**
+  String get homeGoalsRound;
+
+  /// No description provided for @homeGoalsActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'进行中'**
+  String get homeGoalsActive;
+
+  /// No description provided for @homeGoalsPaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停'**
+  String get homeGoalsPaused;
+
+  /// No description provided for @homeGoalsBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'受阻'**
+  String get homeGoalsBlocked;
+
+  /// No description provided for @homeGoalsComplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get homeGoalsComplete;
+
   /// No description provided for @navPages.
   ///
   /// In zh, this message translates to:

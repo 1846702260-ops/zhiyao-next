@@ -1,6 +1,7 @@
 import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/home_tabs_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
@@ -12,6 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 import '../chat/support/harness.dart' show testTheme;
 import '../desktop/support.dart' show desktopOverrides, useDesktop;
 import 'golden_harness.dart';
+
+class _WorkTab extends HomeTabController {
+  @override
+  HomeTab build() => HomeTab.chat;
+}
 
 void main() {
   testWidgets('HomeShell drawer and quick-panel swipes do not rebuild chatBuilder on frame 1', (tester) async {
@@ -35,6 +41,7 @@ void main() {
           ),
           settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
           sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
+          homeTabProvider.overrideWith(_WorkTab.new),
         ],
       ),
     );

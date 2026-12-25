@@ -18,10 +18,13 @@ class _Mux extends DshMux {
     connectionController.add(DshConnectionState.connected);
   }
   final connectionController = StreamController<DshConnectionState>.broadcast();
+  int reconnects = 0;
   @override
   Stream<DshConnectionState> get states => connectionController.stream;
   @override
   DshConnectionState get state => DshConnectionState.connected;
+  @override
+  void reconnect() => reconnects++;
 }
 
 class _Client extends DshClient {
@@ -114,7 +117,7 @@ void main() {
     container.dispose();
   });
 
-  testWidgets('健康会话回前台不重连（不打扰正在运行的任务）', (tester) async {
+  testWidgets('空闲会话回前台也会重建连接并取得新快照', (tester) async {
     final client = _Client();
     final container = _remote(client);
     container.read(currentSessionProvider.notifier).select('a');
@@ -129,8 +132,15 @@ void main() {
     container.read(appForegroundProvider.notifier).set(true);
     await tester.pump(const Duration(milliseconds: 40));
 
-    expect(client.watches.length, before, reason: '健康会话不应重开 follow');
+    expect(client.watches.length, greaterThan(before), reason: '空闲会话回前台也应重开 follow 取新快照');
+    expect(client._mux.reconnects, 1, reason: '回前台应主动重建连接');
     expect(sub.read().streamLost, isFalse);
+    client.watches.last.add(_snapshot('空闲期间的新内容'));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(
+      sub.read().items.whereType<UserChatItem>().map((item) => item.text),
+      contains('空闲期间的新内容'),
+    );
     sub.close();
     container.dispose();
   });

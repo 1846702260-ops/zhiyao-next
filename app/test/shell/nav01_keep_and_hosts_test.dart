@@ -1,17 +1,14 @@
 // 切页不能把正在做的事掐掉：草稿还在，对话页的 State 还活着（真机上流式回复
-// 就是靠这个不被中断）；总览照实写本机 / 远程的状态，不拿占位数据充数。
+// 就是靠这个不被中断）。
 
 import 'package:dsh_app/runtime/runtime_state.dart';
-import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/home_tabs_state.dart';
 import 'package:dsh_app/state/read_list_identity.dart';
-import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
-import 'package:dsh_app/ui/overview/overview_page.dart';
+import 'package:dsh_app/ui/home/feed_page.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
-import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -28,58 +25,37 @@ class _FakeTab extends HomeTabController {
   HomeTab build() => initial;
 }
 
-class _FakeActiveHost extends ActiveHostController {
-  _FakeActiveHost(this.initial);
-
-  final HostRef initial;
-
-  @override
-  HostRef build() => initial;
-}
-
-HostConnection _connection({required bool local, String? name}) => HostConnection(
-  client: DshClient(DshConnection(Uri.parse('http://127.0.0.1:9'))),
-  isLocal: local,
-  kind: local ? HostKind.local : HostKind.relay,
-  hostId: local ? null : 'relay-1',
-  name: name,
-);
-
 void main() {
-  testWidgets('切到总览再回来：草稿还在，对话页没被销毁', (tester) async {
+  testWidgets('底栏切到动态再回来：草稿还在，对话页没被销毁', (tester) async {
     final chat = GlobalKey<_ProbeChatState>();
     final probe = _Probe();
 
     await _pumpShell(
       tester,
+      startTab: HomeTab.chat,
       chatBuilder: (open) {
         probe.open = open;
         return _ProbeChat(key: chat, probe: probe);
       },
     );
-    probe.open!();
     await tester.pumpAndSettle();
-    expect(chat.currentState, isNotNull, reason: '对话默认在中间');
+    expect(chat.currentState, isNotNull, reason: '工作页默认挂载');
 
     await tester.enterText(find.byKey(const ValueKey('probe-input')), '还没发出去的半句');
     await tester.pump(const Duration(milliseconds: 500));
     expect(_echo(tester), '还没发出去的半句');
 
-    // 切到总览：对话页只是看不见，不该被销毁。
-    await tester.tap(find.byKey(const ValueKey('home-tab-overview')));
+    await tester.tap(find.byKey(const ValueKey('home-bottom-feed')));
     await tester.pumpAndSettle();
-    expect(find.byType(OverviewPage).hitTestable(), findsOneWidget);
-    expect(chat.currentState, isNotNull, reason: '切页只挪下标，不 dispose 对话');
+    expect(find.byType(FeedPage).hitTestable(), findsOneWidget);
+    expect(chat.currentState, isNotNull, reason: '切页只移出可见层，不 dispose 对话');
     expect(probe.disposes, 0);
 
-    // 人在别的页上时，这个 State 还接收得到东西：回复不会因为切页断掉。
     chat.currentState!.tick();
     await tester.pump();
-    expect(chat.currentState!.ticks, 1);
+    expect(chat.currentState!.ticks, 1, reason: '离屏时节流但 State 仍在');
 
-    probe.open!();
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('home-tab-chat')));
+    await tester.tap(find.byKey(const ValueKey('home-bottom-chat')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('probe-input')).hitTestable(), findsOneWidget);
     expect(_echo(tester), '还没发出去的半句');
@@ -88,48 +64,27 @@ void main() {
     expect(chat.currentState!.ticks, 1, reason: '切页期间攒下的状态没被重置');
   });
 
-  testWidgets('总览照实写主机状态：已连接、未连接、离线、连接中', (tester) async {
-    await _pumpShell(tester, connection: AsyncData(_connection(local: true)), startTab: HomeTab.overview);
-    expect(find.text('已连接'), findsOneWidget);
-    expect(find.text('本机'), findsOneWidget);
-    expect(find.text('修复登录按钮重复提交'), findsOneWidget, reason: '最近会话取已有列表，不另编');
-
-    await _pumpShell(tester, connection: const AsyncData<HostConnection?>(null), startTab: HomeTab.overview);
-    expect(find.text('未连接'), findsOneWidget);
-    expect(find.textContaining('不重试、不自动连接'), findsOneWidget);
-
+  testWidgets('左抽屉五页入口：选工作页后收起，对话页仍保留', (tester) async {
+    final probe = _Probe();
     await _pumpShell(
       tester,
-      connection: AsyncError<HostConnection?>(StateError('down'), StackTrace.empty),
-      startTab: HomeTab.overview,
+      startTab: HomeTab.companion,
+      chatBuilder: (open) {
+        probe.open = open;
+        return _ProbeChat(key: const ValueKey('probe-chat'), probe: probe);
+      },
     );
-    expect(find.text('离线'), findsOneWidget);
-
-    await _pumpShell(tester, connection: const AsyncLoading<HostConnection?>(), startTab: HomeTab.overview);
-    expect(find.text('连接中'), findsOneWidget);
-  });
-
-  testWidgets('换到远程主机：名字和状态跟着换，三页都还在', (tester) async {
-    final hosts = _FakeActiveHost(HostRef.local);
-    final chat = GlobalKey<_ProbeChatState>();
-    await _pumpShell(
-      tester,
-      connection: AsyncData(_connection(local: true)),
-      startTab: HomeTab.overview,
-      chatBuilder: (_) => _ProbeChat(key: chat, probe: _Probe()),
-      overrides: [activeHostProvider.overrideWith(() => hosts)],
-    );
-    expect(find.text('本机'), findsOneWidget);
-
-    hosts.state = const HostRef.relay('relay-1', name: '老家的 Mac');
-    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('companion-drawer-open')));
     await tester.pumpAndSettle();
-    expect(find.text('老家的 Mac'), findsOneWidget);
-    expect(find.text('已连接'), findsOneWidget);
-
-    // 三页都还在：总览看得见，对话页在树里（只是没被选中）。
-    expect(find.byType(OverviewPage).hitTestable(), findsOneWidget);
-    expect(chat.currentState, isNotNull, reason: '换主机不重建对话页');
+    expect(find.byKey(const ValueKey('brand')).hitTestable(), findsOneWidget);
+    for (final tab in HomeTab.values) {
+      expect(find.byKey(ValueKey('home-tab-${tab.id}')), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const ValueKey('home-tab-chat')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('brand')).hitTestable(), findsNothing);
+    expect(find.byKey(const ValueKey('probe-chat')).hitTestable(), findsOneWidget);
+    expect(probe.inits, 1);
   });
 }
 
@@ -177,7 +132,7 @@ class _ProbeChatState extends State<_ProbeChat> {
         return Column(
           children: [
             const SizedBox(height: 80),
-            const Text('probe-chat'),
+            const Text('probe-chat', key: ValueKey('probe-chat')),
             Text('ticks $ticks', key: const ValueKey('probe-ticks')),
             TextField(
               key: const ValueKey('probe-input'),
@@ -195,7 +150,6 @@ class _ProbeChatState extends State<_ProbeChat> {
 Future<void> _pumpShell(
   WidgetTester tester, {
   Widget Function(VoidCallback open)? chatBuilder,
-  AsyncValue<HostConnection?> connection = const AsyncData<HostConnection?>(null),
   HomeTab startTab = HomeTab.chat,
   List<Override> overrides = const [],
 }) async {
@@ -214,10 +168,8 @@ Future<void> _pumpShell(
         localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus))),
         settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
         sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
-        activeConnectionProvider.overrideWithValue(connection),
-        // 抽屉里那份「工作区」只在真连接时才去问引擎；测试里没有引擎。
         readListLiveConnectionProvider.overrideWithValue(null),
-        if (startTab != HomeTab.chat) homeTabProvider.overrideWith(() => _FakeTab(startTab)),
+        homeTabProvider.overrideWith(() => _FakeTab(startTab)),
         ...overrides,
       ],
     ),
@@ -225,4 +177,3 @@ Future<void> _pumpShell(
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
 }
-

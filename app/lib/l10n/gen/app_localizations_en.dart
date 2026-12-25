@@ -18717,6 +18717,45 @@ class L10nEn extends L10n {
   String get navCompanion => 'Chat';
 
   @override
+  String get navFeed => 'Feed';
+
+  @override
+  String get navIdeas => 'Ideas';
+
+  @override
+  String get navGoals => 'Goals';
+
+  @override
+  String get homeFeedEmpty => 'Nothing new yet';
+
+  @override
+  String get homeIdeasEmpty => 'No ideas yet';
+
+  @override
+  String get homeGoalsEmpty => 'This conversation has no goal yet';
+
+  @override
+  String get homeGoalsHint => 'Use /goal to give Work a clear goal.';
+
+  @override
+  String get homeGoalsOpenWork => 'Set a goal in Work';
+
+  @override
+  String get homeGoalsRound => 'Round {rounds}';
+
+  @override
+  String get homeGoalsActive => 'Active';
+
+  @override
+  String get homeGoalsPaused => 'Paused';
+
+  @override
+  String get homeGoalsBlocked => 'Blocked';
+
+  @override
+  String get homeGoalsComplete => 'Complete';
+
+  @override
   String get navPages => 'Pages';
 
   @override

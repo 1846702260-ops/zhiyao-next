@@ -74,11 +74,6 @@ import '../features/all_features_page.dart';
 import '../features/session_export_page.dart';
 import '../onboarding/local_install.dart';
 import '../pets/pet_perch.dart';
-import '../pets/pet_stage.dart';
-import '../pets/pet_sprite.dart';
-import '../../pets/pet_page_pet.dart' show petPageWork;
-import '../../pets/pet_signals.dart' show petPagePackProvider;
-import '../../pets/pet_prefs.dart' show petPrefsProvider;
 import '../shell/drawer/drawer_destination.dart';
 import '../shell/quick_pills.dart';
 import '../plugins/native/composer_strip.dart' show ComposerStripSlot;
@@ -2145,13 +2140,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       generate: readOnly ? null : generate,
       risk: !pillsBesideStrip,
     );
-    final pet = ref.watch(petPagePackProvider(petPageWork));
-    final prefs = ref.watch(petPrefsProvider);
-    final petHeight = pet == null
-        ? 0.0
-        : (pet.baseline - pet.contentBox.top) *
-              petScale(pet, prefs.size, MediaQuery.devicePixelRatioOf(context), customHeight: prefs.customHeight);
-
     Widget backdrop(Widget child) {
       final framed = widget.backdrop ? WallpaperBackdrop(child: child) : child;
       return _toTop == null ? framed : PrimaryScrollController(controller: _toTop, child: framed);
@@ -2163,15 +2151,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         Scaffold(
           backgroundColor: Colors.transparent,
           resizeToAvoidBottomInset: true,
-          // The pet stands over the page on the capsules above the
-          // composer (they report themselves with PetPerch).
           body: NativeComposerScope(
             host: _nativeHost,
             ref: ref,
-            child: PetStage(
-              sessionId: sessionId,
-              aside: false,
-              child: ChatChrome(
+            child: ChatChrome(
                 edges: _edges,
                 veiled: sessionId != null && !idleBlank,
                 aside: false,
@@ -2301,24 +2284,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       ),
                   ],
                 ),
-                header: Stack(
-                  clipBehavior: Clip.none,
+                header: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (sessionId != null && !idleBlank)
-                      Positioned.fill(
-                        child: LayoutBuilder(
-                          builder: (context, c) =>
-                              ChatHeaderBackdrop(height: c.maxHeight, progress: _edges.scrolledUnder),
-                        ),
-                      ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
+                    Stack(
                       children: [
-                        Stack(
-                          children: [
-                            ConstrainedBox(
-                              constraints: BoxConstraints(minHeight: MediaQuery.paddingOf(context).top + petHeight),
-                              child: ChatHeader(
+                        if (sessionId != null && !idleBlank)
+                          Positioned.fill(
+                            child: LayoutBuilder(
+                              builder: (context, c) =>
+                                  ChatHeaderBackdrop(height: c.maxHeight, progress: _edges.scrolledUnder),
+                            ),
+                          ),
+                        ChatHeader(
                                 workPage: true,
                                 scrolledUnder: null,
                                 title: title,
@@ -2344,34 +2322,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 // 输入框脚下仍有模型胶囊，打字时随时可换。
                                 trailing: null,
                               ),
-                            ),
-                            if (petHeight > 0)
-                              Positioned(
-                                top: MediaQuery.paddingOf(context).top + petHeight,
-                                left: 0,
-                                right: 0,
-                                child: const PetPerch(kind: PerchKind.header, child: SizedBox(height: 1)),
-                              ),
-                          ],
-                        ),
-                        PetHeaderSlot(
-                          activity: sessionId != null && chat?.activity != null
-                              ? Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                                  child: BackdropGroup(
-                                    child: ActivityStripSlot(
-                                      key: ValueKey(sessionId),
-                                      sessionId: sessionId,
-                                      safeTitle: chat!.activity,
-                                      onTap: () => _openRunningTrajectory(sessionId),
-                                      todoProgress: ref.watch(dockFoldedProvider),
-                                    ),
-                                  ),
-                                )
-                              : null,
-                        ),
                       ],
                     ),
+                    if (sessionId != null && chat?.activity != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: BackdropGroup(
+                          child: ActivityStripSlot(
+                            key: ValueKey(sessionId),
+                            sessionId: sessionId,
+                            safeTitle: chat!.activity,
+                            onTap: () => _openRunningTrajectory(sessionId),
+                            todoProgress: ref.watch(dockFoldedProvider),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
                 palette: ListenableBuilder(
@@ -2714,7 +2679,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   ),
                 ],
               ),
-            ),
           ),
         ),
       ),

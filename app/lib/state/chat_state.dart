@@ -711,18 +711,15 @@ class ChatController extends Notifier<ChatState> {
     _sameClock = ref.read(activeConnectionProvider).value!.isLocal;
     if (_sameClock) {
       _quiet = false;
-    } else {
-      final host = ref.read(activeHostProvider);
-      bool liveNeeded() {
-        if (ref.read(appForegroundProvider)) return true;
-        final call = ref.read(callChatProvider);
-        return call != null && call.host == host && call.sessionId == sessionId;
-      }
-
-      _onScreen(liveNeeded(), building: true);
-      ref.listen(appForegroundProvider, (_, _) => _onScreen(liveNeeded()));
-      ref.listen(callChatProvider, (_, _) => _onScreen(liveNeeded()));
     }
+    bool liveNeeded() {
+      if (ref.read(appForegroundProvider)) return true;
+      final call = ref.read(callChatProvider);
+      return call != null && call.host == host && call.sessionId == sessionId;
+    }
+    _onScreen(liveNeeded(), building: true);
+    ref.listen(appForegroundProvider, (_, _) => _onScreen(liveNeeded()));
+    ref.listen(callChatProvider, (_, _) => _onScreen(liveNeeded()));
     // Token speed and compaction for the activity pill (see run_pulse.dart).
     final pulse = ref.watch(runPulseProvider(sessionId));
     _listen(client, pulse, building: true);
@@ -754,8 +751,11 @@ class ChatController extends Notifier<ChatState> {
   /// follows without them (durable events, approvals and turn ends still
   /// arrive); back on screen it takes them up again from a fresh snapshot.
   bool _quiet = false;
+  bool _onScreenLast = true;
 
   void _onScreen(bool onScreen, {bool building = false}) {
+    final resumed = onScreen && !_onScreenLast;
+    _onScreenLast = onScreen;
     _awayTimer?.cancel();
     _awayLong = false;
     if (!onScreen) {
@@ -764,30 +764,26 @@ class ChatController extends Notifier<ChatState> {
         _quietIfRunning();
       });
     } else {
-      // 知遥 Next（N1 收口，按主人真机反馈）：回到前台时，若上一轮 follow
-      // 已经结束（onError/onDone 置 `_watchEnded`），而外层 mux 仍显示
-      // connected（SSH/relay 活着但 session 流已终止），原实现不会恢复：
-      // 只有 `_quiet` 为真才 `_relisten()`，也只有 mux 状态跳变才重开。
-      // 于是顶部停在「已连接 · 对话同步中断」，输入受阻，直到手动切服务器。
-      //
-      // 现补：回到前台且 follow 已结束时，复用现有 [resync]（去重、有界、
-      // 以真实新快照为成功）恢复**同一 host/session**。健康会话
-      // （`_watchEnded == false`）不做任何事，不打扰正在运行的远端任务。
       final wasQuiet = _quiet;
       _quiet = false;
       if (building) return;
-      if (wasQuiet) {
+      // 回到前台不只在 follow 已报错/结束或运行中的 quiet 路径恢复。空闲会话
+      // 的旧 follow 可能仍被当成健康流而永远收不到新快照；回前台时对当前会话
+      // 强制重新建链并重新 follow，拿到真实新快照才结束同步。
+      if (resumed) {
+        if (ref.read(currentSessionProvider) == sessionId) {
+          unawaited(resync(forceReconnect: true));
+        } else if (wasQuiet) {
+          _relisten();
+        }
+      } else if (wasQuiet) {
         _relisten();
-      } else if (_watchEnded) {
-        // 仅当前会话仍活跃且本对象仍是该 client 的监听者时才尝试，
-        // 避免旧会话把新会话的 follow 顶掉。
-        if (ref.read(currentSessionProvider) == sessionId) unawaited(resync());
       }
     }
   }
 
   void _quietIfRunning() {
-    if (!_awayLong || _quiet || !ref.mounted || !_transcript.running) return;
+    if (_sameClock || !_awayLong || _quiet || !ref.mounted || !_transcript.running) return;
     _quiet = true;
     _relisten();
   }
@@ -864,16 +860,17 @@ class ChatController extends Notifier<ChatState> {
 
   /// Reopens the actual follow, even when the mux itself never disconnected.
   /// Deduplicated and bounded; only an applied fresh snapshot is success.
-  Future<bool> resync() {
+  Future<bool> resync({bool forceReconnect = false}) {
     if (_resyncFuture case final existing?) return existing;
     final client = _client;
     if (client == null) return Future.value(false);
     final owner = ref;
     final attempt = _resyncOwner = Object();
     state = state.copyWith(resyncing: true);
+    if (forceReconnect) client.mux.reconnect();
     _listen(client, ref.read(runPulseProvider(sessionId)));
     final listener = _listenOwner;
-    if (client.mux.state != DshConnectionState.connected) client.mux.reconnect();
+    if (!forceReconnect && client.mux.state != DshConnectionState.connected) client.mux.reconnect();
     final ready = _syncReady.future;
     return _resyncFuture = (() async {
       try {

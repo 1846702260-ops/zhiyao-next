@@ -8,6 +8,9 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/work_session_source_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
+import 'package:dsh_app/pets/pet_overlay_bridge.dart';
+import 'package:dsh_app/pets/pet_mood.dart';
+import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -170,6 +173,8 @@ Future<void> _open(
       overrides: [
         settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
         activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
+        petOverlayBridgeProvider.overrideWith((ref) {}),
+        petSignalsProvider.overrideWith((ref) => PetSignals(lastInteraction: DateTime(2026))),
         currentSessionProvider.overrideWith(() => FixedSession('project-A')),
         chatProvider.overrideWith2((id) => chats?[id] ?? sender),
       ],

@@ -27,9 +27,10 @@ import '../../pets/pet_pack.dart';
 import '../../pets/pet_prefs.dart';
 import '../../pets/pet_sheets.dart';
 import '../../pets/pet_signals.dart';
-import '../../pets/pet_page_pet.dart' show petPageWork;
+import '../../pets/pet_page_pet.dart' show petPageChat, petPageWork;
 import '../../pets/pet_state.dart';
 import '../../state/chat_state.dart';
+import '../../state/home_tabs_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/ui_mode_state.dart';
@@ -87,11 +88,14 @@ abstract final class PetMetrics {
 /// with [PetPerch], panels that should send it away with [PetCover], areas
 /// it keeps out of with [PetAvoid].
 class PetStage extends ConsumerStatefulWidget {
-  const PetStage({super.key, this.sessionId, this.aside = false, required this.child});
+  const PetStage({super.key, this.sessionId, this.page = petPageWork, this.aside = false, required this.child});
 
   /// The conversation the page shows (null: a new chat). The pet reads what
   /// it is doing from here.
   final String? sessionId;
+
+  /// Which page's pet selection and reveal target this stage serves.
+  final String page;
 
   /// A phone on its side is typing: the bars fold away, the pet stays on
   /// the composer.
@@ -117,7 +121,9 @@ class _PetStageState extends ConsumerState<PetStage> {
   /// Go and look: the conversation on screen scrolls to what waits (or its
   /// newest reply); another conversation opens.
   Future<void> _reveal(PetTarget target, PetBubbleKind kind) async {
-    final here = ref.read(activeHostProvider) == target.host && ref.read(currentSessionProvider) == target.sessionId;
+    final onChat = widget.page == petPageChat;
+    final shown = onChat ? widget.sessionId : ref.read(currentSessionProvider);
+    final here = ref.read(activeHostProvider) == target.host && shown == target.sessionId;
     if (here) {
       _scrollTo(kind);
       return;
@@ -125,6 +131,7 @@ class _PetStageState extends ConsumerState<PetStage> {
     if (!await DiscardGuard.confirmLeave(context) || !mounted) return;
     ref.read(activeHostProvider.notifier).select(target.host);
     ref.read(currentSessionProvider.notifier).select(target.sessionId);
+    ref.read(homeTabProvider.notifier).select(HomeTab.chat);
   }
 
   /// Brings the waiting card (or the latest reply) into view.
@@ -204,7 +211,13 @@ class _PetStageState extends ConsumerState<PetStage> {
                     child: KeyedSubtree(key: _content, child: widget.child),
                   ),
                   Positioned.fill(
-                    child: PetLayer(registry: _registry, aside: widget.aside, scrolling: _scrolling, onReveal: _reveal),
+                    child: PetLayer(
+                      registry: _registry,
+                      page: widget.page,
+                      aside: widget.aside,
+                      scrolling: _scrolling,
+                      onReveal: _reveal,
+                    ),
                   ),
                 ],
               ),
@@ -321,9 +334,10 @@ class _FocusReporterState extends ConsumerState<_FocusReporter> {
 /// The pet itself, over the whole stage. Hit tests only on its body and its
 /// bubble.
 class PetLayer extends ConsumerStatefulWidget {
-  const PetLayer({super.key, required this.registry, this.aside = false, this.scrolling, this.onReveal});
+  const PetLayer({super.key, required this.registry, this.page = petPageWork, this.aside = false, this.scrolling, this.onReveal});
 
   final PerchRegistry registry;
+  final String page;
   final bool aside;
 
   /// The page's list is scrolling (no walks then).
@@ -520,7 +534,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
       oldWidget.registry.removeListener(_schedulePoll);
       widget.registry.addListener(_schedulePoll);
     }
-    if (oldWidget.aside != widget.aside) _schedulePoll();
+    if (oldWidget.aside != widget.aside || oldWidget.page != widget.page) _schedulePoll();
   }
 
   @override
@@ -666,7 +680,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
     return true;
   }
 
-  PetPack? get _pack => ref.read(petPagePackProvider(petPageWork));
+  PetPack? get _pack => ref.read(petPagePackProvider(widget.page));
 
   double get _dpr => MediaQuery.devicePixelRatioOf(context);
 
@@ -1031,7 +1045,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
 
   @override
   Widget build(BuildContext context) {
-    final pack = ref.watch(petPagePackProvider(petPageWork));
+    final pack = ref.watch(petPagePackProvider(widget.page));
     final prefs = ref.watch(petPrefsProvider);
     final web = ref.watch(uiModeProvider.select((m) => m.web));
     final allowed = _layerAllowed(pack, prefs, web);

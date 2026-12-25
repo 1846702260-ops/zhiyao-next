@@ -4,9 +4,11 @@ import '../feel/feel.dart';
 
 /// Visual order. IDs are stable across releases.
 enum HomeTab {
-  overview,
   companion,
-  chat;
+  chat,
+  feed,
+  ideas,
+  goals;
 
   String get id => name;
 

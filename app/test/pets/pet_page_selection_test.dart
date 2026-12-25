@@ -1,6 +1,8 @@
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
+import 'package:dsh_app/ui/pets/pet_perch.dart';
+import 'package:dsh_app/ui/pets/pet_stage.dart';
 import 'package:dsh_app/ui/pets/pet_settings_page.dart';
 import 'package:flutter/material.dart';
 import 'package:dsh_app/pets/pet_page_pet.dart';
@@ -67,7 +69,7 @@ void main() {
       ],
     ));
     await pumpFrames(tester);
-    final pet = find.byKey(const ValueKey('muse-chat-pet'));
+    final pet = find.byKey(const ValueKey('pet-body'));
     expect(pet, findsNothing);
     final ctx = tester.element(find.byType(MuseChat));
     final c = ProviderScope.containerOf(ctx);
@@ -85,7 +87,9 @@ void main() {
     Navigator.of(tester.element(find.byType(PetSettingsPage))).pop();
     await tester.pumpAndSettle();
     expect(pet, findsOneWidget);
-    expect(tester.getCenter(pet).dx, closeTo(tester.view.physicalSize.width / tester.view.devicePixelRatio / 2, 1.0));
+    final layer = tester.state<PetLayerState>(find.byType(PetLayer));
+    expect(layer.perch, PerchKind.header);
+    expect(layer.foot?.dx, closeTo(tester.view.physicalSize.width / tester.view.devicePixelRatio / 2, 1.0));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

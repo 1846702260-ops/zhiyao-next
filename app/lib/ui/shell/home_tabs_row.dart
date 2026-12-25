@@ -1,4 +1,4 @@
-// 抽屉里的三页入口：总览 / 聊天 / 工作。
+// 抽屉里的五页入口，顺序与底部导航一致。
 //
 // 手势能翻页，但入口必须在抽屉里点得到 —— 不靠手势是唯一的路。点一页就切过去
 // 并收起抽屉；已经在那一页时只收抽屉，不重开页面。
@@ -18,15 +18,19 @@ class HomeTabsRow extends ConsumerWidget {
   final VoidCallback onClose;
 
   static IconData iconOf(HomeTab tab) => switch (tab) {
-    HomeTab.overview => AppIcons.allFeatures,
-    HomeTab.chat => AppIcons.newChat,
     HomeTab.companion => AppIcons.account,
+    HomeTab.chat => AppIcons.newChat,
+    HomeTab.feed => AppIcons.announcement,
+    HomeTab.ideas => AppIcons.tip,
+    HomeTab.goals => AppIcons.goal,
   };
 
   static String labelOf(L10n l10n, HomeTab tab) => switch (tab) {
-    HomeTab.overview => l10n.navOverview,
-    HomeTab.chat => l10n.navChat,
     HomeTab.companion => l10n.navCompanion,
+    HomeTab.chat => l10n.navChat,
+    HomeTab.feed => l10n.navFeed,
+    HomeTab.ideas => l10n.navIdeas,
+    HomeTab.goals => l10n.navGoals,
   };
 
   @override
