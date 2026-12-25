@@ -56,45 +56,65 @@ class DrawerFilterBar extends ConsumerWidget {
     final spacing = desktop ? desktopGap : gap;
     // On the drawer's glass the chips' opaque canvas would hide their faint
     // fill (the capsule clears it only in dark mode).
+    final chips = <Widget>[
+      for (final f in DrawerFilter.values)
+        Semantics(
+          label: l10n.shellFilterLabel(
+            f == filter && stale ? readListHeading(label(f), scope.status) : label(f),
+          ),
+          selected: f == filter,
+          excludeSemantics: true,
+          button: true,
+          onTap: () => ref.read(drawerFilterProvider.notifier).set(f),
+          child: _StatusHalo(
+            key: ValueKey('drawer-filter-halo-${f.name}'),
+            active: f == filter && stale,
+            child: desktop
+                ? _DesktopFilterChip(
+                    key: ValueKey('drawer-filter-${f.name}'),
+                    label: label(f),
+                    selected: f == filter,
+                    onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
+                  )
+                : CapsuleChoiceChip(
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 3),
+                    label: label(f),
+                    selected: f == filter,
+                    onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
+                  ),
+          ),
+        ),
+    ];
+    // 桌面侧栏维持既有的单行 256px 排布（英文四标签必须一行放得下）；手机
+    // 左抽屉放大到 80% 屏宽后改为自动换行，避免最右标签被横向裁掉。
+    if (desktop) {
+      return Theme(
+        data: theme.copyWith(canvasColor: Colors.transparent),
+        child: HorizontalEdgeFade(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(10, 2, 20, 4),
+            child: Row(
+              children: [
+                for (final (i, chip) in chips.indexed) ...[
+                  if (i > 0) SizedBox(width: spacing),
+                  chip,
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Theme(
       data: theme.copyWith(canvasColor: Colors.transparent),
-      child: HorizontalEdgeFade(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(10, 2, 20, 4),
-          child: Row(
-            children: [
-              for (final (i, f) in DrawerFilter.values.indexed) ...[
-                if (i > 0) SizedBox(width: spacing),
-                Semantics(
-                  label: l10n.shellFilterLabel(
-                    f == filter && stale ? readListHeading(label(f), scope.status) : label(f),
-                  ),
-                  selected: f == filter,
-                  excludeSemantics: true,
-                  button: true,
-                  onTap: () => ref.read(drawerFilterProvider.notifier).set(f),
-                  child: _StatusHalo(
-                    key: ValueKey('drawer-filter-halo-${f.name}'),
-                    active: f == filter && stale,
-                    child: desktop
-                        ? _DesktopFilterChip(
-                            key: ValueKey('drawer-filter-${f.name}'),
-                            label: label(f),
-                            selected: f == filter,
-                            onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
-                          )
-                        : CapsuleChoiceChip(
-                            labelPadding: const EdgeInsets.symmetric(horizontal: 3),
-                            label: label(f),
-                            selected: f == filter,
-                            onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
-                          ),
-                  ),
-                ),
-              ],
-            ],
-          ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
+        child: Wrap(
+          spacing: spacing,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: chips,
         ),
       ),
     );

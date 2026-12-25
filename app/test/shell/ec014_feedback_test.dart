@@ -3,6 +3,9 @@ import 'package:dsh_app/state/home_tabs_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/shell_skin_state.dart';
+import 'package:dsh_app/state/text_selection_guard.dart';
+import 'package:dsh_app/ui/chat/widgets/message_selection.dart';
+import 'package:dsh_app/ui/common/guarded_selectable_text.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:flutter/material.dart';
@@ -23,11 +26,23 @@ void _phoneSurface(WidgetTester tester) {
   addTearDown(tester.view.reset);
 }
 
-Future<void> _pumpShell(WidgetTester tester) async {
+class _FixedTab extends HomeTabController {
+  _FixedTab(this.initial);
+  final HomeTab initial;
+
+  @override
+  HomeTab build() => initial;
+}
+
+Future<void> _pumpShell(
+  WidgetTester tester, {
+  Widget Function(VoidCallback openDrawer)? chatBuilder,
+  HomeTab? tab,
+}) async {
   _phoneSurface(tester);
   await tester.pumpWidget(
     goldenApp(
-      home: const HomeShell(),
+      home: HomeShell(chatBuilder: chatBuilder),
       brightness: Brightness.light,
       overrides: [
         localRuntimeProvider.overrideWith(
@@ -35,6 +50,7 @@ Future<void> _pumpShell(WidgetTester tester) async {
         ),
         settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
         sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
+        if (tab != null) homeTabProvider.overrideWith(() => _FixedTab(tab)),
       ],
     ),
   );
@@ -45,7 +61,10 @@ Future<void> _pumpShell(WidgetTester tester) async {
 Finder get _composer => find.byKey(const ValueKey('companion-composer'));
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    TextSelectionGuard.reset();
+  });
 
   testWidgets('左抽屉无页面导航行且宽度为 80% 屏宽', (tester) async {
     await _pumpShell(tester);
@@ -146,5 +165,138 @@ void main() {
     expect(open300, lessThanOrEqualTo(open60));
     expect(close60, closeTo(rest, 1.0));
     expect(closed, closeTo(rest, 0.1));
+  });
+
+  testWidgets('抽屉触发分区：左侧 80% 右滑开左抽屉，右侧 20% 左滑开右抽屉', (tester) async {
+    await _pumpShell(tester);
+    final brand = find.byKey(const ValueKey('brand'));
+    final panel = find.byKey(const ValueKey('companion-right-drawer'));
+
+    // 左侧 80% 内右滑（x=250）→ 左抽屉展开。
+    await tester.dragFrom(const Offset(250, 420), const Offset(210, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(brand, findsOneWidget, reason: '左侧 80% 右滑应打开左抽屉');
+    await tester.tapAt(const Offset(380, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(brand, findsNothing);
+
+    // 右侧 20%（x>=312）右滑 → 不打开左抽屉。
+    await tester.dragFrom(const Offset(340, 420), const Offset(200, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(brand, findsNothing, reason: '右侧 20% 右滑不应触发左抽屉');
+
+    // 右侧 20% 左滑（x=340）→ 聊天右抽屉展开。
+    await tester.dragFrom(const Offset(340, 420), const Offset(-140, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(panel.hitTestable(), findsOneWidget, reason: '右侧 20% 左滑应打开右抽屉');
+    await tester.tapAt(const Offset(20, 420));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(panel.hitTestable(), findsNothing);
+
+    // 左侧 80% 内左滑（x=250）→ 不打开右抽屉。
+    await tester.dragFrom(const Offset(250, 420), const Offset(-160, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(panel.hitTestable(), findsNothing, reason: '左侧 80% 左滑不应触发右抽屉');
+    expect(brand, findsNothing);
+  });
+
+  testWidgets('左抽屉筛选标签自动换行，全部完整显示在 80% 抽屉内', (tester) async {
+    await _pumpShell(tester);
+    await tester.dragFrom(const Offset(12, 420), const Offset(220, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final drawer = tester.getRect(find.byKey(const ValueKey('home-left-drawer')));
+    final rects = <Rect>[];
+    for (final f in ['pending', 'unread', 'owner', 'zhiyao', 'unknown']) {
+      final source = find.byKey(ValueKey('drawer-source-filter-$f'));
+      final target = source.evaluate().isNotEmpty ? source : find.byKey(ValueKey('drawer-filter-halo-$f'));
+      expect(target, findsOneWidget, reason: '筛选标签 $f 应存在');
+      final r = tester.getRect(target);
+      expect(r.left, greaterThanOrEqualTo(drawer.left + 8), reason: '$f 不应贴出左边界');
+      expect(r.right, lessThanOrEqualTo(drawer.right - 8), reason: '$f 不应被右边界裁切');
+      rects.add(r);
+    }
+    // 来源筛选四个标签必须全部在屏内；允许自动换行但不可重叠。
+    final sourceRects = [
+      for (final f in ['all', 'owner', 'zhiyao', 'unknown'])
+        tester.getRect(find.byKey(ValueKey('drawer-source-filter-$f'))),
+    ];
+    for (var i = 0; i < sourceRects.length; i++) {
+      expect(sourceRects[i].right, lessThanOrEqualTo(drawer.right - 8), reason: '来源标签 $i 被裁切');
+      for (var j = i + 1; j < sourceRects.length; j++) {
+        expect(sourceRects[i].overlaps(sourceRects[j]), isFalse, reason: '来源标签 $i 与 $j 重叠');
+      }
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('选中可复制文字时左右滑不触发抽屉（原生 SelectableText）', (tester) async {
+    await _pumpShell(
+      tester,
+      tab: HomeTab.chat,
+      chatBuilder: (_) => const Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: Padding(
+            padding: EdgeInsets.all(40),
+            child: GuardedSelectableText('这段文字可以被长按选择并复制，选中后左右滑不能拉出抽屉。'),
+          ),
+        ),
+      ),
+    );
+    final text = find.textContaining('这段文字可以被长按选择');
+    final rect = tester.getRect(text);
+    await tester.longPressAt(Offset(rect.left + 60, rect.top + 12));
+    await tester.pumpAndSettle();
+    expect(TextSelectionGuard.active, isTrue, reason: '长按选字后应进入选择状态');
+
+    // 左侧 80% 右滑本会开左抽屉；选择文字期间必须禁止。
+    await tester.dragFrom(const Offset(120, 420), const Offset(180, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('brand')), findsNothing, reason: '选字期间右滑不得拉出左抽屉');
+
+    // 右侧 20% 左滑本会开右抽屉；选择文字期间同样禁止。
+    await tester.dragFrom(const Offset(340, 420), const Offset(-150, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('quick-panel-plugins')).hitTestable(), findsNothing,
+        reason: '选字期间左滑不得拉出右抽屉');
+  });
+
+  testWidgets('选中可复制文字时左右滑不触发抽屉（MessageSelection）', (tester) async {
+    await _pumpShell(
+      tester,
+      tab: HomeTab.chat,
+      chatBuilder: (_) => Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: Padding(
+            padding: const EdgeInsets.all(40),
+            child: MessageSelection(
+              text: '消息正文可以选择复制，选中后左右滑不能拉出抽屉。',
+              child: const Text('消息正文可以选择复制，选中后左右滑不能拉出抽屉。'),
+            ),
+          ),
+        ),
+      ),
+    );
+    final text = find.textContaining('消息正文可以选择复制');
+    final rect = tester.getRect(text);
+    await tester.longPressAt(Offset(rect.left + 60, rect.top + 12));
+    await tester.pumpAndSettle();
+    expect(TextSelectionGuard.active, isTrue, reason: 'MessageSelection 选中文字后应进入选择状态');
+    await tester.dragFrom(const Offset(120, 420), const Offset(180, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const ValueKey('brand')), findsNothing, reason: '选字期间右滑不得拉出左抽屉');
   });
 }

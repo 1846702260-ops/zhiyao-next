@@ -54,15 +54,20 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
     required this.onDelta,
     required this.onEnd,
     this.allowedFrom,
+    this.blocked,
     super.debugOwner,
   });
 
-  /// 起点筛选：只在屏幕左侧约 10% 起手时才参与。抽屉已开时不受限 —— 收起它
-  /// 的手指可以从任何地方开始。为 null 时和从前一样，整屏都能拉开。
+  /// 起点筛选：左抽屉只在屏幕左侧 80% 起手时才参与。抽屉已开时不受限 ——
+  /// 收起它的手指可以从任何地方开始。为 null 时和从前一样，整屏都能拉开。
   ///
-  /// 不是拖到一半再改判：起点不符合就当场退出竞技场，中间那 80% 的横滑留给
-  /// 翻页，边缘那 10% 留给抽屉，同一次拖动不会中途换动作。
+  /// 不是拖到一半再改判：起点不符合就当场退出竞技场，右侧 20% 留给右抽屉，
+  /// 同一次拖动不会中途换动作。
   final bool Function(Offset globalPosition)? allowedFrom;
+
+  /// 当前是否被更高优先级的手势占用（例如文本正在被选择/拖选择手柄）。
+  /// 下拉起手与横向判定期都会检查；一旦为真立刻退出竞技场，绝不拉抽屉。
+  final bool Function()? blocked;
 
   /// 抽屉当前是否已经打开(哪怕只开了一部分)。
   ///
@@ -114,7 +119,9 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
   @override
   void addAllowedPointer(PointerDownEvent event) {
     final gate = allowedFrom;
-    if (_toolbarPointers.contains(event.pointer) || (gate != null && !isOpen() && !gate(event.position))) {
+    if (_toolbarPointers.contains(event.pointer) ||
+        (blocked?.call() ?? false) ||
+        (gate != null && !isOpen() && !gate(event.position))) {
       // 起点不在这一侧：立刻退出，别占着中间那段的手指。
       resolve(GestureDisposition.rejected);
       return;
@@ -140,6 +147,13 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
       _accum += event.delta;
       // 竖向为主:这是在滚聊天列表(或抽屉内的会话列表),让给它。
       if (_accum.dy.abs() > _verticalSlop && _accum.dy.abs() > _accum.dx.abs()) {
+        resolve(GestureDisposition.rejected);
+        stopTrackingPointer(event.pointer);
+        return;
+      }
+      // 长按选字后手指仍在原位继续拖：选择状态可能在 pointer down 之后才成立，
+      // 因此横向阈值判定期再查一次，选字/拖手柄期间一律不拉抽屉。
+      if (!_accepted && (blocked?.call() ?? false)) {
         resolve(GestureDisposition.rejected);
         stopTrackingPointer(event.pointer);
         return;
@@ -215,6 +229,7 @@ class QuickPanelDragRecognizer extends DrawerDragRecognizer {
     required super.onDelta,
     required super.onEnd,
     super.allowedFrom,
+    super.blocked,
     super.debugOwner,
   });
 
@@ -231,7 +246,7 @@ class QuickPanelDragRecognizer extends DrawerDragRecognizer {
   String get debugDescription => 'quick panel drag';
 }
 
-/// 中间那 80% 的横滑：循环切换总览、聊天、工作。
+/// 旧三页循环横滑识别器（当前壳层已不再注册；保留供历史测试/参考）。
 ///
 /// 和两侧的抽屉/面板一样，它只在**起点**符合时进场；方向判定等位移真的发生
 /// 之后才做。阈值取设备自己的 hit slop：手指下若有横向滚动的内容（代码块、

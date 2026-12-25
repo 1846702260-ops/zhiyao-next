@@ -7,6 +7,7 @@ import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/sessions_state.dart';
 import '../chat/widgets/approval_card.dart';
+import '../common/guarded_selectable_text.dart';
 import 'muse_tasks.dart' show openMuseWork;
 
 /// DSH persists source.rpcId in user/message. A turn can contain more than
@@ -93,8 +94,8 @@ class MuseWorkCard extends ConsumerWidget {
             if (live) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 2)),
             if (receipt != null) Text(receipt.user.text),
             if (receipt?.shared == true) Text(l.museShared),
-            if (receipt?.answer case final result?) SelectableText(result),
-            if (receipt?.answer == null && streaming != null) SelectableText(streaming),
+            if (receipt?.answer case final result?) GuardedSelectableText(result),
+            if (receipt?.answer == null && streaming != null) GuardedSelectableText(streaming),
             // From the Chat-side receipt card the user can jump into the real
             // Work session. navChat is an existing generated key, so no l10n
             // regeneration (and no ec09-l10n.sha256 change) is needed.

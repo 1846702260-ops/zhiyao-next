@@ -22,6 +22,7 @@ import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../chat/composer.dart';
+import '../common/guarded_selectable_text.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_sprite.dart';
 import '../pets/pet_stage.dart';
@@ -1146,7 +1147,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                         borderRadius: BorderRadius.circular(18),
                                         color: display[i - 1].$1 ? colors.primaryContainer : colors.surfaceContainerHigh,
                                       ),
-                                      child: SelectableText(display[i - 1].$2),
+                                      child: GuardedSelectableText(display[i - 1].$2),
                                     ),
                                   ),
                               ],

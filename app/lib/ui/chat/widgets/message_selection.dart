@@ -15,6 +15,7 @@ import '../../../desktop/platform.dart';
 import '../../../desktop/ui/right_click.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
+import '../../../state/text_selection_guard.dart';
 import '../../shell/drawer_drag.dart';
 import '../../speech/speech_ui.dart';
 import '../../theme/theme.dart';
@@ -68,6 +69,7 @@ class MessageSelection extends StatefulWidget {
 
 class _MessageSelectionState extends State<MessageSelection> with AutomaticKeepAliveClientMixin {
   late final _edgeSelection = _MessageEdgeSelection();
+  final _selectionGuard = SelectionGuardHandle();
 
   /// What is selected right now (plain text).
   String _selected = '';
@@ -110,6 +112,8 @@ class _MessageSelectionState extends State<MessageSelection> with AutomaticKeepA
     final had = _selected.isNotEmpty;
     _selected = content?.plainText ?? '';
     final has = _selected.isNotEmpty;
+    // 选中文字期间通知壳层暂停抽屉手势：拖选/调整选区不再误开抽屉。
+    _selectionGuard.update(has);
     // 选词的那一下给个轻触觉:手柄弹出来的动画对不上手指,震动对得上。
     if (!had && has) Feel.tick();
     if (had != has) {
@@ -122,6 +126,7 @@ class _MessageSelectionState extends State<MessageSelection> with AutomaticKeepA
   void dispose() {
     _status?.removeListener(_onStatus);
     _edgeSelection.dispose();
+    _selectionGuard.dispose();
     super.dispose();
   }
 

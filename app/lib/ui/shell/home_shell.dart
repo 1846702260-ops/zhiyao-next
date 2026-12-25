@@ -20,6 +20,7 @@ import '../../pets/pet_overlay_bridge.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/home_tabs_state.dart';
 import '../../state/shell_skin_state.dart';
+import '../../state/text_selection_guard.dart';
 import '../../state/android_features.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
 import '../../state/hive_state.dart' show hiveAcrossBridgeProvider;
@@ -161,8 +162,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   /// 等宽，中间只留出岛本身。它不跟岛的实时提示（接听、录屏的那段伸缩）走。
   static const islandWidth = 125.0;
 
-  /// 两侧抽屉的起点区：屏幕左右各 10%。
-  static const edgeShare = 0.10;
+  /// 抽屉触发分区（主人反馈）：左侧 80% 屏宽右滑开左抽屉，右侧 20% 屏宽
+  /// 左滑开右抽屉；两块互不重叠，整屏可触发其一。
+  static const leftZoneShare = 0.80;
+  static const rightZoneShare = 0.20;
 
   bool get _hasIsland {
     final size = MediaQuery.sizeOf(context);
@@ -232,18 +235,18 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     return box.localToGlobal(Offset.zero) & box.size;
   }
 
-  /// 起点在左边缘的 10% 里。
+  /// 起点在左侧 80% 屏宽里：向右滑触发左抽屉。
   bool _fromLeftEdge(Offset position) {
     final rect = _deckRect;
-    if (rect == null) return position.dx <= MediaQuery.sizeOf(context).width * edgeShare;
-    return position.dx <= rect.left + rect.width * edgeShare;
+    if (rect == null) return position.dx <= MediaQuery.sizeOf(context).width * leftZoneShare;
+    return position.dx <= rect.left + rect.width * leftZoneShare;
   }
 
-  /// 起点在右边缘的 10% 里。
+  /// 起点在右侧 20% 屏宽里：向左滑触发右抽屉（聊天/工作各自的面板）。
   bool _fromRightEdge(Offset position) {
     final rect = _deckRect;
-    if (rect == null) return position.dx >= MediaQuery.sizeOf(context).width * (1 - edgeShare);
-    return position.dx >= rect.right - rect.width * edgeShare;
+    if (rect == null) return position.dx >= MediaQuery.sizeOf(context).width * (1 - rightZoneShare);
+    return position.dx >= rect.left + rect.width * leftZoneShare;
   }
 
   void _slideOpen(AnimationController side) {
@@ -377,8 +380,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
           onEnd: (velocity) {
             if (_leftDragTab == ref.read(homeTabProvider)) _onDragEnd(_drawer, _drawerWidthFor(context), velocity);
           },
-          // 两个抽屉互斥：快捷入口开着时，左边沿的手势不另开抽屉。
-          allowedFrom: (position) => _quickPanel.value == 0 && _fromLeftEdge(position),
+          // 两个抽屉互斥：右面板开着、或文本正在被选择时不拉左抽屉。
+          allowedFrom: (position) =>
+              _quickPanel.value == 0 && !TextSelectionGuard.active && _fromLeftEdge(position),
+          blocked: () => TextSelectionGuard.active,
           debugOwner: this,
         ),
         (recognizer) => recognizer.gestureSettings = settings,
@@ -407,7 +412,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
               _onDragEnd(_quickPanel, _panelWidthFor(context), -velocity);
             }
           },
-          allowedFrom: (position) => _drawer.value == 0 && _fromRightEdge(position),
+          // 只有起点落在右侧 20% 屏宽、且没有正在选字时才拉右抽屉。
+          allowedFrom: (position) =>
+              _drawer.value == 0 && !TextSelectionGuard.active && _fromRightEdge(position),
+          blocked: () => TextSelectionGuard.active,
           debugOwner: this,
         ),
         (recognizer) => recognizer.gestureSettings = settings,
