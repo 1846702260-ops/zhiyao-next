@@ -20,10 +20,19 @@ class HomeBottomBar extends ConsumerWidget {
   static const classicHeight = 52.0;
   static const glassHeight = 60.0;
 
-  /// 底栏在当前屏上的完整高度（含底部安全区）。`viewPadding` 不受键盘影响，
+  // 竖屏手机借用底部留白的 12dp，至少保留 20dp 给手势条。
+  // 小安全区、横屏和平板维持原位。
+  static double _bottomGap(BuildContext context) {
+    final inset = MediaQuery.viewPaddingOf(context).bottom;
+    final size = MediaQuery.sizeOf(context);
+    if (size.width >= 600 || size.width >= size.height || inset <= 20 || inset > 34) return inset;
+    return (inset - 12).clamp(20.0, inset);
+  }
+
+  /// 底栏在当前屏上的完整高度（含底部留白）。`viewPadding` 不受键盘影响，
   /// 所以键盘开合时这个值保持稳定，槽位不会忽大忽小导致输入框回弹。
   static double heightOf(BuildContext context, {required bool glass}) =>
-      MediaQuery.viewPaddingOf(context).bottom + (glass ? glassHeight : classicHeight);
+      _bottomGap(context) + (glass ? glassHeight : classicHeight);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -118,9 +127,8 @@ class _ClassicBottomBar extends ConsumerWidget {
       color: theme.colorScheme.surface,
       child: SafeArea(
         top: false,
-        // 用 viewPadding 固定底部安全区：键盘弹出时 padding 会归零，但槽位
-        // 高度必须稳定，否则收起瞬间会产生二次位移（输入框回弹）。
-        minimum: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom),
+        bottom: false,
+        minimum: EdgeInsets.only(bottom: HomeBottomBar._bottomGap(context)),
         child: DecoratedBox(
           decoration: BoxDecoration(
             border: Border(top: BorderSide(color: theme.dividerColor.withValues(alpha: 0.55), width: 0.5)),
@@ -152,7 +160,8 @@ class _GlassBottomBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return SafeArea(
       top: false,
-      minimum: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom),
+      bottom: false,
+      minimum: EdgeInsets.only(bottom: HomeBottomBar._bottomGap(context)),
       child: Padding(
         key: const ValueKey('home-bottom-bar'),
         // 继续下移贴近屏幕底部，给输入框留下贴紧的细间距。

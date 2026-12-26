@@ -85,7 +85,9 @@ void main() {
     final bar = tester.getRect(find.byKey(const ValueKey('home-bottom-slot')));
     final composer = tester.getRect(_composer);
     expect(bar.bottom, closeTo(_size.height, 0.1), reason: '底栏槽位应贴住屏幕底部');
-    expect(bar.height, closeTo(_safeBottom + 52, 0.1));
+    expect(bar.height, closeTo(_safeBottom - 12 + 52, 0.1));
+    final tab = tester.getCenter(find.byKey(const ValueKey('home-bottom-companion')));
+    expect(_size.height - tab.dy, closeTo(47, 0.1));
     final gap = bar.top - composer.bottom;
     expect(gap, inInclusiveRange(0, 8), reason: '输入框应贴紧底栏，当前间距 $gap');
   });
