@@ -41,57 +41,108 @@ class HomeBottomBar extends ConsumerWidget {
   }
 }
 
-class _TabsRow extends ConsumerWidget {
+class _TabsRow extends ConsumerStatefulWidget {
   const _TabsRow({required this.style});
-
   final _TabStyle style;
+  @override
+  ConsumerState<_TabsRow> createState() => _TabsRowState();
+}
+
+class _TabsRowState extends ConsumerState<_TabsRow> {
+  double? _dragX;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final style = widget.style;
     final l10n = context.l10n;
-    final theme = Theme.of(context);
+    final primary = Theme.of(context).colorScheme.primary;
     final colors = DshColors.of(context);
     final current = ref.watch(homeTabProvider);
-    return Row(
-      children: [
-        for (final tab in HomeTab.values)
-          Expanded(
-            child: Semantics(
-              button: true,
-              selected: tab == current,
-              label: HomeTabsRow.labelOf(l10n, tab),
-              excludeSemantics: true,
-              child: InkWell(
-                key: ValueKey('home-bottom-${tab.id}'),
-                borderRadius: BorderRadius.circular(style.radius),
-                onTap: () => ref.read(homeTabProvider.notifier).select(tab),
-                child: SizedBox(
-                  height: style.height,
-                  child: Center(
-                    child: AnimatedContainer(
-                      duration: AppMotion.of(context, AppMotion.quick),
-                      curve: AppMotion.std,
-                      height: style.pillHeight,
-                      width: style.pillWidth,
-                      decoration: BoxDecoration(
-                        color: tab == current ? theme.colorScheme.primary.withValues(alpha: style.selectedAlpha) : null,
-                        borderRadius: BorderRadius.circular(style.pillHeight / 2),
-                        border: style.selectedHairline && tab == current
-                            ? Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.22), width: 0.6)
-                            : null,
-                      ),
-                      child: Icon(
-                        HomeTabsRow.iconOf(tab),
-                        size: 22,
-                        color: tab == current ? theme.colorScheme.primary : colors.textTertiary,
-                      ),
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    const tabs = HomeTab.values;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final step = bounds.maxWidth / tabs.length;
+        double center(HomeTab tab) => ((rtl ? tabs.length - 1 - tab.index : tab.index) + .5) * step;
+        HomeTab target(double x) {
+          final index = (x / step).floor().clamp(0, tabs.length - 1);
+          return tabs[rtl ? tabs.length - 1 - index : index];
+        }
+
+        void preview(Offset local) => setState(() => _dragX = local.dx);
+        void reset() => setState(() => _dragX = null);
+        final highlighted = _dragX == null ? current : target(_dragX!);
+        final width = style.pillWidth.clamp(0.0, step);
+        final x = (_dragX ?? center(current)).clamp(step / 2, bounds.maxWidth - step / 2);
+        // An accepted drag can end on a system cancellation. Only a real
+        // pointer-up may commit the preview.
+        return Listener(
+          onPointerCancel: (_) => reset(),
+          onPointerUp: (event) {
+            if (_dragX == null) return;
+            reset();
+            ref.read(homeTabProvider.notifier).select(target(event.localPosition.dx));
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onHorizontalDragStart: (d) => preview(d.localPosition),
+            onHorizontalDragUpdate: (d) => preview(d.localPosition),
+            onHorizontalDragCancel: reset,
+            child: Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: _dragX == null ? AppMotion.of(context, AppMotion.quick) : Duration.zero,
+                  curve: AppMotion.std,
+                  left: x - width / 2,
+                  top: (style.height - style.pillHeight) / 2,
+                  width: width,
+                  height: style.pillHeight,
+                  child: DecoratedBox(
+                    key: const ValueKey('home-tab-indicator'),
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: style.selectedAlpha),
+                      borderRadius: BorderRadius.circular(style.pillHeight / 2),
+                      border: style.selectedHairline
+                          ? Border.all(color: primary.withValues(alpha: .22), width: .6)
+                          : null,
                     ),
                   ),
                 ),
-              ),
+                Row(
+                  children: [
+                    for (final tab in tabs)
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          selected: tab == current,
+                          label: HomeTabsRow.labelOf(l10n, tab),
+                          excludeSemantics: true,
+                          onTap: () => ref.read(homeTabProvider.notifier).select(tab),
+                          child: InkWell(
+                            key: ValueKey('home-bottom-${tab.id}'),
+                            borderRadius: BorderRadius.circular(style.radius),
+                            onTap: () => ref.read(homeTabProvider.notifier).select(tab),
+                            child: SizedBox(
+                              height: style.height,
+                              child: Center(
+                                child: Icon(
+                                  HomeTabsRow.iconOf(tab),
+                                  size: 22,
+                                  color: tab == highlighted ? primary : colors.textTertiary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
-      ],
+        );
+      },
     );
   }
 }

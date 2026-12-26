@@ -79,6 +79,29 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
+  testWidgets('底栏拖动只移动高亮，松开选最后一项，取消保留原页', (tester) async {
+    await _pumpShell(tester);
+    Offset center(String name) => tester.getCenter(find.byKey(ValueKey(name)));
+    final drag = await tester.startGesture(center('home-bottom-companion'));
+    for (final id in ['chat', 'feed', 'goals', 'ideas']) {
+      final position = center('home-bottom-$id');
+      await drag.moveTo(position);
+      await tester.pumpAndSettle();
+      expect(center('home-tab-indicator').dx, closeTo(position.dx, .1));
+      expect(find.byType(MuseChat).hitTestable(), findsOneWidget);
+    }
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(IdeasPage).hitTestable(), findsOneWidget);
+    final back = await tester.startGesture(center('home-bottom-ideas'));
+    await back.moveTo(center('home-bottom-chat'));
+    await tester.pumpAndSettle();
+    await back.cancel();
+    await tester.pumpAndSettle();
+    expect(find.byType(IdeasPage).hitTestable(), findsOneWidget);
+    expect(center('home-tab-indicator').dx, closeTo(center('home-bottom-ideas').dx, .1));
+  });
+
   testWidgets('默认聊天；底栏切五页不重建，左抽屉仍可选页', (tester) async {
     await _pumpShell(tester);
     Finder key(String name) => find.byKey(ValueKey(name));
