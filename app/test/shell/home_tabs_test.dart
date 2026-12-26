@@ -11,6 +11,7 @@ import 'package:dsh_app/state/home_tabs_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/companion/companion_drawer_row.dart';
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/home/feed_page.dart';
 import 'package:dsh_app/ui/home/goals_page.dart';
@@ -110,6 +111,7 @@ void main() {
     await tester.tap(key('companion-drawer-open'));
     await tester.pumpAndSettle();
     expect(key('brand'), findsOneWidget);
+    expect(find.byType(CompanionDrawerRow), findsNothing);
     // 左抽屉不再包含页面导航行（主人反馈删除）；切页只走底栏。
     expect(key('home-tab-feed'), findsNothing);
     expect(key('home-tab-companion'), findsNothing);
