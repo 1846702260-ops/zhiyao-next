@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| 展示版本 | `2.1.0-EC0.14`（原生 `2.1.0+18`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
+| 展示版本 | `2.1.0-EC0.14`（原生 `2.1.0+19`，`CFBundleShortVersionString` / `versionName` 不带展示后缀） |
 | 上游正式版 | [DSH Go `v2.1.0`](https://github.com/ccch1mneyyy/dsh-Go/tree/v2.1.0)（`605d8742`） |
 | 许可证 | AGPL-3.0（[LICENSE](LICENSE)）；原作品牌与吉祥物素材另有条件，见 [ASSETS.md](ASSETS.md) |
 | 本仓 | https://github.com/1846702260-ops/zhiyao-next |
@@ -25,8 +25,8 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 发行包放在**私有**仓的 Releases，需要 GitHub 登录且对该仓有权限：
 
 - 发行仓：https://github.com/1846702260-ops/zhiyao-next-releases
-- 资产（Build15 起）：`Dsh-ZhiYao-EC0.14-B18-unsigned.ipa` + 同名 `.ipa.sha256`；**不再上传 ZIP**。CI 外层归档留在构建/极空间流程，不作为 Release 资产；历史 Release 资产保留、不重打包，仅展示标题简化。
-- 展示标题与命名：`Dsh ZhiYao EC<二创版本> · B<内部构建号>`，测试包标“（测试包）”，非预发行保留“（未签名 IPA）”。新 IPA 命名 `Dsh-ZhiYao-EC<二创版本>-B<Build>-unsigned.ipa` + 同名 `.ipa.sha256`；上游版本写入更新日志/归档信息。历史：`1.9.0-EC0.5` B6 为最后一版正式发行，`1.9.0-EC0.8` B9 为已验收候选，EC0.11 B12/B13、EC0.12 B14/B15、EC0.13 B16 与 EC0.14 B17 均为测试包；EC0.14 B18 联合真机候选见下。
+- 资产（Build15 起）：`Dsh-ZhiYao-EC0.14-B19-unsigned.ipa` + 同名 `.ipa.sha256`；**不再上传 ZIP**。CI 外层归档留在构建/极空间流程，不作为 Release 资产；历史 Release 资产保留、不重打包，仅展示标题简化。
+- 展示标题与命名：`Dsh ZhiYao EC<二创版本> · B<内部构建号>`，测试包标“（测试包）”，非预发行保留“（未签名 IPA）”。新 IPA 命名 `Dsh-ZhiYao-EC<二创版本>-B<Build>-unsigned.ipa` + 同名 `.ipa.sha256`；上游版本写入更新日志/归档信息。历史：`1.9.0-EC0.5` B6 为最后一版正式发行，`1.9.0-EC0.8` B9 为已验收候选，EC0.11 B12/B13、EC0.12 B14/B15、EC0.13 B16 与 EC0.14 B17 均为测试包；B18 因 bridge 打包清单缺少 `lib/zy-life/*.js` 已撤回，联合真机候选由 B19 交付（见下）。
 - 形态：**未签名** IPA。安装前需自行用开发者证书重签（Sideloadly / Xcode / TrollStore 等），
   签名证书与描述文件不进仓库、也不随包提供
 - 校验：下载后用 `.sha256` 比对，或 `shasum -a 256 Dsh-ZhiYao-*.ipa`
@@ -41,7 +41,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 | 发行版本 | 源码 |
 |---|---|
-| `Dsh ZhiYao EC0.14 · B18（联合真机候选，未真机验收）` | 分支 `cand/ec014-growth-joint`：E EC0.14 UI @ `a7618b4d` + D 自主成长 `e356bd18`；三页接 zy-life 真实接口、空态按服务状态显示 |
+| `Dsh ZhiYao EC0.14 · B19（联合真机候选，未真机验收）` | 分支 `cand/ec014-growth-joint`：E EC0.14 UI @ `a7618b4d` + D 自主成长 `e356bd18` + bridge package 补 `lib/zy-life/*.js`；三页接 zy-life 真实接口、空态按服务状态显示 |
 | `Dsh ZhiYao EC0.14 · B17（体验候选，未真机验收）` | 分支 `e/ec014-ui-wip` @ `8c98c4c72`（五页导航/双主题/宠物迁移/长会话分页与恢复，合入 D `12ad487dc`；旧壳测试 86 项未修、真机公网未验） |
 | `Dsh ZhiYao EC0.13 · B16（测试包，未真机验收）` | 分支 `e/ec013-integration`（在 B15 上集成 zy-control-v1 Chat 控制链、任务状态与独立 Work/标准 Work peer 隔离修复） |
 | `Dsh ZhiYao EC0.12 · B14（测试包，未真机验收）` | 分支 `e/zy-core-ec012` @ `bf3c8f70f`（Build13 固定基线 + D 统一人格/Work 独立选模/Full 核心保护；唯一 MemOS） |

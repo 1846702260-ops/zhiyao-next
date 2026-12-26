@@ -210,8 +210,8 @@ def main():
     check("AppInfo.shortName/wordmark = 知遥",
           "static const shortName = '知遥';" in app_info and "static const wordmark = shortName;" in app_info)
     check("展示版本 = 2.1.0-EC0.14", "defaultValue: '2.1.0-EC0.14'" in app_info)
-    check("原生数字版本仍为 2.1.0+18（不带展示后缀）", "defaultValue: '2.1.0+18'" in app_info)
-    check("pubspec 版本与 AppInfo 一致（2.1.0+18）", "version: 2.1.0+18" in read(ROOT / "app" / "pubspec.yaml"))
+    check("原生数字版本仍为 2.1.0+19（不带展示后缀）", "defaultValue: '2.1.0+19'" in app_info)
+    check("pubspec 版本与 AppInfo 一致（2.1.0+19）", "version: 2.1.0+19" in read(ROOT / "app" / "pubspec.yaml"))
     # 官方渠道页必须说清「这是二创构建，不是官方渠道发的」，否则等于冒充官方
     channels = read(ROOT / "app" / "lib" / "ui" / "onboarding" / "official_channels_page.dart")
     check("官方渠道页有本仓二创说明", "shellOfficialForkNote" in channels,
