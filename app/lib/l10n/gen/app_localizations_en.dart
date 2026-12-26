@@ -14165,6 +14165,248 @@ class L10nEn extends L10n {
   String get fileSharingErrorFailed => 'Operation didn\'t finish. Check engine status and logs.';
 
   @override
+  String get zyNoHostTitle => 'Host not connected';
+
+  @override
+  String get zyNoHostHint => 'Connect to the ZhiYao host to read the feed, ideas and goals.';
+
+  @override
+  String get zyUnsupportedTitle => 'This host does not provide the growth service';
+
+  @override
+  String get zyUnsupportedHint => 'Update or start a host that supports zy-life/1.';
+
+  @override
+  String get zyLoadFailedTitle => 'Could not load';
+
+  @override
+  String zyLoadFailedHint(String message) {
+    return 'Could not read from the host: $message';
+  }
+
+  @override
+  String zyActionFailed(String message) {
+    return 'Action failed: $message';
+  }
+
+  @override
+  String get zyRetry => 'Retry';
+
+  @override
+  String get zyLoadMore => 'Load more';
+
+  @override
+  String get zyLoadMoreFailed => 'Could not load more; tap to retry';
+
+  @override
+  String get zyRefresh => 'Refresh';
+
+  @override
+  String get zySave => 'Save';
+
+  @override
+  String get zyFeedEmpty => 'No feed items yet';
+
+  @override
+  String get zyFeedEmptyHint =>
+      'Tap Explore now to let ZhiYao run one round from your instruction. Nothing is invented when there is no content.';
+
+  @override
+  String get zyFeedInstructionNote => 'Used for the next autonomous exploration; existing items stay unchanged.';
+
+  @override
+  String get zyFeedInstructionSaved => 'Instruction saved; it applies to the next run';
+
+  @override
+  String get zyFeedInstructionConflict => 'The instruction was updated elsewhere and reloaded. Please save again.';
+
+  @override
+  String get zyFeedExplore => 'Explore now';
+
+  @override
+  String get zyFeedExploring => 'Exploring…';
+
+  @override
+  String zyFeedExploreDone(int n) {
+    return 'Exploration finished with $n new items';
+  }
+
+  @override
+  String get zyFeedExploreEmpty => 'Exploration finished with nothing new';
+
+  @override
+  String get zyFeedExploreBusy => 'An exploration is already running; check again soon';
+
+  @override
+  String zyFeedExploreFailed(String message) {
+    return 'Exploration failed: $message';
+  }
+
+  @override
+  String get zyFeedLike => 'Helpful';
+
+  @override
+  String get zyFeedDislike => 'Not interested';
+
+  @override
+  String get zyFeedToIdea => 'Save as idea';
+
+  @override
+  String get zyFeedToIdeaAlready => 'Already an idea';
+
+  @override
+  String get zyFeedToIdeaDone => 'Saved as an idea';
+
+  @override
+  String get zyFeedSource => 'Open source';
+
+  @override
+  String zyFeedWhy(String text) {
+    return 'Why shown: $text';
+  }
+
+  @override
+  String get zyFeedVerified => 'Verified';
+
+  @override
+  String get zyFeedUnverified => 'Unverified';
+
+  @override
+  String get zyFeedRumor => 'Rumor';
+
+  @override
+  String get zyFeedCorrected => 'Corrected';
+
+  @override
+  String get zyFeedBackground => 'Background';
+
+  @override
+  String get zyFeedTimeUnknown => 'Date unknown';
+
+  @override
+  String zyFeedPrevious(String title) {
+    return 'Before correction: $title';
+  }
+
+  @override
+  String get zyIdeaNewHint => 'Note an idea…';
+
+  @override
+  String get zyIdeaAdd => 'Add';
+
+  @override
+  String get zyIdeaAdded => 'Idea added';
+
+  @override
+  String get zyIdeaStatusOpen => 'Open';
+
+  @override
+  String get zyIdeaStatusAdopted => 'Adopted';
+
+  @override
+  String get zyIdeaStatusParked => 'Parked';
+
+  @override
+  String get zyIdeaStatusConverted => 'Converted';
+
+  @override
+  String get zyIdeaStatusArchived => 'Archived';
+
+  @override
+  String get zyIdeaFromFeed => 'From feed';
+
+  @override
+  String get zyIdeaToGoal => 'Turn into goal';
+
+  @override
+  String get zyIdeaToGoalDone => 'Turned into a goal';
+
+  @override
+  String get zyIdeaConvertedGoal => 'Turned into a goal';
+
+  @override
+  String get zyIdeaConvertedWork => 'Sent to work';
+
+  @override
+  String get zyIdeaConverted => 'Converted';
+
+  @override
+  String get zyIdeasEmptyHint => 'Save a feed item as an idea, or note your first one above.';
+
+  @override
+  String get zyGoalTitleHint => 'Goal title, e.g. run three times a week';
+
+  @override
+  String get zyGoalAdd => 'Create';
+
+  @override
+  String get zyGoalCreated => 'Goal created';
+
+  @override
+  String get zyGoalStagePlanned => 'Planned';
+
+  @override
+  String get zyGoalStageInProgress => 'In progress';
+
+  @override
+  String get zyGoalStageReview => 'In review';
+
+  @override
+  String get zyGoalStageDone => 'Done';
+
+  @override
+  String get zyGoalStageBlocked => 'Blocked';
+
+  @override
+  String get zyGoalPhaseActive => 'Active';
+
+  @override
+  String get zyGoalPhasePaused => 'Paused';
+
+  @override
+  String get zyGoalPhaseCompleted => 'Completed';
+
+  @override
+  String zyGoalNextStep(String text) {
+    return 'Next: $text';
+  }
+
+  @override
+  String zyGoalEvidence(int count) {
+    return '$count evidence';
+  }
+
+  @override
+  String get zyGoalFromIdea => 'From an idea';
+
+  @override
+  String get zyGoalHasWork => 'Work linked';
+
+  @override
+  String get zyGoalPause => 'Pause';
+
+  @override
+  String get zyGoalResume => 'Resume';
+
+  @override
+  String get zyGoalComplete => 'Complete';
+
+  @override
+  String get zyGoalPaused => 'Goal paused';
+
+  @override
+  String get zyGoalResumed => 'Goal resumed';
+
+  @override
+  String get zyGoalCompleted => 'Goal completed';
+
+  @override
+  String get zyGoalsEmptyHint => 'Create your first goal above, or convert an idea from the Ideas page.';
+
+  @override
+  String get zyGoalImportant => 'Important';
+
+  @override
   String get harmonyUnknownResults =>
       'Some tool calls were interrupted with unknown outcomes (they may have run). Review them before using tools again.';
 
@@ -18772,7 +19014,7 @@ class L10nEn extends L10n {
   String get homeIdeasEmpty => 'No ideas yet';
 
   @override
-  String get homeGoalsEmpty => 'This conversation has no goal yet';
+  String get homeGoalsEmpty => 'No goals yet';
 
   @override
   String get homeGoalsHint => 'Use /goal to give Work a clear goal.';

@@ -1,42 +1,120 @@
-import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../state/chat_state.dart';
-import '../../state/home_tabs_state.dart';
-import '../../state/safe_mode_state.dart' show repairDraftProvider;
-import '../../state/sessions_state.dart';
+import '../../state/zy_life_state.dart';
+import '../../zy_life/zy_life_api.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'zy_growth_widgets.dart';
 
-/// 目标：大标题、追踪区（状态标识、勾选框、目标标题、进展摘要、更多菜单）
-/// 与创建目标分类。读取当前工作会话的真实 goal projection；没有会话/目标时
-/// 给出明确空态，不生成假目标。
-class GoalsPage extends ConsumerWidget {
+/// 目标：大标题 + 创建目标 + 开放式列表（细分割线）。
+/// 数据来自宿主 `/dsh-go/v1/zy/goals`；空态与错误态按服务实际状态显示。
+class GoalsPage extends ConsumerStatefulWidget {
   const GoalsPage({super.key, this.onOpenLeft});
 
   final VoidCallback? onOpenLeft;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<GoalsPage> createState() => _GoalsPageState();
+}
+
+class _GoalsPageState extends ConsumerState<GoalsPage> {
+  final _title = TextEditingController();
+  final _busy = <String>{};
+  String _category = 'other';
+  bool _creating = false;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  Future<void> _retry() async {
+    ref.invalidate(zyLifeCatalogProvider);
+    ref.invalidate(zyGoalsProvider);
+    try {
+      await ref.read(zyGoalsProvider.future);
+    } catch (_) {
+      // Shown by the provider's error state.
+    }
+  }
+
+  Future<void> _refresh() async {
+    await ref.read(zyGoalsProvider.notifier).refresh();
+  }
+
+  Future<void> _createGoal() async {
+    final title = _title.text.trim();
+    if (title.isEmpty || _creating) return;
+    setState(() => _creating = true);
+    try {
+      await ref.read(zyLifeActionsProvider).createGoal(title, category: _category);
+      if (!mounted) return;
+      _title.clear();
+      showZySnack(context, context.l10n.zyGoalCreated);
+    } catch (error) {
+      if (!mounted) return;
+      showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
+  }
+
+  Future<void> _goalAction(ZyGoal goal, String action) async {
+    if (_busy.contains(goal.id)) return;
+    setState(() => _busy.add(goal.id));
+    final l = context.l10n;
+    try {
+      await ref.read(zyLifeActionsProvider).goalAction(goal.id, action);
+      if (!mounted) return;
+      showZySnack(
+        context,
+        switch (action) {
+          'pause' => l.zyGoalPaused,
+          'resume' => l.zyGoalResumed,
+          'complete' => l.zyGoalCompleted,
+          _ => l.zyGoalResumed,
+        },
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showZySnack(context, l.zyActionFailed(zyActionErrorMessage(context, error)));
+    } finally {
+      if (mounted) setState(() => _busy.remove(goal.id));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l = context.l10n;
     final theme = Theme.of(context);
-    final sessionId = ref.watch(currentSessionProvider);
+    final colors = DshColors.of(context);
+    final async = ref.watch(zyGoalsProvider);
+    final unavailable = async.hasError && !async.hasValue;
+    final categories = [
+      ('study', l.homeGoalCatStudy, 'home-goal-cat-study'),
+      ('work', l.homeGoalCatWork, 'home-goal-cat-work'),
+      ('health', l.homeGoalCatHealth, 'home-goal-cat-health'),
+      ('finance', l.homeGoalCatFinance, 'home-goal-cat-finance'),
+      ('other', l.homeGoalCatCustom, 'home-goal-cat-custom'),
+    ];
     return Scaffold(
       key: const ValueKey('home-goals-page'),
       backgroundColor: Colors.transparent,
-      body: SafeArea(
-        bottom: false,
+      body: RefreshIndicator(
+        onRefresh: _refresh,
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
           children: [
             Row(
               children: [
-                if (onOpenLeft != null)
+                if (widget.onOpenLeft != null)
                   IconButton(
                     key: const ValueKey('home-goals-menu'),
-                    onPressed: onOpenLeft,
+                    onPressed: widget.onOpenLeft,
                     icon: const Icon(Icons.menu),
                     tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
                   ),
@@ -46,205 +124,268 @@ class GoalsPage extends ConsumerWidget {
                     style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
+                ZyRefreshButton(
+                  key: const ValueKey('home-goals-refresh'),
+                  busy: async.isLoading && async.hasValue,
+                  onPressed: _refresh,
+                ),
               ],
             ),
-            const SizedBox(height: 18),
-            if (sessionId == null) _empty(context, ref, l) else _GoalView(sessionId: sessionId),
-            const SizedBox(height: 22),
-            _CreateGoal(ref: ref),
+            const SizedBox(height: 8),
+            if (unavailable)
+              ZyLifeErrorView(error: async.error!, onRetry: _retry)
+            else ...[
+              Text(
+                l.homeGoalsCreate,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: colors.textTertiary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('home-goals-title'),
+                controller: _title,
+                enabled: !_creating,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _createGoal(),
+                decoration: InputDecoration(
+                  hintText: l.zyGoalTitleHint,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: AppShape.radiusLg,
+                    borderSide: BorderSide(color: theme.dividerColor.withValues(alpha: 0.5), width: 0.5),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: AppShape.radiusLg,
+                    borderSide: BorderSide(color: theme.dividerColor.withValues(alpha: 0.5), width: 0.5),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (value, label, key) in categories)
+                    ChoiceChip(
+                      key: ValueKey(key),
+                      label: Text(label),
+                      selected: _category == value,
+                      onSelected: _creating ? null : (_) => setState(() => _category = value),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  key: const ValueKey('home-goals-create'),
+                  onPressed: _creating ? null : _createGoal,
+                  icon: _creating
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(AppIcons.goal, size: 17),
+                  label: Text(l.zyGoalAdd),
+                ),
+              ),
+              const SizedBox(height: 18),
+              ZyLifeListBody<ZyGoal>(
+                async: async,
+                onRetry: _retry,
+                loadingKey: const ValueKey('zy-goals-loading'),
+                emptyKey: const ValueKey('zy-goals-empty'),
+                emptyTitle: l.homeGoalsEmpty,
+                emptyHint: l.zyGoalsEmptyHint,
+                onLoadMore: () => ref.read(zyGoalsProvider.notifier).loadMore(),
+                itemBuilder: (context, items) => [
+                  for (final goal in items)
+                    _GoalRow(
+                      goal: goal,
+                      busy: _busy.contains(goal.id),
+                      onPause: () => _goalAction(goal, 'pause'),
+                      onResume: () => _goalAction(goal, 'resume'),
+                      onComplete: () => _goalAction(goal, 'complete'),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _empty(BuildContext context, WidgetRef ref, L10n l) {
-    final colors = DshColors.of(context);
-    return Padding(
-      key: const ValueKey('home-goals-empty'),
-      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 12),
-      child: Column(
-        children: [
-          Text(l.homeGoalsEmpty, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Text(
-            l.homeGoalsHint,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-          ),
-          const SizedBox(height: 18),
-          OutlinedButton.icon(
-            key: const ValueKey('home-goals-open-work'),
-            onPressed: () => ref.read(homeTabProvider.notifier).select(HomeTab.chat),
-            icon: const Icon(AppIcons.newChat, size: 18),
-            label: Text(l.homeGoalsOpenWork),
-          ),
-        ],
       ),
     );
   }
 }
 
-class _GoalView extends ConsumerWidget {
-  const _GoalView({required this.sessionId});
+class _GoalRow extends StatelessWidget {
+  const _GoalRow({
+    required this.goal,
+    required this.busy,
+    required this.onPause,
+    required this.onResume,
+    required this.onComplete,
+  });
 
-  final String sessionId;
+  final ZyGoal goal;
+  final bool busy;
+  final VoidCallback onPause;
+  final VoidCallback onResume;
+  final VoidCallback onComplete;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l = context.l10n;
     final theme = Theme.of(context);
-    final goal = ref.watch(chatProvider(sessionId).select((s) => s.goal));
-    if (goal == null) {
-      return ExportableGoalsEmpty(
-        l: l,
-        onOpen: () => ref.read(homeTabProvider.notifier).select(HomeTab.chat),
-      );
-    }
-    final g = goal.goal;
     final colors = DshColors.of(context);
-    final phase = switch (g.phase) {
-      GoalPhase.active => l.homeGoalsActive,
-      GoalPhase.paused => l.homeGoalsPaused,
-      GoalPhase.blocked => l.homeGoalsBlocked,
-      GoalPhase.complete => l.homeGoalsComplete,
-    };
-    final done = g.phase == GoalPhase.complete;
+    final done = goal.phase == 'completed';
+    final paused = goal.phase == 'paused';
     return Column(
+      key: ValueKey('zy-goal-item-${goal.id}'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: Icon(done ? AppIcons.checkboxOn : AppIcons.checkboxOff, size: 20, color: colors.textTertiary),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: SelectableText(
-                g.objective,
-                key: const ValueKey('home-goal-objective'),
-                style: theme.textTheme.bodyLarge,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(
+                      done ? AppIcons.checkboxOn : AppIcons.checkboxOff,
+                      size: 20,
+                      color: done ? theme.colorScheme.primary : colors.textTertiary,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                goal.title,
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                  decoration: done ? TextDecoration.lineThrough : null,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              zyGoalPhaseLabel(l, goal.phase),
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: done
+                                    ? colors.textTertiary
+                                    : paused
+                                    ? colors.warning
+                                    : theme.colorScheme.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            ZyTag(label: zyGoalStageLabel(l, goal.stage)),
+                            ZyTag(label: zyGoalCategoryLabel(l, goal.category)),
+                            if (goal.sourceKind == 'idea') ZyTag(label: l.zyGoalFromIdea),
+                            if (goal.workTaskId != null) ZyTag(label: l.zyGoalHasWork),
+                            if (goal.important) ZyTag(label: l.zyGoalImportant),
+                          ],
+                        ),
+                        if (goal.description.trim().isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            goal.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                        if (goal.nextStep.trim().isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            l.zyGoalNextStep(goal.nextStep),
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                        if (goal.latestEvidence != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            goal.latestEvidence!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Text(
+                              l.zyGoalEvidence(goal.evidenceCount),
+                              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                            ),
+                            const Spacer(),
+                            if (!done && !paused)
+                              _GoalAction(
+                                key: ValueKey('home-goal-pause-${goal.id}'),
+                                label: l.zyGoalPause,
+                                onPressed: busy ? null : onPause,
+                              ),
+                            if (!done && !paused)
+                              _GoalAction(
+                                key: ValueKey('home-goal-complete-${goal.id}'),
+                                label: l.zyGoalComplete,
+                                onPressed: busy ? null : onComplete,
+                              ),
+                            if (paused)
+                              _GoalAction(
+                                key: ValueKey('home-goal-resume-${goal.id}'),
+                                label: l.zyGoalResume,
+                                onPressed: busy ? null : onResume,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ),
-            PopupMenuButton<String>(
-              key: const ValueKey('home-goals-more'),
-              tooltip: l.homeGoalsMore,
-              icon: Icon(AppIcons.more, size: 20, color: colors.textTertiary),
-              onSelected: (_) => ref.read(homeTabProvider.notifier).select(HomeTab.chat),
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  key: const ValueKey('home-goals-open-in-work'),
-                  value: 'work',
-                  child: Text(l.homeGoalsOpenInWork),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Icon(AppIcons.goal, size: 16, color: theme.colorScheme.primary),
-            const SizedBox(width: 6),
-            Text(phase, style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary)),
-            const Spacer(),
-            Text(
-              g.maxGoalRounds > 0
-                  ? l.chatGoalRoundLimit(goal.roundsStarted, g.maxGoalRounds)
-                  : l.chatGoalRound(goal.roundsStarted),
-              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-            ),
-          ],
-        ),
-        if (g.blockedReason case final blocked?) ...[
-          const SizedBox(height: 8),
-          Text(blocked.message, style: theme.textTheme.bodySmall?.copyWith(color: colors.warning)),
-        ],
-        const SizedBox(height: 10),
         Divider(height: 1, thickness: 0.5, color: theme.dividerColor.withValues(alpha: 0.35)),
       ],
     );
   }
 }
 
-/// 创建目标分类：把 `/goal <分类>：` 写进工作草稿并切到工作页（真实入口，不自动发送）。
-class _CreateGoal extends StatelessWidget {
-  const _CreateGoal({required this.ref});
+class _GoalAction extends StatelessWidget {
+  const _GoalAction({super.key, required this.label, required this.onPressed});
 
-  final WidgetRef ref;
+  final String label;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final l = context.l10n;
     final theme = Theme.of(context);
-    final colors = DshColors.of(context);
-    final cats = [
-      (l.homeGoalCatStudy, 'home-goal-cat-study'),
-      (l.homeGoalCatWork, 'home-goal-cat-work'),
-      (l.homeGoalCatHealth, 'home-goal-cat-health'),
-      (l.homeGoalCatFinance, 'home-goal-cat-finance'),
-      (l.homeGoalCatCustom, 'home-goal-cat-custom'),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          l.homeGoalsCreate,
-          style: theme.textTheme.titleSmall?.copyWith(color: colors.textTertiary, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final (label, key) in cats)
-              ActionChip(
-                key: ValueKey(key),
-                label: Text(label),
-                onPressed: () {
-                  ref.read(repairDraftProvider.notifier).request('/goal $label：');
-                  ref.read(homeTabProvider.notifier).select(HomeTab.chat);
-                },
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class ExportableGoalsEmpty extends StatelessWidget {
-  const ExportableGoalsEmpty({super.key, required this.l, required this.onOpen});
-
-  final L10n l;
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = DshColors.of(context);
-    return Padding(
-      key: const ValueKey('home-goals-empty'),
-      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 12),
-      child: Column(
-        children: [
-          Text(l.homeGoalsEmpty, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Text(
-            l.homeGoalsHint,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-          ),
-          const SizedBox(height: 18),
-          OutlinedButton.icon(
-            key: const ValueKey('home-goals-open-work'),
-            onPressed: onOpen,
-            icon: Icon(AppIcons.newChat, size: 18),
-            label: Text(l.homeGoalsOpenWork),
-          ),
-        ],
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: DshColors.of(context).textTertiary,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        minimumSize: const Size(0, 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: theme.textTheme.labelMedium,
       ),
+      child: Text(label),
     );
   }
 }

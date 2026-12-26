@@ -24864,6 +24864,456 @@ abstract class L10n {
   /// **'操作未完成，请查看引擎状态和日志。'**
   String get fileSharingErrorFailed;
 
+  /// No description provided for @zyNoHostTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'未连接宿主'**
+  String get zyNoHostTitle;
+
+  /// No description provided for @zyNoHostHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接知遥宿主后才能读取动态、点子与目标。'**
+  String get zyNoHostHint;
+
+  /// No description provided for @zyUnsupportedTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前宿主未提供自主成长服务'**
+  String get zyUnsupportedTitle;
+
+  /// No description provided for @zyUnsupportedHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'请升级或启动带 zy-life/1 能力的知遥宿主。'**
+  String get zyUnsupportedHint;
+
+  /// No description provided for @zyLoadFailedTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'读取失败'**
+  String get zyLoadFailedTitle;
+
+  /// No description provided for @zyLoadFailedHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'未能从宿主读取数据：{message}'**
+  String zyLoadFailedHint(String message);
+
+  /// No description provided for @zyActionFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'操作失败：{message}'**
+  String zyActionFailed(String message);
+
+  /// No description provided for @zyRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试'**
+  String get zyRetry;
+
+  /// No description provided for @zyLoadMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'加载更多'**
+  String get zyLoadMore;
+
+  /// No description provided for @zyLoadMoreFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'加载更多失败，点击重试'**
+  String get zyLoadMoreFailed;
+
+  /// No description provided for @zyRefresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新'**
+  String get zyRefresh;
+
+  /// No description provided for @zySave.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存'**
+  String get zySave;
+
+  /// No description provided for @zyFeedEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有动态'**
+  String get zyFeedEmpty;
+
+  /// No description provided for @zyFeedEmptyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'点「立即探索」让知遥按指令主动找一轮；没有内容时保持真实空态，不生成假动态。'**
+  String get zyFeedEmptyHint;
+
+  /// No description provided for @zyFeedInstructionNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存后用于下一次自主探索，历史动态保持不变。'**
+  String get zyFeedInstructionNote;
+
+  /// No description provided for @zyFeedInstructionSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'指令已保存，将在下一版动态生效'**
+  String get zyFeedInstructionSaved;
+
+  /// No description provided for @zyFeedInstructionConflict.
+  ///
+  /// In zh, this message translates to:
+  /// **'指令已被其他操作更新，已刷新为最新内容，请再保存一次'**
+  String get zyFeedInstructionConflict;
+
+  /// No description provided for @zyFeedExplore.
+  ///
+  /// In zh, this message translates to:
+  /// **'立即探索'**
+  String get zyFeedExplore;
+
+  /// No description provided for @zyFeedExploring.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在探索…'**
+  String get zyFeedExploring;
+
+  /// No description provided for @zyFeedExploreDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'探索完成，新增 {n} 条动态'**
+  String zyFeedExploreDone(int n);
+
+  /// No description provided for @zyFeedExploreEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'探索完成，本轮没有新的动态'**
+  String get zyFeedExploreEmpty;
+
+  /// No description provided for @zyFeedExploreBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'已有探索正在进行，请稍后再看'**
+  String get zyFeedExploreBusy;
+
+  /// No description provided for @zyFeedExploreFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'探索失败：{message}'**
+  String zyFeedExploreFailed(String message);
+
+  /// No description provided for @zyFeedLike.
+  ///
+  /// In zh, this message translates to:
+  /// **'有用'**
+  String get zyFeedLike;
+
+  /// No description provided for @zyFeedDislike.
+  ///
+  /// In zh, this message translates to:
+  /// **'不感兴趣'**
+  String get zyFeedDislike;
+
+  /// No description provided for @zyFeedToIdea.
+  ///
+  /// In zh, this message translates to:
+  /// **'转成点子'**
+  String get zyFeedToIdea;
+
+  /// No description provided for @zyFeedToIdeaAlready.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转成点子'**
+  String get zyFeedToIdeaAlready;
+
+  /// No description provided for @zyFeedToIdeaDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转成点子'**
+  String get zyFeedToIdeaDone;
+
+  /// No description provided for @zyFeedSource.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看来源'**
+  String get zyFeedSource;
+
+  /// No description provided for @zyFeedWhy.
+  ///
+  /// In zh, this message translates to:
+  /// **'为什么推荐：{text}'**
+  String zyFeedWhy(String text);
+
+  /// No description provided for @zyFeedVerified.
+  ///
+  /// In zh, this message translates to:
+  /// **'已核实'**
+  String get zyFeedVerified;
+
+  /// No description provided for @zyFeedUnverified.
+  ///
+  /// In zh, this message translates to:
+  /// **'未核实'**
+  String get zyFeedUnverified;
+
+  /// No description provided for @zyFeedRumor.
+  ///
+  /// In zh, this message translates to:
+  /// **'传闻'**
+  String get zyFeedRumor;
+
+  /// No description provided for @zyFeedCorrected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已更正'**
+  String get zyFeedCorrected;
+
+  /// No description provided for @zyFeedBackground.
+  ///
+  /// In zh, this message translates to:
+  /// **'背景资料'**
+  String get zyFeedBackground;
+
+  /// No description provided for @zyFeedTimeUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'时间未确认'**
+  String get zyFeedTimeUnknown;
+
+  /// No description provided for @zyFeedPrevious.
+  ///
+  /// In zh, this message translates to:
+  /// **'更正前：{title}'**
+  String zyFeedPrevious(String title);
+
+  /// No description provided for @zyIdeaNewHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'记一个点子…'**
+  String get zyIdeaNewHint;
+
+  /// No description provided for @zyIdeaAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加'**
+  String get zyIdeaAdd;
+
+  /// No description provided for @zyIdeaAdded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已添加点子'**
+  String get zyIdeaAdded;
+
+  /// No description provided for @zyIdeaStatusOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'待考虑'**
+  String get zyIdeaStatusOpen;
+
+  /// No description provided for @zyIdeaStatusAdopted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已采纳'**
+  String get zyIdeaStatusAdopted;
+
+  /// No description provided for @zyIdeaStatusParked.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂存'**
+  String get zyIdeaStatusParked;
+
+  /// No description provided for @zyIdeaStatusConverted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转化'**
+  String get zyIdeaStatusConverted;
+
+  /// No description provided for @zyIdeaStatusArchived.
+  ///
+  /// In zh, this message translates to:
+  /// **'已归档'**
+  String get zyIdeaStatusArchived;
+
+  /// No description provided for @zyIdeaFromFeed.
+  ///
+  /// In zh, this message translates to:
+  /// **'来自动态'**
+  String get zyIdeaFromFeed;
+
+  /// No description provided for @zyIdeaToGoal.
+  ///
+  /// In zh, this message translates to:
+  /// **'转成目标'**
+  String get zyIdeaToGoal;
+
+  /// No description provided for @zyIdeaToGoalDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转成目标'**
+  String get zyIdeaToGoalDone;
+
+  /// No description provided for @zyIdeaConvertedGoal.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转成目标'**
+  String get zyIdeaConvertedGoal;
+
+  /// No description provided for @zyIdeaConvertedWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'已交给工作'**
+  String get zyIdeaConvertedWork;
+
+  /// No description provided for @zyIdeaConverted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转化'**
+  String get zyIdeaConverted;
+
+  /// No description provided for @zyIdeasEmptyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在动态里点「转成点子」，或在上方记下第一个点子。'**
+  String get zyIdeasEmptyHint;
+
+  /// No description provided for @zyGoalTitleHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标标题，例如：每周跑步三次'**
+  String get zyGoalTitleHint;
+
+  /// No description provided for @zyGoalAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'创建'**
+  String get zyGoalAdd;
+
+  /// No description provided for @zyGoalCreated.
+  ///
+  /// In zh, this message translates to:
+  /// **'已创建目标'**
+  String get zyGoalCreated;
+
+  /// No description provided for @zyGoalStagePlanned.
+  ///
+  /// In zh, this message translates to:
+  /// **'计划中'**
+  String get zyGoalStagePlanned;
+
+  /// No description provided for @zyGoalStageInProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'进行中'**
+  String get zyGoalStageInProgress;
+
+  /// No description provided for @zyGoalStageReview.
+  ///
+  /// In zh, this message translates to:
+  /// **'复核中'**
+  String get zyGoalStageReview;
+
+  /// No description provided for @zyGoalStageDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get zyGoalStageDone;
+
+  /// No description provided for @zyGoalStageBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'受阻'**
+  String get zyGoalStageBlocked;
+
+  /// No description provided for @zyGoalPhaseActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'进行中'**
+  String get zyGoalPhaseActive;
+
+  /// No description provided for @zyGoalPhasePaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停'**
+  String get zyGoalPhasePaused;
+
+  /// No description provided for @zyGoalPhaseCompleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get zyGoalPhaseCompleted;
+
+  /// No description provided for @zyGoalNextStep.
+  ///
+  /// In zh, this message translates to:
+  /// **'下一步：{text}'**
+  String zyGoalNextStep(String text);
+
+  /// No description provided for @zyGoalEvidence.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条证据'**
+  String zyGoalEvidence(int count);
+
+  /// No description provided for @zyGoalFromIdea.
+  ///
+  /// In zh, this message translates to:
+  /// **'来自点子'**
+  String get zyGoalFromIdea;
+
+  /// No description provided for @zyGoalHasWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'已交 Work'**
+  String get zyGoalHasWork;
+
+  /// No description provided for @zyGoalPause.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停'**
+  String get zyGoalPause;
+
+  /// No description provided for @zyGoalResume.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复'**
+  String get zyGoalResume;
+
+  /// No description provided for @zyGoalComplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'完成'**
+  String get zyGoalComplete;
+
+  /// No description provided for @zyGoalPaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停目标'**
+  String get zyGoalPaused;
+
+  /// No description provided for @zyGoalResumed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已恢复目标'**
+  String get zyGoalResumed;
+
+  /// No description provided for @zyGoalCompleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成目标'**
+  String get zyGoalCompleted;
+
+  /// No description provided for @zyGoalsEmptyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在上方创建第一个目标，或到点子页把点子转成目标。'**
+  String get zyGoalsEmptyHint;
+
+  /// No description provided for @zyGoalImportant.
+  ///
+  /// In zh, this message translates to:
+  /// **'重要'**
+  String get zyGoalImportant;
+
   /// No description provided for @harmonyUnknownResults.
   ///
   /// In zh, this message translates to:
@@ -33045,7 +33495,7 @@ abstract class L10n {
   /// No description provided for @homeGoalsEmpty.
   ///
   /// In zh, this message translates to:
-  /// **'当前会话还没有目标'**
+  /// **'还没有目标'**
   String get homeGoalsEmpty;
 
   /// No description provided for @homeGoalsHint.

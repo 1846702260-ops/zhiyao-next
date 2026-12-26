@@ -22,7 +22,7 @@
   "homeGoalsOpenInWork": "在工作页查看",
   "homeFeedEmpty": "暂时没有新动态",
   "homeIdeasEmpty": "暂时没有点子",
-  "homeGoalsEmpty": "当前会话还没有目标",
+  "homeGoalsEmpty": "还没有目标",
   "homeGoalsHint": "用 /goal 给工作定一个明确目标。",
   "homeGoalsOpenWork": "去工作设置目标",
   "homeGoalsActive": "进行中",

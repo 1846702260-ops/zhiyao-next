@@ -13505,6 +13505,247 @@ class L10nZh extends L10n {
   String get fileSharingErrorFailed => '操作未完成，请查看引擎状态和日志。';
 
   @override
+  String get zyNoHostTitle => '未连接宿主';
+
+  @override
+  String get zyNoHostHint => '连接知遥宿主后才能读取动态、点子与目标。';
+
+  @override
+  String get zyUnsupportedTitle => '当前宿主未提供自主成长服务';
+
+  @override
+  String get zyUnsupportedHint => '请升级或启动带 zy-life/1 能力的知遥宿主。';
+
+  @override
+  String get zyLoadFailedTitle => '读取失败';
+
+  @override
+  String zyLoadFailedHint(String message) {
+    return '未能从宿主读取数据：$message';
+  }
+
+  @override
+  String zyActionFailed(String message) {
+    return '操作失败：$message';
+  }
+
+  @override
+  String get zyRetry => '重试';
+
+  @override
+  String get zyLoadMore => '加载更多';
+
+  @override
+  String get zyLoadMoreFailed => '加载更多失败，点击重试';
+
+  @override
+  String get zyRefresh => '刷新';
+
+  @override
+  String get zySave => '保存';
+
+  @override
+  String get zyFeedEmpty => '还没有动态';
+
+  @override
+  String get zyFeedEmptyHint => '点「立即探索」让知遥按指令主动找一轮；没有内容时保持真实空态，不生成假动态。';
+
+  @override
+  String get zyFeedInstructionNote => '保存后用于下一次自主探索，历史动态保持不变。';
+
+  @override
+  String get zyFeedInstructionSaved => '指令已保存，将在下一版动态生效';
+
+  @override
+  String get zyFeedInstructionConflict => '指令已被其他操作更新，已刷新为最新内容，请再保存一次';
+
+  @override
+  String get zyFeedExplore => '立即探索';
+
+  @override
+  String get zyFeedExploring => '正在探索…';
+
+  @override
+  String zyFeedExploreDone(int n) {
+    return '探索完成，新增 $n 条动态';
+  }
+
+  @override
+  String get zyFeedExploreEmpty => '探索完成，本轮没有新的动态';
+
+  @override
+  String get zyFeedExploreBusy => '已有探索正在进行，请稍后再看';
+
+  @override
+  String zyFeedExploreFailed(String message) {
+    return '探索失败：$message';
+  }
+
+  @override
+  String get zyFeedLike => '有用';
+
+  @override
+  String get zyFeedDislike => '不感兴趣';
+
+  @override
+  String get zyFeedToIdea => '转成点子';
+
+  @override
+  String get zyFeedToIdeaAlready => '已转成点子';
+
+  @override
+  String get zyFeedToIdeaDone => '已转成点子';
+
+  @override
+  String get zyFeedSource => '查看来源';
+
+  @override
+  String zyFeedWhy(String text) {
+    return '为什么推荐：$text';
+  }
+
+  @override
+  String get zyFeedVerified => '已核实';
+
+  @override
+  String get zyFeedUnverified => '未核实';
+
+  @override
+  String get zyFeedRumor => '传闻';
+
+  @override
+  String get zyFeedCorrected => '已更正';
+
+  @override
+  String get zyFeedBackground => '背景资料';
+
+  @override
+  String get zyFeedTimeUnknown => '时间未确认';
+
+  @override
+  String zyFeedPrevious(String title) {
+    return '更正前：$title';
+  }
+
+  @override
+  String get zyIdeaNewHint => '记一个点子…';
+
+  @override
+  String get zyIdeaAdd => '添加';
+
+  @override
+  String get zyIdeaAdded => '已添加点子';
+
+  @override
+  String get zyIdeaStatusOpen => '待考虑';
+
+  @override
+  String get zyIdeaStatusAdopted => '已采纳';
+
+  @override
+  String get zyIdeaStatusParked => '已暂存';
+
+  @override
+  String get zyIdeaStatusConverted => '已转化';
+
+  @override
+  String get zyIdeaStatusArchived => '已归档';
+
+  @override
+  String get zyIdeaFromFeed => '来自动态';
+
+  @override
+  String get zyIdeaToGoal => '转成目标';
+
+  @override
+  String get zyIdeaToGoalDone => '已转成目标';
+
+  @override
+  String get zyIdeaConvertedGoal => '已转成目标';
+
+  @override
+  String get zyIdeaConvertedWork => '已交给工作';
+
+  @override
+  String get zyIdeaConverted => '已转化';
+
+  @override
+  String get zyIdeasEmptyHint => '在动态里点「转成点子」，或在上方记下第一个点子。';
+
+  @override
+  String get zyGoalTitleHint => '目标标题，例如：每周跑步三次';
+
+  @override
+  String get zyGoalAdd => '创建';
+
+  @override
+  String get zyGoalCreated => '已创建目标';
+
+  @override
+  String get zyGoalStagePlanned => '计划中';
+
+  @override
+  String get zyGoalStageInProgress => '进行中';
+
+  @override
+  String get zyGoalStageReview => '复核中';
+
+  @override
+  String get zyGoalStageDone => '已完成';
+
+  @override
+  String get zyGoalStageBlocked => '受阻';
+
+  @override
+  String get zyGoalPhaseActive => '进行中';
+
+  @override
+  String get zyGoalPhasePaused => '已暂停';
+
+  @override
+  String get zyGoalPhaseCompleted => '已完成';
+
+  @override
+  String zyGoalNextStep(String text) {
+    return '下一步：$text';
+  }
+
+  @override
+  String zyGoalEvidence(int count) {
+    return '$count 条证据';
+  }
+
+  @override
+  String get zyGoalFromIdea => '来自点子';
+
+  @override
+  String get zyGoalHasWork => '已交 Work';
+
+  @override
+  String get zyGoalPause => '暂停';
+
+  @override
+  String get zyGoalResume => '恢复';
+
+  @override
+  String get zyGoalComplete => '完成';
+
+  @override
+  String get zyGoalPaused => '已暂停目标';
+
+  @override
+  String get zyGoalResumed => '已恢复目标';
+
+  @override
+  String get zyGoalCompleted => '已完成目标';
+
+  @override
+  String get zyGoalsEmptyHint => '在上方创建第一个目标，或到点子页把点子转成目标。';
+
+  @override
+  String get zyGoalImportant => '重要';
+
+  @override
   String get harmonyUnknownResults => '有工具调用中断、结果未知（可能已执行）。先处理它们，才能继续在此对话调用工具。';
 
   @override
@@ -17927,7 +18168,7 @@ class L10nZh extends L10n {
   String get homeIdeasEmpty => '暂时没有点子';
 
   @override
-  String get homeGoalsEmpty => '当前会话还没有目标';
+  String get homeGoalsEmpty => '还没有目标';
 
   @override
   String get homeGoalsHint => '用 /goal 给工作定一个明确目标。';

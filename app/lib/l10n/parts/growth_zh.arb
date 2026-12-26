@@ -1,0 +1,133 @@
+{
+  "zyNoHostTitle": "未连接宿主",
+  "zyNoHostHint": "连接知遥宿主后才能读取动态、点子与目标。",
+  "zyUnsupportedTitle": "当前宿主未提供自主成长服务",
+  "zyUnsupportedHint": "请升级或启动带 zy-life/1 能力的知遥宿主。",
+  "zyLoadFailedTitle": "读取失败",
+  "zyLoadFailedHint": "未能从宿主读取数据：{message}",
+  "@zyLoadFailedHint": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "zyActionFailed": "操作失败：{message}",
+  "@zyActionFailed": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "zyRetry": "重试",
+  "zyLoadMore": "加载更多",
+  "zyLoadMoreFailed": "加载更多失败，点击重试",
+  "zyRefresh": "刷新",
+  "zySave": "保存",
+  "zyFeedEmpty": "还没有动态",
+  "zyFeedEmptyHint": "点「立即探索」让知遥按指令主动找一轮；没有内容时保持真实空态，不生成假动态。",
+  "zyFeedInstructionNote": "保存后用于下一次自主探索，历史动态保持不变。",
+  "zyFeedInstructionSaved": "指令已保存，将在下一版动态生效",
+  "zyFeedInstructionConflict": "指令已被其他操作更新，已刷新为最新内容，请再保存一次",
+  "zyFeedExplore": "立即探索",
+  "zyFeedExploring": "正在探索…",
+  "zyFeedExploreDone": "探索完成，新增 {n} 条动态",
+  "@zyFeedExploreDone": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "zyFeedExploreEmpty": "探索完成，本轮没有新的动态",
+  "zyFeedExploreBusy": "已有探索正在进行，请稍后再看",
+  "zyFeedExploreFailed": "探索失败：{message}",
+  "@zyFeedExploreFailed": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "zyFeedLike": "有用",
+  "zyFeedDislike": "不感兴趣",
+  "zyFeedToIdea": "转成点子",
+  "zyFeedToIdeaAlready": "已转成点子",
+  "zyFeedToIdeaDone": "已转成点子",
+  "zyFeedSource": "查看来源",
+  "zyFeedWhy": "为什么推荐：{text}",
+  "@zyFeedWhy": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "zyFeedVerified": "已核实",
+  "zyFeedUnverified": "未核实",
+  "zyFeedRumor": "传闻",
+  "zyFeedCorrected": "已更正",
+  "zyFeedBackground": "背景资料",
+  "zyFeedTimeUnknown": "时间未确认",
+  "zyFeedPrevious": "更正前：{title}",
+  "@zyFeedPrevious": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "zyIdeaNewHint": "记一个点子…",
+  "zyIdeaAdd": "添加",
+  "zyIdeaAdded": "已添加点子",
+  "zyIdeaStatusOpen": "待考虑",
+  "zyIdeaStatusAdopted": "已采纳",
+  "zyIdeaStatusParked": "已暂存",
+  "zyIdeaStatusConverted": "已转化",
+  "zyIdeaStatusArchived": "已归档",
+  "zyIdeaFromFeed": "来自动态",
+  "zyIdeaToGoal": "转成目标",
+  "zyIdeaToGoalDone": "已转成目标",
+  "zyIdeaConvertedGoal": "已转成目标",
+  "zyIdeaConvertedWork": "已交给工作",
+  "zyIdeaConverted": "已转化",
+  "zyIdeasEmptyHint": "在动态里点「转成点子」，或在上方记下第一个点子。",
+  "zyGoalTitleHint": "目标标题，例如：每周跑步三次",
+  "zyGoalAdd": "创建",
+  "zyGoalCreated": "已创建目标",
+  "zyGoalStagePlanned": "计划中",
+  "zyGoalStageInProgress": "进行中",
+  "zyGoalStageReview": "复核中",
+  "zyGoalStageDone": "已完成",
+  "zyGoalStageBlocked": "受阻",
+  "zyGoalPhaseActive": "进行中",
+  "zyGoalPhasePaused": "已暂停",
+  "zyGoalPhaseCompleted": "已完成",
+  "zyGoalNextStep": "下一步：{text}",
+  "@zyGoalNextStep": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "zyGoalEvidence": "{count} 条证据",
+  "@zyGoalEvidence": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "zyGoalFromIdea": "来自点子",
+  "zyGoalHasWork": "已交 Work",
+  "zyGoalPause": "暂停",
+  "zyGoalResume": "恢复",
+  "zyGoalComplete": "完成",
+  "zyGoalPaused": "已暂停目标",
+  "zyGoalResumed": "已恢复目标",
+  "zyGoalCompleted": "已完成目标",
+  "zyGoalsEmptyHint": "在上方创建第一个目标，或到点子页把点子转成目标。",
+  "zyGoalImportant": "重要"
+}

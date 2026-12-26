@@ -1,0 +1,641 @@
+// Client for the host bridge's zy-life/1 autonomous-growth contract
+// (`/dsh-go/v1/zy`, docs/zy-life-contract-v1.md).
+//
+// Strict but forward-compatible: every response is checked for the v1
+// envelope, unknown fields are ignored, and malformed list entries are
+// dropped instead of rendered as invented data. Failures keep the service
+// state explicit so pages can tell "no host", "host has no zy-life/1" and a
+// real request error apart.
+
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:dsh_client/dsh_client.dart';
+
+const zyLifeRoot = '/dsh-go/v1/zy';
+const zyLifeContract = 'zy-life/1';
+
+/// The active connection cannot reach `/dsh-go` at all (no host, relay-only
+/// transport, or a plain-HTTP remote without the owner cookie).
+class ZyLifeHostUnavailable implements Exception {
+  const ZyLifeHostUnavailable([this.reason = 'not-connected']);
+
+  final String reason;
+
+  @override
+  String toString() => 'ZyLifeHostUnavailable($reason)';
+}
+
+/// The host answered, but does not provide the zy-life/1 contract.
+class ZyLifeUnsupported implements Exception {
+  const ZyLifeUnsupported([this.message = 'host has no zy-life/1']);
+
+  final String message;
+
+  @override
+  String toString() => 'ZyLifeUnsupported($message)';
+}
+
+/// A structured `{"error":{"code","message"}}` response from the bridge.
+class ZyLifeException implements Exception {
+  const ZyLifeException(this.code, this.message, {this.status, this.details});
+
+  final String code;
+  final String message;
+  final int? status;
+  final Map<String, Object?>? details;
+
+  bool get unsupported => status == 501 || code == 'zy/unsupported';
+  bool get conflict => status == 409 || code == 'zy/conflict';
+
+  @override
+  String toString() => 'ZyLifeException($code${status == null ? '' : ' $status'}: $message)';
+}
+
+// ── Models ──────────────────────────────────────────────────────────────────
+
+class ZyLifeCatalog {
+  const ZyLifeCatalog({
+    required this.contract,
+    required this.capabilities,
+    required this.mediaSupported,
+  });
+
+  final String contract;
+  final Set<String> capabilities;
+  final bool mediaSupported;
+
+  bool supports(String capability) => capabilities.contains(capability);
+}
+
+class ZyFeedItem {
+  const ZyFeedItem({
+    required this.id,
+    required this.title,
+    required this.summary,
+    required this.whyCreated,
+    required this.verification,
+    required this.freshness,
+    required this.read,
+    required this.linkedGoalIds,
+    required this.linkedTaskIds,
+    this.sourceTitle,
+    this.sourceUrl,
+    this.timeNotice,
+    this.createdAt,
+    this.publishedAt,
+    this.feedback,
+    this.linkedIdeaId,
+    this.previousTitle,
+  });
+
+  final String id;
+  final String title;
+  final String summary;
+  final String whyCreated;
+
+  /// verified | unverified | rumor | corrected
+  final String verification;
+
+  /// fresh | background | unknown-date
+  final String freshness;
+  final bool read;
+
+  /// like | dislike | null
+  final String? feedback;
+  final String? sourceTitle;
+  final String? sourceUrl;
+  final String? timeNotice;
+  final DateTime? createdAt;
+  final DateTime? publishedAt;
+  final String? linkedIdeaId;
+  final List<String> linkedGoalIds;
+  final List<String> linkedTaskIds;
+
+  /// Title before the latest correction (verification == corrected).
+  final String? previousTitle;
+
+  static ZyFeedItem? tryParse(Object? raw) {
+    final m = _map(raw);
+    if (m == null) return null;
+    final id = _textOrNull(m['id']);
+    if (id == null) return null;
+    final source = _map(m['source']);
+    final status = _map(m['status']);
+    final goals = m['linkedGoalIds'];
+    final tasks = m['linkedTaskIds'];
+    String? previousTitle;
+    final revisions = m['revisions'];
+    if (revisions is List && revisions.isNotEmpty) {
+      final previous = _map(_map(revisions.first)?['previous']);
+      previousTitle = _textOrNull(previous?['title']);
+    }
+    return ZyFeedItem(
+      id: id,
+      title: _text(m['title']),
+      summary: _text(m['summary']),
+      whyCreated: _text(m['whyCreated']),
+      verification: _textOrNull(m['verification']) ?? 'unverified',
+      freshness: _textOrNull(m['freshness']) ?? 'unknown-date',
+      read: status?['read'] == true,
+      feedback: _textOrNull(status?['feedback']),
+      sourceTitle: _textOrNull(source?['title']),
+      sourceUrl: _textOrNull(source?['url']),
+      timeNotice: _textOrNull(m['timeNotice']),
+      createdAt: _time(m['createdAt']),
+      publishedAt: _time(m['publishedAt']),
+      linkedIdeaId: _textOrNull(m['linkedIdeaId']),
+      linkedGoalIds: goals is List ? [for (final g in goals) if (g is String) g] : const [],
+      linkedTaskIds: tasks is List ? [for (final t in tasks) if (t is String) t] : const [],
+      previousTitle: previousTitle,
+    );
+  }
+}
+
+class ZyIdea {
+  const ZyIdea({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.status,
+    required this.sourceKind,
+    this.relatedFeedId,
+    this.convertedKind,
+    this.convertedId,
+    this.createdAt,
+  });
+
+  final String id;
+  final String title;
+  final String description;
+
+  /// open | adopted | parked | converted | archived
+  final String status;
+
+  /// manual | feed
+  final String sourceKind;
+  final String? relatedFeedId;
+
+  /// goal | work | null
+  final String? convertedKind;
+  final String? convertedId;
+  final DateTime? createdAt;
+
+  static ZyIdea? tryParse(Object? raw) {
+    final m = _map(raw);
+    if (m == null) return null;
+    final id = _textOrNull(m['id']);
+    if (id == null) return null;
+    final source = _map(m['source']);
+    final converted = _map(m['convertedTo']);
+    return ZyIdea(
+      id: id,
+      title: _text(m['title']),
+      description: _text(m['description']),
+      status: _textOrNull(m['status']) ?? 'open',
+      sourceKind: _textOrNull(source?['kind']) ?? 'manual',
+      relatedFeedId: _textOrNull(m['relatedFeedId']) ?? _textOrNull(source?['feedItemId']),
+      convertedKind: _textOrNull(converted?['kind']),
+      convertedId: _textOrNull(converted?['id']),
+      createdAt: _time(m['createdAt']),
+    );
+  }
+}
+
+class ZyGoal {
+  const ZyGoal({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.category,
+    required this.phase,
+    required this.stage,
+    required this.nextStep,
+    required this.important,
+    required this.evidenceCount,
+    required this.sourceKind,
+    this.latestEvidence,
+    this.workTaskId,
+    this.workStatus,
+    this.completedAt,
+  });
+
+  final String id;
+  final String title;
+  final String description;
+  final String category;
+
+  /// active | paused | completed
+  final String phase;
+
+  /// planned | in_progress | review | done | blocked
+  final String stage;
+  final String nextStep;
+  final bool important;
+  final int evidenceCount;
+  final String? latestEvidence;
+
+  /// manual | idea
+  final String sourceKind;
+  final String? workTaskId;
+  final String? workStatus;
+  final DateTime? completedAt;
+
+  static ZyGoal? tryParse(Object? raw) {
+    final m = _map(raw);
+    if (m == null) return null;
+    final id = _textOrNull(m['id']);
+    if (id == null) return null;
+    final progress = _map(m['progress']);
+    final evidence = m['evidence'];
+    String? latestEvidence;
+    if (evidence is List) {
+      for (final entry in evidence) {
+        final text = _textOrNull(_map(entry)?['text']);
+        if (text != null) latestEvidence = text;
+      }
+    }
+    final works = m['works'];
+    String? workTaskId;
+    String? workStatus;
+    if (works is List && works.isNotEmpty) {
+      final last = _map(works.last);
+      workTaskId = _textOrNull(last?['taskId']);
+      workStatus = _textOrNull(last?['status']);
+    }
+    final source = _map(m['source']);
+    final count = progress?['evidenceCount'];
+    return ZyGoal(
+      id: id,
+      title: _text(m['title']),
+      description: _text(m['description']),
+      category: _textOrNull(m['category']) ?? 'other',
+      phase: _textOrNull(m['phase']) ?? 'active',
+      stage: _textOrNull(m['stage']) ?? 'planned',
+      nextStep: _text(m['nextStep']),
+      important: m['important'] == true,
+      evidenceCount: count is num ? count.round() : (evidence is List ? evidence.length : 0),
+      latestEvidence: latestEvidence,
+      sourceKind: _textOrNull(source?['kind']) ?? 'manual',
+      workTaskId: workTaskId,
+      workStatus: workStatus,
+      completedAt: _time(m['completedAt']),
+    );
+  }
+}
+
+class ZyPage<T> {
+  const ZyPage({required this.items, this.nextCursor});
+
+  final List<T> items;
+  final String? nextCursor;
+
+  bool get hasMore => nextCursor != null;
+}
+
+class ZyFeedInstruction {
+  const ZyFeedInstruction({
+    required this.text,
+    required this.version,
+    this.updatedAt,
+    this.note,
+  });
+
+  final String text;
+  final int version;
+  final DateTime? updatedAt;
+  final String? note;
+
+  ZyFeedInstruction copyWith({String? text, int? version, String? note}) => ZyFeedInstruction(
+    text: text ?? this.text,
+    version: version ?? this.version,
+    updatedAt: updatedAt,
+    note: note ?? this.note,
+  );
+}
+
+class ZyExploreRun {
+  const ZyExploreRun({
+    required this.id,
+    required this.result,
+    this.reason,
+    this.produced = 0,
+    this.duplicates = 0,
+    this.invalid = 0,
+  });
+
+  final String id;
+
+  /// ok | skipped | failed | rejected-budget | cancelled
+  final String result;
+  final String? reason;
+  final int produced;
+  final int duplicates;
+  final int invalid;
+}
+
+class ZyExploreResult {
+  const ZyExploreResult({required this.run, required this.items, required this.deduplicated});
+
+  final ZyExploreRun run;
+  final List<ZyFeedItem> items;
+  final bool deduplicated;
+}
+
+// ── Client ──────────────────────────────────────────────────────────────────
+
+class ZyLifeApi {
+  const ZyLifeApi(this.client);
+
+  final DshClient? client;
+
+  DshConnection _connection() {
+    final client = this.client;
+    if (client == null) throw const ZyLifeHostUnavailable('not-connected');
+    if (!client.canReachDshGo) throw const ZyLifeHostUnavailable('dsh-go-unreachable');
+    final connection = client.connection;
+    final loopback = const ['127.0.0.1', '::1'].contains(connection.baseUri.host);
+    if (!loopback && (connection.baseUri.scheme != 'https' || !connection.hasCookie)) {
+      throw const ZyLifeHostUnavailable('insecure-remote');
+    }
+    return connection;
+  }
+
+  Future<Map<String, Object?>> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    Duration timeout = const Duration(seconds: 15),
+    bool notFoundIsUnsupported = false,
+  }) async {
+    final connection = _connection();
+    final DshHttpResponse response;
+    final Object payload = body ?? const <String, Object?>{};
+    switch (method) {
+      case 'GET':
+        response = await connection.get('$zyLifeRoot$path', query: query, timeout: timeout);
+      case 'POST':
+        response = await connection.postJson('$zyLifeRoot$path', payload, timeout: timeout);
+      case 'PUT':
+        response = await connection.putJson('$zyLifeRoot$path', payload, timeout: timeout);
+      default:
+        throw ArgumentError.value(method);
+    }
+    final dynamic decoded = _tryDecode(response.text);
+    final Map<String, Object?>? data = _map(decoded);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      if (data == null) throw const FormatException('zy-life: response is not a JSON object');
+      if (data['v'] != 1) throw FormatException('zy-life: unexpected envelope version ${data['v']}');
+      return data;
+    }
+    String? code;
+    var message = 'HTTP ${response.statusCode}';
+    Map<String, Object?>? details;
+    final error = _map(data?['error']);
+    if (error != null) {
+      code = _textOrNull(error['code']);
+      message = _textOrNull(error['message']) ?? message;
+      details = _map(error['details']);
+    }
+    if (response.statusCode == 404 &&
+        (notFoundIsUnsupported || code == 'zy/route-not-found' || code == 'route-not-found')) {
+      throw const ZyLifeUnsupported();
+    }
+    throw ZyLifeException(
+      code ?? 'zy/http-${response.statusCode}',
+      message,
+      status: response.statusCode,
+      details: details,
+    );
+  }
+
+  Future<ZyLifeCatalog> catalog() async {
+    final data = await _request(
+      'GET',
+      '/catalog',
+      timeout: const Duration(seconds: 8),
+      notFoundIsUnsupported: true,
+    );
+    final contract = _textOrNull(data['contract']);
+    if (contract != zyLifeContract) throw ZyLifeUnsupported('host contract: ${contract ?? 'unknown'}');
+    final capabilities = <String>{};
+    final rawCaps = data['capabilities'];
+    if (rawCaps is List) {
+      for (final cap in rawCaps) {
+        if (cap is String && cap.isNotEmpty) capabilities.add(cap);
+      }
+    }
+    final media = _map(data['media']);
+    return ZyLifeCatalog(
+      contract: contract!,
+      capabilities: Set.unmodifiable(capabilities),
+      mediaSupported: media?['supported'] == true,
+    );
+  }
+
+  Future<ZyFeedInstruction> readFeedInstruction() async {
+    final data = await _request('GET', '/feed/instruction');
+    final instruction = _map(data['instruction']);
+    return ZyFeedInstruction(
+      text: _text(instruction?['text']),
+      version: _int(instruction?['version']),
+      updatedAt: _time(instruction?['updatedAt']),
+      note: _textOrNull(data['note']),
+    );
+  }
+
+  Future<ZyFeedInstruction> saveFeedInstruction(String text, {int? expectedVersion}) async {
+    final data = await _request(
+      'PUT',
+      '/feed/instruction',
+      body: {'text': text, 'expectedVersion': ?expectedVersion},
+    );
+    final instruction = _map(data['instruction']);
+    return ZyFeedInstruction(
+      text: _text(instruction?['text']),
+      version: _int(instruction?['version']),
+      updatedAt: _time(instruction?['updatedAt']),
+      note: _textOrNull(data['note']),
+    );
+  }
+
+  Future<ZyPage<ZyFeedItem>> listFeed({String? cursor, int limit = 30}) async {
+    final data = await _request(
+      'GET',
+      '/feed/items',
+      query: {'limit': '$limit', if (cursor != null && cursor.isNotEmpty) 'cursor': cursor},
+    );
+    return _parsePage(data, ZyFeedItem.tryParse);
+  }
+
+  Future<ZyExploreResult> exploreFeed({required String requestId, int maxItems = 3}) async {
+    final data = await _request(
+      'POST',
+      '/feed/explore',
+      body: {'requestId': requestId, 'maxItems': maxItems},
+      timeout: const Duration(seconds: 120),
+    );
+    final run = _map(data['run']);
+    final rawItems = data['items'];
+    return ZyExploreResult(
+      run: ZyExploreRun(
+        id: _textOrNull(run?['id']) ?? '',
+        result: _textOrNull(run?['result']) ?? 'ok',
+        reason: _textOrNull(run?['reason']),
+        produced: _int(run?['produced']),
+        duplicates: _int(run?['duplicates']),
+        invalid: _int(run?['invalid']),
+      ),
+      items: [
+        if (rawItems is List)
+          for (final item in rawItems) ?ZyFeedItem.tryParse(item),
+      ],
+      deduplicated: data['deduplicated'] == true,
+    );
+  }
+
+  Future<ZyFeedItem> feedFeedback(String itemId, String action) async {
+    final data = await _request('POST', '/feed/items/${Uri.encodeComponent(itemId)}/feedback', body: {'action': action});
+    final item = ZyFeedItem.tryParse(data['item']);
+    if (item == null) throw const FormatException('zy-life: bad feed item');
+    return item;
+  }
+
+  Future<ZyIdea> feedToIdea(String itemId, {required String requestId}) async {
+    final data = await _request(
+      'POST',
+      '/feed/items/${Uri.encodeComponent(itemId)}/to-idea',
+      body: {'requestId': requestId},
+    );
+    final idea = ZyIdea.tryParse(data['idea']);
+    if (idea == null) throw const FormatException('zy-life: bad idea');
+    return idea;
+  }
+
+  Future<ZyPage<ZyIdea>> listIdeas({String? cursor, int limit = 30}) async {
+    final data = await _request(
+      'GET',
+      '/ideas',
+      query: {'limit': '$limit', if (cursor != null && cursor.isNotEmpty) 'cursor': cursor},
+    );
+    return _parsePage(data, ZyIdea.tryParse);
+  }
+
+  Future<ZyIdea> createIdea({required String title, String? description, required String requestId}) async {
+    final data = await _request(
+      'POST',
+      '/ideas',
+      body: {
+        'title': title,
+        if (description != null && description.trim().isNotEmpty) 'description': description,
+        'requestId': requestId,
+      },
+    );
+    final idea = ZyIdea.tryParse(data['idea']);
+    if (idea == null) throw const FormatException('zy-life: bad idea');
+    return idea;
+  }
+
+  Future<ZyGoal> ideaToGoal(String ideaId, {required String requestId}) async {
+    final data = await _request(
+      'POST',
+      '/ideas/${Uri.encodeComponent(ideaId)}/to-goal',
+      body: {'requestId': requestId},
+    );
+    final goal = ZyGoal.tryParse(data['goal']);
+    if (goal == null) throw const FormatException('zy-life: bad goal');
+    return goal;
+  }
+
+  Future<ZyPage<ZyGoal>> listGoals({String? cursor, int limit = 30}) async {
+    final data = await _request(
+      'GET',
+      '/goals',
+      query: {'limit': '$limit', if (cursor != null && cursor.isNotEmpty) 'cursor': cursor},
+    );
+    return _parsePage(data, ZyGoal.tryParse);
+  }
+
+  Future<ZyGoal> createGoal({
+    required String title,
+    String? category,
+    required String requestId,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/goals',
+      body: {
+        'title': title,
+        if (category != null && category.isNotEmpty) 'category': category,
+        'requestId': requestId,
+      },
+    );
+    final goal = ZyGoal.tryParse(data['goal']);
+    if (goal == null) throw const FormatException('zy-life: bad goal');
+    return goal;
+  }
+
+  Future<ZyGoal> goalAction(String goalId, String action) async {
+    final payload = action == 'complete' ? const {'actor': 'owner'} : const <String, Object?>{};
+    final data = await _request(
+      'POST',
+      '/goals/${Uri.encodeComponent(goalId)}/$action',
+      body: payload,
+    );
+    final goal = ZyGoal.tryParse(data['goal']);
+    if (goal == null) throw const FormatException('zy-life: bad goal');
+    return goal;
+  }
+
+  static ZyPage<T> _parsePage<T>(Map<String, Object?> data, T? Function(Object?) parse) {
+    final rawItems = data['items'];
+    final items = <T>[];
+    if (rawItems is List) {
+      for (final raw in rawItems) {
+        final parsed = parse(raw);
+        if (parsed != null) items.add(parsed);
+      }
+    }
+    final next = data['nextCursor'];
+    return ZyPage(items: items, nextCursor: next is String && next.isNotEmpty ? next : null);
+  }
+}
+
+String newZyRequestId() {
+  final random = Random.secure();
+  final token = base64Url.encode(List.generate(18, (_) => random.nextInt(256))).replaceAll('=', '');
+  return 'zyreq-$token';
+}
+
+// ── Decoding helpers ────────────────────────────────────────────────────────
+
+Object? _tryDecode(String text) {
+  if (text.trim().isEmpty) return null;
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+}
+
+Map<String, Object?>? _map(Object? value) {
+  if (value is Map<String, Object?>) return value;
+  if (value is Map) {
+    final out = <String, Object?>{};
+    for (final entry in value.entries) {
+      if (entry.key is! String) return null;
+      out[entry.key as String] = entry.value;
+    }
+    return out;
+  }
+  return null;
+}
+
+String _text(Object? value) => value is String ? value : '';
+
+String? _textOrNull(Object? value) => value is String && value.isNotEmpty ? value : null;
+
+int _int(Object? value) => value is num ? value.round() : 0;
+
+DateTime? _time(Object? value) => value is String ? DateTime.tryParse(value) : null;

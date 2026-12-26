@@ -13,6 +13,8 @@ import 'package:dsh_app/state/home_tabs_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/shell_skin_state.dart';
+import 'package:dsh_app/state/zy_life_state.dart';
+import 'package:dsh_app/zy_life/zy_life_api.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -41,6 +43,115 @@ class _LoadedPet extends PetPrefsController {
   PetPrefs build() => const PetPrefs(loaded: true);
 }
 
+/// Static zy-life fixtures for the screenshot harness: no host connection is
+/// opened, so the chat transport stays out of the shell render.
+class _ShotZyApi extends ZyLifeApi {
+  _ShotZyApi() : super(null);
+
+  @override
+  Future<ZyLifeCatalog> catalog() async => const ZyLifeCatalog(
+    contract: 'zy-life/1',
+    capabilities: {'feed-items', 'feed-instruction', 'feed-feedback', 'feed-to-idea', 'ideas', 'goals'},
+    mediaSupported: false,
+  );
+
+  @override
+  Future<ZyFeedInstruction> readFeedInstruction() async =>
+      const ZyFeedInstruction(text: '关注阳江本地天气与开源 AI 动态', version: 1);
+
+  @override
+  Future<ZyPage<ZyFeedItem>> listFeed({String? cursor, int limit = 30}) async => ZyPage(
+    items: [
+      ZyFeedItem(
+        id: 'feed-0001',
+        title: '阳江今日天气与出行提示',
+        summary: '受冷空气影响，今日气温下降并有阵雨，出门记得带伞。',
+        whyCreated: '你关注本地天气与出行',
+        verification: 'verified',
+        freshness: 'fresh',
+        read: false,
+        linkedGoalIds: const [],
+        linkedTaskIds: const [],
+        sourceTitle: '本地天气',
+        sourceUrl: 'https://example.com/weather',
+        createdAt: DateTime(2026, 12, 26),
+      ),
+      ZyFeedItem(
+        id: 'feed-0002',
+        title: '开源 AI 工具本周更新',
+        summary: '几款常用本地推理工具发布新版本，支持更长的上下文。',
+        whyCreated: '近期对话里多次提到开源 AI',
+        verification: 'unverified',
+        freshness: 'fresh',
+        read: false,
+        linkedGoalIds: const [],
+        linkedTaskIds: const [],
+        sourceTitle: '开源周报',
+        sourceUrl: 'https://example.com/ai',
+        createdAt: DateTime(2026, 12, 26),
+      ),
+    ],
+    nextCursor: null,
+  );
+
+  @override
+  Future<ZyPage<ZyIdea>> listIdeas({String? cursor, int limit = 30}) async => ZyPage(
+    items: [
+      ZyIdea(
+        id: 'idea-0001',
+        title: '整理一份本地出行清单',
+        description: '结合天气与交通信息整理可执行的出行建议。',
+        status: 'open',
+        sourceKind: 'manual',
+        createdAt: DateTime(2026, 12, 26),
+      ),
+      ZyIdea(
+        id: 'idea-0002',
+        title: '调研本地开源 AI 活动',
+        description: '看看近期是否有可以参加的技术交流。',
+        status: 'adopted',
+        sourceKind: 'feed',
+        relatedFeedId: 'feed-0002',
+        createdAt: DateTime(2026, 12, 26),
+      ),
+    ],
+    nextCursor: null,
+  );
+
+  @override
+  Future<ZyPage<ZyGoal>> listGoals({String? cursor, int limit = 30}) async => ZyPage(
+    items: [
+      ZyGoal(
+        id: 'goal-0001',
+        title: '每周跑步三次',
+        description: '坚持有氧运动。',
+        category: 'health',
+        phase: 'active',
+        stage: 'in_progress',
+        nextStep: '预约周三傍晚的 5 公里',
+        important: false,
+        evidenceCount: 1,
+        latestEvidence: '已完成第一次 5 公里',
+        sourceKind: 'manual',
+      ),
+      ZyGoal(
+        id: 'goal-0002',
+        title: '学习 Flutter 动画',
+        description: '掌握隐式与显式动画。',
+        category: 'study',
+        phase: 'paused',
+        stage: 'review',
+        nextStep: '完成动画课程第三课',
+        important: false,
+        evidenceCount: 2,
+        latestEvidence: '完成前两课并做了笔记',
+        sourceKind: 'idea',
+      ),
+    ],
+    nextCursor: null,
+  );
+}
+
 void main() {
   final key = GlobalKey();
 
@@ -67,12 +178,16 @@ void main() {
           sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
           petPrefsProvider.overrideWith(_LoadedPet.new),
           petPackProvider.overrideWith((_, _) async => deepy),
+          zyLifeApiProvider.overrideWithValue(_ShotZyApi()),
         ],
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
     // PetLayer settles its perch after a few geometry frames.
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 60));
