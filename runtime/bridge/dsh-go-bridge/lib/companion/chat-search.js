@@ -3,7 +3,7 @@ import {parseFeed} from './public-search.js';
 
 const feed='https://www.chinanews.com.cn/rss/scroll-news.xml';
 const boards={
-  '抖音':'https://www.douyin.com/hot',
+  '抖音':'https://www.douyin.com/aweme/v1/hot/search/list/',
   '今日头条':'https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc',
 };
 
@@ -43,10 +43,23 @@ async function boardEvidence(platform,text,read) {
   const page=await read(url,512*1024);
   const evidence={platform,url,kind:page.kind,verified:false};
   // Only the current public regular list. Pinned promotion slots are separate.
-  if (page.kind!=='ok' || page.url!==url || platform!=='今日头条' ||
+  if (page.kind!=='ok' || page.url!==url ||
       !originCurrent(text) || /昨天|昨日|上周|前天|\d+[年月日点时:]|历史|上午|下午|昨晚|今晚|早上/.test(text))
     return evidence;
   try {
+    if (platform==='抖音') {
+      if (page.truncated) return evidence;
+      const {data,status_code}=JSON.parse(page.text);
+      const stamp=data?.active_time;
+      if (status_code!==0 || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(stamp)) return evidence;
+      const age=Date.now()-Date.parse(stamp.replace(' ','T')+'+08:00');
+      if (!Number.isFinite(age) || age < -60000 || age>30*60000) return evidence;
+      const rows=data.word_list.filter(x=>Number.isInteger(x.position) && x.position>0)
+        .sort((a,b)=>a.position-b.position).slice(0,10)
+        .map(x=>({rank:x.position,title:x.word}));
+      if (!rows.length || rows.some((r,i)=>r.rank!==i+1 || typeof r.title!=='string' || !r.title.trim())) return evidence;
+      return {...evidence,verified:true,observedAt:new Date().toISOString(),updatedAt:stamp,rows};
+    }
     const data=currentRows(page);
     if (!Array.isArray(data) || !data.length) return evidence;
     const rows=data.slice(0,10).map(({Title,Url},i)=>{
@@ -107,10 +120,13 @@ export function hotReply(result,origin) {
   if (board?.verified) {
     const time=new Date(board.observedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'});
     const entries=board.rows.map(row=>row.rank+'. '+row.title.replace(/[\r\n<>\[\]]/g,' '));
-    return board.platform+'热榜（北京时间 '+time+' 抓取）\n'+entries.join('\n')+'\n榜单来源：'+board.url;
+    return board.platform+'热榜（北京时间 '+(board.updatedAt?board.updatedAt+' 更新':time+' 抓取')+'）\n'+entries.join('\n')+'\n榜单来源：'+board.url;
   }
   if (board) {
     const reason=board.kind==='no_results'?'页面没有返回可读榜单':board.kind==='ok'?'页面缺少可验证的排名和时间':'本次没有读到有效榜单';
+    const related=(result.untrustedSources??[]).filter(s=>s.title.includes(board.platform) && /热点|热榜|热搜/.test(s.title));
+    if (related.length) return board.platform+'当前排名未核实。以下是相关的通用搜索结果，按主题列出，不代表名次。\n'+
+      related.slice(0,3).map(s=>s.title+'\n'+s.url).join('\n\n');
     origin.offer=true;
     return board.platform+'热榜未核实，'+reason+'，无法确认名次。\n'+board.url+
       '\n要看公开新闻吗？我可以附原文和日期，不按热度排名。';

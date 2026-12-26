@@ -5,7 +5,7 @@ import {publication} from '../bridge/dsh-go-bridge/lib/companion/control-web.js'
 import {parseFeed} from '../bridge/dsh-go-bridge/lib/companion/public-search.js';
 
 const article='https://example.org/article';
-const feed='<rss><item><title>示例</title><link>'+article+'</link><pubDate>2026-12-26</pubDate></item></rss>';
+const feed='<rss><item><title>公开信息示例</title><link>'+article+'</link><pubDate>2026-12-26</pubDate></item></rss>';
 const budget={searchProvider:'bing-rss',search:()=>true};
 const exec={signal:new AbortController().signal};
 function run(t,text,content,kind='html',b=budget) {

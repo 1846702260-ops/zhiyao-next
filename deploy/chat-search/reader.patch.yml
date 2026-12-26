@@ -1,0 +1,6 @@
+# Optional override on the isolated DSH host. Keep the native network policy,
+# byte limit, and Chat's 14k output cap. Select excerpts after HTML stripping.
+- id: web-fetch-http
+  name: '@deepseek-ai/dsh-web-fetch-http'
+  config:
+    maxBodyChars: 400000

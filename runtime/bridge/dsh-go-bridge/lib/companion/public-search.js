@@ -19,7 +19,7 @@ function normalizeQuery(query) {
   // Bing RSS degrades space-separated Chinese keywords into single-character matches;
   // compact CJK queries retrieve far better. General query hygiene, no site specifics.
   const compact = /[\u3400-\u9fff]/.test(collapsed) ? collapsed.replace(/\s+/g, '') : collapsed;
-  return compact.slice(0, 32);
+  return compact.slice(0, 64);
 }
 
 async function fetchOnce(query, signal, request) {
