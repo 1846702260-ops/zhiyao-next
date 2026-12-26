@@ -32,9 +32,6 @@ import 'golden_harness.dart';
 const _out = 'build/ec014-shots';
 
 Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
-  // Capture the settled page after the temporary tab label fades.
-  await tester.pump(const Duration(milliseconds: 1800));
-  await tester.pump(const Duration(milliseconds: 400));
   final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: 2);

@@ -74,7 +74,6 @@ import 'drawer_drag.dart';
 import 'home_bottom_bar.dart';
 import 'home_header.dart';
 import 'quick_panel.dart';
-import 'home_tabs_row.dart';
 import 'session_search_page.dart' show showSessionSearch;
 import 'sessions_drawer.dart';
 import 'system_entry_host.dart';
@@ -542,12 +541,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                   fit: StackFit.expand,
                   children: [
                     ..._backgroundHosts(),
-                    Positioned(
-                      top: MediaQuery.paddingOf(context).top + headerHeight + 16,
-                      left: 0,
-                      right: 0,
-                      child: const Center(child: HomeTabTitleToast()),
-                    ),
                     DesktopFrame(
                       chat: Column(
                         children: [
@@ -716,12 +709,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                             child: const HomeBottomBar(),
                           ),
                         ],
-                      ),
-                      Positioned(
-                        top: MediaQuery.paddingOf(context).top + headerHeight + 16,
-                        left: 0,
-                        right: 0,
-                        child: const Center(child: HomeTabTitleToast()),
                       ),
                       Positioned.fill(
                         // The open drawer and its scrim take the swipe that pushes it
@@ -1014,91 +1001,4 @@ class _PageDeck extends StatelessWidget {
         ),
     ],
   );
-}
-
-
-/// A brief page-name label after switching between 聊天 / 工作 / 动态 / 点子 / 目标.
-/// It is an ignored pointer overlay (no layout shift), replaces its text
-/// immediately on rapid switches, and fades away after ~1.7 s.
-class HomeTabTitleToast extends ConsumerStatefulWidget {
-  const HomeTabTitleToast({super.key});
-
-  @override
-  ConsumerState<HomeTabTitleToast> createState() => _HomeTabTitleToastState();
-}
-
-class _HomeTabTitleToastState extends ConsumerState<HomeTabTitleToast> {
-  HomeTab? _shown;
-  bool _visible = false;
-  Timer? _timer;
-  Timer? _fadeTimer;
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _fadeTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ref.listen(homeTabProvider, (previous, next) {
-      if (previous == null || previous == next) return;
-      _timer?.cancel();
-      _fadeTimer?.cancel();
-      setState(() {
-        _shown = next;
-        _visible = true;
-      });
-      _timer = Timer(const Duration(milliseconds: 1700), () {
-        if (!mounted) return;
-        final fade = AppMotion.of(context, AppMotion.quick);
-        if (fade <= Duration.zero) {
-          setState(() {
-            _visible = false;
-            _shown = null;
-          });
-          return;
-        }
-        setState(() => _visible = false);
-        _fadeTimer = Timer(fade, () {
-          if (mounted && !_visible) setState(() => _shown = null);
-        });
-      });
-    });
-    final tab = _shown;
-    final label = tab == null ? '' : HomeTabsRow.labelOf(context.l10n, tab);
-    return IgnorePointer(
-      child: ExcludeSemantics(
-        excluding: !_visible || tab == null,
-        child: AnimatedOpacity(
-          opacity: _visible && tab != null ? 1 : 0,
-          duration: AppMotion.of(context, AppMotion.quick),
-          curve: AppMotion.std,
-          child: tab == null
-              ? const SizedBox.shrink()
-              : GlassSurface(
-                  key: const ValueKey('home-tab-title'),
-                  tier: GlassTier.chrome,
-                  stadium: true,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  child: Semantics(
-                    liveRegion: true,
-                    label: label,
-                    excludeSemantics: true,
-                    child: RichText(
-                      text: TextSpan(
-                        text: label,
-                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurface,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-        ),
-      ),
-    );
-  }
 }
