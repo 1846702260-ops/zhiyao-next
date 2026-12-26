@@ -65,11 +65,13 @@ void main() {
       expect(title.left - drawer.left, _near(20));
       expect(tile.left - drawer.left, _near(10));
       expect(drawer.right - tile.right, _near(10));
-      expect(search.left - drawer.left, _near(10));
-      // With no workspace row the list's options key ends the search row on the 10 line.
-      final options = find.descendant(of: find.byType(SessionSearchBar), matching: find.byType(DrawerViewButton));
-      final searchRowEnd = options.evaluate().isEmpty ? search.right : tester.getRect(options).right;
-      expect(drawer.right - searchRowEnd, _near(10));
+      final host = tester.getRect(find.byKey(const ValueKey('identity-host-details')));
+      final features = tester.getRect(find.descendant(of: find.byType(IdentityBar), matching: find.byTooltip('全部功能')));
+      expect(search.left - host.right, _near(8));
+      expect(features.left - search.right, _near(8));
+      expect(search.center.dy, _near(host.center.dy));
+      expect(tester.getRect(find.byKey(const ValueKey('identity-host-switcher'))).bottom, lessThan(search.top));
+      expect(find.descendant(of: find.byType(SessionSearchBar), matching: find.byType(DrawerViewButton)), findsNothing);
       expect(drawer.right - newChat.right, _near(10));
       // The pill and the lockup share a centre line.
       expect(newChat.center.dy, _near(lockup.center.dy));
@@ -78,17 +80,25 @@ void main() {
       expect(tester.widget<Text>(find.byKey(const ValueKey('wordmark'))).data, '知遥');
     });
 
-    testWidgets('identity bar: avatar on the 20 line, 全部功能 and 设置 equal, ending on the 10 line', (tester) async {
+    testWidgets('bottom search opens the conversation search page', (tester) async {
+      await _pumpDrawer(tester);
+      expect(find.byType(SessionSearchBar), findsOneWidget);
+      await tester.tap(find.byType(SessionSearchBar));
+      await tester.pumpAndSettle();
+      expect(find.byType(SessionSearchPage), findsOneWidget);
+    });
+
+    testWidgets('identity bar: host button on the 10 line, 全部功能 and 设置 equal, ending on the 10 line', (tester) async {
       await _pumpDrawer(tester);
       final drawer = tester.getRect(find.byType(SessionsDrawer));
       final bar = find.byType(IdentityBar);
       final avatar = tester.getRect(
-        find.ancestor(of: find.byIcon(AppIcons.thisPhone), matching: find.byType(DecoratedBox)).first,
+        find.byKey(const ValueKey('identity-host-details')),
       );
       final features = tester.getRect(find.descendant(of: bar, matching: find.byTooltip('全部功能')));
       final settings = tester.getRect(find.descendant(of: bar, matching: find.byTooltip('设置')));
 
-      expect(avatar.left - drawer.left, _near(20));
+      expect(avatar.left - drawer.left, _near(10));
       expect(features.size, settings.size);
       expect(features.width, _near(44));
       expect(features.height, _near(44));

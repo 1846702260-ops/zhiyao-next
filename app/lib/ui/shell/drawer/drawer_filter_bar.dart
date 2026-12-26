@@ -77,7 +77,7 @@ class DrawerFilterBar extends ConsumerWidget {
                     onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
                   )
                 : CapsuleChoiceChip(
-                    labelPadding: const EdgeInsets.symmetric(horizontal: 3),
+                    segment: DrawerSegment.status,
                     label: label(f),
                     selected: f == filter,
                     onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
@@ -106,18 +106,8 @@ class DrawerFilterBar extends ConsumerWidget {
         ),
       );
     }
-    return Theme(
-      data: theme.copyWith(canvasColor: Colors.transparent),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
-        child: Wrap(
-          spacing: spacing,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: chips,
-        ),
-      ),
-    );
+    return DrawerSegments(children: chips);
+
   }
 }
 
@@ -271,4 +261,37 @@ class _StatusHaloPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_StatusHaloPainter oldDelegate) => oldDelegate.color != color;
+}
+
+/// Keep the two filters on the same grid, including narrow phones and large type.
+class DrawerSegments extends StatelessWidget {
+  const DrawerSegments({super.key, required this.children, this.source = false});
+  final List<Widget> children;
+  final bool source;
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = DrawerFilterBar.gap;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(10, source ? 2 : 4, 10, source ? 8 : 2),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: source ? Colors.transparent : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.045),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final minWidth = MediaQuery.textScalerOf(context).scale(12) * 4 + 6;
+            final columns = box.maxWidth >= minWidth * 4 + gap * 3 ? 4 : 2;
+            final width = (box.maxWidth - gap * (columns - 1)) / columns;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [for (final child in children) SizedBox(width: width, child: child)],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }

@@ -4,6 +4,7 @@
 //
 //   flutter test test/drawer/drawer_flows_test.dart
 
+import 'package:dsh_app/ui/shell/drawer/folder_sheets.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/session_attention_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -91,7 +92,7 @@ void main() {
     await _settle(tester);
     await tester.tap(find.text('新建文件夹'));
     await _settle(tester);
-    await tester.enterText(find.byType(TextField), '工作');
+    await tester.enterText(find.descendant(of: find.byType(FolderEditorSheet), matching: find.byType(TextField)), '工作');
     await tester.pump();
     await tester.tap(find.text('创建'));
     await _settle(tester);

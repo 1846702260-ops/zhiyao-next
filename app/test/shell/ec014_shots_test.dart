@@ -289,5 +289,14 @@ void main() {
     await pumpShell(tester, brightness: Brightness.dark);
     await tester.pump(const Duration(milliseconds: 200));
     await _shot(tester, key, '11-glass-dark-chat');
+    await tapTab(tester, HomeTab.feed);
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.tap(find.byKey(const ValueKey('home-feed-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(tester.getSize(find.byKey(const ValueKey('drawer-source-filter-all'))).height, greaterThan(0));
+    await _shot(tester, key, '12-glass-dark-drawer');
   });
 }

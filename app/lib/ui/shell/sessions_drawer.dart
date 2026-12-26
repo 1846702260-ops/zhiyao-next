@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../remote/agent_engine_bar.dart';
 import '../../feel/feel.dart';
+import '../../desktop/platform.dart' show isDesktop;
 import '../../l10n/l10n.dart';
 import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
@@ -164,9 +165,9 @@ class SessionsDrawer extends ConsumerWidget {
     // read-only list it is keeping on screen meanwhile.
     final switcher =
         ref.watch(workspacesProvider.select((s) => s.ready)) || ref.watch(drawerScopeProvider)?.readOnly == true;
-    // 精简模式: her row goes with her room, and 模式 with the last mode besides 工作
-    // (网页界面 is still in 设置 › 界面).
+    // Show the mode picker only when there is another mode to open.
     final modes = ref.watch(slimModeProvider.select((s) => s.modes.length > 1));
+    void openHost() => showHostSheet(context, onManage: () => onOpen(DrawerDestination.remote));
     final top = <Widget>[
       AnimatedSwitcher(
         duration: quick,
@@ -218,24 +219,30 @@ class SessionsDrawer extends ConsumerWidget {
         },
       ),
       AccountNoticeCard(padding: const EdgeInsets.fromLTRB(10, 0, 10, 8), onLeave: onClose),
-      SessionSearchBar(
-        onClose: onClose,
-        trailing: switcher ? null : _ViewOptionsKey(onClose: onClose, besideSearch: true),
-      ),
+      if (isDesktop)
+        SessionSearchBar(
+          onClose: onClose,
+          trailing: switcher ? null : _ViewOptionsKey(onClose: onClose, besideSearch: true),
+        ),
       // Whose conversations the list below is.
       AgentEngineBar(onLeave: onClose),
-      // The workspace switcher (once the host's workspace list has
-      // arrived) and the list's options, then the status filters. With no
-      // switcher the options sit beside the search bar instead of alone on an
-      // empty row.
-      if (switcher)
+      if (switcher || !isDesktop)
         SmoothSize(
           duration: AppMotion.of(context, AppMotion.standard),
           curve: AppMotion.std,
           alignment: Alignment.topCenter,
           child: Row(
             children: [
-              Expanded(child: WorkspaceSwitcher(onManage: manageWorkspaces)),
+              if (switcher) Expanded(flex: 3, child: WorkspaceSwitcher(onManage: manageWorkspaces)),
+              if (!isDesktop)
+                Flexible(
+                  flex: 2,
+                  fit: switcher ? FlexFit.loose : FlexFit.tight,
+                  child: Padding(
+                    padding: EdgeInsets.only(left: switcher ? 0 : 12),
+                    child: _HostName(onHost: openHost),
+                  ),
+                ),
               _ViewOptionsKey(onClose: onClose),
             ],
           ),
@@ -296,7 +303,8 @@ class SessionsDrawer extends ConsumerWidget {
                       child: ExcludeSemantics(
                         excluding: selecting,
                         child: IdentityBar(
-                          onHost: () => showHostSheet(context, onManage: () => onOpen(DrawerDestination.remote)),
+                          onHost: openHost,
+                          onSearchClose: isDesktop ? null : onClose,
                           onLocalDetails: () => onOpen(DrawerDestination.engine),
                           onFeatures: () => onOpen(DrawerDestination.features),
                           onSettings: () => onOpen(DrawerDestination.settings),
@@ -1105,6 +1113,47 @@ class _HostLightState extends State<_HostLight> with SingleTickerProviderStateMi
   }
 }
 
+class _HostName extends ConsumerWidget {
+  const _HostName({required this.onHost});
+  final VoidCallback onHost;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+    final host = ref.watch(activeHostProvider);
+    final name = ref.watch(hostNameProvider(host)) ?? (host.isLocal ? l10n.commonThisPhone : l10n.commonRemoteHost);
+    final statusLabel = watchHostStatus(ref, host, showRelayPath: true).label;
+    return Semantics(
+      button: true,
+      label: l10n.shellCurrentHostLabel(name, statusLabel),
+      onTap: onHost,
+      excludeSemantics: true,
+      child: InkWell(
+        key: const ValueKey('identity-host-switcher'),
+        onTap: onHost,
+        customBorder: Squircle.border(AppShape.md),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: IdentityBar.keySize),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+                ),
+                const SizedBox(width: 4),
+                Icon(AppIcons.dropdown, size: 18, color: colors.textTertiary),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The drawer's footer: the host icon opens its details; the name and dropdown
 /// switch hosts. 全部功能 and 设置 follow as two equal round buttons.
 class IdentityBar extends ConsumerWidget {
@@ -1115,12 +1164,14 @@ class IdentityBar extends ConsumerWidget {
     required this.onSettings,
     this.onSettingsHold,
     this.onLocalDetails,
+    this.onSearchClose,
   });
 
   final VoidCallback onHost;
 
   /// Local hosts have engine details, not a remote network path.
   final VoidCallback? onLocalDetails;
+  final VoidCallback? onSearchClose;
 
   /// 全部功能: what there is to do now. (网页版 is in 全部功能, in 设置 ›
   /// 界面 and in 模式.)
@@ -1136,18 +1187,9 @@ class IdentityBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final colors = DshColors.of(context);
     final host = ref.watch(activeHostProvider);
-    final name = ref.watch(hostNameProvider(host)) ?? (host.isLocal ? l10n.commonThisPhone : l10n.commonRemoteHost);
     final view = watchHostStatus(ref, host, showRelayPath: true);
-    final statusLabel = view.label;
-
     return Padding(
-      // Same 10 / 20 grid as the rows above: the highlight's edge at 10, the
-      // avatar on the 20 text line, the last button's edge at 10. The host
-      // pill is as tall as the round keys beside it (44; taller only for
-      // large text).
       padding: const EdgeInsets.fromLTRB(10, 9, 10, 13),
       child: Row(
         children: [
@@ -1155,7 +1197,7 @@ class IdentityBar extends ConsumerWidget {
             child: Row(
               key: const ValueKey('identity-host-controls'),
               children: [
-                const SizedBox(width: 6),
+                if (onSearchClose == null) const SizedBox(width: 6),
                 IconButton(
                   key: const ValueKey('identity-host-details'),
                   tooltip: host.isLocal ? l10n.phoneEngineTitle : l10n.remoteNetworkDetails,
@@ -1166,37 +1208,9 @@ class IdentityBar extends ConsumerWidget {
                   icon: _HostLight(tone: view.tone, icon: hostKindIcon(host.kind)),
                 ),
                 Expanded(
-                  child: Semantics(
-                    button: true,
-                    label: l10n.shellCurrentHostLabel(name, statusLabel),
-                    onTap: onHost,
-                    excludeSemantics: true,
-                    child: InkWell(
-                      key: const ValueKey('identity-host-switcher'),
-                      onTap: onHost,
-                      customBorder: Squircle.border(AppShape.md),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: IdentityBar.keySize),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Icon(AppIcons.dropdown, size: 18, color: colors.textTertiary),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  child: onSearchClose == null
+                      ? _HostName(onHost: onHost)
+                      : SessionSearchBar(onClose: onSearchClose!, padding: const EdgeInsets.only(left: 8)),
                 ),
               ],
             ),

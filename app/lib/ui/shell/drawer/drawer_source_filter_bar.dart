@@ -6,6 +6,7 @@ import '../../../l10n/l10n.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../../state/work_session_source_state.dart';
 import '../../common/capsule_chip.dart';
+import 'drawer_filter_bar.dart';
 
 /// A second, independent filter row: source of the Work conversation. The
 /// status filter above stays untouched and both apply together.
@@ -28,6 +29,7 @@ class DrawerSourceFilterBar extends ConsumerWidget {
       for (final f in WorkSessionSourceFilter.values)
         CapsuleChoiceChip(
           key: ValueKey('drawer-source-filter-${f.name}'),
+          segment: isDesktop ? null : DrawerSegment.source,
           labelPadding: const EdgeInsets.symmetric(horizontal: 2),
           label: label(f),
           selected: filter == f,
@@ -42,22 +44,11 @@ class DrawerSourceFilterBar extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(10, 0, 20, 4),
         child: Row(
           children: [
-            for (final (i, chip) in chips.indexed) ...[
-              if (i > 0) const SizedBox(width: 4),
-              chip,
-            ],
+            for (final (i, chip) in chips.indexed) ...[if (i > 0) const SizedBox(width: 4), chip],
           ],
         ),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-      child: Wrap(
-        spacing: 3,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: chips,
-      ),
-    );
+    return DrawerSegments(source: true, children: chips);
   }
 }

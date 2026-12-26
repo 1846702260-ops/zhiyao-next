@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../../feel/feel.dart';
 import 'pressable.dart';
 
+enum DrawerSegment { status, source }
+
 /// 筛选胶囊:未选是很淡的底,选中是墨色实心(筛选不是主操作,不用品牌色)。
 /// 放在横向滚动的一行里,彼此间距 8。
 class CapsuleChoiceChip extends StatelessWidget {
@@ -16,8 +18,10 @@ class CapsuleChoiceChip extends StatelessWidget {
     required this.onSelected,
     this.icon,
     this.labelPadding,
+    this.segment,
   });
 
+  final DrawerSegment? segment;
   final EdgeInsets? labelPadding;
   final String label;
   final bool selected;
@@ -30,6 +34,51 @@ class CapsuleChoiceChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    if (segment != null) {
+      final source = segment == DrawerSegment.source;
+      return Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Feel.unlessFelt(onSelected, Haptic.tick),
+          child: AnimatedContainer(
+            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
+            constraints: const BoxConstraints(minHeight: 36),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+            decoration: BoxDecoration(
+              color: !source && selected ? scheme.primary.withValues(alpha: 0.16) : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontSize: source ? 12 : 13,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
+                ),
+                if (source && selected)
+                  Positioned(
+                    bottom: -5,
+                    child: Container(
+                      width: 18,
+                      height: 2,
+                      decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(1)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final dark = theme.brightness == Brightness.dark;
     return Pressable(
       behavior: HitTestBehavior.translucent,
