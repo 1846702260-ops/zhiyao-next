@@ -48,7 +48,10 @@ void main() {
         final composer = tester.widget<Composer>(finder);
         final editor = find.descendant(of: finder, matching: find.byType(TextField));
         final attachment = find.descendant(of: finder, matching: find.byType(AttachButton));
-        expect(attachment, work ? findsOneWidget : findsNothing);
+        // B21: both composers carry the leading attachment/plus button (Chat uses
+        // it as the four-entry plus panel trigger `muse-plus`).
+        expect(attachment, findsOneWidget);
+        if (!work) expect(find.byKey(const ValueKey('muse-plus')), findsOneWidget);
         composer.focusNode!.unfocus();
         composer.controller.clear();
         await pumpFrames(tester);
@@ -75,7 +78,14 @@ void main() {
         expect(chat[i].left, closeTo(work[i].left, 1));
         expect(chat[i].right, closeTo(work[i].right, 1));
         expect(chat[i].bottom, closeTo(work[i].bottom, 1));
-        expect(chat[i].height, closeTo(work[i].height, 1));
+        if (i == 0) {
+          // Idle single-row boxes still have the same height.
+          expect(chat[i].height, closeTo(work[i].height, 1));
+        } else {
+          // B21 removed Chat's inline model footer while Work keeps its composer
+          // model row, so a focused Work box is taller; alignment stays bottom/width.
+          expect(work[i].height, greaterThanOrEqualTo(chat[i].height - 1));
+        }
       }
     });
   }
