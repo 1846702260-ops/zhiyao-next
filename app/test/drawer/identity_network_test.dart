@@ -43,11 +43,13 @@ Future<ProviderContainer> _pump(
   VoidCallback? onLocalDetails,
   VoidCallback? onWatchLink,
   double scale = 1,
+  bool animations = false,
 }) async {
   usePhoneSurface(tester);
   await tester.pumpWidget(
     goldenApp(
       brightness: Brightness.light,
+      animations: animations,
       overrides: [
         activeHostProvider.overrideWith(() => _ActiveHost(host)),
         hostNameProvider.overrideWith((ref, host) => host.isLocal ? '本机' : _name),
@@ -88,6 +90,36 @@ Future<ProviderContainer> _pump(
 void main() {
   setUp(() => AppLocale.use(AppLocale.zhCN));
 
+  BoxShadow halo(WidgetTester tester) {
+    final light = tester.widget<Container>(find.byKey(const ValueKey('identity-host-light')));
+    return (light.decoration! as BoxDecoration).boxShadow!.single;
+  }
+
+  testWidgets('each connection phase has its own light, static with reduced motion', (tester) async {
+    final changes = StreamController<HostLinkStatus>.broadcast(sync: true);
+    addTearDown(changes.close);
+    await _pump(tester, changes: changes.stream);
+    final colors = <Color>{};
+    for (final phase in HostLinkPhase.values) {
+      changes.add(HostLinkStatus(phase));
+      await _frames(tester);
+      final before = halo(tester);
+      colors.add(before.color);
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(halo(tester), before);
+    }
+    expect(colors, hasLength(HostLinkPhase.values.length));
+  });
+
+  testWidgets('the halo breathes without moving the host icon', (tester) async {
+    await _pump(tester, animations: true);
+    final before = halo(tester);
+    final rect = tester.getRect(find.byKey(_detailsKey));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(halo(tester).blurRadius, isNot(before.blurRadius));
+    expect(tester.getRect(find.byKey(_detailsKey)), rect);
+  });
+
   for (final path in RelayPath.values) {
     testWidgets('host icon opens confirmed ${path.name} details; name still switches hosts', (tester) async {
       var switches = 0;
@@ -106,7 +138,7 @@ void main() {
         onHost: () => switches++,
       );
       final footer = find.byType(IdentityBar);
-      expect(find.descendant(of: footer, matching: find.text(path.label)), findsOneWidget);
+      expect(find.descendant(of: footer, matching: find.text(path.label)), findsNothing);
       await tester.tap(find.byKey(_switcherKey));
       await _frames(tester);
       expect(switches, 1);
@@ -133,7 +165,8 @@ void main() {
   testWidgets('a connected but unconfirmed route is never called P2P', (tester) async {
     await _pump(tester);
     final footer = find.byType(IdentityBar);
-    expect(find.descendant(of: footer, matching: find.text('已连接')), findsOneWidget);
+    expect(find.descendant(of: footer, matching: find.text('已连接')), findsNothing);
+    expect(find.byKey(const ValueKey('identity-host-light')), findsOneWidget);
     expect(find.descendant(of: footer, matching: find.text(RelayPath.p2p.label)), findsNothing);
     await tester.tap(find.byKey(_detailsKey));
     await _frames(tester);
@@ -159,7 +192,7 @@ void main() {
     );
     await _frames(tester);
     final footer = find.byType(IdentityBar);
-    expect(find.descendant(of: footer, matching: find.text('重新连接中')), findsOneWidget);
+    expect(find.descendant(of: footer, matching: find.text('重新连接中')), findsNothing);
     expect(find.descendant(of: footer, matching: find.text(RelayPath.p2p.label)), findsNothing);
     await tester.tap(find.byKey(_detailsKey));
     await _frames(tester);

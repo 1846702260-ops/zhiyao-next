@@ -1036,6 +1036,75 @@ class _RemoteEmptyState extends ConsumerWidget {
   }
 }
 
+/// Only the halo changes intensity. Keep the glyph and its tap target steady.
+class _HostLight extends StatefulWidget {
+  const _HostLight({required this.tone, required this.icon});
+
+  final StatusTone tone;
+  final IconData icon;
+
+  @override
+  State<_HostLight> createState() => _HostLightState();
+}
+
+class _HostLightState extends State<_HostLight> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1900));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled) {
+      _pulse.stop();
+      _pulse.value = 0.5;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final color = switch (widget.tone) {
+      StatusTone.ok => dark ? const Color(0xff50e3aa) : const Color(0xff00865e),
+      StatusTone.busy => dark ? const Color(0xff6bbcff) : const Color(0xff1970c8),
+      StatusTone.warn => dark ? const Color(0xffffbe59) : const Color(0xffb66800),
+      StatusTone.error => dark ? const Color(0xffff727c) : const Color(0xffc63243),
+      StatusTone.idle => scheme.outline,
+    };
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _pulse,
+        child: Icon(widget.icon, size: 19, color: scheme.onSurface),
+        builder: (context, child) {
+          final t = Curves.easeInOut.transform(_pulse.value);
+          return Container(
+            key: const ValueKey('identity-host-light'),
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color.alphaBlend(color.withValues(alpha: 0.1), scheme.surface),
+              border: Border.all(color: color.withValues(alpha: 0.65 + 0.3 * t), width: 1.5),
+              boxShadow: [
+                BoxShadow(color: color.withValues(alpha: 0.16 + 0.2 * t), blurRadius: 5 + 5 * t, spreadRadius: t),
+              ],
+            ),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// The drawer's footer: the host icon opens its details; the name and dropdown
 /// switch hosts. 全部功能 and 设置 follow as two equal round buttons.
 class IdentityBar extends ConsumerWidget {
@@ -1073,7 +1142,7 @@ class IdentityBar extends ConsumerWidget {
     final name = ref.watch(hostNameProvider(host)) ?? (host.isLocal ? l10n.commonThisPhone : l10n.commonRemoteHost);
     final view = watchHostStatus(ref, host, showRelayPath: true);
     final statusLabel = view.label;
-    final tint = hostKindTint(host.kind);
+
     return Padding(
       // Same 10 / 20 grid as the rows above: the highlight's edge at 10, the
       // avatar on the 20 text line, the last button's edge at 10. The host
@@ -1094,13 +1163,7 @@ class IdentityBar extends ConsumerWidget {
                   padding: const EdgeInsets.all(4),
                   constraints: const BoxConstraints.tightFor(width: keySize, height: keySize),
                   style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                  icon: DecoratedBox(
-                    decoration: ShapeDecoration(color: colors.identity[tint], shape: const CircleBorder()),
-                    child: SizedBox.square(
-                      dimension: 36,
-                      child: Icon(hostKindIcon(host.kind), size: 19, color: colors.onIdentity[tint]),
-                    ),
-                  ),
+                  icon: _HostLight(tone: view.tone, icon: hostKindIcon(host.kind)),
                 ),
                 Expanded(
                   child: Semantics(
@@ -1119,42 +1182,11 @@ class IdentityBar extends ConsumerWidget {
                           child: Row(
                             children: [
                               Flexible(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.titleSmall,
-                                    ),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        StatusDot(tone: view.tone, size: 6),
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: AnimatedSwitcher(
-                                            duration: AppMotion.of(context, AppMotion.quick),
-                                            layoutBuilder: (current, previous) => Stack(
-                                              alignment: Alignment.centerLeft,
-                                              children: [...previous, ?current],
-                                            ),
-                                            child: Text(
-                                              statusLabel,
-                                              key: ValueKey(statusLabel),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: AppType.tabular(
-                                                theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
+                                child: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleSmall,
                                 ),
                               ),
                               const SizedBox(width: 4),
