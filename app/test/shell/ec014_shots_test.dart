@@ -225,9 +225,17 @@ void main() {
     await pumpShell(tester);
     final expected = tester.getRect(find.byType(HomePetBar));
     expect(expected.top, 59);
+    Rect action(String key) => tester.getRect(find.byKey(ValueKey(key)));
+    final menu = action('companion-drawer-open');
+    final settings = action('companion-panel-open');
+    expect(menu.size, const Size.square(44));
+    expect(settings.size, menu.size);
+    expect(settings.center.dy, menu.center.dy);
+    expect(expected.right - settings.right, menu.left - expected.left);
     for (final tab in HomeTab.values) {
       if (tab != HomeTab.companion) await tapTab(tester, tab);
       final bar = tab == HomeTab.chat ? find.byKey(const ValueKey('chat-header-bar')) : find.byType(HomePetBar);
+      if (tab == HomeTab.chat) expect(action('chat-menu'), menu);
       final rect = tester.getRect(bar);
       expect(rect.top, expected.top, reason: tab.id);
       expect(rect.height, expected.height, reason: tab.id);

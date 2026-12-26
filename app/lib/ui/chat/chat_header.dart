@@ -18,6 +18,7 @@ import '../../state/header_schedule_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../agents/header_agents.dart';
+import '../common/header_action.dart';
 import '../shell/home_header.dart';
 import '../hive/hive_key.dart';
 import '../common/fluid_bits.dart';
@@ -204,20 +205,11 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                     back: widget.back,
                     menu: !(chrome?.showsMenuKey ?? true)
                         ? const SizedBox.shrink()
-                        : SizedBox.square(
+                        : HeaderAction(
                             key: const ValueKey('chat-menu'),
-                            dimension: 44,
-                            child: GlassSurface(
-                              tier: GlassTier.chrome,
-                              style: headerButtonStyle,
-                              circle: true,
-                              grouped: true,
-                              onTap: widget.onOpenDrawer,
-                              child: Tooltip(
-                                message: chrome?.menuTooltip ?? l10n.chatChats,
-                                child: Center(child: Icon(AppIcons.menu, size: 22, color: colors.onSurface)),
-                              ),
-                            ),
+                            icon: AppIcons.menu,
+                            tooltip: chrome?.menuTooltip ?? l10n.chatChats,
+                            onTap: widget.onOpenDrawer,
                           ),
                   ),
                   if (widget.workPage)
@@ -373,20 +365,11 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                             ? const SizedBox.shrink()
                             : Padding(
                                 padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
-                                child: SizedBox.square(
+                                child: HeaderAction(
                                   key: const ValueKey('chat-new-chat'),
-                                  dimension: 44,
-                                  child: GlassSurface(
-                                    tier: GlassTier.chrome,
-                                    style: headerButtonStyle,
-                                    circle: true,
-                                    grouped: true,
-                                    onTap: widget.onNewChat,
-                                    child: Tooltip(
-                                      message: l10n.commonNewChat,
-                                      child: Center(child: Icon(AppIcons.newChat, size: 22, color: colors.onSurface)),
-                                    ),
-                                  ),
+                                  icon: AppIcons.newChat,
+                                  tooltip: l10n.commonNewChat,
+                                  onTap: widget.onNewChat,
                                 ),
                               ),
                       ),
@@ -471,9 +454,7 @@ class _RenderDesktopHeaderPadding extends RenderShiftedBox {
     markNeedsLayout();
   }
 
-  double _sideFor(BoxConstraints constraints) => _desktop && constraints.hasBoundedWidth
-      ? math.max(12.0, (constraints.maxWidth - AppSpace.readingWidth - 240) / 2).floorToDouble()
-      : 12.0;
+  double _sideFor(BoxConstraints constraints) => HeaderAction.inset(constraints.maxWidth, _desktop);
 
   @override
   double computeMinIntrinsicWidth(double height) =>

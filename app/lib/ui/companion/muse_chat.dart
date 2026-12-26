@@ -23,6 +23,9 @@ import '../../state/settings_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../chat/composer.dart';
 import '../common/guarded_selectable_text.dart';
+import '../../desktop/platform.dart' show isDesktop;
+import '../theme/app_icons.dart';
+import '../common/header_action.dart';
 import '../shell/home_header.dart';
 import '../pets/pet_stage.dart';
 import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
@@ -1035,6 +1038,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final l = context.l10n;
     final colors = Theme.of(context).colorScheme;
     final pet = ref.watch(petPagePackProvider(petPageChat));
+    final showTitle = pet == null || !ref.watch(petPrefsProvider).enabled;
     final chatState = _dshChat && _chatSessionId != null ? ref.watch(chatProvider(_chatSessionId!)) : null;
     final display = chatState == null ? messages : _dshDisplay(chatState);
     // zy-control: legacy Work receipts (W/R/P) are not part of the Chat
@@ -1059,26 +1063,33 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             child: Column(
               children: [
                 HomePetBar(
-                  child: Row(
-                    children: [
-                      IconButton(
-                        key: const ValueKey('companion-drawer-open'),
-                        onPressed: widget.parent.onOpenLeft,
-                        icon: const Icon(Icons.menu),
-                        tooltip: l.companionLogTitle,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => Padding(
+                      padding: EdgeInsets.symmetric(horizontal: HeaderAction.inset(constraints.maxWidth, isDesktop)),
+                      child: BackdropGroup(
+                        child: Row(
+                          children: [
+                            HeaderAction(
+                              key: const ValueKey('companion-drawer-open'),
+                              onTap: widget.parent.onOpenLeft,
+                              icon: AppIcons.menu,
+                              tooltip: l.companionLogTitle,
+                            ),
+                            Expanded(
+                              child: showTitle
+                                  ? Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium)
+                                  : const SizedBox.shrink(),
+                            ),
+                            HeaderAction(
+                              key: const ValueKey('companion-panel-open'),
+                              onTap: widget.parent.onOpenRight,
+                              icon: AppIcons.configure,
+                              tooltip: l.navCompanion,
+                            ),
+                          ],
+                        ),
                       ),
-                      Expanded(
-                        child: pet == null || !ref.watch(petPrefsProvider).enabled
-                            ? Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium)
-                            : const SizedBox.shrink(),
-                      ),
-                      IconButton(
-                        key: const ValueKey('companion-panel-open'),
-                        onPressed: widget.parent.onOpenRight,
-                        icon: const Icon(Icons.tune),
-                        tooltip: l.navCompanion,
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 const PetHeaderSlot(activity: null),
