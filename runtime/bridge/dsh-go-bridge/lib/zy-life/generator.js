@@ -215,19 +215,11 @@ export function createZyLifeGenerator({ webCtx, memosUrl, now = Date.now, warn =
 
   async function searchWithProvider(query, signal, enginePref) {
     const budget = webCtx?.get?.('zyResearchBudget');
-    if (budget && typeof budget.search === 'function') {
-      try {
-        // Host budget gate uses its configured search label ('bing-rss'); the actual
-        // provider below may be SearXNG via the shared search layer.
-        const allowed = await budget.search(searchBudgetName, budget.searchProvider ?? 'bing-rss');
-        if (allowed !== true) return { ok: false, provider: null, kind: 'rate_limited', sources: [], error: 'host search budget denied' };
-      } catch (error) {
-        return { ok: false, provider: null, kind: 'unavailable', sources: [], error: `budget error: ${error?.message ?? error}` };
-      }
-    }
+    const admit = typeof budget?.search === 'function'
+      ? provider => budget.search(searchBudgetName, provider) : undefined;
     const providerPref = enginePref === 'bing-rss' ? 'bing-rss' : undefined;
     try {
-      const result = await publicSearch(query, signal, fetch, { ...(providerPref ? { provider: providerPref } : {}) });
+      const result = await publicSearch(query, signal, fetch, {provider:providerPref,admit});
       return {
         ok: true,
         provider: result.provider ?? 'bing-rss',
@@ -236,6 +228,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, now = Date.now, warn =
         sources: Array.isArray(result?.sources) ? result.sources : [],
       };
     } catch (error) {
+      if (error.code==='SEARCH_DENIED') return {ok:false,provider:error.provider,kind:'rate_limited',sources:[],error:'host search budget denied'};
       warn(`search failed (${query}): ${error?.message ?? error}`);
       return { ok: false, provider: providerPref ?? 'auto', kind: 'unavailable', sources: [], error: String(error?.message ?? error) };
     }

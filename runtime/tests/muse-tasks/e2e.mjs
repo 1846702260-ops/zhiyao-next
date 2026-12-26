@@ -48,11 +48,20 @@ if (control) {
   shared = controlOverlay(shared, bridgeDir) + `
     - id: test-budget
       name: ${join(here,'budget.mjs')}
+${process.env.MUSE_MEMOS_DIST && process.env.MUSE_DISPATCH_TEST==='1' ? `    - id: synthetic-memos
+      name: ${join(here,'memory-fixture.mjs')}` : ''}
 `;
 }
 const overlay = `- insert:\n    - id: dsh-go-bridge\n      name: ${join(bridgeDir, 'lib', 'index.js')}\n      config:\n        appExecHosts: true\n${shared}`;
 const overlayPath = join(workRoot, 'overlay.yml');
-await writeFile(overlayPath, overlay);
+const newApi=process.env.DSH_WEB_FETCH_PROVIDER==='deepseek-fetch-api';
+const webConfig=process.env.MUSE_PUBLIC_TEST==='1' ? `
+- id: web
+  config:
+    searchProvider: ${newApi?'deepseek-search-api':'deepseek-official'}
+    fetchProvider: ${newApi?'deepseek-fetch-api':'http'}
+` : '';
+await writeFile(overlayPath, overlay+webConfig);
 
 // ---- 2. 合成模型 ----
 const mockLog = [];
@@ -149,6 +158,53 @@ try {
     const events = async () => (await api.rpc('session/events', {request:{
       address:{kind:'session',sessionId},maxMessages:200}})).records.map(r=>r.event);
     const ended = async n => (await events()).filter(e=>e.type==='turn/end' && e.data.reason.kind==='completed').length >= n;
+    if (process.env.MUSE_DISPATCH_TEST==='1') {
+      await say('看下当前连接的电脑正在运行哪些应用');
+      await waitFor(()=>ended(1),'dispatch',15000);
+      const list=async()=> (await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks;
+      const [work]=await list();
+      check('standard Work created',work?.control?.executionMode==='standard-work' && work.control.mode==='analysis',work?.control?.executionMode);
+      await waitFor(async()=> (await list())[0].control.reviewState==='delivered','report',20000);
+      const wEvents=(await api.rpc('session/events',{request:{address:{kind:'session',sessionId:work.work.sessionId},maxMessages:200}})).records.map(r=>r.event);
+      check('real native command',wEvents.some(e=>e.type==='tool/result' && e.data.message.content.some(c=>/^ps$/m.test(c.text))));
+      check('original Chat got one report',(await events()).filter(e=>e.type==='assistant/message' &&
+        e.data.message.content.some(c=>c.text==='只读沙箱中可见 ps，无法据此确认完整宿主应用。')).length===1);
+      if (process.env.MUSE_MEMOS_DIST) {
+        for(const [i,expected] of ['蓝色','红色','memory_no_match'].entries()){
+          const before=(await events()).length;
+          await say('你记得我的风筝吗？'+i);
+          await waitFor(async()=> (await events()).slice(before).some(e=>e.type==='turn/end'),'memory',20000);
+          const raw=(await events()).slice(before).find(e=>e.type==='tool/result')?.data.message.content[0].text;
+          check('memory '+i,raw?.includes(expected) && (!i || !raw.includes('蓝色')),JSON.parse(raw).kind);
+        }
+      }
+      if (process.env.MUSE_PUBLIC_TEST==='1') {
+        for (const text of ['12 乘 3','这台电脑的配置','阳江天气','那北京呢','今天呢','读一下网页 https://example.org/','今天的新闻' ]) {
+          const before=(await events()).length;
+          await say(text);
+          await waitFor(async()=> (await events()).slice(before).some(e=>e.type==='turn/end'),text,45000);
+          const step=(await events()).slice(before);
+          const payload=step.find(e=>e.type==='tool/result')?.data.message.content[0].text;
+          let r;
+          try { r=JSON.parse(payload); } catch {r={kind:payload?.slice(0,50)};}
+          const article=r.articles?.find(a=>a.kind==='ok' && a.publication?.date && a.url.startsWith('https://'));
+          const valid=text==='12 乘 3'?r===36:text.includes('配置')?!!r.cpu:
+            text.includes('网页')?r.kind==='ok' && r.text.includes('Example Domain'):
+            text.includes('新闻')?!!article:r.city===(text==='阳江天气'?'阳江':'北京') && Number.isFinite(r.celsius);
+          check(text,valid,{date:article?.publication.date,kind:r.kind,city:r.city,utc:r.utc,celsius:r.celsius,engine:r.engine,
+            article:r.articles?.find(a=>a.publication)?.url,source:r.source,status:r.status,keys:Object.keys(r).slice(0,6)});
+        }
+        await say('帮我研究公开示例网页并核验');
+        const analysis=await waitFor(async()=> (await list()).find(r=>r.control?.executionMode==='analysis'),'research');
+        await waitFor(async()=> (await list()).some(r=>r.taskId===analysis.taskId && r.control.reviewState==='delivered'),'research delivery',40000);
+        const records=(await api.rpc('session/events',{request:{address:{kind:'session',sessionId:analysis.work.sessionId},maxMessages:200}})).records.map(r=>r.event);
+        check('research used real public reader',records.some(e=>e.type==='tool/call' && e.data.name==='zy_web_read') &&
+          records.some(e=>e.type==='tool/result' && JSON.stringify(e.data).includes('Example Domain')));
+        check('verified default and registered http',hostLogs.join('').includes('isolated default checked: '+process.env.DSH_WEB_FETCH_PROVIDER),process.env.DSH_WEB_FETCH_PROVIDER);
+        check('two distinct tasks, pinned origins',work.taskId!==analysis.taskId && work.work.sessionId!==analysis.work.sessionId &&
+          (await list()).length===2,{tasks:[work.taskId,analysis.taskId],work:work.work.sessionId,chat:sessionId});
+      }
+    } else {
     await say('快答，普通闲聊');
     await waitFor(()=>ended(1),'ordinary chat',8000);
     check('direct chat',(await events()).every(e=>e.type!=='tool/call'));
@@ -187,11 +243,12 @@ try {
     host = startHost(0);
     await waitFor(()=>host.url,'restart',15000);
     api = client(host.url,await login(host.url));
-    check('restored task',(await list())[0]?.taskId===row.taskId && (await list())[0]?.control.review==='queued' && await reviewed()===1);
+    check('restored task',(await list())[0]?.taskId===row.taskId && (await list())[0]?.control.reviewState==='delivered' && await reviewed()===1);
     check('single work',(await list()).length===1);
     await say('补充：这是迟到的条件');
     await waitFor(()=>ended(7),'late receipt',8000);
     check('no false confirmation after restart',JSON.stringify(await events()).includes('未确认这条补充已写入任务'));
+    }
   } else {
   // ---- A. 自然请求 → 真实 Work 任务 → 运行 → 完成回执 ----
   const goalA = '帮我调研 zhiyao-next 的开源项目并整理三条结论';

@@ -57,6 +57,7 @@ export function envInfo() {
   } catch { /* statfs unsupported */ }
   return {
     scope: 'current-backend-host',
+    sampledAt: hostClock(),
     hostDescription: '知遥当前运行的后端云主机本机环境（Linux 系统，非 Windows，也不是主人手机或另一台电脑）',
     os: { system: 'Linux', distro: distroPretty(), kernel: os.release(), arch: os.arch(), platform: process.platform },
     cpu: {
@@ -85,4 +86,15 @@ export function envSummary() {
   const e = envInfo();
   const gpuCount = e.gpu.pciDisplayDevices.filter(g => g.vendor !== 'Intel').length;
   return `当前后端宿主为 ${e.os.distro}（Linux，非 Windows），${e.cpu.logicalCores} 逻辑核，内存共 ${e.memory.totalGB}GB/可用约 ${e.memory.availableGB}GB，磁盘可用约 ${e.disk ? e.disk.availableGB : '未知'}GB；该环境不等同于主人手机或另一台电脑，若需求针对另一台设备须注明硬件假设。`;
+}
+
+// Explicit zone even if the desktop, service and phone use different defaults.
+export function hostClock(now=new Date()) {
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('zh-CN',{
+    timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',
+    weekday:'long',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',
+  }).formatToParts(now).map(p=>[p.type,p.value]));
+  const {year,month,day,weekday,hour,minute,second}=parts;
+  return {utc:now.toISOString(),zone:'Asia/Shanghai',
+    local:year+'年'+month+'月'+day+'日 '+weekday+' '+hour+':'+minute+':'+second+'（北京时间）'};
 }

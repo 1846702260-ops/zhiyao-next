@@ -400,3 +400,46 @@ test('controlled analysis never reports truncated work as a finished answer', as
   await h.routes.index.mutate(doc=>{doc.tasks[0].review='queued';});
   assert.match(await h.routes.supplement('c','来迟了'),/未写入/);
 });
+
+test('owner dispatch: lost acknowledgement, concurrent taps and cold reopen never resend',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'zy-dispatch-'));
+  t.after(async()=> (await import('node:fs/promises')).rm(root,{recursive:true,force:true}));
+  const owner={session:{header:{cwd:'/owner-workspace'}}};
+  const model={provider:'test',model:'local'};
+  const worker={id:'native-session',session:{},model:{current:()=>model}};
+  const signal=new AbortController().signal;
+  let sends=0, creates=0, grants=0, preset='danger-full-access';
+  const input={chat:{sessionId:'owner'},goal:'list application names',operation:'applications',requestId:'intent-123'};
+  function open() {
+    const h=harness({root});
+    Object.assign(h.services,{
+      zyControlPolicy:{enabled:true},
+      agents:{get:id=>id==='owner'?owner:undefined},
+      agentPresets:{presetForSession:s=>s===owner.session?'dsh-go-companion':'standard'},
+      permissionPresets:{set:(_,v)=>{preset=v;},current:()=>preset},
+      zyResearchBudget:{routes:()=>[{provider:'test',model:'local',free:true,efforts:['default']}]},
+    });
+    Object.assign(h.ctl,{
+      create:async req=>{creates++;assert.deepEqual(req,{agentPreset:'standard',cwd:'/owner-workspace'});return {sessionId:worker.id};},
+      resolveAgent:async()=>({agent:worker}),
+      prompt:async()=>{sends++;assert.equal(preset,'read-only');throw Error('disconnected');},
+    });
+    return h;
+  }
+  const reserve=()=>{grants++;return true;};
+  const h=open();
+  await Promise.all([1,2].map(()=>h.routes.standardWork(input,reserve,signal)));
+  const [row]=await h.routes.index.list();
+  assert.equal(row.phase,'unknown');
+  const fresh=open();
+  const replay=JSON.parse(await fresh.routes.standardWork(input,reserve,signal));
+  assert.equal(replay.taskId,row.taskId);
+  assert.equal(replay.sessionId,worker.id);
+  assert.equal(replay.duplicate,true);
+  assert.deepEqual([creates,sends,grants],[1,1,1]);
+  assert.equal(await fresh.routes.allowsTool({agent:worker,name:'bash',host:{id:'other'},arguments:{command:'ps -e -o comm='}}),false);
+  assert.equal(await fresh.routes.allowsTool({agent:worker,name:'bash',arguments:{command:'ps aux'}}),false);
+  assert.equal(await fresh.routes.allowsTool({agent:{id:'manual'},name:'read'}),true);
+  await fresh.routes.standardWork({...input,chat:{sessionId:'other'}},reserve,signal);
+  assert.equal(grants,1);
+});

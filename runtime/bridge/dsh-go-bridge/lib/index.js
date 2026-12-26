@@ -458,6 +458,12 @@ export function apply(ctx, config) {
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   let currentTasks;
+  ctx.on('tools/pre-execute',async (exec,next)=>{
+    if (currentTasks && ctx.get('zyControlPolicy')?.enabled &&
+        ctx.get('agentPresets')?.presetForSession(exec.agent?.session)==='standard' &&
+        !await currentTasks.allowsTool(exec)) return {kind:'deny',reason:'超出已授权的交办范围'};
+    return next();
+  },{prepend:true});
   const control = createControl(() => currentTasks);
   ctx.provide('zyControl', control);
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {

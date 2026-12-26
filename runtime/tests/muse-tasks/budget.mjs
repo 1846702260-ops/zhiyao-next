@@ -1,8 +1,22 @@
 // Loaded only in a temporary DSH_HOME with the local synthetic provider.
 export function apply(ctx) {
   if (!/^http:\/\/127\.0\.0\.1:\d+/.test(process.env.DEEPSEEK_BASE_URL)) throw Error('fixture only');
-  let remaining = 1, reviews = 1;
+  if(process.env.MUSE_PUBLIC_TEST==='1') {
+    ctx.inject(['web'],scope=>{
+      const web=scope.get('web');
+      scope.on('agent/inbox/claimed',()=>{
+        const expected=process.env.DSH_WEB_FETCH_PROVIDER;
+        let selected;
+        try { selected=web.selectFetchProvider().id; } catch { selected='not-configured'; }
+        process.stderr.write('fixture catalog '+[...web.fetchProviders.keys()].join(',')+' selected '+selected+'\n');
+        if(expected===selected && web.fetchProviders.get('http')?.id==='http')
+          process.stderr.write('isolated default checked: '+selected+'\n');
+      });
+    });
+  }
+  let remaining = process.env.MUSE_DISPATCH_TEST==='1' ? 2 : 1, reviews = remaining;
   ctx.provide('zyResearchBudget', {reserve: () => remaining-- > 0, review: () => reviews-- > 0,
+    searchProvider:'bing-rss',search:(_,id)=>process.env.MUSE_PUBLIC_TEST==='1' && id==='bing-rss',
     chatRoutes:[{provider:'deepseek-official',model:'deepseek-flash',free:true,efforts:['off','high']}],
     allowChat:()=>true,
     routes: () => [{provider:'deepseek-official', model:'deepseek-flash', free:true, efforts:['default']}]});

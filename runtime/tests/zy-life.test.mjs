@@ -1990,8 +1990,10 @@ test('review delivery confirmation & active-Chat admission: native notice+assist
   const dir = tmp();
   const eventsByChat = {
     'chat-2': [
-      { seq: 1, type: 'user/message', data: { id: 'rv-2', source: { kind: 'plugin:dsh-go-bridge', form: 'notice' } } },
-      { seq: 2, type: 'assistant/message', data: { message: { id: 'am-2', content: [{ type: 'text', text: '复核结论：推荐 A（¥480/8GB），B 超预算 ¥10。' }] } } },
+      { seq: 0, type: 'turn/start', data: {turn: 1} },
+    { seq: 1, type: 'user/message', data: { id: 'rv-2', source: { kind: 'plugin:dsh-go-bridge', form: 'notice' } } },
+      { seq: 2, type: 'assistant/message', data: { turn: 1, message: { id: 'am-2', content: [{ type: 'text', text: '复核结论：推荐 A（¥480/8GB），B 超预算 ¥10。' }] } } },
+    { seq: 3, type: 'turn/end', data: {turn: 1, reason: {kind:'completed'}} },
     ],
     'chat-4': [{ seq: 1, type: 'user/message', data: { id: 'rv-4', source: { kind: 'plugin:dsh-go-bridge', form: 'notice' } } }],
     'chat-3': [],
@@ -2075,8 +2077,10 @@ test('review delivery confirmation & active-Chat admission: native notice+assist
   assert.equal(followups.length, 2);
   // 7) once the original Chat records the review notice + assistant reply, status becomes delivered (same task/result, once)
   eventsByChat['chat-1'] = [
+    { seq: 0, type: 'turn/start', data: {turn: 1} },
     { seq: 1, type: 'user/message', data: { id: k1.reviewId, source: { kind: 'plugin:dsh-go-bridge', form: 'notice' } } },
-    { seq: 2, type: 'assistant/message', data: { message: { id: 'am-1', content: [{ type: 'text', text: '最终答复：推荐 A，B 超预算 ¥10 不可选。' }] } } },
+    { seq: 2, type: 'assistant/message', data: { turn: 1, message: { id: 'am-1', content: [{ type: 'text', text: '最终答复：推荐 A，B 超预算 ¥10 不可选。' }] } } },
+    { seq: 3, type: 'turn/end', data: {turn: 1, reason: {kind:'completed'}} },
   ];
   assert.deepEqual(await taskRoutes.reconcileChatReviews('chat-1'), { checked: 1, delivered: 1, readmitted: 0 });
   const k1d = await taskRoutes.index.get('k1');

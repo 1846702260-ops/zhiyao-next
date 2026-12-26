@@ -21,7 +21,7 @@ function normalizeQuery(query) {
   // Bing RSS degrades space-separated Chinese keywords into single-character matches;
   // compact CJK queries retrieve far better. General query hygiene, no site specifics.
   const compact = /[\u3400-\u9fff]/.test(collapsed) ? collapsed.replace(/\s+/g, '') : collapsed;
-  return compact.slice(0, 32);
+  return compact.slice(0, 64);
 }
 
 function stripTags(text) {
@@ -31,8 +31,8 @@ function stripTags(text) {
 }
 
 function looksPrivateHost(hostname) {
-  const host = String(hostname).toLowerCase();
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  const host = String(hostname).toLowerCase().replace(/\.$/, '');
+  if (host.startsWith('[') || host.endsWith('.localhost') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
   if (/^(127\.|10\.|192\.168\.|169\.254\.)/.test(host)) return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
   return false;
@@ -116,37 +116,54 @@ async function fetchOnce(query, signal, request) {
   }
   xml+=decoder.decode();
   if (!/<rss\b/i.test(xml)) throw Error('invalid search response');
+  return parseFeed(xml);
+}
+
+export function parseFeed(xml) {
   const sources=[];
   for (const [item] of xml.matchAll(/<item>[\s\S]*?<\/item>/gi)) {
     const link=URL.parse(field(item,'link'));
     if (!link || (link.protocol!=='https:' && link.protocol!=='http:') || link.username || link.password || link.href.length>400) continue;
-    sources.push({url:link.href,title:field(item,'title'),summary:field(item,'description')});
+    if (looksPrivateHost(link.hostname)) continue;
+    const pubDate=field(item,'pubDate');
+    sources.push({url:link.href,title:field(item,'title'),summary:field(item,'description'),
+      ...(pubDate ? {feedDate:pubDate.slice(0,64)} : {})});
     if (sources.length===6) break;
   }
   return {sources, provider: 'bing-rss'};
 }
 
-export async function publicSearch(query,signal,request=fetch,{retryDelayMs=1500, provider, searxngUrl, searxngTimeoutMs}={}) {
+export async function publicSearch(query,signal,request=fetch,{retryDelayMs=1500, provider, searxngUrl, searxngTimeoutMs, admit}={}) {
+  async function authorize(id) {
+    signal?.throwIfAborted();
+    if (admit && await admit(id)!==true)
+      throw Object.assign(Error('host search budget denied'),{code:'SEARCH_DENIED',provider:id});
+  }
+  const bing=async()=>{
+    await authorize('bing-rss');
+    return fetchOnce(query,signal,request);
+  };
   // Shared provider chain: SearXNG → Bing RSS. `provider: 'bing-rss'` forces the legacy path.
   const wantSearx = provider !== 'bing-rss' && (provider === 'searxng' || searxngBaseUrl() || searxngUrl);
   if (wantSearx) {
     const baseUrl = searxngUrl ?? searxngBaseUrl();
+    if (baseUrl) await authorize('searxng');
     const sx = await searxngSearch(query, signal, request, { baseUrl: baseUrl ?? undefined, timeoutMs: searxngTimeoutMs });
     if (sx && sx.sources.length > 0) return sx;
   }
   let result;
   try {
-    result = await fetchOnce(query,signal,request);
+    result = await bing();
   } catch (first) {
-    if (String(first?.message).includes('too large')) throw first;
+    if (first?.code==='SEARCH_DENIED' || String(first?.message).includes('too large')) throw first;
     if (signal?.aborted) throw first;
     await sleep(retryDelayMs, signal);
-    return await fetchOnce(query,signal,request);
+    return await bing();
   }
   // Bing RSS transient throttling returns a valid RSS document with zero items.
   if (result.sources.length === 0) {
     await sleep(retryDelayMs, signal);
-    return await fetchOnce(query,signal,request);
+    return await bing();
   }
   return result;
 }

@@ -33,6 +33,33 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
+  if (userText.includes('请复核原对话') && userText.includes('应用名称')) {
+    return {kind:'text',text:userText.includes('已核实 ps')?'只读沙箱中可见 ps，无法据此确认完整宿主应用。':'没有进程证据。'};
+  }
+  if (lastUser?.content?.some?.(c=>c.type==='tool_result')) {
+    const output=JSON.stringify(lastUser.content);
+    if (body.tools?.some(t=>t.name==='zy_web_read')) return {kind:'text',text:output.includes('Example Domain')?'已读取 Example Domain':'网页未核实'};
+    if (body.tools?.some(t=>t.name==='zy_read')) return {kind:'text',text:'已收到工具结果。'};
+    return {kind:'text',text:output.includes('ps')?'已核实 ps，仅限当前沙箱':'未取得应用名称。'};
+  }
+  if(userText.includes('帮我研究公开示例网页')) return {kind:'approval',tool:'zy_read',input:{action:'research',objective:'核实示例域名正文',criteria:'给出真实网页标题'}};
+  if(userText.includes('目标：核实示例域名正文') && body.tools?.some(t=>t.name==='zy_web_read'))
+    return {kind:'approval',tool:'zy_web_read',input:{url:'https://example.org/'}};
+  const direct = [
+    ['12 乘 3',{action:'calculate',delivery:'direct',a:12,b:3,op:'*'}],
+    ['这台电脑的配置',{action:'env'}],
+    ['阳江天气',{action:'weather',city:'阳江市'}],
+    ['那北京呢',{action:'weather',city:'北京'}],
+    ['今天呢',{action:'weather'}],
+    ['读一下网页',{action:'read',url:'https://example.org/'}],
+    ['今天的新闻',{action:'search',query:'今天新闻'}],
+    ['记得我的风筝',{action:'memory-search',query:'风筝'}],
+  ].find(([q])=>userText.includes(q));
+  if (direct) return {kind:'approval',tool:'zy_read',input:direct[1]};
+  if (userText.includes('仅通过原生 bash')) return {kind:'approval',tool:'bash',
+    input:{description:'只列出应用名称',command:'ps -e -o comm='}};
+  if (userText.includes('看下当前连接的电脑正在运行哪些应用')) return {kind:'approval',tool:'zy_read',
+    input:{action:'standard-work',operation:'applications',target:'current',objective:'检查本机应用名称',context:'已连接宿主',criteria:'列出测试应用名称'}};
   if ((userText.includes('请复核原对话') || userText.includes('本轮数值复核')) && userText.includes('18天')) return {kind:'text',text:'总时间[[min:18*35*2+4*20*2]]，合计[[n:4*2*2]]元。'};
   if (userText.includes('目标：比较两种通勤方案')) {
     const names = (body.tools || []).map(t => t.name).sort();

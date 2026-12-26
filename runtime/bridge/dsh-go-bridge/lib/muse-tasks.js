@@ -1,3 +1,4 @@
+import {workToolAllowed,reviewReply} from './companion/control-work.js';
 // Muse Chat→Work 任务桥接（宿主侧，最薄一层）。
 //
 // 设计边界（docs/design/muse-tasks-bridge.md）：
@@ -414,9 +415,10 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return new MuseTaskError(502, `muse/${stage}-failed`, message);
   }
 
-  async function readEvents(sessionId) {
+  async function readEvents(sessionId, coverage) {
     const signal = new AbortController().signal;
     const page = await controller().events({ address: { kind: 'session', sessionId }, maxMessages: MAX_EVENTS }, signal);
+    if (coverage) coverage.complete=Array.isArray(page?.records) && !page.hasMore;
     return (Array.isArray(page?.records) ? page.records : []).map((r) => r?.event).filter((e) => e && typeof e.seq === 'number');
   }
 
@@ -443,6 +445,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const signal = new AbortController().signal;
     let accepted;
     try {
+      if (entry.standardWork) {
+        const {agent}=await controller().resolveAgent(entry.work.sessionId);
+        if (webCtx.get('permissionPresets').current(agent.session)!=='read-only' ||
+            webCtx.get('agentPresets').presetForSession(agent.session)!=='standard' ||
+            JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))
+          throw Error('Work scope changed before submission');
+      }
       if (entry.research && webCtx.get('zyControlPolicy')?.enabled) {
         // MemOS recalls and captures direct user prompts. Use a native
         // plugin message for the derived brief and retain the original anchor.
@@ -462,7 +471,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const wrapped = controllerFailure('prompt', error);
       await index.mutate((doc) => {
         const row = doc.tasks.find((task) => task.taskId === entry.taskId);
-        if (row) { row.phase = 'submit_failed'; row.lastError = wrapped.message; row.updatedAtMs = now(); }
+        if (row) { row.phase = entry.standardWork?'unknown':'submit_failed'; row.lastError = wrapped.message; row.updatedAtMs = now(); }
       });
       throw wrapped;
     }
@@ -513,12 +522,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   function viewFromDerived(entry, derived) {
-    if (entry.research && derived.outcome === 'max_tokens')
+    if ((entry.research || entry.standardWork) && derived.outcome === 'max_tokens')
       derived = {...derived, status:'failed', receipt:null};
     return {
       ...baseView(entry),
-      ...(entry.research ? {control: {
-        mode: 'analysis', source: 'zhiyao',
+      ...((entry.research || entry.standardWork) ? {control: {
+        mode: entry.standardWork?'standard-work':'analysis', source: 'zhiyao',
         selection: entry.selection, supplementAccepted: Boolean(entry.supplement), review: entry.review ?? 'waiting', reviewId: entry.reviewId ?? null,
         ...(entry.deliveredAt ? { deliveredAt: entry.deliveredAt, deliveredMessageId: entry.deliveredMessageId ?? null } : {}),
         ...(entry.reviewReattempted ? { reviewReattempted: true } : {}),
@@ -537,11 +546,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   async function liveView(entry) {
-    if (entry.phase === 'submitting') {
+    if (entry.phase === 'submitting' && !entry.standardWork) {
       return {
         ...baseView(entry),
-        ...(entry.research ? {control: {
-          mode: "analysis", source: "zhiyao", review: "waiting",
+        ...((entry.research || entry.standardWork) ? {control: {
+          mode: entry.standardWork?'standard-work':'analysis', source: "zhiyao", review: "waiting",
         }} : {}),
         status: 'pending',
         outcome: 'submitting',
@@ -554,8 +563,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if (entry.phase === 'submit_failed') {
       return {
         ...baseView(entry),
-        ...(entry.research ? {control: {
-          mode: "analysis", source: "zhiyao", review: "failed",
+        ...((entry.research || entry.standardWork) ? {control: {
+          mode: entry.standardWork?'standard-work':'analysis', source: "zhiyao", review: "failed",
         }} : {}),
         status: 'failed',
         outcome: 'submit_failed',
@@ -672,7 +681,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       await assertSnapshotCapacity(snapshotInfo, key);
       plannedSelection = { ...snapshotInfo.snap.selection };
     }
-    const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research);
+    const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research, input.standardWork);
     let selection;
     if (input.research && snapshotInfo) {
       // Native per-task config: select the approved growth model on THIS Work session's agent.
@@ -691,8 +700,23 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const budgetRoutes = await webCtx.get('zyResearchBudget').routes(input.requestId);
       selection = await selectAnalysis(agent, budgetRoutes, input.depth);
     }
+    if (input.standardWork) {
+      const {agent}=await controller().resolveAgent(workSessionId);
+      if (agent.session.header?.cwd && agent.session.header.cwd!==input.work.cwd) throw Error('Work target changed');
+      const perm=webCtx.get('permissionPresets');
+      if (webCtx.get('agentPresets').presetForSession(agent.session)!=='standard') throw Error('standard unavailable');
+      await perm.set(agent.session,'read-only');
+      if (perm.current(agent.session)!=='read-only') throw Error('unsafe permission');
+      selection=agent.model.current();
+      const routes=await webCtx.get('zyResearchBudget').routes(input.requestId);
+      if (!selection || !routes.some(r=>(r.free===true||r.meteredGrant===true) &&
+        r.provider===selection.provider && r.model===selection.model &&
+        r.efforts?.some(e=>e==='default'||e===selection.reasoningEffort)))
+        throw Error('Work model not authorized');
+    }
     const timestamp = now();
     const entry = {
+      ...(input.standardWork?{standardWork:true,operation:input.operation,selection}:{}),
       taskId,
       key,
       requestId: input.requestId,
@@ -715,12 +739,16 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       // 新建的 Work 会话用任务短标题命名，便于在 Work 列表辨认；命名失败不影响执行。
       try { await controller().rename({ sessionId: workSessionId, title: entry.title }); } catch { /* ignore */ }
     }
+    if (input.standardWork && (input.signal.aborted || webCtx.get('agents')?.get(input.chat.sessionId)!==input.owner)) {
+      await index.mutate(doc=>{doc.tasks.find(t=>t.key===key).phase='submit_failed';});
+      throw Error('cancelled');
+    }
     await submitPrompt(entry);
     const updated = await index.get(key);
     return { entry: updated ?? entry, created: true };
   }
 
-  async function createWorkSession(work, research) {
+  async function createWorkSession(work, research, standardWork) {
     const ctl = controller();
     if (work.sessionId !== undefined) {
       try { await readState(work.sessionId); } catch (error) { throw controllerFailure('work', error); }
@@ -728,7 +756,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const target = createTarget(work);
     try {
-      const result = await ctl.create(research ? {...target, agentPreset: 'zy-analysis'} : target);
+      const result = await ctl.create(research ? {...target, agentPreset: 'zy-analysis'} : standardWork ? {...target,agentPreset:'standard'} : target);
       if (research && result?.agentPreset !== 'zy-analysis') throw new Error('Restricted preset unavailable');
       // Unattended workers must never inherit the host's danger-full-access / never default.
       // Pin durable read-only sandbox + ask approval BEFORE the first prompt is submitted.
@@ -779,6 +807,15 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     try { return await task; } finally { inflight.delete(key); }
   }
 
+  // B21 parses v1 control.mode and review as closed enums. Keep its
+  // existing envelope, expose precise origin/delivery in additive fields.
+  function wireTask(task) {
+    if (!task.control) return task;
+    const {mode,review}=task.control;
+    return {...task,control:{...task.control,mode:'analysis',executionMode:mode,
+      review:review==='delivered'?'queued':review,reviewState:review}};
+  }
+
   async function handle(req, res, path, url) {
     if (path !== MUSE_TASKS_PATH && !path.startsWith(`${MUSE_TASKS_PATH}/`)) return false;
     try {
@@ -819,7 +856,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
               return { ...baseView(row), status: 'failed', outcome: 'unavailable', detail: summarize(error?.message ?? '状态读取失败'), pendingInput: [], native: null, receipt: null };
             }
           }));
-          send(res, 200, { v: 1, tasks });
+          send(res, 200, { v: 1, tasks:tasks.map(wireTask) });
           return true;
         }
         send(res, 405, { v: 1, error: { code: 'method-not-allowed', message: 'method not allowed' } });
@@ -830,7 +867,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if (req.method !== 'GET' && req.method !== 'HEAD') { send(res, 405, { v: 1, error: { code: 'method-not-allowed', message: 'method not allowed' } }); return true; }
       const entry = await index.byId(taskId);
       if (entry === undefined) { send(res, 404, { v: 1, error: { code: 'muse/task-not-found', message: '任务不存在' } }); return true; }
-      send(res, 200, { v: 1, task: await liveView(entry) });
+      send(res, 200, { v: 1, task: wireTask(await liveView(entry)) });
       return true;
     } catch (error) {
       const { status, body } = errorOf(error);
@@ -843,6 +880,42 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   // deserialize its budget or preset from a client POST.
   let admitting = false;
   const liveViewCache = new Map();
+  async function standardWork(input,reserve,signal) {
+    const owner=webCtx.get('agents')?.get(input.chat.sessionId);
+    if (!owner || !webCtx.get('zyControlPolicy')?.enabled || signal.aborted ||
+        webCtx.get('agentPresets')?.presetForSession(owner.session)!=='dsh-go-companion' ||
+        !webCtx.get('permissionPresets') || !webCtx.get('zyResearchBudget')?.routes)
+      return '当前宿主缺少已授权的标准执行能力，未提交。';
+    if (admitting) return '已有任务正在提交。';
+    admitting=true;
+    try {
+      const key=idemKey(input.chat,input.requestId);
+      const rows=await index.list();
+      const existing=rows.find(r=>r.key===key);
+      if (existing) {
+        const state=await liveView(existing);
+        return JSON.stringify({taskId:existing.taskId,sessionId:existing.work.sessionId,status:state.status,duplicate:true});
+      }
+      for (const row of rows.filter(r=>(r.standardWork || r.research) && !['completed','failed'].includes(r.lastStatus))) {
+        if (!['completed','failed','cancelled'].includes((await liveView(row)).status)) return '已有后台任务，请等待完成。';
+      }
+      const cwd=owner.session.header?.cwd;
+      if (!cwd || webCtx.get('agents')?.get(input.chat.sessionId)!==owner) return '原 Chat 工作区不可用，未提交。';
+      if (signal.aborted || await reserve(input.requestId)!==true || signal.aborted)
+        return '未获可用预算或已取消，未提交。';
+      const {entry}=await submitNew({...input,work:{cwd},standardWork:true,signal,owner},key);
+      return JSON.stringify({taskId:entry.taskId,sessionId:entry.work.sessionId,status:'accepted'});
+    } catch {
+      return '未确认标准工作受理，请核对授权、模型预算与原任务状态，勿重复提交。';
+    } finally { admitting=false; }
+  }
+  async function allowsTool(exec) {
+    const row=(await index.list()).find(r=>r.standardWork && r.work.sessionId===exec.agent.id);
+    if (!row) return true;
+    if (webCtx.get('permissionPresets')?.current(exec.agent.session)!=='read-only') return false;
+    return workToolAllowed(row,exec);
+  }
+
   async function research(input, reserve) {
     if (admitting) return '已有任务正在提交。';
     admitting = true;
@@ -857,7 +930,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
       const entries = await index.list();
       if (entries.some(row => row.key === key)) return '已收到该任务，不重复执行。';
-      for (const row of entries.filter(row => row.research && !['completed', 'failed'].includes(row.lastStatus))) {
+      for (const row of entries.filter(row => (row.research || row.standardWork) && !['completed', 'failed'].includes(row.lastStatus))) {
         const task = await liveView(row);
         if (!['completed','failed','cancelled'].includes(task.status) || task.outcome === 'unavailable')
           return '已有后台任务，请等待完成。';
@@ -874,7 +947,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
 
   async function supplement(sessionId,note,requestId) {
     return index.mutate(doc=>{
-      const row = doc.tasks.filter(r=>r.research && r.chat.sessionId===sessionId)
+      const row = doc.tasks.filter(r=>(r.research || r.standardWork) && r.chat.sessionId===sessionId)
         .sort((a,b)=>b.createdAtMs-a.createdAtMs)[0];
       const accepted = '补充已写入，最终复核会考虑这项条件。';
       if (requestId && row?.supplementId === requestId && row.supplement === note) return accepted;
@@ -887,7 +960,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   async function progress(sessionId) {
-    const row = (await index.list()).filter(r => r.research && r.chat.sessionId === sessionId)
+    const row = (await index.list()).filter(r => (r.research || r.standardWork) && r.chat.sessionId === sessionId)
       .sort((a,b) => b.createdAtMs - a.createdAtMs)[0];
     if (!row) return '当前对话没有后台分析。';
     const t = await liveView(row);
@@ -907,23 +980,21 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
    *     re-admitted once through the same createReview gate (bounded by reviewReattempted).
    */
   async function reconcileChatReviews(chatSessionId) {
-    const rows = (await index.list()).filter((r) => r && r.research && r.chat?.sessionId === chatSessionId && ['queued', 'unconfirmed', 'delivered'].includes(r.review));
+    const rows = (await index.list()).filter((r) => r && (r.research || r.standardWork) && r.chat?.sessionId === chatSessionId && ['queued', 'unconfirmed', 'delivered'].includes(r.review));
     if (rows.length === 0) return { checked: 0, delivered: 0, readmitted: 0 };
     let events = [];
     let eventsReadable = false;
-    try { events = await readEvents(chatSessionId); eventsReadable = true; } catch { eventsReadable = false; }
+    try { const coverage={}; events = await readEvents(chatSessionId,coverage); eventsReadable = coverage.complete; } catch { eventsReadable = false; }
     const summary = { checked: rows.length, delivered: 0, readmitted: 0 };
     for (const row of rows) {
-      const noticeIdx = events.findIndex((ev) => ev.type === 'user/message' && ev.data?.id && ev.data.id === row.reviewId);
-      const assistantAfter = noticeIdx >= 0
-        ? events.slice(noticeIdx + 1).find((ev) => ev.type === 'assistant/message' && (ev.data?.message?.content ?? []).some((b) => b?.type === 'text' && typeof b.text === 'string' && b.text.trim().length > 0))
-        : null;
+      const noticeIdx = events.findIndex((ev) => ev.type === 'user/message' && ev.data?.source?.kind==='plugin:dsh-go-bridge' && ev.data.id && ev.data.id === row.reviewId);
+      const assistantAfter = noticeIdx >= 0 ? reviewReply(events,noticeIdx) : null;
       if (noticeIdx >= 0) {
         if (row.review === 'delivered') continue;
         if (assistantAfter) {
           await index.mutate((doc) => {
             const t = doc.tasks.find((r) => r.key === row.key);
-            if (t && t.review !== 'delivered') {
+            if (t && t.reviewId===row.reviewId && t.review !== 'delivered') {
               t.review = 'delivered';
               t.deliveredAt = now();
               t.deliveredMessageId = assistantAfter.data?.message?.id ?? null;
@@ -961,7 +1032,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const reconciled = { checked: 0, delivered: 0, readmitted: 0 };
     try {
       const rows = await index.list();
-      const chatIds = [...new Set(rows.filter((r) => r && r.research && ['queued', 'unconfirmed'].includes(r.review)).map((r) => r.chat?.sessionId).filter(Boolean))];
+      const chatIds = [...new Set(rows.filter((r) => r && (r.research || r.standardWork) && ['queued', 'unconfirmed'].includes(r.review)).map((r) => r.chat?.sessionId).filter(Boolean))];
       for (const cid of chatIds) {
         try {
           const r = await reconcileChatReviews(cid);
@@ -976,5 +1047,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, index, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, index, standardWork, allowsTool, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }
