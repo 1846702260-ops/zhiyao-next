@@ -11,7 +11,7 @@ import 'home_tabs_row.dart';
 ///
 /// 五页都留在树上，切页只换可见页，草稿、滚动与运行中的回复不重建。
 /// 两套视觉由 [shellSkinProvider] 即时切换：
-/// * 经典主题：开放式五图标，无外胶囊，选中项圆润高亮；
+/// * 经典主题：紧凑玻璃底栏，选中项圆润高亮；
 /// * 玻璃主题：悬浮半透明磨砂胶囊 + 细高光边缘，内部独立选中胶囊。
 class HomeBottomBar extends ConsumerWidget {
   const HomeBottomBar({super.key});
@@ -37,7 +37,7 @@ class HomeBottomBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final glass = ref.watch(glassSkinProvider);
-    return glass ? const _GlassBottomBar() : const _ClassicBottomBar();
+    return _GlassBottomBar(glass: glass);
   }
 }
 
@@ -74,9 +74,7 @@ class _TabsRow extends ConsumerWidget {
                       height: style.pillHeight,
                       width: style.pillWidth,
                       decoration: BoxDecoration(
-                        color: tab == current
-                            ? theme.colorScheme.primary.withValues(alpha: style.selectedAlpha)
-                            : null,
+                        color: tab == current ? theme.colorScheme.primary.withValues(alpha: style.selectedAlpha) : null,
                         borderRadius: BorderRadius.circular(style.pillHeight / 2),
                         border: style.selectedHairline && tab == current
                             ? Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.22), width: 0.6)
@@ -116,45 +114,10 @@ class _TabStyle {
   final bool selectedHairline;
 }
 
-/// 经典开放式底栏：通栏贴底、顶部细分割线，无统一外胶囊。
-class _ClassicBottomBar extends ConsumerWidget {
-  const _ClassicBottomBar();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    return ColoredBox(
-      color: theme.colorScheme.surface,
-      child: SafeArea(
-        top: false,
-        bottom: false,
-        minimum: EdgeInsets.only(bottom: HomeBottomBar._bottomGap(context)),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: theme.dividerColor.withValues(alpha: 0.55), width: 0.5)),
-          ),
-          child: Padding(
-            key: const ValueKey('home-bottom-bar'),
-            padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
-            child: const _TabsRow(
-              style: _TabStyle(
-                height: 50,
-                pillHeight: 34,
-                pillWidth: 56,
-                radius: 20,
-                selectedAlpha: 0.12,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 玻璃主题悬浮胶囊底栏：整体悬浮、真实背景模糊、细高光边缘，内部独立选中胶囊。
 class _GlassBottomBar extends ConsumerWidget {
-  const _GlassBottomBar();
+  const _GlassBottomBar({required this.glass});
+  final bool glass;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -165,20 +128,22 @@ class _GlassBottomBar extends ConsumerWidget {
       child: Padding(
         key: const ValueKey('home-bottom-bar'),
         // 继续下移贴近屏幕底部，给输入框留下贴紧的细间距。
-        padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
+        padding: glass ? const EdgeInsets.fromLTRB(14, 4, 14, 2) : const EdgeInsets.fromLTRB(14, 2, 14, 0),
         child: GlassSurface(
           tier: GlassTier.chrome,
           stadium: true,
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-          child: const _TabsRow(
-            style: _TabStyle(
-              height: 44,
-              pillHeight: 36,
-              pillWidth: 58,
-              radius: 22,
-              selectedAlpha: 0.20,
-              selectedHairline: true,
-            ),
+          padding: EdgeInsets.symmetric(horizontal: 4, vertical: glass ? 5 : 0),
+          child: _TabsRow(
+            style: !glass
+                ? const _TabStyle(height: 50, pillHeight: 34, pillWidth: 56, radius: 20, selectedAlpha: 0.12)
+                : const _TabStyle(
+                    height: 44,
+                    pillHeight: 36,
+                    pillWidth: 58,
+                    radius: 22,
+                    selectedAlpha: 0.20,
+                    selectedHairline: true,
+                  ),
           ),
         ),
       ),

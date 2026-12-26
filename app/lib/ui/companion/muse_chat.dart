@@ -26,6 +26,7 @@ import '../common/guarded_selectable_text.dart';
 import '../../desktop/platform.dart' show isDesktop;
 import '../theme/app_icons.dart';
 import '../common/header_action.dart';
+import '../common/progressive_blur.dart';
 import '../shell/home_header.dart';
 import '../pets/pet_stage.dart';
 import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
@@ -1049,54 +1050,142 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     ref.listen(homeTabProvider, (_, next) {
       if (next != HomeTab.companion) focus.unfocus();
     });
+    final overlap = HomeHeader.overlapOf(context);
+    final top = MediaQuery.paddingOf(context).top + HomeHeader.of(context);
+    final blur = ref.watch(settingsProvider.select((s) => s.headerBlur));
+    final header = SafeArea(
+      bottom: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          HomePetBar(
+            child: LayoutBuilder(
+              builder: (context, constraints) => Padding(
+                padding: EdgeInsets.symmetric(horizontal: HeaderAction.inset(constraints.maxWidth, isDesktop)),
+                child: BackdropGroup(
+                  child: Row(
+                    children: [
+                      HeaderAction(
+                        key: const ValueKey('companion-drawer-open'),
+                        onTap: widget.parent.onOpenLeft,
+                        icon: AppIcons.menu,
+                        tooltip: l.companionLogTitle,
+                      ),
+                      Expanded(
+                        child: showTitle
+                            ? Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium)
+                            : const SizedBox.shrink(),
+                      ),
+                      HeaderAction(
+                        key: const ValueKey('companion-panel-open'),
+                        onTap: widget.parent.onOpenRight,
+                        icon: AppIcons.configure,
+                        tooltip: l.navCompanion,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const PetHeaderSlot(activity: null),
+        ],
+      ),
+    );
+    final footer = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (shownError != null) Text(shownError, style: TextStyle(color: colors.error)),
+        if (busy || running) const LinearProgressIndicator(),
+        Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            if (!_control)
+              TextButton.icon(
+                key: const ValueKey('muse-session'),
+                onPressed: busy ? null : chooseSession,
+                icon: const Icon(Icons.folder_outlined),
+                label: Text(l.museSession),
+              ),
+            // zy-control 聊天页不再展示「任务进度」入口（主人反馈移除）；
+            // 旧的非控制聊天保留原有进度按钮。
+            if (!_control)
+              TextButton.icon(
+                key: const ValueKey('muse-progress'),
+                onPressed: busy || !ready ? null : () => send(query: true),
+                icon: const Icon(Icons.fact_check_outlined),
+                label: Text(l.museProgress),
+              ),
+          ],
+        ),
+        SafeArea(
+          top: false,
+          left: false,
+          right: false,
+          // 底部安全区由壳底栏槽位消费；这里只留与工作页一致的 8dp 贴底间距。
+          minimum: const EdgeInsets.only(top: 6, bottom: 8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Composer(
+                    key: const ValueKey('companion-composer'),
+                    controller: input,
+                    focusNode: focus,
+                    connected: true,
+                    running: running,
+                    busy: busy,
+                    sessionReady: ready,
+                    // Use the same responsive two-row geometry as Work and wire the
+                    // Chat's own model pill to its independent preference.
+                    footer:
+                        MediaQuery.sizeOf(context).width < WindowClass.mediumMin &&
+                            MediaQuery.sizeOf(context).height >= WindowClass.compactHeight
+                        ? const MuseChatModelPill()
+                        : null,
+                    onSend: send,
+                    onStop: running ? () => unawaited(_stopChat()) : () {},
+                    sendSound: false,
+                    maxLines: Composer.linesFor(context),
+                    keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+                    hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
+                    placeholder: l.companionInputHint('知遥'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(height: overlap),
+      ],
+    );
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: focus.unfocus,
       key: const ValueKey('companion-home-page'),
       child: Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: SafeArea(
-          bottom: false,
-          child: PetStage(
-            sessionId: _chatSessionId,
-            page: petPageChat,
-            child: Column(
-              children: [
-                HomePetBar(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => Padding(
-                      padding: EdgeInsets.symmetric(horizontal: HeaderAction.inset(constraints.maxWidth, isDesktop)),
-                      child: BackdropGroup(
-                        child: Row(
-                          children: [
-                            HeaderAction(
-                              key: const ValueKey('companion-drawer-open'),
-                              onTap: widget.parent.onOpenLeft,
-                              icon: AppIcons.menu,
-                              tooltip: l.companionLogTitle,
-                            ),
-                            Expanded(
-                              child: showTitle
-                                  ? Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium)
-                                  : const SizedBox.shrink(),
-                            ),
-                            HeaderAction(
-                              key: const ValueKey('companion-panel-open'),
-                              onTap: widget.parent.onOpenRight,
-                              icon: AppIcons.configure,
-                              tooltip: l.navCompanion,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const PetHeaderSlot(activity: null),
-              Expanded(
-                child: chatState?.loading == true && display.isEmpty && visibleLinks.isEmpty
-                    ? const Center(child: CircularProgressIndicator())
-                    : display.isEmpty && visibleLinks.isEmpty
+        child: PetStage(
+          sessionId: _chatSessionId,
+          page: petPageChat,
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            resizeToAvoidBottomInset: false,
+            extendBody: true,
+            bottomNavigationBar: footer,
+            body: Builder(
+              builder: (context) {
+                // Scaffold measures the composer, including multiline text and the tab slot.
+                final bottom = MediaQuery.paddingOf(context).bottom;
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    chatState?.loading == true && display.isEmpty && visibleLinks.isEmpty
+                        ? const Center(child: CircularProgressIndicator())
+                        : display.isEmpty && visibleLinks.isEmpty
                         ? _control
                               ? const SizedBox.shrink()
                               : Center(
@@ -1107,7 +1196,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                 )
                         : ListView(
                             reverse: true,
-                            padding: const EdgeInsets.all(12),
+                            padding: EdgeInsets.fromLTRB(12, top + 12, 12, bottom + 12),
                             children: [
                               for (var i = display.length; i >= 0; i--) ...[
                                 for (final link in visibleLinks.reversed)
@@ -1138,7 +1227,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                       padding: const EdgeInsets.all(14),
                                       decoration: BoxDecoration(
                                         borderRadius: BorderRadius.circular(18),
-                                        color: display[i - 1].$1 ? colors.primaryContainer : colors.surfaceContainerHigh,
+                                        color: display[i - 1].$1
+                                            ? colors.primaryContainer
+                                            : colors.surfaceContainerHigh,
                                       ),
                                       child: GuardedSelectableText(display[i - 1].$2),
                                     ),
@@ -1146,82 +1237,64 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                               ],
                             ],
                           ),
-              ),
-              if (shownError != null) Text(shownError, style: TextStyle(color: colors.error)),
-              if (busy || running) const LinearProgressIndicator(),
-              Wrap(
-                alignment: WrapAlignment.center,
-                children: [
-                  if (!_control)
-                    TextButton.icon(
-                      key: const ValueKey('muse-session'),
-                      onPressed: busy ? null : chooseSession,
-                      icon: const Icon(Icons.folder_outlined),
-                      label: Text(l.museSession),
+
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: _EdgeGlass(top: true, height: top + 22, blur: blur),
                     ),
-                  // zy-control 聊天页不再展示「任务进度」入口（主人反馈移除）；
-                  // 旧的非控制聊天保留原有进度按钮。
-                  if (!_control)
-                    TextButton.icon(
-                      key: const ValueKey('muse-progress'),
-                      onPressed: busy || !ready ? null : () => send(query: true),
-                      icon: const Icon(Icons.fact_check_outlined),
-                      label: Text(l.museProgress),
-                    ),
-                ],
-              ),
-              SafeArea(
-                top: false,
-                left: false,
-                right: false,
-                // 底部安全区由壳底栏槽位消费；这里只留与工作页一致的 8dp 贴底间距。
-                minimum: const EdgeInsets.only(top: 6, bottom: 8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: AppSpace.floatingWidth,
-                      ),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: Composer(
-                          key: const ValueKey('companion-composer'),
-                          controller: input,
-                          focusNode: focus,
-                          connected: true,
-                          running: running,
-                          busy: busy,
-                          sessionReady: ready,
-                          // Use the same responsive two-row geometry as Work and wire the
-                          // Chat's own model pill to its independent preference.
-                          footer:
-                              MediaQuery.sizeOf(context).width <
-                                      WindowClass.mediumMin &&
-                                  MediaQuery.sizeOf(context).height >=
-                                      WindowClass.compactHeight
-                              ? const MuseChatModelPill()
-                              : null,
-                          onSend: send,
-                          onStop: running ? () => unawaited(_stopChat()) : () {},
-                          sendSound: false,
-                          maxLines: Composer.linesFor(context),
-                          keyboardInset: MediaQuery.viewInsetsOf(context)
-                              .bottom,
-                          hardwareEnterSends: ref.watch(
-                            settingsProvider.select(
-                              (s) => s.hardwareEnterSends,
-                            ),
-                          ),
-                          placeholder: l.companionInputHint('知遥'),
-                        ),
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: _EdgeGlass(
+                        top: false,
+                        height: bottom + 20,
+                        blur: blur,
+                        protectText: !_control || shownError != null,
                       ),
                     ),
-                  ),
-                ),
-              ),
-            ],
+                    Positioned(top: 0, left: 0, right: 0, child: header),
+                  ],
+                );
+              },
+            ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EdgeGlass extends StatelessWidget {
+  const _EdgeGlass({required this.top, required this.height, required this.blur, this.protectText = false});
+  final bool top;
+  final double height;
+  final bool blur;
+  final bool protectText;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return IgnorePointer(
+      child: ProgressiveBlur(
+        direction: top ? AxisDirection.up : AxisDirection.down,
+        height: height,
+        enabled: blur,
+        child: Container(
+          height: height,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+              end: top ? Alignment.bottomCenter : Alignment.topCenter,
+              colors: [
+                surface.withValues(alpha: 0.78),
+                surface.withValues(alpha: protectText ? 0.96 : 0.48),
+                surface.withValues(alpha: 0),
+              ],
+              stops: protectText ? [0, 1 - 20 / height, 1] : const [0, 0.6, 1],
+            ),
           ),
         ),
       ),

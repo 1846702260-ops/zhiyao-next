@@ -12,9 +12,13 @@ import '../pets/pet_stage.dart';
 
 /// Reserve the same height across tabs even when Chat and Work use different packs.
 class HomeHeader extends InheritedWidget {
-  const HomeHeader({super.key, required this.height, required super.child});
+  const HomeHeader({super.key, required this.height, this.bottomOverlap = 0, required super.child});
 
   final double height;
+  final double bottomOverlap;
+
+  static double overlapOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HomeHeader>()?.bottomOverlap ?? 0;
 
   static double of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<HomeHeader>()?.height ?? 56;
 
@@ -38,7 +42,8 @@ class HomeHeader extends InheritedWidget {
   }
 
   @override
-  bool updateShouldNotify(HomeHeader oldWidget) => oldWidget.height != height;
+  bool updateShouldNotify(HomeHeader oldWidget) =>
+      oldWidget.height != height || oldWidget.bottomOverlap != bottomOverlap;
 }
 
 /// The native Work toolbar already paints its own safe inset and actions.

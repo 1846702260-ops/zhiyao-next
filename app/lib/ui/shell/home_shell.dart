@@ -505,7 +505,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
 
     // 五页共用一份 Deck：手机与桌面都从同一组页面挂载，切页不重建。
     final headerHeight = HomeHeader.measure(context, ref);
+    final barHeight = desktop ? 0.0 : HomeBottomBar.heightOf(context, glass: ref.watch(glassSkinProvider));
     final deck = HomeHeader(
+      bottomOverlap: companion ? barHeight : 0,
       height: headerHeight,
       child: _PageDeck(
         key: _pages,
@@ -575,7 +577,6 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     final prefs = ref.watch(layoutPrefsProvider);
     // 底栏固定占槽，页面看到的内边距减去底栏高度：输入框贴紧底栏，键盘
     // 升降时只剩一次线性位移（不再先落下再被底栏展开顶起而回弹）。
-    final barHeight = HomeBottomBar.heightOf(context, glass: ref.watch(glassSkinProvider));
     final media = MediaQuery.of(context);
     final pageMedia = media.copyWith(
       padding: media.padding.copyWith(bottom: math.max(0.0, media.padding.bottom - barHeight)),
@@ -643,9 +644,11 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                     fit: StackFit.expand,
                     children: [
                       ..._backgroundHosts(),
-                      Column(
+                      Stack(
+                        fit: StackFit.expand,
                         children: [
-                          Expanded(
+                          Positioned.fill(
+                            bottom: companion ? 0 : barHeight,
                             child: ListenableBuilder(
                               listenable: _openSignals,
                               builder: (context, child) => ExcludeSemantics(
@@ -704,7 +707,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                           ),
                           // 固定高度槽位：键盘弹出时由系统键盘盖住底栏，槽位高度
                           // 不变，避免键盘收起时页面二次位移导致输入框回弹。
-                          SizedBox(
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
                             key: const ValueKey('home-bottom-slot'),
                             height: barHeight,
                             child: const HomeBottomBar(),

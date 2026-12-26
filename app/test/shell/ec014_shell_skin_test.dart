@@ -52,7 +52,7 @@ void main() {
     expect(prefs.getString('appearance.shell_skin'), 'classic');
   });
 
-  testWidgets('经典底栏开放式无胶囊；切到玻璃主题变悬浮玻璃胶囊并即时生效', (tester) async {
+  testWidgets('两种底栏均为玻璃胶囊，切换后高度即时生效', (tester) async {
     _phoneSurface(tester);
     await tester.pumpWidget(
       goldenApp(
@@ -72,12 +72,14 @@ void main() {
 
     final bar = find.byKey(const ValueKey('home-bottom-bar'));
     expect(bar, findsOneWidget);
-    expect(find.descendant(of: bar, matching: find.byType(GlassSurface)), findsNothing);
+    expect(find.descendant(of: bar, matching: find.byType(GlassSurface)), findsOneWidget);
+    expect(tester.getSize(bar).height, 52);
 
     final container = ProviderScope.containerOf(tester.element(find.byType(HomeShell)));
     await container.read(shellSkinProvider.notifier).select(ShellSkin.glass);
     await tester.pump();
     expect(find.descendant(of: bar, matching: find.byType(GlassSurface)), findsOneWidget);
+    expect(tester.getSize(bar).height, 60);
     expect((await SharedPreferences.getInstance()).getString('appearance.shell_skin'), 'glass');
   });
 

@@ -7,6 +7,7 @@ import 'package:dsh_app/state/text_selection_guard.dart';
 import 'package:dsh_app/ui/chat/widgets/message_selection.dart';
 import 'package:dsh_app/ui/common/guarded_selectable_text.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/common/progressive_blur.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -78,6 +79,23 @@ void main() {
     for (final tab in HomeTab.values) {
       expect(find.byKey(ValueKey('home-tab-${tab.id}')), findsNothing);
     }
+  });
+
+  testWidgets('聊天上下渐变覆盖状态栏和底栏，保留输入框上方的过渡', (tester) async {
+    await _pumpShell(tester);
+    final edges = find.descendant(
+      of: find.byKey(const ValueKey('companion-home-page')),
+      matching: find.byType(ProgressiveBlur),
+    );
+    Finder edge(AxisDirection direction) =>
+        edges.evaluate().where((e) => (e.widget as ProgressiveBlur).direction == direction)
+            .map((e) => find.byWidget(e.widget)).single;
+    final top = tester.getRect(edge(AxisDirection.up));
+    final bottom = tester.getRect(edge(AxisDirection.down));
+    expect(top.top, 0);
+    expect(top.bottom, greaterThan(tester.getRect(find.byKey(const ValueKey('companion-drawer-open'))).bottom));
+    expect(bottom.top, lessThan(tester.getRect(_composer).top));
+    expect(bottom.bottom, _size.height);
   });
 
   testWidgets('输入框贴紧底栏，底栏贴住屏幕底部', (tester) async {
