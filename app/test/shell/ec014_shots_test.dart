@@ -12,6 +12,7 @@ import 'package:dsh_app/pets/pet_state.dart';
 import 'package:dsh_app/pets/pet_signals.dart' show petPackProvider;
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/home_tabs_state.dart';
+import 'package:dsh_app/state/session_attention_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/shell_skin_state.dart';
@@ -26,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../drawer/support.dart' show FixedPending;
 import '../pets/support.dart' show deepy;
 import 'golden_harness.dart';
 
@@ -190,6 +192,10 @@ void main() {
           ),
           settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
           sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
+          if (brightness == Brightness.dark) ...[
+            pendingInteractionsProvider.overrideWith(() => FixedPending({'s2': PendingKind.approval})),
+            unreadSessionIdsProvider.overrideWithValue({'s3'}),
+          ],
           petPrefsProvider.overrideWith(_LoadedPet.new),
           petPackProvider.overrideWith((_, _) async => deepy),
           zyLifeApiProvider.overrideWithValue(_ShotZyApi()),

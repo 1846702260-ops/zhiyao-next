@@ -54,7 +54,7 @@ void main() {
       final drawer = tester.getRect(find.byType(SessionsDrawer));
       // 抽屉顶行是纯文字字标（知遥），不再是上游的鲸鱼 + DSH 锁定组合。
       final lockup = tester.getRect(find.byKey(const ValueKey('wordmark')));
-      final newChat = tester.getRect(find.byType(NewChatButton));
+      final features = tester.getRect(find.byTooltip('全部功能'));
       final search = tester.getRect(
         find.descendant(of: find.byType(SessionSearchBar), matching: find.byType(GlassSurface)),
       );
@@ -66,16 +66,16 @@ void main() {
       expect(tile.left - drawer.left, _near(10));
       expect(drawer.right - tile.right, _near(10));
       final host = tester.getRect(find.byKey(const ValueKey('identity-host-details')));
-      final features = tester.getRect(find.descendant(of: find.byType(IdentityBar), matching: find.byTooltip('全部功能')));
+      final newChat = tester.getRect(find.descendant(of: find.byType(IdentityBar), matching: find.byTooltip('新对话')));
       expect(search.left - host.right, _near(8));
-      expect(features.left - search.right, _near(8));
+      expect(newChat.left - search.right, _near(8));
       expect(search.center.dy, _near(host.center.dy));
       expect(tester.getRect(find.byKey(const ValueKey('identity-host-switcher'))).bottom, lessThan(search.top));
       expect(find.descendant(of: find.byType(SessionSearchBar), matching: find.byType(DrawerViewButton)), findsNothing);
-      expect(drawer.right - newChat.right, _near(10));
+      expect(drawer.right - features.right, _near(10));
       // The pill and the lockup share a centre line.
-      expect(newChat.center.dy, _near(lockup.center.dy));
-      expect(newChat.height, _near(36));
+      expect(features.center.dy, _near(lockup.center.dy));
+      expect(features.height, _near(36));
       // The wordmark itself: plain text, on the 20 line, with the pill's centre.
       expect(tester.widget<Text>(find.byKey(const ValueKey('wordmark'))).data, '知遥');
     });
@@ -88,24 +88,24 @@ void main() {
       expect(find.byType(SessionSearchPage), findsOneWidget);
     });
 
-    testWidgets('identity bar: host button on the 10 line, 全部功能 and 设置 equal, ending on the 10 line', (tester) async {
+    testWidgets('identity bar: host button on the 10 line, 新对话 and 设置 equal, ending on the 10 line', (tester) async {
       await _pumpDrawer(tester);
       final drawer = tester.getRect(find.byType(SessionsDrawer));
       final bar = find.byType(IdentityBar);
       final avatar = tester.getRect(
         find.byKey(const ValueKey('identity-host-details')),
       );
-      final features = tester.getRect(find.descendant(of: bar, matching: find.byTooltip('全部功能')));
+      final newChat = tester.getRect(find.descendant(of: bar, matching: find.byTooltip('新对话')));
       final settings = tester.getRect(find.descendant(of: bar, matching: find.byTooltip('设置')));
 
       expect(avatar.left - drawer.left, _near(10));
-      expect(features.size, settings.size);
-      expect(features.width, _near(44));
-      expect(features.height, _near(44));
+      expect(newChat.size, settings.size);
+      expect(newChat.width, _near(44));
+      expect(newChat.height, _near(44));
       expect(drawer.right - settings.right, _near(10));
-      expect(settings.left - features.right, _near(8));
+      expect(settings.left - newChat.right, _near(8));
       // One centre line through the avatar and both buttons.
-      expect(features.center.dy, _near(avatar.center.dy));
+      expect(newChat.center.dy, _near(avatar.center.dy));
       expect(settings.center.dy, _near(avatar.center.dy));
     });
   });

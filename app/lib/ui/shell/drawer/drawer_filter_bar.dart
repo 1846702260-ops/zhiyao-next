@@ -9,6 +9,8 @@ import '../../../desktop/ui/desktop_bits.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/drawer_view_state.dart';
+import '../../../state/hosts_state.dart';
+import '../../../state/notify_state.dart' show viewedChatProvider;
 import '../../../state/read_list_cache.dart' show ReadListStatus;
 import '../../../state/session_attention_state.dart';
 import '../../common/capsule_chip.dart';
@@ -20,7 +22,7 @@ import '../../theme/theme.dart';
 /// One row of filter capsules, the first one's edge on the drawer's 10 line.
 /// Scrolls sideways when a large text size needs it. Hidden while the list is
 /// empty and nothing is filtered.
-class DrawerFilterBar extends ConsumerWidget {
+class DrawerFilterBar extends ConsumerStatefulWidget {
   const DrawerFilterBar({super.key});
 
   /// Gap between capsules.
@@ -30,7 +32,21 @@ class DrawerFilterBar extends ConsumerWidget {
   static const desktopGap = 4.0;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DrawerFilterBar> createState() => _DrawerFilterBarState();
+}
+
+typedef _Activity = (DrawerFilter, String, Object?);
+
+class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
+  final _seen = <_Activity>{};
+  final _overviewSeen = <_Activity>{};
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(activeHostProvider, (_, _) {
+      _seen.clear();
+      _overviewSeen.clear();
+    });
     final l10n = context.l10n;
     final desktop = isDesktop;
     final filter = ref.watch(drawerFilterProvider);
@@ -38,11 +54,52 @@ class DrawerFilterBar extends ConsumerWidget {
     if (scope == null || (scope.sessions.isEmpty && filter == DrawerFilter.all)) {
       return const SizedBox(width: double.infinity);
     }
-    late final listed = {for (final s in scope.sessions) s.sessionId};
-    final pending = scope.readOnly
-        ? 0
-        : ref.watch(pendingInteractionsProvider).keys.where((id) => listed.contains(id)).length;
-    final unread = scope.readOnly ? 0 : ref.watch(unreadSessionIdsProvider).where((id) => listed.contains(id)).length;
+    final requests = scope.readOnly ? const <String, PendingKind>{} : ref.watch(pendingInteractionsProvider);
+    final unreadIds = scope.readOnly ? const <String>{} : ref.watch(unreadSessionIdsProvider);
+    final activity = <_Activity>{};
+    if (!scope.readOnly) {
+      for (final session in scope.sessions) {
+        final id = session.sessionId;
+        if (session.running) activity.add((DrawerFilter.running, id, null));
+        if (requests[id] case final kind?) activity.add((DrawerFilter.pending, id, kind));
+        if (unreadIds.contains(id)) activity.add((DrawerFilter.unread, id, session.updatedAt));
+      }
+    }
+    // Acknowledging an indicator never mutates the underlying unread or approval state.
+    _seen.retainAll(activity);
+    _overviewSeen.retainAll(activity);
+    final viewed = ref.watch(viewedChatProvider);
+    if (viewed != null && viewed.host == ref.watch(activeHostProvider)) {
+      _seen.addAll(activity.where((event) => event.$2 == viewed.sessionId));
+    }
+    final pending = activity.where((event) => event.$1 == DrawerFilter.pending).length;
+    final unread = activity.where((event) => event.$1 == DrawerFilter.unread).length;
+    void select(DrawerFilter f) {
+      setState(() {
+        if (f == DrawerFilter.all) {
+          _overviewSeen.addAll(activity);
+        } else {
+          _seen.addAll(activity.where((event) => event.$1 == f));
+        }
+      });
+      ref.read(drawerFilterProvider.notifier).set(f);
+    }
+
+    final unseen = activity.difference(_seen);
+    Widget? indicator(DrawerFilter f) {
+      final visible = f == DrawerFilter.all
+          ? unseen.any((event) => !_overviewSeen.contains(event))
+          : unseen.any((event) => event.$1 == f);
+      if (!visible) return null;
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final color = switch (f) {
+        DrawerFilter.all => dark ? const Color(0xffc4a7ff) : const Color(0xff8154cc),
+        DrawerFilter.running => dark ? const Color(0xff50e3aa) : const Color(0xff00865e),
+        DrawerFilter.pending => dark ? const Color(0xffffbe59) : const Color(0xffb66800),
+        DrawerFilter.unread => dark ? const Color(0xff6bbcff) : const Color(0xff1970c8),
+      };
+      return _ActivityLight(key: ValueKey('drawer-activity-${f.name}'), color: color);
+    }
     String label(DrawerFilter f) => switch (f) {
       DrawerFilter.pending when pending > 0 => '${f.label} $pending',
       DrawerFilter.unread when unread > 0 => '${f.label} $unread',
@@ -53,7 +110,7 @@ class DrawerFilterBar extends ConsumerWidget {
     // on the accessibility label.
     final stale = scope.readOnly && scope.status != ReadListStatus.current;
     final theme = Theme.of(context);
-    final spacing = desktop ? desktopGap : gap;
+    final spacing = desktop ? DrawerFilterBar.desktopGap : DrawerFilterBar.gap;
     // On the drawer's glass the chips' opaque canvas would hide their faint
     // fill (the capsule clears it only in dark mode).
     final chips = <Widget>[
@@ -65,7 +122,7 @@ class DrawerFilterBar extends ConsumerWidget {
           selected: f == filter,
           excludeSemantics: true,
           button: true,
-          onTap: () => ref.read(drawerFilterProvider.notifier).set(f),
+          onTap: () => select(f),
           child: _StatusHalo(
             key: ValueKey('drawer-filter-halo-${f.name}'),
             active: f == filter && stale,
@@ -74,13 +131,14 @@ class DrawerFilterBar extends ConsumerWidget {
                     key: ValueKey('drawer-filter-${f.name}'),
                     label: label(f),
                     selected: f == filter,
-                    onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
+                    onSelected: () => select(f),
                   )
                 : CapsuleChoiceChip(
                     segment: DrawerSegment.status,
+                    indicator: indicator(f),
                     label: label(f),
                     selected: f == filter,
-                    onSelected: () => ref.read(drawerFilterProvider.notifier).set(f),
+                    onSelected: () => select(f),
                   ),
           ),
         ),
@@ -294,4 +352,49 @@ class DrawerSegments extends StatelessWidget {
       ),
     );
   }
+}
+
+
+class _ActivityLight extends StatefulWidget {
+  const _ActivityLight({super.key, required this.color});
+  final Color color;
+
+  @override
+  State<_ActivityLight> createState() => _ActivityLightState();
+}
+
+class _ActivityLightState extends State<_ActivityLight> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
+  late final _opacity = _pulse.drive(CurveTween(curve: Curves.easeInOut)).drive(Tween(begin: 0.55, end: 1.0));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled) {
+      _pulse.stop();
+      _pulse.value = 1;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: _opacity,
+    child: Container(
+      width: 6,
+      height: 6,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: widget.color,
+        boxShadow: [BoxShadow(color: widget.color.withValues(alpha: .35), blurRadius: 4)],
+      ),
+    ),
+  );
 }

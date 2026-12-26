@@ -190,14 +190,19 @@ class SessionsDrawer extends ConsumerWidget {
                           child: FittedBox(fit: BoxFit.scaleDown, child: DrawerTopLine()),
                         ),
                       ),
-                      // 模式 (网页界面 is in it), quietly: the one solid element stays 新对话.
                       if (modes) ...[const ModeKey(), const SizedBox(width: 8)],
-                      // When even the lockup's room is not enough, 新对话
-                      // keeps its glyph and lets its words go.
-                      NewChatButton(
-                        onTap: newChat,
-                        compact: NewChatButton.widthOf(context) > box.maxWidth - (modes ? 36 + 8 : 0),
-                      ),
+                      if (isDesktop)
+                        NewChatButton(
+                          onTap: newChat,
+                          compact: NewChatButton.widthOf(context) > box.maxWidth - (modes ? 36 + 8 : 0),
+                        )
+                      else
+                        _RoundButton(
+                          icon: AppIcons.allFeatures,
+                          tooltip: context.l10n.hubSettingsAllFeatures,
+                          onTap: () => onOpen(DrawerDestination.features),
+                          size: 36,
+                        ),
                     ],
                   ),
                 ),
@@ -306,6 +311,7 @@ class SessionsDrawer extends ConsumerWidget {
                           onHost: openHost,
                           onSearchClose: isDesktop ? null : onClose,
                           onLocalDetails: () => onOpen(DrawerDestination.engine),
+                          onNewChat: isDesktop ? null : newChat,
                           onFeatures: () => onOpen(DrawerDestination.features),
                           onSettings: () => onOpen(DrawerDestination.settings),
                           onSettingsHold: () => onOpen(DrawerDestination.settingsSearch),
@@ -1165,6 +1171,7 @@ class IdentityBar extends ConsumerWidget {
     this.onSettingsHold,
     this.onLocalDetails,
     this.onSearchClose,
+    this.onNewChat,
   });
 
   final VoidCallback onHost;
@@ -1172,6 +1179,7 @@ class IdentityBar extends ConsumerWidget {
   /// Local hosts have engine details, not a remote network path.
   final VoidCallback? onLocalDetails;
   final VoidCallback? onSearchClose;
+  final VoidCallback? onNewChat;
 
   /// 全部功能: what there is to do now. (网页版 is in 全部功能, in 设置 ›
   /// 界面 and in 模式.)
@@ -1216,7 +1224,10 @@ class IdentityBar extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 8),
-          _RoundButton(icon: AppIcons.allFeatures, tooltip: l10n.hubSettingsAllFeatures, onTap: onFeatures),
+          if (onNewChat case final create?)
+            _RoundButton(icon: AppIcons.newChat, tooltip: l10n.commonNewChat, onTap: create)
+          else
+            _RoundButton(icon: AppIcons.allFeatures, tooltip: l10n.hubSettingsAllFeatures, onTap: onFeatures),
           const SizedBox(width: 8),
           _RoundButton(
             icon: AppIcons.settings,
@@ -1232,7 +1243,15 @@ class IdentityBar extends ConsumerWidget {
 
 /// 44dp pill-glass circle (no blur: the drawer is already glass).
 class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.icon, required this.tooltip, required this.onTap, this.onLongPress});
+  const _RoundButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.onLongPress,
+    this.size = IdentityBar.keySize,
+  });
+
+  final double size;
 
   final IconData icon;
   final String tooltip;
@@ -1243,7 +1262,7 @@ class _RoundButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final hold = onLongPress;
     Widget button = SizedBox.square(
-      dimension: IdentityBar.keySize,
+      dimension: size,
       child: GlassSurface(
         tier: GlassTier.pill,
         circle: true,

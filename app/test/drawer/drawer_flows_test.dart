@@ -35,6 +35,7 @@ Future<(DrawerHost, ProviderContainer)> _start(
   WidgetTester tester, {
   Map<String, Object> prefs = const {},
   Map<String, PendingKind> pending = const {},
+  Set<String>? unread,
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   final host = DrawerHost();
@@ -51,6 +52,7 @@ Future<(DrawerHost, ProviderContainer)> _start(
       overrides: [
         ...workspaceOverrides(host, prefs: const WorkspacePrefs(loaded: true), current: 's2'),
         pendingInteractionsProvider.overrideWith(() => FixedPending(pending)),
+        if (unread != null) unreadSessionIdsProvider.overrideWithValue(unread),
       ],
     ),
   );
@@ -141,6 +143,38 @@ void main() {
     await _settle(tester);
     expect(find.widgetWithText(DrawerFolderHeader, '工作'), findsOneWidget);
     expect(container.read(drawerViewProvider).folderOf, {'s1': 'f1'});
+  });
+
+  testWidgets('mobile footer creates a new conversation from its icon', (tester) async {
+    final (_, container) = await _start(tester);
+    expect(find.text('新对话'), findsNothing);
+    await tester.tap(find.byTooltip('新对话'));
+    await _settle(tester);
+    expect(container.read(currentSessionProvider), isNull);
+  });
+
+  testWidgets('filter lights acknowledge independently and return on new activity', (tester) async {
+    final (host, container) = await _start(tester, pending: {'s3': PendingKind.approval}, unread: {'s3'});
+    Finder light(String name) => find.byKey(ValueKey('drawer-activity-$name'));
+    final colors = <Color?>{};
+    for (final name in ['all', 'running', 'pending', 'unread']) {
+      final lamp = find.descendant(of: light(name), matching: find.byType(Container));
+      colors.add((tester.widget<Container>(lamp).decoration! as BoxDecoration).color);
+    }
+    expect(colors, hasLength(4));
+    for (final name in ['all', 'running', 'pending', 'unread']) {
+      await tester.tap(find.byKey(ValueKey('drawer-filter-halo-$name')));
+      await _settle(tester);
+      expect(light(name), findsNothing);
+    }
+    expect(container.read(pendingInteractionsProvider)['s3'], PendingKind.approval);
+    expect(container.read(unreadSessionIdsProvider), contains('s3'));
+    host.seedSession('s4', '新任务', DateTime.now(), running: true);
+    await container.read(sessionsProvider.notifier).refresh();
+    await _settle(tester);
+    expect(light('running'), findsOneWidget);
+    expect(light('all'), findsOneWidget);
+    expect(light('pending'), findsNothing);
   });
 
   testWidgets('filters: 运行中 and 待确认 show only their matches, or say there are none', (tester) async {

@@ -19,9 +19,11 @@ class CapsuleChoiceChip extends StatelessWidget {
     this.icon,
     this.labelPadding,
     this.segment,
+    this.indicator,
   });
 
   final DrawerSegment? segment;
+  final Widget? indicator;
   final EdgeInsets? labelPadding;
   final String label;
   final bool selected;
@@ -55,14 +57,22 @@ class CapsuleChoiceChip extends StatelessWidget {
               clipBehavior: Clip.none,
               alignment: Alignment.center,
               children: [
-                Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontSize: source ? 12 : 13,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        label,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontSize: source ? 12 : 13,
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                          color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    if (indicator != null) ...[const SizedBox(width: 4), indicator!],
+                  ],
                 ),
                 if (source && selected)
                   Positioned(

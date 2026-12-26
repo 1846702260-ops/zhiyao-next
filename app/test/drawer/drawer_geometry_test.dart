@@ -170,17 +170,17 @@ void main() {
   });
 
   group('multi-select', () {
-    testWidgets('完成 takes 新对话’s place; 全选 on the 20 line; count centred', (tester) async {
+    testWidgets('完成 takes 全部功能’s place; 全选 on the 20 line; count centred', (tester) async {
       final container = await _pump(tester);
       final drawer = _rect(tester, find.byType(SessionsDrawer));
-      final newChat = _rect(tester, find.byType(NewChatButton));
+      final features = _rect(tester, find.byTooltip('全部功能'));
       container.read(drawerSelectionProvider.notifier).start('s2');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       final done = _rect(tester, find.byType(DoneButton));
-      expect(done.height, _near(newChat.height));
-      expect(done.right, _near(newChat.right));
-      expect(done.center.dy, _near(newChat.center.dy));
+      expect(done.height, _near(features.height));
+      expect(done.right, _near(features.right));
+      expect(done.center.dy, _near(features.center.dy));
       final all = _rect(tester, find.descendant(of: find.byType(DrawerSelectionHeader), matching: find.text('全选')));
       expect(all.left - drawer.left, _near(20));
       final count = _rect(tester, find.text('已选 1 个'));
@@ -225,29 +225,29 @@ void main() {
   });
 
   group('identity bar', () {
-    testWidgets('全部功能 and 设置: equal keys, 8 apart, as tall as the host pill, 10 from the edge', (tester) async {
+    testWidgets('新对话 and 设置: equal keys, 8 apart, as tall as the host pill, 10 from the edge', (tester) async {
       await _pump(tester);
       final drawer = _rect(tester, find.byType(SessionsDrawer));
       final bar = find.byType(IdentityBar);
       // The two glass circles, left to right; their icons say which is which.
       Rect key(IconData icon) =>
-          _rect(tester, find.ancestor(of: find.byIcon(icon), matching: find.byType(GlassSurface)).first);
-      final features = key(AppIcons.allFeatures);
+          _rect(tester, find.ancestor(of: find.descendant(of: bar, matching: find.byIcon(icon)), matching: find.byType(GlassSurface)).first);
+      final newChat = key(AppIcons.newChat);
       final settings = key(AppIcons.settings);
       final pill = _rect(
         tester,
         find.descendant(of: bar, matching: find.byKey(const ValueKey('identity-host-controls'))),
       );
-      expect(features.size, settings.size);
-      expect(features.width, _near(44));
-      expect(features.height, _near(44));
-      expect(settings.left - features.right, _near(8));
-      expect(features.left - pill.right, _near(8));
+      expect(newChat.size, settings.size);
+      expect(newChat.width, _near(44));
+      expect(newChat.height, _near(44));
+      expect(settings.left - newChat.right, _near(8));
+      expect(newChat.left - pill.right, _near(8));
       expect(drawer.right - settings.right, _near(10));
       expect(pill.left - drawer.left, _near(10));
-      expect(pill.height, _near(features.height));
-      expect(pill.center.dy, _near(features.center.dy));
-      expect(settings.center.dy, _near(features.center.dy));
+      expect(pill.height, _near(newChat.height));
+      expect(pill.center.dy, _near(newChat.center.dy));
+      expect(settings.center.dy, _near(newChat.center.dy));
     });
   });
 
