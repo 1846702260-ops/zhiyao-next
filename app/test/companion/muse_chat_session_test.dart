@@ -1,4 +1,9 @@
 import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dsh_app/state/attachments.dart';
+import 'package:dsh_app/ui/chat/widgets/attachments.dart';
+import 'package:dsh_app/ui/theme/app_icons.dart';
 
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -92,10 +97,11 @@ class _PresetHost extends DshClient {
   }
 }
 
-Widget _chatApp(DshClient host, FakeChatController sender, ValueNotifier<(CompanionDrawerAction, int)> action) {
+Widget _chatApp(DshClient host, FakeChatController sender, ValueNotifier<(CompanionDrawerAction, int)> action, {FakePicker? picker}) {
   return testApp(
     Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
     overrides: [
+      if (picker != null) attachmentPickerProvider.overrideWithValue(picker),
       settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
       activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
       currentSessionProvider.overrideWith(() => FixedSession('project-A')),
@@ -156,6 +162,38 @@ void main() {
     expect(replacement, 'chat-0');
     expect(other.created, ['chat-0']);
     await other.close();
+  });
+
+  testWidgets('Chat removes and sends a file without text on its own session', (tester) async {
+    usePhoneView(tester);
+    final host = _PresetHost();
+    final sender = FakeChatController(
+      'chat-0',
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    final file = DraftAttachment(name: 'note.txt', bytes: Uint8List.fromList([65]));
+    final picker = FakePicker()..files = [file];
+    await tester.pumpWidget(_chatApp(host, sender, action, picker: picker));
+    await pumpFrames(tester);
+
+    await tester.tap(find.byKey(const ValueKey('muse-plus')));
+    await pumpFrames(tester);
+    await tester.tap(find.text('文件'));
+    await pumpFrames(tester);
+    expect(find.byType(ComposerTray), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(ComposerTray), matching: find.byIcon(AppIcons.close)));
+    await pumpFrames(tester);
+    expect(find.byType(ComposerTray), findsNothing);
+    await tester.tap(find.text('文件'));
+    await pumpFrames(tester);
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await pumpFrames(tester, 15);
+    expect(host.created, ['chat-0']);
+    expect(sender.sentAttachments.single, [file]);
+    expect(find.byType(ComposerTray), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await host.close();
   });
 
   testWidgets('Chat sends through a real DSH no-tool session when available', (tester) async {

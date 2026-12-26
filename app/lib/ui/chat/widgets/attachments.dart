@@ -29,10 +29,11 @@ Future<AttachSource?> showAttachMenu(BuildContext context, {bool files = true}) 
 
 /// Tap for attachments. Only the main chat also offers hold-to-expand.
 class AttachButton extends StatefulWidget {
-  const AttachButton({super.key, required this.onPressed, this.onExpand, this.contextFraction});
+  const AttachButton({super.key, required this.onPressed, this.onExpand, this.open = false, this.contextFraction});
 
   final VoidCallback? onPressed;
   final VoidCallback? onExpand;
+  final bool open;
 
   /// How full the context is: a ring along the key's edge; null for none.
   final double? contextFraction;
@@ -80,7 +81,7 @@ class _AttachButtonState extends State<AttachButton> {
               ? BoxDecoration(color: fill, shape: BoxShape.circle)
               : ShapeDecoration(color: fill, shape: keyShape),
           child: Icon(
-            _armed ? AppIcons.scrollToTop : AppIcons.add,
+            _armed ? AppIcons.scrollToTop : widget.open ? AppIcons.close : AppIcons.add,
             size: 22,
             color: _armed ? scheme.onPrimaryContainer : scheme.onSurface.withValues(alpha: canAttach ? 1 : 0.38),
           ),

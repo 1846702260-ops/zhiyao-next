@@ -51,10 +51,7 @@ final _catalog = ModelCatalog(
         id: 'deepseek-v4-pro',
         name: 'DeepSeek-V4-Pro',
         description: '更强的推理与编码',
-        efforts: [
-          ReasoningEffort('off', 'Off', null),
-          ReasoningEffort('high', 'High', null),
-        ],
+        efforts: [ReasoningEffort('off', 'Off', null), ReasoningEffort('high', 'High', null)],
         defaultEffort: 'high',
       ),
       ModelInfo(
@@ -62,10 +59,7 @@ final _catalog = ModelCatalog(
         id: 'deepseek-flash',
         name: 'DeepSeek-V41-Flash',
         description: '更快、更省',
-        efforts: [
-          ReasoningEffort('off', 'Off', null),
-          ReasoningEffort('high', 'High', null),
-        ],
+        efforts: [ReasoningEffort('off', 'Off', null), ReasoningEffort('high', 'High', null)],
         defaultEffort: 'high',
       ),
     ]),
@@ -73,29 +67,25 @@ final _catalog = ModelCatalog(
   failures: const [],
 );
 
-Future<ChatHarness> _pumpMuseChat(
-  WidgetTester tester,
-  _SwitchHost activeHost,
-) async {
+Future<ChatHarness> _pumpMuseChat(WidgetTester tester, _SwitchHost activeHost, {bool isolatedPill = false}) async {
   usePhoneView(tester);
   mockClipboard(tester);
   final harness = ChatHarness(
     session: 's1',
     states: {'s1': const ChatState(loading: false, connection: DshConnectionState.connected)},
     catalog: _catalog,
-    extra: [
-      activeHostProvider.overrideWith(() => activeHost),
-      companionSessionsProvider.overrideWith(_Binding.new),
-    ],
+    extra: [activeHostProvider.overrideWith(() => activeHost), companionSessionsProvider.overrideWith(_Binding.new)],
   );
   await tester.pumpWidget(
     testApp(
       Scaffold(
-        body: MuseChat(
-          onOpenLeft: () {},
-          onOpenRight: () {},
-          drawerAction: ValueNotifier((CompanionDrawerAction.newChat, 0)),
-        ),
+        body: isolatedPill
+            ? const Center(child: MuseChatModelPill())
+            : MuseChat(
+                onOpenLeft: () {},
+                onOpenRight: () {},
+                drawerAction: ValueNotifier((CompanionDrawerAction.newChat, 0)),
+              ),
       ),
       overrides: harness.overrides,
     ),
@@ -111,16 +101,35 @@ void main() {
   setUpAll(loadTestFonts);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('Chat bottom pill saves a per-Host Chat choice and leaves Work untouched', (tester) async {
+  testWidgets('Chat plus opens four actions without a model footer', (tester) async {
+    final harness = await _pumpMuseChat(tester, _SwitchHost(HostRef.local));
+    await tester.enterText(find.byType(TextField), 'draft');
+    await pumpFrames(tester, 8);
+    expect(find.byType(MuseChatModelPill), findsNothing);
+    final plus = find.byKey(const ValueKey('muse-plus'));
+    await tester.tap(plus);
+    await pumpFrames(tester, 8);
+    for (final label in ['相机', '相册', '文件', '打电话']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    for (final label in ['相机', '相册', '文件']) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+    }
+    expect(harness.picker.calls, hasLength(3));
+    await tester.tap(plus);
+    await pumpFrames(tester, 6);
+    expect(find.text('相机'), findsNothing);
+    expect(find.text('draft'), findsOneWidget);
+  });
+
+  testWidgets('Standalone Chat model control saves a per-Host Chat choice and leaves Work untouched', (tester) async {
     final active = _SwitchHost(HostRef.local);
-    final harness = await _pumpMuseChat(tester, active);
+    final harness = await _pumpMuseChat(tester, active, isolatedPill: true);
 
     expect(find.byType(MuseChatModelPill), findsOneWidget);
     expect(_pillSelection(tester)?.model, 'deepseek-v4-pro', reason: 'no Chat choice yet: Host default');
 
-    await tester.tap(find.byType(TextField));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.byKey(const ValueKey('composer-model')));
     await pumpFrames(tester, 8);
     expect(find.text('V4 Pro'), findsOneWidget);
@@ -137,7 +146,7 @@ void main() {
     expect(_pillSelection(tester)?.model, 'deepseek-flash');
     // Work's own model setter and the new-chat pending model were never written.
     expect(harness.controllers['s1']?.models ?? const <ModelSelection>[], isEmpty);
-    final container = ProviderScope.containerOf(tester.element(find.byType(MuseChat)));
+    final container = ProviderScope.containerOf(tester.element(find.byType(MuseChatModelPill)));
     expect(container.read(pendingModelProvider), isNull);
 
     // Another Host starts without a Chat choice; going back restores A's.
@@ -160,17 +169,10 @@ void main() {
     final hostKey = museModelHostKey(HostRef.local);
     await saveMuseModelPreference(
       hostKey,
-      const ModelSelection(
-        provider: 'deepseek-official',
-        model: 'deepseek-v4-pro',
-        reasoningEffort: 'high',
-      ),
+      const ModelSelection(provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'high'),
     );
     usePhoneView(tester);
-    final harness = ChatHarness(
-      catalog: _catalog,
-      extra: [activeHostProvider.overrideWith(() => active)],
-    );
+    final harness = ChatHarness(catalog: _catalog, extra: [activeHostProvider.overrideWith(() => active)]);
     await tester.pumpWidget(
       testApp(
         const Scaffold(body: Center(child: MuseModelTile())),
