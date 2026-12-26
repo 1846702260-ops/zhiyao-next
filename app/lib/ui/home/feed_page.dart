@@ -163,38 +163,18 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     final unavailable = feedAsync.hasError && !feedAsync.hasValue;
     final actions = ref.read(zyLifeActionsProvider);
 
-    return Scaffold(
-      key: const ValueKey('home-feed-page'),
-      backgroundColor: Colors.transparent,
+    return GrowthFrame(
+      tab: 'feed',
+      title: l.navFeed,
+      onOpenLeft: widget.onOpenLeft,
+      busy: feedAsync.isLoading && feedAsync.hasValue,
+      onRefresh: _refresh,
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            Row(
-              children: [
-                if (widget.onOpenLeft != null)
-                  IconButton(
-                    key: const ValueKey('home-feed-menu'),
-                    onPressed: widget.onOpenLeft,
-                    icon: const Icon(Icons.menu),
-                    tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
-                  ),
-                Expanded(
-                  child: Text(
-                    l.navFeed,
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                ZyRefreshButton(
-                  key: const ValueKey('home-feed-refresh'),
-                  busy: feedAsync.isLoading && feedAsync.hasValue,
-                  onPressed: _refresh,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
             if (unavailable)
               ZyLifeErrorView(error: feedAsync.error!, onRetry: _retry)
             else ...[

@@ -7,6 +7,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/pets/pet_prefs.dart';
+import 'package:dsh_app/pets/pet_sheets.dart';
+import 'package:dsh_app/pets/pet_state.dart';
 import 'package:dsh_app/pets/pet_signals.dart' show petPackProvider;
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/home_tabs_state.dart';
@@ -16,8 +18,10 @@ import 'package:dsh_app/state/shell_skin_state.dart';
 import 'package:dsh_app/state/zy_life_state.dart';
 import 'package:dsh_app/zy_life/zy_life_api.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_app/ui/shell/home_header.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,6 +32,9 @@ import 'golden_harness.dart';
 const _out = 'build/ec014-shots';
 
 Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
+  // Capture the settled page after the temporary tab label fades.
+  await tester.pump(const Duration(milliseconds: 1800));
+  await tester.pump(const Duration(milliseconds: 400));
   final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: 2);
@@ -158,6 +165,16 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   Future<void> pumpShell(WidgetTester tester, {Brightness brightness = Brightness.light}) async {
+    final enabled = PetSheets.enabled;
+    PetSheets.enabled = true;
+    addTearDown(() {
+      PetSheets.instance.clear();
+      PetSheets.enabled = enabled;
+    });
+    await tester.runAsync(() async {
+      final image = await PetSheets.instance.load(deepy, deepy.animFor(PetStateName.idle), rootBundle);
+      image.dispose();
+    });
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(390 * 2, 844 * 2);
     tester.view.padding = const FakeViewPadding(top: 59 * 2, bottom: 34 * 2);
@@ -198,7 +215,28 @@ void main() {
     await tester.tap(find.byKey(ValueKey('home-bottom-${tab.id}')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
+    // Allow the newly visible stage to measure its perch and paint the sprite.
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
   }
+
+  testWidgets('five pages align below the status bar with a centered pet', (tester) async {
+    await pumpShell(tester);
+    final expected = tester.getRect(find.byType(HomePetBar));
+    expect(expected.top, 59);
+    for (final tab in HomeTab.values) {
+      if (tab != HomeTab.companion) await tapTab(tester, tab);
+      final bar = tab == HomeTab.chat ? find.byKey(const ValueKey('chat-header-bar')) : find.byType(HomePetBar);
+      final rect = tester.getRect(bar);
+      expect(rect.top, expected.top, reason: tab.id);
+      expect(rect.height, expected.height, reason: tab.id);
+      final pet = find.byKey(const ValueKey('pet-body'));
+      expect(pet, findsOneWidget, reason: tab.id);
+      expect(tester.getCenter(pet).dx, closeTo(rect.center.dx, 12), reason: tab.id);
+      expect(tester.getCenter(pet).dy, inInclusiveRange(rect.top, rect.bottom), reason: tab.id);
+    }
+  });
 
   testWidgets('classic five pages and glass skin', (tester) async {
     await pumpShell(tester);

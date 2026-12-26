@@ -135,7 +135,7 @@ Future<void> _mountStage(WidgetTester tester, ValueNotifier<_Controls> controls)
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        currentPetPackProvider.overrideWithValue(deepy),
+        petPackProvider.overrideWith((_, _) async => deepy),
         petPrefsProvider.overrideWith(_Prefs.new),
         uiModeProvider.overrideWith(_Mode.new),
         petOverlayBridgeProvider.overrideWith((ref) {}),
@@ -240,7 +240,7 @@ void main() {
   testWidgets('disabled or hidden pet skips PetSprite mount and stops per-frame polling', (tester) async {
     final container = ProviderContainer(
       overrides: [
-        currentPetPackProvider.overrideWithValue(deepy),
+        petPackProvider.overrideWith((_, _) async => deepy),
         petPrefsProvider.overrideWith(() => _MutablePrefs(const PetPrefs(packId: noPetId, loaded: true))),
         uiModeProvider.overrideWith(_Mode.new),
         petOverlayBridgeProvider.overrideWith((ref) {}),
@@ -287,7 +287,7 @@ void main() {
     await warmSheets(tester, deepy);
     final container = ProviderContainer(
       overrides: [
-        currentPetPackProvider.overrideWithValue(deepy),
+        petPackProvider.overrideWith((_, _) async => deepy),
         petPrefsProvider.overrideWith(() => prefsController),
         uiModeProvider.overrideWith(_Mode.new),
         petOverlayBridgeProvider.overrideWith((ref) {}),
@@ -364,10 +364,7 @@ void main() {
     await warmSheets(tester, deepy);
     final container = ProviderContainer(
       overrides: [
-        currentPetPackProvider.overrideWith((ref) {
-          final prefs = ref.watch(petPrefsProvider);
-          return prefs.packId == noPetId ? null : deepy;
-        }),
+        petPackProvider.overrideWith((_, _) async => deepy),
         petPrefsProvider.overrideWith(() => prefsController),
         uiModeProvider.overrideWith(_Mode.new),
         petOverlayBridgeProvider.overrideWith((ref) {}),

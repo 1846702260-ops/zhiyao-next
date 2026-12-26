@@ -18,6 +18,7 @@ import '../../state/header_schedule_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../agents/header_agents.dart';
+import '../shell/home_header.dart';
 import '../hive/hive_key.dart';
 import '../common/fluid_bits.dart';
 import '../common/progressive_blur.dart';
@@ -122,7 +123,7 @@ class ChatHeader extends ConsumerStatefulWidget {
     return math.max(44.0, scaler.scale(15) * 1.3 + scaler.scale(11) * 1.25 + 8);
   }
 
-  static double barHeightOf(BuildContext context) => math.max(barHeight, pillHeightOf(context) + 12);
+  static double barHeightOf(BuildContext context) => math.max(HomeHeader.of(context), pillHeightOf(context) + 12);
 
   static double heightOf(BuildContext context) => MediaQuery.paddingOf(context).top + barHeightOf(context) + 8;
 
@@ -160,7 +161,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
     final themeStyle = DshThemeStyle.of(context);
     final headerButtonStyle = themeStyle.headerGlass(colors);
     final top = MediaQuery.paddingOf(context).top;
-    final barHeight = widget.workPage ? ChatHeader.barHeight : ChatHeader.barHeightOf(context);
+    final barHeight = ChatHeader.barHeightOf(context);
     final pillHeight = ChatHeader.pillHeightOf(context);
     final baseTitleStyle = theme.textTheme.titleSmall?.copyWith(fontSize: 15, height: 1.3);
     final titleStyle = baseTitleStyle == null ? null : themeStyle.headerTitleTextStyle(baseTitleStyle);

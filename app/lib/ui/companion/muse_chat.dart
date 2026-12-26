@@ -11,9 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../companion/companion_reply.dart';
 import '../../companion/companion_state.dart';
 import '../../l10n/l10n.dart';
-import '../../pets/pet_prefs.dart';
 import '../../pets/pet_page_pet.dart';
 import '../../pets/pet_signals.dart';
+import '../../pets/pet_prefs.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/home_tabs_state.dart';
@@ -23,8 +23,7 @@ import '../../state/settings_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../chat/composer.dart';
 import '../common/guarded_selectable_text.dart';
-import '../pets/pet_perch.dart';
-import '../pets/pet_sprite.dart';
+import '../shell/home_header.dart';
 import '../pets/pet_stage.dart';
 import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
 import '../theme/theme.dart' show AppSpace;
@@ -1036,11 +1035,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final l = context.l10n;
     final colors = Theme.of(context).colorScheme;
     final pet = ref.watch(petPagePackProvider(petPageChat));
-    final prefs = ref.watch(petPrefsProvider);
-    final petHeight = pet == null
-        ? 0.0
-        : (pet.baseline - pet.contentBox.top) *
-            petScale(pet, prefs.size, MediaQuery.devicePixelRatioOf(context), customHeight: prefs.customHeight);
     final chatState = _dshChat && _chatSessionId != null ? ref.watch(chatProvider(_chatSessionId!)) : null;
     final display = chatState == null ? messages : _dshDisplay(chatState);
     // zy-control: legacy Work receipts (W/R/P) are not part of the Chat
@@ -1064,40 +1058,28 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             page: petPageChat,
             child: Column(
               children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: petHeight),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          IconButton(
-                            key: const ValueKey('companion-drawer-open'),
-                            onPressed: widget.parent.onOpenLeft,
-                            icon: const Icon(Icons.menu),
-                            tooltip: l.companionLogTitle,
-                          ),
-                          Expanded(
-                            child: Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
-                          ),
-                          IconButton(
-                            key: const ValueKey('companion-panel-open'),
-                            onPressed: widget.parent.onOpenRight,
-                            icon: const Icon(Icons.tune),
-                            tooltip: l.navCompanion,
-                          ),
-                        ],
+                HomePetBar(
+                  child: Row(
+                    children: [
+                      IconButton(
+                        key: const ValueKey('companion-drawer-open'),
+                        onPressed: widget.parent.onOpenLeft,
+                        icon: const Icon(Icons.menu),
+                        tooltip: l.companionLogTitle,
                       ),
-                    ),
-                    if (petHeight > 0)
-                      Positioned(
-                        top: petHeight,
-                        left: 0,
-                        right: 0,
-                        child: const PetPerch(kind: PerchKind.header, child: SizedBox(height: 1)),
+                      Expanded(
+                        child: pet == null || !ref.watch(petPrefsProvider).enabled
+                            ? Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium)
+                            : const SizedBox.shrink(),
                       ),
-                  ],
+                      IconButton(
+                        key: const ValueKey('companion-panel-open'),
+                        onPressed: widget.parent.onOpenRight,
+                        icon: const Icon(Icons.tune),
+                        tooltip: l.navCompanion,
+                      ),
+                    ],
+                  ),
                 ),
                 const PetHeaderSlot(activity: null),
               Expanded(

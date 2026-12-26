@@ -17,6 +17,7 @@ import '../../links/app_links.dart';
 import '../../l10n/l10n.dart';
 import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
+import '../../pets/pet_page_pet.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/home_tabs_state.dart';
 import '../../state/shell_skin_state.dart';
@@ -49,6 +50,7 @@ import '../notify/chat_alert_host.dart';
 import '../notify/voice_model_host.dart';
 import '../plugins/plugins_screen.dart';
 import '../pets/pet_settings_page.dart';
+import '../pets/pet_stage.dart';
 import '../phone/phone_stop_watcher.dart';
 import '../phone/system_actions_host.dart';
 import '../remote/host_switcher.dart' show showHostSheet;
@@ -70,6 +72,7 @@ import 'adaptive/adaptive_rail.dart';
 import 'adaptive/adaptive_scaffold.dart';
 import 'drawer_drag.dart';
 import 'home_bottom_bar.dart';
+import 'home_header.dart';
 import 'quick_panel.dart';
 import 'home_tabs_row.dart';
 import 'session_search_page.dart' show showSessionSearch;
@@ -501,16 +504,20 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     if (!desktop) ref.listen<void>(hiveAcrossBridgeProvider, (_, _) {});
 
     // 五页共用一份 Deck：手机与桌面都从同一组页面挂载，切页不重建。
-    final deck = _PageDeck(
-      key: _pages,
-      tab: tab,
-      children: [
-        MuseChat(onOpenLeft: _openDrawer, onOpenRight: () => _slideOpen(_quickPanel), drawerAction: _companionAction),
-        chat,
-        FeedPage(onOpenLeft: _openDrawer),
-        IdeasPage(onOpenLeft: _openDrawer),
-        GoalsPage(onOpenLeft: _openDrawer),
-      ],
+    final headerHeight = HomeHeader.measure(context, ref);
+    final deck = HomeHeader(
+      height: headerHeight,
+      child: _PageDeck(
+        key: _pages,
+        tab: tab,
+        children: [
+          MuseChat(onOpenLeft: _openDrawer, onOpenRight: () => _slideOpen(_quickPanel), drawerAction: _companionAction),
+          external || widget.chatBuilder != null ? chat : WorkPetStage(sessionId: sessionId, child: chat),
+          PetStage(page: petPageChat, child: FeedPage(onOpenLeft: _openDrawer)),
+          PetStage(page: petPageChat, child: IdeasPage(onOpenLeft: _openDrawer)),
+          PetStage(page: petPageChat, child: GoalsPage(onOpenLeft: _openDrawer)),
+        ],
+      ),
     );
 
     // A computer has its own window frame (no drawer or quick panel to pull):
@@ -534,7 +541,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                   children: [
                     ..._backgroundHosts(),
                     Positioned(
-                      top: MediaQuery.paddingOf(context).top + 72,
+                      top: MediaQuery.paddingOf(context).top + headerHeight + 16,
                       left: 0,
                       right: 0,
                       child: const Center(child: HomeTabTitleToast()),
@@ -705,7 +712,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                         ],
                       ),
                       Positioned(
-                        top: MediaQuery.paddingOf(context).top + 72,
+                        top: MediaQuery.paddingOf(context).top + headerHeight + 16,
                         left: 0,
                         right: 0,
                         child: const Center(child: HomeTabTitleToast()),

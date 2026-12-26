@@ -4,6 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
+import '../pets/pet_perch.dart';
+import '../pets/pet_stage.dart';
+import '../shell/home_header.dart';
 import '../theme/theme.dart';
 
 /// Title/hint/icon for the three distinct non-ready service states.
@@ -71,11 +74,7 @@ class ZyLifeErrorView extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
           ),
           const SizedBox(height: 14),
-          TextButton(
-            key: const ValueKey('zy-retry'),
-            onPressed: onRetry,
-            child: Text(l.zyRetry),
-          ),
+          TextButton(key: const ValueKey('zy-retry'), onPressed: onRetry, child: Text(l.zyRetry)),
         ],
       ),
     );
@@ -162,11 +161,7 @@ class ZyLifeListBody<T> extends StatelessWidget {
                         padding: EdgeInsets.all(12),
                         child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                       )
-                    : TextButton(
-                        key: const ValueKey('zy-load-more'),
-                        onPressed: onLoadMore,
-                        child: Text(l.zyLoadMore),
-                      ),
+                    : TextButton(key: const ValueKey('zy-load-more'), onPressed: onLoadMore, child: Text(l.zyLoadMore)),
               ),
           ],
         );
@@ -259,4 +254,63 @@ void showZySnack(BuildContext context, String message) {
   messenger
     ..removeCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message)));
+}
+
+class GrowthFrame extends StatelessWidget {
+  const GrowthFrame({
+    super.key,
+    required this.tab,
+    required this.title,
+    required this.onOpenLeft,
+    required this.busy,
+    required this.onRefresh,
+    required this.body,
+  });
+  final String tab;
+  final String title;
+  final VoidCallback? onOpenLeft;
+  final bool busy;
+  final Future<void> Function() onRefresh;
+  final Widget body;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    key: ValueKey('home-$tab-page'),
+    backgroundColor: Colors.transparent,
+    body: SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          HomePetBar(
+            child: Row(
+              children: [
+                if (onOpenLeft != null)
+                  IconButton(
+                    key: ValueKey('home-$tab-menu'),
+                    onPressed: onOpenLeft,
+                    icon: const Icon(Icons.menu),
+                    tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
+                  ),
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                ZyRefreshButton(key: ValueKey('home-$tab-refresh'), busy: busy, onPressed: onRefresh),
+              ],
+            ),
+          ),
+          if (PetPerchScope.maybeOf(context) != null) const PetHeaderSlot(activity: null),
+          Expanded(child: body),
+        ],
+      ),
+    ),
+  );
 }

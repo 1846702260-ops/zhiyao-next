@@ -100,38 +100,18 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       ('finance', l.homeGoalCatFinance, 'home-goal-cat-finance'),
       ('other', l.homeGoalCatCustom, 'home-goal-cat-custom'),
     ];
-    return Scaffold(
-      key: const ValueKey('home-goals-page'),
-      backgroundColor: Colors.transparent,
+    return GrowthFrame(
+      tab: 'goals',
+      title: l.navGoals,
+      onOpenLeft: widget.onOpenLeft,
+      busy: async.isLoading && async.hasValue,
+      onRefresh: _refresh,
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            Row(
-              children: [
-                if (widget.onOpenLeft != null)
-                  IconButton(
-                    key: const ValueKey('home-goals-menu'),
-                    onPressed: widget.onOpenLeft,
-                    icon: const Icon(Icons.menu),
-                    tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
-                  ),
-                Expanded(
-                  child: Text(
-                    l.navGoals,
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                ZyRefreshButton(
-                  key: const ValueKey('home-goals-refresh'),
-                  busy: async.isLoading && async.hasValue,
-                  onPressed: _refresh,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
             if (unavailable)
               ZyLifeErrorView(error: async.error!, onRetry: _retry)
             else ...[

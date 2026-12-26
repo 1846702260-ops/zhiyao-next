@@ -297,13 +297,24 @@ class _FocusReporterState extends ConsumerState<_FocusReporter> {
   void initState() {
     super.initState();
     _focus = ref.read(petFocusProvider.notifier);
-    _follow();
+  }
+
+  // The tab deck retains inactive stages. Only the visible one owns focus.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (TickerMode.valuesOf(context).enabled) {
+      if (_sub == null) _follow();
+    } else {
+      _sub?.close();
+      _sub = null;
+    }
   }
 
   @override
   void didUpdateWidget(_FocusReporter old) {
     super.didUpdateWidget(old);
-    if (old.sessionId != widget.sessionId) _follow();
+    if (_sub != null && old.sessionId != widget.sessionId) _follow();
   }
 
   void _follow() {
@@ -312,14 +323,15 @@ class _FocusReporterState extends ConsumerState<_FocusReporter> {
   }
 
   void _report(PetFocus? focus) {
-    // Not while building (the first report comes from initState): right after.
+    // Not while building (the first report comes from didChangeDependencies): right after.
     scheduleMicrotask(() {
-      if (mounted) _focus.report(focus);
+      if (mounted && _sub != null) _focus.report(focus);
     });
   }
 
   @override
   void dispose() {
+    if (_sub == null) return super.dispose();
     _sub?.close();
     final focus = _focus;
     // The page is gone: nothing on screen.

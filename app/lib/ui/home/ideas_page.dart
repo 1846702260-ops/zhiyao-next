@@ -82,38 +82,18 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
     final theme = Theme.of(context);
     final async = ref.watch(zyIdeasProvider);
     final unavailable = async.hasError && !async.hasValue;
-    return Scaffold(
-      key: const ValueKey('home-ideas-page'),
-      backgroundColor: Colors.transparent,
+    return GrowthFrame(
+      tab: 'ideas',
+      title: l.navIdeas,
+      onOpenLeft: widget.onOpenLeft,
+      busy: async.isLoading && async.hasValue,
+      onRefresh: _refresh,
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            Row(
-              children: [
-                if (widget.onOpenLeft != null)
-                  IconButton(
-                    key: const ValueKey('home-ideas-menu'),
-                    onPressed: widget.onOpenLeft,
-                    icon: const Icon(Icons.menu),
-                    tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
-                  ),
-                Expanded(
-                  child: Text(
-                    l.navIdeas,
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                ZyRefreshButton(
-                  key: const ValueKey('home-ideas-refresh'),
-                  busy: async.isLoading && async.hasValue,
-                  onPressed: _refresh,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
             if (unavailable)
               ZyLifeErrorView(error: async.error!, onRetry: _retry)
             else ...[
