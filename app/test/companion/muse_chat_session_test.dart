@@ -188,6 +188,18 @@ void main() {
     );
     await pumpFrames(tester);
     expect(find.text('HELLO'), findsOneWidget);
+    await tester.longPress(find.text('HELLO'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('👍'));
+    await pumpFrames(tester);
+    expect(find.text('👍'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '草稿');
+    await tester.longPress(find.text('HELLO'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('回复'));
+    await pumpFrames(tester);
+    expect(tester.widget<Composer>(find.byType(Composer)).controller.text, '> HELLO\n\n草稿');
+    expect(sender.sent, ['hello']);
     await tester.pumpWidget(const SizedBox.shrink());
     await host.close();
   });

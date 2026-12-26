@@ -264,6 +264,7 @@ void main() {
   testWidgets('fixed progress query stays closed without host authorization', (tester) async {
     usePhoneView(tester);
 
+    final client = _ChatHost(_LegacyRoute());
     final work = _Sender();
     await tester.pumpWidget(
       testApp(
@@ -276,7 +277,7 @@ void main() {
         ),
         overrides: [
           settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
-          activeConnectionProvider.overrideWithValue(AsyncData(fakeConnection)),
+          activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
           currentSessionProvider.overrideWith(() => FixedSession('project-A')),
           chatProvider.overrideWith2((_) => work),
         ],
@@ -295,6 +296,7 @@ void main() {
     expect(find.textContaining('未发单'), findsOneWidget);
     expect(confirm, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+    await client.close();
   });
   testWidgets('explicit work is submitted once, ordinary chat has no tools or prior archive', (tester) async {
     usePhoneView(tester);

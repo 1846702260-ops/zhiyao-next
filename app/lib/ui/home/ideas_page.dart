@@ -6,6 +6,7 @@ import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../community/community_widgets.dart' show communityDate;
 import '../theme/theme.dart';
+import 'growth_skeleton.dart';
 import 'zy_growth_widgets.dart';
 
 /// 点子：大标题 + 新增点子 + 开放式列表（细分割线）。
@@ -94,8 +95,14 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            if (unavailable)
-              ZyLifeErrorView(error: async.error!, onRetry: _retry)
+            if (async.isLoading && !async.hasValue)
+              const GrowthSkeleton(tab: 'ideas')
+            else if (unavailable)
+              GrowthUnavailable(
+                tab: 'ideas',
+                error: async.error!,
+                fallback: ZyLifeErrorView(error: async.error!, onRetry: _retry),
+              )
             else ...[
               TextField(
                 key: const ValueKey('home-ideas-title'),

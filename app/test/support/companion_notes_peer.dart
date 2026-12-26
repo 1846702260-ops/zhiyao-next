@@ -231,6 +231,10 @@ class _MemoryRequest implements HttpClientRequest {
 
   @override
   Future<HttpClientResponse> close() async {
+    // The in-memory HTTP peer has no underlying socket to upgrade.
+    if (headers[HttpHeaders.upgradeHeader]?.contains('websocket') == true) {
+      throw const SocketException('WebSocket unavailable on the in-memory HTTP peer');
+    }
     final text = utf8.decode(_bytes.takeBytes());
     final value = text.isEmpty ? null : jsonDecode(text);
     final answer = route.answerUri(method, uri, value is Map ? MemoryRow.from(value) : null);
@@ -281,6 +285,11 @@ class _MemoryHeaders implements HttpHeaders {
   String? host;
   @override
   int? port;
+
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = false}) {
+    (_values[name.toLowerCase()] ??= []).add('$value');
+  }
 
   @override
   void set(String name, Object value, {bool preserveHeaderCase = false}) => _values[name.toLowerCase()] = ['$value'];

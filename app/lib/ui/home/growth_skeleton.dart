@@ -1,0 +1,188 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../l10n/l10n.dart';
+import '../../state/connection_state.dart';
+import '../../zy_life/zy_life_api.dart';
+import '../theme/theme.dart';
+
+/// A disconnected host is actionable. Only mask it while a connection is pending.
+class GrowthUnavailable extends ConsumerWidget {
+  const GrowthUnavailable({super.key, required this.tab, required this.error, required this.fallback});
+  final String tab;
+  final Object error;
+  final Widget fallback;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (error is ZyLifeHostUnavailable && ref.watch(activeConnectionProvider).isLoading) {
+      return GrowthSkeleton(tab: tab, connecting: true);
+    }
+    return fallback;
+  }
+}
+
+class GrowthSkeleton extends StatefulWidget {
+  const GrowthSkeleton({super.key, required this.tab, this.connecting = false});
+  final String tab;
+  final bool connecting;
+  @override
+  State<GrowthSkeleton> createState() => _GrowthSkeletonState();
+}
+
+class _GrowthSkeletonState extends State<GrowthSkeleton> with SingleTickerProviderStateMixin {
+  late final sweep = AnimationController(vsync: this, duration: const Duration(milliseconds: 1550));
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context) || !TickerMode.valuesOf(context).enabled) {
+      sweep.stop();
+    } else if (!sweep.isAnimating) {
+      sweep.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    sweep.dispose();
+    super.dispose();
+  }
+
+  Widget bar(double height, [double fraction = 1, double radius = 7]) => FractionallySizedBox(
+    widthFactor: fraction,
+    child: Container(
+      height: height,
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(radius)),
+    ),
+  );
+
+  Widget dot(double size, {bool square = false}) =>
+      SizedBox.square(dimension: size, child: bar(size, 1, square ? 4 : size));
+  Widget post(int i) => Padding(
+    padding: const EdgeInsets.only(bottom: 26),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        dot(38),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final f in [0.76, 0.98, 0.9, 0.64])
+                Padding(padding: const EdgeInsets.only(bottom: 6), child: bar(13, f)),
+              const SizedBox(height: 6),
+              if (i.isEven)
+                AspectRatio(aspectRatio: 1.78, child: bar(140))
+              else
+                Row(
+                  children: [
+                    Expanded(child: bar(116)),
+                    const SizedBox(width: 8),
+                    Expanded(child: bar(116)),
+                  ],
+                ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  dot(16),
+                  const SizedBox(width: 14),
+                  dot(16),
+                  const SizedBox(width: 6),
+                  SizedBox(width: 50, child: bar(16)),
+                  const Spacer(),
+                  dot(16),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+  Widget line() => Padding(
+    padding: const EdgeInsets.only(bottom: 18),
+    child: Row(
+      children: [
+        dot(23, square: true),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [bar(12, .56), const SizedBox(height: 4), bar(10, .86)],
+          ),
+        ),
+      ],
+    ),
+  );
+  Widget shimmer(Widget child) {
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final base = ink.withValues(alpha: .14);
+    return AnimatedBuilder(
+      animation: sweep,
+      child: child,
+      builder: (context, child) => ShaderMask(
+        blendMode: BlendMode.srcIn,
+        shaderCallback: (bounds) {
+          final x = -1.8 + sweep.value * 3.6;
+          return LinearGradient(
+            begin: Alignment(x - .65, 0),
+            end: Alignment(x + .65, 0),
+            colors: [
+              base,
+              ink.withValues(alpha: sweep.isAnimating ? .31 : .14),
+              base,
+            ],
+          ).createShader(bounds);
+        },
+        child: child,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return Padding(
+      key: ValueKey('zy-${widget.tab}-loading'),
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.connecting)
+            Center(
+              child: Padding(padding: const EdgeInsets.only(bottom: 16), child: Text(l.remoteConnecting)),
+            ),
+          if (widget.tab == 'feed')
+            shimmer(Column(children: List.generate(3, post)))
+          else if (widget.tab == 'goals')
+            for (final (title, color, count) in [
+              (l.zyGoalPhaseActive, DshColors.of(context).success, 2),
+              (l.navGoals, Theme.of(context).colorScheme.primary, 3),
+            ]) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 18, top: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.circle, size: 10, color: color),
+                    const SizedBox(width: 10),
+                    Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: color)),
+                  ],
+                ),
+              ),
+              shimmer(Column(children: List.generate(count, (_) => line()))),
+            ]
+          else
+            shimmer(
+              Column(
+                children: [
+                  bar(46, 1, 16),
+                  const SizedBox(height: 26),
+                  for (var i = 0; i < 6; i++) ...[line(), bar(70, 1, 14), const SizedBox(height: 24)],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

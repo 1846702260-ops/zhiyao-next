@@ -9,6 +9,7 @@ import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../community/community_widgets.dart' show communityDate, openCommunityLink;
 import '../theme/theme.dart';
+import 'growth_skeleton.dart';
 import 'zy_growth_widgets.dart';
 
 /// 动态：大标题 + 探索指令 + 手动触发探索 + 开放式列表（细分割线）。
@@ -175,8 +176,14 @@ class _FeedPageState extends ConsumerState<FeedPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            if (unavailable)
-              ZyLifeErrorView(error: feedAsync.error!, onRetry: _retry)
+            if (feedAsync.isLoading && !feedAsync.hasValue)
+              const GrowthSkeleton(tab: 'feed')
+            else if (unavailable)
+              GrowthUnavailable(
+                tab: 'feed',
+                error: feedAsync.error!,
+                fallback: ZyLifeErrorView(error: feedAsync.error!, onRetry: _retry),
+              )
             else ...[
               if (instruction.hasValue) ...[
                 TextField(

@@ -22,7 +22,7 @@ import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../chat/composer.dart';
-import '../common/guarded_selectable_text.dart';
+import 'muse_message.dart';
 import '../../desktop/platform.dart' show isDesktop;
 import '../theme/app_icons.dart';
 import '../common/header_action.dart';
@@ -68,6 +68,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   final input = TextEditingController();
   final focus = FocusNode();
   final abort = DshHttpAbort();
+  final _reactions = <(String?, String), String>{};
   final messages = <(bool, String)>[];
   // Persist only the source action and the original Work request id.
   final links = <String>[];
@@ -429,18 +430,23 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   /// The Chat transcript as plain text bubbles. Persona stage marks
   /// (`[表情:…]`/`[动作:…]`) are removed here: the three-page Chat tab has no
   /// stage, and the raw marks must not leak into the conversation.
-  List<(bool, String)> _dshDisplay(ChatState state) {
+  List<(bool, String)> _dshDisplay(ChatState state, [List<String>? ids]) {
     final out = <(bool, String)>[];
     for (final item in state.items) {
       if (item is UserChatItem && item.sourceKind == 'user') {
+        ids?.add('u:${item.requestId ?? item.seq}');
         out.add((true, item.text));
       } else if (item is AssistantChatItem) {
         final text = companionWithoutMarks(item.text, streaming: item.streaming);
-        if (text.isNotEmpty) out.add((false, text));
+        if (text.isNotEmpty) {
+          ids?.add('a:${item.rowKey ?? item.id}');
+          out.add((false, text));
+        }
       }
     }
     for (final pending in state.pending) {
       if (pending.sourceKind == 'plugin:dsh-go-bridge') continue;
+      ids?.add('u:${pending.requestId}');
       out.add((true, pending.text));
     }
     return out;
@@ -557,6 +563,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             _chatSessionId = null;
             _dshChat = false;
             messages.clear();
+            _reactions.clear();
             links.clear();
             positions.clear();
             error = null;
@@ -1041,7 +1048,31 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final pet = ref.watch(petPagePackProvider(petPageChat));
     final showTitle = pet == null || !ref.watch(petPrefsProvider).enabled;
     final chatState = _dshChat && _chatSessionId != null ? ref.watch(chatProvider(_chatSessionId!)) : null;
-    final display = chatState == null ? messages : _dshDisplay(chatState);
+    final ids = <String>[];
+    final display = chatState == null ? messages : _dshDisplay(chatState, ids);
+    Widget message(int index) {
+      final (mine, text) = display[index];
+      final id = (_chatSessionId, chatState == null ? 'local:$index' : ids[index]);
+      return MuseMessage(
+        key: ValueKey(id),
+        text: text,
+        mine: mine,
+        reaction: _reactions[id],
+        onReact: (emoji) => setState(() {
+          if (emoji == null) {
+            _reactions.remove(id);
+          } else {
+            _reactions[id] = emoji;
+          }
+        }),
+        onReply: (quoted) {
+          final quote = quoted.split('\n').map((line) => '> $line').join('\n');
+          final draft = '$quote\n\n${input.text}';
+          input.value = TextEditingValue(text: draft, selection: TextSelection.collapsed(offset: draft.length));
+          focus.requestFocus();
+        },
+      );
+    }
     // zy-control: legacy Work receipts (W/R/P) are not part of the Chat
     // transcript; analysis tasks surface only through their T cards.
     final visibleLinks = _control ? [for (final link in links) if (link.startsWith('T')) link] : links;
@@ -1219,21 +1250,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                           request: link.substring(1),
                                           dispatched: link.startsWith('W'),
                                         ),
-                                if (i > 0)
-                                  Align(
-                                    alignment: display[i - 1].$1 ? Alignment.centerRight : Alignment.centerLeft,
-                                    child: Container(
-                                      margin: const EdgeInsets.symmetric(vertical: 5),
-                                      padding: const EdgeInsets.all(14),
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(18),
-                                        color: display[i - 1].$1
-                                            ? colors.primaryContainer
-                                            : colors.surfaceContainerHigh,
-                                      ),
-                                      child: GuardedSelectableText(display[i - 1].$2),
-                                    ),
-                                  ),
+                                if (i > 0) message(i - 1),
                               ],
                             ],
                           ),

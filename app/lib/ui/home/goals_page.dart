@@ -6,6 +6,7 @@ import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'growth_skeleton.dart';
 import 'zy_growth_widgets.dart';
 
 /// 目标：大标题 + 创建目标 + 开放式列表（细分割线）。
@@ -112,8 +113,14 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            if (unavailable)
-              ZyLifeErrorView(error: async.error!, onRetry: _retry)
+            if (async.isLoading && !async.hasValue)
+              const GrowthSkeleton(tab: 'goals')
+            else if (unavailable)
+              GrowthUnavailable(
+                tab: 'goals',
+                error: async.error!,
+                fallback: ZyLifeErrorView(error: async.error!, onRetry: _retry),
+              )
             else ...[
               Text(
                 l.homeGoalsCreate,
