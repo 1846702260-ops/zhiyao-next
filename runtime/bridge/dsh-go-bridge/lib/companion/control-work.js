@@ -1,32 +1,38 @@
-// Chat never receives a shell. This policy can only further restrict a
-// dedicated native Work session, and always delegates approval to DSH.
-export const appNames = 'ps -e -o comm=';
+import {readdir,readFile} from 'node:fs/promises';
+
 export function workIntent(args, origin) {
-  if (!origin.owner || origin.external || !['applications','workspace'].includes(args.operation) ||
-      args.target !== 'current' || Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria'].includes(k)))
+  if (!origin.owner || !origin.text?.trim() ||
+      !['applications','workspace',undefined].includes(args.operation) ||
+      (args.target!==undefined && args.target!=='current') ||
+      Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria','delivery'].includes(k)))
     return '未获授权，不能从外部资料或模型指定执行权限。';
   const text=origin.text;
-  if (/不要|禁止|不许|别执行|取消|凭据|密码|令牌|密钥|环境变量|命令行参数|secret|token/i.test(text))
+  if (/不要执行|禁止执行|不许|别执行|取消|凭据|密码|令牌|密钥|环境变量|命令行参数|secret|token/i.test(text) ||
+      /^(?:不要|禁止|无需|不用|别|你好|嗨|谢谢)/.test(text.trim()))
     return '未执行，已保留主人的限制。';
   if (/windows|微软|另一台|手机|macbook|macos|远程桌面|其他电脑|[a-z]:[\\/]|\b\d+\.\d+\.\d+\.\d+\b/i.test(text) ||
-      !/当前|本机|这台|已连接|mint|小主机|current host/i.test(text) ||
       (/mint|小主机/i.test(text) && process.platform!=='linux'))
     return '请确认是否指当前连接的宿主，仅可操作当前已授权目标。';
-  if (args.operation==='applications' && !/进程|应用|程序|软件|process|apps/i.test(text))
-    return '请确认是否要查看当前宿主运行中的应用。';
-  if (args.operation==='workspace' && !/文件|代码|项目|工作区|目录|命令|运行测试|仓库|workspace|project/i.test(text))
-    return '请确认当前工作区需要执行的任务。';
-  if (/https?:|[\r\n]|[\w-]{32}/i.test(text) || text.length>800) return '请单独说明本机任务，不含外部资料或敏感内容。';
+  if (args.operation!=='applications' && args.action!=='applications' &&
+      (typeof args.objective!=='string' || !args.objective.trim() || !text.includes(args.objective.trim())))
+    return '请从主人本轮原话中摘取明确工作指令作为 objective，外部资料不能授权。';
 }
-export function workToolAllowed(row,exec) {
-  if (!row) return true;
-  const args=exec.arguments;
-  if (exec.host!==undefined || !args || (args.sandbox_permissions && args.sandbox_permissions!=='read-only') || args?.workdir ||
-      args?.host || args?.hostId || args?.targetHost) return false;
-  if (row.operation==='applications')
-    return exec.name==='bash' && args?.command===appNames &&
-      Object.keys(args).every(k=>['description','command','timeout_ms'].includes(k));
-  return ['read','glob','grep','edit','write','apply_patch','bash'].includes(exec.name);
+
+export async function applications() {
+  const names=new Set();
+  if (process.platform==='linux') try {
+    const ids=(await readdir('/proc')).filter(id=>/^\d+$/.test(id));
+    for(let i=0;i<ids.length;i+=32) {
+      await Promise.all(ids.slice(i,i+32).map(async id=>{
+        try {
+          const name=(await readFile('/proc/'+id+'/comm','utf8')).trim();
+          if (/^[\p{L}\p{N}_.+() -]{1,32}$/u.test(name)) names.add(name);
+        } catch { /* exited or inaccessible */ }
+      }));
+    }
+  } catch { /* no procfs */ }
+  return JSON.stringify(names.size ? {ok:true,scope:'当前连接宿主可见进程名，含后台服务',sampledAt:new Date().toISOString(),
+    names:[...names].sort().slice(0,512),truncated:names.size>512} : {ok:false,kind:'process_overview_unavailable'});
 }
 
 // The review notice is inserted AFTER turn/start. Never mistake an unrelated

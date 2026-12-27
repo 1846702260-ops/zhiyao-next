@@ -1,4 +1,4 @@
-import {workToolAllowed,reviewReply} from './companion/control-work.js';
+import {reviewReply} from './companion/control-work.js';
 // Muse Chat→Work 任务桥接（宿主侧，最薄一层）。
 //
 // 设计边界（docs/design/muse-tasks-bridge.md）：
@@ -441,13 +441,24 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return {};
   }
 
+  // Use the actual native session policy. Never set a stronger preset for a model.
+  function nativePolicy(session) {
+    const perm=webCtx.get('permissionPresets');
+    const name=perm.current(session);
+    const spec=perm.resolve(name);
+    if (!['read-only','workspace-write'].includes(spec.sandbox) || spec.approval!=='ask' || name==='auto')
+      throw Error('unsafe permission');
+    return [name,spec.sandbox,spec.approval].join(':');
+  }
+
   async function submitPrompt(entry) {
     const signal = new AbortController().signal;
     let accepted;
     try {
       if (entry.standardWork) {
         const {agent}=await controller().resolveAgent(entry.work.sessionId);
-        if (webCtx.get('permissionPresets').current(agent.session)!=='read-only' ||
+        if (agent.id!==entry.work.sessionId || agent.session.header?.cwd!==entry.cwd ||
+            nativePolicy(agent.session)!==entry.permission ||
             webCtx.get('agentPresets').presetForSession(agent.session)!=='standard' ||
             JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))
           throw Error('Work scope changed before submission');
@@ -700,13 +711,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const budgetRoutes = await webCtx.get('zyResearchBudget').routes(input.requestId);
       selection = await selectAnalysis(agent, budgetRoutes, input.depth);
     }
+    let permission;
     if (input.standardWork) {
       const {agent}=await controller().resolveAgent(workSessionId);
-      if (agent.session.header?.cwd && agent.session.header.cwd!==input.work.cwd) throw Error('Work target changed');
-      const perm=webCtx.get('permissionPresets');
+      if (agent.id!==workSessionId || agent.session.header?.cwd!==input.work.cwd) throw Error('Work target changed');
       if (webCtx.get('agentPresets').presetForSession(agent.session)!=='standard') throw Error('standard unavailable');
-      await perm.set(agent.session,'read-only');
-      if (perm.current(agent.session)!=='read-only') throw Error('unsafe permission');
+      permission=nativePolicy(agent.session);
       selection=agent.model.current();
       const routes=await webCtx.get('zyResearchBudget').routes(input.requestId);
       if (!selection || !routes.some(r=>(r.free===true||r.meteredGrant===true) &&
@@ -716,7 +726,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const timestamp = now();
     const entry = {
-      ...(input.standardWork?{standardWork:true,operation:input.operation,selection}:{}),
+      ...(input.standardWork?{standardWork:true,permission,cwd:input.work.cwd,operation:input.operation,selection}:{}),
       taskId,
       key,
       requestId: input.requestId,
@@ -882,7 +892,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   const liveViewCache = new Map();
   async function standardWork(input,reserve,signal) {
     const owner=webCtx.get('agents')?.get(input.chat.sessionId);
-    if (!owner || !webCtx.get('zyControlPolicy')?.enabled || signal.aborted ||
+    if (!owner || owner.id!==input.chat.sessionId || !webCtx.get('zyControlPolicy')?.enabled || signal.aborted ||
         webCtx.get('agentPresets')?.presetForSession(owner.session)!=='dsh-go-companion' ||
         !webCtx.get('permissionPresets') || !webCtx.get('zyResearchBudget')?.routes)
       return '当前宿主缺少已授权的标准执行能力，未提交。';
@@ -909,13 +919,6 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       return '未确认标准工作受理，请核对授权、模型预算与原任务状态，勿重复提交。';
     } finally { admitting=false; }
   }
-  async function allowsTool(exec) {
-    const row=(await index.list()).find(r=>r.standardWork && r.work.sessionId===exec.agent.id);
-    if (!row) return true;
-    if (webCtx.get('permissionPresets')?.current(exec.agent.session)!=='read-only') return false;
-    return workToolAllowed(row,exec);
-  }
-
   async function research(input, reserve) {
     if (admitting) return '已有任务正在提交。';
     admitting = true;
@@ -1047,5 +1050,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, index, standardWork, allowsTool, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, index, standardWork, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

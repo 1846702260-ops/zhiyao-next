@@ -33,14 +33,20 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
-  if (userText.includes('请复核原对话') && userText.includes('应用名称')) {
-    return {kind:'text',text:userText.includes('已核实 ps')?'只读沙箱中可见 ps，无法据此确认完整宿主应用。':'没有进程证据。'};
-  }
+  if (userText.includes('请复核原对话') && userText.includes('合成验证'))
+    return {kind:'text',text:userText.includes('验收成功')?'合成验证已完成':'缺少证据'};
   if (lastUser?.content?.some?.(c=>c.type==='tool_result')) {
     const output=JSON.stringify(lastUser.content);
     if (body.tools?.some(t=>t.name==='zy_web_read')) return {kind:'text',text:output.includes('Example Domain')?'已读取 Example Domain':'网页未核实'};
     if (body.tools?.some(t=>t.name==='zy_read')) return {kind:'text',text:'已收到工具结果。'};
-    return {kind:'text',text:output.includes('ps')?'已核实 ps，仅限当前沙箱':'未取得应用名称。'};
+    const history=JSON.stringify(messages);
+    if (history.includes('合成验证') && output.includes('sample-42') && process.env.MUSE_MEMOS_DIST)
+      return {kind:'approval',tool:'memos_search',input:{query:'风筝',maxResults:3}};
+    if (history.includes('合成验证') && output.includes('蓝色') && process.env.MUSE_PUBLIC_TEST==='1' && process.env.DSH_WEB_FETCH_PROVIDER==='http')
+      return {kind:'approval',tool:'web_fetch',input:{url:'https://example.org/'}};
+    if(history.includes('合成验证') && !history.includes('approval-probe-ok'))
+      return {kind:'approval',tool:'bash'};
+    return {kind:'text',text:history.includes('sample-42')?'合成验证验收成功':'未取得结果'};
   }
   if(userText.includes('帮我研究公开示例网页')) return {kind:'approval',tool:'zy_read',input:{action:'research',objective:'核实示例域名正文',criteria:'给出真实网页标题'}};
   if(userText.includes('目标：核实示例域名正文') && body.tools?.some(t=>t.name==='zy_web_read'))
@@ -56,10 +62,13 @@ function decide(body) {
     ['记得我的风筝',{action:'memory-search',query:'风筝'}],
   ].find(([q])=>userText.includes(q));
   if (direct) return {kind:'approval',tool:'zy_read',input:direct[1]};
-  if (userText.includes('仅通过原生 bash')) return {kind:'approval',tool:'bash',
-    input:{description:'只列出应用名称',command:'ps -e -o comm='}};
-  if (userText.includes('看下当前连接的电脑正在运行哪些应用')) return {kind:'approval',tool:'zy_read',
-    input:{action:'standard-work',operation:'applications',target:'current',objective:'检查本机应用名称',context:'已连接宿主',criteria:'列出测试应用名称'}};
+  if (userText.includes('电脑上开了啥')) return {kind:'approval',tool:'zy_read',input:{action:'applications'}};
+  if (userText.includes('合成验证')) {
+    if(body.tools?.some(t=>t.name==='zy_read')) return {kind:'approval',tool:'zy_read',
+      input:{action:'standard-work',operation:'workspace',target:'current',objective:'合成验证',criteria:'返回文件内容'}};
+    const file=userText.includes('手工')?'manual.txt':'assigned.txt';
+    return {kind:'approval',tool:'bash',input:{description:'合成验证',command:'cat fixture.txt > '+file+' && cat '+file}};
+  }
   if ((userText.includes('请复核原对话') || userText.includes('本轮数值复核')) && userText.includes('18天')) return {kind:'text',text:'总时间[[min:18*35*2+4*20*2]]，合计[[n:4*2*2]]元。'};
   if (userText.includes('目标：比较两种通勤方案')) {
     const names = (body.tools || []).map(t => t.name).sort();

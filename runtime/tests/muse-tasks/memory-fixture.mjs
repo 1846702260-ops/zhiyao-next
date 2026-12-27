@@ -26,7 +26,7 @@ export async function apply(ctx) {
   const userText='我的风筝是蓝色';
   const episodeId=await core.openEpisode({sessionId,userMessage:userText});
   const {traceId}=await core.onTurnEnd({agent,sessionId,episodeId,userText,agentText:'好的',toolCalls:[],ts:Date.now()});
-  let calls=0;
+  let calls=-2;
   const dispose=registerDeepSeekHarnessTools(ctx,{core,profileId,maxBodyChars:500,searchTimeoutMs:5000,
     runWithLlmRoute:async (_,run)=>{
       if (++calls===2) await core.updateTrace(traceId,{userText:'我的风筝是红色'});

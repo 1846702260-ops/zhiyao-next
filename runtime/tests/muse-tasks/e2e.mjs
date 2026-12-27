@@ -9,7 +9,7 @@
 // 场景：提交→执行中→完成回执；幂等去重（并发/重放不重复执行）；待确认（原生审批）；
 //       宿主停机（接口不可达）→ 重启后冷读：已完成保留回执、被停机打断的任务如实 interrupted；重放仍不重复执行。
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rmdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -159,16 +159,58 @@ try {
       address:{kind:'session',sessionId},maxMessages:200}})).records.map(r=>r.event);
     const ended = async n => (await events()).filter(e=>e.type==='turn/end' && e.data.reason.kind==='completed').length >= n;
     if (process.env.MUSE_DISPATCH_TEST==='1') {
-      await say('看下当前连接的电脑正在运行哪些应用');
-      await waitFor(()=>ended(1),'dispatch',15000);
+      const proc=spawn('python3',['-c','import time;open("/proc/self/comm","w").write("zyScopeTest");time.sleep(30)']);
+      try {
+        await say('看看电脑上开了啥');
+        await waitFor(()=>ended(1),'applications',15000);
+        check('host process visible',(await events()).some(e=>e.type==='tool/result' && JSON.stringify(e.data).includes('zyScopeTest')));
+      } finally {proc.kill();}
+      await writeFile(join(workRoot,'fixture.txt'),'sample-42');
+      // A directory at the index path fails reads. Never replace an existing file.
+      const broken=join(dshHome,'dsh-go','muse-tasks.json');
+      await mkdir(join(dshHome,'dsh-go'),{recursive:true});
+      await mkdir(broken);
+      const {default:WS}=await import(join(dshPrefix,'node_modules/ws/index.js'));
+      const socket=new WS(api.base.replace(/^http/,'ws')+'/api/remote.mux',{headers:{cookie,origin:api.base}});
+      let clientId,answerError;
+      socket.on('open',()=>socket.send(JSON.stringify({type:'open',streamId:crypto.randomUUID(),endpoint:'$events',payload:{args:{}}})));
+      socket.on('message',raw=>{
+        const event=JSON.parse(raw).value;
+        if(event?.type==='ready') clientId=event.clientId;
+        if(event?.type==='waterfall' && event.event==='approval/request')
+          api.rpc('$events/result',{clientId,eventId:event.eventId,outcome:{kind:'result',value:'rejected'}})
+            .catch(error=>{answerError=error;});
+      });
+      await waitFor(()=>clientId,'approval stream',6000);
+      const manual=await api.rpc('session/create',{request:{agentPreset:'standard',cwd:workRoot}});
+      await api.rpc('session/prompt',{request:{sessionId:manual.sessionId,requestId:crypto.randomUUID(),mode:'queue',
+        content:[{type:'text',text:'手工合成验证，执行命令复制 fixture.txt 到 manual.txt 并读取，查风筝记忆和公开示例网页'}]}});
+      await waitFor(()=>readFile(join(workRoot,'manual.txt'),'utf8').then(x=>x==='sample-42',()=>false),'manual',15000);
+      const nativeLog=async id=>(await api.rpc('session/events',{request:{address:{kind:'session',sessionId:id},maxMessages:200}})).records.map(r=>r.event);
+      await waitFor(async()=> (await nativeLog(manual.sessionId)).some(e=>e.type==='turn/end'),'manual complete',40000);
+      await rmdir(broken);
+      await say('合成验证，执行命令复制 fixture.txt 到 assigned.txt 并读取，查风筝记忆和公开示例网页');
+      await waitFor(()=>ended(2),'dispatch',15000);
       const list=async()=> (await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks;
       const [work]=await list();
       check('standard Work created',work?.control?.executionMode==='standard-work' && work.control.mode==='analysis',work?.control?.executionMode);
-      await waitFor(async()=> (await list())[0].control.reviewState==='delivered','report',20000);
+      await waitFor(async()=> (await list())[0].control.reviewState==='delivered','report',45000);
       const wEvents=(await api.rpc('session/events',{request:{address:{kind:'session',sessionId:work.work.sessionId},maxMessages:200}})).records.map(r=>r.event);
-      check('real native command',wEvents.some(e=>e.type==='tool/result' && e.data.message.content.some(c=>/^ps$/m.test(c.text))));
+      socket.close();
+      if(answerError) throw answerError;
+      for(const [label,log,file] of [['manual',await nativeLog(manual.sessionId),'manual.txt'],['assigned',wEvents,'assigned.txt']]){
+        const results=log.filter(e=>e.type==='tool/result').map(e=>JSON.stringify(e.data));
+        const calls=log.filter(e=>e.type==='tool/call').map(e=>e.data.name);
+        check(label+' file + command',calls.includes('bash') && (await readFile(join(workRoot,file),'utf8'))==='sample-42',calls);
+        check(label+' native rejection',log.some(e=>e.type==='approval/decided' && e.data.outcome==='rejected'));
+        if(process.env.MUSE_MEMOS_DIST) check(label+' MemOS',calls.includes('memos_search') && results.some(r=>r.includes('蓝色')));
+        if(process.env.MUSE_MEMOS_DIST && process.env.MUSE_PUBLIC_TEST==='1' && !newApi)
+          check(label+' native HTTP',calls.includes('web_fetch') && results.some(r=>r.includes('Example Domain')));
+      }
+      check('manual independent',(await list()).length===1 && manual.sessionId!==work.work.sessionId);
+      check('real native command',wEvents.some(e=>e.type==='tool/result' && e.data.message.content.some(c=>c.text?.includes('sample-42'))));
       check('original Chat got one report',(await events()).filter(e=>e.type==='assistant/message' &&
-        e.data.message.content.some(c=>c.text==='只读沙箱中可见 ps，无法据此确认完整宿主应用。')).length===1);
+        e.data.message.content.some(c=>c.text==='合成验证已完成')).length===1);
       if (process.env.MUSE_MEMOS_DIST) {
         for(const [i,expected] of ['蓝色','红色','memory_no_match'].entries()){
           const before=(await events()).length;

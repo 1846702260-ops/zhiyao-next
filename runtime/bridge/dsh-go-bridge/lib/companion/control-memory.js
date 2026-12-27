@@ -4,8 +4,7 @@ const sensitive = /密码|令牌|私钥|密钥|身份证|bearer\s|api[_-]?key|sk
 export async function recall(tools, origin, query, exec) {
   const deny = kind => JSON.stringify({ok:false,kind});
   if (!origin.owner || origin.memoryUsed || origin.external ||
-      !/记得|记忆|记住|上次|以前|之前|过去|偏好|回忆|曾经|还记|remember|recall/i.test(origin.text) ||
-      /不要|禁止|不许|别查|无需|不用/.test(origin.text)) return deny('memory_not_requested');
+      /^(你好|嗨|谢谢)[！!。]*$|不要|禁止|不许|别查|无需|不用/.test(origin.text)) return deny('memory_not_requested');
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 64 ||
       sensitive.test(query+origin.text)) return deny('invalid_query');
   const terms = query.toLowerCase().match(/[a-z0-9]+|[\p{Script=Han}]+/gu)
