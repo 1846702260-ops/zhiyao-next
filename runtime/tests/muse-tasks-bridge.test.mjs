@@ -404,25 +404,25 @@ test('controlled analysis never reports truncated work as a finished answer', as
 test('owner dispatch: lost acknowledgement, concurrent taps and cold reopen never resend',async t=>{
   const root=await mkdtemp(join(tmpdir(),'zy-dispatch-'));
   t.after(async()=> (await import('node:fs/promises')).rm(root,{recursive:true,force:true}));
-  const owner={session:{header:{cwd:'/owner-workspace'}}};
+  const owner={id:'owner',session:{header:{cwd:'/owner-workspace'}}};
   const model={provider:'test',model:'local'};
-  const worker={id:'native-session',session:{},model:{current:()=>model}};
+  const worker={id:'native-session',session:{header:{cwd:'/owner-workspace'}},model:{current:()=>model}};
   const signal=new AbortController().signal;
-  let sends=0, creates=0, grants=0, preset='danger-full-access';
-  const input={chat:{sessionId:'owner'},goal:'list application names',operation:'applications',requestId:'intent-123'};
+  let sends=0, creates=0, grants=0, preset='workspace-write';
+  const input={chat:{sessionId:'owner'},goal:'copy fixture',operation:'workspace',requestId:'intent-123'};
   function open() {
     const h=harness({root});
     Object.assign(h.services,{
       zyControlPolicy:{enabled:true},
       agents:{get:id=>id==='owner'?owner:undefined},
       agentPresets:{presetForSession:s=>s===owner.session?'dsh-go-companion':'standard'},
-      permissionPresets:{set:(_,v)=>{preset=v;},current:()=>preset},
+      permissionPresets:{set:()=>assert.fail('must not rewrite policy'),current:()=>preset,resolve:name=>({sandbox:name,approval:'ask'})},
       zyResearchBudget:{routes:()=>[{provider:'test',model:'local',free:true,efforts:['default']}]},
     });
     Object.assign(h.ctl,{
       create:async req=>{creates++;assert.deepEqual(req,{agentPreset:'standard',cwd:'/owner-workspace'});return {sessionId:worker.id};},
       resolveAgent:async()=>({agent:worker}),
-      prompt:async()=>{sends++;assert.equal(preset,'read-only');throw Error('disconnected');},
+      prompt:async()=>{sends++;assert.equal(preset,'workspace-write');throw Error('disconnected');},
     });
     return h;
   }
@@ -437,9 +437,21 @@ test('owner dispatch: lost acknowledgement, concurrent taps and cold reopen neve
   assert.equal(replay.sessionId,worker.id);
   assert.equal(replay.duplicate,true);
   assert.deepEqual([creates,sends,grants],[1,1,1]);
-  assert.equal(await fresh.routes.allowsTool({agent:worker,name:'bash',host:{id:'other'},arguments:{command:'ps -e -o comm='}}),false);
-  assert.equal(await fresh.routes.allowsTool({agent:worker,name:'bash',arguments:{command:'ps aux'}}),false);
-  assert.equal(await fresh.routes.allowsTool({agent:{id:'manual'},name:'read'}),true);
   await fresh.routes.standardWork({...input,chat:{sessionId:'other'}},reserve,signal);
   assert.equal(grants,1);
+  assert.equal(row.permission,'workspace-write:workspace-write:ask');
+  await fresh.routes.index.mutate(doc=>{doc.tasks[0].lastStatus='completed';});
+  for (const [name,cwd,id] of [
+    ['danger-full-access','/owner-workspace','native-session'],
+    ['workspace-write','/another','native-session'],
+    ['workspace-write','/owner-workspace','wrong-agent'],
+  ]) {
+    preset=name;
+    worker.session.header.cwd=cwd;
+    fresh.ctl.resolveAgent=async()=>({agent:{...worker,id}});
+    await fresh.routes.standardWork({...input,requestId:crypto.randomUUID()},reserve,signal);
+    assert.equal(sends,1);
+    assert.equal((await fresh.routes.index.list()).length,1);
+  }
+  assert.equal(creates,4);
 });
