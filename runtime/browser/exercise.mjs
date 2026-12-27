@@ -1,0 +1,108 @@
+import {WebSocket} from 'ws';
+import {display} from './display.mjs';
+import {join} from 'node:path';
+import {channel,control} from './viewer.mjs';
+import {once} from 'node:events';
+
+export async function exercise({api,cookie,rows,check,waitFor,workRoot}){
+  const view=await waitFor(async()=>{
+    const state=(await rows())[0]?.browser;
+    return state?.state==='waiting_user'&&state;
+  },'login',15000);
+  const command=(action,other={})=>api.post(control,{action,epoch:view.controlEpoch,browserId:view.browserId,taskId:view.taskId,...other});
+  check('forged browser rejected',(await command('take',{browserId:'other'})).status===409);
+  const screen=await fetch(api.base+'/dsh-go/v1/browser/screen',{headers:{cookie,origin:api.base}});
+  check('viewer authenticated',screen.status===200);
+  const html=await screen.text();
+  const runtime=await display({chrome:process.env.ZY_CHROME,xserver:process.env.ZY_XSERVER},join(workRoot,'phone'));
+  const url=api.base.replace(/^http/,'ws')+channel;
+  let ws;
+  try{
+    const anon=new WebSocket(url);
+    check('anonymous socket denied',await new Promise(resolve=>{
+      anon.once('error',()=>resolve(true));anon.once('open',()=>{anon.terminate();resolve(false);});
+    }));
+    const draw=async lease=>{
+      const {body,status}=await command('ticket',{lease});
+      check('short ticket',status===200&&!!body.ticket&&body.input===!!lease);
+      const page=await runtime.context.newPage();
+      let loaded=false,ready=false,bytes=0;
+      page.on('pageerror',e=>console.log('viewer error',e.name,e.message.slice(0,100)));
+      await page.exposeFunction('post',s=>{
+        if(s==='loaded')loaded=true;
+        else if(s==='ready')ready=true;
+        else if(s!=='closed')ws.send(Buffer.from(s,'base64'));
+      });
+      await page.evaluate(()=>{window.ZyScreen={postMessage:window.post};});
+      await page.setContent(html);
+      await waitFor(()=>loaded,'viewer loaded',4000);
+      ws=new WebSocket(url,{headers:{cookie,origin:api.base}});
+      await once(ws,'open');
+      const start=Date.now();
+      ws.on('message',data=>{
+        bytes+=data.length;
+        page.evaluate(b=>window.receive(b),data.toString('base64')).catch(()=>{});
+      });
+      ws.on('error',()=>{});
+      await page.evaluate(input=>window.start(input),!!lease);
+      ws.send(body.ticket);
+      await waitFor(()=>ready&&bytes>2000,'viewer connected',6000);
+      check('live noVNC',true,{bytes,ms:Date.now()-start});
+      return page;
+    };
+    if(process.env.MUSE_BROWSER_EXPIRE){
+      const {body}=await command('ticket');
+      await new Promise(ok=>setTimeout(ok,15100));
+      const expired=new WebSocket(url,{headers:{cookie,origin:api.base}});
+      await once(expired,'open');
+      expired.send(body.ticket);
+      check('expired ticket rejected',await new Promise(resolve=>{
+        expired.once('close',()=>resolve(true));expired.once('message',()=>{expired.terminate();resolve(false);});
+      }));
+    }
+    const watcher=await draw();
+    ws.close();await watcher.close();
+    check('disconnect leaves task paused',(await rows())[0].browser.state==='waiting_user');
+    const taken=await command('take');
+    check('human lease',taken.status===200&&taken.body.state.state==='human');
+    check('stale epoch rejected',(await command('take')).status===409);
+    const {lease,state}=taken.body;
+    view.controlEpoch=state.controlEpoch;
+    await draw(lease);
+    check('concurrent recovery rejected',(await command('recover')).status===409);
+    ws.close();await once(ws,'close');
+    const recovered=await command('recover');
+    check('resume human control',recovered.status===200&&recovered.body.lease!==lease);
+    view.controlEpoch=recovered.body.state.controlEpoch;
+    check('retired lease rejected',(await command('ticket',{lease})).status===409);
+    const human=await draw(recovered.body.lease);
+    await human.evaluate(()=>window.typeKeys('abc\r'));
+    await new Promise(ok=>setTimeout(ok,900));
+    check('wrong lease rejected',(await command('give',{lease:'x'})).status===409);
+    check('resume',(await command('give',{lease:recovered.body.lease})).status===200);
+    await human.close();
+  }finally{ws?.terminate();await runtime.close();}
+}
+
+export async function stopExercise({api,cookie,rows,check,waitFor}){
+  const task=await waitFor(async()=>{
+    const [r]=await rows();
+    return r?.browser?.state==='waiting_user'&&r;
+  },'waiting for stop',15000);
+  const command=action=>api.post(control,{taskId:task.taskId,browserId:task.browser.browserId,
+    epoch:task.browser.controlEpoch,action});
+  const {body}=await command('ticket');
+  const stopped=await command('stop');
+  check('stop accepted',stopped.status===200&&stopped.body.state.state==='stopped',stopped.status);
+  const work=()=>api.rpc('session/events',{request:{address:{kind:'session',sessionId:task.work.sessionId},maxMessages:120}});
+  const end=await waitFor(async()=> (await work()).records.find(r=>r.event.type==='turn/end'),'native end',12000);
+  check('native cancellation',end.event.data.reason.kind==='aborted',end.event.data.reason.kind);
+  check('no fresh ticket',(await command('ticket')).status===409);
+  const ws=new WebSocket(api.base.replace(/^http/,'ws')+channel,{headers:{cookie,origin:api.base}});
+  await once(ws,'open');
+  ws.send(body.ticket);
+  check('pre-stop ticket revoked',await new Promise(resolve=>{
+    ws.once('close',()=>resolve(true));ws.once('message',()=>{ws.terminate();resolve(false);});
+  }));
+  check('no prompt replay',(await work()).records.filter(r=>r.event.type==='turn/start').length===1);
+}

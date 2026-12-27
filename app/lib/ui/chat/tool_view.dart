@@ -225,6 +225,7 @@ class ToolView {
 
   /// 工具行的动词("运行"、"读取"……)。
   String get verb {
+    if (name == 'zy_browser') return '浏览器';
     if (name == 'str_replace_editor') {
       return switch (arg('command')) {
         'view' => appL10n.activityToolRead,
@@ -341,6 +342,19 @@ class ToolView {
         return where == null || where.isEmpty ? pattern : '$pattern · ${displayPath(where)}';
       case 'glob':
         return arg('pattern') ?? '';
+      case 'zy_browser':
+        return switch (arg('action')) {
+          'open' => '打开 ${Uri.tryParse(arg('url') ?? '')?.host ?? ''}'.trim(),
+          'snapshot' => '查看页面',
+          'click' => '点击页面元素',
+          'fill' => '填写表单',
+          'press' => '按键',
+          'scroll' => '滚动页面',
+          'tabs' => '查看标签页',
+          'tab' => '切换标签页',
+          'wait' => '等待页面更新',
+          _ => '网页操作',
+        };
       case 'web_fetch':
         return (arg('url') ?? '').replaceFirst(_httpScheme, '');
       case 'web_search':

@@ -312,14 +312,14 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         if (_controlSeen.add(key)) _markTaskOrigin(task);
       }
       if (links.contains(link)) {
-        if (_control) setState(() => _controlTasks[link] = task);
+        if (_control) setState(() => _mergeControlTask(link, task));
         return;
       }
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setStringList(storageKey, [...links, link])) return;
       if (!mounted || links.contains(link)) return;
       setState(() {
-        if (_control) _controlTasks[link] = task;
+        if (_control) _mergeControlTask(link, task);
         links.add(link);
         positions[link] = _displayCount();
       });
@@ -389,6 +389,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     unawaited(_refreshTasks(connection));
   }
 
+  void _mergeControlTask(String link, MuseTask task) {
+    final previous = _controlTasks[link]?.browser;
+    final next = task.browser;
+    if (previous != null && (next == null || next.id != previous.id || next.seq < previous.seq)) return;
+    _controlTasks[link] = task;
+  }
+
   void _pollControl() {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (!mounted || !_control || (lifecycle != null && lifecycle != AppLifecycleState.resumed)) return;
@@ -453,7 +460,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
       if (mounted) {
         setState(() {
-          _controlTasks.addAll(updates);
+          updates.forEach(_mergeControlTask);
           for (final link in added) {
             if (links.contains(link)) continue;
             links.add(link);
@@ -496,7 +503,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
       if (task.taskId != link.substring(1)) return;
       if (task.chatSessionId != chatId) return;
-      setState(() => _controlTasks['T${task.taskId}'] = task);
+      setState(() => _mergeControlTask('T${task.taskId}', task));
     } on Object {
       // Keep the last live view; the single-task read never invents a result.
     }

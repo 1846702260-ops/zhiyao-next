@@ -10,6 +10,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/sample_chat.dart';
 
 void main() {
+  test('browser summary exposes only the action and host', () {
+    final fill = ToolView.of(tool('b', 'zy_browser', {'action': 'fill', 'text': 'private-value'}));
+    expect(fill.verb, '浏览器');
+    expect(fill.summary, '填写表单');
+    final open = ToolView.of(tool('o', 'zy_browser', {'action': 'open', 'url': 'https://example.org/private'}));
+    expect(open.summary, '打开 example.org');
+  });
+
   test('bash shows its command; file tools show a workspace-relative path', () {
     final bash = ToolView.of(tool('a', 'bash', {'command': 'flutter  test\n  --x'}));
     expect(bash.verb, '运行');

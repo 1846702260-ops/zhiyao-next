@@ -33,6 +33,22 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
+  if(process.env.MUSE_BROWSER_TEST && JSON.stringify(messages).includes('星河')){
+    const all=messages.map(m=>textOf(m.content)).join('\n');
+    const call=(tool,input)=>({kind:'approval',tool,input});
+    if(body.tools.some(t=>t.name==='zy_read')){
+      if(all.includes('原生验收记录'))return {kind:'text',text:all.includes('verified')?'37GB，10:15':'未验收'};
+      if(lastUser?.content?.some?.(c=>c.type==='tool_result'))return {kind:'text',text:'未受理'};
+      return call('zy_read',{action:'standard-work',target:'current',operation:'workspace',objective:'帮我查星河用量和更新时间',criteria:'显示额度及时间',
+        steps:[{proof:'browser',goal:'找到用量页',expect:'有数值和更新时间'}]});
+    }
+    const count=messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(c=>c.type==='tool_result').length;
+    if(!count)return call('zy_browser',{action:'open',url:process.env.ZY_FIXTURE+'/'});
+    if(count===1)return call('zy_browser',{action:'click',ref:all.match(/查看用量.{0,15}?\[(\d+-(?:f\d+)?e\d+)\]/)?.[1]});
+    if(count===2&&all.includes('37GB'))return call('zy_verify',{decision:'accept',checks:[
+      {step:1,refs:[Number([...all.matchAll(/\[(\d+),"browser"/g)].at(-1)?.[1])],finding:'37GB，10:15'}]});
+    return {kind:'text',text:all.includes('37GB')?'37GB，10:15':'失败'};
+  }
   if(process.env.MUSE_PLAN_TEST && JSON.stringify(messages).includes('潮汐')) {
     if(userText.includes('办到哪了')) return {kind:'approval',tool:'zy_read',input:{action:'status'}};
     const history=JSON.stringify(messages);

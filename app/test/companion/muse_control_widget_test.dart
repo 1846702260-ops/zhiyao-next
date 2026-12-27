@@ -1,4 +1,5 @@
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
+import 'package:dsh_app/ui/companion/browser_viewer.dart';
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_app/ui/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -33,7 +34,8 @@ const _control = MuseTaskControl(
   reviewId: 'notice-1',
 );
 
-MuseTask _task({required MuseTaskStatus status, String? summary}) => MuseTask(
+MuseTask _task({required MuseTaskStatus status, String? summary, BrowserState? browser}) => MuseTask(
+  browser: browser,
   taskId: 'muse-TestTask0000000001',
   requestId: 'chatreq-A-00000001',
   chatSessionId: 'chat-demo',
@@ -48,6 +50,20 @@ MuseTask _task({required MuseTaskStatus status, String? summary}) => MuseTask(
 );
 
 void main() {
+  testWidgets('one browser action follows the same task through takeover and termination', (tester) async {
+    const key = ValueKey('muse-open-browser');
+    for (final state in ['waiting_user', 'human', 'stopped']) {
+      final browser = BrowserState('id', 'muse-TestTask0000000001', 'account.example', 2, state, 3);
+      await tester.pumpWidget(_app(_task(status: MuseTaskStatus.running, browser: browser)));
+      await tester.pump();
+      expect(find.byKey(key), findsOneWidget);
+      expect(find.textContaining(browser.label), findsOneWidget);
+      final button = tester.widget<OutlinedButton>(find.byKey(key));
+      expect(button.onPressed != null, state != 'stopped');
+    }
+    expect(BrowserState.parse({'taskId':'other'}, 'task'), isNull);
+  });
+
   testWidgets('control card hides completed status and Work summary', (tester) async {
     await tester.pumpWidget(_app(_task(status: MuseTaskStatus.completed, summary: 'done summary')));
     await tester.pump();

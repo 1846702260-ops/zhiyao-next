@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import 'browser_viewer.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/home_tabs_state.dart';
@@ -121,11 +122,13 @@ class MuseTask {
     this.summary,
     this.pendingApproval = false,
     this.control,
+    this.browser,
     this.nativeTurn,
     this.nativeEndSeq,
     this.nativeRunning,
   });
 
+  final BrowserState? browser;
   final String taskId;
   final String requestId;
   final String chatSessionId;
@@ -303,6 +306,7 @@ MuseTask _task(Map<String, dynamic> map) {
     summary: summary,
     pendingApproval: pending,
     control: control,
+    browser: BrowserState.parse(map['browser'],taskId),
     nativeTurn: nativeTurn,
     nativeEndSeq: nativeEndSeq,
     nativeRunning: nativeRunning,
@@ -642,6 +646,23 @@ class _ControlTaskCard extends ConsumerWidget {
       loading: task == null,
       failed: false,
       actions: [
+        if (task != null && task.browser != null)
+          OutlinedButton.icon(
+            key: const ValueKey('muse-open-browser'),
+            icon: const Icon(Icons.language),
+            label: Text('${task.browser!.host} · ${task.browser!.label}${task.browser!.active ? " · 打开浏览器" : ""}'),
+            onPressed: !task.browser!.active ? null : () {
+              final client = ref.read(activeConnectionProvider).asData?.value?.client;
+              if (client == null) return;
+              Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => BrowserViewer(
+                  connection: _connection(client),
+                  initial: task.browser!,
+                  latest: () async => (await readMuseTask(client, task.taskId)).browser,
+                ),
+              ));
+            },
+          ),
         if (task != null)
           OutlinedButton.icon(
             key: const ValueKey('muse-open-work'),

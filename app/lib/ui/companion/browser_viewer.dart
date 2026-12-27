@@ -1,0 +1,366 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+const _root = '/dsh-go/v1/browser';
+const _viewerHash = '54d47e5e312fb5fc6ea474c0ee9fbf205390e890fa74d05e1b57a7a218e27e15';
+
+class BrowserState {
+  const BrowserState(this.id, this.task, this.host, this.epoch, this.state, this.seq);
+  final String id, task, host, state;
+  final int epoch, seq;
+  static const names = {
+    'starting': '正在启动',
+    'agent': '正在浏览',
+    'waiting_user': '等待你接管',
+    'human': '手动控制中',
+    'handing_over': '正在交接',
+    'resuming': '正在恢复',
+    'completed': '已完成',
+    'stopped': '已停止',
+    'failed': '浏览中断',
+  };
+  String get label => names[state]!;
+  bool get active => const {'agent', 'human', 'waiting_user'}.contains(state);
+  static BrowserState? parse(Object? raw, String task) {
+    if (raw is! Map ||
+        raw['taskId'] != task ||
+        raw['browserId'] is! String ||
+        raw['origin'] is! String ||
+        raw['seq'] is! int ||
+        raw['controlEpoch'] is! int ||
+        !names.containsKey(raw['state'])) {
+      return null;
+    }
+    final origin = Uri.tryParse(raw['origin'] as String);
+    if (origin == null ||
+        origin.host.isEmpty ||
+        origin.userInfo.isNotEmpty ||
+        (origin.scheme != 'https' && !(origin.scheme == 'http' && origin.host == '127.0.0.1'))) {
+      return null;
+    }
+    return BrowserState(
+      raw['browserId'] as String,
+      task,
+      origin.host,
+      raw['controlEpoch'] as int,
+      raw['state'] as String,
+      raw['seq'] as int,
+    );
+  }
+}
+
+class BrowserViewer extends StatefulWidget {
+  const BrowserViewer({super.key, required this.connection, required this.initial, required this.latest});
+  final DshConnection connection;
+  final BrowserState initial;
+  final Future<BrowserState?> Function() latest;
+  @override
+  State<BrowserViewer> createState() => _BrowserViewerState();
+}
+
+class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserver {
+  late BrowserState view = widget.initial;
+  late final WebViewController web;
+  WebSocket? socket;
+  String? lease, error;
+  bool busy = false, ready = false, loaded = false, keyboard = false, background = false;
+  int generation = 0;
+  final input = TextEditingController();
+  Timer? timer;
+  bool get human => lease != null && view.state == 'human';
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    web = WebViewController();
+    unawaited(_load());
+    timer = Timer.periodic(const Duration(seconds: 3), (_) => unawaited(_refresh()));
+  }
+
+  void _drop() {
+    generation++;
+    unawaited(socket?.close());
+    socket = null;
+    ready = false;
+    input.clear();
+    keyboard = false;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      background = true;
+      setState(() {
+        _drop();
+        busy = false;
+      });
+    } else if (state == AppLifecycleState.resumed) {
+      background = false;
+      unawaited(_refresh(reconnect: true));
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await widget.connection.getBounded('$_root/screen', maxBytes: 400000, autoUncompress: true);
+      if (!mounted) return;
+      if (r.statusCode != 200 || sha256.convert(r.body).toString() != _viewerHash) throw const FormatException();
+      await web.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await web.setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (r) => r.url == 'about:blank' || r.url.startsWith('data:text/html')
+              ? NavigationDecision.navigate
+              : NavigationDecision.prevent,
+        ),
+      );
+      await web.addJavaScriptChannel(
+        'ZyScreen',
+        onMessageReceived: (m) {
+          if (!mounted) return;
+          if (m.message == 'loaded') {
+            loaded = true;
+            unawaited(_connect());
+          } else if (m.message == 'ready') {
+            setState(() => ready = true);
+          } else if (m.message != 'closed' && m.message.length < 100000) {
+            socket?.add(base64Decode(m.message));
+          }
+        },
+      );
+      await web.loadHtmlString(utf8.decode(r.body));
+    } catch (_) {
+      _fail('观看页面加载失败，请确认客户端与宿主版本一致');
+    }
+  }
+
+  void _fail(String message) {
+    if (mounted) {
+      setState(() {
+        _drop();
+        error = message;
+        busy = false;
+      });
+    }
+  }
+
+  Future<Map<String, dynamic>> _send(String action) async {
+    final r = await widget.connection.postJson('$_root/control', {
+      'taskId': view.task,
+      'browserId': view.id,
+      'epoch': view.epoch,
+      'action': action,
+      if (lease != null) 'lease': lease,
+    }, timeout: const Duration(seconds: 25));
+    if (r.statusCode != 200) throw StateError('control');
+    return jsonDecode(utf8.decode(r.body)) as Map<String, dynamic>;
+  }
+
+  Future<void> _refresh({bool reconnect = false}) async {
+    if (busy || background || !mounted) return;
+    try {
+      final latest = await widget.latest();
+      if (!mounted || busy || latest == null || latest.id != view.id || latest.seq < view.seq) return;
+      final changed = latest.epoch != view.epoch;
+      setState(() {
+        if (changed) {
+          lease = null;
+          _drop();
+        }
+        view = latest;
+      });
+      if ((reconnect || changed) && loaded) await _connect();
+    } catch (_) {
+      if (reconnect) _fail('暂时无法获取浏览器状态');
+    }
+  }
+
+  Future<void> _connect() async {
+    if (!mounted || background || !loaded || !view.active || busy) return;
+    if (view.state == 'human' && !human) {
+      _fail('手动操作已暂停，请重新接管');
+      return;
+    }
+    setState(() {
+      _drop();
+      error = null;
+      busy = true;
+    });
+    final gen = generation;
+    try {
+      final ticket = await _send('ticket');
+      if (ticket['input'] != human) throw StateError('lease');
+      final ws = await widget.connection.connectWebSocket('$_root/live', timeout: const Duration(seconds: 10));
+      if (!mounted || gen != generation) {
+        await ws.close();
+        return;
+      }
+      socket = ws;
+      await web.runJavaScript('window.start($human)');
+      if (!mounted || gen != generation) {
+        await ws.close();
+        return;
+      }
+      ws.add(ticket['ticket'] as String);
+      setState(() => busy = false);
+      await for (final data in ws) {
+        if (gen != generation || !mounted) return;
+        if (data is! List<int>) throw const FormatException();
+        await web.runJavaScript("window.receive('${base64Encode(data)}')");
+      }
+    } catch (_) {
+      // Never put WebSocket errors, cookies or screen bytes in the UI log.
+    } finally {
+      if (gen == generation && mounted) _fail('画面连接已断开');
+    }
+  }
+
+  Future<void> _action(String action) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+      _drop();
+    });
+    try {
+      final data = await _send(action);
+      if (!mounted) return;
+      final next = BrowserState.parse(data['state'], view.task);
+      if (next == null || next.id != view.id) throw const FormatException();
+      setState(() {
+        view = next;
+        lease = data['lease'] as String?;
+        busy = false;
+      });
+      if (action == 'stop') {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已停止任务，已提交的操作不会撤销')));
+        Navigator.pop(context);
+      } else {
+        unawaited(_connect());
+      }
+    } catch (_) {
+      _fail('交接未确认，请重新获取状态');
+      unawaited(_refresh());
+    }
+  }
+
+  void _keys(String value) {
+    if (!human || !ready) return;
+    input.clear();
+    for (final code in value.runes) {
+      final key = switch (code) {
+        8 => 0xff08,
+        13 => 0xff0d,
+        _ => code > 255 ? 0x1000000 | code : code,
+      };
+      for (final down in [1, 0]) {
+        final data = ByteData(8)
+          ..setUint8(0, 4)
+          ..setUint8(1, down)
+          ..setUint32(4, key);
+        socket?.add(data.buffer.asUint8List());
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _drop();
+    input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      leading: const CloseButton(),
+      title: Text(view.host, overflow: TextOverflow.ellipsis),
+      actions: [
+        if (view.active)
+          TextButton(
+            onPressed: busy
+                ? null
+                : () => _action(
+                    human
+                        ? 'give'
+                        : view.state == 'human'
+                        ? 'recover'
+                        : 'take',
+                  ),
+            child: Text(human ? '交还控制' : '接管'),
+          ),
+      ],
+    ),
+    body: SafeArea(
+      child: Column(
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                WebViewWidget(controller: web),
+                if (!ready || background)
+                  ColoredBox(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (error == null && view.active) const CircularProgressIndicator(),
+                          Text(error ?? view.label),
+                          if (error != null && loaded && view.active)
+                            TextButton(onPressed: () => _refresh(reconnect: true), child: const Text('重新连接')),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (human && keyboard)
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: input,
+                    autofocus: true,
+                    obscureText: true,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    enableIMEPersonalizedLearning: false,
+                    onChanged: (v) {
+                      if (input.value.composing.isCollapsed) _keys(v);
+                    },
+                    onSubmitted: (_) => _keys('\r'),
+                    decoration: const InputDecoration(hintText: '输入到远程页面'),
+                  ),
+                ),
+                IconButton(onPressed: () => _keys('\b'), icon: const Icon(Icons.backspace_outlined)),
+                IconButton(onPressed: () => _keys('\r'), icon: const Icon(Icons.keyboard_return)),
+              ],
+            ),
+          Row(
+            children: [
+              const SizedBox(width: 16),
+              Expanded(child: Text(human ? '你正在使用' : view.label)),
+              if (human)
+                IconButton(icon: const Icon(Icons.keyboard), onPressed: () => setState(() => keyboard = !keyboard)),
+              TextButton(
+                onPressed: !view.active || busy ? null : () => _action('stop'),
+                child: const Text('停止任务', style: TextStyle(color: Colors.red)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}

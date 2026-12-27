@@ -52,6 +52,23 @@ ${process.env.MUSE_MEMOS_DIST && process.env.MUSE_DISPATCH_TEST==='1' ? `    - i
       name: ${join(here,'memory-fixture.mjs')}` : ''}
 `;
 }
+let fixture;
+if(process.env.MUSE_BROWSER_TEST==='1'){
+  const {createServer}=await import('node:http');
+  fixture=createServer((req,res)=>{
+    res.setHeader('content-type','text/html;charset=UTF-8');
+    if(process.env.MUSE_VIEWER_TEST&&req.url==='/')return res.end(`<input autofocus type=password onkeydown="if(event.key==='Enter' && this.value==='abc')location.href='/ready'">`);
+    res.end(`<button onclick="this.outerHTML='用量 37GB，更新于 10:15'">查看用量</button>`);
+  });
+  await new Promise(ok=>fixture.listen(0,'127.0.0.1',ok));
+  const origin=process.env.ZY_FIXTURE='http://127.0.0.1:'+fixture.address().port;
+  const root=join(workRoot,'profiles');
+  await mkdir(root,{mode:0o700});
+  shared+='    - id: test-browser\n      name: '+join(repoRoot,'runtime/browser/plugin.mjs')+
+    '\n      config: '+JSON.stringify({root,allowedOrigins:[origin],fixture:origin,chrome:process.env.ZY_CHROME,
+      xserver:process.env.ZY_XSERVER,ownerId:'demo',hostId:'test',profileId:'demo'})+'\n';
+  console.log('isolated',workRoot);
+}
 const overlay = `- insert:\n    - id: dsh-go-bridge\n      name: ${join(bridgeDir, 'lib', 'index.js')}\n      config:\n        appExecHosts: true\n${shared}`;
 const overlayPath = join(workRoot, 'overlay.yml');
 const newApi=process.env.DSH_WEB_FETCH_PROVIDER==='deepseek-fetch-api';
@@ -158,7 +175,41 @@ try {
     const events = async () => (await api.rpc('session/events', {request:{
       address:{kind:'session',sessionId},maxMessages:200}})).records.map(r=>r.event);
     const ended = async n => (await events()).filter(e=>e.type==='turn/end' && e.data.reason.kind==='completed').length >= n;
-    if(process.env.MUSE_PLAN_TEST) {
+    if(fixture){
+      if(process.env.MUSE_BROWSER_ROUTING){
+        await say('早上好呀');
+        await waitFor(()=>ended(1),'greeting',15000);
+        check('no tool for greeting',!(await events()).some(e=>e.type==='tool/call'));
+        await say('读一下网页 https://example.org/');
+        await waitFor(()=>ended(2),'web read',30000);
+        check('public page without browser',(await events()).some(e=>e.type==='tool/result'&&
+          JSON.stringify(e.data).includes('Example Domain')) &&
+          !(await import('node:fs/promises').then(fs=>fs.readdir(join(workRoot,'profiles')))).length);
+      }
+      await say('打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间');
+      await waitFor(()=>ended(process.env.MUSE_BROWSER_ROUTING?3:1),'dispatch',25000);
+      const rows=async()=>JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks;
+      if(process.env.MUSE_BROWSER_STOP){
+        const {stopExercise}=await import('../../browser/exercise.mjs');
+        await stopExercise({api,cookie,rows,check,waitFor});
+      }else{
+        if(process.env.MUSE_VIEWER_TEST){
+          if(process.env.MUSE_TLS_TEST){
+            await waitFor(async()=> (await rows())[0]?.browser?.state==='waiting_user','login page',15000);
+            const {tlsClient}=await import('../../browser/test-tls.mjs');
+            await tlsClient({host,workRoot,sessionId,repoRoot});
+          }
+          const {exercise}=await import('../../browser/exercise.mjs');
+          await exercise({api,cookie,rows,check,waitFor,workRoot});
+        }
+        await waitFor(async()=> (await rows())[0]?.review==='delivered','browser receipt',40000);
+        const [task]=await rows();
+        check('real browser proof',task.plan.stopReason==='verified'&&task.plan.evidence.some(e=>e.kind==='browser')
+          &&task.browser.state==='completed',[task.plan.stopReason,task.plan.evidence,task.browser.state]);
+        check('one original chat receipt',(await events()).filter(e=>e.type==='assistant/message'&&
+          JSON.stringify(e.data).includes('37GB')).length===1);
+      }
+    }else if(process.env.MUSE_PLAN_TEST) {
       await say('早上好呀');
       await waitFor(()=>ended(1),'greeting',15000);
       check('no planning on greeting',!(await events()).some(e=>e.type==='tool/call'));
@@ -423,7 +474,8 @@ try {
   evidence.checks = checks;
   evidence.finishedAt = new Date().toISOString();
   await writeFile(join(workRoot, 'evidence.json'), JSON.stringify(evidence, null, 2)).catch(() => {});
-  await writeFile(join(workRoot, 'host.log'), hostLogs.join('')).catch(() => {});
+  fixture?.close();
+  await writeFile(join(workRoot, 'host.log'), hostLogs.join('').replace(/token=[A-Za-z0-9_-]+/g,'token=<redacted>')).catch(() => {});
   await stopHost(host).catch(() => {});
   mock.kill('SIGTERM');
   console.log('evidence:', join(workRoot, 'evidence.json'));

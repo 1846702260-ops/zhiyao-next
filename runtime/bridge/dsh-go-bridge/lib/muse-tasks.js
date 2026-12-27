@@ -1,3 +1,4 @@
+import {digest} from './companion/control-browser.js';
 import {bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {reviewReply} from './companion/control-work.js';
 // Muse Chat→Work 任务桥接（宿主侧，最薄一层）。
@@ -453,7 +454,27 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   // Native agent identity, not a client-supplied tag. Manual Work never reads the index here.
+  const getBrowser=()=>webCtx.get?.('zyBrowser');
   const planned=new WeakMap();
+  const browserEpoch=new WeakMap();
+  function browserPlan(agent){
+    return hasPlan(agent)&&!!planned.get(agent.session).plan.browserId;
+  }
+  async function browse(args,exec){
+    const agent=exec.agent,active=getBrowser()?.get();
+    if(!browserPlan(agent)||!active||exec.signal.aborted||planStopped(exec))throw Error('browser_scope');
+    const row=planned.get(agent.session);
+    if(active.scope.taskId!==row.taskId||active.scope.workSessionId!==agent.id)throw Error('browser_scope');
+    const output=await active.act(args,exec.signal,browserEpoch.get(agent.session));
+    if(exec.signal.aborted||!browserPlan(agent))throw Error('browser_stopped');
+    const text=JSON.stringify(output);
+    if(output.status==='observed')await index.mutate(doc=>{
+      const target=doc.tasks.find(r=>r.key===row.key);
+      if(target?.plan.browserId!==output.browserId||target.review)throw Error('browser_stopped');
+      (target.plan.observed??=[]).push({seq:output.seq,digest:digest(text)});
+    });
+    return text;
+  }
   const release=new WeakMap();
   const stopped=new WeakSet();
   const failedOperation=new WeakMap();
@@ -480,6 +501,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const target=doc.tasks.find(t=>t.key===row.key);
       if(!target?.plan || target.review || exec.signal.aborted || !hasPlan(agent) ||
           target.work.sessionId!==agent.id) return {ok:false};
+      if(target.browser){
+        const live=getBrowser()?.get();
+        if(live?.scope.taskId!==target.taskId||live.view.state!=='agent'||live.busy||
+            live.view.controlEpoch!==browserEpoch.get(agent.session))return {ok:false,message:'页面已交接，先重新观察。'};
+        if(args.decision==='accept'&&!target.plan.evidence.some(e=>e.epoch===live.view.controlEpoch&&
+            args.checks?.some(c=>c.refs?.includes(e.seq))))return {ok:false,message:'须引用最近交还控制后的页面证据。'};
+      }
       const result=verdict(target.plan,args);
       if(result.stop) stopped.add(agent.session);
       return result;
@@ -502,6 +530,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   async function prepareWork(agent,decision) {
     const row=planned.get(agent.session);
     if (!row || decision.kind!=='enter') return decision;
+    if(row.plan.browserId)browserEpoch.set(agent.session,getBrowser()?.get()?.view.controlEpoch);
     let plan;
     try { plan=await observe(row,true); } catch { stopped.add(agent.session); }
     if(plan?.repair?.operation) failedOperation.set(agent.session,plan.repair.operation);
@@ -512,6 +541,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   function finishPlan(session) {
+    const row=planned.get(session);
+    if(row?.plan.browserId)observe(row).then(p=>getBrowser().close(row.taskId,p?.stopReason==='verified'?'completed':'failed'))
+      .catch(()=>getBrowser().close(row.taskId,'failed'));
     stopped.delete(session);
     failedOperation.delete(session);
     release.get(session)?.();
@@ -531,6 +563,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
             JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))
           throw Error('Work scope changed before submission');
         if (entry.plan) {
+          if(entry.plan.browserId)await getBrowser().open(entry,state=>{
+            index.mutate(doc=>{
+              const target=doc.tasks.find(t=>t.key===entry.key);
+              if(target?.browser?.browserId===state.browserId&&target.browser.seq<state.seq)target.browser=state;
+            }).catch(()=>{});
+          });
           const dispose=agent.ctx.get('tools').restrict({allow:planTools(entry.plan)});
           release.set(agent.session,dispose);
           planned.set(agent.session,entry);
@@ -551,6 +589,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         content: [{ type: 'text', text: entry.goal }],
       }, signal);
     } catch (error) {
+      if(entry.plan?.browserId)await getBrowser()?.close(entry.taskId,'failed');
       // 原生 prompt 对同一 requestId 是幂等的；这里失败即未受理。
       const wrapped = controllerFailure('prompt', error);
       await index.mutate((doc) => {
@@ -590,6 +629,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   function baseView(entry) {
     return {
       taskId: entry.taskId,
+      ...(entry.browser?{browser:getBrowser()?.get()?.scope.taskId===entry.taskId ||
+        ['stopped','completed','failed'].includes(entry.browser.state)?entry.browser:{...entry.browser,state:'failed'}}:{}),
       requestId: entry.requestId,
       chat: entry.chat,
       work: {
@@ -798,7 +839,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         throw Error('Work model not authorized');
     }
     const timestamp = now();
+    if(input.plan?.steps.some(s=>s.proof==='browser')){
+      if(!getBrowser()?.supports(input.plan.urls))throw Error('browser_unavailable');
+      input.plan.browserId=randomUUID();
+    }
     const entry = {
+      ...(input.plan?.browserId?{browser:{taskId,browserId:input.plan.browserId,state:'starting',
+        origin:new URL(input.plan.urls[0]).origin,seq:0,controlEpoch:0,updatedAt:timestamp}}:{}),
       ...(input.standardWork?(input.plan?{plan:bindPlan(input.plan,taskId)}:{noPlanReason:'single_dispatch'}):{}),
       ...(input.standardWork?{standardWork:true,permission,cwd:input.work.cwd,operation:input.operation,selection}:{}),
       taskId,
@@ -1125,5 +1172,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, index, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, index, get browser(){return getBrowser();},browse,browserPlan, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

@@ -1,0 +1,135 @@
+import {fork} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {EventEmitter,once} from 'node:events';
+import {fileURLToPath} from 'node:url';
+import {isAbsolute} from 'node:path';
+import {lstatSync} from 'node:fs';
+
+function checkIsolation(config){
+  if(config.fixture){
+    const url=new URL(config.fixture);
+    if(url.origin!==config.fixture||url.protocol!=='http:'||url.hostname!=='127.0.0.1'||!url.port||
+        config.allowedOrigins.some(o=>o!==config.fixture))throw Error('fixture must be loopback only');
+    return;
+  }
+  if(!Number.isInteger(config.workerUid)||config.workerUid<=0||config.workerUid===process.getuid()||
+      !config.launcher||!isAbsolute(config.launcher))throw Error('dedicated browser account required');
+  const file=lstatSync(config.launcher);
+  if(!file.isFile()||file.uid!==0||(file.mode&0o022)!==0)throw Error('trusted launcher required');
+}
+
+export const ended=state=>['completed','stopped','failed'].includes(state);
+export class Broker extends EventEmitter{
+  constructor(config,row,publish){
+    super();
+    const {taskId,chat,work,plan}=row;
+    const {hostId,ownerId,profileId}=config;
+    this.scope={taskId,chatSessionId:chat.sessionId,workSessionId:work.sessionId,hostId,ownerId,profileId,
+      browserId:plan.browserId,urls:plan.urls,origin:new URL(plan.urls[0]).origin};
+    this.view={...row.browser};
+    this.publish=publish;
+    this.config=config;
+    this.pending=new Map();
+  }
+  update(state){
+    if(ended(this.view.state)||state.seq<=this.view.seq)return;
+    this.view=state;
+    this.publish(state);
+    this.emit('change',state);
+  }
+  async start(){
+    this.child=fork(fileURLToPath(new URL('./worker.mjs',import.meta.url)),[],{
+      execArgv:[],execPath:this.config.fixture?process.execPath:this.config.launcher,cwd:'/',env:{PATH:'/usr/bin:/bin'},stdio:['ignore','ignore','ignore','ipc']});
+    this.child.on('message',(m,handle)=>{
+      if(m.state)return this.update(m.state);
+      const p=this.pending.get(m.id);
+      if(!p){handle?.destroy();return;}
+      this.pending.delete(m.id);
+      if(m.error)p.reject(Error(m.error));
+      else if(handle){
+        handle.unshift(Buffer.from(m.banner,'latin1'));
+        p.resolve(handle);
+      }else p.resolve(m.value);
+    });
+    const lost=()=>{
+      for(const p of this.pending.values())p.reject(Error('browser_lost'));
+      this.pending.clear();
+      if(!ended(this.view.state))this.end('failed');
+    };
+    this.child.once('error',lost);
+    this.child.once('exit',lost);
+    await this.request('start',this.config);
+    this.timeout=setTimeout(()=>this.end('failed'),this.config.lifetimeMs??900000);
+    this.timeout.unref();
+  }
+  request(method,args,epoch=this.view.controlEpoch){
+    const id=randomUUID();
+    return new Promise((resolve,reject)=>{
+      if(!this.child?.connected)return reject(Error('browser_lost'));
+      const timer=setTimeout(()=>{this.pending.delete(id);reject(Error('unknown'));},25000);
+      const clear=fn=>v=>{clearTimeout(timer);fn(v);};
+      this.pending.set(id,{resolve:clear(resolve),reject:clear(reject)});
+      this.child.send({id,method,args,epoch,scope:this.scope},error=>{
+        if(error)this.pending.get(id)?.reject(Error('browser_lost'));
+      });
+    });
+  }
+  async wait(signal){
+    while(!ended(this.view.state)&&this.view.state!=='agent')await once(this,'change',{signal});
+    if(ended(this.view.state)||signal.aborted)throw Error('stopped');
+  }
+  async act(args,signal,epoch){
+    if(this.busy)throw Error('busy');
+    this.busy=true;
+    try{
+      await this.wait(signal);
+      if(this.uncertain&&!['snapshot','tabs','wait'].includes(args.action))throw Error('action_unknown');
+      if(epoch!==this.view.controlEpoch)return this.request('act',{action:'snapshot'});
+      const value=await this.request('act',args,epoch).catch(()=>({status:'unknown'}));
+      if(this.view.state!=='agent'||epoch!==this.view.controlEpoch){
+        await this.wait(signal);
+        return this.request('act',{action:'snapshot'});
+      }
+      if(value.status==='unknown'){
+        this.uncertain=true;
+      }
+      return value;
+    }finally{this.busy=false;}
+  }
+  async end(state='stopped'){
+    if(ended(this.view.state))return;
+    clearTimeout(this.timeout);
+    this.update({...this.view,state,controlEpoch:this.view.controlEpoch+1,seq:this.view.seq+1,updatedAt:Date.now()});
+    try{await this.request('stop',state);}catch{}finally{if(this.child?.connected)this.child.disconnect();}
+  }
+}
+
+export function manager(config){
+  if(!config.hostId||!config.ownerId||!config.profileId||!isAbsolute(config.root)||!config.allowedOrigins?.length)
+    throw Error('browser configuration incomplete');
+  checkIsolation(config);
+  let active;
+  return {
+    supports(urls){
+      return urls.length>0&&urls.every(value=>{
+        if(!URL.canParse(value))return false;
+        const url=new URL(value);
+        return !url.username&&!url.password&&!url.hash&&!url.search&&url.origin===new URL(urls[0]).origin&&
+          config.allowedOrigins.includes(url.origin)&&(url.protocol==='https:'||config.fixture===url.origin);
+      });
+    },
+    get:()=>active,
+    async open(row,publish){
+      if(active||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
+      active=new Broker(config,row,publish);
+      try{await active.start();return active;}
+      catch{await this.close(row.taskId,'failed');throw Error('browser_unavailable');}
+    },
+    async close(id,state){
+      const old=active;
+      if(old?.scope.taskId!==id)return;
+      await old.end(state);
+      if(active===old)active=null;
+    }
+  };
+}

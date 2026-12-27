@@ -280,3 +280,31 @@ test('owner keywords, nonliteral criteria and native admission do not trigger a 
   const next=await control.prepare(agent,{kind:'enter',messages:[]});
   assert.match(next.messages.at(-1).content[0].text,/已接下任务/);
 });
+
+test('browser owner anchor preserves the actual URL, never a model supplied replacement',()=>{
+  const text='查 https://example.org/ 的用量';
+  const args={action:'standard-work',operation:'workspace',objective:text,steps:[{proof:'browser'}]};
+  for(const objective of [text,'主人原话：“'+text+'”'])assert.equal(workIntent({...args,objective},{owner:true,text}),undefined);
+  assert.ok(workIntent({...args,objective:text.replace('example','wrong')},{owner:true,text}));
+  assert.ok(workIntent(args,{owner:true,text:'在另一台电脑上'+text}));
+});
+
+import {browserEvidence,digest} from '../bridge/dsh-go-bridge/lib/companion/control-browser.js';
+test('browser proof requires broker digest and unique frame and cannot use other tools',()=>{
+  const origin={id:'o',text:'查 https://example.org/ 使用情况',ledger:[]};
+  const step={goal:'查看当前页面',expect:'有用量数据',proof:'browser'};
+  assert.ok(validatePlan({steps:[step,{...step,proof:'source'}]},origin).error);
+  const plan=bindPlan({...validatePlan({steps:[step]},origin).plan,browserId:'b'},'t');
+  const snapshot={status:'observed',browserId:'b',seq:3,url:'https://example.org/',at:1234,tree:'37 GB',epoch:2};
+  const text=JSON.stringify(snapshot);
+  assert.equal(browserEvidence(plan,text),undefined);
+  plan.observed=[{seq:3,digest:digest(text)}];
+  assert.equal(browserEvidence(plan,text.replace('37','38')),undefined);
+  assert.equal(browserEvidence({...plan,browserId:'c'},text),undefined);
+  plan.evidence.push(browserEvidence(plan,text));
+  assert.equal(plan.evidence[0].frame,3);
+  assert.equal(browserEvidence(plan,text),undefined);
+  for(const name of ['read','write','bash','evaluate','web_fetch','cookie'])
+    assert.equal(inScope({plan},name,{}),false);
+  assert.equal(inScope({plan},'zy_browser',{action:'open',url:'https://example.net/'}),false);
+});

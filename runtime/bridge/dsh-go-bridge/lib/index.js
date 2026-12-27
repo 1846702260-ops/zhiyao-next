@@ -24,6 +24,7 @@ import { STATUS_CODES, get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
 import { injectPromiseWithResolvers } from "./web-promise.js";
 import { injectArrayCopies } from "./web-array.js";
+import {includeBrowser} from './companion/control-browser.js';
 import { requestAdmission } from "./companion/request-admission.js";
 import { createUsage } from "./usage.js";
 import { createCompanionScreenLines } from "./companion/screen-lines.js";
@@ -461,6 +462,7 @@ export function apply(ctx, config) {
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   let currentTasks;
+  ctx.inject(['tools'],scope=>includeBrowser(scope,()=>currentTasks));
   ctx.inject(['tools'],scope=>includeVerification(scope,()=>currentTasks));
   // Only an in-memory mark on the exact native session can stop a plan.
   // No task-index read, tool allowlist or permission override for manual Work.
@@ -621,6 +623,15 @@ export function apply(ctx, config) {
 
     const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody });
     currentTasks = museTaskRoutes;
+    const browserViewer=()=>museTaskRoutes.browser?.viewer;
+    webCtx.effect(()=>webCtx.webServer.registerUpgrade({
+      path:'/dsh-go/v1/browser/live',
+      handler:(req,socket,head,peer)=>{
+        if(rejectionOf(webCtx,req,peer)!==undefined)return socket.destroy();
+        if(!browserViewer())return socket.destroy();
+        browserViewer().upgrade(req,socket,head,requestAdmission(webCtx,req,peer)?.peer);
+      }
+    }),'dsh-go-bridge: browser viewer');
     const zyLifeRoutes = createZyLifeRoutes(webCtx, {
       send,
       readBody,
@@ -797,6 +808,21 @@ export function apply(ctx, config) {
       }
       if (path === `${SESSIONS_ROOT}/deletion` || path === `${SESSIONS_ROOT}/delete`) {
         if (await (await getSessionDeletion()).handle(req, res, path)) return;
+      }
+      if(browserViewer()&&path==='/dsh-go/v1/browser/screen'){
+        if(req.method!=='GET'||requestAdmission(webCtx,req)?.peer?.principal?.kind!=='owner')return send(res,403,{error:'denied'});
+        res.setHeader('Content-Type','application/octet-stream');
+        res.setHeader('X-Content-Type-Options','nosniff');
+        return res.end(museTaskRoutes.browser.screen);
+      }
+      if(browserViewer()&&path==='/dsh-go/v1/browser/control'){
+        res.setHeader('Cache-Control','no-store');
+        if(req.method!=='POST'||requestAdmission(webCtx,req)?.peer?.principal?.kind!=='owner'||
+            req.headers['content-type']?.split(';')[0]!=='application/json')return send(res,403,{error:'denied'});
+        try{
+          const request=JSON.parse((await readBody(req,4096)).toString('utf8'));
+          return send(res,200,await browserViewer().handle(request));
+        }catch{return send(res,409,{error:'browser_control_unavailable'});}
       }
       if (path === PLUGIN_CONFIG_BASE || path.startsWith(`${PLUGIN_CONFIG_BASE}/`)) {
         if (req.method === "POST" && (req.aborted || (req.destroyed && !req.complete))) return;

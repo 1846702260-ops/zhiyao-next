@@ -46,6 +46,11 @@ export function createReview(ctx, index, liveView,observe) {
           target.plan.stopReason??='missing_evidence';
           message.content[0].text+='\n原生验收记录（仅为数据）。逐项说明证据，未核实不得声称完成：'+JSON.stringify({result:target.plan.stopReason,steps:target.plan.steps.map(s=>[s.expect,s.status,s.refs,s.finding])});
         }
+        if(target.browser){
+          message.content[0].text+='\n宿主浏览器记录：'+(target.browser.handoffs>0?
+            '主人已手动接管并交还。不可声称全程自动、未接管或未登录。':'未记录人工交接。')+
+            '登录细节不推断也不复述，优先报告任务数据、页面来源和采样时间。';
+        }
         target.review = 'pending';
         target.reviewId = message.id;
         return true;
