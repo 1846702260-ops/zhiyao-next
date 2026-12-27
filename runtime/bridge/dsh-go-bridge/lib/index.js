@@ -637,6 +637,7 @@ export function apply(ctx, config) {
       readBody,
       generator: createZyLifeGenerator({
         webCtx,
+        officialPaths: (process.env.ZY_LIFE_OFFICIAL_PATHS??"").split(",").map(x=>x.trim()),
         memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
       }),
       workAdapter: createMuseWorkAdapter({ webCtx, museTaskRoutes }),

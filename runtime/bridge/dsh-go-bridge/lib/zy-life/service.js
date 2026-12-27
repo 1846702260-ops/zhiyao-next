@@ -464,15 +464,16 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       .slice(0, 6)
       .map((entry) => ({
         ref: entry.ref.slice(0, 500),
+        fingerprint:entry.fingerprint, fetchedAt:entry.fetchedAt, publishedAt:entry.publishedAt, official:entry.official===true,
         quote: typeof entry.quote === 'string' && entry.quote.trim().length > 0 ? entry.quote.trim().slice(0, 500) : null,
       }));
     if (evidence.length === 0) return { ok: false, reason: 'missing-evidence' };
     const topic = typeof candidate.topic === 'string' ? candidate.topic.trim().toLowerCase().slice(0, 40) : '';
     const entity = typeof candidate.entity === 'string' ? candidate.entity.trim().toLowerCase().replace(/\s+/g, '-').slice(0, 60) : '';
-    const evidenceDomains = new Set(evidence.map((entry) => domainOf(entry.ref)).filter(Boolean));
     const hasQuote = evidence.some((entry) => entry.quote !== null);
-    const crossVerified = evidenceDomains.size >= 2;
-    const primarySource = candidate.primarySource === true;
+    const primarySource=evidence.some(e=>e.ref===url&&e.official&&e.quote?.length>=8&&
+      /^[a-f0-9]{64}$/.test(e.fingerprint)&&parseDateMs(e.fetchedAt)!==null&&publishedAt&&
+      parseDateMs(e.publishedAt)===parseDateMs(publishedAt));
     const fresh = freshnessOf({ eventAt, publishedAt }, nowMs);
 
     // Free API / discount claims must state eligibility, expiry and limits; otherwise not pushed.
@@ -489,7 +490,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     let verificationNote = null;
     if (verification === 'verified') {
       if (!hasQuote) { verification = 'unverified'; verificationNote = '无正文逐字引文，降级为未核实'; }
-      else if (!(primarySource || crossVerified)) { verification = 'unverified'; verificationNote = '仅单一非官方来源且无交叉核验；引文命中不等于事实已核实'; }
+      else if (!primarySource) { verification = 'unverified'; verificationNote = '缺少已确认的一手来源与正文日期；引文命中不等于事实已核实'; }
       else if (fresh.eventMs === null) { verification = 'unverified'; verificationNote = '缺少事件/发布时间，无法确认时效'; }
     }
     if (verification === 'rumor' && !RUMOR_WORDS_RE.test(`${originalTitle} ${summary}`)) {

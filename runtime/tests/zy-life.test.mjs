@@ -592,7 +592,7 @@ test('quality: event vs publish time, stale/undated labeling, verification downg
 
   const fresh = byEntity['acme-model'];
   assert.equal(fresh.freshness, 'fresh');
-  assert.equal(fresh.verification, 'verified');
+  assert.equal(fresh.verification, 'unverified', 'self-reported primary source is insufficient');
   assert.equal(fresh.eventAt, '2026-12-25T00:00:00.000Z');
   assert.equal(fresh.publishedAt, '2026-12-25T00:00:00.000Z');
   assert.ok(fresh.fetchedAt && fresh.generatedAt, 'fetched/generated times recorded separately');
@@ -614,7 +614,7 @@ test('quality: event vs publish time, stale/undated labeling, verification downg
   assert.match(single.verificationNote, /引文命中不等于事实已核实/);
 
   const cross = byEntity['cross-check'];
-  assert.equal(cross.verification, 'verified', 'cross-domain evidence allows verified');
+  assert.equal(cross.verification, 'unverified', 'different domains do not establish independence');
 
   const rumor = byEntity['rumor-welfare'];
   assert.equal(rumor.verification, 'rumor');

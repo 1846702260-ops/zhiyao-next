@@ -195,16 +195,22 @@ export function loadRecentChatContext({ home, instruction = '', goals = [], maxS
 
 /** Reject queries that could leak personal/recent-chat content into public search. */
 export function queryLeakViolation(query, recentContextItems = []) {
-  const q = String(query ?? '').trim();
+  let q = String(query ?? '').normalize('NFKC').trim();
+  for(let i=0;i<3&&/%[a-f0-9]{2}/i.test(q);i++){
+    try{q=decodeURIComponent(q).normalize('NFKC');}catch{return 'encoded';}
+  }
   if (!q) return 'empty';
   const sensitiveWord = /(密码|口令|密钥|私钥|api[_ ]?key|access[_ ]?token|secret|身份证|银行卡|手机号|微信号|家庭住址|家庭地址|住址|护照号)/i;
   if (sensitiveWord.test(q)) return 'sensitive-keyword';
   if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(q)) return 'email';
   if (/(?<!\d)1[3-9]\d{9}(?!\d)/.test(q)) return 'phone';
   if (/(?<!\d)\d{17}[\dXx](?!\d)/.test(q)) return 'id-number';
-  const qNorm = q.toLowerCase().replace(/\s+/g, '');
+  if(/%[a-f0-9]{2}|https?:\/\/|@|[a-z0-9_-]{32,}/i.test(q))return 'encoded';
+  const normalize=value=>String(value).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  if(/\d{7,}|password|apikey|accesstoken|secret|密码|密钥|住址|手机号/i.test(normalize(q)))return 'private';
+  const qNorm = normalize(q);
   for (const item of recentContextItems) {
-    const textNorm = String(item?.text ?? '').toLowerCase().replace(/\s+/g, '');
+    const textNorm = normalize(item?.text ?? '');
     if (textNorm.length < 10) continue;
     // Any verbatim contiguous span (>=10 chars) copied from recent chat into a public query is blocked.
     for (let i = 0; i + 10 <= textNorm.length; i += 1) {

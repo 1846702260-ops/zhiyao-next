@@ -1,3 +1,4 @@
+import {pinnedHttp} from "./pinned-http.js";
 import {relevant,alternate,focusedText} from './search-relevance.js';
 import {publicSearch,searxngSearch,searxngBaseUrl} from './public-search.js';
 // DSH's native http fetch provider pins resolved public IPs and refuses cross-origin
@@ -6,6 +7,7 @@ import {publicSearch,searxngSearch,searxngBaseUrl} from './public-search.js';
 const publicHosts = new Set(['api.open-meteo.com','geocoding-api.open-meteo.com']);
 // DSH selects the profile default without arguments. Prefer its registered
 // HTTP adapter without changing the profile or invoking a metered provider.
+export function strictPublicHttp(web,allow){return pinnedHttp(approvedHttp(web),allow);}
 function approvedHttp(web) {
   const provider = web?.fetchProviders?.get('http') ?? web?.selectFetchProvider?.();
   if (provider?.id !== 'http' || typeof provider.fetch !== 'function') throw Error('unapproved provider');
