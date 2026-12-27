@@ -46,6 +46,26 @@ import 'muse_tasks.dart';
 import 'muse_chat_session.dart';
 import 'muse_intent.dart';
 
+/// Snapshot of an explicit follow-up send entered while the previous send was
+/// still in flight. Scoped to the original Host/Chat/connection generation so
+/// it can never leak a private draft across scopes or be auto-sent on reconnect.
+class _QueuedSend {
+  const _QueuedSend({
+    required this.raw,
+    required this.drafts,
+    required this.hostKey,
+    required this.chatId,
+    required this.generation,
+    required this.scope,
+  });
+  final String raw;
+  final List<DraftAttachment> drafts;
+  final String hostKey;
+  final String? chatId;
+  final Object? generation;
+  final String scope;
+}
+
 /// Reconcile one Chat session's model with the explicit per-Host preference.
 /// Returns whether the route was verified (callers cache only on true).
 /// Explicit selection is applied directly; following the Host default also
@@ -237,7 +257,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   final _anchors = <String, String>{};
   bool _controlRefreshInFlight = false;
   bool _controlRefreshQueued = false;
-  bool _sendQueued = false;
+  _QueuedSend? _sendQueued;
+  DateTime? _chatEventRefreshAt;
   final _settleDeadlines = <String, DateTime>{};
   // zy-control-v1: Chat is the master controller and never routes a Muse
   // message into a Work dialog or a legacy submit.
@@ -516,10 +537,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     _controlCatchUpUntil = DateTime.now().add(const Duration(seconds: 20));
     _chatSub?.close();
     _chatSub = ref.listenManual(chatProvider(sessionId), (previous, next) {
-      if (_control && previous?.running == true && !next.running) {
-        final connection = ref.read(activeConnectionProvider).asData?.value;
-        if (connection != null) unawaited(_refreshControlTasks(connection));
+      if (!mounted || !_control || _chatSessionId != sessionId) return;
+      final connection = ref.read(activeConnectionProvider).asData?.value;
+      if (connection == null) return;
+      // Native turn-end, task-receipt and projection changes all publish a new
+      // ChatState; refresh the task view promptly instead of waiting for a
+      // discovery/settle window or the next user message.
+      final now = DateTime.now();
+      if (_chatEventRefreshAt != null && now.difference(_chatEventRefreshAt!) < const Duration(milliseconds: 250)) {
+        return;
       }
+      _chatEventRefreshAt = now;
+      unawaited(_refreshControlTasks(connection));
     }, fireImmediately: true);
     if (mounted) {
       setState(() {
@@ -640,6 +669,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   void _mergeControlTask(String link, MuseTask task) {
     final previousTask = _controlTasks[link];
+    if (previousTask?.receipt != null && task.receipt == null) {
+      // A DTO read that predates the receipt event must not erase a receipt
+      // that was already observed and merged from the native session log.
+      task = task.withReceiptEvent(previousTask!.receipt!);
+    }
     if (previousTask != null) {
       // Monotonic guards: an older read must never regress a terminal task,
       // a delivered review, or the server's stateSeq (which covers native
@@ -993,7 +1027,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _restoreMissing = false;
         _controlDiscoveryUntil = null;
         _controlCatchUpUntil = null;
-        _sendQueued = false;
+        _sendQueued = null;
         _settleDeadlines.clear();
         _chatSub?.close();
         _chatSub = null;
@@ -1092,19 +1126,46 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   void _flushQueuedSend() {
-    if (!mounted || !_sendQueued || busy || _probing) return;
-    _sendQueued = false;
-    // Never drop a follow-up typed while the prior send was still in flight;
-    // re-enter the same single send path after the current one settles.
+    final queued = _sendQueued;
+    if (!mounted || queued == null || busy || _probing) return;
+    _sendQueued = null;
+    // Never carry a queued draft across Host/Chat scopes, or auto-send it on a
+    // new connection generation (the person may have switched or gone offline).
+    if (queued.scope != widget.scope) return;
+    final connection = ref.read(activeConnectionProvider).asData?.value;
+    if (connection == null) return;
+    if (!identical(queued.generation, connection.client.mux.generation)) return;
+    if (queued.chatId != null && _chatSessionId != null && queued.chatId != _chatSessionId) return;
+    // Never drop a follow-up typed/tapped while the prior send was in flight;
+    // replay exactly the captured draft snapshot through the same send path.
     Future<void>.microtask(() {
-      if (mounted) send();
+      if (!mounted || busy || _probing) return;
+      if (queued.scope != widget.scope) return;
+      if (_sendQueued == null && queued.chatId != null && _chatSessionId != null && queued.chatId != _chatSessionId) {
+        return;
+      }
+      if (input.text.trim() != queued.raw) input.text = queued.raw;
+      if (queued.drafts.isNotEmpty) {
+        setState(() => _drafts = queued.drafts);
+      }
+      send();
     });
   }
 
   Future<void> send({bool query = false}) async {
     final raw = input.text.trim();
     if (busy || _probing) {
-      if (!query && (raw.isNotEmpty || _drafts.isNotEmpty)) _sendQueued = true;
+      if (!query && (raw.isNotEmpty || _drafts.isNotEmpty)) {
+        final connection = ref.read(activeConnectionProvider).asData?.value;
+        _sendQueued = _QueuedSend(
+          raw: raw,
+          drafts: List.of(_drafts),
+          hostKey: widget.hostKey,
+          chatId: _chatSessionId,
+          generation: connection?.client.mux.generation,
+          scope: widget.scope,
+        );
+      }
       return;
     }
     if (!ready ||
@@ -1487,8 +1548,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _controlDiscoveryUntil = DateTime.now().add(const Duration(seconds: 20));
         _controlCatchUpUntil = _controlDiscoveryUntil;
       }
-      if (mounted && identical(attachments, _drafts)) setState(() => _drafts = const []);
-      if (mounted && input.text.trim() == raw) input.clear();
+      if (mounted && identical(attachments, _drafts) && _sendQueued == null) {
+        setState(() => _drafts = const []);
+      }
+      if (mounted && input.text.trim() == raw && _sendQueued == null) input.clear();
       return;
     }
 
@@ -1536,7 +1599,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     if (reply.trim().isEmpty) throw StateError('empty');
     setState(() {
       messages.addAll([(true, raw), (false, reply)]);
-      if (input.text.trim() == raw) input.clear();
+      if (input.text.trim() == raw && _sendQueued == null) input.clear();
     });
   }
 

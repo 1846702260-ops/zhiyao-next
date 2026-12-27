@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/state/chat_state.dart';
@@ -282,6 +283,53 @@ void main() {
     await host.close();
   });
 
+  testWidgets('an explicit follow-up with the same text is sent after the first one settles', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({_chatKey: 'persisted-chat'});
+    final host = _FlakyHost();
+    final sender = FakeChatController(
+      'persisted-chat',
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final gate = Completer<bool>();
+    sender.sendResult = gate.future;
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+        overrides: [
+          settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
+          activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
+          currentSessionProvider.overrideWith(() => FixedSession('project-A')),
+          chatProvider.overrideWith2((id) => sender),
+        ],
+      ),
+    );
+    await pumpFrames(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await pumpFrames(tester);
+
+    final composer = find.byType(Composer);
+    await tester.enterText(find.byType(TextField), '同一句话');
+    tester.widget<Composer>(composer).onSend();
+    await pumpFrames(tester);
+    expect(sender.sent, ['同一句话']);
+
+    // Tap send again while the first send is still awaiting delivery.
+    await tester.enterText(find.byType(TextField), '同一句话');
+    tester.widget<Composer>(composer).onSend();
+    await pumpFrames(tester);
+    expect(sender.sent, ['同一句话']);
+
+    gate.complete(true);
+    await pumpFrames(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    await pumpFrames(tester);
+    expect(sender.sent, ['同一句话', '同一句话']);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await host.close();
+  });
+
   test('task receipt events parse, stay idempotent and never regress a newer seq', () {
     final event = parseTaskReceiptEvent({
       'v': 1,
@@ -305,6 +353,42 @@ void main() {
 
     expect(parseTaskReceiptEvent({'v': 2, 'kind': 'task-receipt', 'state': 'verified'}), isNull);
     expect(parseTaskReceiptEvent({'v': 1, 'kind': 'other'}), isNull);
+
+    final pending = parseTaskReceiptEvent({
+      'v': 1,
+      'kind': 'task-receipt',
+      'reviewId': 'rcpt-muse-pending',
+      'taskId': 'muse-pending',
+      'state': 'unverified',
+      'verified': false,
+      'message': '未取得可交付的完整结论待核',
+      'verification': {'level': 'plan-verified', 'planVerified': true, 'needsConclusion': true},
+      'plan': {
+        'steps': [
+          {'proof': 'artifact', 'expect': '确认报告文件写入', 'status': 'verified', 'refs': [2], 'finding': '已写入但无结论'},
+        ],
+      },
+      'resultRef': {'kind': 'plan', 'workSessionId': 'ws-synthetic', 'link': 'dsh-work://session/ws-synthetic'},
+    }, eventSeq: 5);
+    expect(pending, isNotNull);
+    expect(pending!.needsConclusion, isTrue);
+    expect(pending.verificationLevel, 'plan-verified');
+    expect(pending.planSteps.single.finding, '已写入但无结论');
+    expect(pending.resultRefLink, 'dsh-work://session/ws-synthetic');
+
+    // A delivered model review is final: a deterministic receipt must not
+    // overwrite or hide that delivered answer.
+    const modelTask = MuseTask(
+      taskId: 'muse-abc',
+      requestId: 'req-12345678',
+      chatSessionId: 'session-1',
+      goal: 'g',
+      status: MuseTaskStatus.completed,
+      reviewState: 'delivered',
+      reviewMode: 'model',
+      deliveredMessageId: 'msg-1',
+    );
+    expect(modelTask.withReceiptEvent(event).receipt, isNull);
 
     const base = MuseTask(
       taskId: 'muse-abc',
@@ -373,6 +457,42 @@ void main() {
     expect(find.textContaining('已核验执行回执'), findsOneWidget);
     expect(find.textContaining('未做模型复核'), findsOneWidget);
     expect(find.textContaining('已模型复核并送达'), findsNothing);
+
+    // Pending-conclusion receipt: shows "待核" and links back to native Work.
+    const pendingTask = MuseTask(
+      taskId: 'muse-pending',
+      requestId: 'req-pending-1',
+      chatSessionId: 'session-1',
+      goal: '写报告',
+      status: MuseTaskStatus.completed,
+      control: control,
+      reviewState: 'delivered',
+      reviewMode: 'receipt',
+      receiptEventSeq: 14,
+      receipt: MuseTaskReceipt(
+        state: 'unverified',
+        verified: false,
+        message: '未取得可交付的完整结论待核',
+        verificationLevel: 'plan-verified',
+        planVerified: true,
+        needsConclusion: true,
+        planSteps: [MuseReceiptStep(expect: '确认报告文件写入', status: 'verified', finding: '已写入但无结论', refs: [2])],
+        resultRefLink: 'dsh-work://session/ws-synthetic',
+        resultRefWorkSessionId: 'ws-synthetic',
+        reviewMode: 'receipt',
+        eventSeq: 14,
+      ),
+    );
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: SingleChildScrollView(child: MuseTaskCard(taskId: 'muse-pending', session: 'ws-synthetic', control: true, task: pendingTask))),
+        overrides: [settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true)))],
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.textContaining('待核：未取得可交付的完整结论'), findsOneWidget);
+    expect(find.text('未取得可交付的完整结论待核'), findsOneWidget);
+    expect(find.byKey(const ValueKey('muse-open-work')), findsOneWidget);
 
     const failed = MuseTask(
       taskId: 'muse-def',
