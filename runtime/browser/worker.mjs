@@ -1,15 +1,14 @@
 // Private IPC from the host only. No listener for model tools or CDP.
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
-import {lstat} from 'node:fs/promises';
+import {trustedPath} from './isolation.mjs';
 import {Session} from './session.mjs';
 let session;
 async function run({method,scope,epoch,args}){
   if(method==='start'&&!session){
     if(!args.fixture){
-      const root=await lstat(args.root);
-      if(process.getuid()!==args.workerUid||!root.isDirectory()||root.uid!==args.workerUid||
-          (root.mode&0o077)!==0)throw Error();
+      if(process.getuid()!==args.workerUid)throw Error();
+      trustedPath(args.root,args.workerUid);
     }
     session=new Session(args,scope,state=>process.send?.({state}));
     await session.start();

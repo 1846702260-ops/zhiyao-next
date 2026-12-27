@@ -10,7 +10,7 @@
 
 - 主人原话提供入口网址。Chat 选择 standard-work 和 browser 证据。control-plan.js 绑定原授权、步骤及预算，muse-tasks.js 复用同一个索引、任务、会话、原生权限和回报。只为该计划注册 zy_browser 及 zy_verify。无浏览器插件时拒绝浏览器计划。手工 Work 不套用限制。
 - 宿主内管理一个按需启动的 IPC 子进程，worker.mjs 通过 Playwright 管理持久上下文。独立 X 显示、Xauthority、0600 Unix RFB、Chromium 沙箱和调试管道。已连接的套接字通过父子 IPC 移交。没有新增公网端口。Profile 按 hostId、ownerId、profileId、站点分隔。在停用服务且确认授权后才可用 clearProfile 清除，不自动备份。
-- 测试只允许配置单一本机合成站。非夹具需明确 allowedOrigins、hostId、ownerId、profileId、root、workerUid、launcher。拒绝同 UID、可写或非 root 所有的启动器。启动器须由管理员单独配置，固定受信 worker 路径，保留 Node IPC，限制调用主体，切换到无附加特权的专用账户，不能接受任意程序或路径。该账户独占 0700 的 root 目录和浏览器数据，程序必须在普通 Work 不可写的位置。禁止以 root 运行 DSH。当前机未配置该启动器，切勿通过放宽权限接入真实账号。
+- 测试只允许配置单一本机合成站。非夹具需明确 allowedOrigins、hostId、ownerId、profileId、root、workerUid、launcher。宿主启动时固定授权来源，每次创建进程前复查启动器。拒绝同 UID、组或其他用户可写、非 root 所有或不可执行的启动器。启动器路径各级须由 root 所有，数据路径各级须由 root 或专用账户所有，两者均禁止符号链接、非规范路径及组或其他用户可写的目录。资料根目录及站点子目录须由专用账户所有且权限为 0700。启动器须由管理员单独配置，固定受信 worker 路径，保留 Node IPC，限制调用主体，切换到无附加特权的专用账户，不能接受任意程序或路径。该账户独占 0700 的 root 目录和浏览器数据，程序必须在普通 Work 不可写的位置。禁止以 root 运行 DSH。当前机未配置该启动器，切勿通过放宽权限接入真实账号。
 - 网络按单站点授权，入口排除查询串、片段、内嵌凭据。代理拦截、服务工作线程关闭、DNS 校验并固定地址、拒绝跨站、屏蔽网页 WebSocket，模型阶段仅允许 GET/HEAD。真实站点的登录、多域 CDN、联合认证及站点长连接可能受限。需要系统级网络隔离和站点逐一复核，页面语义过滤无法保证任何网页都可自动识别敏感动作。不开放任意 JS、Cookie、上传、下载导出或截图给模型。敏感表单转交用户，模型不代填登录信息。
 - 认证 owner 通过既有桥 GET /dsh-go/v1/browser/screen、POST /dsh-go/v1/browser/control、WS /dsh-go/v1/browser/live。票据在首条消息传递，单次 15 秒，服务端检查任务、浏览器和 epoch。观看模式解析并拦截 RFB 输入，双方禁用剪贴板。接管使旧引用失效，等待在途动作结束后授予输入租约。交还后先断输入、重新观察。断线不重发，手动阶段可显式恢复租约。停止撤销通道并取消原生 Work，既有外部操作不保证撤销。
 - 状态按任务和序号覆盖，画面不进会话。原生证据核对工具事件、快照摘要、页面、时间和交接前后世代。语义由当前模型检查。操作结果未知时禁止自动重发。宿主重启丢失浏览器时显示失败。App 仅在既有 Host 认证链路上打开固定观看页面，真实网站在宿主 Chromium 内运行。未假设第三方 Relay 支持流转发。

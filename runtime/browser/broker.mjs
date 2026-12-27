@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {EventEmitter,once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {isAbsolute} from 'node:path';
-import {lstatSync} from 'node:fs';
+import {trustedPath} from './isolation.mjs';
 
 function checkIsolation(config){
   if(config.fixture){
@@ -14,8 +14,7 @@ function checkIsolation(config){
   }
   if(!Number.isInteger(config.workerUid)||config.workerUid<=0||config.workerUid===process.getuid()||
       !config.launcher||!isAbsolute(config.launcher))throw Error('dedicated browser account required');
-  const file=lstatSync(config.launcher);
-  if(!file.isFile()||file.uid!==0||(file.mode&0o022)!==0)throw Error('trusted launcher required');
+  trustedPath(config.launcher);
 }
 
 export const ended=state=>['completed','stopped','failed'].includes(state);
@@ -38,6 +37,7 @@ export class Broker extends EventEmitter{
     this.emit('change',state);
   }
   async start(){
+    checkIsolation(this.config);
     this.child=fork(fileURLToPath(new URL('./worker.mjs',import.meta.url)),[],{
       execArgv:[],execPath:this.config.fixture?process.execPath:this.config.launcher,cwd:'/',env:{PATH:'/usr/bin:/bin'},stdio:['ignore','ignore','ignore','ipc']});
     this.child.on('message',(m,handle)=>{
@@ -105,8 +105,9 @@ export class Broker extends EventEmitter{
 }
 
 export function manager(config){
-  if(!config.hostId||!config.ownerId||!config.profileId||!isAbsolute(config.root)||!config.allowedOrigins?.length)
+  if(!config.hostId||!config.ownerId||!config.profileId||!isAbsolute(config.root)||!Array.isArray(config.allowedOrigins)||!config.allowedOrigins.length)
     throw Error('browser configuration incomplete');
+  config=Object.freeze({...config,allowedOrigins:Object.freeze([...config.allowedOrigins])});
   checkIsolation(config);
   let active;
   return {

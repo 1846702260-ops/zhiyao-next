@@ -26,3 +26,25 @@ test('real-site mode refuses a shared UID or a non-local fixture',()=>{
   assert.throws(()=>manager({...config,workerUid:process.getuid(),launcher:'/bin/false'}),/dedicated/);
   assert.throws(()=>manager({...config,fixture:'https://example.org'}),/loopback/);
 });
+
+import {trustedPath} from './isolation.mjs';
+import {realpathSync} from 'node:fs';
+test('isolation checks the entire path before launching',()=>{
+  const binary=realpathSync('/usr/bin/true');
+  trustedPath(binary);
+  assert.throws(()=>trustedPath('/usr/bin/../bin/true'),/trusted launcher/);
+  assert.throws(()=>trustedPath('/proc/self/exe'),/trusted launcher/);
+  assert.throws(()=>trustedPath('/tmp/missing/launcher'),/trusted launcher/);
+  assert.throws(()=>trustedPath('/usr/bin'),/trusted launcher/);
+  assert.throws(()=>trustedPath('/tmp/missing/profile',process.getuid()),/private profile/);
+});
+
+test('the manager keeps the original site grant when caller config changes',()=>{
+  const fixture='http://127.0.0.1:50123';
+  const config={root:'/tmp/test',hostId:'h',ownerId:'o',profileId:'p',fixture,allowedOrigins:[fixture]};
+  const service=manager(config);
+  config.fixture='http://127.0.0.1:50124';
+  config.allowedOrigins.splice(0,1,config.fixture);
+  assert.equal(service.supports([fixture]),true);
+  assert.equal(service.supports([config.fixture]),false);
+});

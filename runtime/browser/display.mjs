@@ -4,6 +4,7 @@ import {mkdtemp,mkdir,rm,stat,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {trustedPath} from './isolation.mjs';
 import {chromium} from 'playwright-core';
 
 export async function capacity(){
@@ -17,6 +18,7 @@ export async function capacity(){
 export async function display(config,profile){
   await capacity();
   await mkdir(profile,{recursive:true,mode:0o700});
+  if(config.workerUid!==undefined&&!config.fixture)trustedPath(profile,config.workerUid);
   const dir=await mkdtemp(join(tmpdir(),'zy-x-'));
   const socket=join(dir,'rfb');
   const env={HOME:dir,PATH:'/usr/bin:/bin',LANG:'C.UTF-8',DISPLAY:':'+randomInt(1000,20000),
