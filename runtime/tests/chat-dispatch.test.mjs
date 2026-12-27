@@ -308,3 +308,13 @@ test('browser proof requires broker digest and unique frame and cannot use other
     assert.equal(inScope({plan},name,{}),false);
   assert.equal(inScope({plan},'zy_browser',{action:'open',url:'https://example.net/'}),false);
 });
+
+test('browser dispatch explains missing steps separately from altered owner text',()=>{
+  const origin={owner:true,text:'帮我看看 https://example.org/ 的账户用量'};
+  const args={action:'standard-work',operation:'workspace',objective:origin.text};
+  assert.match(workIntent(args,origin),/steps.*proof="browser"/);
+  args.steps=[{proof:'browser'}];
+  assert.equal(workIntent(args,origin),undefined);
+  assert.match(workIntent({...args,objective:origin.text.replace('example.org','other.org')},origin),/逐字复制/);
+  assert.ok(workIntent(args,{...origin,owner:false}));
+});
