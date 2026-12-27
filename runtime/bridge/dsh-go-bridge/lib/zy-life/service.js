@@ -747,7 +747,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         }
         if(trigger==='manual'&&approvalScope!==undefined&&
           (approvalScope?.provider!==snapshotSelection.provider||approvalScope?.model!==snapshotSelection.model||
-           approvalScope?.costClass!==costClass||approvalScope?.budgetUnits!==budgetUnits||!Number.isInteger(budgetUnits)||
+           approvalScope?.reasoningEffort!==snapshotSelection.reasoningEffort||approvalScope?.costClass!==costClass||approvalScope?.budgetUnits!==budgetUnits||!Number.isInteger(budgetUnits)||
            budgetUnits<2||budgetUnits>3||approvedAdditionalUnits!==undefined))
           fail('zy/approval-changed',409,'后台模型、费率或额度已变化，请重新确认');
         if (costClass === 'paid' || costClass === 'unknown') {

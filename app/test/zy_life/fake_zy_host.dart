@@ -219,6 +219,14 @@ class FakeZyHost {
         'error': {'code': 'route-not-found', 'message': 'not found'},
       });
     final sub = path.substring(root.length);
+    if(sub=='/schedule'||sub=='/schedule/stop'||sub=='/schedule/resume'){
+      return _json(request,200,{'v':1,'schedule':{
+        'mode':'off','emergencyStopped':sub=='/schedule/stop','approvals':{},
+        'timeWindow':{'startHour':8,'endHour':23},
+        'budget':{'maxModelUnitsPerDay':0,'maxRunsPerDay':6,'maxItemsPerRun':5},
+        'custom':{'intervalMinutes':120},...?body,
+      }});
+    }
     if (sub == '' || sub == '/catalog') {
       if (catalogMissing) {
         return _json(request, 404, {

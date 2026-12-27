@@ -461,6 +461,20 @@ class ZyLifeApi {
     return _parsePage(data, ZyFeedItem.tryParse);
   }
 
+  Future<Map<String, Object?>> schedule({String? action, Map<String, Object?>? patch}) async {
+    if (action != null && !['stop', 'resume'].contains(action)) throw ArgumentError.value(action);
+    final data = await _request(
+      action != null
+          ? 'POST'
+          : patch != null
+          ? 'PUT'
+          : 'GET',
+      action == null ? '/schedule' : '/schedule/$action',
+      body: patch,
+    );
+    return _map(data['schedule']) ?? (throw const ZyLifeException('zy/schedule', '无效的后台配置'));
+  }
+
   Future<ZyExploreResult?> lookupExplore(String id) async {
     final data = await _request('GET', '/feed/explore', query: {'requestId': id});
     switch (data['state']) {

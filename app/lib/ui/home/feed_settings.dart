@@ -1,0 +1,228 @@
+import 'package:flutter/material.dart';
+
+import '../../zy_life/zy_life_api.dart';
+
+class FeedSettings extends StatefulWidget {
+  const FeedSettings({super.key, required this.api});
+  final ZyLifeApi api;
+  @override
+  State<FeedSettings> createState() => _FeedSettingsState();
+}
+
+class _FeedSettingsState extends State<FeedSettings> {
+  Map<String, Object?>? data;
+  String? error;
+  bool busy = false;
+  int revision = 0;
+  final values = <String, String>{};
+  String mode = 'off';
+  bool paid = false, unknown = false, unattended = false;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load({String? action, Map<String, Object?>? patch}) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final result = await widget.api.schedule(action: action, patch: patch);
+      if (!mounted) return;
+      values.clear();
+      data = result;
+      mode = result['mode'] as String;
+      for (final group in ['growthModelSelection', 'timeWindow', 'budget', 'custom']) {
+        final fields = result[group] as Map?;
+        fields?.forEach((k, v) => values['$group.$k'] = v.toString());
+      }
+      final approvals = result['approvals'] as Map;
+      paid = approvals['paidModel'] == true;
+      unknown = approvals['unknownCost'] == true;
+      unattended = approvals['unattendedRun'] == true;
+      revision++;
+      if (patch != null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('后台设置已保存')));
+    } catch (e) {
+      error = e is ZyLifeException ? e.message : '暂时无法读取或更新后台设置，请刷新确认';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  String field(String key) => values[key]?.trim() ?? '';
+  int number(String key) => int.tryParse(field(key)) ?? -1;
+  void save() {
+    final provider = field('growthModelSelection.provider'), model = field('growthModelSelection.model');
+    if (provider.isEmpty != model.isEmpty || (mode != 'off' && model.isEmpty)) {
+      setState(() => error = '请同时填写服务商和模型标识');
+      return;
+    }
+    final effort = field('growthModelSelection.reasoningEffort');
+    load(
+      patch: {
+        'mode': mode,
+        'growthModelSelection': model.isEmpty
+            ? null
+            : {'provider': provider, 'model': model, if (effort.isNotEmpty) 'reasoningEffort': effort},
+        'timeWindow': {
+          for (final key in ['startHour', 'endHour']) key: number('timeWindow.$key'),
+        },
+        'budget': {
+          for (final key in ['maxModelUnitsPerDay', 'maxRunsPerDay', 'maxItemsPerRun']) key: number('budget.$key'),
+        },
+        if (mode == 'custom')
+          'custom': {
+            'intervalMinutes': number('custom.intervalMinutes'),
+            'maxRunsPerDay': number('budget.maxRunsPerDay'),
+            'maxItemsPerRun': number('budget.maxItemsPerRun'),
+          },
+        'approvals': {
+          'paidModel': paid && unattended,
+          'unknownCost': unknown && paid && unattended,
+          'unattendedRun': unattended,
+          if (!unattended) 'externalSideEffects': false,
+        },
+      },
+    );
+  }
+
+  Widget input(String key, String label, {bool numeric = true}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: TextFormField(
+      key: ValueKey('$revision.$key'),
+      initialValue: field(key),
+      autocorrect: false,
+      keyboardType: numeric ? TextInputType.number : TextInputType.text,
+      decoration: InputDecoration(labelText: label),
+      onChanged: (v) {
+        values[key] = v;
+        if (!numeric) {
+          setState(() {
+            paid = false;
+            unknown = false;
+          });
+        }
+      },
+    ),
+  );
+  @override
+  Widget build(BuildContext context) {
+    final d = data;
+    final status = d?['growthModelStatus'] as Map?;
+    final ledger = d?['runsToday'] as Map?;
+    final last = d?['lastResult'] as Map?;
+    final stopped = d?['emergencyStopped'] == true;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('动态探索设置'),
+        actions: [
+          IconButton(onPressed: busy ? null : () => load(), icon: const Icon(Icons.refresh), tooltip: '刷新状态'),
+          TextButton(
+            onPressed: busy ? null : () => load(action: stopped ? 'resume' : 'stop'),
+            child: Text(stopped ? '解除急停' : '紧急停止'),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (busy) const LinearProgressIndicator(),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            if (d != null)
+              Expanded(
+                child: AbsorbPointer(
+                  absorbing: busy,
+                  child: ListView(
+                    padding: const EdgeInsets.all(18),
+                    children: [
+                      Text(
+                        stopped
+                            ? '已紧急停止'
+                            : d['enabled'] == true
+                            ? '已开启自动探索'
+                            : '自动探索已关闭',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text('今日已用 ${ledger?['modelUnits'] ?? 0} 次，预留 ${ledger?['reservedUnits'] ?? 0} 次'),
+                      if (last != null) Text('最近探索  ${last['result']}  ${last['reason'] ?? ''}'),
+                      if (d['nextRunAt'] != null)
+                        Text('下次探索  ${DateTime.tryParse(d['nextRunAt'].toString())?.toLocal()}'),
+                      const SizedBox(height: 16),
+                      Text('独立后台模型', style: Theme.of(context).textTheme.titleMedium),
+                      Text(
+                        status?['configured'] != true
+                            ? '未配置，不会使用聊天模型'
+                            : status?['available'] != true
+                            ? '已保存的模型不可用'
+                            : '已保存模型可用 · ${{'free': '免费', 'paid': '计量'}[status?['costClass']] ?? '费率未知'}',
+                      ),
+                      input('growthModelSelection.provider', '宿主服务商标识', numeric: false),
+                      input('growthModelSelection.model', '模型标识', numeric: false),
+                      input('growthModelSelection.reasoningEffort', '思考档位标识（可选）', numeric: false),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey(revision),
+                        initialValue: mode,
+                        decoration: const InputDecoration(labelText: '自动探索'),
+                        items: [
+                          for (final e in const {
+                            'off': '关闭',
+                            'eco': '节省',
+                            'balanced': '均衡',
+                            'active': '活跃',
+                            'custom': '自定义',
+                          }.entries)
+                            DropdownMenuItem(value: e.key, child: Text(e.value)),
+                        ],
+                        onChanged: stopped ? null : (v) => setState(() => mode = v!),
+                      ),
+                      if (mode == 'custom') input('custom.intervalMinutes', '间隔分钟（5–1440）'),
+                      input('budget.maxModelUnitsPerDay', '每日模型调用上限（含手动探索）'),
+                      input('budget.maxRunsPerDay', '每日最多探索次数'),
+                      input('budget.maxItemsPerRun', '每轮最多动态条数'),
+                      input('timeWindow.startHour', '北京时间开始小时（0–23）'),
+                      input('timeWindow.endHour', '北京时间结束小时（1–24）'),
+                      SwitchListTile(
+                        title: const Text('允许无人值守运行'),
+                        value: unattended,
+                        onChanged: (v) => setState(() {
+                          unattended = v;
+                          if (!v) {
+                            paid = false;
+                            unknown = false;
+                          }
+                        }),
+                      ),
+                      SwitchListTile(
+                        title: const Text('允许后台计量调用'),
+                        subtitle: const Text('可能产生费用，受每日上限限制'),
+                        value: paid,
+                        onChanged: !unattended
+                            ? null
+                            : (v) => setState(() {
+                                paid = v;
+                                if (!v) unknown = false;
+                              }),
+                      ),
+                      SwitchListTile(
+                        title: const Text('费率未知时也允许调用'),
+                        value: unknown,
+                        onChanged: !paid ? null : (v) => setState(() => unknown = v),
+                      ),
+                      FilledButton(onPressed: save, child: const Text('保存后台设置')),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

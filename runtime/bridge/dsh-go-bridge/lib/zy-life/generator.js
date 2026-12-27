@@ -278,7 +278,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
   async function callModel({ selection, system, input, maxTokens = 1600, signal, modelState }) {
     const llm = webCtx?.get?.('llm');
     if (!llm || typeof llm.prepareCall !== 'function') throw new Error('宿主 LLM 运行时或 prepareCall 不可用');
-    const config = { provider: selection.provider, model: selection.model, maxTokens };
+    const config = { provider: selection.provider, model: selection.model, maxTokens, ...(selection.reasoningEffort ? {reasoningEffort:selection.reasoningEffort} : {}) };
     let usage = null;
     let finish = null;
     let text = '';

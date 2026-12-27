@@ -10,6 +10,7 @@ import '../../zy_life/zy_life_api.dart';
 import '../community/community_widgets.dart' show communityDate, openCommunityLink;
 import '../theme/theme.dart';
 import 'growth_skeleton.dart';
+import 'feed_settings.dart';
 import 'zy_growth_widgets.dart';
 
 /// 动态：大标题 + 探索指令 + 手动触发探索 + 开放式列表（细分割线）。
@@ -121,7 +122,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                     builder: (ctx) => AlertDialog(
                       title: const Text('仅授权本次探索？'),
                       content: Text(
-                        "${scope['provider']} / ${scope['model']}\n${scope['costClass'] == 'unknown' ? '费率未知，可能产生费用' : '计量模型，可能产生费用'}。最多调用 3 次，只使用已批准额度，不追加额度。",
+                        "${scope['provider']} / ${scope['model']} · ${scope['reasoningEffort'] ?? '默认档位'}\n${scope['costClass'] == 'unknown' ? '费率未知，可能产生费用' : '计量模型，可能产生费用'}。最多调用 3 次，只使用已批准额度，不追加额度。",
                       ),
                       actions: [
                         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
@@ -262,6 +263,15 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.auto_awesome_outlined, size: 18),
                     label: Text(_exploring ? l.zyFeedExploring : l.zyFeedExplore),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: '动态探索设置',
+                    icon: const Icon(Icons.tune),
+                    onPressed: () {
+                      final api = ref.read(zyLifeApiProvider);
+                      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FeedSettings(api: api)));
+                    },
                   ),
                 ],
               ),

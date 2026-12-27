@@ -71,6 +71,29 @@ void main() {
   tearDown(_closeHost);
 
   group('动态页（zy-life 真实数据）', () {
+    testWidgets('独立后台设置保存额度、默认无付费授权、急停及恢复', (tester) async {
+      final host=_host=await FakeZyHost.inMemory();
+      await _pumpPage(tester,const FeedPage(),host:host);
+      await tester.tap(find.byTooltip('动态探索设置'));
+      await tester.pumpAndSettle();
+      final units=find.byKey(const ValueKey('1.budget.maxModelUnitsPerDay'));
+      await tester.ensureVisible(units);
+      await tester.enterText(units,'12');
+      await tester.scrollUntilVisible(find.text('保存后台设置'),240,scrollable:find.byType(Scrollable).first);
+      await tester.tap(find.text('保存后台设置'));
+      await tester.pumpAndSettle();
+      final patch=host.calls.lastWhere((c)=>c.method=='PUT').body!;
+      expect(patch['budget']['maxModelUnitsPerDay'],12);
+      expect(patch['approvals']['paidModel'],false);
+      expect(patch['growthModelSelection'],isNull);
+      await tester.tap(find.text('紧急停止'));
+      await tester.pumpAndSettle();
+      expect(find.text('已紧急停止'),findsOneWidget);
+      await tester.tap(find.text('解除急停'));
+      await tester.pumpAndSettle();
+      expect(host.calls.last.path,endsWith('/schedule/resume'));
+    });
+
     testWidgets('展示真实动态、核验/更正与来源，点赞/点踩/转点子调用宿主', (tester) async {
       final host = _host = await FakeZyHost.inMemory(feedItems: [
         sampleFeedItem(id: 'feed-0001', title: '阳江今日天气与出行提示'),

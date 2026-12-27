@@ -194,6 +194,7 @@ class ZyLifeActions {
             final scope = {
               'provider': selection['provider'],
               'model': selection['model'],
+              if (selection['reasoningEffort'] is String) 'reasoningEffort': selection['reasoningEffort'],
               'costClass': cost,
               'budgetUnits': 3,
             };
