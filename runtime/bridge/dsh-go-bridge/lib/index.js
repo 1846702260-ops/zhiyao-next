@@ -1,3 +1,4 @@
+import {includeVerification} from './companion/control-plan.js';
 // dsh-go-bridge, host half (docs/design/plugin-seams.md §5.2, §9.2).
 //
 //   GET  /dsh-go/v1/inventory   wire format v1: release, packages with browser halves, the last
@@ -460,6 +461,7 @@ export function apply(ctx, config) {
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   let currentTasks;
+  ctx.inject(['tools'],scope=>includeVerification(scope,()=>currentTasks));
   // Only an in-memory mark on the exact native session can stop a plan.
   // No task-index read, tool allowlist or permission override for manual Work.
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)

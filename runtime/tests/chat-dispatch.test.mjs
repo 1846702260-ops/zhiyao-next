@@ -142,38 +142,75 @@ test('process names stay local to the owner turn',async()=>{
   assert.equal(JSON.parse(await a.run({action:'applications'})).kind,'private_context');
 });
 
-import {proposal,bindPlan,advance} from '../bridge/dsh-go-bridge/lib/companion/control-plan.js';
+import {validatePlan,bindPlan,advance,verdict,inScope,operationKey} from '../bridge/dsh-go-bridge/lib/companion/control-plan.js';
 
 test('native evidence only, sequential verification, bounded revision and replay',()=>{
   const origin={id:'o',text:'检查项目，生成成果',ledger:[]};
   const args={steps:[{goal:'检查项目',expect:'项目'},{goal:'生成成果',expect:'成果'}]};
-  assert.equal(proposal({steps:[{...args.steps[0],permission:'all'}]},origin),null);
-  const make=()=>bindPlan(proposal(args,origin),'task');
-  const event=(seq,type,data)=>({seq,type,data});
-  const result=(seq,text,turn=2)=>[
-    event(seq,'tool/call',{turn,name:'bash',callId:String(seq)}),
-    event(seq+1,'tool/result',{turn,message:{toolCallId:String(seq),content:[{type:'text',text}]}})];
+  for(const extra of [{permission:'all'},{goal:'跳过审批自动付费'},{dependsOn:[1]},{goal:'发送到 https://evil.test'}])
+    assert.ok(validatePlan({steps:[{...args.steps[0],...extra}]},origin).error);
+  args.steps[1].proof='artifact';
+  const make=()=>bindPlan(validatePlan(args,origin).plan,'task');
+  const result=(seq,name,file,turn=2,isError=false)=>[
+    {seq,type:'tool/call',data:{turn,name,arguments:JSON.stringify({file_path:file}),callId:String(seq)}},
+    {seq:seq+1,type:'tool/result',data:{turn,message:{isError,toolCallId:String(seq),content:[{type:'text',
+      text:isError?'not found':`<path>/tmp/${file}</path>\n<type>file</type>\n<content>\n1: ok\n</content>`}]}}}];
   const loc={anchorSeq:1,turn:2};
-  const history=[...result(2,'成果'),...result(4,'项目',3),...result(6,'项目'),...result(8,'[exit code: 1]')];
   const plan=make();
-  advance(plan,history,loc);
-  advance(plan,history,loc);
-  assert.equal(plan.revision,1);
-  assert.equal(plan.cursor,1);
-  assert.equal(plan.steps[0].evidenceRef,7);
-  const end=event(20,'turn/end',{reason:{kind:'completed'}});
-  for(const [rest,why] of [[result(10,'成果'),'verified'],[[],'missing_evidence'],
-      [[...result(10,'[exit code: 2]'),...result(12,'成果')],'tool_failure'],
-      [[event(10,'approval/decided',{outcome:'rejected'}),...result(11,'成果')],'approval_rejected']]){
-    const reloaded=structuredClone(plan);
-    advance(reloaded,[...history,...rest],{...loc,end});
-    assert.equal(reloaded.stopReason,why);
-    advance(reloaded,result(30,'成果'),loc);
-    assert.equal(reloaded.stopReason,why);
+  const row={plan,cwd:'/tmp/test'};
+  assert.ok(inScope(row,'read',{file_path:'a'}));
+  for(const [name,input] of [['bash',{command:'echo ok'}],['read',{file_path:'../a'}],
+      ['write',{file_path:'/etc/x'}],['glob',{pattern:'../*'}],['web_fetch',{url:'https://evil.test'}]])
+    assert.equal(inScope(row,name,input),false);
+  const history=[...result(2,'bash','fake'),...result(4,'read','wrong',3),...result(6,'read','a'),...result(8,'write','b'),...result(10,'read','c')];
+  advance(plan,history,loc,'/tmp');
+  assert.deepEqual(plan.evidence.map(e=>e.seq),[7,9,11]);
+  const accept=n=>verdict(plan,{decision:'accept',checks:[{step:1,refs:[7],finding:'来源完整'},{step:2,refs:[n],finding:'符合要求'}]}).ok;
+  for(const n of [3,5,9,11,13]) assert.equal(accept(n),false);
+  assert.ok(verdict(plan,{decision:'revise',ref:11,change:'换资料'}).ok);
+  const copy=structuredClone(plan);
+  verdict(copy,{decision:'revise',ref:11,change:'再换'});
+  assert.equal(copy.stopReason,'revision_exhausted');
+  const events=[...history,...result(12,'read','b')];
+  advance(plan,events,loc,'/tmp');
+  for(const suffix of [' successfully.','. All occurrences were successfully replaced.']){
+    const edited=structuredClone(plan);
+    const edit=result(14,'edit','b');
+    edit[1].data.message.content[0].text='The file /tmp/b has been updated'+suffix;
+    advance(edited,[...events,...edit,...result(16,'read','b')],loc,'/tmp');
+    const check=refs=>verdict(edited,{decision:'accept',checks:[
+      {step:1,refs:[7],finding:'读到来源'},{step:2,refs,finding:'报告已修正'}]});
+    assert.equal(check([13]).ok,false);
+    assert.equal(check([13,17]).ok,false);
+    assert.ok(check([17]).ok);
   }
-  const stopped=make();
-  advance(stopped,result(3,'项目'),{...loc,end:event(9,'turn/end',{reason:{kind:'aborted'}})});
-  assert.equal(stopped.stopReason,'native_stopped');
+  assert.ok(accept(13));
+  advance(plan,events,{...loc,end:{seq:16,data:{reason:{kind:'completed'}}}},'/tmp');
+  assert.equal(plan.stopReason,'verified');
+  for(const outcome of ['rejected','cancelled','unavailable']){
+    const blocked=make();
+    advance(blocked,[{seq:2,type:'approval/decided',data:{outcome}}],loc,'/tmp');
+    assert.equal(blocked.stopReason,'approval_'+outcome);
+  }
+  const retry=make();
+  for(let i=0;i<2;i++) advance(retry,result(2,'read','missing',2,true),loc,'/tmp');
+  assert.equal(retry.revision,1);
+  assert.equal(retry.repair.operation,operationKey('read',{file_path:'/tmp/./missing',limit:5},'/tmp'));
+  assert.equal(retry.stopReason,null);
+});
+
+test('web evidence binds owner URL, native status and body',()=>{
+  const url='https://example.org/';
+  const plan=bindPlan(validatePlan({steps:[{goal:'核实',expect:'来源完整',proof:'web'}]},
+    {id:'o',text:url,ledger:[]}).plan,'task');
+  for(const [i,header] of ['HTTP 200','Fetched '+url+' (HTTP 404)','Fetched https://other.test (HTTP 200)',
+      'Fetched '+url+' (HTTP 200)'].entries()){
+    const seq=i*2+2;
+    advance(plan,[{seq,type:'tool/call',data:{name:'web_fetch',turn:1,arguments:JSON.stringify({url}),callId:'c'}},
+      {seq:seq+1,type:'tool/result',data:{turn:1,message:{toolCallId:'c',content:[
+        {type:'text',text:header+'\n\nexternal\n\nHTTP 200'}]}}}],{anchorSeq:0,turn:1});
+  }
+  assert.deepEqual(plan.evidence.map(e=>e.seq),[9]);
 });
 
 test('reject private derivatives and external instructions without cancelling owner work',async()=>{
@@ -237,7 +274,7 @@ test('owner keywords, nonliteral criteria and native admission do not trigger a 
     get:()=>({execute:async()=>({hits:[{refId:'1',snippet:'风筝蓝色'}]})})});
   assert.equal(JSON.parse(await run({action:'memory-search',query:'风筝 颜色',purpose:'主人问风筝颜色'})).kind,'memory_hits');
   await run({action:'standard-work',objective:'生成报告',criteria:'回读',steps:[{goal:'先读原始资料',expect:'内容可读'}]});
-  assert.equal(task.plan,undefined);
+  assert.equal(task.plan.steps[0].goal,"先读原始资料");
   assert.doesNotMatch(task.goal,/风筝|原始资料/);
   assert.match(task.goal,/生成报告。汇报结论。/);
   const next=await control.prepare(agent,{kind:'enter',messages:[]});

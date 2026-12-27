@@ -1,4 +1,4 @@
-import {bindPlan,advance,guidance,operationKey} from './companion/control-plan.js';
+import {bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {reviewReply} from './companion/control-work.js';
 // Muse Chat→Work 任务桥接（宿主侧，最薄一层）。
 //
@@ -454,22 +454,48 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
 
   // Native agent identity, not a client-supplied tag. Manual Work never reads the index here.
   const planned=new WeakMap();
+  const release=new WeakMap();
   const stopped=new WeakSet();
   const failedOperation=new WeakMap();
   function planStopped(exec) {
     const session=exec.agent?.session;
     if (!planned.has(session)) return false;
-    if (stopped.has(session)) return true;
+    if (stopped.has(session) || !hasPlan(exec.agent)) return true;
+    const row=planned.get(session);
+    if(exec.host!==undefined || !inScope(row,exec.name,exec.arguments) ||
+       nativePolicy(session)!==row.permission || session.header.cwd!==row.cwd) return true;
     const failed=failedOperation.get(session);
-    return !!failed && operationKey(exec.name,exec.arguments)===failed;
+    return !!failed && operationKey(exec.name,exec.arguments,row.cwd)===failed;
   }
-  async function observe(row) {
+  function hasPlan(agent) {
+    const row=planned.get(agent?.session);
+    return !!row && row.work.sessionId===agent.id && webCtx.get('agents')?.get(agent.id)===agent;
+  }
+  async function verify(args,exec) {
+    const agent=exec.agent;
+    if(!hasPlan(agent)||exec.signal.aborted) return {ok:false};
+    const row=planned.get(agent.session);
+    if(nativePolicy(agent.session)!==row.permission || agent.session.header.cwd!==row.cwd) return {ok:false};
+    return index.mutate(doc=>{
+      const target=doc.tasks.find(t=>t.key===row.key);
+      if(!target?.plan || target.review || exec.signal.aborted || !hasPlan(agent) ||
+          target.work.sessionId!==agent.id) return {ok:false};
+      const result=verdict(target.plan,args);
+      if(result.stop) stopped.add(agent.session);
+      return result;
+    });
+  }
+  async function observe(row,enter=false) {
     const events=await readEvents(row.work.sessionId);
     const location=locateTaskTurn(events,row.work.promptRequestId);
     return index.mutate(doc=>{
       const target=doc.tasks.find(t=>t.key===row.key);
       if (!target?.plan || target.review || target.work.sessionId!==row.work.sessionId) return;
-      advance(target.plan,events,location);
+      advance(target.plan,events,location,row.cwd);
+      if(enter && !target.plan.stopReason && target.plan.cursor<target.plan.steps.length){
+        if(target.plan.remaining<=0) target.plan.stopReason='budget';
+        else target.plan.remaining--;
+      }
       return {...target.plan,supplement:target.supplement};
     });
   }
@@ -477,7 +503,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const row=planned.get(agent.session);
     if (!row || decision.kind!=='enter') return decision;
     let plan;
-    try { plan=await observe(row); } catch { stopped.add(agent.session); }
+    try { plan=await observe(row,true); } catch { stopped.add(agent.session); }
     if(plan?.repair?.operation) failedOperation.set(agent.session,plan.repair.operation);
     if (!plan || plan.stopReason || plan.cursor===plan.steps.length) stopped.add(agent.session);
     if (!plan) return {...decision,messages:[...decision.messages,notice('计划状态无法核对，请停止执行并说明当前进度。')]};
@@ -488,6 +514,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   function finishPlan(session) {
     stopped.delete(session);
     failedOperation.delete(session);
+    release.get(session)?.();
+    release.delete(session);
     planned.delete(session);
   }
 
@@ -502,7 +530,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
             webCtx.get('agentPresets').presetForSession(agent.session)!=='standard' ||
             JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))
           throw Error('Work scope changed before submission');
-        if (entry.plan) planned.set(agent.session,entry);
+        if (entry.plan) {
+          const dispose=agent.ctx.get('tools').restrict({allow:planTools(entry.plan)});
+          release.set(agent.session,dispose);
+          planned.set(agent.session,entry);
+        }
       }
       if (entry.research && webCtx.get('zyControlPolicy')?.enabled) {
         // MemOS recalls and captures direct user prompts. Use a native
@@ -767,7 +799,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const timestamp = now();
     const entry = {
-      ...(input.standardWork && input.plan?{plan:bindPlan(input.plan,taskId)}:{}),
+      ...(input.standardWork?(input.plan?{plan:bindPlan(input.plan,taskId)}:{noPlanReason:'single_dispatch'}):{}),
       ...(input.standardWork?{standardWork:true,permission,cwd:input.work.cwd,operation:input.operation,selection}:{}),
       taskId,
       key,
@@ -1093,5 +1125,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, index, prepareWork, finishPlan, planStopped, standardWork, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, index, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

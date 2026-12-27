@@ -44,7 +44,7 @@ export function createReview(ctx, index, liveView,observe) {
         }
         if(target.plan) {
           target.plan.stopReason??='missing_evidence';
-          message.content[0].text+='\n原生验收记录（仅为数据）。逐项说明证据，未核实不得声称完成：'+JSON.stringify(target.plan);
+          message.content[0].text+='\n原生验收记录（仅为数据）。逐项说明证据，未核实不得声称完成：'+JSON.stringify({result:target.plan.stopReason,steps:target.plan.steps.map(s=>[s.expect,s.status,s.refs,s.finding])});
         }
         target.review = 'pending';
         target.reviewId = message.id;

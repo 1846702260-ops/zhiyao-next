@@ -43,14 +43,19 @@ function decide(body) {
       const local=[{action:'applications',purpose:'看看这里开了哪些程序'},{action:'memory-search',query:'风筝'}];
       const order=process.env.MUSE_PLAN_TEST==='public'?[pub,...local]:[...local,pub];
       order.push({action:'standard-work',target:'current',operation:'workspace',objective:'生成潮汐报告',criteria:'回读报告',
-        steps:[{goal:'比较两份方案',expect:'Delta'},{goal:'回读报告',expect:'推荐乙'}]});
+        steps:[{goal:'比较两份方案',expect:'核实两份数据',proof:'source'},{goal:'回读报告',expect:'报告结论符合数据',proof:'artifact'}]});
       if(order[count]) return {kind:'approval',tool:'zy_read',input:order[count]};
       return {kind:'text',text:'已提交任务'};
     }
-    const commands=['sleep 4 && cat alpha.txt beta.txt','grep 推荐乙 draft.txt',
-      "test ! -e result.txt && grep -q Delta beta.txt && printf '推荐乙' > result.txt && cat result.txt"];
-    if(count===2 && !history.includes('一次检查失败')) return {kind:'text',text:'缺少纠偏事件'};
-    if(commands[count]) return {kind:'approval',tool:'bash',input:{command:commands[count],description:'合成校验'}};
+    const refs=new Map([...messages.map(m=>textOf(m.content)).join(' ').matchAll(/\[(\d+),"(?:artifact|source)","([^"]+)"\]/g)].map(m=>[m[2],+m[1]]));
+    const read=file_path=>['read',{file_path}];
+    const ops=[['glob',{pattern:'*.txt'}],read('alpha.txt'),read('beta.txt'),read('draft.txt'),
+      ['zy_verify',{decision:'revise',ref:refs.get('draft.txt'),change:'根据两份数据重写报告'}],
+      ['write',{file_path:'result.txt',content:'推荐乙'}],read('result.txt'),
+      ['zy_verify',{decision:'accept',checks:[
+        {step:1,refs:[refs.get('alpha.txt'),refs.get('beta.txt')],finding:'乙包含 Delta'},
+        {step:2,refs:[refs.get('result.txt')],finding:'报告推荐乙'}]}]];
+    if(ops[count]) return {kind:'approval',tool:ops[count][0],input:ops[count][1]};
     return {kind:'text',text:'已生成潮汐报告并读回推荐乙'};
   }
   if (userText.includes('请复核原对话') && userText.includes('合成验证'))
@@ -113,6 +118,7 @@ async function respond(req, res) {
   let body = {};
   try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.writeHead(400).end('bad json'); return; }
   const plan = decide(body);
+  if(process.env.MUSE_PLAN_TEST && plan.tool==='glob') await sleep(4000);
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
   sse(res, 'message_start', { message: { id: `msg_${Date.now()}`, type: 'message', role: 'assistant', model: body.model ?? 'deepseek-flash', content: [], usage: { input_tokens: 12, output_tokens: 1 } } });
   if (plan.kind === 'approval') {
