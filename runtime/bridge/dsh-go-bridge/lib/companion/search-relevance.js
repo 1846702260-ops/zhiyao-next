@@ -1,6 +1,6 @@
 // Preserve technical terms; use overlapping pairs for Chinese without requiring
 // a language model or sending the rest of the conversation to a search service.
-function terms(text) {
+export function terms(text) {
   const tokens=text.toLowerCase().match(/[a-z0-9]+|\p{Script=Han}+/gu)??[];
   return [...new Set(tokens.flatMap(t=>/^[a-z0-9]/.test(t)||t.length<3 ? [t] :
     Array.from({length:t.length-1},(_,i)=>t.slice(i,i+2))))];

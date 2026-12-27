@@ -2161,3 +2161,51 @@ test('only opted-in verified goal updates enter the versioned inbox and newer in
   await life.feedbackFeedItem(item.id, 'read');
   assert.equal((await life.getFeedItem(item.id)).pendingNotification, undefined);
 });
+
+test('a later same-day announcement updates one event and a previously unseen earlier report cannot roll it back',async()=>{
+  const store=createZyStore({home:tmp(),owner:'announcements'});
+  let hour=12;
+  const life=createZyLife({store,now:()=>Date.parse('2026-12-27T20:00Z'),generator:async()=>{
+    const url='https://example.org/news/'+hour;
+    const publishedAt='2026-12-27T'+hour+':21:42Z';
+    return {budgetUsed:2,items:[{title:'公告 '+hour,summary:'任务进展 '+hour,whyCreated:'持续追踪',
+      source:{url,publishedAt},entity:'one-event',newProgress:true,verification:'verified',
+      evidence:[{ref:url,official:true,quote:'A new milestone at '+hour,fingerprint:(hour+'').repeat(32),
+        publishedAt,fetchedAt:'2026-12-27T20:00Z'}]}]};
+  }});
+  await fundManual(life);
+  const [item]=(await life.explore({requestId:'start'})).items;
+  hour=18;
+  assert.equal((await life.explore({requestId:'finish'})).run.updated,1);
+  hour=13;
+  assert.equal((await life.explore({requestId:'late-arrival'})).run.updated,0);
+  const updated=await life.getFeedItem(item.id);
+  assert.equal(updated.eventVersion,2);
+  assert.equal(updated.source.url,'https://example.org/news/18');
+  assert.equal(updated.verification,'verified');
+  assert.equal((await life.listFeedItems()).items.length,1);
+});
+
+test('the newest real progress returns to page one and a like does not displace it',async()=>{
+  const store=createZyStore({home:tmp(),owner:'ordering'});
+  let clock=Date.parse('2026-12-27T20:00Z'), revision=0;
+  const life=createZyLife({store,now:()=>clock,generator:async()=>{
+    const entity=revision===1?'other':'original';
+    const url='https://example.org/'+entity;
+    return {budgetUsed:2,items:[{title:entity+' '+revision,summary:'progress milestone '+revision,whyCreated:'track',
+      source:{url,publishedAt:'2026-12-27'},entity,newProgress:revision===2,
+      evidence:[{ref:url,quote:'Progress stage '+revision,fingerprint:String(revision+1).repeat(64)}]}]};
+  }});
+  await fundManual(life);
+  const first=async()=> (await life.listFeedItems({limit:1})).items[0].id;
+  const [original]=(await life.explore({requestId:'original'})).items;
+  clock+=60000; revision++;
+  const [other]=(await life.explore({requestId:'other'})).items;
+  assert.equal(await first(),other.id);
+  clock+=60000; revision++;
+  await life.explore({requestId:'progress'});
+  assert.equal(await first(),original.id);
+  clock+=60000;
+  await life.feedbackFeedItem(other.id,'like');
+  assert.equal(await first(),original.id);
+});

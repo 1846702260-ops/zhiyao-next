@@ -14,6 +14,7 @@ export function privateAddress(href,inputs,fromPublicIndex=false){
 
 // A feed timestamp alone cannot turn an undated document into fresh news.
 export function confirmedDate(page,entry){
+  if (page.conflict) return null;
   if(!entry||entry.url!==page.url||new URL(entry.feed).origin!==new URL(page.url).origin)return page.publication??null;
   const stamp=Date.parse(entry.publishedAt);
   if(!Number.isFinite(stamp))return page.publication??null;

@@ -2,7 +2,17 @@
 
 基线为 E 的 cand/ec015-browser-b22，提交 4e3bd35e3d6241828e28cb693da13a23ab9fb7dc。分支 codex/muse-feed 继续使用原 zy-life 存储、调度、授权和原生 Work。未发布、未修改正式 Host，也未更改 Chat 或 Work 的默认模型。
 
-## 实测范围
+## 追测结果
+
+[七个追加对照样本](feed-article-replay.json) 来自独立临时 owner 存储、仓库生成器与服务、DSH 原生 HTTP 读取器、公开搜索和 Go DeepSeek V4.1 Flash 中档。测试适配器仅执行模型调用和用量记录，本组没有重跑原生 Work 或手机 UI。追加样本共 19 次模型调用，输入 31810、输出 17346 token。首次接入时两次 HTTP 400 未返回 usage，未计入上述用量。未查询账单。
+
+- 用同一条韦布望远镜指令复测。第一次读到无关空间站新闻，第二次拿到标题，最终结果引用了 [NASA 研究文章](https://science.nasa.gov/missions/webb/evidence-stacks-up-nasas-webb-details-some-of-first-stars-to-form/) 正文及 2026-12-18 发布字段，保留最早一批恒星的可能性表述。最终这轮 3 次调用，输入 5364、输出 2025 token。旧数据里的标题命中不作为最终核实依据。
+- 读取 [专题页](https://science.nasa.gov/mission/webb/) 两次，正文提取前 HTML 长 539047 和 539048 字符，原始 SHA-256 分别以 ee589f7e、b1fccc30 开头。正文、日期和候选链接指纹相同，均为 a9d3bb450cfd916da27ca3c8728a31a7a0f7885873aebd7ea1e990c066caeaf5。Feed 单文档上限为宿主字节上限与 1 MiB 中的较小值，其他受控读取仍为原上限。升级后老网页指纹可能触发一次重新检查。
+- 在同一个隔离存储中依次指定 [任务开始](https://www.nasa.gov/blogs/spacestation/2026/12/27/second-spacewalk-begins-to-replace-failed-pump-module/) 和 [任务完成](https://www.nasa.gov/blogs/spacestation/2026/12/27/spacewalkers-successfully-install-spare-pump-module/) 两份 NASA 原文。修复前长路径被误拦，修复后两个发布时刻为 2026-12-27 12:21:42 UTC 和 18:56:46 UTC。每轮由模型规划并生成，均未执行额外公共搜索。模型沿用同一事件标识，第二轮新增 0、更新 1。存储仅 1 张卡片，版本 2、历史 1 条、更新未读。两轮各 2 次调用，重放同一请求 ID 没有再调用模型。这是同日多公告实测，单 URL 改稿和倒序到达由回归数据覆盖。
+- 复验时在隔离 Host 信任目录中包含 https://science.nasa.gov/ 和 https://www.nasa.gov/ 。输入“跟踪韦布望远镜近期科学发现，解释发现的意义，来源以 NASA Science 官网为准，检索可使用英文，检查 https://science.nasa.gov/feed/ 里的相关条目。”同日回放使用同一个空白档案依次输入“我关注国际空间站 12 月 27 日更换泵模块的舱外活动。请仅根据这篇 NASA 博客正文核实这个阶段的行动和状态，给出时间和证据。检查该文章本身（web），无需搜索别处。”每次在末尾附上对应公告网址。外站更新会影响候选次序，测试不要求模型逐字相同。
+- 后端 137 项通过，含三篇 NASA 公开原文的联网检查。Flutter 36 项通过，另有需隔离 Host 的专项在本轮跳过。客户端能区分零新增与有更新，实质更新回到第一页，点赞不改变位置。静态分析通过。
+
+## 首轮实测范围
 
 在 Mint 的随机本地端口运行独立 DSH_HOME。使用 3081 同一 Go DeepSeek V4.1 Flash 路由的中档，测试授权器与回环转发器在隔离环境中限制调用。模型和公共网页实际联网，未向生产服务写入测试状态。MemOS 使用独立临时资料，未接入私人记忆。TLS 客户端使用临时证书及真实 DshConnection 和 ZyLifeApi。
 
@@ -45,6 +55,6 @@ tlsClient 来自 runtime/browser/test-tls.mjs。Flutter 的 feed_host_test 默�
 
 ## 边界及回滚
 
-- 真实 RSS 加速测试使用首次实读的指纹与已知初始信号，跨北京时间午夜连续 4 个到期轮次，每轮重开持久存储并重复 tick，模型调用和扣减均为 0。仅时钟加速，同日改稿、防回滚和故障注入使用受控数据。没有真实多日观察，也没有等到外站原文当天发生修订。
+- 真实 RSS 加速测试使用首次实读的指纹与已知初始信号，跨北京时间午夜连续 4 个到期轮次，每轮重开持久存储并重复 tick，模型调用和扣减均为 0。仅时钟加速，同一 URL 的同日改稿、防回滚和故障注入使用受控数据。没有真实多日观察，也没有等到外站原文当天发生修订。
 - 已核实、关联活跃目标的实质变化在用户开启标记后保存 eventKey 与版本。已读或关闭会清除待通知。未向系统推送，未验证 iOS 通知、后台刷新或真机手势。浏览器后备只给受限或空正文卡片提供待确认草稿，未替用户打开浏览器或登录。
 - 无需迁移正式数据库。回滚时停用候选的调度并确认在途任务已结束，保留 owner 存储快照，在独立工作树检出 B22。禁止覆盖正式数据或重发已受理的 requestId。未来合并前另行比较 E 的后续修复，保持本候选与打包分支独立。

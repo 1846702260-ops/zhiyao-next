@@ -1,0 +1,540 @@
+[
+  {
+    "case": "Webb: unrelated first reads",
+    "at": "2026-12-27T19:07:11.281Z",
+    "calls": 3,
+    "input": 5531,
+    "output": 3728,
+    "ms": 41062,
+    "created": 1,
+    "updated": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 4824
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 312
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 128
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 130
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1102,
+        "items": 6,
+        "url": "https://science.nasa.gov/feed/"
+      },
+      {
+        "step": "checkSource",
+        "ok": false,
+        "ms": 802,
+        "items": 0,
+        "failure": "cross-origin"
+      },
+      {
+        "step": "refine",
+        "ms": 6422
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 300
+      },
+      {
+        "step": "refineSearch",
+        "ok": false,
+        "count": 0,
+        "ms": 0,
+        "failure": ""
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 2248,
+        "items": 6,
+        "url": "https://science.nasa.gov/blogs/webb/feed/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 9678,
+        "ms": 2176,
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/spacewalkers-successfully-install-spare-pump-module/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 8660,
+        "ms": 1446,
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/second-spacewalk-begins-to-replace-failed-pump-module/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 9683,
+        "ms": 1345,
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/astronauts-prep-for-spacewalk-to-continue-thermal-repairs/"
+      },
+      {
+        "step": "compose",
+        "ms": 17004,
+        "candidates": 3
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://science.nasa.gov/blogs/webb/2026/08/04/webb-unravels-small-cosmic-details-with-interferometry-observing-mode/",
+        "version": 1,
+        "entity": "webb-aperture-masking-interferometry",
+        "unreadUpdate": false,
+        "revisions": 0,
+        "date": null,
+        "recordedStatus": "unverified",
+        "sha256": null,
+        "quoteSample": ""
+      }
+    ]
+  },
+  {
+    "case": "Webb: headline only",
+    "at": "2026-12-27T19:08:34.562Z",
+    "calls": 3,
+    "input": 5191,
+    "output": 4550,
+    "ms": 38650,
+    "created": 2,
+    "updated": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 4966
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 286
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 126
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 127
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 2133,
+        "items": 6,
+        "url": "https://science.nasa.gov/feed/"
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1427,
+        "items": 6,
+        "url": "https://science.nasa.gov/mission/webb/"
+      },
+      {
+        "step": "refine",
+        "ms": 8907
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 275
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 125
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 14000,
+        "ms": 1387,
+        "url": "https://science.nasa.gov/missions/webb/evidence-stacks-up-nasas-webb-details-some-of-first-stars-to-form/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 14000,
+        "ms": 0,
+        "url": "https://science.nasa.gov/mission/webb/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 7898,
+        "ms": 2016,
+        "url": "https://www.nasa.gov/image-article/webb-reveals-new-details-in-supernova-remnant/"
+      },
+      {
+        "step": "compose",
+        "ms": 12623,
+        "candidates": 2
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://science.nasa.gov/missions/webb/evidence-stacks-up-nasas-webb-details-some-of-first-stars-to-form/",
+        "version": 1,
+        "entity": "jwst-first-stars-evidence-2026",
+        "unreadUpdate": false,
+        "revisions": 0,
+        "date": "2026-12-18T00:00:00.000Z",
+        "recordedStatus": "verified",
+        "sha256": "7cb149ad49c7615e62dcc67bd00ecebda489af63b36ea681c9bec9fb9dc14413",
+        "quoteSample": "Evidence Stacks Up: NASA’s Webb Details Some of First Stars to Form"
+      },
+      {
+        "url": "https://www.nasa.gov/image-article/webb-reveals-new-details-in-supernova-remnant/",
+        "version": 1,
+        "entity": "jwst-cas-a-supernova-remnant-2026",
+        "unreadUpdate": false,
+        "revisions": 0,
+        "date": null,
+        "recordedStatus": "unverified",
+        "sha256": "d4f0ccb1e7b767d5290bbb1437c6386e89c3b329862cf27b6c75e643cb224525",
+        "quoteSample": "Webb Reveals New Details in Supernova Remnant - NASA"
+      }
+    ]
+  },
+  {
+    "case": "Webb: article body",
+    "at": "2026-12-27T19:10:01.828Z",
+    "calls": 3,
+    "input": 5364,
+    "output": 2025,
+    "ms": 25002,
+    "created": 1,
+    "updated": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 3174
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 304
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 136
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 5,
+        "ms": 125
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1780,
+        "items": 6,
+        "url": "https://science.nasa.gov/feed/"
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1465,
+        "items": 6,
+        "url": "https://science.nasa.gov/mission/webb/"
+      },
+      {
+        "step": "refine",
+        "ms": 5088
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 288
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 129
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 8661,
+        "ms": 0,
+        "url": "https://science.nasa.gov/mission/webb/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 10656,
+        "ms": 1346,
+        "url": "https://science.nasa.gov/missions/webb/evidence-stacks-up-nasas-webb-details-some-of-first-stars-to-form/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 6400,
+        "ms": 1370,
+        "url": "https://science.nasa.gov/missions/hubble/nasas-hubble-telescope-spots-host-star-stripping-planets-atmosphere/"
+      },
+      {
+        "step": "compose",
+        "ms": 5542,
+        "candidates": 1
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://science.nasa.gov/missions/webb/evidence-stacks-up-nasas-webb-details-some-of-first-stars-to-form/",
+        "version": 1,
+        "entity": "webb-pristine-population-iii-stars-hebe",
+        "unreadUpdate": false,
+        "revisions": 0,
+        "date": "2026-12-18T00:00:00.000Z",
+        "recordedStatus": "verified",
+        "sha256": "862a3c54d6cf3a1d70e9ad4b529276628ee4b02e5e315b4a6db474b60a12038e",
+        "quoteSample": "NASA’s James Webb Space Telescope may have provided the first look at some"
+      }
+    ]
+  },
+  {
+    "case": "Start URL: false rejection",
+    "at": "2026-12-27T19:11:46.592Z",
+    "calls": 3,
+    "input": 5845,
+    "output": 1796,
+    "ms": 19638,
+    "created": 0,
+    "updated": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 9428
+      },
+      {
+        "step": "checkSource",
+        "ok": false,
+        "failure": "private-or-invalid-address"
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 307
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 121
+      },
+      {
+        "step": "checkSource",
+        "ok": false,
+        "failure": "private-or-invalid-address"
+      },
+      {
+        "step": "refine",
+        "ms": 4068
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 6614,
+        "ms": 377
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 7956,
+        "ms": 1566
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 5394,
+        "ms": 273
+      },
+      {
+        "step": "compose",
+        "ms": 2084,
+        "candidates": 0
+      }
+    ],
+    "cards": []
+  },
+  {
+    "case": "Finish URL: false rejection",
+    "at": "2026-12-27T19:12:06.238Z",
+    "calls": 3,
+    "input": 4143,
+    "output": 1027,
+    "ms": 12397,
+    "created": 0,
+    "updated": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 4624
+      },
+      {
+        "step": "checkSource",
+        "ok": false,
+        "failure": "private-or-invalid-address"
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 284
+      },
+      {
+        "step": "checkSource",
+        "ok": false,
+        "failure": "private-or-invalid-address"
+      },
+      {
+        "step": "refine",
+        "ms": 4361
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 5118,
+        "ms": 333
+      },
+      {
+        "step": "compose",
+        "ms": 2791,
+        "candidates": 0
+      }
+    ],
+    "cards": []
+  },
+  {
+    "case": "Same day: operation begins",
+    "at": "2026-12-27T19:13:07.863Z",
+    "calls": 2,
+    "input": 2663,
+    "output": 1270,
+    "ms": 16653,
+    "created": 1,
+    "updated": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 3590
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1482,
+        "items": 6,
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/second-spacewalk-begins-to-replace-failed-pump-module/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 1474,
+        "ms": 0,
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/second-spacewalk-begins-to-replace-failed-pump-module/"
+      },
+      {
+        "step": "compose",
+        "ms": 11547,
+        "candidates": 1
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/second-spacewalk-begins-to-replace-failed-pump-module/",
+        "version": 1,
+        "entity": "iss-us-spacewalk-103-pump-module-replacement",
+        "unreadUpdate": false,
+        "revisions": 0,
+        "date": "2026-12-27T12:21:42.000Z",
+        "recordedStatus": "verified",
+        "sha256": "f07fb67353cb4d684062916b1a8d434e67678da3a10a62dca663af84b376b310",
+        "quoteSample": "NASA astronaut Anil Menon and CSA (Canadian Space Agency) astronaut Joshua"
+      }
+    ]
+  },
+  {
+    "case": "Same day: operation completed",
+    "at": "2026-12-27T19:13:24.527Z",
+    "calls": 2,
+    "input": 3073,
+    "output": 2950,
+    "ms": 30505,
+    "created": 0,
+    "updated": 1,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 3952
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1471,
+        "items": 6,
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/spacewalkers-successfully-install-spare-pump-module/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 2474,
+        "ms": 0,
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/spacewalkers-successfully-install-spare-pump-module/"
+      },
+      {
+        "step": "compose",
+        "ms": 25069,
+        "candidates": 1
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/spacewalkers-successfully-install-spare-pump-module/",
+        "version": 2,
+        "entity": "iss-us-spacewalk-103-pump-module-replacement",
+        "unreadUpdate": true,
+        "revisions": 1,
+        "date": "2026-12-27T18:56:46.000Z",
+        "recordedStatus": "verified",
+        "sha256": "040d3812791f7b2c420edc3943cfccb25d0e13079c2e35063baf6c86d78c907a",
+        "quoteSample": "NASA astronaut Anil Menon and CSA (Canadian Space Agency) astronaut Joshua"
+      }
+    ]
+  }
+]

@@ -19,6 +19,8 @@
   "zyFeedExplore": "Explore now",
   "zyFeedExploring": "Exploring…",
   "zyFeedExploreDone": "Exploration finished with {n} new items",
+  "zyFeedExploreUpdated": "Exploration finished with {count} updated items",
+  "zyFeedExploreMixed": "Exploration finished with {created} new and {count} updated items",
   "zyFeedExploreEmpty": "Exploration finished with nothing new",
   "zyFeedExploreBusy": "An exploration is already running; check again soon",
   "zyFeedExploreFailed": "Exploration failed: {message}",

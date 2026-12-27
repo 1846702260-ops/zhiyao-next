@@ -24984,6 +24984,18 @@ abstract class L10n {
   /// **'探索完成，新增 {n} 条动态'**
   String zyFeedExploreDone(int n);
 
+  /// No description provided for @zyFeedExploreUpdated.
+  ///
+  /// In zh, this message translates to:
+  /// **'探索完成，更新了 {count} 条动态'**
+  String zyFeedExploreUpdated(int count);
+
+  /// No description provided for @zyFeedExploreMixed.
+  ///
+  /// In zh, this message translates to:
+  /// **'探索完成，新增 {created} 条，更新 {count} 条'**
+  String zyFeedExploreMixed(int created, int count);
+
   /// No description provided for @zyFeedExploreEmpty.
   ///
   /// In zh, this message translates to:

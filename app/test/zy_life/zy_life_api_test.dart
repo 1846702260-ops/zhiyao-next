@@ -118,8 +118,10 @@ void main() {
     first.dispose();
     final second = connect();
     addTearDown(second.dispose);
+    host.exploreUpdated = 1;
     final result = await second.read(zyLifeActionsProvider).exploreFeed();
     expect(result.run.id, 'recovered');
+    expect(result.run.updated, 1);
     expect(host.calls.map((c) => c.method), ['POST', 'GET']);
     expect(host.calls.last.query['requestId'], host.calls.first.body?['requestId']);
     expect(host.calls.first.body?.containsKey('authorizePaidModel'), false);

@@ -8329,6 +8329,25 @@
       }
     }
   },
+  "zyFeedExploreUpdated": "探索完成，更新了 {count} 条动态",
+  "@zyFeedExploreUpdated": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "zyFeedExploreMixed": "探索完成，新增 {created} 条，更新 {count} 条",
+  "@zyFeedExploreMixed": {
+    "placeholders": {
+      "created": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "zyFeedExploreEmpty": "探索完成，本轮没有新的动态",
   "zyFeedExploreBusy": "已有探索正在进行，请稍后再看",
   "zyFeedExploreFailed": "探索失败：{message}",

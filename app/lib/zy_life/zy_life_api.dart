@@ -333,6 +333,7 @@ class ZyExploreRun {
     required this.result,
     this.reason,
     this.produced = 0,
+    this.updated = 0,
     this.duplicates = 0,
     this.invalid = 0,
   });
@@ -343,6 +344,7 @@ class ZyExploreRun {
   final String result;
   final String? reason;
   final int produced;
+  final int updated;
   final int duplicates;
   final int invalid;
 }
@@ -540,6 +542,7 @@ class ZyLifeApi {
         result: _textOrNull(run?['result']) ?? 'ok',
         reason: _textOrNull(run?['reason']),
         produced: _int(run?['produced']),
+        updated: _int(run?['updated']),
         duplicates: _int(run?['duplicates']),
         invalid: _int(run?['invalid']),
       ),

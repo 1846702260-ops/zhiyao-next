@@ -13571,6 +13571,16 @@ class L10nZh extends L10n {
   }
 
   @override
+  String zyFeedExploreUpdated(int count) {
+    return '探索完成，更新了 $count 条动态';
+  }
+
+  @override
+  String zyFeedExploreMixed(int created, int count) {
+    return '探索完成，新增 $created 条，更新 $count 条';
+  }
+
+  @override
   String get zyFeedExploreEmpty => '探索完成，本轮没有新的动态';
 
   @override

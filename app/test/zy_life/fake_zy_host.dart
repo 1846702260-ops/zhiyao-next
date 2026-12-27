@@ -169,6 +169,7 @@ class FakeZyHost {
   bool catalogMissing = false;
   String catalogContract = 'zy-life/1';
   int? feedListErrorStatus;
+  int exploreUpdated = 0;
   bool exploreConflict = false;
   bool exploreFail = false;
   bool saveInstructionConflict = false;
@@ -213,11 +214,12 @@ class FakeZyHost {
 
   Future<void> _route(HttpRequest request, String method, String path, Map<String, dynamic>? body) async {
     const root = '/dsh-go/v1/zy';
-    if (!path.startsWith(root))
+    if (!path.startsWith(root)) {
       return _json(request, 404, {
         'v': 1,
         'error': {'code': 'route-not-found', 'message': 'not found'},
       });
+    }
     final sub = path.substring(root.length);
     if(sub=='/schedule'||sub=='/schedule/stop'||sub=='/schedule/resume'){
       return _json(request,200,{'v':1,'schedule':{
@@ -281,7 +283,7 @@ class FakeZyHost {
       return _json(request, 200, {
         'v': 1,
         'state': 'done',
-        'run': {'id': 'recovered', 'status': 'done', 'result': 'ok', 'produced': 1},
+        'run': {'id': 'recovered', 'status': 'done', 'result': 'ok', 'produced': 1, 'updated': exploreUpdated},
         'items': [],
         'deduplicated': true,
       });
@@ -314,7 +316,7 @@ class FakeZyHost {
       }
       return _json(request, 201, {
         'v': 1,
-        'run': {'id': 'run-0001', 'result': 'ok', 'produced': produced.length, 'duplicates': 0, 'invalid': 0},
+        'run': {'id': 'run-0001', 'result': 'ok', 'produced': produced.length, 'updated': exploreUpdated, 'duplicates': 0, 'invalid': 0},
         'items': produced,
         'deduplicated': false,
       });
@@ -324,11 +326,12 @@ class FakeZyHost {
       final id = Uri.decodeComponent(feedMatch.group(1)!);
       final action = feedMatch.group(2)!;
       final index = feedItems.indexWhere((item) => item['id'] == id);
-      if (index < 0)
+      if (index < 0) {
         return _json(request, 404, {
           'v': 1,
           'error': {'code': 'zy/not-found', 'message': '动态不存在'},
         });
+      }
       final item = feedItems[index];
       if (action == 'feedback') {
         final status = item['status'] as Map<String, dynamic>;
@@ -379,11 +382,12 @@ class FakeZyHost {
     if (ideaMatch != null && method == 'POST') {
       final id = Uri.decodeComponent(ideaMatch.group(1)!);
       final index = ideas.indexWhere((idea) => idea['id'] == id);
-      if (index < 0)
+      if (index < 0) {
         return _json(request, 404, {
           'v': 1,
           'error': {'code': 'zy/not-found', 'message': '点子不存在'},
         });
+      }
       final idea = ideas[index];
       _goalCounter += 1;
       final goal = sampleGoal(
@@ -425,11 +429,12 @@ class FakeZyHost {
       final id = Uri.decodeComponent(goalMatch.group(1)!);
       final action = goalMatch.group(2)!;
       final index = goals.indexWhere((goal) => goal['id'] == id);
-      if (index < 0)
+      if (index < 0) {
         return _json(request, 404, {
           'v': 1,
           'error': {'code': 'zy/not-found', 'message': '目标不存在'},
         });
+      }
       final goal = goals[index];
       switch (action) {
         case 'pause':

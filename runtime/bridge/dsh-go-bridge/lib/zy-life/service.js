@@ -861,7 +861,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         instruction: instructionText, instructionVersion, limitItems, researchBudget: copy(s.budget),
         existingKeys: doc.feedItems.map((i) => i.dedupeKey),
         previousDiscovery: doc.lastFeedDiscovery,
-        previousEvents: doc.feedItems.slice(0,16).map(i=>({entity:i.entity,url:i.source?.url,summary:i.summary.slice(0,140)})),
+        previousEvents: doc.feedItems.slice(0,16).map(i=>({entity:i.entity,url:i.source?.url,publishedAt:i.publishedAt,summary:i.summary.slice(0,140)})),
         existingTitles: doc.feedItems.slice(0, 30).map((i) => i.title),
         modelSelection: snapshotSelection,
         activeGoals, feedbackContext,
@@ -1116,7 +1116,8 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     if (status === 'discussed') items = items.filter((i) => i.status.discussed);
     if (read === true) items = items.filter((i) => i.status.read);
     if (read === false) items = items.filter((i) => !i.status.read);
-    const paged = page([...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)), { cursor, limit });
+    const meaningfulAt = item => item.lastMeaningfulChange ?? item.createdAt;
+    const paged = page([...items].sort((a,b)=>meaningfulAt(b).localeCompare(meaningfulAt(a))), {cursor,limit});
     return { items: paged.items.map(itemView), nextCursor: paged.nextCursor };
   }
 

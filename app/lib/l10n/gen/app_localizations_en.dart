@@ -14232,6 +14232,16 @@ class L10nEn extends L10n {
   }
 
   @override
+  String zyFeedExploreUpdated(int count) {
+    return 'Exploration finished with $count updated items';
+  }
+
+  @override
+  String zyFeedExploreMixed(int created, int count) {
+    return 'Exploration finished with $created new and $count updated items';
+  }
+
+  @override
   String get zyFeedExploreEmpty => 'Exploration finished with nothing new';
 
   @override

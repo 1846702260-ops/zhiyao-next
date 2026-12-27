@@ -174,6 +174,16 @@ void main() {
       expect(find.text('探索完成，本轮没有新的动态'), findsOneWidget);
     });
 
+    testWidgets('已有动态同日更新时显示更新数', (tester) async {
+      final host = _host = await FakeZyHost.inMemory();
+      host.exploreUpdated = 1;
+      host.newItemsOnExplore = 0;
+      await _pumpPage(tester, const FeedPage(), host: host);
+      await _tapKey(tester, 'home-feed-explore');
+      expect(find.text('探索完成，更新了 1 条动态'), findsOneWidget);
+      expect(find.text('探索完成，本轮没有新的动态'), findsNothing);
+    });
+
     testWidgets('探索冲突与探索失败分别给出明确提示', (tester) async {
       final host = _host = await FakeZyHost.inMemory();
       await _pumpPage(tester, const FeedPage(), host: host);
