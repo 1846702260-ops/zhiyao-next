@@ -81,3 +81,11 @@
 ## 5. 安全检查
 - 未修改 3081 任何配置/token/权限/模型/会话/MemOS/域名/allowedOrigins；未重启、未打包、未部署；仅只读文件与只读查询。
 - 诊断输出未记录 token/cookie/密码/无关聊天正文；文档仅保留 taskId/sessionId 前缀/时间/状态码。
+
+## 6. 二轮评审后修正（2026-12-28 03:3x，回应 GPT #8128399125）
+1. **正常发送/引用路径也传 `preserveSaved: true`**：`_sendToChat` 与 `_chatReference` 调用 `ensureMuseChatSession` 均保留旧 id，只有显式“新聊天”（drawer）会清 prefs 并递增 `_chatEpoch`；恢复结果回来时校验 `_chatEpoch`、`_pendingChatRestore` 与 `result.sessionId`，过期即丢弃；单飞期间重连/换代际标记 queued，旧结果结束后用新连接立即再恢复。新增真实发送入口测试：已保存 id 为非 Chat 会话时正常发送不创建新会话、prefs 不变。
+2. **删除猜测式锚点**：移除 `_pendingAnchorId` 与“取最后气泡”的 `_latestUserAnchorId`；只接受服务端 `originChatMessageId` 且必须与当前对话真实消息 id 精确相等（`u:<id>`/`<id>`）才绑定，否则停在活动区/顶部“任务记录”；新增 D 侧可选字段解析：`originChatMessageId/stateSeq/controlState/reviewState/deliveredMessageId/reviewBlockedReason`（均为可选、旧 Host 兼容）。
+3. **任务刷新单飞与单调合并**：`_refreshControlTasks` 单飞，期间请求排队并在结束后补一轮；`_mergeControlTask` 增加终态不可回退、`review=delivered` 不可回退、有 `stateSeq` 时按服务端序号单调；browser seq 保护仍保留。任务卡在 `review=blocked` 时显示“Chat 未收到最终回报（reason）”。
+4. **busy 不丢后续消息**：`send()` 在 `busy/_probing` 时记录 `_sendQueued`，当前发送 `_finishSend()` 后自动重入同一发送路径；附件/普通/控制三条路径共用，不引入第二 Agent/队列。
+5. **模型缓存**：显式模型与默认偏好分别缓存；偏好为空（跟随默认）时在同一代际首次使用会读取默认选择并校正会话旧显式选择，元数据读取失败不缓存；切代际/会话/偏好即失效。该场景的真实路由单测尚未补（属未验项）。
+6. 回归：`dart analyze` 改动 4 文件 No issues；`chat_recovery_test`（5 项）+ `muse_chat_session_test` + `muse_core_b_dispatch_test` + `muse_test` 共 31 项全部通过。

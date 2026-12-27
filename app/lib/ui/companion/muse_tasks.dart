@@ -126,6 +126,12 @@ class MuseTask {
     this.nativeTurn,
     this.nativeEndSeq,
     this.nativeRunning,
+    this.originChatMessageId,
+    this.stateSeq,
+    this.controlState,
+    this.reviewState,
+    this.deliveredMessageId,
+    this.reviewBlockedReason,
   });
 
   final BrowserState? browser;
@@ -155,6 +161,15 @@ class MuseTask {
   final int? nativeTurn;
   final int? nativeEndSeq;
   final bool? nativeRunning;
+
+  /// Optional D-side chat-control-native fields (all additive). Older hosts
+  /// omit them; never infer an anchor or review state when absent.
+  final String? originChatMessageId;
+  final int? stateSeq;
+  final String? controlState;
+  final String? reviewState;
+  final String? deliveredMessageId;
+  final String? reviewBlockedReason;
 
   bool get isTerminal =>
       status == MuseTaskStatus.completed || status == MuseTaskStatus.failed;
@@ -292,6 +307,33 @@ MuseTask _task(Map<String, dynamic> map) {
     nativeEndSeq = endSeq as int?;
     nativeRunning = running as bool?;
   }
+  const controlStates = {
+    'submitted',
+    'accepted',
+    'running',
+    'waiting_user',
+    'verifying',
+    'completed',
+    'failed',
+    'stopped',
+  };
+  const reviewStates = {'waiting', 'pending', 'queued', 'blocked', 'unconfirmed', 'failed', 'delivered'};
+  final rawOrigin = map['originChatMessageId'];
+  final originChatMessageId = rawOrigin is String && rawOrigin.isNotEmpty && rawOrigin.length <= 200
+      ? rawOrigin
+      : null;
+  final rawSeq = map['stateSeq'];
+  final stateSeq = rawSeq is int && rawSeq >= 0 ? rawSeq : null;
+  final rawControlState = map['controlState'];
+  final controlState = rawControlState is String && controlStates.contains(rawControlState) ? rawControlState : null;
+  final rawReviewState = map['reviewState'];
+  final reviewState = rawReviewState is String && reviewStates.contains(rawReviewState) ? rawReviewState : null;
+  final rawDelivered = map['deliveredMessageId'];
+  final deliveredMessageId = rawDelivered is String && rawDelivered.isNotEmpty ? rawDelivered : null;
+  final rawBlocked = map['reviewBlockedReason'] ?? (rawControl is Map ? rawControl['reviewBlockedReason'] : null);
+  final reviewBlockedReason = rawBlocked is String && rawBlocked.isNotEmpty && rawBlocked.length <= 200
+      ? rawBlocked
+      : null;
   return MuseTask(
     taskId: taskId,
     requestId: requestId,
@@ -310,6 +352,12 @@ MuseTask _task(Map<String, dynamic> map) {
     nativeTurn: nativeTurn,
     nativeEndSeq: nativeEndSeq,
     nativeRunning: nativeRunning,
+    originChatMessageId: originChatMessageId,
+    stateSeq: stateSeq,
+    controlState: controlState,
+    reviewState: reviewState,
+    deliveredMessageId: deliveredMessageId,
+    reviewBlockedReason: reviewBlockedReason,
   );
 }
 
@@ -640,11 +688,16 @@ class _ControlTaskCard extends ConsumerWidget {
         task.nativeRunning == true &&
         task.nativeEndSeq == null &&
         !task.isTerminal;
+    final review = task?.reviewState ?? task?.control?.review;
+    final blockedNote = task != null && review == 'blocked'
+        ? 'Chat 未收到最终回报${task.reviewBlockedReason == null ? '' : '（${task.reviewBlockedReason}）'}'
+        : null;
     return _TaskFrame(
       task: task,
       control: true,
       loading: task == null,
       failed: false,
+      note: blockedNote,
       actions: [
         if (task != null && task.browser != null)
           OutlinedButton.icon(
@@ -719,11 +772,13 @@ class _TaskFrame extends StatelessWidget {
     required this.loading,
     required this.failed,
     required this.actions,
+    this.note,
   });
   final MuseTask? task;
   final bool control;
   final bool loading;
   final bool failed;
+  final String? note;
   final List<Widget> actions;
 
   @override
@@ -759,6 +814,11 @@ class _TaskFrame extends StatelessWidget {
             if (task == null && loading)
               Text(l.musePending, style: TextStyle(color: colors.onSurfaceVariant)),
             if (failed) Text(l.museOffline),
+            if (note != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(note!, style: TextStyle(color: colors.error)),
+              ),
             if (!control && task?.summary != null) SelectableText(task!.summary!),
             if (!control && task?.detail != null) SelectableText(task!.detail!),
             const SizedBox(height: 6),

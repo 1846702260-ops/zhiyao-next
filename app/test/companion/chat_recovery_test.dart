@@ -4,6 +4,7 @@ import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/companion/muse_chat_session.dart';
@@ -169,6 +170,45 @@ void main() {
     await pumpFrames(tester);
     expect(find.text('RESTORED LINE'), findsOneWidget);
     expect((await SharedPreferences.getInstance()).getString(_chatKey), 'persisted-chat');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await host.close();
+  });
+
+  testWidgets('normal send with a mismatched saved id never creates a replacement Chat', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({_chatKey: 'work-session'});
+    final host = _FlakyHost();
+    host.projectionsById['work-session'] = SessionProjections(0, {'agentPreset': 'standard'});
+    final sender = FakeChatController(
+      'work-session',
+      const ChatState(loading: false, connection: DshConnectionState.connected),
+    );
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+        overrides: [
+          settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
+          activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
+          currentSessionProvider.overrideWith(() => FixedSession('project-A')),
+          chatProvider.overrideWith2((id) => sender),
+        ],
+      ),
+    );
+    await pumpFrames(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    await pumpFrames(tester);
+
+    await tester.enterText(find.byType(TextField), 'hello');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await pumpFrames(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    await pumpFrames(tester);
+
+    // The normal send path preserves the saved id: only an explicit new chat
+    // may create a replacement session.
+    expect(host.created, isEmpty);
+    expect((await SharedPreferences.getInstance()).getString(_chatKey), 'work-session');
     await tester.pumpWidget(const SizedBox.shrink());
     await host.close();
   });
