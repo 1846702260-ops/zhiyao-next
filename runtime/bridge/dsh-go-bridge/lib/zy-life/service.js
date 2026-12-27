@@ -2560,6 +2560,27 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return required.filter((c) => declared.includes(c));
   }
 
+  /** Owner target URLs that a file/browser card may legitimately use (idea text + cited feed evidence). */
+  function workTargetUrlsForEntity(doc, entity) {
+    const out = [];
+    const push = (value) => {
+      if (typeof value !== 'string') return;
+      for (const m of value.matchAll(/https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi)) {
+        const url = m[0].replace(/[.,;:!?'")\]}]+$/u, '');
+        if (/^https?:\/\//i.test(url) && !out.includes(url)) out.push(url);
+      }
+    };
+    push(entity?.description ?? '');
+    for (const ref of (Array.isArray(entity?.evidenceRefs) ? entity.evidenceRefs : [])) {
+      if (ref?.kind !== 'feed') continue;
+      const item = (doc.feedItems ?? []).find((f) => f.id === ref.id);
+      if (!item) continue;
+      push(item.source?.url ?? '');
+      for (const ev of (Array.isArray(item.evidence) ? item.evidence : [])) push(ev?.ref ?? '');
+    }
+    return out.slice(0, 6);
+  }
+
   function resolveGrowthSnapshotForDoc(doc, { kind, entity, nativeRequestId, at }) {
     const buildOrFail = (run, gm, subject) => {
       const snapshot = buildGrowthWorkSnapshot({
@@ -2717,10 +2738,23 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (requiresVerifiedChat && !chatRef) {
         fail('zy/chat-ref-required', 409, '后台自动生成的建议/目标新派 Work 必须绑定已验证的真实 companion Chat（保证结果回到原对话），已阻止派发', { kind, refId, reason: rejectedReason ?? 'no-chat-session' });
       }
+      const targetUrls = kind === 'idea' ? workTargetUrlsForEntity(doc, entity) : [];
       if (kind === 'idea') {
-        const unsupported = unsupportedCapabilitiesFor(workAdapter, entity);
-        if (unsupported.length > 0) {
-          fail('zy/work-capability-unavailable', 409, `当前委派 Work 仅支持只读公开研究路径，无法完成需要 ${unsupported.join('/')} 的交付（不会伪装为可执行）；可改为目标或保留为建议`, { unsupported, requiredCapabilities: copy(entity.requiredCapabilities ?? []) });
+        if (typeof workAdapter.preflightCapabilities === 'function') {
+          const preflight = workAdapter.preflightCapabilities({
+            requiredCapabilities: copy(entity.requiredCapabilities ?? []), targetUrls,
+            description: entity.description ?? '', title: entity.title ?? '',
+          });
+          if (preflight && preflight.ok !== true) {
+            fail('zy/work-capability-unavailable', 409, preflight.message ?? '当前 Work 适配器无法合法完成该点子（不会伪造结果）；可改为目标或保留为建议', {
+              reason: preflight.reason ?? 'capability-unavailable', requiredCapabilities: copy(entity.requiredCapabilities ?? []),
+            });
+          }
+        } else {
+          const unsupported = unsupportedCapabilitiesFor(workAdapter, entity);
+          if (unsupported.length > 0) {
+            fail('zy/work-capability-unavailable', 409, `当前委派 Work 无法满足能力：${unsupported.join('/')}（不会伪装为可执行）；可改为目标或保留为建议`, { unsupported, requiredCapabilities: copy(entity.requiredCapabilities ?? []) });
+          }
         }
       }
       const at = iso(now());
@@ -2757,6 +2791,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         ...(kind === 'idea' ? {
           requiredCapabilities: copy(entity.requiredCapabilities ?? []),
           proposalType: entity.proposalType ?? null,
+          targetUrls: copy(targetUrls),
         } : {}),
         ...(kind === 'idea' && entity.opportunityKey ? { opportunityKey: entity.opportunityKey } : {}),
         ...(growthSnapshot ? { growthSnapshot } : {}),
@@ -2794,6 +2829,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         ...(pre.link.growthSnapshot ? { growthSnapshot: pre.link.growthSnapshot } : {}),
         requireChatSession: pre.link.chatRequirement === 'verified-companion-chat',
         ...(Array.isArray(pre.link.requiredCapabilities) ? { requiredCapabilities: pre.link.requiredCapabilities } : {}),
+        ...(Array.isArray(pre.link.targetUrls) ? { targetUrls: pre.link.targetUrls } : {}),
       });
       if (!submitted || typeof submitted.taskId !== 'string' || submitted.taskId.length === 0) {
         dispatchError = Object.assign(new Error('EC0.13 任务适配未返回有效 taskId'), { code: 'zy/work-unavailable' });

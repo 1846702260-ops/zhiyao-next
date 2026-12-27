@@ -17,15 +17,16 @@ const signal = new AbortController().signal;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
 function ownerClient(routes = {}, opts = {}) {
-  const ctl = createControl(() => routes);
+  const ctl = createControl(() => routes, opts.getService ? { getService: opts.getService } : undefined);
   const agent = { id: opts.chatId ?? 'chat-native-1', session: {} };
   const exec = { agent, signal: opts.signal ?? signal };
   const claims = [];
   function claim(text, { principal = { kind: 'owner' }, rpcId } = {}) {
     ctl.end(agent.session);
     const rid = rpcId ?? `rpc-native-${claims.length + 1}`;
-    claims.push({ rid, text });
-    ctl.claim(agent, { source: { kind: 'user', rpcId: rid, principal }, content: [{ type: 'text', text }] }, claims.length);
+    const mid = opts.messageId ?? `msg-native-${claims.length + 1}`;
+    claims.push({ rid, mid, text });
+    ctl.claim(agent, { id: mid, source: { kind: 'user', rpcId: rid, principal }, content: [{ type: 'text', text }] }, claims.length);
   }
   return { claim, ctl, agent, exec, run: (args, web, tools, budget, reserve) => ctl.run(args, exec, reserve, web, budget, tools), claims };
 }
@@ -81,8 +82,9 @@ test('cross-turn owner continuation: prior owner URL authorizes read/browser dis
   }, web, null, {}, () => true);
   assert.ok(captured, `dispatched: ${String(res).slice(0, 120)}`);
   assert.deepEqual(captured.plan.urls, ['https://httpbin.org/links/5/0']);
-  assert.equal(captured.intent.currentEventId, sha('rpc-native-2'));
-  assert.deepEqual(captured.intent.ownerEventIds, [sha('rpc-native-1'), sha('rpc-native-2')]);
+  assert.equal(captured.intent.currentEventId, 'msg-native-2', 'native message id, not rpc hash');
+  assert.equal(captured.intent.ownerEventRef, sha('rpc-native-2'), 'rpc digest kept separately as ownerEventRef');
+  assert.deepEqual(captured.intent.ownerEventIds, ['msg-native-1', 'msg-native-2']);
   assert.equal(captured.intent.intentRevision, 2);
   assert.equal(captured.intent.targetRefs[0].url, 'https://httpbin.org/links/5/0');
   assert.equal(captured.intent.targetRefs[0].source, 'previous-owner-message');
@@ -104,7 +106,8 @@ test('cross-turn owner continuation: prior owner URL authorizes read/browser dis
   r.claim('继续');
   const reply = await r.run({ action: 'research', objective: '这份报告', criteria: '给出来源' }, web, null, {}, () => true);
   assert.equal(reply, '已开始后台分析');
-  assert.equal(researchInput.intent.currentEventId, sha('rpc-native-2'));
+  assert.equal(researchInput.intent.currentEventId, 'msg-native-2');
+  assert.equal(researchInput.intent.ownerEventRef, sha('rpc-native-2'));
   assert.equal(researchInput.intent.ownerEventIds.length, 2);
 });
 
@@ -118,7 +121,7 @@ test('external or guest text cannot supply owner authority; duplicate claims do 
   // Duplicate native claim on same turn (replay) must not append history / bump revision.
   const d = ownerClient();
   d.claim('看 https://example.org/a', { rpcId: 'same-rpc' });
-  d.ctl.claim(d.agent, { source: { kind: 'user', rpcId: 'same-rpc', principal: { kind: 'owner' } }, content: [{ type: 'text', text: '看 https://example.org/a' }] }, 1);
+  d.ctl.claim(d.agent, { id: 'msg-native-1', source: { kind: 'user', rpcId: 'same-rpc', principal: { kind: 'owner' } }, content: [{ type: 'text', text: '看 https://example.org/a' }] }, 1);
   d.claim('打开', { rpcId: 'next-rpc' });
   const caps = JSON.parse(await d.run({ action: 'capabilities' }, null, null, {}, undefined));
   assert.equal(caps.catalog.scope.intentRevision, 2, 'duplicate claim does not bump intent revision');
@@ -128,7 +131,8 @@ test('external or guest text cannot supply owner authority; duplicate claims do 
   d2.claim('看 https://example.org/a', { rpcId: 'r1' });
   d2.claim('打开');
   await d2.run({ action: 'standard-work', operation: 'workspace', objective: '看 https://example.org/a', criteria: '看页面', steps: [{ goal: '看', expect: '页面', proof: 'browser' }] }, null, null, {}, () => true);
-  assert.deepEqual(captured.intent.ownerEventIds, [sha('r1'), sha('rpc-native-2')]);
+  assert.deepEqual(captured.intent.ownerEventIds, ['msg-native-1', 'msg-native-2']);
+  assert.equal(captured.intent.ownerEventRef, sha('rpc-native-2'));
 });
 
 test('versioned capability catalog reflects live services, gaps, detail, and keeps legacy fields', async () => {
@@ -156,8 +160,14 @@ test('versioned capability catalog reflects live services, gaps, detail, and kee
   assert.equal(byId['browser-work'].availability.available, true);
   assert.equal(byId['memory-search'].availability.available, true);
   assert.equal(byId['read'].availability.available, true);
-  assert.equal(cat.skills.length, 0);
+  assert.equal(cat.skills.registry, 'unavailable');
+  assert.deepEqual(cat.skills.items, []);
+  assert.equal(cat.tools.registry, 'unavailable');
   assert.ok(cat.skillsNote.length > 0);
+  // availability.state distinguishes native-allowed / native-approval / budget-gated / unavailable.
+  assert.equal(byId['clock'].availability.state, 'native-allowed');
+  assert.equal(byId['standard-work'].availability.state, 'native-approval');
+  assert.equal(byId['search'].availability.state, 'budget-gated');
   // Detail on demand, including gaps.
   const detail = JSON.parse(await c.run({ action: 'capabilities', query: 'research' }, web, tools, budget, () => true));
   assert.equal(detail.catalog.detail.found, true);

@@ -469,7 +469,7 @@ export function apply(ctx, config) {
   // No task-index read, tool allowlist or permission override for manual Work.
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
     ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
-  const control = createControl(() => currentTasks);
+  const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name) });
   ctx.provide('zyControl', control);
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (ctx.get('agentPresets')?.presetForSession(agent.session) === 'dsh-go-companion')

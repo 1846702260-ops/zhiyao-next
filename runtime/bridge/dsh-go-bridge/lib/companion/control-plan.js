@@ -18,18 +18,28 @@ export function operationKey(tool,args,cwd) {
 }
 
 export function planTools(plan) {
-  if(plan.browserId)return [browserTool,'zy_verify'];
-  return ['read','glob','zy_verify',...(plan.steps.some(s=>s.proof==='artifact')?['write','edit']:[]),
-    ...(plan.steps.some(s=>s.proof==='web')?['web_fetch']:[])];
+  // Browser plans stay on the dedicated broker: only the controlled browser tool + verification.
+  if(plan?.browserId)return [browserTool,'zy_verify'];
+  // Non-browser plans keep the NATIVE Work tool set (native preset/permission/approval still
+  // apply). Proof types drive acceptance evidence only, never a narrowed action whitelist.
+  return null;
 }
 
 export function inScope(row,name,args) {
-  if(!planTools(row.plan).includes(name) || !args || args.host || args.sandbox_permissions) return false;
+  const plan=row?.plan;
+  if(!plan || !args || args.host || args.sandbox_permissions) return false;
   if(name==='zy_verify') return true;
-  if(name===browserTool)return args.action!=='open'||row.plan.urls.includes(args.url);
-  if(name==='web_fetch') return !!row.plan.urls?.includes(args.url);
+  if(plan.browserId){
+    if(name!==browserTool) return false;
+    return args.action!=='open'||plan.urls.includes(args.url);
+  }
+  // Non-browser plan: keep native tools; block browser tools (must use the controlled plan),
+  // non-owner web_fetch destinations, explicit host/sandbox overrides and out-of-cwd file paths.
+  if(name===browserTool || /browser/i.test(name)) return false;
+  if(name==='web_fetch') return !!plan.urls?.includes(args.url);
   if(name==='glob' && (typeof args.pattern!=='string'||/\.\.|[\\{}]|^\//.test(args.pattern))) return false;
-  const file=name==='glob'?args.path??'.':args.file_path;
+  const file=name==='glob'?(args.path??'.'):(typeof args.file_path==='string'?args.file_path:null);
+  if(file===null) return true;
   if(typeof file!=='string'||!file||file.includes('\0')) return false;
   const rel=relative(row.cwd,resolve(row.cwd,file));
   if(isAbsolute(rel)||rel.startsWith('..')) return false;
@@ -66,13 +76,13 @@ export function validatePlan(args,origin,budget={}) {
         deps.some(d=>!Number.isInteger(d)||d<1||d>i)) return error('依赖只能引用前面步骤的序号（从 1 开始）。');
     // New destinations are never taken from a model-authored checklist. They must appear in
     // the real owner text (current turn, or bounded previous owner messages for continuations).
-    const ownerAll=typeof origin.ownerCorpus==='string'&&origin.ownerCorpus?origin.ownerCorpus:(origin.text??'');
+    const ownerAll=typeof origin.authText==='string'&&origin.authText?origin.authText:(typeof origin.ownerCorpus==='string'&&origin.ownerCorpus?origin.ownerCorpus:(origin.text??''));
     for(const ref of (s.goal+' '+s.expect).match(/https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+|[\w.+-]+@[\w.-]+\.[a-z]+/gi)??[])
       if(!ownerAll.includes(ref) && !(origin.text??'').includes(ref)) return error('不得新增外部目标。');
     steps.push({goal:s.goal,expect:s.expect,proof,dependsOn:deps});
   }
   // Owner targets resolved from this turn or (for a short continuation) recent owner turns.
-  const urls=Array.isArray(origin.targetUrls)&&origin.targetUrls.length?origin.targetUrls:links(origin.text);
+  const urls=Array.isArray(origin.targetUrls)?origin.targetUrls:links(origin.text);
   if(steps.some(s=>s.proof==='browser') && (!urls.length||steps.some(s=>s.proof!=='browser')))
     return {error:'浏览器任务需要主人网址，全部步骤使用 browser 证据，不能混入文件工具。'};
   if(steps.some(s=>s.proof==='web')&&!urls.length) return {error:'网页核验需要主人提供网址，公开检索请先使用研究能力。'};

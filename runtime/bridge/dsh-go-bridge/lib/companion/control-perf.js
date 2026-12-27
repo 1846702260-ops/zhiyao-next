@@ -81,3 +81,31 @@ export function summarizeSamples(samples = []) {
     },
   };
 }
+
+/**
+ * Convert a real persisted native task row (createdAtMs / acceptedAtMs / terminalAtMs /
+ * receiptDeliveredAtMs or deliveredAt) into one stage sample. No synthetic timings are invented.
+ */
+export function sampleTaskRow(row = {}) {
+  const ms = (v) => (Number.isFinite(v) ? v : undefined);
+  const delivered = Number.isFinite(row.receiptDeliveredAtMs) ? row.receiptDeliveredAtMs
+    : (Number.isFinite(row.deliveredAt) ? row.deliveredAt : undefined);
+  return {
+    id: row.taskId,
+    receivedAt: ms(row.createdAtMs),
+    acceptedAt: ms(row.acceptedAtMs),
+    terminalAt: ms(row.terminalAtMs),
+    deliveredAt: ms(delivered),
+    ...(Number.isFinite(row.usage?.totalTokens) ? { totalTokens: row.usage.totalTokens } : {}),
+    ...(row.reviewMode ? { reviewMode: row.reviewMode } : {}),
+    cost: row.costClass ?? 'unknown',
+  };
+}
+
+/** Summarize real Chat-controlled task rows observed on this host (fixture or production). */
+export function summarizeTaskRows(rows = []) {
+  const samples = (Array.isArray(rows) ? rows : [])
+    .filter((r) => r && (r.research || r.standardWork))
+    .map(sampleTaskRow);
+  return summarizeSamples(samples);
+}
