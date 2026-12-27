@@ -60,6 +60,8 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
       // Independent background model for zy-life growth runs (provider/model only, never secrets).
       // null means "not configured" — growth runs must not fall back to the host default model.
       growthModelSelection: null,
+      // Ideas autonomous discovery is opt-in and off by default (does not inherit feed mode).
+      ideas: { enabled: false },
       nextRunAt: null,
       lastRunAt: null,
       lastResult: null,
@@ -68,6 +70,9 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
     runs: [],
     reservations: [],
     sources: [],
+    // Idea feedback preferences (topic-level rejections / more-like signals) and signal fingerprint.
+    ideaPreferences: { version: 0, rejectedTopics: [], moreLike: [] },
+    ideaSignal: { fingerprint: null, lastRunAt: null, lastSkipAt: null },
     idem: {},
     counters: { feed: 0, idea: 0, goal: 0, work: 0, run: 0, reservation: 0, source: 0 },
   };
@@ -85,6 +90,11 @@ function normalizeDoc(raw, { owner, now }) {
   doc.schedule.custom = { ...base.schedule.custom, ...(raw.schedule?.custom ?? {}) };
   doc.schedule.approvals = { ...base.schedule.approvals, ...(raw.schedule?.approvals ?? {}) };
   doc.schedule.runsToday = { ...base.schedule.runsToday, ...(raw.schedule?.runsToday ?? {}) };
+  doc.schedule.ideas = { enabled: false, ...(raw.schedule?.ideas ?? {}) };
+  doc.ideaPreferences = { ...base.ideaPreferences, ...(raw.ideaPreferences ?? {}) };
+  doc.ideaPreferences.rejectedTopics = Array.isArray(doc.ideaPreferences.rejectedTopics) ? doc.ideaPreferences.rejectedTopics : [];
+  doc.ideaPreferences.moreLike = Array.isArray(doc.ideaPreferences.moreLike) ? doc.ideaPreferences.moreLike : [];
+  doc.ideaSignal = { ...base.ideaSignal, ...(raw.ideaSignal ?? {}) };
   doc.counters = { ...base.counters, ...(raw.counters ?? {}) };
   for (const key of ['feedItems', 'ideas', 'goals', 'workLinks', 'runs', 'reservations', 'sources']) {
     if (!Array.isArray(doc[key])) doc[key] = [];

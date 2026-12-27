@@ -2,15 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/home_tabs_state.dart';
+import '../../state/work_session_source_state.dart';
 import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../community/community_widgets.dart' show communityDate;
 import '../theme/theme.dart';
+import 'growth_chat.dart';
 import 'growth_skeleton.dart';
 import 'zy_growth_widgets.dart';
 
-/// 点子：大标题 + 新增点子 + 开放式列表（细分割线）。
-/// 数据来自宿主 `/dsh-go/v1/zy/ideas`；空态与错误态按服务实际状态显示。
+String _t(BuildContext context, String zh, String en) =>
+    Localizations.localeOf(context).languageCode.startsWith('zh') ? zh : en;
+
+/// 点子：主人手记 + 知遥主动发现的可交付机会提案（自动发现 / 手动记下 / 来自动态）。
+/// 数据来自宿主 `/dsh-go/v1/zy/ideas`；点子只是提案，不是执行授权。
 class IdeasPage extends ConsumerStatefulWidget {
   const IdeasPage({super.key, this.onOpenLeft});
 
@@ -24,6 +30,7 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
   final _title = TextEditingController();
   final _busy = <String>{};
   bool _adding = false;
+  bool _discovering = false;
 
   @override
   void dispose() {
@@ -62,13 +69,238 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
     }
   }
 
+  void _showResult(ZyIdeaGenerateResult result) {
+    final count = result.ideas.length;
+    if (result.skipped == 'no-new-signal') {
+      showZySnack(context, _t(context, '暂时没有新的机会信号，保持安静', 'No new opportunity signal right now'));
+    } else if (count > 0) {
+      showZySnack(context, _t(context, '发现了 $count 条可以替你做的事', 'Found $count things I can do for you'));
+    } else if (result.suppressed > 0 || result.duplicates > 0) {
+      showZySnack(context, _t(context, '没有新的提案（已有相似或正在进行的任务）', 'No new proposals (similar or active work exists)'));
+    } else {
+      showZySnack(context, _t(context, '暂时没有值得占用你注意力的提议', 'Nothing worth your attention right now'));
+    }
+  }
+
+  Future<void> _discover() async {
+    if (_discovering) return;
+    setState(() => _discovering = true);
+    try {
+      final result = await ref.read(zyLifeActionsProvider).generateIdeas();
+      if (!mounted) return;
+      _showResult(result);
+    } on ZyLifeException catch (error) {
+      if (!mounted) return;
+      final message = switch (error.code) {
+        'zy/model-not-configured' => _t(context, '请先在动态设置中配置独立后台模型', 'Configure the independent background model first'),
+        'zy/model-unavailable' => _t(context, '后台模型不可用，请检查配置', 'Background model unavailable'),
+        'zy/model-budget-exhausted' => _t(context, '今日批准额度不足，至少需要 1 次调用', 'No approved model quota left (needs 1 call)'),
+        'zy/model-authorization-required' || 'zy/model-cost-unknown' => _t(context, '该后台模型需要本次显式授权', 'This background model needs explicit approval'),
+        _ => error.message,
+      };
+      showZySnack(context, message);
+    } catch (error) {
+      if (!mounted) return;
+      showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
+    } finally {
+      if (mounted) setState(() => _discovering = false);
+    }
+  }
+
+  Future<void> _moreLike(ZyIdea idea) async {
+    if (_busy.contains(idea.id)) return;
+    setState(() => _busy.add(idea.id));
+    try {
+      final actions = ref.read(zyLifeActionsProvider);
+      await actions.ideaFeedback(idea.id, 'more', expectedVersion: idea.proposalVersion);
+      final result = await actions.generateIdeas(seedIdeaId: idea.id);
+      if (!mounted) return;
+      _showResult(result);
+    } on ZyLifeException catch (error) {
+      if (!mounted) return;
+      showZySnack(context, error.message);
+    } catch (error) {
+      if (!mounted) return;
+      showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
+    } finally {
+      if (mounted) setState(() => _busy.remove(idea.id));
+    }
+  }
+
+  Future<void> _reject(ZyIdea idea) async {
+    if (_busy.contains(idea.id)) return;
+    final scope = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(_t(context, '不感兴趣的是？', 'Not interested in…?')),
+        children: [
+          SimpleDialogOption(
+            key: ValueKey('home-idea-reject-idea-${idea.id}'),
+            onPressed: () => Navigator.pop(ctx, 'idea'),
+            child: Text(_t(context, '只是这条建议', 'Just this suggestion')),
+          ),
+          SimpleDialogOption(
+            key: ValueKey('home-idea-reject-topic-${idea.id}'),
+            onPressed: () => Navigator.pop(ctx, 'topic'),
+            child: Text(_t(context, '不要再推荐这个主题', 'This topic in general')),
+          ),
+        ],
+      ),
+    );
+    if (scope == null || !mounted) return;
+    setState(() => _busy.add(idea.id));
+    try {
+      await ref.read(zyLifeActionsProvider).ideaFeedback(
+        idea.id,
+        'not-interested',
+        scope: scope,
+        expectedVersion: idea.proposalVersion,
+      );
+      if (!mounted) return;
+      showZySnack(context, _t(context, '已记录，之后少推荐类似内容', 'Noted; fewer suggestions like this'));
+    } catch (error) {
+      if (!mounted) return;
+      showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
+    } finally {
+      if (mounted) setState(() => _busy.remove(idea.id));
+    }
+  }
+
+  Future<void> _save(ZyIdea idea) async {
+    if (_busy.contains(idea.id)) return;
+    setState(() => _busy.add(idea.id));
+    try {
+      await ref.read(zyLifeActionsProvider).ideaFeedback(idea.id, 'save', expectedVersion: idea.proposalVersion);
+      if (!mounted) return;
+      showZySnack(context, _t(context, '已保存', 'Saved'));
+    } catch (error) {
+      if (!mounted) return;
+      showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
+    } finally {
+      if (mounted) setState(() => _busy.remove(idea.id));
+    }
+  }
+
+  Future<void> _discuss(ZyIdea idea) async {
+    if (_busy.contains(idea.id)) return;
+    setState(() => _busy.add(idea.id));
+    try {
+      final (:host, :chatId, :current) = await growthChat(ref);
+      final key = await ref.read(zyLifeActionsProvider).discussIdea(idea.id, chatId);
+      if (!current() || !mounted) return;
+      ref
+          .read(museChatOpenProvider.notifier)
+          .open(MuseChatOpenRequest(hostKey: host, chatSessionId: chatId, discussionKey: key));
+      ref.read(homeTabProvider.notifier).select(HomeTab.companion);
+    } catch (error) {
+      if (!mounted) return;
+      final msg = error is ZyLifeException && error.code == 'zy/chat-ref-rejected'
+          ? _t(context, '当前聊天会话无法验证，请重新连接后再讨论', 'Cannot verify the current chat session')
+          : zyActionErrorMessage(context, error);
+      showZySnack(context, context.l10n.zyActionFailed(msg));
+    } finally {
+      if (mounted) setState(() => _busy.remove(idea.id));
+    }
+  }
+
   Future<void> _toGoal(ZyIdea idea) async {
     if (_busy.contains(idea.id)) return;
     setState(() => _busy.add(idea.id));
     try {
-      await ref.read(zyLifeActionsProvider).ideaToGoal(idea.id);
+      await ref.read(zyLifeActionsProvider).ideaToGoal(idea.id, expectedVersion: idea.proposalVersion);
       if (!mounted) return;
-      showZySnack(context, context.l10n.zyIdeaToGoalDone);
+      final adjusted = idea.proposalType == 'goal-adjustment';
+      showZySnack(context, adjusted ? _t(context, '已更新现有目标', 'Updated the existing goal') : context.l10n.zyIdeaToGoalDone);
+    } catch (error) {
+      if (!mounted) return;
+      showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
+    } finally {
+      if (mounted) setState(() => _busy.remove(idea.id));
+    }
+  }
+
+  Future<void> _start(ZyIdea idea) async {
+    if (_busy.contains(idea.id)) return;
+    // Legacy manual/feed ideas keep the original one-tap "turn into goal" path.
+    if (idea.sourceKind != 'assistant' && idea.proposalType == null) {
+      await _toGoal(idea);
+      return;
+    }
+    final knowsChat = idea.proposalType == 'work' || idea.proposalType == 'chat' || idea.proposalType == null;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_t(context, '确认开始做？', 'Start working on this?')),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(idea.title, style: Theme.of(ctx).textTheme.titleSmall),
+              if ((idea.deliverable ?? '').isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('${_t(context, '交付物：', 'Deliverable: ')}${idea.deliverable}'),
+              ],
+              if ((idea.firstStep ?? '').isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text('${_t(context, '第一步：', 'First step: ')}${idea.firstStep}'),
+              ],
+              const SizedBox(height: 10),
+              Text(
+                knowsChat
+                    ? _t(context, '确认后交给现有 Work 执行；使用已批准的后台模型与共享额度，结果回原会话。不会自动执行外发、购买或删除。',
+                        'Handed to existing Work after confirmation, using the approved background model/quota; the result returns to the original chat. No outbound/purchase/delete happens automatically.')
+                    : _t(context, '确认后转为目标或调整现有目标，不自动派发任务。',
+                        'Turns into a goal (or adjusts the existing goal); no Work is dispatched automatically.'),
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t(context, '取消', 'Cancel'))),
+          FilledButton(
+            key: const ValueKey('home-idea-confirm-start'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(_t(context, '确认', 'Confirm')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy.add(idea.id));
+    try {
+      final actions = ref.read(zyLifeActionsProvider);
+      if (knowsChat) {
+        String? chatId;
+        try {
+          final chat = await growthChat(ref);
+          if (chat.current()) chatId = chat.chatId;
+        } catch (_) {
+          chatId = null;
+        }
+        await actions.ideaToWork(idea.id, chatId: chatId, expectedVersion: idea.proposalVersion);
+        if (!mounted) return;
+        showZySnack(context, _t(context, '已提交给 Work，完成后回原会话', 'Sent to Work; the result returns to the original chat'));
+      } else {
+        await actions.ideaToGoal(idea.id, expectedVersion: idea.proposalVersion);
+        if (!mounted) return;
+        showZySnack(context, idea.proposalType == 'goal-adjustment'
+            ? _t(context, '已更新现有目标', 'Updated the existing goal')
+            : context.l10n.zyIdeaToGoalDone);
+      }
+    } on ZyLifeException catch (error) {
+      if (!mounted) return;
+      final msg = switch (error.code) {
+        'zy/idea-stale' => _t(context, '点子已更新，请刷新后再操作', 'This idea changed; refresh and try again'),
+        'zy/idea-archived' => _t(context, '该点子已归档', 'This idea is archived'),
+        'zy/idea-expired' => _t(context, '该点子已过期，请重新发现', 'This idea expired'),
+        'zy/idea-converting' => _t(context, '正在转换中，请稍候', 'Conversion in progress'),
+        'zy/work-unconfirmed' => _t(context, '任务受理状态待确认，请勿重复提交', 'Task acceptance is unconfirmed; do not resubmit'),
+        'zy/work-model-revoked' || 'zy/work-model-unavailable' => _t(context, '后台模型授权已变化，未发起任务', 'Background model authorization changed; no task was started'),
+        _ => error.message,
+      };
+      showZySnack(context, msg);
     } catch (error) {
       if (!mounted) return;
       showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
@@ -81,6 +313,7 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final theme = Theme.of(context);
+    final colors = DshColors.of(context);
     final async = ref.watch(zyIdeasProvider);
     final unavailable = async.hasError && !async.hasValue;
     return GrowthFrame(
@@ -104,6 +337,33 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
                 fallback: ZyLifeErrorView(error: async.error!, onRetry: _retry),
               )
             else ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      _t(context, '我想到了一些可以替你做的事', 'Some things I could do for you'),
+                      style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                  TextButton.icon(
+                    key: const ValueKey('home-ideas-discover'),
+                    onPressed: _discovering ? null : _discover,
+                    icon: _discovering
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.auto_awesome_outlined, size: 17),
+                    label: Text(_t(context, '为我发现', 'Find ideas')),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  _t(context, '自动发现、手动记下、来自动态三种来源；点子只是提案，确认后才会执行。',
+                      'Auto-discovered, noted by you, or from feed; ideas are proposals until you confirm.'),
+                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                ),
+              ),
               TextField(
                 key: const ValueKey('home-ideas-title'),
                 controller: _title,
@@ -147,6 +407,11 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
                       idea: idea,
                       busy: _busy.contains(idea.id),
                       onToGoal: () => _toGoal(idea),
+                      onStart: () => _start(idea),
+                      onMore: () => _moreLike(idea),
+                      onReject: () => _reject(idea),
+                      onSave: () => _save(idea),
+                      onDiscuss: () => _discuss(idea),
                     ),
                 ],
               ),
@@ -159,11 +424,25 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
 }
 
 class _IdeaRow extends StatelessWidget {
-  const _IdeaRow({required this.idea, required this.busy, required this.onToGoal});
+  const _IdeaRow({
+    required this.idea,
+    required this.busy,
+    required this.onToGoal,
+    required this.onStart,
+    required this.onMore,
+    required this.onReject,
+    required this.onSave,
+    required this.onDiscuss,
+  });
 
   final ZyIdea idea;
   final bool busy;
   final VoidCallback onToGoal;
+  final VoidCallback onStart;
+  final VoidCallback onMore;
+  final VoidCallback onReject;
+  final VoidCallback onSave;
+  final VoidCallback onDiscuss;
 
   @override
   Widget build(BuildContext context) {
@@ -172,11 +451,33 @@ class _IdeaRow extends StatelessWidget {
     final colors = DshColors.of(context);
     final converted = idea.status == 'converted';
     final archived = idea.status == 'archived';
+    final assistant = idea.sourceKind == 'assistant';
+    final legacy = !assistant && idea.proposalType == null;
     final convertedLabel = switch (idea.convertedKind) {
-      'goal' => l.zyIdeaConvertedGoal,
+      'goal' => idea.proposalType == 'goal-adjustment'
+          ? _t(context, '已更新目标', 'Goal updated')
+          : l.zyIdeaConvertedGoal,
       'work' => l.zyIdeaConvertedWork,
       _ => l.zyIdeaConverted,
     };
+    final feasibilityLabel = switch (idea.feasibility) {
+      'ready' => _t(context, '可直接做', 'Ready'),
+      'needs-input' => _t(context, '需补充资料', 'Needs input'),
+      'needs-permission' => _t(context, '需先授权', 'Needs permission'),
+      'unavailable' => _t(context, '暂不可用', 'Unavailable'),
+      _ => null,
+    };
+    final sourceLabel = assistant
+        ? _t(context, '知遥提议', 'From 知遥')
+        : idea.sourceKind == 'feed'
+            ? l.zyIdeaFromFeed
+            : null;
+    final actionStyle = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
+      minimumSize: const Size(0, 32),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: theme.textTheme.labelMedium,
+    );
     return Column(
       key: ValueKey('zy-idea-item-${idea.id}'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -191,7 +492,11 @@ class _IdeaRow extends StatelessWidget {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Icon(Icons.lightbulb_outline, size: 19, color: theme.colorScheme.primary),
+                    child: Icon(
+                      assistant ? Icons.auto_awesome_outlined : Icons.lightbulb_outline,
+                      size: 19,
+                      color: theme.colorScheme.primary,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -200,6 +505,15 @@ class _IdeaRow extends StatelessWidget {
                       children: [
                         Row(
                           children: [
+                            if (idea.unreadUpdate && !archived) ...[
+                              Container(
+                                key: ValueKey('home-idea-unread-${idea.id}'),
+                                width: 6,
+                                height: 6,
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(color: theme.colorScheme.primary, shape: BoxShape.circle),
+                              ),
+                            ],
                             Expanded(
                               child: Text(
                                 idea.title,
@@ -220,15 +534,50 @@ class _IdeaRow extends StatelessWidget {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             ZyTag(label: zyIdeaStatusLabel(l, idea.status)),
-                            if (idea.sourceKind == 'feed') ZyTag(label: l.zyIdeaFromFeed),
+                            if (sourceLabel != null) ZyTag(label: sourceLabel),
+                            if (assistant && (idea.category ?? '').isNotEmpty) ZyTag(label: idea.category!),
+                            if (assistant && feasibilityLabel != null) ZyTag(label: feasibilityLabel),
+                            if (idea.proposalVersion > 1) ZyTag(label: _t(context, '第 ${idea.proposalVersion} 版', 'v${idea.proposalVersion}')),
                           ],
                         ),
                         if (idea.description.trim().isNotEmpty) ...[
                           const SizedBox(height: 5),
                           Text(
                             idea.description,
+                            maxLines: assistant ? 4 : 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                        if (assistant && (idea.deliverable ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            '${_t(context, '交付：', 'Deliverable: ')}${idea.deliverable}',
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                        if (assistant && (idea.whyRelevant ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            '${_t(context, '为何适合：', 'Why you: ')}${idea.whyRelevant}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                        if (idea.resultSummary != null && idea.resultSummary!.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            '${_t(context, '结果：', 'Result: ')}${idea.resultSummary}',
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                        if (idea.capabilityGaps.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            _t(context, '缺少前置条件：', 'Needs first: ') + idea.capabilityGaps.join('、'),
                             style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
                           ),
                         ],
@@ -241,18 +590,75 @@ class _IdeaRow extends StatelessWidget {
                               style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
                             ),
                           )
-                        else if (!archived)
-                          TextButton.icon(
-                            key: ValueKey('home-idea-to-goal-${idea.id}'),
-                            onPressed: busy ? null : onToGoal,
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
-                              minimumSize: const Size(0, 32),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              textStyle: theme.textTheme.labelMedium,
+                        else if (archived)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Text(
+                              idea.feedbackDecision == 'rejected'
+                                  ? _t(context, '已标记不感兴趣', 'Marked not interested')
+                                  : l.zyIdeaStatusArchived,
+                              style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
                             ),
-                            icon: const Icon(Icons.flag_outlined, size: 16),
-                            label: Text(l.zyIdeaToGoal),
+                          )
+                        else
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 0,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (legacy)
+                                TextButton.icon(
+                                  key: ValueKey('home-idea-to-goal-${idea.id}'),
+                                  onPressed: busy ? null : onToGoal,
+                                  style: actionStyle,
+                                  icon: const Icon(Icons.flag_outlined, size: 16),
+                                  label: Text(l.zyIdeaToGoal),
+                                )
+                              else if (assistant) ...[
+                                TextButton.icon(
+                                  key: ValueKey('home-idea-start-${idea.id}'),
+                                  onPressed: busy ? null : onStart,
+                                  style: actionStyle,
+                                  icon: const Icon(Icons.play_arrow_outlined, size: 16),
+                                  label: Text(_t(context, '开始做', "Let's do it")),
+                                ),
+                                TextButton.icon(
+                                  key: ValueKey('home-idea-to-goal-${idea.id}'),
+                                  onPressed: busy ? null : onToGoal,
+                                  style: actionStyle,
+                                  icon: const Icon(Icons.flag_outlined, size: 16),
+                                  label: Text(_t(context, '转为目标', 'To goal')),
+                                ),
+                              ],
+                              if (assistant && idea.feedbackDecision != 'rejected') ...[
+                                TextButton(
+                                  key: ValueKey('home-idea-more-${idea.id}'),
+                                  onPressed: busy ? null : onMore,
+                                  style: actionStyle,
+                                  child: Text(_t(context, '更多类似', 'More like this')),
+                                ),
+                                TextButton(
+                                  key: ValueKey('home-idea-discuss-${idea.id}'),
+                                  onPressed: busy ? null : onDiscuss,
+                                  style: actionStyle,
+                                  child: Text(_t(context, '讨论', 'Discuss')),
+                                ),
+                                if (idea.feedbackDecision != 'saved')
+                                  TextButton(
+                                    key: ValueKey('home-idea-save-${idea.id}'),
+                                    onPressed: busy ? null : onSave,
+                                    style: actionStyle,
+                                    child: Text(_t(context, '保存', 'Save')),
+                                  ),
+                              ],
+                              if (assistant && idea.feedbackDecision != 'rejected')
+                                TextButton(
+                                  key: ValueKey('home-idea-reject-${idea.id}'),
+                                  onPressed: busy ? null : onReject,
+                                  style: actionStyle,
+                                  child: Text(_t(context, '不感兴趣', 'Not interested')),
+                                ),
+                            ],
                           ),
                       ],
                     ),

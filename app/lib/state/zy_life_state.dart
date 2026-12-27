@@ -248,11 +248,41 @@ class ZyLifeActions {
     return idea;
   }
 
-  Future<ZyGoal> ideaToGoal(String ideaId) async {
-    final goal = await _api.ideaToGoal(ideaId, requestId: newZyRequestId());
+  Future<ZyGoal> ideaToGoal(String ideaId, {int? expectedVersion}) async {
+    final goal = await _api.ideaToGoal(ideaId, requestId: newZyRequestId(), expectedVersion: expectedVersion);
     _ref.invalidate(zyIdeasProvider);
     _ref.invalidate(zyGoalsProvider);
     return goal;
+  }
+
+  Future<ZyIdeaGenerateResult> generateIdeas({String? intent, String? seedIdeaId}) async {
+    final result = await _api.generateIdeas(requestId: newZyRequestId(), intent: intent, seedIdeaId: seedIdeaId);
+    _ref.invalidate(zyIdeasProvider);
+    return result;
+  }
+
+  Future<ZyIdea> ideaFeedback(String ideaId, String action, {String? scope, String? reason, int? expectedVersion}) async {
+    final idea = await _api.ideaFeedback(ideaId, action, scope: scope, reason: reason, expectedVersion: expectedVersion);
+    _ref.invalidate(zyIdeasProvider);
+    return idea;
+  }
+
+  Future<String> discussIdea(String ideaId, String chatId) async {
+    final out = await _api.discussIdea(ideaId, chatId);
+    _ref.invalidate(zyIdeasProvider);
+    return out.key;
+  }
+
+  Future<String> ideaToWork(String ideaId, {String? chatId, int? expectedVersion}) async {
+    final taskId = await _api.ideaToWork(
+      ideaId,
+      requestId: newZyRequestId(),
+      chatSessionId: chatId,
+      expectedVersion: expectedVersion,
+    );
+    _ref.invalidate(zyIdeasProvider);
+    _ref.invalidate(zyGoalsProvider);
+    return taskId;
   }
 
   Future<ZyGoal> createGoal(String title, {String? category}) async {

@@ -13,6 +13,10 @@ import { loadRecentChatContext } from './chat-context.js';
 import { normalizeGrowthSelection, buildGrowthWorkSnapshot, growthSnapshotPolicy } from './model-adapter.js';
 import { verifyCompanionChatSession } from './chat-context.js';
 import { nativeWorkRequestId } from './work-adapter.js';
+import {
+  IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS,
+  opportunityKeyOf, buildIdeaSignalFingerprint, validateIdeaProposals, defaultIdeaCapabilities,
+} from './idea-engine.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -23,6 +27,10 @@ export const FEED_VERIFICATIONS = ['verified', 'unverified', 'rumor', 'corrected
 export const FEED_ACTIONS = ['read', 'like', 'dislike', 'discuss'];
 export const IDEA_STATUSES = ['open', 'adopted', 'parked', 'converted', 'archived'];
 export const IDEA_MANUAL_STATUSES = ['open', 'adopted', 'parked', 'archived'];
+export const IDEA_CONVERSION_STATES = ['idle', 'converting', 'converted', 'failed'];
+export const IDEA_EXPIRY_DAYS = 14;
+export const IDEA_SIGNAL_COOLDOWN_MINUTES = 360;
+export { IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS };
 export const GOAL_PHASES = ['active', 'paused', 'completed'];
 export const GOAL_STAGES = ['planned', 'in_progress', 'review', 'done', 'blocked'];
 export const SCHEDULE_MODES = ['off', 'eco', 'balanced', 'active', 'custom'];
@@ -285,6 +293,7 @@ function scheduleView(schedule, nowMs = Date.now()) {
     budget: copy(schedule.budget),
     custom: copy(schedule.custom),
     approvals: copy(schedule.approvals),
+    ideas: copy(schedule.ideas ?? { enabled: false }),
     effective: eff,
     nextRunAt: scheduled ? schedule.nextRunAt : null,
     lastRunAt: schedule.lastRunAt,
@@ -311,9 +320,18 @@ function withInstruction(view, instruction) {
  * @param {object|null} [opts.workAdapter]
  * @param {() => boolean} [opts.isForegroundBusy]
  */
-export function createZyLife({ store, now = Date.now, generator = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null, modelInspector = null, chatValidator = null } = {}) {
+export function createZyLife({ store, now = Date.now, generator = null, ideaGenerator = null, ideaCapabilities = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null, modelInspector = null, chatValidator = null } = {}) {
   if (!store) throw new Error('createZyLife requires a store');
-  let flight = null; // single-flight per owner: {token, requestId, runId, status, promise, controller, cancelRequested}
+  let flight = null; // single-flight per owner (feed explore & ideas generation share it)
+  const resolvedCapabilities = () => {
+    if (typeof ideaCapabilities === 'function') {
+      try { return ideaCapabilities(); } catch { /* fall through */ }
+    }
+    if (Array.isArray(ideaCapabilities)) return ideaCapabilities;
+    const caps = defaultIdeaCapabilities({ workAvailable: Boolean(workAdapter) });
+    // Without a host web context, chat/goals/work availability is still known locally.
+    return caps;
+  };
 
   /**
    * Validate a chatSessionId against real companion Chat sessions in this owner's DSH_HOME.
@@ -641,21 +659,21 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return changed;
   }
 
-  function recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason, nowMs, dueSlot = null }) {
+  function recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason, nowMs, dueSlot = null, runKind = 'explore', idemKind = 'explore' }) {
     doc.counters.run += 1;
     const runId = `run-${pad(doc.counters.run)}`;
     const at = iso(nowMs);
     const run = {
-      id: runId, kind: 'explore', trigger, status: 'done', result: 'skipped', reason,
+      id: runId, kind: runKind, trigger, status: 'done', result: 'skipped', reason,
       instructionVersion, dueSlot, requestId: requestId ?? null, startedAt: at, finishedAt: at,
       reservedUnits: 0, budgetUsed: 0, actualUnits: 0, produced: 0, duplicates: 0, invalid: 0,
       itemIds: [], updatedItemIds: [], usage: null,
     };
     doc.runs.unshift(run);
     doc.runs = doc.runs.slice(0, 200);
-    if (requestId) doc.idem[requestId] = { kind: 'explore', id: runId, at };
+    if (requestId) doc.idem[requestId] = { kind: idemKind, id: runId, at };
     if (trigger === 'schedule') {
-      doc.schedule.lastResult = { runId, result: 'skipped', reason, at };
+      doc.schedule.lastResult = { runId, kind: runKind, result: 'skipped', reason, at };
       doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
     }
     return { kind: 'skipped', run: copy(run), reason };
@@ -1180,6 +1198,8 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       relatedFeedId: relatedFeedId ?? null,
       chatSessionId: chatSessionId ?? null,
       convertedTo: null,
+      conversionState: 'idle',
+      proposalVersion: 1,
       discussed: false,
       createdAt: at,
       updatedAt: at,
@@ -1249,13 +1269,19 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     });
   }
 
-  async function listIdeas({ cursor, limit, status } = {}) {
+  async function listIdeas({ cursor, limit, status, source, category, unread } = {}) {
     const doc = await store.read();
     let ideas = doc.ideas;
     if (status !== undefined) {
       if (!IDEA_STATUSES.includes(status)) invalid(`status 必须是 ${IDEA_STATUSES.join('/')}`);
       ideas = ideas.filter((i) => i.status === status);
     }
+    if (source !== undefined) {
+      if (!['manual', 'feed', 'assistant', 'any'].includes(source)) invalid('source 必须是 manual/feed/assistant');
+      if (source !== 'any') ideas = ideas.filter((i) => (i.source?.kind ?? 'manual') === source);
+    }
+    if (category !== undefined) ideas = ideas.filter((i) => String(i.category ?? '') === String(category));
+    if (unread === true) ideas = ideas.filter((i) => i.unreadUpdate === true);
     const paged = page(ideas, { cursor, limit });
     return { items: paged.items.map(ideaView), nextCursor: paged.nextCursor };
   }
@@ -1314,7 +1340,27 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     };
   }
 
-  async function ideaToGoal(ideaId, { requestId, title, important = false, chatSessionId } = {}) {
+  /** Refuse clicks on archived/expired/rejected/stale/converting ideas with explicit codes. */
+  function ideaActionableInDoc(idea, { expectedVersion, at, allowConverting = false } = {}) {
+    if (expectedVersion !== undefined) {
+      const wanted = Number(expectedVersion);
+      const actual = Number(idea.proposalVersion ?? 1);
+      if (!Number.isFinite(wanted) || wanted !== actual) {
+        fail('zy/idea-stale', 409, '点子版本已变化，请刷新后再操作', { expectedVersion, actualVersion: actual });
+      }
+    }
+    if (idea.expiresAt) {
+      const expires = Date.parse(idea.expiresAt);
+      if (Number.isFinite(expires) && expires <= Date.parse(at)) {
+        fail('zy/idea-expired', 409, '该点子已过期，请重新生成', { expiresAt: idea.expiresAt });
+      }
+    }
+    if (idea.status === 'archived') fail('zy/idea-archived', 409, '该点子已归档，不能执行', { status: 'archived' });
+    if (idea.feedback?.decision === 'rejected') fail('zy/idea-rejected', 409, '该点子已标记不感兴趣，不能执行；可先撤销反馈', { decision: 'rejected' });
+    if (idea.conversionState === 'converting' && !allowConverting) fail('zy/idea-converting', 409, '该点子正在转换中，请等待结果', { conversionState: 'converting' });
+  }
+
+  async function ideaToGoal(ideaId, { requestId, title, important = false, chatSessionId, expectedVersion } = {}) {
     const resolvedChat = resolveChatRef(optionalChatRef(chatSessionId));
     const chatRef = resolvedChat.chatRef;
     return store.mutate((doc) => {
@@ -1333,12 +1379,33 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       }
       if (idea.convertedTo) conflict('该点子已转 Work，不能重复转目标');
       const at = iso(now());
+      ideaActionableInDoc(idea, { expectedVersion, at });
+      // Goal-improvement proposals adjust the EXISTING goal instead of creating a duplicate goal.
+      if (idea.proposalType === 'goal-adjustment' && idea.relatedGoalId) {
+        const goal = doc.goals.find((g) => g.id === idea.relatedGoalId);
+        if (!goal) fail('zy/idea-goal-missing', 409, '关联目标已不存在，请重新生成提案', { relatedGoalId: idea.relatedGoalId });
+        if (goal.phase === 'completed') fail('zy/idea-goal-closed', 409, '关联目标已完成，不能调整', { relatedGoalId: goal.id });
+        const nextStep = idea.firstStep || idea.deliverable || '';
+        if (nextStep) goal.nextStep = String(nextStep).slice(0, 500);
+        const note = `【目标改进·${idea.id}】${idea.description || idea.title}`.slice(0, 1000);
+        if (!goal.evidence.some((e) => e.kind === 'owner' && e.text === note)) {
+          addEvidenceTo(doc, goal, { text: note, kind: 'owner', source: { kind: 'idea', ideaId: idea.id } }, at);
+        }
+        goal.updatedAt = at;
+        idea.status = 'converted';
+        idea.convertedTo = { kind: 'goal', id: goal.id, adjustment: true };
+        idea.conversionState = 'converted';
+        idea.conversion = { kind: 'goal', goalId: goal.id, adjustment: true, requestId: requestId ?? null, at, proposalVersion: idea.proposalVersion ?? 1 };
+        idea.updatedAt = at;
+        if (requestId) doc.idem[requestId] = { kind: 'idea-to-goal', id: goal.id, at, adjusted: true };
+        return { goal: goalView(goal), deduplicated: false, adjusted: true };
+      }
       const relatedItem = idea.relatedFeedId ? doc.feedItems.find((i) => i.id === idea.relatedFeedId) : undefined;
       const goal = buildGoal(doc, {
         title: title !== undefined ? requireText(title, 'title', 140) : idea.title,
         description: idea.description ?? '',
-        category: 'other',
-        nextStep: '',
+        category: idea.category && idea.category !== 'general' ? String(idea.category).slice(0, 40) : 'other',
+        nextStep: idea.firstStep ? String(idea.firstStep).slice(0, 500) : '',
         important: important === true,
         source: { kind: 'idea', ideaId: idea.id, ...(idea.relatedFeedId ? { feedItemId: idea.relatedFeedId } : {}) },
         chatSessionId: chatRef ?? (idea.chatSessionId ? resolveChatRef(idea.chatSessionId).chatRef : null) ?? (relatedItem?.chatSessionId ? resolveChatRef(relatedItem.chatSessionId).chatRef : null),
@@ -1347,6 +1414,8 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       doc.goals.unshift(goal);
       idea.status = 'converted';
       idea.convertedTo = { kind: 'goal', id: goal.id };
+      idea.conversionState = 'converted';
+      idea.conversion = { kind: 'goal', goalId: goal.id, requestId: requestId ?? null, at, proposalVersion: idea.proposalVersion ?? 1 };
       idea.updatedAt = at;
       if (relatedItem && !relatedItem.linkedGoalIds.includes(goal.id)) { relatedItem.linkedGoalIds.push(goal.id); relatedItem.updatedAt = at; }
       if (requestId) doc.idem[requestId] = { kind: 'idea-to-goal', id: goal.id, at };
@@ -1354,12 +1423,661 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     });
   }
 
-  async function ideaToWork(ideaId, { requestId, chatSessionId } = {}) {
+  async function ideaToWork(ideaId, { requestId, chatSessionId, retry = false, expectedVersion } = {}) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') {
       unsupported('未配置 EC0.13 任务适配，无法交 Work');
     }
-    const idea = await getIdea(ideaId);
-    return submitWork({ kind: 'idea', refId: idea.id, title: idea.title, description: idea.description, requestId, chatSessionId });
+    // Do NOT pre-read the idea outside the mutation: conversion state is validated atomically
+    // inside submitWork so to-goal/to-work races can never both win.
+    const doc = await store.read();
+    const idea = doc.ideas.find((i) => i.id === ideaId);
+    if (!idea) notFound('点子不存在');
+    return submitWork({
+      kind: 'idea', refId: idea.id, title: idea.title, description: idea.description,
+      requestId, chatSessionId, retry, expectedVersion,
+    });
+  }
+
+  // ------------------------------------------------------------ ideas: opportunity discovery (P1)
+
+  function ideaPreferencesView(doc) {
+    const prefs = doc.ideaPreferences ?? { version: 0, rejectedTopics: [], moreLike: [] };
+    return {
+      version: prefs.version ?? 0,
+      rejectedTopics: (prefs.rejectedTopics ?? []).filter((t) => t && t.active !== false).map(copy),
+      moreLike: (prefs.moreLike ?? []).slice(0, 20).map(copy),
+    };
+  }
+
+  function activeTopicRejection(doc, proposal) {
+    const prefs = doc.ideaPreferences ?? { rejectedTopics: [] };
+    const keys = new Set([proposal.topicKey, normalizeKey(proposal.topic), normalizeKey(proposal.category)].filter(Boolean));
+    return (prefs.rejectedTopics ?? []).find((t) => t && t.active !== false && keys.has(normalizeKey(t.key))) ?? null;
+  }
+
+  function activeWorkConflict(doc, proposal) {
+    const ids = new Set(proposal.evidenceRefs.filter((r) => ['feed', 'goal', 'work', 'idea'].includes(r.kind)).map((r) => r.id));
+    for (const link of doc.workLinks) {
+      if (['completed', 'failed', 'cancelled'].includes(link.status)) continue;
+      if (link.opportunityKey && link.opportunityKey === proposal.opportunityKey) return link;
+      if (ids.has(link.refId)) return link;
+      if (link.kind === 'goal') {
+        const g = doc.goals.find((x) => x.id === link.refId);
+        if (g?.source?.feedItemId && ids.has(g.source.feedItemId)) return link;
+        if (g?.source?.ideaId && ids.has(g.source.ideaId)) return link;
+      }
+    }
+    return null;
+  }
+
+  function buildAssistantIdea(doc, proposal, { at, runId, modelSelection, costClass, trigger, seedIdeaId, intent }) {
+    doc.counters.idea += 1;
+    const feedRef = proposal.evidenceRefs.find((r) => r.kind === 'feed');
+    const feedItem = feedRef ? doc.feedItems.find((i) => i.id === feedRef.id) : null;
+    const goalRef = proposal.evidenceRefs.find((r) => r.kind === 'goal');
+    const seedIdea = seedIdeaId ? doc.ideas.find((i) => i.id === seedIdeaId) : null;
+    const relatedGoalId = proposal.relatedGoalId ?? (proposal.proposalType === 'goal-adjustment' ? (goalRef?.id ?? null) : null);
+    const idea = {
+      id: `idea-${pad(doc.counters.idea)}`,
+      title: proposal.title,
+      description: proposal.description,
+      source: {
+        kind: 'assistant',
+        ...(feedItem ? { feedItemId: feedItem.id, eventVersion: feedItem.eventVersion ?? 1 } : {}),
+      },
+      status: 'open',
+      relatedFeedId: feedItem ? feedItem.id : null,
+      relatedGoalId,
+      chatSessionId: seedIdea?.chatSessionId ?? null,
+      proposalVersion: 1,
+      proposalType: proposal.proposalType,
+      category: proposal.category,
+      topic: proposal.topic,
+      topicKey: proposal.topicKey,
+      opportunityKey: proposal.opportunityKey,
+      triggerKey: `${trigger}:${seedIdeaId ?? ''}:${String(intent ?? '').slice(0, 80)}`.slice(0, 160),
+      whyNow: proposal.whyNow,
+      whyRelevant: proposal.whyRelevant,
+      deliverable: proposal.deliverable,
+      firstStep: proposal.firstStep,
+      constraints: proposal.constraints,
+      requiredCapabilities: proposal.requiredCapabilities,
+      capabilityGaps: proposal.capabilityGaps,
+      evidenceRefs: proposal.evidenceRefs,
+      feasibility: proposal.feasibility,
+      score: proposal.score,
+      scoreBreakdown: proposal.scoreBreakdown,
+      generationRunId: runId,
+      generatedBy: { provider: modelSelection?.provider ?? null, model: modelSelection?.model ?? null, costClass: costClass ?? 'unknown' },
+      feedback: null,
+      conversionState: 'idle',
+      conversion: null,
+      convertedTo: null,
+      unreadUpdate: true,
+      discussed: false,
+      expiresAt: iso(Date.parse(at) + IDEA_EXPIRY_DAYS * 86400e3),
+      createdAt: at,
+      updatedAt: at,
+    };
+    return idea;
+  }
+
+  function currentCtxItems(ctx) {
+    return Array.isArray(ctx?.items) ? ctx.items.slice(0, 6) : [];
+  }
+
+  async function lookupIdeaGeneration(requestId) {
+    if (typeof requestId !== 'string' || !requestId || requestId.length > 120) invalid('缺少有效请求编号');
+    const doc = await store.read();
+    const seen = doc.idem[requestId];
+    if (seen?.kind !== 'ideas') {
+      const running = flight && flight.kind === 'ideas' && flight.requestId === requestId;
+      return { state: running ? 'running' : 'absent' };
+    }
+    const run = doc.runs.find((r) => r.id === seen.id);
+    if (!run) return { state: 'expired' };
+    const ids = new Set([...(run.itemIds ?? []), ...(run.updatedItemIds ?? [])]);
+    return {
+      state: run.status === 'running' ? 'running' : 'done',
+      run: copy(run),
+      ideas: doc.ideas.filter((i) => ids.has(i.id)).map(ideaView),
+      deduplicated: true,
+    };
+  }
+
+  /**
+   * Generate grounded idea proposals through the SAME approved background model and
+   * the SAME daily ledger/single-flight gate as Feed exploration. One model call per
+   * run (reserve 1 unit); unchanged signals are skipped without any model call.
+   */
+  async function generateIdeas({ requestId, trigger = 'manual', intent, seedIdeaId, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits } = {}) {
+    if (!ideaGenerator) unsupported('未配置点子机会发现能力，无法生成点子（不造假数据）');
+    if (requestId !== undefined && (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 120)) {
+      invalid('requestId 必须是 1..120 字符的字符串');
+    }
+    if (!['manual', 'schedule'].includes(trigger)) invalid('trigger 必须是 manual/schedule');
+    const cleanIntent = optionalText(intent, 'intent', 400);
+    if (seedIdeaId !== undefined && seedIdeaId !== null && (typeof seedIdeaId !== 'string' || seedIdeaId.length === 0 || seedIdeaId.length > 80)) invalid('seedIdeaId 非法');
+    if (flight) {
+      if (requestId && flight.requestId === requestId) return flight.promise;
+      if (trigger === 'schedule') {
+        return { ran: false, reason: 'in-flight', running: true, runId: flight.runId ?? null, requestId: flight.requestId ?? null, ideas: [] };
+      }
+      conflict('已有成长运行正在进行，请等待完成或先急停', { runId: flight.runId ?? null, status: flight.status ?? 'starting', requestId: flight.requestId ?? null });
+    }
+    const token = {};
+    flight = { token, kind: 'ideas', requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
+    const runPromise = generateIdeasInner({ requestId, trigger, intent: cleanIntent, seedIdeaId: seedIdeaId ?? null, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token });
+    const wrapped = runPromise.then(
+      (value) => { if (flight && flight.token === token) flight = null; return value; },
+      (error) => { if (flight && flight.token === token) flight = null; throw error; },
+    );
+    flight.promise = wrapped;
+    return wrapped;
+  }
+
+  async function generateIdeasInner({ requestId, trigger, intent, seedIdeaId, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token }) {
+    const startedAtMs = now();
+    const preRead = await store.read();
+    const rawSelection = preRead.schedule.growthModelSelection ?? null;
+    const rawSelectionKey = JSON.stringify(rawSelection);
+    let selectionInspection;
+    if (modelInspector && typeof modelInspector.inspect === 'function') {
+      try { selectionInspection = await modelInspector.inspect(rawSelection); }
+      catch (error) { selectionInspection = { configured: rawSelection !== null, selection: rawSelection, available: false, costClass: 'unknown', costSource: 'inspector-error', reason: `inspector-error: ${String(error?.message ?? error).slice(0, 120)}` }; }
+    } else if (typeof modelInspector === 'function') {
+      try { selectionInspection = await modelInspector(rawSelection); }
+      catch (error) { selectionInspection = { configured: rawSelection !== null, selection: rawSelection, available: false, costClass: 'unknown', costSource: 'inspector-error', reason: String(error?.message ?? error) }; }
+    } else {
+      selectionInspection = rawSelection
+        ? { configured: true, selection: rawSelection, available: true, costClass: 'free', costSource: 'unit-no-inspector', reason: null }
+        : { configured: false, selection: { provider: 'unit-isolated', model: 'mock-idea-generator' }, available: true, costClass: 'free', costSource: 'unit-no-inspector', reason: null, legacyDefault: true };
+    }
+    const strictModel = Boolean(modelInspector);
+    const pre = await store.mutate((doc) => {
+      reconcileRunsInDoc(doc, startedAtMs);
+      if (requestId && doc.idem[requestId]?.kind === 'ideas') {
+        const seen = doc.idem[requestId];
+        const run = doc.runs.find((r) => r.id === seen.id);
+        if (run) return { kind: 'idem', run: copy(run) };
+        fail('zy/run-expired', 409, '原点子生成明细已过期，未重新执行');
+      }
+      const s = doc.schedule;
+      if (s.emergencyStopped) {
+        if (trigger === 'schedule') return { kind: 'skipped-no-run', reason: 'emergency-stopped' };
+        conflict('紧急停止中，请先恢复后再生成点子');
+      }
+      if (JSON.stringify(s.growthModelSelection ?? null) !== rawSelectionKey) {
+        conflict('后台模型配置在预检期间变更，请重试', { reason: 'growth-model-changed' });
+      }
+      const nowMs = startedAtMs;
+      const instructionText = doc.feedInstruction.text || DEFAULT_FEED_INSTRUCTION;
+      const instructionVersion = doc.feedInstruction.version;
+      const eff = effectiveSchedule(s) ?? { maxItemsPerRun: 5 };
+      const limitItems = Number.isInteger(maxItems) && maxItems > 0 ? Math.min(maxItems, 5) : Math.min(3, eff.maxItemsPerRun ?? 3);
+      const today = localParts(nowMs).date;
+      const ledger = normalizeLedger(s.runsToday, today);
+      const costClass = strictModel ? (selectionInspection?.costClass ?? 'unknown') : 'free';
+      const snapshotSelection = strictModel ? (selectionInspection?.selection ?? null) : (selectionInspection?.selection ?? { provider: 'unit-isolated', model: 'mock-idea-generator' });
+      let dueSlot = null;
+      if (strictModel) {
+        if (selectionInspection?.configured !== true || !snapshotSelection?.provider || !snapshotSelection?.model) {
+          if (trigger === 'schedule') return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'growth-model-not-configured', nowMs, runKind: 'ideas', idemKind: 'ideas' });
+          fail('zy/model-not-configured', 409, '未配置独立后台模型 growthModelSelection，请先 PUT /schedule 设置（不会回退宿主默认模型）');
+        }
+        if (selectionInspection?.available !== true) {
+          const why = String(selectionInspection?.reason ?? 'unknown').slice(0, 120);
+          if (trigger === 'schedule') return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: `growth-model-unavailable:${why}`.slice(0, 120), nowMs, runKind: 'ideas', idemKind: 'ideas' });
+          fail('zy/model-unavailable', 409, `后台模型不可用：${why}`, { selection: snapshotSelection, reason: why });
+        }
+        if (trigger === 'manual' && approvalScope !== undefined &&
+          (approvalScope?.provider !== snapshotSelection.provider || approvalScope?.model !== snapshotSelection.model ||
+            approvalScope?.reasoningEffort !== snapshotSelection.reasoningEffort || approvalScope?.costClass !== costClass ||
+            approvalScope?.budgetUnits !== budgetUnits || !Number.isInteger(budgetUnits) || budgetUnits < 1 || budgetUnits > 3 ||
+            (approvedAdditionalUnits !== undefined && approvalScope?.approvedAdditionalUnits !== approvedAdditionalUnits))) {
+          fail('zy/approval-changed', 409, '后台模型、费率或额度已变化，请重新确认');
+        }
+        if (costClass === 'paid' || costClass === 'unknown') {
+          if (trigger === 'manual') {
+            const authorized = authorizePaidModel === true && (costClass === 'paid' || authorizeUnknownCost === true);
+            if (!authorized) {
+              const code = costClass === 'paid' ? 'zy/model-authorization-required' : 'zy/model-cost-unknown';
+              const msg = costClass === 'paid'
+                ? '该后台模型为付费/计量模型，需本次显式授权 authorizePaidModel=true（不会自动切换或降级到其它模型）'
+                : '该后台模型费用未知，需本次显式 authorizePaidModel=true 且 authorizeUnknownCost=true（不会自动切换模型）';
+              fail(code, 409, msg, { selection: snapshotSelection, costClass, costSource: selectionInspection?.costSource ?? null });
+            }
+          } else if (s.approvals?.paidModel !== true || s.approvals?.unattendedRun !== true || (costClass === 'unknown' && s.approvals?.unknownCost !== true)) {
+            return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: costClass === 'paid' ? 'paid-authorization-required' : 'unknown-cost-not-authorized', nowMs, runKind: 'ideas', idemKind: 'ideas' });
+          }
+        }
+      }
+      if (trigger === 'schedule') {
+        if (s.ideas?.enabled !== true) return { kind: 'skipped-no-run', reason: 'ideas-disabled' };
+        if (!strictModel && ideaGenerator.requiresPaidModel === true && s.approvals?.paidModel !== true) {
+          return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'paid-model-not-approved', nowMs, runKind: 'ideas', idemKind: 'ideas' });
+        }
+        dueSlot = typeof s.nextRunAt === 'string' ? s.nextRunAt : null;
+        if (!dueSlot || Number.isNaN(Date.parse(dueSlot))) return { kind: 'skipped-no-run', reason: 'no-slot' };
+        if (nowMs < Date.parse(dueSlot)) return { kind: 'skipped-no-run', reason: 'not-due' };
+        const fingerprint = buildIdeaSignalFingerprint(doc);
+        const lastAt = Date.parse(doc.ideaSignal?.lastRunAt ?? '');
+        const cooldownMs = (Number(doc.ideaSignal?.cooldownMinutes) > 0 ? Number(doc.ideaSignal.cooldownMinutes) : IDEA_SIGNAL_COOLDOWN_MINUTES) * 60e3;
+        if (!seedIdeaId && !intent && doc.ideaSignal?.fingerprint === fingerprint && Number.isFinite(lastAt) && nowMs - lastAt < cooldownMs) {
+          return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'no-new-signal', nowMs, dueSlot, runKind: 'ideas', idemKind: 'ideas' });
+        }
+      } else if (!strictModel && authorizePaidModel === false) {
+        conflict('未授权本次模型调用');
+      }
+      let seedIdea = null;
+      let seedRecord = null;
+      if (seedIdeaId) {
+        seedRecord = doc.ideas.find((i) => i.id === seedIdeaId);
+        if (!seedRecord) notFound('种子点子不存在');
+        seedIdea = { id: seedRecord.id, title: seedRecord.title, topic: seedRecord.topic ?? seedRecord.category ?? null, category: seedRecord.category ?? null, deliverable: seedRecord.deliverable ?? null };
+      }
+      if (approvedAdditionalUnits !== undefined) {
+        if (trigger !== 'manual') invalid('approvedAdditionalUnits 仅支持手动生成');
+        if (!Number.isInteger(approvedAdditionalUnits) || approvedAdditionalUnits < 1 || approvedAdditionalUnits > 30) invalid('approvedAdditionalUnits 必须是 1..30 的整数');
+        if (!requestId) invalid('手动追加额度需要 requestId 以便记入同一账本并防重放');
+        if (!ledger.additions.some((a) => a.requestId === requestId)) {
+          ledger.additions.push({ requestId, units: approvedAdditionalUnits, at: iso(nowMs), note: 'manual-explicit-approved-additional' });
+        }
+      }
+      const quota = modelQuota(s, ledger);
+      const perRunCap = Number.isInteger(budgetUnits) ? Math.max(1, Math.min(3, budgetUnits)) : 1;
+      const reservedUnits = Math.min(1, quota.remaining, perRunCap);
+      if (reservedUnits < 1) {
+        if (trigger === 'schedule') {
+          s.runsToday = ledger;
+          return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'model-budget-exhausted', nowMs, dueSlot, runKind: 'ideas', idemKind: 'ideas' });
+        }
+        fail('zy/model-budget-exhausted', 409,
+          `已批准模型额度不足：剩余 ${quota.remaining} 单位，最少需要 1 次模型调用（已批准 ${quota.limit}，已用 ${quota.consumed}，已预留 ${quota.reserved}）。如需追加请在本次请求显式声明 approvedAdditionalUnits（记入同一账本）。`,
+          { remaining: quota.remaining, limit: quota.limit, consumed: quota.consumed, reserved: quota.reserved, required: 1 });
+      }
+      doc.counters.run += 1;
+      const runId = `run-${pad(doc.counters.run)}`;
+      doc.counters.reservation = (doc.counters.reservation ?? 0) + 1;
+      const resvId = `resv-${pad(doc.counters.reservation)}`;
+      const startedAt = iso(nowMs);
+      const run = {
+        id: runId, kind: 'ideas', trigger, status: 'running', result: null, reason: null,
+        instructionVersion, dueSlot, requestId: requestId ?? null, startedAt, finishedAt: null,
+        reservedUnits, budgetUsed: 0, actualUnits: 0, produced: 0, updated: 0, duplicates: 0, invalid: 0, suppressed: 0,
+        candidateCount: 0, itemIds: [], updatedItemIds: [], budgetDate: ledger.date,
+        intent: intent || null, seedIdeaId: seedIdeaId ?? null, triggerKey: `${trigger}:${seedIdeaId ?? ''}:${String(intent ?? '').slice(0, 80)}`.slice(0, 160),
+        growthModel: { configured: Boolean(strictModel ? selectionInspection?.configured : true), selection: snapshotSelection, costClass, costSource: selectionInspection?.costSource ?? 'unit-no-inspector', legacyInspector: !strictModel },
+        authorization: trigger === 'manual'
+          ? (strictModel && costClass === 'paid' ? 'manual-explicit-paid' : strictModel && costClass === 'unknown' ? 'manual-explicit-unknown-cost' : 'manual-explicit-owner-request')
+          : (strictModel && costClass === 'paid' ? 'unattended-approved-paid' : strictModel && costClass === 'unknown' ? 'unattended-approved-unknown-cost' : 'unattended-schedule-approved'),
+        usage: null,
+      };
+      doc.runs.unshift(run);
+      doc.runs = doc.runs.slice(0, 200);
+      doc.reservations = [{ id: resvId, runId, at: startedAt, trigger, budgetDate: ledger.date, reservedUnits, status: 'reserved', requestId: requestId ?? null }, ...(doc.reservations ?? [])].slice(0, 200);
+      ledger.reservedUnits += reservedUnits;
+      s.runsToday = ledger;
+      if (trigger === 'schedule') {
+        s.lastResult = { runId, kind: 'ideas', result: 'running', at: startedAt };
+        s.nextRunAt = computeNextRun(s, nowMs);
+      }
+      doc.activeRun = { runId, kind: 'ideas', trigger, startedAt, reservedUnits, requestId: requestId ?? null };
+      if (requestId) doc.idem[requestId] = { kind: 'ideas', id: runId, at: startedAt };
+
+      const allowedRefs = {};
+      const activeGoals = doc.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => {
+        allowedRefs[g.id] = { kind: 'goal', id: g.id, version: g.updatedAt ?? null, observedAt: g.updatedAt ?? null };
+        return { id: g.id, title: String(g.title ?? '').slice(0, 80), stage: g.stage, nextStep: String(g.nextStep ?? '').slice(0, 120) };
+      });
+      const tasks = doc.workLinks.slice(0, 8).map((l) => {
+        allowedRefs[l.id] = { kind: 'work', id: l.id, version: l.status, observedAt: l.updatedAt ?? null };
+        return { id: l.id, kind: l.kind, title: String(l.title ?? '').slice(0, 80), status: l.status };
+      });
+      const feedItems = doc.feedItems.filter((i) => i.verification === 'verified' || i.verification === 'corrected').slice(0, 8).map((i) => {
+        allowedRefs[i.id] = { kind: 'feed', id: i.id, version: i.eventVersion ?? 1, observedAt: i.updatedAt ?? null };
+        return { id: i.id, title: String(i.title ?? '').slice(0, 90), summary: String(i.summary ?? '').slice(0, 180), verification: i.verification, eventAt: i.eventAt ?? i.publishedAt ?? null, eventVersion: i.eventVersion ?? 1 };
+      });
+      const existingIdeas = doc.ideas.slice(0, 16).map((i) => {
+        allowedRefs[i.id] = { kind: 'idea', id: i.id, version: i.proposalVersion ?? 1, observedAt: i.updatedAt ?? null };
+        return { id: i.id, title: String(i.title ?? '').slice(0, 90), status: i.status, proposalVersion: i.proposalVersion ?? 1, opportunityKey: i.opportunityKey ?? null };
+      });
+      const prefs = doc.ideaPreferences ?? { version: 0, rejectedTopics: [], moreLike: [] };
+      const feedback = {
+        moreLike: (prefs.moreLike ?? []).slice(0, 5).map((x) => String(x.title ?? '').slice(0, 60)),
+        liked: (prefs.moreLike ?? []).slice(0, 5).map((x) => String(x.title ?? '').slice(0, 60)),
+        rejectedTopics: (prefs.rejectedTopics ?? []).filter((t) => t && t.active !== false).map((t) => t.key),
+        rejectedIdeas: doc.ideas.filter((i) => i.feedback?.decision === 'rejected').slice(0, 8).map((i) => i.opportunityKey ?? i.title),
+        discussed: doc.ideas.filter((i) => i.discussed).slice(0, 5).map((i) => String(i.title ?? '').slice(0, 60)),
+      };
+      return {
+        kind: 'run', run: copy(run), reservationId: resvId,
+        instruction: instructionText, instructionVersion, limitItems, researchBudget: copy(s.budget),
+        modelSelection: snapshotSelection, allowedRefs, activeGoals, tasks, feedItems, existingIdeas, feedback,
+        seedIdea, prefsVersion: prefs.version ?? 0, signalFingerprint: buildIdeaSignalFingerprint(doc),
+        capabilities: resolvedCapabilities(),
+      };
+    });
+
+    if (flight && flight.token === token) {
+      flight.runId = pre.run?.id ?? null;
+      flight.status = pre.kind === 'run' ? 'running' : pre.kind;
+    }
+    if (pre.kind === 'idem') {
+      const docNow = await store.read();
+      const ids = new Set([...(pre.run.itemIds ?? []), ...(pre.run.updatedItemIds ?? [])]);
+      return { run: pre.run, ideas: docNow.ideas.filter((i) => ids.has(i.id)).map(ideaView), deduplicated: true };
+    }
+    if (pre.kind === 'skipped') return { run: pre.run, ideas: [], skipped: pre.run.reason };
+    if (pre.kind === 'skipped-no-run') return { run: null, ideas: [], skipped: pre.reason };
+
+    // ---- recent real Chat context (read-only, bounded, degraded gracefully)
+    let recentContext = { available: false, items: [], evidenceIds: [], degradedReason: 'not-loaded' };
+    try {
+      const loader = typeof contextLoader === 'function' ? contextLoader : loadRecentChatContext;
+      const loaded = await loader({ home: dshHome, instruction: intent || pre.instruction, goals: pre.activeGoals, nowMs: startedAtMs });
+      if (loaded && Array.isArray(loaded.items)) {
+        recentContext = {
+          available: loaded.available === true,
+          items: loaded.items.slice(0, 6),
+          evidenceIds: Array.isArray(loaded.evidenceIds) ? loaded.evidenceIds.slice(0, 6) : loaded.items.map((i) => i.evidenceId).filter(Boolean),
+          degradedReason: loaded.degradedReason ?? null,
+        };
+      }
+    } catch (error) { recentContext = { available: false, items: [], evidenceIds: [], degradedReason: `loader-error: ${String(error?.message ?? error).slice(0, 140)}` }; }
+
+    const controller = new AbortController();
+    if (flight && flight.token === token) {
+      flight.controller = controller;
+      if (flight.cancelRequested) controller.abort(new Error('emergency-stop'));
+    }
+    let produced = null;
+    let failure = null;
+    try {
+      produced = await ideaGenerator({
+        instruction: pre.instruction, intent: intent || '', seedIdea: pre.seedIdea,
+        goals: pre.activeGoals, tasks: pre.tasks, feedItems: pre.feedItems,
+        recentContext: recentContext.items, contextAvailable: recentContext.available === true,
+        capabilities: pre.capabilities, allowedRefs: pre.allowedRefs, existingIdeas: pre.existingIdeas, feedback: pre.feedback,
+        modelSelection: pre.modelSelection, maxItems: pre.limitItems,
+        trigger, now: now(), nowIso: iso(now()), signal: controller.signal,
+        budgetUnits: pre.run.reservedUnits,
+        ...(pre.run.intent ? { intent: pre.run.intent } : {}),
+      });
+    } catch (error) { failure = error; }
+    const cancelledRequested = Boolean(flight && flight.token === token && flight.cancelRequested);
+    const usageFromError = failure ? normalizeUsage(failure?.zyUsage) : null;
+    const usageRecord = normalizeUsage(produced?.usage) ?? usageFromError;
+    const abortedBySignal = Boolean(failure && (failure?.name === 'AbortError' || failure?.code === 'ABORT_ERR' || failure?.zyUsage?.aborted === true || cancelledRequested || String(failure?.message ?? '').toLowerCase().includes('abort')));
+    let actualUnits;
+    let usageNote = null;
+    if (produced) {
+      actualUnits = Math.max(usageRecord?.calls ?? 0, Number.isFinite(produced.budgetUsed) ? produced.budgetUsed : (produced.calls ?? 1));
+    } else if (failure && abortedBySignal) {
+      actualUnits = usageRecord && Number.isFinite(usageRecord.calls) ? Math.max(0, usageRecord.calls) : pre.run.reservedUnits;
+      usageNote = 'aborted/cancelled; in-flight remote calls may still be billed; token usage may be partial or unknown';
+    } else if (usageRecord && Number.isFinite(usageRecord.calls)) {
+      actualUnits = Math.max(0, usageRecord.calls);
+    } else {
+      actualUnits = pre.run.reservedUnits;
+      usageNote = 'unknown usage after failure; conservative reserved upper bound applied';
+    }
+
+    return store.mutate((doc) => {
+      const run = doc.runs.find((r) => r.id === pre.run.id);
+      if (!run) notFound('运行记录丢失');
+      if (run.status !== 'running') {
+        const ids = new Set([...(run.itemIds ?? []), ...(run.updatedItemIds ?? [])]);
+        return { run: copy(run), ideas: doc.ideas.filter((i) => ids.has(i.id)).map(ideaView), deduplicated: true };
+      }
+      const at = iso(now());
+      const nowMs = Date.parse(at);
+      const cancelledFinal = Boolean(cancelledRequested || doc.schedule.emergencyStopped || run.cancelRequested === true);
+      const failedFinal = !cancelledFinal && !produced;
+      const rawProposals = produced && !cancelledFinal && Array.isArray(produced.proposals) ? produced.proposals : [];
+      const allowedCombined = { ...pre.allowedRefs };
+      for (const item of recentContext.items ?? []) {
+        if (item && typeof item.evidenceId === 'string' && item.evidenceId) {
+          allowedCombined[item.evidenceId] = { kind: 'chat', id: item.evidenceId, version: 1, observedAt: item.at ?? null };
+        }
+      }
+      for (const ref of (Array.isArray(produced?.memoryRefs) ? produced.memoryRefs : [])) {
+        if (ref && typeof ref.id === 'string' && typeof ref.kind === 'string') allowedCombined[ref.id] = ref;
+      }
+      const { accepted, rejected } = produced && !cancelledFinal && !failedFinal
+        ? validateIdeaProposals(rawProposals, {
+          allowedRefs: allowedCombined,
+          capabilities: pre.capabilities,
+          maxItems: pre.limitItems,
+          nowMs,
+          existingKeys: new Set(),
+        })
+        : { accepted: [], rejected: [] };
+      const rejectedCounts = {};
+      for (const r of rejected) rejectedCounts[r.reason] = (rejectedCounts[r.reason] ?? 0) + 1;
+      const created = [];
+      const updatedIdeas = [];
+      const updatedItemIds = [];
+      let duplicates = 0;
+      let suppressed = 0;
+      if (!cancelledFinal && !failedFinal && produced) {
+        for (const proposal of accepted) {
+          if (activeTopicRejection(doc, proposal)) {
+            suppressed += 1;
+            rejectedCounts['rejected-topic'] = (rejectedCounts['rejected-topic'] ?? 0) + 1;
+            continue;
+          }
+          const existing = doc.ideas.find((i) => i.opportunityKey === proposal.opportunityKey);
+          if (existing) {
+            if (existing.feedback?.decision === 'rejected') {
+              suppressed += 1;
+              rejectedCounts['rejected-idea'] = (rejectedCounts['rejected-idea'] ?? 0) + 1;
+              continue;
+            }
+            if (existing.convertedTo || existing.status === 'archived') {
+              duplicates += 1;
+              rejectedCounts['duplicate-existing'] = (rejectedCounts['duplicate-existing'] ?? 0) + 1;
+              continue;
+            }
+            if (activeWorkConflict(doc, proposal)) {
+              suppressed += 1;
+              rejectedCounts['active-work'] = (rejectedCounts['active-work'] ?? 0) + 1;
+              continue;
+            }
+            const oldRefs = new Set((existing.evidenceRefs ?? []).map((r) => `${r.kind}:${r.id}:${r.version}`));
+            const newRefs = proposal.evidenceRefs.filter((r) => !oldRefs.has(`${r.kind}:${r.id}:${r.version}`));
+            const changed = newRefs.length > 0 ||
+              existing.title !== proposal.title || existing.description !== proposal.description ||
+              existing.deliverable !== proposal.deliverable || existing.whyNow !== proposal.whyNow ||
+              existing.whyRelevant !== proposal.whyRelevant || existing.feasibility !== proposal.feasibility ||
+              existing.firstStep !== proposal.firstStep;
+            if (!changed) {
+              duplicates += 1;
+              rejectedCounts['duplicate-existing'] = (rejectedCounts['duplicate-existing'] ?? 0) + 1;
+              continue;
+            }
+            existing.proposalVersion = (existing.proposalVersion ?? 1) + 1;
+            existing.title = proposal.title;
+            existing.description = proposal.description;
+            existing.whyNow = proposal.whyNow;
+            existing.whyRelevant = proposal.whyRelevant;
+            existing.deliverable = proposal.deliverable;
+            existing.firstStep = proposal.firstStep;
+            existing.constraints = proposal.constraints;
+            existing.requiredCapabilities = proposal.requiredCapabilities;
+            existing.capabilityGaps = proposal.capabilityGaps;
+            existing.feasibility = proposal.feasibility;
+            existing.category = proposal.category;
+            existing.topic = proposal.topic;
+            existing.topicKey = proposal.topicKey;
+            existing.evidenceRefs = [...(existing.evidenceRefs ?? []), ...newRefs].slice(0, 12);
+            existing.score = proposal.score;
+            existing.scoreBreakdown = proposal.scoreBreakdown;
+            existing.generationRunId = run.id;
+            existing.unreadUpdate = true;
+            existing.updatedAt = at;
+            if (proposal.relatedGoalId) existing.relatedGoalId = proposal.relatedGoalId;
+            updatedIdeas.push(existing);
+            updatedItemIds.push(existing.id);
+            continue;
+          }
+          if (activeWorkConflict(doc, proposal)) {
+            suppressed += 1;
+            rejectedCounts['active-work'] = (rejectedCounts['active-work'] ?? 0) + 1;
+            continue;
+          }
+          const idea = buildAssistantIdea(doc, proposal, {
+            at, runId: run.id, modelSelection: pre.modelSelection, costClass: pre.run.growthModel.costClass,
+            trigger, seedIdeaId: pre.seedIdea?.id ?? null, intent: pre.run.intent,
+          });
+          doc.ideas.unshift(idea);
+          created.push(idea);
+        }
+      }
+
+      const finalResult = cancelledFinal ? 'cancelled' : failedFinal ? 'failed' : 'ok';
+      const finalReason = cancelledFinal
+        ? (doc.schedule.emergencyStopped ? 'emergency-stop' : 'aborted')
+        : failedFinal ? 'generator-error' : (created.length + updatedIdeas.length === 0 ? 'no-opportunities' : null);
+      const finalUnits = cancelledFinal && !(usageRecord && Number.isFinite(usageRecord.calls))
+        ? (pre.run.reservedUnits ?? 0)
+        : Math.max(0, actualUnits);
+      const finalUsage = usageRecord
+        ? { ...usageRecord, ...(cancelledFinal ? { aborted: true } : {}), ...(usageNote ? { usageNote } : {}) }
+        : (finalUnits > 0 ? { calls: finalUnits, tokensUnknown: true, ...(usageNote ? { usageNote } : {}) } : undefined);
+      const budgetDate = run.budgetDate ?? localParts(nowMs).date;
+      if (doc.schedule.runsToday?.date && doc.schedule.runsToday.date !== budgetDate) {
+        const todayLedger = normalizeLedger(doc.schedule.runsToday, localParts(nowMs).date);
+        todayLedger.modelUnits += finalUnits;
+        doc.schedule.runsToday = todayLedger;
+      } else {
+        const settledLedger = normalizeLedger(doc.schedule.runsToday, budgetDate);
+        settledLedger.reservedUnits = Math.max(0, settledLedger.reservedUnits - (run.reservedUnits ?? 0));
+        settledLedger.modelUnits = Math.max(0, settledLedger.modelUnits + finalUnits);
+        if (trigger === 'schedule' && finalResult === 'ok') settledLedger.count += 1;
+        doc.schedule.runsToday = settledLedger;
+      }
+      if (trigger === 'schedule') {
+        if (doc.schedule.emergencyStopped) doc.schedule.nextRunAt = null;
+        else if (!doc.schedule.nextRunAt) doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
+        doc.schedule.lastResult = { runId: run.id, kind: 'ideas', result: finalResult, reason: finalReason, produced: created.length + updatedIdeas.length, at };
+      }
+      if (finalResult === 'ok' || (produced && !failedFinal)) {
+        // Fingerprint reflects the state AFTER this run's cards/updates so an unchanged next
+        // tick skips without any model call (the signal that triggered this run is now consumed).
+        doc.ideaSignal = { ...(doc.ideaSignal ?? {}), fingerprint: buildIdeaSignalFingerprint(doc), lastRunAt: at, lastSkipAt: doc.ideaSignal?.lastSkipAt ?? null };
+      }
+      Object.assign(run, {
+        status: 'done', result: finalResult, reason: finalReason,
+        error: failure ? String(failure?.message ?? failure).slice(0, 300) : null,
+        finishedAt: at, budgetUsed: finalUnits, actualUnits: finalUnits,
+        produced: created.length, updated: updatedIdeas.length, duplicates, invalid: rejected.length, suppressed,
+        filtered: rejectedCounts, candidateCount: rawProposals.length,
+        itemIds: created.map((i) => i.id), updatedItemIds,
+        memory: produced?.memory ? copy(produced.memory) : null,
+        contextAvailable: recentContext.available === true,
+        contextEvidenceIds: recentContext.evidenceIds ?? [],
+        contextDegradedReason: recentContext.degradedReason ?? null,
+        latencyMs: nowMs - Date.parse(run.startedAt),
+        ...(finalUsage ? { usage: finalUsage } : {}),
+      });
+      const resv = (doc.reservations ?? []).find((r) => r.runId === run.id);
+      if (resv) {
+        Object.assign(resv, {
+          status: cancelledFinal ? 'cancelled' : failedFinal ? 'consumed-failed' : 'settled',
+          actualUnits: finalUnits,
+          inputTokens: finalUsage?.inputTokens ?? null,
+          outputTokens: finalUsage?.outputTokens ?? null,
+          totalTokens: finalUsage?.totalTokens ?? null,
+          settledAt: at,
+          ...(cancelledFinal ? { note: 'cancelled; in-flight remote calls may still be billed' } : {}),
+          ...(failedFinal && usageNote ? { note: usageNote } : {}),
+        });
+      }
+      if (doc.activeRun?.runId === run.id) doc.activeRun = null;
+      return { run: copy(run), ideas: [...created, ...updatedIdeas].map(ideaView), updatedIdeas: updatedIdeas.map((i) => i.id) };
+    });
+  }
+
+  async function feedbackIdea(id, { action, scope, reason, chatSessionId, expectedVersion, requestId } = {}) {
+    if (!IDEA_FEEDBACK_ACTIONS.includes(action)) invalid(`action 必须是 ${IDEA_FEEDBACK_ACTIONS.join('/')}`);
+    const resolvedChat = action === 'discuss' ? resolveChatRef(optionalChatRef(chatSessionId)) : { chatRef: null, rejectedReason: null };
+    if (action === 'discuss' && !resolvedChat.chatRef) {
+      fail('zy/chat-ref-rejected', 409, '当前聊天会话无法验证为真实 companion Chat，未绑定讨论', { reason: resolvedChat.rejectedReason ?? 'invalid-chat-session' });
+    }
+    const cleanReason = optionalText(reason, 'reason', 200);
+    return store.mutate((doc) => {
+      const idea = doc.ideas.find((i) => i.id === id);
+      if (!idea) notFound('点子不存在');
+      if (requestId) {
+        const seen = doc.idem[requestId];
+        if (seen && seen.kind === 'idea-feedback' && seen.id === id) {
+          return { idea: ideaView(idea), feedback: idea.feedback ? copy(idea.feedback) : null, preferences: ideaPreferencesView(doc), deduplicated: true };
+        }
+      }
+      if (expectedVersion !== undefined && Number(expectedVersion) !== Number(idea.proposalVersion ?? 1)) {
+        fail('zy/idea-stale', 409, '点子版本已变化，请刷新后再操作', { expectedVersion, actualVersion: idea.proposalVersion ?? 1 });
+      }
+      const at = iso(now());
+      const prefs = doc.ideaPreferences ?? { version: 0, rejectedTopics: [], moreLike: [] };
+      const topicKey = normalizeKey(idea.topicKey || idea.topic || idea.category || idea.title);
+      const prev = idea.feedback && typeof idea.feedback === 'object' ? idea.feedback : {};
+      const nextFeedback = { ...prev, version: (prev.version ?? 0) + 1, action, at };
+      if (cleanReason) nextFeedback.reason = cleanReason;
+      if (action === 'more') {
+        nextFeedback.decision = 'more';
+        const entry = { key: idea.opportunityKey ?? idea.id, title: String(idea.title ?? '').slice(0, 80), topicKey, at };
+        prefs.moreLike = [entry, ...(prefs.moreLike ?? []).filter((x) => x && x.key !== entry.key)].slice(0, 20);
+        prefs.version = (prefs.version ?? 0) + 1;
+      } else if (action === 'not-interested') {
+        nextFeedback.decision = 'rejected';
+        nextFeedback.scope = scope === 'topic' ? 'topic' : 'idea';
+        if (idea.status !== 'converted') idea.status = 'archived';
+        if (nextFeedback.scope === 'topic') {
+          const entry = { key: topicKey, topic: String(idea.topic ?? idea.category ?? '').slice(0, 40), ideaId: idea.id, at, active: true };
+          prefs.rejectedTopics = [entry, ...(prefs.rejectedTopics ?? []).filter((t) => t && normalizeKey(t.key) !== topicKey)].slice(0, 50);
+          prefs.version = (prefs.version ?? 0) + 1;
+        }
+      } else if (action === 'save') {
+        nextFeedback.decision = 'saved';
+      } else if (action === 'read') {
+        nextFeedback.readAt = at;
+        idea.unreadUpdate = false;
+      } else if (action === 'discuss') {
+        nextFeedback.decision = 'discussed';
+        nextFeedback.chatSessionId = resolvedChat.chatRef;
+        idea.chatSessionId = resolvedChat.chatRef;
+        idea.discussed = true;
+      } else if (action === 'revoke') {
+        const wasRejected = prev.decision === 'rejected';
+        nextFeedback.decision = null;
+        nextFeedback.revokedAt = at;
+        if (scope === 'topic' || nextFeedback.scope === 'topic') {
+          prefs.rejectedTopics = (prefs.rejectedTopics ?? []).map((t) => (t && normalizeKey(t.key) === topicKey ? { ...t, active: false, revokedAt: at } : t));
+          prefs.version = (prefs.version ?? 0) + 1;
+        }
+        if (wasRejected && idea.status === 'archived') idea.status = 'open';
+      }
+      idea.feedback = nextFeedback;
+      idea.updatedAt = at;
+      doc.ideaPreferences = prefs;
+      if (requestId) doc.idem[requestId] = { kind: 'idea-feedback', id, action, at };
+      return { idea: ideaView(idea), feedback: copy(nextFeedback), preferences: ideaPreferencesView(doc), deduplicated: false };
+    });
+  }
+
+  async function discussIdea(id, { chatSessionId, requestId } = {}) {
+    const out = await feedbackIdea(id, { action: 'discuss', chatSessionId, requestId });
+    const idea = out.idea;
+    return {
+      ...out,
+      contextRef: {
+        kind: 'idea', ideaId: idea.id, proposalVersion: idea.proposalVersion ?? 1,
+        chatSessionId: idea.chatSessionId, title: idea.title, deliverable: idea.deliverable ?? null,
+        whyRelevant: idea.whyRelevant ?? null, feasibility: idea.feasibility ?? null,
+        evidenceRefs: (idea.evidenceRefs ?? []).slice(0, 6),
+      },
+    };
   }
 
   // ------------------------------------------------------------ goals
@@ -1552,7 +2270,14 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       const idea = doc.ideas.find((i) => i.id === link.refId);
       if (idea) {
         idea.status = 'converted';
-        idea.convertedTo = { kind: 'work', id: link.id, taskId: link.taskId };
+        idea.convertedTo = { kind: 'work', id: link.id, taskId: link.taskId, status: link.status };
+        idea.conversionState = 'converted';
+        idea.conversion = {
+          kind: 'work', linkId: link.id, taskId: link.taskId,
+          nativeRequestId: link.nativeRequestId ?? null, at,
+          proposalVersion: idea.proposalVersion ?? 1,
+        };
+        idea.conversionError = null;
         idea.updatedAt = at;
       }
       return;
@@ -1624,10 +2349,38 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       if (st?.available !== true) {
         fail('zy/work-model-unavailable', 409, `后台模型不可用：${st?.reason ?? 'unavailable'}（未发起 Work 模型请求）`, { selection: link.growthSnapshot.selection, reason: st?.reason ?? null });
       }
+      // Re-verify cost classification at execution time: a model that became paid/unknown
+      // without explicit approval must not be used through a stale free snapshot.
+      if (st?.costClass && link.growthSnapshot.costClass && st.costClass !== link.growthSnapshot.costClass) {
+        const s = doc.schedule;
+        const approvedNow = st.costClass === 'paid'
+          ? (s.approvals?.paidModel === true && s.approvals?.unattendedRun === true)
+          : st.costClass === 'unknown'
+            ? (s.approvals?.paidModel === true && s.approvals?.unattendedRun === true && s.approvals?.unknownCost === true)
+            : false;
+        if (!approvedNow) {
+          fail('zy/work-model-cost-changed', 409, `后台模型费用分类已变化（${link.growthSnapshot.costClass} → ${st.costClass}），未获对应授权，未发起 Work 模型请求`, { snapshotCostClass: link.growthSnapshot.costClass, currentCostClass: st.costClass });
+        }
+      }
     }
   }
 
-  async function submitWork({ kind, refId, title, description, requestId, chatSessionId, retry = false }) {
+  /** Keep the idea conversion state consistent when a Work dispatch fails or stays unconfirmed. */
+  function markIdeaConversionForLink(doc, linkId, status, error, at) {
+    const l = doc.workLinks.find((x) => x.id === linkId);
+    if (!l || l.kind !== 'idea') return;
+    const idea = doc.ideas.find((i) => i.id === l.refId);
+    if (!idea) return;
+    if (status === 'failed-retriable') {
+      idea.conversionState = 'failed';
+      idea.conversionError = String(error ?? '').slice(0, 240);
+    } else if (status === 'unconfirmed') {
+      idea.conversionState = 'converting';
+    }
+    idea.updatedAt = at;
+  }
+
+  async function submitWork({ kind, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion }) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
     const rawChat = optionalChatRef(chatSessionId);
     const explicitResolved = resolveChatRef(rawChat);
@@ -1649,6 +2402,14 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         else if (inherited.rejectedReason) rejectedReason = inherited.rejectedReason;
       }
       const existing = doc.workLinks.find((l) => l.kind === kind && l.refId === refId && !['failed', 'cancelled'].includes(l.status));
+      const nowAt = iso(now());
+      if (kind === 'idea') {
+        // Atomic conversion-state machine: archived/expired/rejected/stale/competing conversions
+        // are rejected here, inside the same store mutation that reserves the placeholder.
+        if (!existing && entity.convertedTo?.kind === 'goal') conflict('该点子已转目标，不能重复交 Work');
+        if (!existing && entity.convertedTo?.kind === 'work') conflict('该点子已转 Work，不能重复创建任务');
+        ideaActionableInDoc(entity, { expectedVersion, at: nowAt, allowConverting: Boolean(existing && !existing.taskId) });
+      }
       if (existing) {
         if (existing.taskId) return { kind: 'existing', link: copy(existing), deduplicated: true };
         if (existing.status === 'failed-retriable') {
@@ -1658,7 +2419,13 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           }
           existing.status = 'submitting';
           existing.error = null;
-          existing.updatedAt = iso(now());
+          existing.updatedAt = nowAt;
+          if (kind === 'idea') {
+            entity.conversionState = 'converting';
+            entity.conversion = { kind: 'work', requestId: requestId ?? null, nativeRequestId: existing.nativeRequestId, at: nowAt, proposalVersion: entity.proposalVersion ?? 1, retry: true };
+            entity.conversionError = null;
+            entity.updatedAt = nowAt;
+          }
           return {
             kind: 'dispatch', link: copy(existing),
             description: description ?? entity.description ?? '', title: title ?? entity.title,
@@ -1673,7 +2440,13 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           // stable native request key; the native route remains idempotent for that key.
           existing.status = 'submitting';
           existing.error = null;
-          existing.updatedAt = iso(now());
+          existing.updatedAt = nowAt;
+          if (kind === 'idea') {
+            entity.conversionState = 'converting';
+            entity.conversion = { kind: 'work', requestId: requestId ?? null, nativeRequestId: existing.nativeRequestId, at: nowAt, proposalVersion: entity.proposalVersion ?? 1, retry: true };
+            entity.conversionError = null;
+            entity.updatedAt = nowAt;
+          }
           return {
             kind: 'dispatch', link: copy(existing),
             description: description ?? entity.description ?? '', title: title ?? entity.title,
@@ -1703,11 +2476,37 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
             fail('zy/work-model-revoked', 409, `后台模型选择或授权已变更/撤销（${policy.reason}），未发起 Work 模型请求`, { reason: policy.reason, selection: growthSnapshot.selection });
           }
         }
+      } else if (kind === 'idea' && (entity.source?.kind === 'assistant' || entity.generationRunId)) {
+        // Model-generated ideas must inherit the approved growth model snapshot of the run
+        // that produced them; never silently fall back to the host default / higher-cost model.
+        // Legacy isolated unit mode (no host model inspector) keeps the legacy path only.
+        const srcRun = entity.generationRunId ? doc.runs.find((r) => r.id === entity.generationRunId) : null;
+        const gm = srcRun?.growthModel;
+        if (!(gm && gm.legacyInspector === true)) {
+          if (!(gm && gm.configured === true && gm.legacyInspector !== true && gm.selection)) {
+            fail('zy/work-model-unavailable', 409, '该点子由后台模型生成，但缺少已批准的后台模型快照（不会回退宿主默认模型），已阻止交 Work', { reason: 'growth-model-snapshot-missing' });
+          }
+          growthSnapshot = buildGrowthWorkSnapshot({
+            owner: doc.owner, runId: srcRun.id, nativeRequestId, selection: gm.selection, costClass: gm.costClass, issuedAt: at,
+          });
+          if (!growthSnapshot) fail('zy/work-model-unavailable', 409, '成长模型快照无效，无法委派（未发起模型请求）');
+          const policy = growthSnapshotPolicy(growthSnapshot, doc.schedule);
+          if (!policy.ok) {
+            fail('zy/work-model-revoked', 409, `后台模型选择或授权已变更/撤销（${policy.reason}），未发起 Work 模型请求`, { reason: policy.reason, selection: growthSnapshot.selection });
+          }
+        }
+      }
+      if (kind === 'idea') {
+        entity.conversionState = 'converting';
+        entity.conversion = { kind: 'work', requestId: requestId ?? null, nativeRequestId, at, proposalVersion: entity.proposalVersion ?? 1 };
+        entity.conversionError = null;
+        entity.updatedAt = at;
       }
       const link = {
         id: `work-${pad(doc.counters.work)}`, kind, refId, title: title ?? entity.title,
         taskId: null, status: 'submitting', nativeRequestId, workSessionId: null,
         chatSessionId: chatRef, ...(rejectedReason ? { chatRefRejected: rejectedReason } : {}),
+        ...(kind === 'idea' && entity.opportunityKey ? { opportunityKey: entity.opportunityKey } : {}),
         ...(growthSnapshot ? { growthSnapshot } : {}),
         createdAt: at, updatedAt: at, submittedAt: null, boundAt: null, outcome: null,
       };
@@ -1750,14 +2549,16 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       dispatchError = error;
       submitted = null;
     }
-    if (dispatchError && ['zy/work-model-unavailable', 'zy/work-model-revoked'].includes(dispatchError.code)) {
+    if (dispatchError && ['zy/work-model-unavailable', 'zy/work-model-revoked', 'zy/work-model-cost-changed'].includes(dispatchError.code)) {
       // Model/authorization rejected before any model request: explicit reason, no rescue/retry loop.
       await store.mutate((doc) => {
         const l = doc.workLinks.find((x) => x.id === linkId);
+        const atFail = iso(now());
         if (l && l.status === 'submitting' && !l.taskId) {
           l.status = 'failed-retriable';
           l.error = String(dispatchError.message).slice(0, 240);
-          l.updatedAt = iso(now());
+          l.updatedAt = atFail;
+          markIdeaConversionForLink(doc, linkId, 'failed-retriable', dispatchError.message, atFail);
         }
       });
       inFlightWorkLinks.delete(linkId);
@@ -1777,10 +2578,12 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         const failStatus = unconfirmed ? 'unconfirmed' : 'failed-retriable';
         const failed = await store.mutate((doc) => {
           const l = doc.workLinks.find((x) => x.id === linkId);
+          const atFail = iso(now());
           if (l && l.status === 'submitting') {
             l.status = failStatus;
             l.error = String(dispatchError?.message ?? dispatchError).slice(0, 240);
-            l.updatedAt = iso(now());
+            l.updatedAt = atFail;
+            markIdeaConversionForLink(doc, linkId, failStatus, dispatchError?.message ?? dispatchError, atFail);
           }
           return l ? copy(l) : null;
         });
@@ -1842,13 +2645,54 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
    * Record the outcome of a linked Work task, then feed it back into the goal and the
    * original feed item (复核 → 目标进展/动态反馈).
    */
-  async function recordWorkOutcome({ goalId, taskId, outcome, requestId } = {}) {
+  async function recordWorkOutcome({ goalId, ideaId, taskId, outcome, requestId } = {}) {
     if (typeof taskId !== 'string' || taskId.length === 0) invalid('taskId 不能为空');
     if (!outcome || typeof outcome !== 'object' || !['completed', 'failed', 'running', 'cancelled'].includes(outcome.status)) {
       invalid('outcome.status 必须是 completed/failed/running/cancelled');
     }
     const summary = optionalText(outcome.summary, 'outcome.summary', 1000);
+    const reviewState = typeof outcome.review === 'string' ? outcome.review.slice(0, 40) : null;
     return store.mutate((doc) => {
+      // ---- idea Work links write back into the Idea card (real task outcome, not manual completion).
+      if (ideaId) {
+        const idea = doc.ideas.find((i) => i.id === ideaId);
+        if (!idea) notFound('点子不存在');
+        const link = doc.workLinks.find((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === ideaId);
+        if (!link) notFound('该点子没有关联这个 Work 任务');
+        if (requestId && doc.idem[requestId]) {
+          const seen = doc.idem[requestId];
+          if (seen.kind === 'work-outcome' && seen.id === taskId) return { idea: ideaView(idea), work: copy(link), deduplicated: true };
+        }
+        const at = iso(now());
+        const already = link.outcome && link.outcome.status === outcome.status && link.outcome.summary === summary;
+        link.status = outcome.status;
+        link.updatedAt = at;
+        if (!already) {
+          link.outcome = { status: outcome.status, summary, at, ...(reviewState ? { review: reviewState } : {}) };
+          idea.result = { status: outcome.status, summary, at, taskId, ...(reviewState ? { review: reviewState } : {}) };
+          if (idea.convertedTo?.kind === 'work') idea.convertedTo = { ...idea.convertedTo, status: outcome.status };
+          if (idea.convertedTo?.kind === 'work' && link.id === idea.convertedTo.id) idea.convertedTo.taskId = idea.convertedTo.taskId ?? link.taskId;
+          if (['completed', 'failed', 'cancelled'].includes(outcome.status)) {
+            idea.unreadUpdate = true;
+            // Final result returns to the original Chat through the existing native task review
+            // pipeline (same chatSessionId was passed to Work); record its real state honestly.
+            if (idea.chatSessionId) {
+              idea.chatWriteback = {
+                sessionId: idea.chatSessionId, taskId, at,
+                state: reviewState === 'delivered' ? 'delivered' : 'pending',
+                ...(reviewState ? { review: reviewState } : {}),
+              };
+            }
+          }
+          idea.updatedAt = at;
+        } else {
+          if (!idea.result) idea.result = { status: outcome.status, summary, at, taskId, ...(reviewState ? { review: reviewState } : {}) };
+          if (idea.convertedTo?.kind === 'work') idea.convertedTo.status = outcome.status;
+          idea.updatedAt = at;
+        }
+        if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
+        return { idea: ideaView(idea), work: copy(link), deduplicated: Boolean(already) };
+      }
       const goal = doc.goals.find((g) => g.id === goalId);
       if (!goal) notFound('目标不存在');
       const link = doc.workLinks.find((l) => l.taskId === taskId && l.refId === goalId);
@@ -1957,22 +2801,42 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
    * Poll the real Work task through the adapter and, once it reaches a terminal state,
    * record the outcome (evidence + feed update) through recordWorkOutcome.
    */
-  async function syncWorkOutcome({ goalId, taskId, requestId } = {}) {
+  async function syncWorkOutcome({ goalId, ideaId, taskId, requestId } = {}) {
     if (!workAdapter || typeof workAdapter.getWork !== 'function') {
       unsupported('未配置 EC0.13 任务状态读取适配，无法复核 Work 结果');
     }
-    const goal = await getGoal(goalId);
-    if (!goal.works.some((w) => w.taskId === taskId)) notFound('该目标没有关联这个 Work 任务');
+    const doc = await store.read();
+    const link = doc.workLinks.find((l) => l.taskId === taskId && (goalId ? l.kind === 'goal' && l.refId === goalId : ideaId ? l.kind === 'idea' && l.refId === ideaId : true));
+    if (!link) notFound('没有关联这个 Work 任务');
+    const isIdea = link.kind === 'idea';
+    if (isIdea) {
+      const idea = doc.ideas.find((i) => i.id === link.refId);
+      if (!idea) notFound('点子不存在');
+      // verify membership through the same link check used by recordWorkOutcome
+      if (!(doc.workLinks.some((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === idea.id))) notFound('该点子没有关联这个 Work 任务');
+    } else {
+      const goal = doc.goals.find((g) => g.id === link.refId);
+      if (!goal) notFound('目标不存在');
+      if (!goal.works.some((w) => w.taskId === taskId)) notFound('该目标没有关联这个 Work 任务');
+    }
+    const refKey = isIdea ? { ideaId: link.refId } : { goalId: link.refId };
+    const sourceEntity = isIdea ? doc.ideas.find((i) => i.id === link.refId) : doc.goals.find((g) => g.id === link.refId);
     const info = await workAdapter.getWork(taskId);
     if (info.status === 'running') {
-      return { goal, work: copy(info), pending: true, deduplicated: false };
+      return { ...(isIdea ? { idea: ideaView(sourceEntity) } : { goal: goalView(sourceEntity) }), work: copy(info), pending: true, deduplicated: false };
     }
+    const review = typeof info.review === 'string' ? info.review : (info.review?.reviewState ?? null);
     const outcome = {
       status: info.status,
       ...(typeof info.summary === 'string' && info.summary.trim().length > 0 ? { summary: info.summary.trim().slice(0, 900) } : {}),
+      ...(review ? { review } : {}),
     };
-    const recorded = await recordWorkOutcome({ goalId, taskId, outcome, requestId });
-    return { goal: recorded.goal, work: { ...copy(info), outcome: recorded.work.outcome }, deduplicated: recorded.deduplicated, pending: false };
+    const recorded = await recordWorkOutcome({ ...refKey, taskId, outcome, requestId });
+    return {
+      ...(isIdea ? { idea: recorded.idea } : { goal: recorded.goal }),
+      work: { ...copy(info), outcome: recorded.work.outcome },
+      deduplicated: recorded.deduplicated, pending: false,
+    };
   }
 
   /**
@@ -1984,12 +2848,12 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     if (typeof sessionId !== 'string' || sessionId.length === 0) return { checked: 0, updated: 0 };
     if (!workAdapter || typeof workAdapter.getWork !== 'function') return { checked: 0, updated: 0, unsupported: true };
     const doc = await store.read();
-    const links = doc.workLinks.filter((l) => l.kind === 'goal' && l.workSessionId === sessionId && !['completed', 'failed', 'cancelled'].includes(l.status));
+    const links = doc.workLinks.filter((l) => ['goal', 'idea'].includes(l.kind) && l.workSessionId === sessionId && !['completed', 'failed', 'cancelled'].includes(l.status));
     let updated = 0;
     let pending = 0;
     for (const link of links) {
       try {
-        const out = await syncWorkOutcome({ goalId: link.refId, taskId: link.taskId, requestId: `auto-sync:${link.taskId}` });
+        const out = await syncWorkOutcome({ ...(link.kind === 'idea' ? { ideaId: link.refId } : { goalId: link.refId }), taskId: link.taskId, requestId: `auto-sync:${link.taskId}` });
         if (out.pending !== true) updated += 1;
         else pending += 1;
       } catch { pending += 1; /* stay pending; next event/GET/recovery retries idempotently */ }
@@ -2004,11 +2868,11 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     let reconciled = null;
     try { reconciled = await reconcileWorkLinks(); } catch { reconciled = null; }
     const doc = await store.read();
-    const links = doc.workLinks.filter((l) => l.kind === 'goal' && ['submitted', 'running'].includes(l.status));
+    const links = doc.workLinks.filter((l) => ['goal', 'idea'].includes(l.kind) && ['submitted', 'running'].includes(l.status));
     let updated = 0;
     for (const link of links) {
       try {
-        const out = await syncWorkOutcome({ goalId: link.refId, taskId: link.taskId, requestId: `recover:${link.taskId}` });
+        const out = await syncWorkOutcome({ ...(link.kind === 'idea' ? { ideaId: link.refId } : { goalId: link.refId }), taskId: link.taskId, requestId: `recover:${link.taskId}` });
         if (out.pending !== true) updated += 1;
       } catch { /* retry later via GET/work-sync or next turn/end */ }
     }
@@ -2038,7 +2902,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
   }
 
   async function updateSchedule(patch = {}) {
-    const allowed = ['mode', 'timeWindow', 'budget', 'custom', 'approvals', 'growthModelSelection'];
+    const allowed = ['mode', 'timeWindow', 'budget', 'custom', 'approvals', 'growthModelSelection', 'ideas'];
     for (const key of Object.keys(patch)) if (!allowed.includes(key)) invalid(`不支持字段 ${key}`);
     const updatedView = await store.mutate((doc) => {
       const s = doc.schedule;
@@ -2090,6 +2954,12 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           maxRunsPerDay: maxRunsPerDay ?? s.custom.maxRunsPerDay,
           maxItemsPerRun: maxItemsPerRun ?? s.custom.maxItemsPerRun,
         };
+      }
+      if (patch.ideas !== undefined) {
+        if (patch.ideas === null || typeof patch.ideas !== 'object' || Array.isArray(patch.ideas)) invalid('ideas 必须是对象 {enabled?: boolean}');
+        for (const key of Object.keys(patch.ideas)) if (!['enabled'].includes(key)) invalid(`ideas 不支持字段 ${key}`);
+        if (patch.ideas.enabled !== undefined && typeof patch.ideas.enabled !== 'boolean') invalid('ideas.enabled 必须是布尔值');
+        s.ideas = { ...(s.ideas ?? { enabled: false }), ...(patch.ideas.enabled !== undefined ? { enabled: patch.ideas.enabled } : {}) };
       }
       if (patch.approvals !== undefined) {
         const next = { ...s.approvals };
@@ -2194,7 +3064,8 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     const s = doc.schedule;
     if (s.emergencyStopped) return { ran: false, reason: 'emergency-stopped', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     if (s.mode === 'off' || !s.enabled) return { ran: false, reason: 'disabled', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
-    if (!generator) return { ran: false, reason: 'unsupported', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
+    const useIdeas = s.ideas?.enabled === true;
+    if (useIdeas ? !ideaGenerator : !generator) return { ran: false, reason: 'unsupported', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     if (!s.nextRunAt) {
       const updated = await store.mutate((d) => {
         d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
@@ -2228,8 +3099,8 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       });
       return { ran: false, reason: 'foreground-busy', schedule: updated };
     }
-    // Authorization / model quota / emergency stop are re-validated atomically inside explore()'s preflight.
-    const explored = await explore({ trigger: 'schedule' });
+    // Authorization / model quota / emergency stop are re-validated atomically inside the preflight.
+    const explored = useIdeas ? await generateIdeas({ trigger: 'schedule' }) : await explore({ trigger: 'schedule' });
     if (explored.running) {
       const docNow = await store.read();
       return { ran: false, reason: 'in-flight', runId: explored.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
@@ -2238,9 +3109,9 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     const okRun = explored.run?.result === 'ok' && explored.run?.status === 'done';
     return {
       ran: okRun,
-      reason: okRun ? null : (explored.skipped ?? explored.run?.reason ?? 'no-items'),
+      reason: okRun ? null : (explored.skipped ?? explored.run?.reason ?? (useIdeas ? 'no-opportunities' : 'no-items')),
       run: explored.run,
-      items: explored.items ?? [],
+      ...(useIdeas ? { ideas: explored.ideas ?? [] } : { items: explored.items ?? [] }),
       schedule,
     };
   }
@@ -2285,6 +3156,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     listSources, updateSource, reconcileRuns, reconcileWorkLinks,
     // ideas
     createIdea, listIdeas, getIdea, updateIdea, ideaToGoal, ideaToWork,
+    generateIdeas, lookupIdeaGeneration, feedbackIdea, discussIdea, ideaPreferencesView,
     // goals
     createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, syncWorkOutcome, autoSyncForSession, recoverPendingWork, listWorkLinks,
     // schedule
