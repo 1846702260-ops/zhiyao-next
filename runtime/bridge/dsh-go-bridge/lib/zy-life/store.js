@@ -54,7 +54,7 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
       emergencyStopped: false,
       stopReason: null,
       timeWindow: { startHour: 8, endHour: 23 },
-      budget: { maxQueries: 5, maxReads: 3, maxRunsPerDay: 6, maxItemsPerRun: 5, maxModelUnitsPerDay: 0 },
+      budget: { maxRemindersPerDay: 2, maxQueries: 5, maxReads: 3, maxRunsPerDay: 6, maxItemsPerRun: 5, maxModelUnitsPerDay: 0 },
       custom: { intervalMinutes: 120, maxRunsPerDay: 6, maxItemsPerRun: 5 },
       approvals: { paidModel: false, externalSideEffects: false, unattendedRun: false },
       // Independent background model for zy-life growth runs (provider/model only, never secrets).

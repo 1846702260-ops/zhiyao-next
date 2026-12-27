@@ -193,6 +193,32 @@ function windowStartAfter(ms, window) {
   return dayStart + 24 * 3600e3 + window.startHour * 3600e3;
 }
 
+function hasActiveGoal(doc, item) {
+  return doc.goals.some(g => g.phase === 'active' && item.linkedGoalIds?.includes(g.id));
+}
+
+function clearInactiveReminders(doc) {
+  for (const item of doc.feedItems) {
+    if (item.pendingNotification && !hasActiveGoal(doc, item)) delete item.pendingNotification;
+  }
+}
+
+// Inside the version commit. Count marks, never deliveries or model units.
+// Quiet or excess updates stay unread without a later burst of notifications.
+function markGoalUpdate(doc, item, at) {
+  const s = doc.schedule;
+  const ms = Date.parse(at);
+  if (!s.approvals.majorUpdates || s.emergencyStopped || !inWindow(ms, s.timeWindow) ||
+      item.verification !== 'verified' || !hasActiveGoal(doc, item)) return;
+  const { date } = localParts(ms);
+  const count = s.remindersToday?.date === date ? s.remindersToday.count : 0;
+  if (count >= s.budget.maxRemindersPerDay) return;
+  s.remindersToday = { date, count: count + 1 };
+  item.pendingNotification = {
+    eventKey: item.eventKey, eventVersion: item.eventVersion, at, kind: 'goal-progress'
+  };
+}
+
 function effectiveSchedule(schedule) {
   const mode = schedule.mode;
   if (mode === 'custom') {
@@ -1018,13 +1044,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
               unreadUpdate:true,progressCount:(existing.progressCount??0)+1,lastRunId:run.id});
             existing.status.read = false;
             delete existing.pendingNotification;
-            // Queue only a verified change to a goal the owner is following.
-            if (doc.schedule.approvals.majorUpdates && existing.verification === 'verified' &&
-                doc.goals.some(g => existing.linkedGoalIds.includes(g.id) && g.phase === 'active')) {
-              existing.pendingNotification = {
-                eventKey: existing.eventKey, eventVersion: existing.eventVersion, at, kind: 'goal-progress'
-              };
-            }
+            markGoalUpdate(doc, existing, at);
             byCanonical.set(value.canonicalUrl,existing);
             updatedItemIds.push(existing.id);
             progressUpdated++;
@@ -1484,6 +1504,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       if (goal.phase === 'completed') conflict('已完成目标不能暂停');
       if (goal.phase === 'paused') return goalView(goal);
       goal.phase = 'paused';
+      clearInactiveReminders(doc);
       goal.updatedAt = iso(now());
       return goalView(goal);
     });
@@ -1515,6 +1536,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       const at = iso(now());
       if (cleanNote.length > 0) addEvidenceTo(doc, goal, { text: cleanNote, kind: 'owner' }, at);
       goal.phase = 'completed';
+      clearInactiveReminders(doc);
       goal.stage = 'done';
       goal.completedAt = at;
       goal.completedBy = actor;
@@ -2073,7 +2095,15 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           const n = patch.budget?.[key];
           if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 6)) invalid('budget.'+key+' 必须是 1..6');
         }
+        const reminders = patch.budget?.maxRemindersPerDay;
+        if (reminders !== undefined && (!Number.isInteger(reminders) || reminders < 0 || reminders > 24)) {
+          invalid('budget.maxRemindersPerDay 必须是 0..24');
+        }
+        if (reminders === 0) {
+          for (const item of doc.feedItems) delete item.pendingNotification;
+        }
         s.budget = {
+          maxRemindersPerDay: reminders ?? s.budget.maxRemindersPerDay,
           maxReads: patch.budget?.maxReads ?? s.budget.maxReads ?? 3,
           maxQueries: patch.budget?.maxQueries ?? s.budget.maxQueries ?? 5,
           maxRunsPerDay: maxRunsPerDay ?? s.budget.maxRunsPerDay,
@@ -2129,6 +2159,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     const view = await store.mutate((doc) => {
       const s = doc.schedule;
       s.emergencyStopped = true;
+      for (const item of doc.feedItems) delete item.pendingNotification;
       s.enabled = false;
       s.stopReason = reasonText;
       s.nextRunAt = null;

@@ -40,6 +40,7 @@ class _FeedSettingsState extends State<FeedSettings> {
         final fields = result[group] as Map?;
         fields?.forEach((k, v) => values['$group.$k'] = v.toString());
       }
+      values['budget.maxRemindersPerDay'] ??= '2';
       values['budget.maxReads'] ??= '3';
       values['budget.maxQueries'] ??= '5';
       final approvals = result['approvals'] as Map;
@@ -75,7 +76,7 @@ class _FeedSettingsState extends State<FeedSettings> {
           for (final key in ['startHour', 'endHour']) key: number('timeWindow.$key'),
         },
         'budget': {
-          for (final key in ['maxModelUnitsPerDay', 'maxRunsPerDay', 'maxItemsPerRun', 'maxQueries', 'maxReads'])
+          for (final key in ['maxModelUnitsPerDay', 'maxRunsPerDay', 'maxItemsPerRun', 'maxQueries', 'maxReads', 'maxRemindersPerDay'])
             key: number('budget.$key'),
         },
         if (mode == 'custom')
@@ -198,10 +199,11 @@ class _FeedSettingsState extends State<FeedSettings> {
                       input('timeWindow.endHour', '北京时间结束小时（1–24）'),
                       SwitchListTile(
                         title: const Text('标记目标重大更新'),
-                        subtitle: const Text('仅在动态中标记已核实的关联进展，不发送系统推送'),
+                        subtitle: const Text('仅在上述时段标记已核实的进展，其他更新保留未读。无系统推送'),
                         value: majorUpdates,
                         onChanged: (v) => setState(() => majorUpdates = v),
                       ),
+                      if (majorUpdates) input('budget.maxRemindersPerDay', '每日标记上限（0–24，0 为关闭）'),
                       SwitchListTile(
                         title: const Text('允许无人值守运行'),
                         value: unattended,

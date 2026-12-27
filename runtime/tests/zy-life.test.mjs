@@ -2209,3 +2209,57 @@ test('the newest real progress returns to page one and a like does not displace 
   await life.feedbackFeedItem(other.id,'like');
   assert.equal(await first(),original.id);
 });
+
+test('goal marks respect CST quiet hours, durable daily cap, pause, opt-out and emergency stop', async () => {
+  const home = tmp();
+  let clock = Date.parse('2026-12-26T22:00Z'); // 06:00 CST
+  let version = 1;
+  const url = 'https://example.org/releases';
+  const open = () => createZyLife({
+    store: createZyStore({home, owner:'quiet'}), now: () => clock,
+    generator: async () => ({
+      budgetUsed:2, items:[{title:'正式版 '+version, summary:'发布新版本 '+version, entity:'sdk', whyCreated:'跟踪',
+        source:{url,publishedAt:'2026-12-26'}, newProgress:true, verification:'verified',
+        evidence:[{ref:url,quote:'stable release number '+version,fingerprint:String(version).repeat(64),
+          official:true,fetchedAt:new Date(clock).toISOString(),publishedAt:'2026-12-26'}]}]
+    })
+  });
+  let life = open();
+  await fundManual(life);
+  const [item] = (await life.explore({requestId:'start'})).items;
+  const {idea} = await life.feedItemToIdea(item.id, {requestId:'save'});
+  const {goal} = await life.ideaToGoal(idea.id, {requestId:'track'});
+  await assert.rejects(life.updateSchedule({budget:{maxRemindersPerDay:25}}), /0\.\.24/);
+  await life.updateSchedule({approvals:{majorUpdates:true},budget:{maxRemindersPerDay:1}});
+  async function check(marked) {
+    const latest = await life.getFeedItem(item.id);
+    assert.equal(latest.eventVersion, version);
+    assert.equal(latest.unreadUpdate, true);
+    assert.equal(latest.pendingNotification?.eventVersion, marked ? version : undefined);
+  }
+  async function advance(marked) {
+    version++;
+    await life.explore({requestId:'change-'+version});
+    await check(marked);
+  }
+  await advance(false);
+  clock += 2 * 3600e3;
+  await advance(true);
+  life = open();
+  await life.explore({requestId:'change-3'});
+  await check(true);
+  await life.pauseGoal(goal.id);
+  await check(false);
+  await life.resumeGoal(goal.id);
+  await advance(false);
+  clock += 86400e3;
+  await advance(true);
+  await life.updateSchedule({approvals:{majorUpdates:false}});
+  await check(false);
+  await life.updateSchedule({approvals:{majorUpdates:true}});
+  await advance(false);
+  clock += 86400e3;
+  await advance(true);
+  await life.emergencyStop();
+  await check(false);
+});
