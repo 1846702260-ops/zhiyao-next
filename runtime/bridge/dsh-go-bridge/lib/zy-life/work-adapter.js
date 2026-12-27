@@ -132,8 +132,14 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
   const adapter = {
     available: true,
     adapterName: 'ec013-muse-tasks-research',
+    // Honest capability declaration: this adapter only runs the native read-only research
+    // route (`zy-analysis`). File delivery / browser / MemOS access are NOT available here;
+    // those require native standard Work (planned for the unified Chat control path).
+    workMode: 'research-only',
+    supportedCapabilities: ['work', 'research', 'web-read', 'search', 'chat', 'goals'],
+    unsupportedCapabilities: ['files', 'browser', 'memory'],
 
-    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot }) {
+    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot, requireChatSession = false, requiredCapabilities = [] }) {
       const reserve = webCtx?.get?.('zyResearchBudget')?.reserve;
       if (typeof reserve !== 'function') {
         unsupported('宿主未配置委派授权预算（zyResearchBudget.reserve），无法提交真实 Work');
@@ -142,6 +148,15 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
       // scope-only reference (never a fabricated Chat session, no Chat writeback attempted).
       const chatRef = typeof chatSessionId === 'string' && chatSessionId.length > 0 && chatSessionId.length <= 200 && /^[\x21-\x7e]+$/.test(chatSessionId)
         ? chatSessionId : null;
+      if (requireChatSession === true && !chatRef) {
+        // Autonomous items must never fall back to a synthetic scope with no delivery path.
+        fail('zy/chat-ref-required', 409, '后台自动生成的建议派发 Work 需要已验证的真实 companion Chat（不会使用 synthetic scope）');
+      }
+      const unsupportedCaps = (Array.isArray(requiredCapabilities) ? requiredCapabilities : [])
+        .filter((c) => adapter.unsupportedCapabilities.includes(c));
+      if (unsupportedCaps.length > 0) {
+        fail('zy/work-capability-unavailable', 409, `当前委派 Work 为只读研究路径，无法满足能力：${unsupportedCaps.join('/')}`, { unsupported: unsupportedCaps });
+      }
       const requestId = typeof nativeRequestId === 'string' && /^[A-Za-z0-9_-]{8,120}$/.test(nativeRequestId)
         ? nativeRequestId : nativeWorkRequestId({ kind, refId, chatSessionId: chatRef });
       const chat = { sessionId: chatRef ?? `zylife-${kind}-${refId}`.slice(0, 200), scope: 'zy-life' };
@@ -233,6 +248,11 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
         reviewId: task.control?.reviewId ?? null,
         deliveredAt: task.control?.deliveredAt ?? null,
         deliveredMessageId: task.control?.deliveredMessageId ?? null,
+        // Real native ordering hints used for monotonic projections (never client-invented):
+        // endSeq is the session event seq of the finished turn; updatedAt is the native row time.
+        nativeRevision: Number.isFinite(task.native?.endSeq) ? task.native.endSeq
+          : (Number.isFinite(task.receipt?.seq) ? task.receipt.seq : null),
+        nativeUpdatedAt: task.updatedAt ?? null,
         updatedAt: task.updatedAt ?? null,
         fetchedAt: new Date(now()).toISOString(),
       };

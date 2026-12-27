@@ -91,13 +91,13 @@ const freeInspector = {
   },
 };
 
-async function makeLife({ ideas, feed = null, adapter = null, inspector = null, budget = 20, nowRef = null, caps = CAPS, signalProbe = null } = {}) {
+async function makeLife({ ideas, feed = null, adapter = null, inspector = null, budget = 20, nowRef = null, caps = CAPS, signalProbe = null, chatValidator = null } = {}) {
   const dir = tmp();
   const store = createZyStore({ filePath: join(dir, 'state.json') });
   const clock = nowRef ?? { t: Date.parse('2026-12-28T02:00:00.000Z') };
   const life = createZyLife({
     store, now: () => clock.t, generator: feed, ideaGenerator: ideas, ideaCapabilities: caps,
-    signalProbe, workAdapter: adapter, modelInspector: inspector,
+    signalProbe, workAdapter: adapter, modelInspector: inspector, chatValidator,
     contextLoader: async () => ({ available: false, items: [], evidenceIds: [], degradedReason: 'unit-no-session' }),
   });
   await life.updateSchedule({ budget: { maxModelUnitsPerDay: budget } });
@@ -512,7 +512,7 @@ test('growth snapshot: generated idea inherits approved background model; missin
   const idea = out.ideas[0];
   assert.equal(out.run.growthModel.selection.model, 'free-m');
   assert.equal(idea.generatedBy.model, 'free-m');
-  const work = await life.ideaToWork(idea.id, { requestId: 'gs-w1' });
+  const work = await life.ideaToWork(idea.id, { requestId: 'gs-w1', chatSessionId: 'chat-valid-gs' });
   assert.ok(work.work.taskId);
   const doc = await store.read();
   const link = doc.workLinks.find((l) => l.id === work.work.id);
@@ -526,7 +526,7 @@ test('growth snapshot: generated idea inherits approved background model; missin
   const out2 = await life.generateIdeas({ requestId: 'gs-2', intent: '再来一个' });
   const idea2 = out2.ideas[0];
   await life.updateSchedule({ growthModelSelection: { provider: 'free-p', model: 'other-m' } });
-  await assert.rejects(() => life.ideaToWork(idea2.id, { requestId: 'gs-w2' }), (e) => e.code === 'zy/work-model-revoked');
+  await assert.rejects(() => life.ideaToWork(idea2.id, { requestId: 'gs-w2', chatSessionId: 'chat-valid-gs' }), (e) => e.code === 'zy/work-model-revoked');
   assert.equal(adapter.calls.length, 1, 'no native Work call on revoked snapshot');
 
   // generated idea with no generation run/snapshot never falls back to host default
@@ -537,7 +537,7 @@ test('growth snapshot: generated idea inherits approved background model; missin
       status: 'open', proposalVersion: 1, opportunityKey: 'k-orphan', conversionState: 'idle', convertedTo: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     });
   });
-  await assert.rejects(() => life.ideaToWork('idea-orphan', { requestId: 'gs-w3' }), (e) => e.code === 'zy/work-model-unavailable');
+  await assert.rejects(() => life.ideaToWork('idea-orphan', { requestId: 'gs-w3', chatSessionId: 'chat-valid-gs' }), (e) => e.code === 'zy/work-model-unavailable');
 
   // cost class changes at execution time without approval -> blocked
   let currentCost = 'free';
@@ -549,7 +549,7 @@ test('growth snapshot: generated idea inherits approved background model; missin
   await life2.updateSchedule({ growthModelSelection: { provider: 'free-p', model: 'free-m' } });
   const out3 = await life2.generateIdeas({ requestId: 'gs-3' });
   currentCost = 'paid';
-  await assert.rejects(() => life2.ideaToWork(out3.ideas[0].id, { requestId: 'gs-w4' }), (e) => e.code === 'zy/work-model-cost-changed');
+  await assert.rejects(() => life2.ideaToWork(out3.ideas[0].id, { requestId: 'gs-w4', chatSessionId: 'chat-valid-gs' }), (e) => e.code === 'zy/work-model-cost-changed');
   assert.equal(adapter2.calls.length, 0);
 });
 
@@ -803,7 +803,7 @@ test('Idea → Goal → Work keeps generation model snapshot; goal-adjustment an
   const idea2 = generated2.ideas[0];
   assert.ok(idea2, `second generation produced an idea: ${JSON.stringify({ produced: generated2.run.produced, suppressed: generated2.run.suppressed, duplicates: generated2.run.duplicates, invalid: generated2.run.invalid })}`);
   const { goal: goal2 } = await life.ideaToGoal(idea2.id, { requestId: 'ig-g2' });
-  const goalWork = await life.goalToWork(goal.id, { requestId: 'ig-w1' });
+  const goalWork = await life.goalToWork(goal.id, { requestId: 'ig-w1', chatSessionId: 'chat-valid-ig' });
   assert.ok(goalWork.work.taskId);
   const doc = await store.read();
   const gLink = doc.workLinks.find((l) => l.id === goalWork.work.id);
@@ -811,7 +811,7 @@ test('Idea → Goal → Work keeps generation model snapshot; goal-adjustment an
   assert.equal(gLink.growthSnapshot.selection.model, 'free-m');
   assert.equal(adapter.calls[0].growthSnapshot.selection.model, 'free-m');
   await life.updateSchedule({ growthModelSelection: { provider: 'free-p', model: 'changed-m' } });
-  await assert.rejects(() => life.goalToWork(goal2.id, { requestId: 'ig-w2' }), (e) => e.code === 'zy/work-model-revoked');
+  await assert.rejects(() => life.goalToWork(goal2.id, { requestId: 'ig-w2', chatSessionId: 'chat-valid-ig' }), (e) => e.code === 'zy/work-model-revoked');
   assert.equal(adapter.calls.length, 1, 'no native dispatch after revocation');
 
   // Missing generation snapshot for an assistant-derived goal blocks Goal→Work.
@@ -825,7 +825,7 @@ test('Idea → Goal → Work keeps generation model snapshot; goal-adjustment an
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), completedAt: null, completedBy: null,
     });
   });
-  await assert.rejects(() => life.goalToWork('goal-orphan', { requestId: 'ig-w3' }), (e) => e.code === 'zy/work-model-unavailable');
+  await assert.rejects(() => life.goalToWork('goal-orphan', { requestId: 'ig-w3', chatSessionId: 'chat-valid-ig' }), (e) => e.code === 'zy/work-model-unavailable');
 
   // Manual goal adjusted by an assistant idea keeps its original manual provenance/model rules.
   const { goal: manual } = await life.createGoal({ title: '主人手工目标', description: '手工目标', nextStep: '手工下一步' });
@@ -1058,4 +1058,260 @@ test('explicit delegation chat overrides inherited idea chat for delivery projec
   assert.equal(synced.idea.chatWriteback.sessionId, 'chat-target-B', 'delivery state follows the real Work link chat, not the inherited idea chat');
   assert.equal(synced.idea.chatWriteback.state, 'delivered');
   assert.equal(synced.idea.chatWriteback.deliveredMessageId, 'm-explicit');
+});
+
+// ---------------------------------------------------------------- round 8 second review wrap-up
+
+test('server chat binding: autonomous idea/goal new dispatch requires verified same-owner companion Chat; frozen retry never rebinds; legacy no-chat has explicit no delivery', async () => {
+  const CHAT_A = 'session-aaaa1111-0000-4000-8000-000000000001';
+  const CHAT_B = 'session-bbbb2222-0000-4000-8000-000000000002';
+  const CHAT_NON_COMPANION = 'session-cccc3333-0000-4000-8000-000000000003';
+  const CHAT_OTHER_OWNER = 'session-dddd4444-0000-4000-8000-000000000004';
+  const validator = (id) => {
+    if (id === CHAT_A || id === CHAT_B) return { ok: true, sessionId: id };
+    if (id === CHAT_NON_COMPANION) return { ok: false, reason: 'not-a-companion-chat-session' };
+    if (id === CHAT_OTHER_OWNER) return { ok: false, reason: 'session-not-found-in-owner-scope' };
+    return { ok: false, reason: 'session-not-found-in-owner-scope' };
+  };
+  let proposalsBatch = [proposal()];
+  const gen = mockIdeaGenerator(() => ({ proposals: proposalsBatch }));
+  const adapter = mockAdapter();
+  const { life, store } = await makeLife({ ideas: gen, adapter, inspector: freeInspector, budget: 10, chatValidator: validator });
+  await seedContext(store);
+  await life.updateSchedule({ growthModelSelection: { provider: 'free-p', model: 'free-m' } });
+
+  // --- autonomous idea: absent / invalid format / rejected (non-companion or other owner)
+  const out = await life.generateIdeas({ requestId: 'cb-1' });
+  const idea = out.ideas[0];
+  await assert.rejects(() => life.ideaToWork(idea.id, { requestId: 'cb-w1' }), (e) => e.code === 'zy/chat-ref-required' && e.status === 409);
+  await assert.rejects(() => life.ideaToWork(idea.id, { requestId: 'cb-w2', chatSessionId: 'bad id!' }), (e) => e.status === 400);
+  await assert.rejects(() => life.ideaToWork(idea.id, { requestId: 'cb-w3', chatSessionId: CHAT_NON_COMPANION }), (e) => e.code === 'zy/chat-ref-rejected' && e.status === 409);
+  await assert.rejects(() => life.ideaToWork(idea.id, { requestId: 'cb-w4', chatSessionId: CHAT_OTHER_OWNER }), (e) => e.code === 'zy/chat-ref-rejected' && e.status === 409);
+  let doc = await store.read();
+  assert.equal(doc.workLinks.length, 0, 'rejected/absent chat creates no assistant placeholder');
+  assert.equal(adapter.calls.length, 0, 'no native Work call before chat binding is verified');
+  assert.equal(doc.ideas.find((i) => i.id === idea.id).conversionState, 'idle', 'failed preflight does not lock the idea');
+
+  // valid same-owner companion chat -> work created with real chat; replay never rebinds or duplicates
+  const bound = await life.ideaToWork(idea.id, { requestId: 'cb-w5', chatSessionId: CHAT_A });
+  assert.ok(bound.work.taskId);
+  assert.equal(bound.work.chatSessionId, CHAT_A);
+  assert.equal(bound.work.chatRequirement, 'verified-companion-chat');
+  assert.equal(bound.work.chatDelivery, 'original-chat');
+  assert.equal(adapter.calls[0].chatSessionId, CHAT_A);
+  assert.equal(adapter.calls[0].requireChatSession, true);
+  const replay = await life.ideaToWork(idea.id, { requestId: 'cb-w5', chatSessionId: CHAT_B });
+  assert.equal(replay.work.id, bound.work.id);
+  assert.equal(replay.work.chatSessionId, CHAT_A, 'replay returns the same link and never rebinds chat');
+  assert.equal(adapter.calls.length, 1);
+  const replayNoChat = await life.ideaToWork(idea.id, { requestId: 'cb-w5' });
+  assert.equal(replayNoChat.work.id, bound.work.id);
+  assert.equal(adapter.calls.length, 1);
+
+  // --- frozen link retry never rebinds chat: failed-retriable keeps original chat even if caller passes another
+  const adapter2 = {
+    calls: [], fail: true, tasks: new Map(),
+    async createWork(args) {
+      this.calls.push(args);
+      if (this.fail) { this.fail = false; const err = new Error('native transient'); err.code = 'zy/work-unavailable'; throw err; }
+      return { taskId: 'task-frozen', status: 'submitted', workSessionId: 'ws-frozen' };
+    },
+    async findWorkByRequest() { return null; },
+    async getWork() { return { taskId: 'task-frozen', status: 'completed', summary: '完成' }; },
+  };
+  proposalsBatch = [proposal({ title: '冻结重试不重绑Chat的提案', deliverable: '只读结论二', evidenceRefs: [{ kind: 'goal', id: 'goal-0001' }], relatedGoalId: null })];
+  const { life: life2, store: store2 } = await makeLife({ ideas: gen, adapter: adapter2, inspector: freeInspector, budget: 10, chatValidator: validator });
+  await seedContext(store2);
+  await life2.updateSchedule({ growthModelSelection: { provider: 'free-p', model: 'free-m' } });
+  const out2 = await life2.generateIdeas({ requestId: 'cb-2' });
+  const idea2 = out2.ideas[0];
+  await assert.rejects(() => life2.ideaToWork(idea2.id, { requestId: 'cb-w6', chatSessionId: CHAT_A }), (e) => e.code === 'zy/work-unavailable');
+  doc = await store2.read();
+  let frozen = doc.workLinks.find((l) => l.refId === idea2.id);
+  assert.equal(frozen.status, 'failed-retriable');
+  assert.equal(frozen.chatSessionId, CHAT_A);
+  const retried = await life2.ideaToWork(idea2.id, { requestId: 'cb-w7', chatSessionId: CHAT_B, retry: true });
+  assert.equal(retried.work.id, frozen.id, 'retry reuses the frozen link');
+  assert.equal(retried.work.chatSessionId, CHAT_A, 'frozen retry keeps the originally bound chat (never CHAT_B)');
+  assert.equal(adapter2.calls.length, 2);
+  assert.equal(adapter2.calls[1].chatSessionId, CHAT_A);
+  doc = await store2.read();
+  assert.equal(doc.workLinks.filter((l) => l.refId === idea2.id).length, 1);
+
+  // --- idea-derived goal: new Goal→Work also requires verified chat; explicit invalid chat never falls back
+  proposalsBatch = [proposal({
+    title: '来源点子目标Chat绑定测试', description: '为宿主升级目标整理一份独立的风险检查要点，仅基于公开资料并标注待核实项。',
+    deliverable: '风险检查要点', topic: '风险检查', category: '风险',
+    evidenceRefs: [{ kind: 'goal', id: 'goal-0001' }], relatedGoalId: null,
+  })];
+  const out3 = await life.generateIdeas({ requestId: 'cb-3' });
+  const idea3 = out3.ideas[0];
+  assert.ok(idea3, 'third generated idea exists');
+  const { goal } = await life.ideaToGoal(idea3.id, { requestId: 'cb-g1' });
+  assert.equal(goal.chatSessionId, null);
+  await assert.rejects(() => life.goalToWork(goal.id, { requestId: 'cb-gw1' }), (e) => e.code === 'zy/chat-ref-required');
+  await assert.rejects(() => life.goalToWork(goal.id, { requestId: 'cb-gw2', chatSessionId: CHAT_OTHER_OWNER }), (e) => e.code === 'zy/chat-ref-rejected');
+  const goalWork = await life.goalToWork(goal.id, { requestId: 'cb-gw3', chatSessionId: CHAT_B });
+  assert.ok(goalWork.work.taskId);
+  assert.equal(goalWork.work.chatSessionId, CHAT_B);
+  assert.equal(goalWork.work.growthSnapshot.runId, out3.run.id, 'goal work still inherits the generating run snapshot');
+
+  // manual goal with stored verified chat: explicit rejected chat -> 409, no silent fallback to stored chat
+  const { goal: manualChatGoal } = await life.createGoal({ title: '手工带Chat目标', description: '明确输入非法不回落', chatSessionId: CHAT_A });
+  assert.equal(manualChatGoal.chatSessionId, CHAT_A);
+  await assert.rejects(() => life.goalToWork(manualChatGoal.id, { requestId: 'cb-mw1', chatSessionId: CHAT_OTHER_OWNER }), (e) => e.code === 'zy/chat-ref-rejected');
+  doc = await store.read();
+  assert.ok(!doc.workLinks.some((l) => l.refId === manualChatGoal.id), 'explicit invalid chat does not silently fall back to stored chat');
+
+  // --- legacy manual idea without Chat keeps legacy path and explicitly records no report
+  const { idea: legacy } = await life.createIdea({ title: '旧手工无Chat点子', description: '沿用旧路径，明确无原对话回报' });
+  const legacyWork = await life.ideaToWork(legacy.id, { requestId: 'cb-lw1' });
+  assert.ok(legacyWork.work.taskId);
+  assert.equal(legacyWork.work.chatSessionId, null);
+  assert.equal(legacyWork.work.chatDelivery, 'none');
+  assert.equal(legacyWork.work.chatRequirement, 'legacy-optional');
+  const synced = await life.syncWorkOutcome({ ideaId: legacy.id, taskId: legacyWork.work.taskId, requestId: 'cb-ls1' });
+  assert.equal(synced.idea.result.status, 'completed');
+  assert.equal(synced.idea.chatWriteback.state, 'none');
+  assert.equal(synced.idea.chatWriteback.reason, 'no-original-chat');
+});
+
+test('native projection monotonic: stale terminals/summaries never overwrite; delivered/reviewState irreversible; newer native revision allows correction', async () => {
+  const adapter = taskAdapter({
+    status: 'completed', summary: '真实原生结果', review: 'waiting', reviewState: 'waiting',
+    nativeRevision: 10, nativeUpdatedAt: '2026-12-28T02:00:10.000Z',
+  });
+  const { life } = await makeLife({ ideas: null, adapter });
+  const { idea } = await life.createIdea({ title: '单调终态测试', description: '终态与投递不回退', chatSessionId: 'chat-mono-1' });
+  const bound = await life.ideaToWork(idea.id, { requestId: 'mono-w1' });
+  const taskId = bound.work.taskId;
+
+  let s = await life.syncWorkOutcome({ ideaId: idea.id, taskId, requestId: 'mono-1' });
+  assert.equal(s.idea.result.status, 'completed');
+  assert.equal(s.idea.result.summary, '真实原生结果');
+  assert.equal(s.idea.chatWriteback.reviewState, 'waiting');
+
+  // stale older terminal cannot overwrite completed
+  adapter.setWork({ status: 'failed', summary: '较旧的失败摘要', nativeRevision: 9, nativeUpdatedAt: '2026-12-28T02:00:09.000Z' });
+  s = await life.syncWorkOutcome({ ideaId: idea.id, taskId, requestId: 'mono-2' });
+  assert.equal(s.idea.result.status, 'completed', 'older terminal readback is ignored');
+  assert.equal(s.idea.result.summary, '真实原生结果');
+
+  // same/unknown revision conflicting terminal cannot overwrite either
+  adapter.setWork({ status: 'cancelled', summary: '同版本冲突终态', nativeRevision: 10 });
+  s = await life.syncWorkOutcome({ ideaId: idea.id, taskId, requestId: 'mono-3' });
+  assert.equal(s.idea.result.status, 'completed');
+  assert.equal(s.idea.result.summary, '真实原生结果');
+
+  // stale summary for the same terminal status cannot overwrite a stored summary
+  adapter.setWork({ status: 'completed', summary: '迟到的旧摘要', nativeRevision: 8, nativeUpdatedAt: '2026-12-28T02:00:08.000Z' });
+  s = await life.syncWorkOutcome({ ideaId: idea.id, taskId, requestId: 'mono-4' });
+  assert.equal(s.idea.result.summary, '真实原生结果');
+  assert.equal(s.idea.result.status, 'completed');
+
+  // delivered review sticks: later queued/waiting readbacks never regress review/reviewState
+  adapter.setWork({ status: 'completed', summary: '真实原生结果', review: 'delivered', reviewState: 'delivered', deliveredAt: '2026-12-28T02:01:00.000Z', deliveredMessageId: 'm-1', nativeRevision: 10 });
+  s = await life.syncWorkOutcome({ ideaId: idea.id, taskId, requestId: 'mono-5' });
+  assert.equal(s.idea.chatWriteback.state, 'delivered');
+  assert.equal(s.idea.chatWriteback.reviewState, 'delivered');
+  assert.equal(s.idea.chatWriteback.deliveredMessageId, 'm-1');
+  adapter.setWork({ review: 'queued', reviewState: 'queued', deliveredAt: null, deliveredMessageId: null, nativeRevision: 10 });
+  s = await life.syncWorkOutcome({ ideaId: idea.id, taskId, requestId: 'mono-6' });
+  assert.equal(s.idea.chatWriteback.state, 'delivered');
+  assert.equal(s.idea.chatWriteback.reviewState, 'delivered', 'reviewState never shows waiting/queued after delivered');
+  assert.equal(s.idea.chatWriteback.review, 'delivered');
+  assert.equal(s.idea.chatWriteback.deliveredMessageId, 'm-1', 'delivery evidence retained');
+  assert.equal(s.idea.result.reviewState, 'delivered');
+  // stale queued readback with an older revision is also ignored
+  adapter.setWork({ review: 'waiting', reviewState: 'waiting', deliveredAt: null, deliveredMessageId: null, nativeRevision: 7, nativeUpdatedAt: '2026-12-28T02:00:07.000Z' });
+  s = await life.syncWorkOutcome({ ideaId: idea.id, taskId, requestId: 'mono-6b' });
+  assert.equal(s.idea.chatWriteback.state, 'delivered');
+  assert.equal(s.idea.chatWriteback.reviewState, 'delivered');
+
+  // genuinely newer native revision permits a compliant terminal correction
+  adapter.setWork({ status: 'failed', summary: '新版本复核为失败', review: 'delivered', reviewState: 'delivered', nativeRevision: 12, nativeUpdatedAt: '2026-12-28T02:05:00.000Z' });
+  s = await life.syncWorkOutcome({ ideaId: idea.id, taskId, requestId: 'mono-7' });
+  assert.equal(s.idea.result.status, 'failed');
+  assert.equal(s.idea.result.summary, '新版本复核为失败');
+  assert.equal(s.idea.chatWriteback.state, 'delivered');
+});
+
+test('research-only delegated work: capability catalog declares mode; inconsistent work+files/memory cards are downgraded and dispatch is blocked honestly', async () => {
+  const { defaultIdeaCapabilities } = await import('../bridge/dsh-go-bridge/lib/zy-life/idea-engine.js');
+  const { createMuseWorkAdapter } = await import('../bridge/dsh-go-bridge/lib/zy-life/work-adapter.js');
+  const defaultCaps = defaultIdeaCapabilities({ webCtx: null, workAvailable: true });
+  const workCap = defaultCaps.find((c) => c.id === 'work');
+  assert.equal(workCap.mode, 'research-only');
+  assert.equal(workCap.available, true);
+
+  // Research-only validation: requiring files/memory with work is a gap -> feasibility downgraded.
+  const memAvailableCaps = defaultCaps.map((c) => (c.id === 'memory' ? { id: 'memory', available: true } : c));
+  const refs = new Map([
+    ['feed-0001', { kind: 'feed', id: 'feed-0001', version: 1, observedAt: 'x' }],
+    ['goal-0001', { kind: 'goal', id: 'goal-0001', version: 1, observedAt: 'x' }],
+  ]);
+  const checked = validateIdeaProposals([
+    { ...proposal(), title: '用工作记忆整理升级结论', deliverable: '升级结论清单', requiredCapabilities: ['work', 'memory'], feasibility: 'ready' },
+    { ...proposal(), title: '写文件导出升级清单', deliverable: '本地文件', requiredCapabilities: ['work', 'files'], feasibility: 'ready' },
+    { ...proposal(), title: '只读研究升级要点', deliverable: '只读结论摘要', requiredCapabilities: [], feasibility: 'ready' },
+  ], { allowedRefs: refs, capabilities: memAvailableCaps, maxItems: 3 });
+  assert.equal(checked.accepted.length, 3);
+  const byTitle = (t) => checked.accepted.find((p) => p.title === t);
+  assert.equal(byTitle('用工作记忆整理升级结论').feasibility, 'needs-permission');
+  assert.ok(byTitle('用工作记忆整理升级结论').capabilityGaps.some((g) => g.id === 'work' && g.reason === 'research-only-cannot-deliver-requested-capability'));
+  assert.equal(byTitle('写文件导出升级清单').feasibility, 'needs-permission');
+  assert.ok(byTitle('写文件导出升级清单').requiredCapabilities.includes('work'), 'work proposal always declares work capability');
+  assert.ok(byTitle('写文件导出升级清单').capabilityGaps.some((g) => g.id === 'files'));
+  assert.equal(byTitle('只读研究升级要点').feasibility, 'ready', 'pure read-only research stays ready (work capability auto-declared)');
+  assert.ok(byTitle('只读研究升级要点').requiredCapabilities.includes('work'));
+
+  // Service dispatch gate for a generated card that declares unsupported capabilities.
+  const gatedAdapter = mockAdapter();
+  gatedAdapter.unsupportedCapabilities = ['files', 'browser', 'memory'];
+  gatedAdapter.workMode = 'research-only';
+  const gen = mockIdeaGenerator({ proposals: [proposal({ title: '写文件导出升级清单', deliverable: '本地文件清单', requiredCapabilities: ['work', 'files'] })] });
+  const { life, store } = await makeLife({ ideas: gen, adapter: gatedAdapter, inspector: freeInspector, budget: 10 });
+  await seedContext(store);
+  await life.updateSchedule({ growthModelSelection: { provider: 'free-p', model: 'free-m' } });
+  const out = await life.generateIdeas({ requestId: 'rc-1' });
+  const idea = out.ideas[0];
+  assert.equal(idea.feasibility, 'needs-permission');
+  assert.ok(idea.requiredCapabilities.includes('files'));
+  await assert.rejects(() => life.ideaToWork(idea.id, { requestId: 'rc-w1', chatSessionId: 'chat-valid-rc' }), (e) => e.code === 'zy/work-capability-unavailable' && e.status === 409);
+  const doc = await store.read();
+  assert.equal(doc.workLinks.length, 0, 'capacity-blocked card never creates a placeholder');
+  assert.equal(gatedAdapter.calls.length, 0);
+
+  // Adapter-level defense + real readback revision fields.
+  const museTaskRoutes = {
+    handle: async (req, res, path, url) => {
+      if (req.method === 'GET' && path.endsWith('/task-rev')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          task: {
+            taskId: 'task-rev', status: 'completed', outcome: 'completed', detail: null,
+            receipt: { summary: '原生摘要', seq: 41 }, updatedAt: '2026-12-28T02:10:00.000Z',
+            work: { sessionId: 'ws-rev' },
+            control: { mode: 'analysis', review: 'queued', reviewState: 'delivered', reviewId: 'rev-1', deliveredAt: '2026-12-28T02:11:00.000Z', deliveredMessageId: 'msg-9' },
+            native: { endSeq: 42 },
+          },
+        }));
+        return true;
+      }
+      return false;
+    },
+    index: { get: async () => null },
+    research: async () => 'ok',
+  };
+  const webCtx = { get: (name) => (name === 'zyResearchBudget' ? { reserve: async () => true } : undefined) };
+  const realAdapter = createMuseWorkAdapter({ webCtx, museTaskRoutes });
+  assert.equal(realAdapter.workMode, 'research-only');
+  assert.ok(realAdapter.unsupportedCapabilities.includes('files'));
+  await assert.rejects(() => realAdapter.createWork({ kind: 'idea', refId: 'idea-x', title: '写文件', description: 'x', requiredCapabilities: ['work', 'files'] }), (e) => e.code === 'zy/work-capability-unavailable');
+  await assert.rejects(() => realAdapter.createWork({ kind: 'idea', refId: 'idea-x', title: '无 Chat 自动项', description: 'x', requireChatSession: true }), (e) => e.code === 'zy/chat-ref-required');
+  const read = await realAdapter.getWork('task-rev');
+  assert.equal(read.nativeRevision, 42);
+  assert.equal(read.nativeUpdatedAt, '2026-12-28T02:10:00.000Z');
+  assert.equal(read.reviewState, 'delivered');
+  assert.equal(read.deliveredMessageId, 'msg-9');
 });

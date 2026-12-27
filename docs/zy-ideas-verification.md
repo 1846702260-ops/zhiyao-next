@@ -39,11 +39,19 @@
   - 清理：隔离配置 `mode=off / growthModelSelection=null / budget=0 / approvals=false / ideas.enabled=false`，3090 与自带 18826 已停；3080/3081 未动。
 
 ### 3.2 测试预算 vs 实账（如实区分）
-- Ideas 后台模型账本（本机隔离）：当日预算上限 `maxModelUnitsPerDay=4`（仅测试宿主配置，**未新增正式付费授权/额度**）；实耗 `modelUnits=2`（首轮 `run-0001` 2995 + `run-0002` 3231 = 6226 tokens），`reservedUnits=0`，`additions=[]`；审查修复验证未新增 Ideas 生成调用（复用 `run-0002` 生成卡片，剩余 2 单位未使用）。
+- Ideas 后台模型账本（本机隔离）：当日预算上限 `maxModelUnitsPerDay=4`（仅测试宿主配置，**未新增正式付费授权/额度**）；实耗 `modelUnits=4`（首轮 `run-0001` 2995 + `run-0002` 3231 = 6226 tokens；二审收尾 `run-0003` 5203 + `run-0004` 4235 = 9438 tokens；合计 4 次调用/15664 tokens），`reservedUnits=0`，`additions=[]`；4 单位测试预算已用尽。
 - 原生 Work 测试预算（`zyResearchBudget` 隔离插件）：`tasksTotal=2`、`reviewsTotal=2`、`budget.jsonl` 有审计；Work 会话实际消耗由模型提供商计量，本隔离插件不按 token 记账——**Work 模型费用按实为付费/未知，不声称免费**；Work 的 search 在隔离宿主出现 rate_limit/bing-rss 不可用，任务按真实情况未编造来源。
 
-### 3.3 仍未验证 / 限制
-- 原任务要求 6 类/10 条双审质量样本：受既有已批准额度（4 单位）限制，本轮真实模型只完成 2 次生成（3 张提案）；其余场景由静态/桩/真实已有证据覆盖，**未新增付费授权**，待后续有可用测试额度时按本复验脚本补跑并保留记录。不把桩测试冒充真实模型质量样本。
+### 3.3 二审收尾（2026-12-28，GPT #133 comment 8127819567 阶段 0）
+在既有隔离测试账本（`maxModelUnitsPerDay=4`，此前已用 2 单位；**未新增付费授权**）剩余的 2 单位内，补做了 2 次不同主题的真实生成（`run/ideas/e2e-stage0.mjs`，**11/11 通过**，证据 `run/ideas/evidence-stage0.json`）：
+1. **服务端 Chat 绑定强制（P0）**：`service.js submitWork` 对自动来源（`source.kind=assistant` 或有 `generationRunId` 的点子；来自自动点子的 Goal）新派 Work 要求已验证的同 owner companion Chat——缺 Chat → `409 zy/chat-ref-required`；显式非法/非 companion/其它 owner → `409 zy/chat-ref-rejected`（不回退到其它会话，也不回落 synthetic scope）；格式非法 400。冻结 WorkLink 重试/重放不重新绑定 Chat（保留原 `chatSessionId`/`nativeRequestId`/内容快照）。旧手工/动态无 Chat 项保持 legacy，`link.chatDelivery='none'`，终态明确写 `chatWriteback={state:'none',reason:'no-original-chat'}` 无回报。`work-adapter` 同步声明 `requireChatSession` 防御性拒绝 synthetic scope。真实 3090：无 Chat 409、非 companion/未知会话 409（`session-not-found-in-owner-scope`）、格式非法 400，均未产生 WorkLink 占位、未调用原生 Work。
+2. **投递/终态投影单调（P0）**：`work-adapter.getWork` 透出真实 `nativeRevision`（`native.endSeq`/`receipt.seq`）与 `nativeUpdatedAt`；`applyIdeaNativeOutcomeInDoc` 以原生修订比较：旧终态/同版本冲突终态/旧摘要不覆盖已记录终态与摘要；`delivered` 及 `reviewState/review` 为不可逆确认（迟到 queued/waiting 均不回退，保留 `deliveredAt/deliveredMessageId`）；只有严格更新的原生修订才允许合规终态修正。单测覆盖乱序终态、旧摘要、delivered 后 queued/waiting、新修订修正；真实 3090 `work-sync` 重放保持 `completed`+`delivered/reviewState=delivered`。
+3. **research-only 能力对齐（P0）**：`defaultIdeaCapabilities` 的 `work` 标注 `mode:'research-only'` 并在系统提示/能力目录告知模型（只读公开研究可交付文本结论；写文件/浏览器/MemOS 必须如实列 `files/browser/memory` 并降级，不得只写 work 就宣称可执行）；`validateIdeaProposals` 将 `proposalType='work'` 自动补齐 `requiredCapabilities` 的 `work`，且 `work(research-only)`+`files/browser/memory` 写入 `capabilityGaps` 并降级 `needs-permission`；`work-adapter` 声明 `workMode:'research-only'`/`supportedCapabilities`/`unsupportedCapabilities=['files','browser','memory']`，服务端 `ideaToWork` 预检与适配器双层拒绝 `409 zy/work-capability-unavailable`（不建占位、不发起原生请求）。真实补跑的 4 张新卡均为 `requiredCapabilities=['work','search','web-read']`、`feasibility=ready`、无越权能力声明。
+4. **真实质量样本与缺口（P0，如实）**：补跑 `run-0003`（1 call / 5203 tokens，2 张：笔记复盘/笔记转写）与 `run-0004`（1 call / 4235 tokens，2 张：家庭预算/预算方法）。累计真实模型 **4 次生成（4 单位 / 9,438 tokens 新增，连同首轮共 4 次/7 张卡）**，类别覆盖 **7 类**（升级验收模板/执行/异常排查、笔记复盘、笔记转写、家庭预算、预算方法）——**6 类覆盖达成**；但 **10 条卡数未凑满（7/10）**，既有 4 单位测试预算已用尽（`runsToday.modelUnits=4, reserved=0, additions=[]`），按门禁**未新增付费授权、未再请求**，保留准确缺口。真实 App TLS / iPhone 真机 / 多日自然运行 / 系统级推送 / 真实个人账号仍未验证，不伪报通过。
+5. 隔离宿主已恢复 `mode=off / growthModelSelection=null / budget=0 / approvals=false / ideas.enabled=false`（`run/ideas/cleanup-state-stage0.json`），3090 与自带 18826 已停止；3081 保持运行未动。
+
+### 3.4 仍未验证 / 限制
+- 原任务要求 6 类/10 条真实质量样本：当前真实模型 4 次生成 / 7 张卡 / 7 个类别（6 类覆盖达成，10 条未满）；测试预算已耗尽，**未新增付费授权**；其余场景由静态/桩/真实已有证据覆盖，待有可用额度时按 `docs/zy-ideas-verification.md` 与 `deploy/zy-life/ideas-replay.mjs` 补跑，不把桩冒充真实样本。
 - 真实 App TLS / iPhone 真机 / 多日自然运行 / 系统级主动推送 / 真实个人账号仍待验；本文件不声称已完成。
 - 0 新信号零调用的真实定时 slot 未在 3090 实测（避免等待/触发额外付费）；该路径由单测（定时 tick 0 调用）与代码证据覆盖。
 

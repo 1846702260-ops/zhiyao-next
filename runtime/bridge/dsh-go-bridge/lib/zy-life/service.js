@@ -2532,6 +2532,34 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
    *  - legacy manual/feed goals keep the pre-existing Feed-growth path untouched;
    *  - isolated unit mode without host inspector keeps legacy behavior for tests.
    */
+  /** True when this work item originates from an autonomous background (LLM-generated) idea. */
+  function assistantOriginOf(doc, kind, entity) {
+    if (!entity) return false;
+    if (kind === 'idea') return entity.source?.kind === 'assistant' || Boolean(entity.generationRunId);
+    if (kind === 'goal') {
+      const source = entity.source ?? {};
+      if (source.kind !== 'idea') return false;
+      const sourceIdea = typeof source.ideaId === 'string' ? doc.ideas.find((i) => i.id === source.ideaId) : null;
+      return Boolean(
+        source.assistantIdea === true || source.generationRunId || source.ideaSourceKind === 'assistant' ||
+        (sourceIdea && (sourceIdea.source?.kind === 'assistant' || Boolean(sourceIdea.generationRunId))),
+      );
+    }
+    return false;
+  }
+
+  /**
+   * Capabilities the current delegated Work adapter truly cannot satisfy. Only adapters that
+   * declare their real execution mode (e.g. research-only muse-tasks) gate dispatch; legacy
+   * unit mocks without a declaration keep the pre-existing path.
+   */
+  function unsupportedCapabilitiesFor(adapter, entity) {
+    const declared = Array.isArray(adapter?.unsupportedCapabilities) ? adapter.unsupportedCapabilities : null;
+    if (!declared) return [];
+    const required = Array.isArray(entity?.requiredCapabilities) ? entity.requiredCapabilities : [];
+    return required.filter((c) => declared.includes(c));
+  }
+
   function resolveGrowthSnapshotForDoc(doc, { kind, entity, nativeRequestId, at }) {
     const buildOrFail = (run, gm, subject) => {
       const snapshot = buildGrowthWorkSnapshot({
@@ -2675,6 +2703,26 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         // submitting / unconfirmed without explicit retry: probe the native index before deciding.
         return { kind: 'probe', link: copy(existing), deduplicated: true };
       }
+      // ---- Server-side Chat binding requirement for autonomous work items.
+      // Frozen work links (retries/unconfirmed/rescue) returned above never re-bind Chat here.
+      // A caller-supplied chatSessionId that failed validation is always an explicit 409 (never
+      // silently ignored / never falls back to another session). Autonomous (assistant-idea or
+      // idea-derived goal) items REQUIRE a verified same-owner companion Chat so the real result
+      // can return to the original conversation; legacy manual/feed items without a Chat keep the
+      // legacy path and are explicitly marked as having no Chat delivery.
+      const requiresVerifiedChat = assistantOriginOf(doc, kind, entity);
+      if (rawChat && rejectedReason) {
+        fail('zy/chat-ref-rejected', 409, '提供的 chatSessionId 无法验证为当前主人的真实 companion Chat，已拒绝派发（不会回退其它会话）', { kind, refId, reason: rejectedReason });
+      }
+      if (requiresVerifiedChat && !chatRef) {
+        fail('zy/chat-ref-required', 409, '后台自动生成的建议/目标新派 Work 必须绑定已验证的真实 companion Chat（保证结果回到原对话），已阻止派发', { kind, refId, reason: rejectedReason ?? 'no-chat-session' });
+      }
+      if (kind === 'idea') {
+        const unsupported = unsupportedCapabilitiesFor(workAdapter, entity);
+        if (unsupported.length > 0) {
+          fail('zy/work-capability-unavailable', 409, `当前委派 Work 仅支持只读公开研究路径，无法完成需要 ${unsupported.join('/')} 的交付（不会伪装为可执行）；可改为目标或保留为建议`, { unsupported, requiredCapabilities: copy(entity.requiredCapabilities ?? []) });
+        }
+      }
       const at = iso(now());
       doc.counters.work += 1;
       const nativeRequestId = nativeWorkRequestId({ kind, refId, chatSessionId: chatRef });
@@ -2703,7 +2751,13 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         description: frozenDescription,
         ...(contentSnapshot ? { contentSnapshot } : {}),
         taskId: null, status: 'submitting', nativeRequestId, workSessionId: null,
-        chatSessionId: chatRef, ...(rejectedReason ? { chatRefRejected: rejectedReason } : {}),
+        chatSessionId: chatRef, chatDelivery: chatRef ? 'original-chat' : 'none',
+        chatRequirement: requiresVerifiedChat ? 'verified-companion-chat' : 'legacy-optional',
+        ...(rejectedReason ? { chatRefRejected: rejectedReason } : {}),
+        ...(kind === 'idea' ? {
+          requiredCapabilities: copy(entity.requiredCapabilities ?? []),
+          proposalType: entity.proposalType ?? null,
+        } : {}),
         ...(kind === 'idea' && entity.opportunityKey ? { opportunityKey: entity.opportunityKey } : {}),
         ...(growthSnapshot ? { growthSnapshot } : {}),
         createdAt: at, updatedAt: at, submittedAt: null, boundAt: null, outcome: null,
@@ -2738,6 +2792,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         kind, refId, title: pre.title, description: pre.description,
         ...(chatRef ? { chatSessionId: chatRef } : {}), nativeRequestId,
         ...(pre.link.growthSnapshot ? { growthSnapshot: pre.link.growthSnapshot } : {}),
+        requireChatSession: pre.link.chatRequirement === 'verified-companion-chat',
+        ...(Array.isArray(pre.link.requiredCapabilities) ? { requiredCapabilities: pre.link.requiredCapabilities } : {}),
       });
       if (!submitted || typeof submitted.taskId !== 'string' || submitted.taskId.length === 0) {
         dispatchError = Object.assign(new Error('EC0.13 任务适配未返回有效 taskId'), { code: 'zy/work-unavailable' });
@@ -2747,8 +2803,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       dispatchError = error;
       submitted = null;
     }
-    if (dispatchError && ['zy/work-model-unavailable', 'zy/work-model-revoked', 'zy/work-model-cost-changed'].includes(dispatchError.code)) {
-      // Model/authorization rejected before any model request: explicit reason, no rescue/retry loop.
+    if (dispatchError && ['zy/work-model-unavailable', 'zy/work-model-revoked', 'zy/work-model-cost-changed', 'zy/chat-ref-required', 'zy/chat-ref-rejected', 'zy/work-capability-unavailable'].includes(dispatchError.code)) {
+      // Pre-dispatch gate rejected before any model request: explicit reason, no rescue/retry loop.
       await store.mutate((doc) => {
         const l = doc.workLinks.find((x) => x.id === linkId);
         const atFail = iso(now());
@@ -2847,7 +2903,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
    * regress; delivered never reverts). Work result and Chat delivery state are stored
    * separately so review delivery can advance later without duplicating the outcome.
    */
-  function applyIdeaNativeOutcomeInDoc(doc, { ideaId, taskId, status, summary = '', reviewState = null, reviewId = null, deliveredAt = null, deliveredMessageId = null, at, requestId }) {
+  function applyIdeaNativeOutcomeInDoc(doc, { ideaId, taskId, status, summary = '', reviewState = null, reviewId = null, deliveredAt = null, deliveredMessageId = null, nativeRevision = null, nativeUpdatedAt = null, at, requestId }) {
     const idea = doc.ideas.find((i) => i.id === ideaId);
     if (!idea) notFound('点子不存在');
     const link = doc.workLinks.find((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === ideaId);
@@ -2855,38 +2911,106 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (!['completed', 'failed', 'running', 'cancelled'].includes(status)) {
       fail('zy/work-status-invalid', 502, `原生 Work 返回未知状态：${String(status).slice(0, 40)}`);
     }
-    const prevStatus = link.outcome?.status ?? link.status;
+    const prevOutcome = link.outcome && typeof link.outcome === 'object' ? link.outcome : null;
+    const prevStatus = prevOutcome?.status ?? link.status;
     const prevTerminal = ['completed', 'failed', 'cancelled'].includes(prevStatus);
     const nativeTerminal = ['completed', 'failed', 'cancelled'].includes(status);
-    // Monotonic status: a terminal result is never overwritten by a late "running" readback.
-    const effectiveStatus = prevTerminal && !nativeTerminal ? prevStatus : status;
-    const effectiveTerminal = ['completed', 'failed', 'cancelled'].includes(effectiveStatus);
+    const storedRev = Number.isFinite(prevOutcome?.nativeRevision) ? prevOutcome.nativeRevision : null;
+    const storedUpdatedAt = typeof prevOutcome?.nativeUpdatedAt === 'string' ? prevOutcome.nativeUpdatedAt : null;
+    const incomingRev = Number.isFinite(nativeRevision) ? nativeRevision : null;
+    const incomingUpdatedAt = typeof nativeUpdatedAt === 'string' && nativeUpdatedAt ? nativeUpdatedAt : null;
+    // Native ordering evidence only: newer endSeq/revision or newer native row time. Older or
+    // unknown revisions can NEVER overwrite an already-recorded terminal/summary/review.
+    const order = (() => {
+      if (incomingRev !== null && storedRev !== null && incomingRev !== storedRev) return incomingRev > storedRev ? 'newer' : 'older';
+      const iu = Date.parse(incomingUpdatedAt ?? '');
+      const su = Date.parse(storedUpdatedAt ?? '');
+      if (Number.isFinite(iu) && Number.isFinite(su) && iu !== su) return iu > su ? 'newer' : 'older';
+      if (incomingRev !== null && storedRev === null) return 'newer';
+      if (storedRev !== null && incomingRev === null && Number.isFinite(su) && !Number.isFinite(iu)) return 'older';
+      if (incomingUpdatedAt && !storedUpdatedAt) return 'newer';
+      if (storedUpdatedAt && !incomingUpdatedAt && storedRev !== null && incomingRev === null) return 'older';
+      return 'same';
+    })();
+    const older = order === 'older';
+    const newer = order === 'newer';
+
     const cleanSummary = String(summary ?? '').trim().slice(0, 900);
-    const finalSummary = cleanSummary || link.outcome?.summary || '';
-    const cleanReview = NATIVE_REVIEW_STATES.includes(reviewState) ? reviewState : (link.outcome?.reviewState ?? null);
-    const sameOutcome = Boolean(link.outcome && link.outcome.status === effectiveStatus && (link.outcome.summary ?? '') === finalSummary);
+    let effectiveStatus = prevStatus;
+    let finalSummary = prevOutcome?.summary ?? '';
+    if (!prevTerminal) {
+      if (!older) {
+        effectiveStatus = status;
+        if (cleanSummary) finalSummary = cleanSummary;
+      }
+    } else if (!nativeTerminal) {
+      // Late non-terminal readback never overwrites a terminal result.
+      effectiveStatus = prevStatus;
+    } else if (older) {
+      // Stale older terminal readback: keep the recorded terminal + summary untouched.
+      effectiveStatus = prevStatus;
+    } else if (status === prevStatus) {
+      // Same terminal status: only refresh the summary on newer revision (or when filling empty).
+      if (cleanSummary && (cleanSummary === (prevOutcome?.summary ?? '') || newer || !(prevOutcome?.summary ?? ''))) {
+        finalSummary = cleanSummary;
+      }
+    } else if (newer) {
+      // Terminal -> different terminal is only accepted as a compliant correction backed by a
+      // real newer native revision (e.g. re-run/completion replacing an earlier failure).
+      effectiveStatus = status;
+      if (cleanSummary) finalSummary = cleanSummary;
+    } else {
+      // Same/unknown revision conflicting terminal: irreversible projection keeps the first
+      // recorded terminal (late duplicate/different terminal cannot overwrite).
+      effectiveStatus = prevStatus;
+    }
+    const effectiveTerminal = ['completed', 'failed', 'cancelled'].includes(effectiveStatus);
+
+    // ---- Review / delivery state: delivered is an irreversible confirmation.
+    const prevReviewState = prevOutcome?.reviewState
+      ?? (idea.chatWriteback?.reviewState && NATIVE_REVIEW_STATES.includes(idea.chatWriteback.reviewState) ? idea.chatWriteback.reviewState : null);
+    const incomingReview = NATIVE_REVIEW_STATES.includes(reviewState) ? reviewState : null;
+    const deliveredSticky = prevReviewState === 'delivered'
+      || idea.chatWriteback?.state === 'delivered'
+      || idea.result?.reviewState === 'delivered'
+      || prevOutcome?.review === 'delivered';
+    let cleanReview;
+    if (deliveredSticky || incomingReview === 'delivered') cleanReview = 'delivered';
+    else if (incomingReview) cleanReview = (older && prevReviewState) ? prevReviewState : incomingReview;
+    else cleanReview = prevReviewState;
+    const nextReviewId = reviewId ?? prevOutcome?.reviewId ?? null;
+
+    const nextRev = (incomingRev !== null && (storedRev === null || incomingRev >= storedRev)) ? incomingRev : storedRev;
+    const nextUpdatedAt = (incomingUpdatedAt && (!storedUpdatedAt || Date.parse(incomingUpdatedAt) >= Date.parse(storedUpdatedAt)))
+      ? incomingUpdatedAt : storedUpdatedAt;
+
+    const sameOutcome = Boolean(prevOutcome
+      && prevOutcome.status === effectiveStatus
+      && (prevOutcome.summary ?? '') === finalSummary
+      && (prevOutcome.reviewState ?? null) === (cleanReview ?? null)
+      && (prevOutcome.reviewId ?? null) === nextReviewId
+      && (prevOutcome.nativeRevision ?? null) === (nextRev ?? null)
+      && (prevOutcome.nativeUpdatedAt ?? null) === (nextUpdatedAt ?? null));
     const idemHit = Boolean(requestId && doc.idem[requestId]?.kind === 'work-outcome' && doc.idem[requestId].id === taskId);
     let outcomeChanged = false;
-    if (!(idemHit && sameOutcome)) {
-      if (!sameOutcome || link.outcome?.reviewState !== cleanReview) {
-        if (!prevTerminal || nativeTerminal) {
-          link.status = effectiveStatus;
-          link.outcome = {
-            status: effectiveStatus, summary: finalSummary, at: link.outcome?.at ?? at,
-            ...(cleanReview ? { reviewState: cleanReview, review: cleanReview } : {}),
-            ...(reviewId ? { reviewId } : {}),
-          };
-          idea.result = {
-            status: effectiveStatus, summary: finalSummary, at: link.outcome.at, taskId,
-            ...(cleanReview ? { review: cleanReview, reviewState: cleanReview } : {}),
-          };
-          if (idea.convertedTo?.kind === 'work') {
-            idea.convertedTo = { ...idea.convertedTo, status: effectiveStatus, ...(link.taskId ? { taskId: link.taskId } : {}) };
-          }
-          if (effectiveTerminal) idea.unreadUpdate = true;
-          outcomeChanged = true;
-        }
+    if (!sameOutcome) {
+      link.status = effectiveStatus;
+      link.outcome = {
+        status: effectiveStatus, summary: finalSummary, at: prevOutcome?.at ?? at,
+        ...(cleanReview ? { reviewState: cleanReview, review: cleanReview } : {}),
+        ...(nextReviewId ? { reviewId: nextReviewId } : {}),
+        ...(nextRev !== null ? { nativeRevision: nextRev } : {}),
+        ...(nextUpdatedAt ? { nativeUpdatedAt: nextUpdatedAt } : {}),
+      };
+      idea.result = {
+        status: effectiveStatus, summary: finalSummary, at: link.outcome.at, taskId,
+        ...(cleanReview ? { review: cleanReview, reviewState: cleanReview } : {}),
+      };
+      if (idea.convertedTo?.kind === 'work') {
+        idea.convertedTo = { ...idea.convertedTo, status: effectiveStatus, ...(link.taskId ? { taskId: link.taskId } : {}) };
       }
+      if (effectiveTerminal) idea.unreadUpdate = true;
+      outcomeChanged = true;
     }
     link.updatedAt = at;
     // ---- Chat delivery projection (separate from Work result, monotonic, no duplicate report).
@@ -2894,30 +3018,41 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     // ideas inherited from a different Chat keep their own field but delivery uses the real link.
     const deliverySessionId = link.chatSessionId || idea.chatSessionId;
     if (link.chatSessionId && idea.chatSessionId !== link.chatSessionId) idea.chatSessionId = link.chatSessionId;
+    let deliveryChanged = false;
     if (effectiveTerminal && deliverySessionId) {
       const prev = idea.chatWriteback && typeof idea.chatWriteback === 'object' ? idea.chatWriteback : null;
       const prevDelivered = prev?.state === 'delivered';
       const nativeDelivered = cleanReview === 'delivered';
       const state = prevDelivered || nativeDelivered ? 'delivered' : 'pending';
+      const effectiveReview = state === 'delivered' ? 'delivered' : (cleanReview ?? prev?.review ?? 'waiting');
+      const effectiveReviewState = state === 'delivered' ? 'delivered' : (cleanReview ?? prev?.reviewState ?? null);
       const next = {
         sessionId: deliverySessionId, taskId,
         at: prev?.at ?? at, updatedAt: at,
         state,
-        review: cleanReview ?? prev?.review ?? 'waiting',
-        ...(prev?.reviewState || cleanReview ? { reviewState: cleanReview === 'delivered' ? 'delivered' : (cleanReview ?? prev?.reviewState ?? null) } : {}),
+        review: effectiveReview,
+        ...(effectiveReviewState ? { reviewState: effectiveReviewState } : {}),
         ...(prev?.deliveredAt || nativeDelivered ? { deliveredAt: prev?.deliveredAt ?? deliveredAt ?? at } : {}),
         ...(prev?.deliveredMessageId || deliveredMessageId ? { deliveredMessageId: prev?.deliveredMessageId ?? deliveredMessageId } : {}),
       };
       const strip = (x) => x ? JSON.stringify({ ...x, at: undefined, updatedAt: undefined }) : null;
-      const deliveryChanged = strip(prev) !== strip(next) || prev?.state !== next.state;
+      deliveryChanged = strip(prev) !== strip(next) || prev?.state !== next.state;
       if (deliveryChanged) {
         idea.chatWriteback = next;
         idea.updatedAt = at;
       }
+    } else if (effectiveTerminal && !deliverySessionId && link.chatDelivery === 'none') {
+      // Legacy manual/feed work without any original Chat: explicitly record "no report".
+      const prev = idea.chatWriteback && typeof idea.chatWriteback === 'object' ? idea.chatWriteback : null;
+      if (!prev || prev.state !== 'none') {
+        idea.chatWriteback = { sessionId: null, taskId, at: prev?.at ?? at, updatedAt: at, state: 'none', reason: 'no-original-chat', review: 'none' };
+        deliveryChanged = true;
+        idea.updatedAt = at;
+      }
     }
-    if (outcomeChanged) idea.updatedAt = at;
+    if (outcomeChanged && !deliveryChanged) idea.updatedAt = at;
     if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
-    return { idea: ideaView(idea), work: copy(link), deduplicated: Boolean(idemHit || sameOutcome) };
+    return { idea: ideaView(idea), work: copy(link), deduplicated: Boolean(!outcomeChanged && !deliveryChanged) && Boolean(idemHit || sameOutcome) };
   }
 
   /** Owner-authored annotation on an idea: logs a note only; never touches real result/delivery. */
@@ -3127,6 +3262,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       summary: typeof info.summary === 'string' ? info.summary.trim().slice(0, 900) : '',
       reviewState, reviewId: info.reviewId ?? null,
       deliveredAt: info.deliveredAt ?? null, deliveredMessageId: info.deliveredMessageId ?? null,
+      nativeRevision: info.nativeRevision ?? null, nativeUpdatedAt: info.nativeUpdatedAt ?? info.updatedAt ?? null,
       at: iso(now()), requestId,
     }));
     return {
