@@ -108,3 +108,13 @@
 5. **仍未验/未补（如实）**：
    - 连续发送排队/附件跨 Host/Chat 隔离的专门 widget 测试、断线恢复专项测试、`reconcileMuseChatModel` 通过真实 DshGo 路由（非注入 selectModel）的集成测试未补；
    - 真实隔离 TLS / 真实原生 `task-receipt` 事件端到端（需 D 定稿部署或隔离宿主）未执行，本轮 3081 未改、无真实模型调用；D accepted 事件推送仍未提供，继续用列表轮询 + 有界观察兜底。
+
+## 8. 最终客户端联调闭环（2026-12-28 04:4x，回应 #8129660789）
+- **E 最终提交**：`c858566fe`（前序 `b686845b9`）。
+- **D 基准**：`ae2990b2e3ce628b69fe1aba79c70b685eb4252c`；临时联测分支 `tmp/chat-e2e-merge` 合入 E，合并 SHA `d87b23d3196f7362db5cea551eb90101924ab6de`（无冲突，未推送、未部署、未改 D/Codex/main/3081）。
+- **真实隔离宿主**（端口 3092，独立 DSH_HOME/overlay，真实 rc.4）：`model` 探针生成真实 `plugin:dsh-go-bridge/task-receipt`，`seq=3`，含 verification/plan/resultRef；实际 `DshConnection.login` + `DshClient.watch` 经 WebSocket 订阅收到该事件。
+- **真实隔离 API 模型路由**：`reconcileMuseChatModel` 经真实 `/models`、`chat/model`、projections 验证 显式→默认→外部变更纠正→重连后有效默认 全为 true（`model-route-result.json`）。
+- **Chat UI**：用真实 WS 捕获事件驱动 `MuseChat` 实际控件树，卡片按 `originChatMessageId` 锚定在用户消息后，显示真实摘要/已核验回执/Work 详情；不伪造 assistant 消息（截图 `chat-real-receipt-ui.png`）。
+- **代码增量**：解析 `verification/plan.steps/resultRef/recoveredFromNativeLog`；`plugin:dsh-go-bridge/task-receipt` 到达触发 ChatState 发布并即时刷新任务/回执；DTO 旧读数不抹掉已收到回执；模型复核 delivered 不被后到确定性回执覆盖；队列改为 `_QueuedSend` 发件快照（跨 Host/Chat/代际不转发、不自动重发）。
+- **回归**：`dart analyze` 改动文件无问题；9 个测试文件 **61 passed / 1 skipped**。
+- **未验**：真机/真实模型 20 组配对、设置页 profile 帧级定量对照、真实隔离 Chromium 长任务接管全流程；详见证据目录 `/home/zhiyao/AI工作区/dshzhiyao/chat-e2e-evidence/REPORT.md`。
