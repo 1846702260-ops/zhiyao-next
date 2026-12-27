@@ -643,6 +643,7 @@ export function apply(ctx, config) {
       workAdapter: createMuseWorkAdapter({ webCtx, museTaskRoutes }),
       modelInspector: createHostModelInspector({ webCtx }),
     });
+    museTaskRoutes.feedDiscussion=zyLifeRoutes.discussion;
     // Startup recovery for review admission (same createReview rules; no new message queue).
     const reviewRetryTimer = setTimeout(() => {
       try { currentTasks?.retryReviews?.().catch(() => {}); } catch { /* ignore */ }

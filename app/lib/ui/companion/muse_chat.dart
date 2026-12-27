@@ -161,6 +161,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   String? pendingGoal;
   // The Chat tab's own DSH session (no tools) and its live state.
   String? _chatSessionId;
+  ({String session, String key})? _feedDraft;
+  static const _feedLabel = '讨论动态 · ';
   bool _dshChat = false;
   bool _probing = false;
   Object? _verifiedGeneration;
@@ -181,6 +183,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   @override
   void initState() {
     super.initState();
+    input.addListener(() {
+      if (!input.text.startsWith(_feedLabel)) _feedDraft = null;
+    });
     focus.addListener(() {
       if (focus.hasFocus) _closePlus();
     });
@@ -273,6 +278,32 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     }
     if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
     final prefs = await SharedPreferences.getInstance();
+    final discussion = request.discussionKey;
+    final browser = request.browserSource;
+    if (discussion != null || browser != null) {
+      if (!mounted || !identical(ref.read(museChatOpenProvider), request) ||
+          prefs.getString(chatStorageKey) != request.chatSessionId) {
+        return;
+      }
+      ref.read(museChatOpenProvider.notifier).consume(request);
+      if (input.text.trim().isNotEmpty || _drafts.isNotEmpty || pendingRequestId != null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已保留当前草稿或待办，处理后请从动态页重试')));
+        return;
+      }
+      if (_chatSessionId != request.chatSessionId) _attachChatSession(request.chatSessionId);
+      if (browser != null) {
+        if (browser.scheme != 'https' || browser.host.isEmpty || browser.userInfo.isNotEmpty ||
+            browser.hasPort || browser.hasQuery || browser.hasFragment) {
+          return;
+        }
+        input.text = '请用受控浏览器只读查看 $browser 的原文和发布日期。遇到登录或确认时停下等我操作。';
+      } else if (discussion != null) {
+        _feedDraft = (session: request.chatSessionId, key: discussion);
+        input.text = '$_feedLabel这条动态对我有什么影响？';
+      }
+      input.selection = TextSelection.collapsed(offset: input.text.length);
+      return;
+    }
     if (!await prefs.setString(chatStorageKey, request.chatSessionId)) return;
     if (!mounted) return;
     pendingRequestId = null;
@@ -1089,9 +1120,12 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         }
         if (!currentChat()) return;
       }
+      final feed = _feedDraft;
+      if (feed != null && feed.session != sessionId) throw StateError('动态讨论会话已切换');
+      final message = feed == null ? raw : '【动态讨论 ${feed.key}】${raw.substring(_feedLabel.trimRight().length).trim()}';
       final ok = await ref
           .read(chatProvider(sessionId).notifier)
-          .send(raw, attachments: attachments, verbatim: true, deliveryAllowed: currentChat);
+          .send(message, attachments: attachments, verbatim: true, deliveryAllowed: currentChat);
       _verifiedGeneration = ok && currentChat() ? generation : null;
       if (!ok) throw StateError('chat send failed');
       if (mounted && identical(attachments, _drafts)) setState(() => _drafts = const []);

@@ -7,6 +7,7 @@ import '../../zy_life/zy_life_api.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'growth_skeleton.dart';
+import 'growth_chat.dart';
 import 'zy_growth_widgets.dart';
 
 /// 目标：大标题 + 创建目标 + 开放式列表（细分割线）。
@@ -68,17 +69,37 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
     setState(() => _busy.add(goal.id));
     final l = context.l10n;
     try {
+      if (action == 'work') {
+        final api = ref.read(zyLifeApiProvider);
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('交给 Work 研究？'),
+            content: Text('${goal.title}\n将使用已授权的模型和额度，结果回到聊天和目标。涉及发送、购买或账户操作仍需另行确认。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认交办')),
+            ],
+          ),
+        );
+        if (!mounted || ok != true || !identical(api, ref.read(zyLifeApiProvider))) return;
+        final chat = await growthChat(ref);
+        if (!mounted || !chat.current()) return;
+        await api.goalToWork(goal.id, chat.chatId);
+        if (!mounted || !chat.current()) return;
+        ref.invalidate(zyGoalsProvider);
+        ref.invalidate(zyFeedProvider);
+        showZySnack(context, '已交给 Work，完成后回到原聊天');
+        return;
+      }
       await ref.read(zyLifeActionsProvider).goalAction(goal.id, action);
       if (!mounted) return;
-      showZySnack(
-        context,
-        switch (action) {
-          'pause' => l.zyGoalPaused,
-          'resume' => l.zyGoalResumed,
-          'complete' => l.zyGoalCompleted,
-          _ => l.zyGoalResumed,
-        },
-      );
+      showZySnack(context, switch (action) {
+        'pause' => l.zyGoalPaused,
+        'resume' => l.zyGoalResumed,
+        'complete' => l.zyGoalCompleted,
+        _ => l.zyGoalResumed,
+      });
     } catch (error) {
       if (!mounted) return;
       showZySnack(context, l.zyActionFailed(zyActionErrorMessage(context, error)));
@@ -124,10 +145,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
             else ...[
               Text(
                 l.homeGoalsCreate,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: colors.textTertiary,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: theme.textTheme.titleSmall?.copyWith(color: colors.textTertiary, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -190,6 +208,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
                     _GoalRow(
                       goal: goal,
                       busy: _busy.contains(goal.id),
+                      onWork: () => _goalAction(goal, 'work'),
                       onPause: () => _goalAction(goal, 'pause'),
                       onResume: () => _goalAction(goal, 'resume'),
                       onComplete: () => _goalAction(goal, 'complete'),
@@ -208,6 +227,7 @@ class _GoalRow extends StatelessWidget {
   const _GoalRow({
     required this.goal,
     required this.busy,
+    required this.onWork,
     required this.onPause,
     required this.onResume,
     required this.onComplete,
@@ -215,6 +235,7 @@ class _GoalRow extends StatelessWidget {
 
   final ZyGoal goal;
   final bool busy;
+  final VoidCallback onWork;
   final VoidCallback onPause;
   final VoidCallback onResume;
   final VoidCallback onComplete;
@@ -303,6 +324,12 @@ class _GoalRow extends StatelessWidget {
                             style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
                           ),
                         ],
+                        if (!done && !paused && goal.workTaskId == null)
+                          TextButton.icon(
+                            onPressed: busy ? null : onWork,
+                            icon: const Icon(Icons.assignment_outlined, size: 16),
+                            label: const Text('交给 Work'),
+                          ),
                         if (goal.latestEvidence != null) ...[
                           const SizedBox(height: 4),
                           Text(

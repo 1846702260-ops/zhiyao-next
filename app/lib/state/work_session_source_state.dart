@@ -223,12 +223,16 @@ class MuseChatOpenRequest {
   const MuseChatOpenRequest({
     required this.hostKey,
     required this.chatSessionId,
+    this.discussionKey,
+    this.browserSource,
     this.taskId,
     this.workSessionId,
   });
 
   final String hostKey;
   final String chatSessionId;
+  final String? discussionKey;
+  final Uri? browserSource;
   final String? taskId;
   final String? workSessionId;
 }

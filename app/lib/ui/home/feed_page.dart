@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/home_tabs_state.dart';
+import 'growth_chat.dart';
+import '../../state/work_session_source_state.dart';
 import '../../state/shell_skin_state.dart';
 import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
@@ -163,6 +166,28 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     }
   }
 
+  Future<void> _requestBrowser(ZyFeedItem item) async {
+    final url = Uri.tryParse(item.sourceUrl ?? '');
+    if (url == null || url.scheme != 'https' || !item.needsBrowser) return;
+    final (:host, :chatId, :current) = await growthChat(ref);
+    if (!current()) return;
+    ref
+        .read(museChatOpenProvider.notifier)
+        .open(MuseChatOpenRequest(hostKey: host, chatSessionId: chatId, browserSource: url));
+    ref.read(homeTabProvider.notifier).select(HomeTab.companion);
+  }
+
+  Future<void> _discuss(ZyFeedItem item) async {
+    final (:host, :chatId, :current) = await growthChat(ref);
+    final key = await ref.read(zyLifeApiProvider).discuss(item.id, chatId, eventVersion: item.eventVersion);
+    if (!current()) return;
+    ref.invalidate(zyFeedProvider);
+    ref
+        .read(museChatOpenProvider.notifier)
+        .open(MuseChatOpenRequest(hostKey: host, chatSessionId: chatId, discussionKey: key));
+    ref.read(homeTabProvider.notifier).select(HomeTab.companion);
+  }
+
   Future<void> _itemAction(String key, Future<void> Function() action, {String? done}) async {
     if (_busyItems.contains(key)) return;
     setState(() => _busyItems.add(key));
@@ -244,7 +269,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  l.zyFeedInstructionNote,
+                  instruction.value?.text.isEmpty == true
+                      ? instruction.value?.note ?? l.zyFeedInstructionNote
+                      : l.zyFeedInstructionNote,
                   style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
                 ),
               ] else if (instruction.hasError) ...[
@@ -291,9 +318,25 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                       busy: _busyItems.contains(item.id),
                       onOpenSource: item.sourceUrl == null
                           ? null
-                          : () => unawaited(openCommunityLink(context, item.sourceUrl!)),
-                      onLike: () => _itemAction(item.id, () => actions.setFeedFeedback(item.id, 'like')),
-                      onDislike: () => _itemAction(item.id, () => actions.setFeedFeedback(item.id, 'dislike')),
+                          : () => _itemAction(item.id, () async {
+                              final api = ref.read(zyLifeApiProvider);
+                              if (await openCommunityLink(context, item.sourceUrl!) &&
+                                  mounted &&
+                                  !item.read &&
+                                  identical(api, ref.read(zyLifeApiProvider))) {
+                                await actions.setFeedFeedback(item.id, 'read', eventVersion: item.eventVersion);
+                              }
+                            }),
+                      onBrowser: () => _itemAction(item.id, () => _requestBrowser(item)),
+                      onDiscuss: () => _itemAction(item.id, () => _discuss(item)),
+                      onLike: () => _itemAction(
+                        item.id,
+                        () => actions.setFeedFeedback(item.id, 'like', eventVersion: item.eventVersion),
+                      ),
+                      onDislike: () => _itemAction(
+                        item.id,
+                        () => actions.setFeedFeedback(item.id, 'dislike', eventVersion: item.eventVersion),
+                      ),
                       onToIdea: item.linkedIdeaId != null
                           ? null
                           : () => _itemAction(item.id, () => actions.feedToIdea(item.id), done: l.zyFeedToIdeaDone),
@@ -313,6 +356,8 @@ class _FeedRow extends StatelessWidget {
     required this.item,
     required this.busy,
     required this.onOpenSource,
+    required this.onDiscuss,
+    required this.onBrowser,
     required this.onLike,
     required this.onDislike,
     required this.onToIdea,
@@ -321,6 +366,8 @@ class _FeedRow extends StatelessWidget {
   final ZyFeedItem item;
   final bool busy;
   final VoidCallback? onOpenSource;
+  final VoidCallback onDiscuss;
+  final VoidCallback onBrowser;
   final VoidCallback onLike;
   final VoidCallback onDislike;
   final VoidCallback? onToIdea;
@@ -365,6 +412,9 @@ class _FeedRow extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 7),
+              if (!item.read && !item.unreadUpdate) const ZyTag(label: '未读'),
+              if (item.majorUpdate) const ZyTag(label: "目标重大进展"),
+              if (item.unreadUpdate) ZyTag(label: "有更新 · 第 ${item.eventVersion} 版"),
               Text(item.title, style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
               if (item.summary.trim().isNotEmpty) ...[
                 const SizedBox(height: 4),
@@ -414,6 +464,8 @@ class _FeedRow extends StatelessWidget {
                   ),
                 ),
               ],
+              if (canOpenSource && item.needsBrowser)
+                TextButton(onPressed: busy ? null : onBrowser, child: const Text('去聊天确认浏览器查阅')),
               const SizedBox(height: 4),
               Wrap(
                 spacing: 2,
@@ -432,6 +484,12 @@ class _FeedRow extends StatelessWidget {
                     label: l.zyFeedDislike,
                     active: disliked,
                     onPressed: busy ? null : onDislike,
+                  ),
+                  _ActionButton(
+                    key: ValueKey('feed-discuss-${item.id}'),
+                    icon: Icons.chat_bubble_outline,
+                    label: '讨论',
+                    onPressed: busy ? null : onDiscuss,
                   ),
                   if (onToIdea == null)
                     Padding(

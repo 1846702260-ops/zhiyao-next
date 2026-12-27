@@ -3,6 +3,8 @@
 // Mounted under the existing /dsh-go prefix, so the bridge's owner admission guard
 // applies to every route without exception. Discovery: GET /dsh-go/v1/zy/catalog.
 import { createZyLife, ROOT, CONTRACT, SCHEDULE_MODES, IDEA_STATUSES, GOAL_PHASES, GOAL_STAGES, FEED_VERIFICATIONS, FEED_ACTIONS } from './service.js';
+import {randomUUID} from 'node:crypto';
+import {redactSensitive,verifyCompanionChatSession} from './chat-context.js';
 import { createZyStore } from './store.js';
 import { ZyLifeError, invalid, fail } from './errors.js';
 
@@ -126,6 +128,21 @@ export function createZyLifeRoutes(webCtx, deps) {
   const { send, readBody, now = Date.now, io, filePath, home, service, generator, workAdapter, isForegroundBusy } = deps;
   const readJson = makeReadJson(readBody);
   const services = new Map();
+  const discussions=new Map();
+  async function discussion(key,sessionId){
+    const grant=discussions.get(key);
+    if(!grant||grant.sessionId!==sessionId||grant.until<=now())return null;
+    const item=await grant.svc.getFeedItem(grant.id);
+    if(item.chatSessionId!==sessionId||item.updatedAt!==grant.at)return null;
+    const clean=s=>redactSensitive(s).replace(/https?:\/\/[^\s]+/gi,'[来源链接]').slice(0,500);
+    return {feedItemId:item.id,version:item.eventVersion??1,title:clean(item.title),summary:clean(item.summary),
+      verification:item.verification,date:item.eventAt??item.publishedAt,
+      evidence:item.evidence.slice(0,3).map(e=>{
+        let ref;
+        try{const u=new URL(e.ref);if(!u.username&&!u.password&&/^https?:$/.test(u.protocol))ref=u.origin+u.pathname;}catch{}
+        return {ref,quote:e.quote?clean(e.quote):null};
+      })};
+  }
   const created = [];
 
   function serviceFor(ownerKey) {
@@ -133,7 +150,16 @@ export function createZyLifeRoutes(webCtx, deps) {
     let svc = services.get(ownerKey);
     if (!svc) {
       const store = createZyStore({ owner: ownerKey, home, io, now, ...(filePath ? { filePath } : {}) });
-      svc = createZyLife({ store, now, generator, workAdapter, isForegroundBusy, modelInspector: deps.modelInspector ?? null, contextLoader: deps.contextLoader ?? null });
+      const runtimeHome=home??process.env.DSH_HOME;
+      const chatValidator=runtimeHome?(id)=>{
+        const agent=webCtx?.get?.('agents')?.get?.(id);
+        if(agent?.session?.id===id){
+          return webCtx.get('agentPresets')?.presetForSession(agent.session)==='dsh-go-companion'
+            ?{ok:true,sessionId:id}:{ok:false,reason:'not-a-companion-chat-session'};
+        }
+        return verifyCompanionChatSession({home:runtimeHome,chatSessionId:id});
+      }:null;
+      svc = createZyLife({ store, now, generator, workAdapter, isForegroundBusy,chatValidator, modelInspector: deps.modelInspector ?? null, contextLoader: deps.contextLoader ?? null });
       services.set(ownerKey, svc);
       created.push(svc);
     }
@@ -205,7 +231,14 @@ export function createZyLifeRoutes(webCtx, deps) {
         if (action === 'feedback') {
           if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
           const body = await readJson(req);
-          const item = await svc.feedbackFeedItem(id, body.action, { chatSessionId: body.chatSessionId });
+          const item = await svc.feedbackFeedItem(id, body.action, { chatSessionId: body.chatSessionId, eventVersion: body.eventVersion });
+          if(body.action==='discuss'&&body.chatSessionId&&item.discuss&&!item.discuss.chatRefRejected&&item.chatSessionId===body.chatSessionId){
+            const key=randomUUID();
+            for(const [id,g] of discussions)if(g.until<=now())discussions.delete(id);
+            if(discussions.size>=128)discussions.delete(discussions.keys().next().value);
+            discussions.set(key,{svc,id,sessionId:item.chatSessionId,at:item.updatedAt,until:now()+900000});
+            item.discuss.key=key;
+          }
           send(res, 200, { v: 1, item });
           return true;
         }
@@ -475,7 +508,7 @@ export function createZyLifeRoutes(webCtx, deps) {
   }
 
   return {
-    handle, services, onSessionTurnEnd, recover,
+    handle, services, discussion, onSessionTurnEnd, recover,
     dispose() {
       if (timer) clearInterval(timer);
       clearTimeout(recoveryTimer);

@@ -34,8 +34,7 @@ export const MODE_DEFAULTS = Object.freeze({
 });
 
 const DEFAULT_FEED_INSTRUCTION =
-  '保持内容简洁直接、可快速浏览、避免点击诱饵；关注开源社区 AI 动向、重要热点、阳江新闻、各平台吃瓜新闻、各大模型免费 API。' +
-  '新闻、优惠核对来源和时效，传闻标注未核实，免费 API 注明条件与截止时间。';
+  '依据主人明确偏好、当前目标、近期需求和反馈探索有实质价值的新进展。尊重排除项，偶然提及不代表长期兴趣。核对原文、日期和适用条件，说明与主人的关系。没有值得推荐的新信息时保持空白。';
 
 const CST_OFFSET_MS = 8 * 60 * 60 * 1000;
 const MAX_INSTRUCTION_CHARS = 2000;
@@ -44,7 +43,7 @@ export const MIN_VALUE_SCORE = 0.3;
 // Event/publish dates older than this are "background" (must be dated explicitly).
 export const STALE_DAYS = 30;
 // Statement-date keywords that must not appear on undated/stale items as if fresh.
-const FRESH_CLAIM_RE = /(刚刚|今天|今日|昨日|昨天|本周|最新发布|newly released|just released)/i;
+const FRESH_CLAIM_RE = /(刚刚|今天|今日|昨日|昨天|本周|最新|latest|newly released|just released)/i;
 const FREE_TERMS_RE = /(免费\s*(API|api|额度|调用|模型|套餐|试用|领取|资源)|限免|优惠|折扣|白嫖)/;
 const RUMOR_WORDS_RE = /(未核实|传闻|据说|小道消息|待证实)/;
 
@@ -225,6 +224,7 @@ function computeNextRun(schedule, fromMs) {
 
 function feedInstructionView(doc) {
   return {
+    effectiveText: doc.feedInstruction.text || DEFAULT_FEED_INSTRUCTION,
     text: doc.feedInstruction.text,
     version: doc.feedInstruction.version,
     updatedAt: doc.feedInstruction.updatedAt,
@@ -367,6 +367,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return {
       id: src.id, url: src.url, domain: src.domain, title: src.title, kind: src.kind, origin: src.origin,
       status: src.status, discoveredAt: src.discoveredAt, lastCheckedAt: src.lastCheckedAt, lastSuccessAt: src.lastSuccessAt,
+      fingerprint: src.fingerprint, changed:src.changed, evidenceRef:src.evidenceRef,
       checks: src.checks, successes: src.successes, failures: src.failures, consecutiveFailures: src.consecutiveFailures,
       avgLatencyMs: src.avgLatencyMs, qualityScore: src.qualityScore, itemsProduced: src.itemsProduced, lastError: src.lastError, note: src.note, updatedAt: src.updatedAt,
     };
@@ -377,7 +378,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     const stats = { discovered: 0, updated: 0, paused: 0, retired: 0, resumed: 0 };
     if (!ops || typeof ops !== 'object') return stats;
     const find = (url) => doc.sources.find((s) => s.canonicalUrl === canonicalUrlOf(url));
-    const checks = Array.isArray(ops.checks) ? ops.checks.slice(0, 8) : [];
+    const checks = Array.isArray(ops.checks) ? ops.checks.slice(0, 11) : [];
     for (const check of checks) {
       if (typeof check?.url !== 'string' || !/^https?:\/\//i.test(check.url)) continue;
       let src = find(check.url);
@@ -399,6 +400,12 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       src.checks += 1;
       src.lastCheckedAt = at;
       if (check.ok === true) {
+        if (/^[a-f0-9]{64}$/.test(check.fingerprint)) {
+          src.changed = src.fingerprint !== check.fingerprint;
+          src.fingerprint = check.fingerprint;
+          src.evidenceRef = src.id + '@' + src.fingerprint;
+          if(src.changed)src.lastChangedAt=at;
+        }
         src.successes += 1; src.consecutiveFailures = 0; src.lastSuccessAt = at; src.lastError = null;
         const latency = Number.isFinite(check.latencyMs) ? check.latencyMs : null;
         if (latency !== null) src.avgLatencyMs = src.avgLatencyMs === null ? Math.round(latency) : Math.round(src.avgLatencyMs * 0.7 + latency * 0.3);
@@ -506,7 +513,13 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     }
     if (FRESH_CLAIM_RE.test(`${originalTitle} ${summary}`) && fresh.freshness !== 'fresh') {
       if (verification === 'verified') { verification = 'unverified'; verificationNote = verificationNote ?? '含时效性措辞但事件时间未确认或已过期'; }
-      if (fresh.freshness === 'unknown-date') summary = `【${fresh.timeNotice}】${summary}`.slice(0, 600);
+      const neutral = text => text.replace(/(?:当前|目前)?最新(?:发布)?/g, '已列出').replace(/\blatest\b/ig, 'listed');
+      title = neutral(title);
+      summary = neutral(summary);
+      if (fresh.freshness === 'unknown-date') {
+        title = ('【日期待核】' + title).slice(0,140);
+        summary = ('【' + fresh.timeNotice + '】' + summary).slice(0,600);
+      }
     }
     let actionSuggestion = null;
     if (fresh.freshness !== 'background' && candidate.actionSuggestion && typeof candidate.actionSuggestion === 'object') {
@@ -520,6 +533,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         title,
         summary,
         whyCreated: whyCreated.slice(0, 400),
+        needsBrowser: candidate.needsBrowser === true && url.startsWith('https://') && !primarySource,
         source: { url, title: sourceTitle, publishedAt },
         canonicalUrl,
         eventAt,
@@ -545,6 +559,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     doc.counters.feed += 1;
     return {
       id: `feed-${pad(doc.counters.feed)}`,
+      eventKey: value.dedupeKey,eventVersion:1,unreadUpdate:false,lastMeaningfulChange:at,
       title: value.title,
       summary: value.summary,
       whyCreated: value.whyCreated,
@@ -557,6 +572,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       freshness: value.freshness,
       timeNotice: value.timeNotice,
       verification: value.verification,
+      needsBrowser: value.needsBrowser,
       verificationNote: value.verificationNote,
       evidence: value.evidence,
       terms: value.terms,
@@ -832,16 +848,20 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       if (requestId) doc.idem[requestId] = { kind: 'explore', id: runId, at: startedAt };
       const activeGoals = doc.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({ title: String(g.title ?? '').slice(0, 60), nextStep: String(g.nextStep ?? '').slice(0, 80), stage: g.stage }));
       const likedItems = doc.feedItems.filter((i) => i.status?.feedback === 'like');
-      const dislikedItems = doc.feedItems.filter((i) => i.status?.feedback === 'dislike');
+      const dislikedItems = doc.feedItems.filter((i) => i.status?.feedback === 'dislike' && (i.feedbackVersion ?? 0) >= doc.feedInstruction.version);
       const topicKeyOf = (item) => String(item.topic || item.entity || '').trim().toLowerCase();
       const feedbackContext = {
+        discussed: doc.feedItems.filter(i=>i.status?.discussed).slice(0,5).map(i=>topicKeyOf(i)||i.title),
+        read: doc.feedItems.filter(i=>i.status?.read).slice(0,5).map(i=>topicKeyOf(i)||i.title),
         liked: [...new Set(likedItems.map((i) => topicKeyOf(i) || i.title).filter(Boolean).map((x) => String(x).slice(0, 40)))].slice(0, 5),
         disliked: [...new Set(dislikedItems.map((i) => topicKeyOf(i) || i.title).filter(Boolean).map((x) => String(x).slice(0, 40)))].slice(0, 5),
       };
       return {
         kind: 'run', run: copy(run), reservationId: resvId,
-        instruction: instructionText, instructionVersion, limitItems,
+        instruction: instructionText, instructionVersion, limitItems, researchBudget: copy(s.budget),
         existingKeys: doc.feedItems.map((i) => i.dedupeKey),
+        previousDiscovery: doc.lastFeedDiscovery,
+        previousEvents: doc.feedItems.slice(0,16).map(i=>({entity:i.entity,url:i.source?.url,summary:i.summary.slice(0,140)})),
         existingTitles: doc.feedItems.slice(0, 30).map((i) => i.title),
         modelSelection: snapshotSelection,
         activeGoals, feedbackContext,
@@ -889,6 +909,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       produced = await generator({
         instruction: pre.instruction,
         existingKeys: pre.existingKeys,
+        previousDiscovery:pre.previousDiscovery,previousEvents:pre.previousEvents,
         existingTitles: pre.existingTitles,
         goals: pre.activeGoals,
         feedback: pre.feedbackContext,
@@ -897,7 +918,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         contextEvidenceIds: recentContext.evidenceIds,
         contextAvailable: recentContext.available === true,
         modelSelection: pre.modelSelection,
-        maxItems: pre.limitItems,
+        maxItems: pre.limitItems, researchBudget: pre.researchBudget,
         budgetUnits: pre.run.reservedUnits,
         trigger,
         now: now(),
@@ -914,7 +935,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     let actualUnits;
     let usageNote = null;
     if (produced) {
-      actualUnits = Number.isFinite(produced.budgetUsed) ? Math.max(1, produced.budgetUsed) : (usageRecord?.calls ?? 1);
+      actualUnits = Number.isFinite(produced.budgetUsed) ? Math.max(usageRecord?.calls??0, produced.budgetUsed) : (usageRecord?.calls ?? 1);
     } else if (failure && abortedBySignal) {
       actualUnits = usageRecord && Number.isFinite(usageRecord.calls) ? Math.max(0, usageRecord.calls) : pre.run.reservedUnits;
       usageNote = 'aborted/cancelled; in-flight remote calls may still be billed; token usage may be partial or unknown';
@@ -942,8 +963,12 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       const allowedEvidenceIds = new Set(Array.isArray(recentContext.evidenceIds) ? recentContext.evidenceIds : []);
       const keys = new Set(doc.feedItems.map((i) => i.dedupeKey));
       const byCanonical = new Map(doc.feedItems.filter((i) => i.canonicalUrl).map((i) => [i.canonicalUrl, i]));
+      for(const item of doc.feedItems)for(const revision of item.revisions??[]){
+        const url=revision.previous?.source?.url;
+        if(url&&!byCanonical.has(canonicalUrlOf(url)))byCanonical.set(canonicalUrlOf(url),item);
+      }
       const byEntity = new Map(doc.feedItems.filter((i) => i.entity).map((i) => [i.entity, i]));
-      const dislikedKeys = new Set(doc.feedItems.filter((i) => i.status?.feedback === 'dislike')
+      const dislikedKeys = new Set(doc.feedItems.filter((i) => i.status?.feedback === 'dislike' && (i.feedbackVersion ?? 0) >= doc.feedInstruction.version)
         .flatMap((i) => [i.topic, i.entity].filter(Boolean).map((x) => String(x).toLowerCase())));
       const created = [];
       const updatedItemIds = [];
@@ -964,32 +989,51 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
             filtered['disliked-topic'] = (filtered['disliked-topic'] ?? 0) + 1;
             continue;
           }
-          if (keys.has(value.dedupeKey) || (value.canonicalUrl && byCanonical.has(value.canonicalUrl))) {
-            duplicates += 1;
-            continue;
-          }
-          const existing = value.entity ? byEntity.get(value.entity) : undefined;
+          const existing = byCanonical.get(value.canonicalUrl) || (value.entity && byEntity.get(value.entity));
           if (existing) {
-            const existingEvent = parseDateMs(existing.eventAt) ?? parseDateMs(existing.publishedAt);
-            const newEvent = parseDateMs(value.eventAt) ?? parseDateMs(value.publishedAt);
-            const newer = newEvent !== null && (existingEvent === null || newEvent > existingEvent + 86400e3);
-            if (value.newProgress && newer) {
-              existing.updates.unshift({ at, kind: 'progress', text: value.summary.slice(0, 200), source: value.source.url, eventAt: value.eventAt ?? value.publishedAt ?? null });
-              existing.revisions.push({ at, kind: 'progress', previous: { title: existing.title, summary: existing.summary, eventAt: existing.eventAt }, note: value.whyCreated });
-              existing.eventAt = value.eventAt ?? existing.eventAt;
-              existing.updatedAt = at;
-              existing.progressCount = (existing.progressCount ?? 0) + 1;
-              if (!updatedItemIds.includes(existing.id)) updatedItemIds.push(existing.id);
-              progressUpdated += 1;
-            } else {
+            const oldTime = parseDateMs(existing.eventAt) ?? parseDateMs(existing.publishedAt);
+            const nextTime = parseDateMs(value.eventAt) ?? parseDateMs(value.publishedAt);
+            const prior = [existing,...existing.revisions.map(r=>r.previous).filter(Boolean)];
+            const seen = prior.flatMap(i=>i.evidence??[]);
+            const changed = value.evidence.some(e=>e.ref===value.source.url && e.quote?.length>=8 &&
+              /^[a-f0-9]{64}$/.test(e.fingerprint) && !seen.some(old=>old.fingerprint===e.fingerprint ||
+                (old.quote && normalizeKey(old.quote)===normalizeKey(e.quote))));
+            const forward = nextTime!==null && (oldTime===null || nextTime>oldTime);
+            const sameDay = nextTime!==null && nextTime===oldTime;
+            const safeProgress = value.newProgress && !created.includes(existing) &&
+              !updatedItemIds.includes(existing.id) && (forward || (sameDay && changed)) &&
+              (existing.verification!=='verified'||value.verification==='verified') &&
+              (!existing.evidence.some(e=>e.fingerprint)||changed) &&
+              !prior.some(i=>normalizeKey(i.summary??'')===normalizeKey(value.summary));
+            if (!safeProgress) {
               duplicates += 1;
-              filtered['duplicate-entity'] = (filtered['duplicate-entity'] ?? 0) + 1;
+              filtered['duplicate-entity']=(filtered['duplicate-entity']??0)+1;
+              continue;
             }
+            const {title,summary,source,eventAt,evidence,verification}=existing;
+            existing.revisions.push({at,kind:'progress',previous:{title,summary,source,eventAt,evidence,verification},note:value.whyCreated});
+            existing.updates.unshift({at,kind:'progress',text:value.summary.slice(0,200),source:value.source.url,eventAt:value.eventAt??value.publishedAt});
+            existing.eventKey??=existing.dedupeKey;
+            Object.assign(existing,value,{updatedAt:at,lastMeaningfulChange:at,eventVersion:(existing.eventVersion??1)+1,
+              unreadUpdate:true,progressCount:(existing.progressCount??0)+1,lastRunId:run.id});
+            existing.status.read = false;
+            delete existing.pendingNotification;
+            // Queue only a verified change to a goal the owner is following.
+            if (doc.schedule.approvals.majorUpdates && existing.verification === 'verified' &&
+                doc.goals.some(g => existing.linkedGoalIds.includes(g.id) && g.phase === 'active')) {
+              existing.pendingNotification = {
+                eventKey: existing.eventKey, eventVersion: existing.eventVersion, at, kind: 'goal-progress'
+              };
+            }
+            byCanonical.set(value.canonicalUrl,existing);
+            updatedItemIds.push(existing.id);
+            progressUpdated++;
             continue;
           }
+          if(keys.has(value.dedupeKey)){duplicates++;continue;}
           keys.add(value.dedupeKey);
-          if (value.canonicalUrl) byCanonical.set(value.canonicalUrl, null);
           const item = buildItem(doc, value, at);
+          if (value.canonicalUrl) byCanonical.set(value.canonicalUrl,item);
           item.runId = run.id;
           if (value.entity) byEntity.set(value.entity, item);
           created.push(item);
@@ -1003,7 +1047,8 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       const finalResult = cancelledFinal ? 'cancelled' : failedFinal ? 'failed' : overBudget ? 'rejected-budget' : 'ok';
       const finalReason = cancelledFinal
         ? (doc.schedule.emergencyStopped ? 'emergency-stop' : 'aborted')
-        : failedFinal ? 'generator-error' : overBudget ? 'budget-overrun' : null;
+        : failedFinal ? 'generator-error' : overBudget ? 'budget-overrun' : produced.unchanged?'sources-unchanged':null;
+      if(finalResult==='ok'&&produced.discovery)doc.lastFeedDiscovery=produced.discovery;
       const finalUnits = cancelledFinal && !(usageRecord && Number.isFinite(usageRecord.calls))
         ? (pre.run.reservedUnits ?? 0)
         : Math.max(0, actualUnits);
@@ -1082,7 +1127,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return itemView(item);
   }
 
-  async function feedbackFeedItem(id, action, { chatSessionId } = {}) {
+  async function feedbackFeedItem(id, action, { chatSessionId, eventVersion } = {}) {
     if (!FEED_ACTIONS.includes(action)) invalid(`action 必须是 ${FEED_ACTIONS.join('/')}`);
     const rawChatRef = optionalChatRef(chatSessionId);
     const resolvedChat = resolveChatRef(rawChatRef);
@@ -1091,6 +1136,12 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       const item = doc.feedItems.find((i) => i.id === id);
       if (!item) notFound('动态不存在');
       const at = iso(now());
+      if (eventVersion !== undefined && eventVersion !== (item.eventVersion ?? 1)) {
+        conflict('动态已有新版本，请刷新后再操作');
+      }
+      item.unreadUpdate = false;
+      delete item.pendingNotification;
+      if (action === 'like' || action === 'dislike') item.feedbackVersion = doc.feedInstruction.version;
       if (action === 'read') item.status.read = true;
       if (action === 'like') { item.status.feedback = item.status.feedback === 'like' ? null : 'like'; item.status.read = true; }
       if (action === 'dislike') { item.status.feedback = item.status.feedback === 'dislike' ? null : 'dislike'; item.status.read = true; }
@@ -1188,7 +1239,9 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     }
     return createIdea({
       title: item.title,
-      description: item.summary,
+      description: item.verification === 'verified' && item.source?.url
+        ? ('优先核对原文（仅资料）' + item.source.url + '\n' + item.summary).slice(0, 2000)
+        : item.summary,
       source: { kind: 'feed', feedItemId: item.id },
       relatedFeedId: item.id,
       chatSessionId: chatSessionId ?? item.chatSessionId ?? undefined,
@@ -1638,7 +1691,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       let growthSnapshot = null;
       if (kind === 'goal' && entity.source?.feedItemId) {
         const item = doc.feedItems.find((i) => i.id === entity.source.feedItemId);
-        const srcRun = item?.runId ? doc.runs.find((r) => r.id === item.runId) : null;
+        const srcRun = item?.runId ? doc.runs.find((r) => r.id === (item.lastRunId??item.runId)) : null;
         const gm = srcRun?.growthModel;
         if (gm && gm.configured === true && gm.legacyInspector !== true && gm.selection) {
           growthSnapshot = buildGrowthWorkSnapshot({
@@ -1842,7 +1895,15 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
             item.updates = item.updates.slice(0, 20);
             // A completed verification Work may correct the original post: mark it, rewrite
             // the summary prominently, keep the old text in revisions and retain sources.
-            if (outcome.status === 'completed' && summary && !item.correctedAt) {
+            if(['completed','failed','cancelled'].includes(outcome.status)){
+              delete item.pendingNotification;
+              item.unreadUpdate=true;
+              item.status.read=false;
+              item.eventKey??=item.dedupeKey;
+              item.eventVersion=(item.eventVersion??1)+1;
+              item.lastMeaningfulChange=at;
+            }
+            if (outcome.status === 'completed' && /(?:^|[\s】])(?:更正|纠错|correction)[:：]/i.test(summary??'') && !item.correctedAt) {
               const correctedSummary = `【已更正·${dateOnly(Date.parse(at))} 复核 Work ${taskId}】以复核结论为准：${summary}`.slice(0, 600);
               item.revisions.push({
                 at,
@@ -2007,7 +2068,13 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         if (maxRunsPerDay !== undefined && (!Number.isInteger(maxRunsPerDay) || maxRunsPerDay < 1 || maxRunsPerDay > 96)) invalid('budget.maxRunsPerDay 必须是 1..96');
         if (maxItemsPerRun !== undefined && (!Number.isInteger(maxItemsPerRun) || maxItemsPerRun < 1 || maxItemsPerRun > 20)) invalid('budget.maxItemsPerRun 必须是 1..20');
         if (maxModelUnitsPerDay !== undefined && (!Number.isInteger(maxModelUnitsPerDay) || maxModelUnitsPerDay < 0)) invalid('budget.maxModelUnitsPerDay 必须是非负整数');
+        for (const key of ['maxReads','maxQueries']) {
+          const n = patch.budget?.[key];
+          if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 6)) invalid('budget.'+key+' 必须是 1..6');
+        }
         s.budget = {
+          maxReads: patch.budget?.maxReads ?? s.budget.maxReads ?? 3,
+          maxQueries: patch.budget?.maxQueries ?? s.budget.maxQueries ?? 5,
           maxRunsPerDay: maxRunsPerDay ?? s.budget.maxRunsPerDay,
           maxItemsPerRun: maxItemsPerRun ?? s.budget.maxItemsPerRun,
           maxModelUnitsPerDay: maxModelUnitsPerDay ?? s.budget.maxModelUnitsPerDay,
@@ -2026,13 +2093,16 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       }
       if (patch.approvals !== undefined) {
         const next = { ...s.approvals };
-        for (const key of ['paidModel', 'unknownCost', 'externalSideEffects', 'unattendedRun']) {
+        for (const key of ['paidModel', 'unknownCost', 'externalSideEffects', 'unattendedRun', 'majorUpdates']) {
           if (patch.approvals[key] !== undefined) {
             if (typeof patch.approvals[key] !== 'boolean') invalid(`approvals.${key} 必须是布尔值`);
             next[key] = patch.approvals[key];
           }
         }
         if (next.externalSideEffects && !next.unattendedRun) invalid('启用外部副作用需同时声明 unattendedRun 授权');
+        if (!next.majorUpdates) {
+          for (const item of doc.feedItems) delete item.pendingNotification;
+        }
         s.approvals = next;
       }
       const nowMs = now();

@@ -16,6 +16,7 @@ class _FeedSettingsState extends State<FeedSettings> {
   int revision = 0;
   final values = <String, String>{};
   String mode = 'off';
+  bool majorUpdates = false;
   bool paid = false, unknown = false, unattended = false;
   @override
   void initState() {
@@ -39,9 +40,12 @@ class _FeedSettingsState extends State<FeedSettings> {
         final fields = result[group] as Map?;
         fields?.forEach((k, v) => values['$group.$k'] = v.toString());
       }
+      values['budget.maxReads'] ??= '3';
+      values['budget.maxQueries'] ??= '5';
       final approvals = result['approvals'] as Map;
       paid = approvals['paidModel'] == true;
       unknown = approvals['unknownCost'] == true;
+      majorUpdates = approvals['majorUpdates'] == true;
       unattended = approvals['unattendedRun'] == true;
       revision++;
       if (patch != null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('后台设置已保存')));
@@ -71,7 +75,8 @@ class _FeedSettingsState extends State<FeedSettings> {
           for (final key in ['startHour', 'endHour']) key: number('timeWindow.$key'),
         },
         'budget': {
-          for (final key in ['maxModelUnitsPerDay', 'maxRunsPerDay', 'maxItemsPerRun']) key: number('budget.$key'),
+          for (final key in ['maxModelUnitsPerDay', 'maxRunsPerDay', 'maxItemsPerRun', 'maxQueries', 'maxReads'])
+            key: number('budget.$key'),
         },
         if (mode == 'custom')
           'custom': {
@@ -80,9 +85,10 @@ class _FeedSettingsState extends State<FeedSettings> {
             'maxItemsPerRun': number('budget.maxItemsPerRun'),
           },
         'approvals': {
-          'paidModel': paid && unattended,
+          'paidModel': paid,
           'unknownCost': unknown && paid && unattended,
           'unattendedRun': unattended,
+          'majorUpdates': majorUpdates,
           if (!unattended) 'externalSideEffects': false,
         },
       },
@@ -186,8 +192,16 @@ class _FeedSettingsState extends State<FeedSettings> {
                       input('budget.maxModelUnitsPerDay', '每日模型调用上限（含手动探索）'),
                       input('budget.maxRunsPerDay', '每日最多探索次数'),
                       input('budget.maxItemsPerRun', '每轮最多动态条数'),
+                      input('budget.maxQueries', '每轮最多搜索次数（1–6）'),
+                      input('budget.maxReads', '每轮最多选读正文数（1–6）'),
                       input('timeWindow.startHour', '北京时间开始小时（0–23）'),
                       input('timeWindow.endHour', '北京时间结束小时（1–24）'),
+                      SwitchListTile(
+                        title: const Text('标记目标重大更新'),
+                        subtitle: const Text('仅在动态中标记已核实的关联进展，不发送系统推送'),
+                        value: majorUpdates,
+                        onChanged: (v) => setState(() => majorUpdates = v),
+                      ),
                       SwitchListTile(
                         title: const Text('允许无人值守运行'),
                         value: unattended,
@@ -201,19 +215,17 @@ class _FeedSettingsState extends State<FeedSettings> {
                       ),
                       SwitchListTile(
                         title: const Text('允许后台计量调用'),
-                        subtitle: const Text('可能产生费用，受每日上限限制'),
+                        subtitle: Text(unattended ? '适用于定时探索和目标交办，可能产生费用' : '仅供手动确认的目标交办使用，可能产生费用'),
                         value: paid,
-                        onChanged: !unattended
-                            ? null
-                            : (v) => setState(() {
-                                paid = v;
-                                if (!v) unknown = false;
-                              }),
+                        onChanged: (v) => setState(() {
+                          paid = v;
+                          if (!v) unknown = false;
+                        }),
                       ),
                       SwitchListTile(
                         title: const Text('费率未知时也允许调用'),
                         value: unknown,
-                        onChanged: !paid ? null : (v) => setState(() => unknown = v),
+                        onChanged: !paid || !unattended ? null : (v) => setState(() => unknown = v),
                       ),
                       FilledButton(onPressed: save, child: const Text('保存后台设置')),
                     ],

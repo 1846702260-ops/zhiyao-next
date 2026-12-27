@@ -1,0 +1,747 @@
+[
+  {
+    "case": "Rust",
+    "at": "2026-12-27T14:17:55.804Z",
+    "ms": 55621,
+    "modelCalls": 3,
+    "memoryHits": 0,
+    "duplicateCandidates": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 8510
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 294
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 128
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 129
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1825,
+        "items": 6,
+        "url": "https://blog.rust-lang.org/feed.xml"
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 988,
+        "items": 1,
+        "url": "https://blog.rust-lang.org/"
+      },
+      {
+        "step": "refine",
+        "ms": 8645
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 285
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 132
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 8142,
+        "ms": 706,
+        "url": "https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 4642,
+        "ms": 931,
+        "url": "https://blog.rust-lang.org/2026/12/18/crates-io-api-crate-versions/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 2505,
+        "ms": 645,
+        "url": "https://blog.rust-lang.org/2026/12/17/Rustup-1.29.4/"
+      },
+      {
+        "step": "compose",
+        "ms": 28132,
+        "candidates": 1
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/",
+        "date": "2026-12-24T00:00:00.000Z",
+        "verification": "verified",
+        "version": 2,
+        "fetchedAt": "2026-12-27T14:18:21.706Z",
+        "sha256": "5b39d3eb9cbc2d0619085799452fc4f00bacb20fb4be0dcfd8235aeb873e703f",
+        "quote": "The Rust team is happy to announce a new version of Rust, 1.101."
+      }
+    ],
+    "relay": {
+      "calls": 14,
+      "input": 92540,
+      "output": 11743
+    },
+    "feedTokens": [
+      4743,
+      5325
+    ]
+  },
+  {
+    "case": "Webb 1",
+    "at": "2026-12-27T14:20:37.255Z",
+    "ms": 36714,
+    "modelCalls": 3,
+    "memoryHits": 0,
+    "duplicateCandidates": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 6552
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 296
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 132
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 128
+      },
+      {
+        "step": "checkSource",
+        "ok": false,
+        "ms": 8006,
+        "items": 0,
+        "error": "web fetch aborted",
+        "url": "https://www.nasa.gov/feed/"
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 2561,
+        "items": 6,
+        "url": "https://science.nasa.gov/feed/"
+      },
+      {
+        "step": "refine",
+        "ms": 8653
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 273
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 140
+      },
+      {
+        "step": "checkSource",
+        "ok": false,
+        "ms": 1742,
+        "items": 0,
+        "error": "incomplete public response",
+        "url": "https://science.nasa.gov/mission/webb/"
+      },
+      {
+        "step": "read",
+        "ok": false,
+        "chars": 0,
+        "ms": 52,
+        "error": "access_restricted"
+      },
+      {
+        "step": "read",
+        "ok": false,
+        "chars": 0,
+        "ms": 0,
+        "error": "blocked_target"
+      },
+      {
+        "step": "read",
+        "ok": false,
+        "chars": 0,
+        "ms": 48,
+        "error": "access_restricted"
+      },
+      {
+        "step": "compose",
+        "ms": 3901,
+        "candidates": 0
+      }
+    ],
+    "cards": [],
+    "relay": {
+      "calls": 3,
+      "input": 3917,
+      "output": 1865
+    },
+    "feedTokens": [
+      3917,
+      1865
+    ]
+  },
+  {
+    "case": "Webb 2",
+    "at": "2026-12-27T14:22:33.156Z",
+    "ms": 37788,
+    "modelCalls": 3,
+    "memoryHits": 0,
+    "duplicateCandidates": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 8464
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 301
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 149
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 132
+      },
+      {
+        "step": "refine",
+        "ms": 5468
+      },
+      {
+        "step": "refineSearch",
+        "ok": false,
+        "count": 0,
+        "ms": 0
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 288
+      },
+      {
+        "step": "read",
+        "ok": false,
+        "chars": 0,
+        "ms": 15002,
+        "error": "timeout",
+        "url": "https://esawebb.org/"
+      },
+      {
+        "step": "read",
+        "ok": false,
+        "chars": 0,
+        "ms": 61,
+        "error": "access_restricted"
+      },
+      {
+        "step": "read",
+        "ok": false,
+        "chars": 0,
+        "ms": 45,
+        "error": "access_restricted"
+      },
+      {
+        "step": "compose",
+        "ms": 5062,
+        "candidates": 0
+      }
+    ],
+    "cards": [],
+    "relay": {
+      "calls": 3,
+      "input": 4320,
+      "output": 1608
+    },
+    "feedTokens": [
+      4320,
+      1608
+    ]
+  },
+  {
+    "case": "Webb 3",
+    "at": "2026-12-27T14:24:04.208Z",
+    "ms": 63101,
+    "modelCalls": 3,
+    "memoryHits": 0,
+    "duplicateCandidates": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 6140
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 304
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 121
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 130
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 3962,
+        "items": 6,
+        "url": "https://science.nasa.gov/feed/"
+      },
+      {
+        "step": "checkSource",
+        "ok": false,
+        "ms": 2444,
+        "items": 0,
+        "error": "incomplete public response",
+        "url": "https://science.nasa.gov/mission/webb/"
+      },
+      {
+        "step": "refine",
+        "ms": 8167
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 358
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 137
+      },
+      {
+        "step": "read",
+        "ok": false,
+        "chars": 0,
+        "ms": 6892,
+        "error": "unsupported_content",
+        "url": "https://science.nasa.gov/mission/webb/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 3068,
+        "ms": 4604,
+        "url": "https://esawebb.org/"
+      },
+      {
+        "step": "read",
+        "ok": false,
+        "chars": 0,
+        "ms": 1794,
+        "error": "unsupported_content",
+        "url": "https://www.nasa.gov/blogs/spacestation/2026/12/27/second-spacewalk-begins-to-replace-failed-pump-module/"
+      },
+      {
+        "step": "compose",
+        "ms": 23827,
+        "candidates": 1
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://esawebb.org/",
+        "date": null,
+        "verification": "unverified",
+        "version": 1,
+        "fetchedAt": "2026-12-27T14:24:41.682Z",
+        "sha256": "a4ea4a4cf26a410eca6b36bd30da4b16e9e0e9cca42b50eb48ca73b5acaaa45a",
+        "quote": "Evidence stacks up: Webb details some of first stars to form 18 "
+      }
+    ],
+    "relay": {
+      "calls": 3,
+      "input": 3971,
+      "output": 3815
+    },
+    "feedTokens": [
+      3971,
+      3815
+    ]
+  },
+  {
+    "case": "Python + MemOS",
+    "at": "2026-12-27T14:23:31.101Z",
+    "ms": 63771,
+    "modelCalls": 3,
+    "memoryHits": 1,
+    "duplicateCandidates": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 7820
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 289
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 131
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 132
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 3795,
+        "items": 1,
+        "url": "https://www.python.org/downloads/"
+      },
+      {
+        "step": "refine",
+        "ms": 8194
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 300
+      },
+      {
+        "step": "refineSearch",
+        "ok": true,
+        "count": 6,
+        "ms": 136
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1038,
+        "items": 1,
+        "url": "https://www.python.org/blogs/"
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 3101,
+        "items": 1,
+        "url": "https://docs.python.org/3/whatsnew/3.15.html"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 14000,
+        "ms": 0,
+        "url": "https://www.python.org/downloads/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 2004,
+        "ms": 1200,
+        "url": "https://docs.python.org/zh-cn/3/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 3613,
+        "ms": 0,
+        "url": "https://www.python.org/blogs/"
+      },
+      {
+        "step": "compose",
+        "ms": 23143,
+        "candidates": 2
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://docs.python.org/3/whatsnew/3.15.html",
+        "date": null,
+        "verification": "unverified",
+        "version": 1,
+        "fetchedAt": null,
+        "sha256": null,
+        "quote": ""
+      },
+      {
+        "url": "https://www.python.org/blogs/",
+        "date": null,
+        "verification": "unverified",
+        "version": 1,
+        "fetchedAt": "2026-12-27T14:24:11.726Z",
+        "sha256": "0c3a92f20b133477cab55609e9d8ad3ab717e888bfb14b32d55993f38caa24c7",
+        "quote": "Python 3.15.3 and 3.14.11 are out"
+      }
+    ],
+    "relay": {
+      "calls": 3,
+      "input": 4893,
+      "output": 4580
+    },
+    "feedTokens": [
+      4893,
+      4580
+    ]
+  },
+  {
+    "case": "Rust date conflict",
+    "at": "2026-12-27T14:25:57.483Z",
+    "ms": 53189,
+    "modelCalls": 3,
+    "memoryHits": 0,
+    "duplicateCandidates": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 8512
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 317
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 125
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 127
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1336,
+        "items": 6,
+        "url": "https://blog.rust-lang.org/feed.xml"
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1357,
+        "items": 1,
+        "url": "https://blog.rust-lang.org/"
+      },
+      {
+        "step": "refine",
+        "ms": 14698
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 8142,
+        "ms": 862,
+        "url": "https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 4642,
+        "ms": 857,
+        "url": "https://blog.rust-lang.org/2026/12/18/crates-io-api-crate-versions/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 14000,
+        "ms": 0,
+        "url": "https://blog.rust-lang.org/"
+      },
+      {
+        "step": "compose",
+        "ms": 22152,
+        "candidates": 2
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://blog.rust-lang.org/2026/12/18/crates-io-api-crate-versions/",
+        "date": "2026-12-18T00:00:00.000Z",
+        "verification": "verified",
+        "version": 1,
+        "fetchedAt": "2026-12-27T14:26:28.514Z",
+        "sha256": "e1f3d23e3873c5ac691432ef50033dda297ba48200acc9d657185daf10b2a101",
+        "quote": "On 2027-02-01 , GET /api/v1/crates/{name} will stop returning ve"
+      },
+      {
+        "url": "https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/",
+        "date": "2026-12-24T00:00:00.000Z",
+        "verification": "verified",
+        "version": 1,
+        "fetchedAt": "2026-12-27T14:26:27.656Z",
+        "sha256": "5b39d3eb9cbc2d0619085799452fc4f00bacb20fb4be0dcfd8235aeb873e703f",
+        "quote": "Dec. 24, 2026 &middot; The Rust Release Team"
+      }
+    ],
+    "relay": {
+      "calls": 3,
+      "input": 6241,
+      "output": 5797
+    },
+    "feedTokens": [
+      6241,
+      5797
+    ]
+  },
+  {
+    "case": "Rust replay",
+    "at": "2026-12-27T14:28:09.570Z",
+    "ms": 53730,
+    "modelCalls": 3,
+    "memoryHits": 0,
+    "duplicateCandidates": 0,
+    "tools": [
+      {
+        "step": "plan",
+        "ms": 9093
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 281
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 133
+      },
+      {
+        "step": "search",
+        "ok": true,
+        "count": 6,
+        "ms": 128
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1394,
+        "items": 6,
+        "url": "https://blog.rust-lang.org/feed.xml"
+      },
+      {
+        "step": "checkSource",
+        "ok": true,
+        "ms": 1056,
+        "items": 1,
+        "url": "https://blog.rust-lang.org/"
+      },
+      {
+        "step": "refine",
+        "ms": 6171
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 8142,
+        "ms": 2411,
+        "url": "https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 13436,
+        "ms": 1643,
+        "url": "https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/"
+      },
+      {
+        "step": "read",
+        "ok": true,
+        "chars": 14000,
+        "ms": 0,
+        "url": "https://blog.rust-lang.org/"
+      },
+      {
+        "step": "compose",
+        "ms": 28573,
+        "candidates": 2
+      }
+    ],
+    "cards": [
+      {
+        "url": "https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/",
+        "date": "2026-11-12T00:00:00.000Z",
+        "verification": "unverified",
+        "version": 1,
+        "fetchedAt": "2026-12-27T14:28:34.723Z",
+        "sha256": "6ffcc948270b3e91a7a7ecf79b24035e6127aa24dbf64cd40dc105bfdb3b47a6",
+        "quote": "After 10 years and 5 failed stabilization attempts, the never ty"
+      },
+      {
+        "url": "https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/",
+        "date": "2026-12-24T00:00:00.000Z",
+        "verification": "verified",
+        "version": 2,
+        "fetchedAt": "2026-12-27T14:28:33.079Z",
+        "sha256": "5b39d3eb9cbc2d0619085799452fc4f00bacb20fb4be0dcfd8235aeb873e703f",
+        "quote": "The Rust team is happy to announce a new version of Rust, 1.101."
+      }
+    ],
+    "relay": {
+      "calls": 16,
+      "input": 161857,
+      "output": 13507
+    },
+    "feedTokens": [
+      5170,
+      5504
+    ]
+  }
+]

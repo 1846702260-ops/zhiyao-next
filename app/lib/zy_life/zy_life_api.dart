@@ -82,6 +82,10 @@ class ZyFeedItem {
     this.publishedAt,
     this.feedback,
     this.linkedIdeaId,
+    this.unreadUpdate = false,
+    this.majorUpdate = false,
+    this.needsBrowser = false,
+    this.eventVersion = 1,
     this.previousTitle,
   });
 
@@ -109,6 +113,10 @@ class ZyFeedItem {
   final List<String> linkedTaskIds;
 
   /// Title before the latest correction (verification == corrected).
+  final bool unreadUpdate;
+  final bool majorUpdate;
+  final bool needsBrowser;
+  final int eventVersion;
   final String? previousTitle;
 
   static ZyFeedItem? tryParse(Object? raw) {
@@ -133,6 +141,10 @@ class ZyFeedItem {
       whyCreated: _text(m['whyCreated']),
       verification: _textOrNull(m['verification']) ?? 'unverified',
       freshness: _textOrNull(m['freshness']) ?? 'unknown-date',
+      needsBrowser: m['needsBrowser'] == true,
+      majorUpdate: m['eventVersion'] is int && _map(m['pendingNotification'])?['eventVersion'] == m['eventVersion'],
+      unreadUpdate: m['unreadUpdate'] == true,
+      eventVersion: m['eventVersion'] == null ? 1 : _int(m['eventVersion']),
       read: status?['read'] == true,
       feedback: _textOrNull(status?['feedback']),
       sourceTitle: _textOrNull(source?['title']),
@@ -437,7 +449,7 @@ class ZyLifeApi {
       text: _text(instruction?['text']),
       version: _int(instruction?['version']),
       updatedAt: _time(instruction?['updatedAt']),
-      note: _textOrNull(data['note']),
+      note: _textOrNull(instruction?['effectiveText']) ?? _textOrNull(data['note']),
     );
   }
 
@@ -448,7 +460,7 @@ class ZyLifeApi {
       text: _text(instruction?['text']),
       version: _int(instruction?['version']),
       updatedAt: _time(instruction?['updatedAt']),
-      note: _textOrNull(data['note']),
+      note: _textOrNull(instruction?['effectiveText']) ?? _textOrNull(data['note']),
     );
   }
 
@@ -539,11 +551,34 @@ class ZyLifeApi {
     );
   }
 
-  Future<ZyFeedItem> feedFeedback(String itemId, String action) async {
+  Future<String> goalToWork(String goalId, String chatId) async {
+    final data = await _request(
+      'POST',
+      '/goals/${Uri.encodeComponent(goalId)}/to-work',
+      body: {'chatSessionId': chatId, 'requestId': 'goal-work-$goalId'},
+    );
+    return _textOrNull(_map(data['work'])?['taskId']) ??
+        (throw const ZyLifeException('zy/work-unconfirmed', '任务受理状态待确认'));
+  }
+
+  Future<String> discuss(String itemId, String chatId, {int? eventVersion}) async {
     final data = await _request(
       'POST',
       '/feed/items/${Uri.encodeComponent(itemId)}/feedback',
-      body: {'action': action},
+      body: {'eventVersion': ?eventVersion, 'action': 'discuss', 'chatSessionId': chatId},
+    );
+    final key = _map(_map(data['item'])?['discuss'])?['key'];
+    if (key is! String || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(key)) {
+      throw const ZyLifeException('zy/discuss', '宿主无法绑定当前聊天，请检查版本或重新连接');
+    }
+    return key;
+  }
+
+  Future<ZyFeedItem> feedFeedback(String itemId, String action, {int? eventVersion}) async {
+    final data = await _request(
+      'POST',
+      '/feed/items/${Uri.encodeComponent(itemId)}/feedback',
+      body: {'action': action, 'eventVersion': ?eventVersion},
     );
     final item = ZyFeedItem.tryParse(data['item']);
     if (item == null) throw const FormatException('zy-life: bad feed item');

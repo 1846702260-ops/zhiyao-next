@@ -1641,7 +1641,8 @@ test('growth snapshot helpers: stable binding to owner/run/native key, policy re
   assert.equal(growthSnapshotPolicy(snap, { ...schedule, approvals: { paidModel: false, unattendedRun: false } }).reason, 'paid-approval-revoked');
   const unknownSnap = { ...snap, costClass: 'unknown' };
   assert.equal(growthSnapshotPolicy(unknownSnap, schedule).reason, 'unknown-cost-approval-revoked');
-  assert.deepEqual(growthSnapshotPolicy(unknownSnap, { ...schedule, approvals: { paidModel: true, unattendedRun: true } }), { ok: true });
+  assert.equal(growthSnapshotPolicy(unknownSnap,{...schedule,approvals:{paidModel:true,unattendedRun:true}}).ok,false);
+  assert.deepEqual(growthSnapshotPolicy(unknownSnap, { ...schedule, approvals: { paidModel: true, unattendedRun: true,unknownCost:true } }), { ok: true });
   assert.deepEqual(growthSnapshotPolicy({ ...snap, costClass: 'free' }, { ...schedule, approvals: { paidModel: false, unattendedRun: false } }), { ok: true });
 });
 
@@ -2100,4 +2101,63 @@ test('review delivery confirmation & active-Chat admission: native notice+assist
   assert.equal(followups.length, 2, 'no duplicate delivery after confirmation');
   await taskRoutes.retryReviews();
   assert.equal(followups.length, 2);
+});
+
+test('same-day revisions require new evidence, retain identity and reject rollback',async()=>{
+  const store=createZyStore({home:tmp(),owner:'reader'});
+  const url='https://example.org/live';
+  let version=1;
+  const life=createZyLife({store,now:()=>Date.parse('2026-12-26T12:00Z'),generator:async()=>({
+    budgetUsed:2,items:[{title:'版本 '+version,summary:'稳定版本已更新至 '+version,entity:'pkg',whyCreated:'追踪升级',
+      source:{url,publishedAt:'2026-12-26'},newProgress:true,verification:'unverified',
+      evidence:[{ref:url,quote:'stable release number '+version,fingerprint:String(version).repeat(64)}]}]
+  })});
+  await fundManual(life);
+  const [item]=(await life.explore({requestId:'one'})).items;
+  await life.feedbackFeedItem(item.id,'like');
+  version=2;
+  const next=await life.explore({requestId:'two'});
+  assert.deepEqual(next.run.updatedItemIds,[item.id]);
+  assert.equal((await life.explore({requestId:'two'})).deduplicated,true);
+  version=1;
+  assert.equal((await life.explore({requestId:'three'})).run.duplicates,1);
+  const current=await life.getFeedItem(item.id);
+  assert.equal(current.eventVersion,2);
+  assert.equal(current.title,'版本 2');
+  assert.equal(current.status.feedback,'like');
+  assert.equal(current.status.read,false);
+  assert.equal(current.unreadUpdate,true);
+  await life.feedbackFeedItem(item.id,'read');
+  assert.equal((await life.getFeedItem(item.id)).unreadUpdate,false);
+  assert.equal((await life.listFeedItems()).items.length,1);
+});
+
+test('only opted-in verified goal updates enter the versioned inbox and newer instructions supersede negatives', async () => {
+  const store = createZyStore({home:tmp(), owner:'inbox'});
+  const url = 'https://example.org/releases';
+  let version = 1;
+  const life = createZyLife({store, now:()=>Date.parse('2026-12-26T12:00Z'), generator:async()=>({
+    budgetUsed:2, items:[{title:'正式版 '+version, summary:'发布新版本 '+version, entity:'sdk', whyCreated:'跟踪',
+      source:{url,publishedAt:'2026-12-26'}, newProgress:true, verification:'verified',
+      evidence:[{ref:url,quote:'stable release number '+version,fingerprint:String(version).repeat(64),
+        official:true,fetchedAt:'2026-12-26T11:00Z',publishedAt:'2026-12-26'}]}]
+  })});
+  await fundManual(life);
+  const [item] = (await life.explore({requestId:'initial'})).items;
+  assert.equal(item.pendingNotification, undefined);
+  const {idea} = await life.feedItemToIdea(item.id, {requestId:'save'});
+  await life.ideaToGoal(idea.id, {requestId:'track'});
+  await life.feedbackFeedItem(item.id, 'dislike');
+  version++;
+  assert.equal((await life.explore({requestId:'ignored'})).run.dislikedSkipped, 1);
+  await life.setFeedInstruction({text:'重新跟踪 SDK 的正式版发布'});
+  await life.updateSchedule({approvals:{majorUpdates:true}});
+  await life.explore({requestId:'new'});
+  const changed = await life.getFeedItem(item.id);
+  assert.equal(changed.eventVersion, 2);
+  assert.equal(changed.pendingNotification?.eventVersion, 2);
+  await assert.rejects(life.feedbackFeedItem(item.id,'read',{eventVersion:1}),e=>e.code==='zy/conflict');
+  assert.equal((await life.getFeedItem(item.id)).unreadUpdate,true);
+  await life.feedbackFeedItem(item.id, 'read');
+  assert.equal((await life.getFeedItem(item.id)).pendingNotification, undefined);
 });

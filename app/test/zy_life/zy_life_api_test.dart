@@ -13,6 +13,13 @@ import 'fake_zy_host.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('仅宿主正文读取受限标记可提示浏览器，旧卡片默认第 1 版', () {
+    final plain = ZyFeedItem.tryParse({'id': 'post', 'verification': 'unverified'})!;
+    expect(plain.needsBrowser, isFalse);
+    expect(plain.eventVersion, 1);
+    expect(ZyFeedItem.tryParse({'id': 'post', 'needsBrowser': true})!.needsBrowser, isTrue);
+  });
+
   late FakeZyHost host;
   var started = false;
 

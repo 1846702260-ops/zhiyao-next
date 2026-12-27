@@ -56,6 +56,7 @@ Future<String> ensureMuseChatSession(
   DshClient client, {
   required String storageKey,
   bool Function()? current,
+  bool preserveSaved=false,
 }) async {
   final prefs = await SharedPreferences.getInstance();
   final saved = prefs.getString(storageKey);
@@ -63,7 +64,9 @@ Future<String> ensureMuseChatSession(
     try {
       final projections = await client.projections(saved);
       if (projections?.agentPreset == museChatPresetId) return saved;
+      if(preserveSaved)throw StateError('请先打开原聊天并确认连接');
     } on Object {
+      if(preserveSaved)rethrow;
       // A missing/unreachable session is replaced below; never reuse a
       // different preset.
     }

@@ -188,7 +188,7 @@ export function growthSnapshotPolicy(snapshot, schedule) {
     (current.reasoningEffort ?? null) === (snapshot.selection?.reasoningEffort ?? null);
   if (!same) return { ok: false, reason: 'growth-model-changed-or-revoked' };
   if (snapshot.costClass === 'paid' && schedule?.approvals?.paidModel !== true) return { ok: false, reason: 'paid-approval-revoked' };
-  if (snapshot.costClass === 'unknown' && (schedule?.approvals?.paidModel !== true || schedule?.approvals?.unattendedRun !== true)) {
+  if (snapshot.costClass === 'unknown' && (schedule?.approvals?.paidModel !== true || schedule?.approvals?.unattendedRun !== true || schedule?.approvals?.unknownCost !== true)) {
     return { ok: false, reason: 'unknown-cost-approval-revoked' };
   }
   return { ok: true };

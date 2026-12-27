@@ -52,3 +52,87 @@ test('public date paths pass, but private numbers and conflicting feed dates do 
   assert.equal(confirmedDate({...page,text:'no date'},entry),null);
   assert.equal(confirmedDate(page,{...entry,feed:'https://other.org/rss'}),null);
 });
+
+test('live unchanged subscription skips the model, changed direction reopens planning',{skip:!process.env.ZY_FEED_LIVE},async()=>{
+  const {HttpFetchProvider}=await import(process.env.DSH_PREFIX+'/node_modules/@deepseek-ai/dsh-web-fetch-http/lib/index.js');
+  const {createHash}=await import('node:crypto');
+  const {createZyLifeGenerator}=await import('../bridge/dsh-go-bridge/lib/zy-life/generator.js');
+  const provider=new HttpFetchProvider({maxResponseBytes:1e6,maxBodyChars:524288,timeoutMs:12000,maxRedirects:3,userAgent:'zy-life-test'});
+  const web={selectFetchProvider:()=>provider};
+  const url='https://blog.rust-lang.org/feed.xml';
+  const http=strictPublicHttp(web,validPublicUrl);
+  const data=await http.fetch({url},AbortSignal.timeout(14000));
+  const digest=x=>createHash('sha256').update(x).digest('hex');
+  const selection={provider:'test',model:'offline'};
+  const feedback={liked:[],disliked:[]};
+  const args={instruction:'研究编译器',modelSelection:selection,trigger:'schedule',feedback,
+    sources:[{url,kind:'rss',fingerprint:digest(data.body.content)}],
+    previousDiscovery:{at:Date.now(),signal:digest(JSON.stringify(['研究编译器',[],feedback,[],[],selection]))}};
+  const generate=createZyLifeGenerator({webCtx:{get:key=>key==='web'?web:null}});
+  const result=await generate(args);
+  assert.equal(result.usage.calls,0);
+  assert.equal(result.budgetUsed,0);
+  assert.equal(result.sourceOps.checks[0].changed,false);
+  for(const patch of [{instruction:'改查数据库'},{feedback:{liked:['语法'],disliked:[]}},{trigger:'manual'}])
+    await assert.rejects(generate({...args,...patch}),/prepareCall/);
+});
+
+test('accelerated schedule reopens durable store, crosses midnight and settles unchanged live checks at zero', {skip:!process.env.ZY_FEED_LIVE}, async t=>{
+  const {mkdtemp,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {createHash}=await import('node:crypto');
+  const {createZyStore}=await import('../bridge/dsh-go-bridge/lib/zy-life/store.js');
+  const {createZyLife}=await import('../bridge/dsh-go-bridge/lib/zy-life/service.js');
+  const {createZyLifeGenerator}=await import('../bridge/dsh-go-bridge/lib/zy-life/generator.js');
+  const {HttpFetchProvider}=await import(process.env.DSH_PREFIX+'/node_modules/@deepseek-ai/dsh-web-fetch-http/lib/index.js');
+  const home=await mkdtemp(join(tmpdir(),'feed-tick-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  let clock=Date.parse('2026-12-26T15:49Z');
+  const now=()=>clock;
+  const provider=new HttpFetchProvider({maxResponseBytes:1e6,maxBodyChars:524288,timeoutMs:12000,maxRedirects:3,userAgent:'zy-life-test'});
+  const web={selectFetchProvider:()=>provider};
+  const url='https://blog.rust-lang.org/feed.xml';
+  const response=await strictPublicHttp(web,validPublicUrl).fetch({url},AbortSignal.timeout(14000));
+  const hash=s=>createHash('sha256').update(s).digest('hex');
+  const fingerprint=hash(response.body.content);
+  const selection={provider:'isolated',model:'no-model'};
+  const direction='跟踪工具链正式公告';
+  const generator=createZyLifeGenerator({now,webCtx:{get:k=>k==='web'?web:null}});
+  const reopen=()=>createZyLife({store:createZyStore({home,owner:'owner'}),now,generator});
+  const life=reopen();
+  await life.setFeedInstruction({text:direction});
+  await life.updateSchedule({mode:'custom',custom:{intervalMinutes:5,maxRunsPerDay:6},
+    growthModelSelection:selection,approvals:{paidModel:true,unattendedRun:true},
+    timeWindow:{startHour:0,endHour:24},budget:{maxRunsPerDay:6,maxModelUnitsPerDay:12}});
+  const store=createZyStore({home,owner:'owner'});
+  await store.mutate(doc=>{
+    doc.sources=[{id:'src-test',url,title:'Rust',kind:'rss',status:'active',fingerprint,successCount:1,failureCount:0}];
+    doc.lastFeedDiscovery={at:now(),signal:hash(JSON.stringify([direction,[],{discussed:[],read:[],liked:[],disliked:[]},[],[],selection]))};
+  });
+  for(let i=0;i<4;i++){
+    clock+=301000;
+    const result=await reopen().tick();
+    assert.equal(result.ran,true,result.reason);
+    const doc=await store.read();
+    const run=doc.runs[0];
+    assert.equal(run.result,'ok',JSON.stringify(run.error));
+    assert.equal(run.actualUnits,0);
+    assert.equal(run.usage.sourceChecks,1);
+    assert.equal(doc.schedule.runsToday.modelUnits,0);
+    assert.equal(doc.feedItems.length,0);
+    assert.equal((await reopen().tick()).ran,false);
+  }
+  await reopen().emergencyStop('test');
+  clock+=301000;
+  assert.equal((await reopen().tick()).ran,false);
+  assert.equal((await store.read()).runs.length,4);
+});
+
+test('only public index headlines receive the slug exception, private spans still fail',()=>{
+  const url='https://example.org/news/first-observations-of-distant-planets-by-telescope/';
+  assert.equal(privateAddress(url,[]),true);
+  assert.equal(privateAddress(url,[],true),false);
+  assert.equal(privateAddress(url,[{text:'distant planets'}],true),true);
+  assert.equal(privateAddress(url+'a'.repeat(42),[],true),true);
+});

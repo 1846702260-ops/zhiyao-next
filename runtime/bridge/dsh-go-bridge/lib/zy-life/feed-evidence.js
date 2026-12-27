@@ -1,11 +1,15 @@
 import {queryLeakViolation} from './chat-context.js';
 
-export function privateAddress(href,inputs){
+export function privateAddress(href,inputs,fromPublicIndex=false){
   const address=href.replace(/^https?:\/\//i,'').replace(/\/(20\d\d)[/-](\d\d)[/-](\d\d)(?=\/)/g,(all,y,m,d)=>{
     const date=[y,m,d].join('-');
     return Number.isFinite(Date.parse(date))&&new Date(date).toISOString().startsWith(date)?'/date':all;
   });
-  return !!queryLeakViolation(address,inputs);
+  // A link already returned by a public index may have a long hyphenated
+  // headline. Keep checking individual tokens and normalized private spans.
+  const checked = fromPublicIndex ? address.replace(/\/[a-z]{2,20}(?:-[a-z]{1,20}){3,}(?=\/|$)/g,
+    slug => slug.replaceAll('-', ' ')) : address;
+  return !!queryLeakViolation(checked,inputs);
 }
 
 // A feed timestamp alone cannot turn an undated document into fresh news.

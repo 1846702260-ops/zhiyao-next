@@ -229,8 +229,8 @@ class ZyLifeActions {
     return saved;
   }
 
-  Future<ZyFeedItem> setFeedFeedback(String itemId, String action) async {
-    final item = await _api.feedFeedback(itemId, action);
+  Future<ZyFeedItem> setFeedFeedback(String itemId, String action, {int? eventVersion}) async {
+    final item = await _api.feedFeedback(itemId, action, eventVersion: eventVersion);
     _ref.read(zyFeedProvider.notifier).replaceItem(item);
     return item;
   }
