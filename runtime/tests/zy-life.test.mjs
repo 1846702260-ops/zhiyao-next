@@ -996,6 +996,9 @@ test('run control: single flight, same requestId dedup, different request confli
   assert.equal(doc.activeRun?.runId, running.id);
   assert.equal(doc.reservations[0].status, 'reserved');
   assert.equal(doc.reservations[0].reservedUnits, 3);
+  assert.equal((await life.reconcileRuns()).reconciled,false);
+  assert.equal((await store.read()).runs.find(r=>r.id===running.id).status,"running");
+  assert.equal((await store.read()).schedule.runsToday.reservedUnits,3);
   // same requestId while in flight -> same promise/result, no second generator call
   const same = await Promise.race([
     life.explore({ requestId: 'race-a' }).then((v) => ({ kind: 'same-result', v })),

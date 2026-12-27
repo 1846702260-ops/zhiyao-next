@@ -39,3 +39,16 @@ test('live DSH HTTP reads public HTML and RSS with a streaming limit',{skip:!pro
   http.limits.maxResponseBytes=100;
   await assert.rejects(http.fetch({url:'https://example.org/'},AbortSignal.timeout(14000)),{code:'WEB_FETCH_TOO_LARGE'});
 });
+
+import {privateAddress,confirmedDate} from '../bridge/dsh-go-bridge/lib/zy-life/feed-evidence.js';
+test('public date paths pass, but private numbers and conflicting feed dates do not',()=>{
+  const url='https://example.org/2026/12/24/version-1.2/';
+  assert.equal(privateAddress(url,[]),false);
+  assert.equal(privateAddress(url+'138-0013-8000',[]),true);
+  const entry={url,feed:'https://example.org/feed',publishedAt:'2026-12-24T00:00:00Z'};
+  const page={url,text:'News Dec. 24, 2026'};
+  assert.equal(confirmedDate(page,entry),'2026-12-24');
+  assert.equal(confirmedDate({...page,publication:'2025-12-24'},entry),null);
+  assert.equal(confirmedDate({...page,text:'no date'},entry),null);
+  assert.equal(confirmedDate(page,{...entry,feed:'https://other.org/rss'}),null);
+});

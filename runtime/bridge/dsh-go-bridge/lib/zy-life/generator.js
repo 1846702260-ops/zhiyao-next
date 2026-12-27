@@ -11,7 +11,8 @@
 // Every step is recorded in `usage.trace`; every model call contributes to token usage.
 import { createHash, randomUUID } from 'node:crypto';
 import { publicSearch } from '../companion/public-search.js';
-import { readPublic, strictPublicHttp } from '../companion/control-web.js';
+import { readPublic, strictPublicHttp, htmlToText, publication } from '../companion/control-web.js';
+import {privateAddress,confirmedDate} from './feed-evidence.js';
 import { queryLeakViolation } from './chat-context.js';
 
 const MODEL_TIMEOUT_MS = 120_000;
@@ -242,6 +243,8 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
     const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
       const http=strictPublicHttp(webCtx.get('web'),allow);
+      // Parse the complete bounded wire document locally. Only excerpts reach the model.
+      http.limits.maxBodyChars=http.limits.maxResponseBytes;
       const response=await http.fetch({url:href},callSignal);
       const latencyMs=Date.now()-started;
       if(response.statusCode!==200||response.truncated) return {url:href,ok:false,latencyMs,httpStatus:response.statusCode,error:'incomplete',items:[]};
@@ -251,6 +254,12 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       let items = [];
       if (/xml|rss|atom|feed/i.test(contentType) || /^\s*(<\?xml|<rss|<feed)/i.test(text)) {
         items = parseFeedXml(text).map((it) => ({ ...it, url: validPublicUrl(it.url) })).filter((it) => it.url);
+      }
+      if(!items.length&&['web','api'].includes(kind)){
+        const html=contentType==='html';
+        const body=html?htmlToText(text,14000):text.slice(0,14000);
+        if(body.trim())items.push({url:href,title:href,summary:compact(body,220),
+          page:{url:response.url,text:body,ok:true,publication:html?publication(text,new URL(href).hostname)?.date:null}});
       }
       return { url: href, ok: true, latencyMs, fingerprint, httpStatus: response.statusCode, items: items.slice(0, 6), contentType: compact(contentType, 40) };
     } catch (error) {
@@ -278,7 +287,9 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
   async function callModel({ selection, system, input, maxTokens = 1600, signal, modelState }) {
     const llm = webCtx?.get?.('llm');
     if (!llm || typeof llm.prepareCall !== 'function') throw new Error('宿主 LLM 运行时或 prepareCall 不可用');
-    const config = { provider: selection.provider, model: selection.model, maxTokens, ...(selection.reasoningEffort ? {reasoningEffort:selection.reasoningEffort} : {}) };
+    // Reasoning and structured output share a completion window on some providers.
+    const headroom=({low:512,medium:1280,high:2048})[selection.reasoningEffort]??0;
+    const config = { provider: selection.provider, model: selection.model, maxTokens:Math.min(4096,maxTokens+headroom), ...(selection.reasoningEffort ? {reasoningEffort:selection.reasoningEffort} : {}) };
     let usage = null;
     let finish = null;
     let text = '';
@@ -347,6 +358,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
     const sourceOps = { checks: [], controls: [] };
     const candidates = [];
     const seenUrls = new Set();
+    const pages=new Map(),entries=new Map();
     const addCandidate = (source, extra) => {
       if (!source || typeof source.url !== 'string') return;
       const href = validPublicUrl(source.url);
@@ -382,7 +394,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       const memories = await recallMemories(recallQuery, signal);
       const privateInputs=[...safeContext,{text:cleanInstruction},...memories.hits.map(h=>({text:h.snippet})),
         ...goals.map(g=>({text:[g.title,g.nextStep].join(' ')}))];
-      const allow=href=>!!validPublicUrl(href)&&!queryLeakViolation(href.replace(/^https?:\/\//i,''),privateInputs);
+      const allow=href=>!!validPublicUrl(href)&&!privateAddress(href,privateInputs);
       if (signal.aborted) throw abortError('pre-plan');
 
       // ---- Step 1: PLAN (autonomous query/source planning)
@@ -405,7 +417,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       const planObj = parseJsonObject(planRes.text);
       if (!planObj) {
         const err = new Error('模型未返回可解析的检索计划');
-        err.zyUsage = modelState.snapshot({ failed: true });
+        err.zyUsage = modelState.snapshot({ failed:true,stage:'plan',finishKind:planRes.finishKind });
         throw err;
       }
       const planQueries = [];
@@ -418,7 +430,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         planQueries.push({ q: clean, purpose: compact(q?.purpose ?? '', 80), engine: q?.engine === 'bing-rss' ? 'bing-rss' : 'auto' });
         if (planQueries.length >= MAX_QUERIES) break;
       }
-      trace.push({ step: 'plan', ms: Date.now() - planStarted, goal: compact(planObj.goal ?? '', 80), queries: planQueries.map((q) => q.q) });
+      trace.push({ step: 'plan', ms: Date.now() - planStarted, goal: compact(planObj.goal ?? '', 80), queries: planQueries.map((q) => queryLeakViolation(q.q,privateInputs)?'[blocked]':q.q) });
 
       const pushChecksAndControls = (obj, originLabel) => {
         for (const c of Array.isArray(obj?.checks) ? obj.checks : []) {
@@ -483,6 +495,9 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
           const res = await checkSource(check.url, check.kind, signal, allow);
           Object.assign(check, { fingerprint:res.fingerprint, ok: res.ok, latencyMs: res.latencyMs, httpStatus: res.httpStatus ?? null, itemsCount: res.items.length, error: res.error ?? null });
           for (const it of res.items) {
+            if(!allow(it.url))continue;
+            if(it.page)pages.set(it.url,it.page);
+            else entries.set(it.url,{url:it.url,feed:check.url,publishedAt:it.publishedAt});
             addCandidate({ url: it.url, title: it.title, summary: it.summary, publishedAt: it.publishedAt }, { origin: 'source-check', query: 'source-check', provider: check.kind });
           }
           trace.push({ step: 'checkSource', url: check.url, kind: check.kind, ok: res.ok, ms: res.latencyMs, items: res.items.length, error: res.error ?? undefined });
@@ -504,7 +519,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         };
         const refineStarted = Date.now();
         if (signal.aborted) throw abortError('refine');
-        const refineRes = await callModel({ selection, system: REFINE_SYSTEM, input: { instruction: cleanInstruction, recentContext: safeContext, recentContextAvailable: contextAvailable === true && safeContext.length > 0, ...digest }, maxTokens: 600, signal, modelState });
+        const refineRes = await callModel({ selection, system: REFINE_SYSTEM, input: { instruction: cleanInstruction, recentContext: safeContext, recentContextAvailable: contextAvailable === true && safeContext.length > 0, ...digest }, maxTokens: 1200, signal, modelState });
         const refineObj = parseJsonObject(refineRes.text);
         const nextQueries = [];
         for (const q of Array.isArray(refineObj?.nextQueries) ? refineObj.nextQueries : []) {
@@ -517,7 +532,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
           if (nextQueries.length >= MAX_REFINE_QUERIES) break;
         }
         if (refineObj) pushChecksAndControls(refineObj, 'subscribed');
-        trace.push({ step: 'refine', ms: Date.now() - refineStarted, stop: refineObj?.stop !== false, nextQueries: nextQueries.map((q) => q.q) });
+        trace.push({ step: 'refine', ms: Date.now() - refineStarted, stop: refineObj?.stop !== false, nextQueries: nextQueries.map((q) => queryLeakViolation(q.q,privateInputs)?'[blocked]':q.q) });
         if (nextQueries.length > 0 && refineObj?.stop !== true) {
           await executeSearches(nextQueries, 'refineSearch');
         }
@@ -532,7 +547,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         throw err;
       }
       const ranked = [...candidates].sort((a, b) => {
-        const rank = (c) => (c.origin === 'source-check' ? 0 : looksLikeArticle(c) ? 1 : 2);
+        const rank = (c) => entries.has(c.url)?0:pages.has(c.url)?1:looksLikeArticle(c)?2:3;
         return rank(a) - rank(b);
       });
       const toRead = [];
@@ -545,10 +560,10 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       if (toRead.length === 0) toRead.push(...ranked.slice(0, Math.min(2, ranked.length)));
       for (const item of toRead) {
         if (signal.aborted) throw abortError('read');
-        const page = await readPage(item.url, signal, allow);
+        const page = pages.get(item.url)??await readPage(item.url, signal, allow);
         if(page?.ok&&page.text){
           item.excerpt=compact(page.text,EXCERPT_CHARS);
-          item.publishedAt=page.publication??null;
+          item.publishedAt=confirmedDate(page,entries.get(item.url));
           item.fingerprint=createHash('sha256').update(page.text).digest('hex');
           item.fetchedAt=new Date(now()).toISOString();
           item.primary=page.url===item.url&&officialPaths.some(prefix=>typeof prefix==='string'&&prefix.startsWith('https://')&&prefix.endsWith('/')&&item.url.startsWith(prefix));
@@ -590,7 +605,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       const parsed = parseJsonArray(composeRes.text);
       if (!parsed) {
         const err = new Error('模型未返回可解析的动态 JSON 数组');
-        err.zyUsage = modelState.snapshot({ failed: true });
+        err.zyUsage = modelState.snapshot({ failed:true,stage:'compose',finishKind:composeRes.finishKind });
         throw err;
       }
       trace.push({ step: 'compose', ms: Date.now() - composeStarted, candidates: parsed.length });

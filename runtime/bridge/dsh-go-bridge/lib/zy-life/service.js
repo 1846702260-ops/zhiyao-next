@@ -2096,6 +2096,9 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
 
   async function reconcileRuns() {
     return store.mutate((doc) => {
+      // Delayed startup recovery can overlap a newly admitted manual run.
+      // Admission already reconciles prior orphans before reserving its units.
+      if (flight) return { reconciled: false };
       const changed = reconcileRunsInDoc(doc, now());
       return { reconciled: changed };
     });
