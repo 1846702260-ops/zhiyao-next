@@ -20,6 +20,28 @@ export const normalizeKey = (text) => String(text ?? '').normalize('NFKC').toLow
 const cleanText = (value, max) => redactSensitive(String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, max);
 const sha16 = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
+/**
+ * Real http(s) target links explicitly declared by a proposal / frozen execution scope.
+ * Non-links (bare domains, javascript:, credentials in URL, whitespace, missing host) are
+ * dropped: evidence/description text is never scraped into executable targets.
+ */
+export function normalizeIdeaTargetUrls(list) {
+  const out = [];
+  const push = (value) => {
+    if (typeof value !== 'string') return;
+    const raw = value.trim().replace(/[.,;:!?'")\]}>。，；：！？）】]+$/u, '');
+    if (!raw || raw.length > 500 || /[\s<>"'`\u0000-\u001f]/.test(raw)) return;
+    let url;
+    try { url = new URL(raw); } catch { return; }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+    if (url.username || url.password) return;
+    if (!url.hostname || !url.hostname.includes('.')) return;
+    if (!out.includes(raw)) out.push(raw);
+  };
+  if (Array.isArray(list)) for (const v of list) push(v);
+  return out.slice(0, 4);
+}
+
 export const IDEA_ENGINE_SYSTEM = [
   '你是知遥的个人机会发现器：根据主人的真实情境，判断“知遥现在可以替主人做什么”，只提出有具体价值、可交付、可验证的任务提案。',
   '只输出一个 JSON 对象：{"proposals":[...]}，不要输出解释文字或 Markdown。允许 proposals 为空数组 []。',
@@ -27,6 +49,7 @@ export const IDEA_ENGINE_SYSTEM = [
   '{"title":"第一人称任务建议标题(<=60字)","description":"具体做什么、交付什么(<=300字)","proposalType":"chat|work|goal|goal-adjustment",',
   '"category":"简短主题词(<=12字)","topic":"更稳定的主题键(<=16字)","deliverable":"可验收的具体交付物","firstStep":"第一步行动",',
   '"whyNow":"为什么现在值得做","whyRelevant":"为什么适合主人（引用给定情境）","constraints":["约束..."],"requiredCapabilities":["chat|work|goals|web-read|search|memory|browser|files"],',
+  '"targetUrls":["仅当任务明确需要实际访问/操作某个页面时，填写给定材料中出现的真实 http(s) 目标链接（最多4个，否则空数组；不得编造、改写或从证据正文臆测链接）"],',
   '"evidenceRefs":[{"kind":"chat|memory|feed|goal|work|idea","id":"给定材料中的证据ID/对象ID"}],','"feasibility":"ready|needs-input|needs-permission|unavailable",',
   '"topicAliases":["可选：同一主题的别称（<=3个）"],"relatedGoalId":"可选：关联的给定目标ID","scores":{"personalRelevance":0..1,"expectedBenefit":0..1,"timeliness":0..1,"novelty":0..1,"goalAlignment":0..1,"uncertainty":0..1,"attentionCost":0..1}}',
   '规则：',
@@ -35,6 +58,7 @@ export const IDEA_ENGINE_SYSTEM = [
   '3. 已有同范围 Work 正在进行或已转化的方向不要重复推荐；与主人明确拒绝的主题保持一致。',
   '4. 能力缺失时 feasibility 必须为 needs-permission / unavailable 或 needs-input，不得宣称已具备权限或一定能完成。',
   '4a. proposalType 与 requiredCapabilities 必须一致：proposalType="work" 必须包含能力 "work"。当前后台 work 能力为【只读公开研究 research-only】：只能公开搜索/网页阅读并产出文本结论，不能写文件/生成可下载文件/修改本机文件、不能操作浏览器或设备、不能读取 MemOS。凡交付需要写文件、浏览器或记忆的提案，必须如实把 files/browser/memory 列入 requiredCapabilities 并把 feasibility 设为 needs-permission（或改写为纯只读研究可交付的结论/清单）；不得只写 work 就宣称可执行。',
+  '4b. 需要 browser 能力时必须在 targetUrls 明确列出材料中出现的真实 http(s) 目标链接（不得编造、不得用裸域名或非 http(s) 链接）；没有可核对的目标链接时不得声称可执行，应把 feasibility 设为 needs-permission 或改写为只读研究。',
   '5. 不强求覆盖所有类别；没有值得占用主人注意力的机会就返回空数组。点子不是执行授权，不得承诺自动执行外发、购买、删除或隐私读取。',
   '6. 探索类建议可少量保留，但不得为了凑数重复或编造。',
 ].join('\n');
@@ -237,6 +261,11 @@ export function validateIdeaProposals(rawProposals, { allowedRefs = new Map(), c
         capabilityGaps.push({ id: 'work', reason: 'research-only-cannot-deliver-requested-capability', mode: cap.mode });
       }
     }
+    const targetUrls = normalizeIdeaTargetUrls(Array.isArray(raw.targetUrls) ? raw.targetUrls : []);
+    if (requiredCapabilities.includes('browser') && targetUrls.length === 0) {
+      anyUnavailable = true;
+      capabilityGaps.push({ id: 'browser', reason: 'target-url-missing' });
+    }
     let feasibility = feasibilityRaw;
     if (anyUnavailable && (feasibility === 'ready' || feasibility === 'needs-input')) feasibility = 'needs-permission';
 
@@ -281,7 +310,7 @@ export function validateIdeaProposals(rawProposals, { allowedRefs = new Map(), c
     accepted.push({
       title, description, proposalType, category, topic, topicKey, topicAliases,
       whyNow, whyRelevant, deliverable, firstStep, constraints, requiredCapabilities, capabilityGaps,
-      evidenceRefs, entityKey, feasibility, relatedGoalId, opportunityKey,
+      targetUrls, evidenceRefs, entityKey, feasibility, relatedGoalId, opportunityKey,
       score,
       scoreBreakdown: { personalRelevance, expectedBenefit, feasibility: feasibilityScore, timeliness, novelty, goalAlignment, uncertainty, attentionCost },
     });

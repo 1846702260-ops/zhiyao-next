@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMuseTaskRoutes, MUSE_TASKS_PATH } from '../bridge/dsh-go-bridge/lib/muse-tasks.js';
-import { deriveReceiptState, RECEIPT_EVENT_TYPE, REVIEW_BLOCKED_REASONS } from '../bridge/dsh-go-bridge/lib/companion/control-review.js';
+import { deriveReceiptState, buildReceiptData, RECEIPT_EVENT_TYPE, REVIEW_BLOCKED_REASONS } from '../bridge/dsh-go-bridge/lib/companion/control-review.js';
 
 const signal = () => new AbortController().signal;
 
@@ -31,7 +31,9 @@ function harness({ agentActive = true, budgetReview = () => true, summary = '已
       },
       workspaceRegistry: { list: () => [{ id: 'ws-1', path: '/owner-ws' }] },
     };
-    if (writer) services.zyTaskReceiptWriter = ({ session, type, data }) => { state.receipts.push({ session, type, data }); return state.seq += 1; };
+    if (writer) services.zyTaskReceiptWriter = ({ session, type, data }) => { const seq = state.seq += 1; state.receipts.push({ session, type, data, seq }); return seq; };
+    // Native session log read-back (fake Session.readEvents over the committed receipt records).
+    owner.session.readEvents = async () => state.receipts.map((r) => ({ seq: r.seq, type: r.type, data: r.data, time: r.time ?? 1700000000000 }));
     const ctl = {
       async create() { return { sessionId: worker.id }; },
       async resolveAgent() { return { agent: worker }; },
@@ -62,6 +64,7 @@ function harness({ agentActive = true, budgetReview = () => true, summary = '已
         chat: { sessionId: 'owner' }, goal: overrides.goal ?? '检查工作区文件并汇报', operation: 'workspace',
         requestId: overrides.requestId ?? 'review-native-1',
         intent: overrides.intent ?? { ownerId: 'owner', hostId: 'current-host', chatSessionId: 'owner', currentEventId: '11111111-2222-4333-8444-555555555555', ownerEventIds: ['11111111-2222-4333-8444-555555555555'], intentRevision: 1, targetRefs: [] },
+        ...(overrides.plan ? { plan: overrides.plan } : {}),
       }, () => true, signal());
       const ack = JSON.parse(out);
       const [row] = await routes.index.list();
@@ -227,9 +230,21 @@ test('model changed mid-review, budget error, failed task, plan states and revie
   assert.equal(h3.state.receipts[0].data.verified, false);
   assert.equal(h3.state.followups.length, 0);
 
-  // 4) Plan state projection: verified vs missing evidence vs failed.
-  assert.equal(deriveReceiptState({ plan: { stopReason: 'verified' } }, { status: 'completed' }).state, 'verified');
-  assert.equal(deriveReceiptState({ plan: { stopReason: 'verified' } }, { status: 'completed' }).verified, true);
+  // 4) Plan state projection: verified plan MUST keep the real summary + findings. A verified
+  //    plan without a deliverable conclusion is pending verification, never bare success.
+  const verifiedPlan = { plan: { stopReason: 'verified', steps: [{ proof: 'artifact', expect: '确认文件已写入', status: 'verified', refs: [3], finding: '回读文件内容一致' }] } };
+  const dVerified = deriveReceiptState(verifiedPlan, { status: 'completed', receipt: { summary: '已完成并核对 3 个文件。' } });
+  assert.equal(dVerified.state, 'verified');
+  assert.equal(dVerified.verified, true);
+  assert.match(dVerified.summary, /核对 3 个文件/, 'plan receipt keeps the real native summary');
+  assert.equal(dVerified.plan.steps[0].finding, '回读文件内容一致');
+  const dNeed = deriveReceiptState({ plan: { stopReason: 'verified', steps: [] } }, { status: 'completed' });
+  assert.equal(dNeed.state, 'unverified', 'pending verification stays in the shipped client state vocabulary');
+  assert.equal(dNeed.verified, false);
+  assert.equal(dNeed.needsConclusion, true);
+  assert.equal(dNeed.verificationLevel, 'plan-verified');
+  assert.equal(deriveReceiptState({ plan: { stopReason: 'verified', steps: [] } }, { status: 'completed', receipt: { summary: 'x'.repeat(700) } }).mode, 'model', 'complex plan result still uses authorized model review');
+  assert.equal(deriveReceiptState({ goal: '计算合计 3 个 20 元', plan: { stopReason: 'verified', steps: [] } }, { status: 'completed', receipt: { summary: '总价 60 元' } }).mode, 'model', 'calculation plan result still uses authorized model review');
   assert.equal(deriveReceiptState({ plan: { stopReason: 'missing_evidence' } }, { status: 'completed' }).state, 'unverified');
   assert.equal(deriveReceiptState({ plan: { stopReason: 'approval_rejected' } }, { status: 'completed' }).state, 'unverified');
   assert.equal(deriveReceiptState({}, { status: 'failed' }).state, 'failed');
@@ -267,7 +282,7 @@ test('model changed mid-review, budget error, failed task, plan states and revie
   assert.equal(row6.reviewBlockedReason, 'native_receipt_unavailable');
   assert.equal(row6.receiptDelivered, undefined);
   // Writer becomes available -> retryReviews delivers the receipt and clears the delivery-block reason.
-  h6.services.zyTaskReceiptWriter = ({ session, type, data }) => { h6.state.receipts.push({ session, type, data }); return 99; };
+  h6.services.zyTaskReceiptWriter = ({ session, type, data }) => { h6.state.receipts.push({ session, type, data, seq: 99 }); return 99; };
   await h6.routes.retryReviews();
   assert.equal(h6.state.receipts.length, 1);
   row6 = (await h6.routes.index.list())[0];
@@ -373,4 +388,228 @@ test('stateSeq covers native live/terminal/delivery transitions; view timing/per
   assert.equal(byLabel['received→terminal'].n, 1);
   assert.equal(byLabel['received→delivered'].n, 1);
   assert.equal(byLabel['received→firstToken'].n, 0, 'backend cannot observe model first-token; stays empty instead of invented');
+});
+
+
+test('plan receipts keep real summary + plan findings + verification level; missing conclusion is pending-verification (unverified+needsConclusion) with Work link; complex plan still model-reviewed', async (t) => {
+  // Unit: verified plan with summary + findings keeps everything (never a content-less "verified").
+  const row = {
+    taskId: 'task-plan-1', requestId: 'req-plan-1', chat: { sessionId: 'owner' }, originChatMessageId: 'msg-1', work: { sessionId: 'ws-plan-1' }, stateSeq: 4,
+    plan: { stopReason: 'verified', steps: [{ proof: 'artifact', expect: '确认报告文件已写入', status: 'verified', refs: [3, 5], finding: '回读确认 3 条记录均在文件中' }] },
+  };
+  const view = { outcome: 'completed', controlState: 'completed', receipt: { summary: '已生成 report.md，包含 3 条结论。', seq: 12, sessionId: 'ws-plan-1', link: 'dsh-work://session/ws-plan-1' } };
+  const state = deriveReceiptState(row, view);
+  assert.equal(state.mode, 'receipt');
+  assert.equal(state.state, 'verified');
+  assert.equal(state.verified, true);
+  assert.match(state.summary, /report\.md/);
+  const data = buildReceiptData({ row, view, receiptState: state, reviewId: `rcpt-${row.taskId}` });
+  assert.equal(data.state, 'verified');
+  assert.match(data.summary, /3 条结论/);
+  assert.equal(data.verification.level, 'plan-verified');
+  assert.equal(data.verification.planVerified, true);
+  assert.equal(data.verification.needsConclusion, false);
+  assert.equal(data.plan.steps[0].finding, '回读确认 3 条记录均在文件中');
+  assert.deepEqual(data.plan.steps[0].refs, [3, 5]);
+  assert.equal(data.resultRef.link, 'dsh-work://session/ws-plan-1');
+  assert.equal(data.resultRef.receiptSeq, 12);
+  assert.match(data.message, /原生结果摘要/);
+  // Verified plan with NO conclusion -> pending verification, never bare success; Work link attached.
+  const missing = deriveReceiptState({ ...row, plan: { stopReason: 'verified', steps: [] } }, { outcome: 'completed', receipt: null });
+  assert.equal(missing.state, 'unverified', 'state stays in the shipped client vocabulary');
+  assert.equal(missing.verified, false);
+  assert.equal(missing.needsConclusion, true);
+  assert.equal(missing.verificationLevel, 'plan-verified');
+  const missingData = buildReceiptData({ row, view: { ...view, receipt: { summary: '', seq: 13, sessionId: 'ws-plan-1', link: 'dsh-work://session/ws-plan-1' } }, receiptState: missing, reviewId: 'rcpt-x' });
+  assert.equal(missingData.state, 'unverified');
+  assert.equal(missingData.verification.needsConclusion, true);
+  assert.equal(missingData.verification.level, 'plan-verified');
+  assert.match(missingData.message, /待核/);
+  assert.equal(missingData.resultRef.link, 'dsh-work://session/ws-plan-1');
+  // Complex/calculation plan result -> model review path (not content-less receipt).
+  assert.equal(deriveReceiptState(row, { ...view, receipt: { ...view.receipt, summary: '结论：' + '详细分析。'.repeat(200) } }).mode, 'model');
+  assert.equal(deriveReceiptState({ ...row, goal: '计算 3 个 20 元合计' }, view).mode, 'model');
+
+  // End-to-end: verified plan + short summary -> deterministic receipt carrying summary (no model call).
+  const plan = { version: 2, steps: [], urls: [], remaining: 1, ownerTurnRef: 'owner', inputs: [] };
+  const h1 = await harness({ summary: '已将结果写入报告文件，共核对 3 项。' });
+  t.after(() => h1.cleanup());
+  const s1 = await h1.submit({ requestId: 'plan-receipt-1', plan });
+  h1.completeWorker('已将结果写入报告文件，共核对 3 项。');
+  await h1.routes.onEnd(s1.workerId);
+  assert.equal(h1.state.followups.length, 0);
+  assert.equal(h1.state.receipts.length, 1);
+  const rec1 = h1.state.receipts[0].data;
+  assert.equal(rec1.state, 'verified');
+  assert.equal(rec1.verified, true);
+  assert.match(rec1.summary, /报告文件/);
+  assert.equal(rec1.verification.level, 'plan-verified');
+  assert.equal(rec1.plan.stopReason, 'verified');
+  assert.ok(rec1.resultRef.link.startsWith('dsh-work://session/'));
+
+  // End-to-end: verified plan without any deliverable conclusion -> needs-verification receipt + Work link.
+  const h2 = await harness({ summary: '' });
+  t.after(() => h2.cleanup());
+  const s2 = await h2.submit({ requestId: 'plan-receipt-2', plan });
+  h2.completeWorker('');
+  await h2.routes.onEnd(s2.workerId);
+  assert.equal(h2.state.followups.length, 0);
+  assert.equal(h2.state.receipts.length, 1);
+  const rec2 = h2.state.receipts[0].data;
+  assert.equal(rec2.state, 'unverified');
+  assert.equal(rec2.verified, false);
+  assert.equal(rec2.verification.needsConclusion, true);
+  assert.equal(rec2.verification.level, 'plan-verified');
+  assert.match(rec2.message, /待核/);
+  assert.ok(rec2.resultRef.link.startsWith('dsh-work://session/'));
+
+  // End-to-end: complex plan result with allowed Chat route -> model review receives real summary + plan record.
+  const longSummary = '结论：' + '详细分析内容。'.repeat(140);
+  const h3 = await harness({ summary: longSummary, budgetReview: () => true });
+  t.after(() => h3.cleanup());
+  const s3 = await h3.submit({ requestId: 'plan-receipt-3', plan });
+  h3.completeWorker(longSummary);
+  await h3.routes.onEnd(s3.workerId);
+  assert.equal(h3.state.receipts.length, 0);
+  assert.equal(h3.state.followups.length, 1);
+  assert.match(h3.state.followups[0].content[0].text, /原生验收记录/);
+  assert.match(h3.state.followups[0].content[0].text, /详细分析内容/);
+});
+
+test('receipt durability: durable admission before append, native log is authoritative across crash windows, exactly one record', async (t) => {
+  const ns = (name) => `rcpt-${name}`;
+
+  // 1) Append committed to the native log, process crashed before index update -> read-back restores
+  //    the index from the REAL record; no second append.
+  {
+    const h = await harness({ summary: '已完成检查，共核对 2 个文件。' });
+    t.after(() => h.cleanup());
+    const s = await h.submit({ requestId: 'crash-after-append' });
+    h.completeWorker('已完成检查，共核对 2 个文件。');
+    const rowBefore = (await h.routes.index.list())[0];
+    assert.equal(rowBefore.review, undefined);
+    // Native record exists in the session log without any local projection (simulated crash window).
+    h.state.receipts.push({ session: h.owner.session, type: RECEIPT_EVENT_TYPE, data: { v: 1, kind: 'task-receipt', reviewId: ns(s.taskId), taskId: s.taskId, chatSessionId: 'owner', state: 'completed', summary: '已完成检查，共核对 2 个文件。' }, seq: 42, time: 1700000001234 });
+    await h.routes.onEnd(s.workerId);
+    assert.equal(h.state.receipts.length, 1, 'existing native record is restored, never re-appended');
+    const row = (await h.routes.index.list())[0];
+    assert.equal(row.review, 'delivered');
+    assert.equal(row.reviewMode, 'receipt');
+    assert.equal(row.receiptDelivered, true);
+    assert.equal(row.deliveredEventSeq, 42, 'index adopts the real native seq');
+    assert.equal(row.receiptDeliveredAtMs, 1700000001234, 'delivery time comes from the native record');
+    assert.equal(row.receiptAdmission.state, 'confirmed');
+    assert.equal(row.receiptAdmission.eventSeq, 42);
+    const view = await s.get();
+    assert.equal(view.reviewState, 'delivered');
+    assert.equal(view.receiptEventSeq, 42);
+    assert.equal(view.receipt.recoveredFromNativeLog, true);
+    await h.routes.onEnd(s.workerId);
+    await h.routes.retryReviews();
+    assert.equal(h.state.receipts.length, 1);
+  }
+
+  // 2) Admission is written BEFORE the native append; a post-commit transport error still recovers
+  //    from the real record (single event, delivered).
+  {
+    const h = await harness({ summary: '已完成检查。' });
+    t.after(() => h.cleanup());
+    let admissionAtAppend = null;
+    h.services.zyTaskReceiptWriter = async ({ session, type, data }) => {
+      const rows = await h.routes.index.list();
+      admissionAtAppend = rows[0]?.receiptAdmission ?? null;
+      const seq = h.state.seq += 1;
+      h.state.receipts.push({ session, type, data, seq });
+      throw new Error('transport error after commit');
+    };
+    const s = await h.submit({ requestId: 'commit-then-throw' });
+    h.completeWorker('已完成检查。');
+    await h.routes.onEnd(s.workerId);
+    assert.ok(admissionAtAppend, 'durable admission exists before append');
+    assert.equal(admissionAtAppend.state, 'appending');
+    assert.equal(admissionAtAppend.reviewId, ns(s.taskId));
+    assert.equal(h.state.receipts.length, 1);
+    const row = (await h.routes.index.list())[0];
+    assert.equal(row.review, 'delivered', 'post-commit error recovered from native log');
+    assert.equal(row.reviewBlockedReason ?? null, null);
+    assert.equal(row.deliveredEventSeq, h.state.receipts[0].seq);
+    assert.equal(row.receiptAdmission.state, 'confirmed');
+    await h.routes.retryReviews();
+    assert.equal(h.state.receipts.length, 1);
+  }
+
+  // 3) Confirmed-absent failure -> blocked with admission kept; next retry appends exactly once.
+  {
+    const h = await harness({ summary: '已完成检查。' });
+    t.after(() => h.cleanup());
+    let fail = true;
+    h.services.zyTaskReceiptWriter = async ({ session, type, data }) => {
+      if (fail) throw new Error('before commit failure');
+      const seq = h.state.seq += 1;
+      h.state.receipts.push({ session, type, data, seq });
+      return seq;
+    };
+    const s = await h.submit({ requestId: 'fail-before-commit' });
+    h.completeWorker('已完成检查。');
+    await h.routes.onEnd(s.workerId);
+    let row = (await h.routes.index.list())[0];
+    assert.equal(h.state.receipts.length, 0);
+    assert.equal(row.review, 'blocked');
+    assert.equal(row.reviewBlockedReason, 'native_receipt_unavailable');
+    assert.equal(row.receiptAdmission.state, 'failed');
+    assert.equal(row.receiptAdmission.attempts, 1);
+    fail = false;
+    await h.routes.retryReviews();
+    assert.equal(h.state.receipts.length, 1);
+    row = (await h.routes.index.list())[0];
+    assert.equal(row.review, 'delivered');
+    assert.equal(row.receiptAdmission.state, 'confirmed');
+    assert.equal(row.receiptAdmission.attempts, 2);
+    await h.routes.retryReviews();
+    assert.equal(h.state.receipts.length, 1, 'never appended twice');
+  }
+
+  // 4) Unknown whether a previous append landed (no read-back API + append threw after write):
+  //    stay unconfirmed (never re-append blindly); when read-back becomes available, the real
+  //    record is found and the index is restored with the same single event.
+  {
+    const h = await harness({ summary: '已完成检查。' });
+    t.after(() => h.cleanup());
+    const readEvents = h.owner.session.readEvents;
+    h.owner.session.readEvents = undefined;
+    h.services.zyTaskReceiptWriter = async ({ session, type, data }) => {
+      const seq = h.state.seq += 1;
+      h.state.receipts.push({ session, type, data, seq });
+      throw new Error('unknown transport outcome');
+    };
+    const s = await h.submit({ requestId: 'unknown-outcome' });
+    h.completeWorker('已完成检查。');
+    await h.routes.onEnd(s.workerId);
+    assert.equal(h.state.receipts.length, 1, 'record committed but outcome unknown');
+    let row = (await h.routes.index.list())[0];
+    assert.equal(row.review, 'blocked');
+    assert.equal(row.reviewBlockedReason, 'native_receipt_unavailable');
+    assert.equal(row.receiptUnconfirmed, true);
+    assert.equal(row.receiptDelivered, undefined, 'unknown outcome is never projected as delivered');
+    // Writer would now succeed, but without read-back the host must not append a duplicate.
+    h.services.zyTaskReceiptWriter = async ({ session, type, data }) => {
+      const seq = h.state.seq += 1;
+      h.state.receipts.push({ session, type, data, seq });
+      return seq;
+    };
+    await h.routes.retryReviews();
+    assert.equal(h.state.receipts.length, 1, 'unknown previous attempt is never appended again');
+    row = (await h.routes.index.list())[0];
+    assert.equal(row.review, 'blocked');
+    assert.equal(row.receiptAdmission.state, 'failed');
+    // Original native log becomes readable again -> existing record found, index restored.
+    h.owner.session.readEvents = readEvents;
+    await h.routes.retryReviews();
+    assert.equal(h.state.receipts.length, 1, 'single native record');
+    row = (await h.routes.index.list())[0];
+    assert.equal(row.review, 'delivered');
+    assert.equal(row.deliveredEventSeq, h.state.receipts[0].seq);
+    assert.equal(row.receiptAdmission.state, 'confirmed');
+    assert.equal(row.receiptUnconfirmed, false);
+  }
 });

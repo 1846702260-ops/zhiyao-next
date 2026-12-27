@@ -16,7 +16,7 @@ import { nativeWorkRequestId } from './work-adapter.js';
 import {
   IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS,
   opportunityKeyOf, buildIdeaSignalFingerprint, validateIdeaProposals, defaultIdeaCapabilities,
-  findEquivalentIdea, matchesTopicRejection, topicAliasesOf, fingerprintChatContext,
+  findEquivalentIdea, matchesTopicRejection, topicAliasesOf, fingerprintChatContext, normalizeIdeaTargetUrls,
 } from './idea-engine.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1493,9 +1493,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         return { goal: goalView(goal), deduplicated: false, adjusted: true };
       }
       const relatedItem = idea.relatedFeedId ? doc.feedItems.find((i) => i.id === idea.relatedFeedId) : undefined;
+      const goalTitle = title !== undefined ? requireText(title, 'title', 140) : idea.title;
+      const goalDescription = idea.description ?? '';
       const goal = buildGoal(doc, {
-        title: title !== undefined ? requireText(title, 'title', 140) : idea.title,
-        description: idea.description ?? '',
+        title: goalTitle,
+        description: goalDescription,
         category: idea.category && idea.category !== 'general' ? String(idea.category).slice(0, 40) : 'other',
         nextStep: idea.firstStep ? String(idea.firstStep).slice(0, 500) : '',
         important: important === true,
@@ -1508,6 +1510,25 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         },
         chatSessionId: chatRef ?? (idea.chatSessionId ? resolveChatRef(idea.chatSessionId).chatRef : null) ?? (relatedItem?.chatSessionId ? resolveChatRef(relatedItem.chatSessionId).chatRef : null),
       }, at);
+      // Frozen Idea→Goal binding: capability, explicit target scope, proposal version and the
+      // generating run snapshot travel together; edits/version drift are re-verified at dispatch.
+      const frozenCaps = copy(idea.requiredCapabilities ?? []);
+      const frozenTargets = normalizeIdeaTargetUrls(idea.targetUrls ?? []);
+      goal.proposalBinding = {
+        ideaId: idea.id,
+        proposalVersion: idea.proposalVersion ?? 1,
+        proposalType: idea.proposalType ?? null,
+        requiredCapabilities: frozenCaps,
+        targetUrls: frozenTargets,
+        generationRunId: idea.generationRunId ?? null,
+        acceptedScope: 'owner-confirmed-frozen-proposal',
+        frozenAt: at,
+        contentHash: proposalBindingHash({
+          ideaId: idea.id, proposalVersion: idea.proposalVersion ?? 1,
+          title: goalTitle, description: goalDescription,
+          requiredCapabilities: frozenCaps, targetUrls: frozenTargets,
+        }),
+      };
       if (!goal.chatSessionId && resolvedChat.rejectedReason) goal.chatRefRejected = resolvedChat.rejectedReason;
       doc.goals.unshift(goal);
       idea.status = 'converted';
@@ -1596,6 +1617,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       constraints: proposal.constraints,
       requiredCapabilities: proposal.requiredCapabilities,
       capabilityGaps: proposal.capabilityGaps,
+      targetUrls: copy(proposal.targetUrls ?? []),
       evidenceRefs: proposal.evidenceRefs,
       feasibility: proposal.feasibility,
       score: proposal.score,
@@ -2024,6 +2046,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
             existing.constraints = proposal.constraints;
             existing.requiredCapabilities = proposal.requiredCapabilities;
             existing.capabilityGaps = proposal.capabilityGaps;
+            existing.targetUrls = copy(proposal.targetUrls ?? []);
             existing.feasibility = proposal.feasibility;
             existing.entityKey = existing.entityKey ?? proposal.entityKey ?? null;
             if (!existing.category) existing.category = proposal.category;
@@ -2553,32 +2576,89 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
    * declare their real execution mode (e.g. research-only muse-tasks) gate dispatch; legacy
    * unit mocks without a declaration keep the pre-existing path.
    */
-  function unsupportedCapabilitiesFor(adapter, entity) {
+  function unsupportedCapabilitiesFor(adapter, requiredCapabilities) {
     const declared = Array.isArray(adapter?.unsupportedCapabilities) ? adapter.unsupportedCapabilities : null;
     if (!declared) return [];
-    const required = Array.isArray(entity?.requiredCapabilities) ? entity.requiredCapabilities : [];
+    const required = Array.isArray(requiredCapabilities) ? requiredCapabilities : [];
     return required.filter((c) => declared.includes(c));
   }
 
-  /** Owner target URLs that a file/browser card may legitimately use (idea text + cited feed evidence). */
-  function workTargetUrlsForEntity(doc, entity) {
-    const out = [];
-    const push = (value) => {
-      if (typeof value !== 'string') return;
-      for (const m of value.matchAll(/https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi)) {
-        const url = m[0].replace(/[.,;:!?'")\]}]+$/u, '');
-        if (/^https?:\/\//i.test(url) && !out.includes(url)) out.push(url);
-      }
-    };
-    push(entity?.description ?? '');
-    for (const ref of (Array.isArray(entity?.evidenceRefs) ? entity.evidenceRefs : [])) {
-      if (ref?.kind !== 'feed') continue;
-      const item = (doc.feedItems ?? []).find((f) => f.id === ref.id);
-      if (!item) continue;
-      push(item.source?.url ?? '');
-      for (const ev of (Array.isArray(item.evidence) ? item.evidence : [])) push(ev?.ref ?? '');
+  /** Stable digest binding a goal's frozen title/description/capabilities/targets/version. */
+  function proposalBindingHash(binding) {
+    return createHash('sha256').update(JSON.stringify([
+      binding?.ideaId ?? null,
+      binding?.proposalVersion ?? 1,
+      String(binding?.title ?? ''),
+      String(binding?.description ?? ''),
+      Array.isArray(binding?.requiredCapabilities) ? binding.requiredCapabilities : [],
+      normalizeIdeaTargetUrls(binding?.targetUrls ?? []),
+    ])).digest('hex').slice(0, 32);
+  }
+
+  /**
+   * Frozen execution scope for a dispatchable idea/goal.
+   *  - Idea: the frozen proposal's explicit declared target URLs (what the owner confirms by
+   *    clicking dispatch). Description text and external Feed evidence are NEVER scraped into
+   *    executable targets; non-links are dropped by normalizeIdeaTargetUrls.
+   *  - Goal: only goals converted from an idea carry `proposalBinding`; capability, target scope,
+   *    proposal version and content hash are verified together at dispatch. Manual/legacy goals
+   *    keep their original behavior (no capabilities, no target URLs).
+   */
+  function workScopeForEntity(doc, kind, entity) {
+    if (kind === 'idea') {
+      return {
+        frozenScope: true,
+        acceptedScope: 'owner-confirmed-frozen-proposal',
+        proposalVersion: entity.proposalVersion ?? 1,
+        proposalType: entity.proposalType ?? null,
+        ideaId: entity.id,
+        generationRunId: entity.generationRunId ?? null,
+        requiredCapabilities: copy(entity.requiredCapabilities ?? []),
+        targetUrls: normalizeIdeaTargetUrls(entity.targetUrls ?? []),
+      };
     }
-    return out.slice(0, 6);
+    const binding = entity?.proposalBinding && typeof entity.proposalBinding === 'object' ? entity.proposalBinding : null;
+    if (!binding) {
+      return {
+        frozenScope: false, acceptedScope: 'legacy-goal',
+        requiredCapabilities: [], targetUrls: [], proposalVersion: null, proposalType: null, ideaId: null, generationRunId: null,
+      };
+    }
+    const frozenCaps = copy(binding.requiredCapabilities ?? []);
+    const frozenTargets = normalizeIdeaTargetUrls(binding.targetUrls ?? []);
+    const expectedHash = proposalBindingHash({
+      ideaId: binding.ideaId, proposalVersion: binding.proposalVersion ?? 1,
+      title: entity.title ?? '', description: entity.description ?? '',
+      requiredCapabilities: frozenCaps, targetUrls: frozenTargets,
+    });
+    if (binding.contentHash !== expectedHash) {
+      fail('zy/goal-proposal-stale', 409, '该目标来自已冻结的自动化点子，但目标内容/能力/目标网址在转换后已变更，冻结授权范围不再匹配，已阻止派发（请重新从点子转目标）', { goalId: entity.id, ideaId: binding.ideaId ?? null, reason: 'content-changed' });
+    }
+    const sourceIdea = typeof binding.ideaId === 'string' ? doc.ideas.find((i) => i.id === binding.ideaId) : null;
+    if (sourceIdea) {
+      if ((sourceIdea.proposalVersion ?? 1) !== (binding.proposalVersion ?? 1)) {
+        fail('zy/goal-proposal-stale', 409, '来源点子的提案版本已变化，冻结的能力与目标范围不再匹配，已阻止派发', {
+          goalId: entity.id, ideaId: binding.ideaId,
+          expectedVersion: binding.proposalVersion ?? 1, actualVersion: sourceIdea.proposalVersion ?? 1, reason: 'idea-version-changed',
+        });
+      }
+      const ideaCaps = copy(sourceIdea.requiredCapabilities ?? []);
+      const ideaTargets = normalizeIdeaTargetUrls(sourceIdea.targetUrls ?? []);
+      if (JSON.stringify(ideaCaps) !== JSON.stringify(frozenCaps) || JSON.stringify(ideaTargets) !== JSON.stringify(frozenTargets)) {
+        fail('zy/goal-proposal-stale', 409, '来源点子的能力或目标网址与目标冻结记录不一致，已阻止派发', { goalId: entity.id, ideaId: binding.ideaId, reason: 'idea-scope-changed' });
+      }
+    }
+    return {
+      frozenScope: true,
+      acceptedScope: 'owner-confirmed-frozen-proposal',
+      proposalVersion: binding.proposalVersion ?? 1,
+      proposalType: binding.proposalType ?? entity.proposalType ?? null,
+      ideaId: binding.ideaId ?? null,
+      generationRunId: binding.generationRunId ?? entity.source?.generationRunId ?? null,
+      requiredCapabilities: frozenCaps,
+      targetUrls: frozenTargets,
+      bindingHash: binding.contentHash ?? null,
+    };
   }
 
   function resolveGrowthSnapshotForDoc(doc, { kind, entity, nativeRequestId, at }) {
@@ -2738,22 +2818,25 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (requiresVerifiedChat && !chatRef) {
         fail('zy/chat-ref-required', 409, '后台自动生成的建议/目标新派 Work 必须绑定已验证的真实 companion Chat（保证结果回到原对话），已阻止派发', { kind, refId, reason: rejectedReason ?? 'no-chat-session' });
       }
-      const targetUrls = kind === 'idea' ? workTargetUrlsForEntity(doc, entity) : [];
-      if (kind === 'idea') {
+      const scope = workScopeForEntity(doc, kind, entity);
+      const targetUrls = scope.targetUrls;
+      const requiredCapabilities = scope.requiredCapabilities;
+      if (kind === 'idea' || scope.frozenScope === true) {
         if (typeof workAdapter.preflightCapabilities === 'function') {
           const preflight = workAdapter.preflightCapabilities({
-            requiredCapabilities: copy(entity.requiredCapabilities ?? []), targetUrls,
+            requiredCapabilities: copy(requiredCapabilities), targetUrls: copy(targetUrls),
             description: entity.description ?? '', title: entity.title ?? '',
+            acceptedScope: scope.acceptedScope,
           });
           if (preflight && preflight.ok !== true) {
             fail('zy/work-capability-unavailable', 409, preflight.message ?? '当前 Work 适配器无法合法完成该点子（不会伪造结果）；可改为目标或保留为建议', {
-              reason: preflight.reason ?? 'capability-unavailable', requiredCapabilities: copy(entity.requiredCapabilities ?? []),
+              reason: preflight.reason ?? 'capability-unavailable', requiredCapabilities: copy(requiredCapabilities),
             });
           }
         } else {
-          const unsupported = unsupportedCapabilitiesFor(workAdapter, entity);
+          const unsupported = unsupportedCapabilitiesFor(workAdapter, requiredCapabilities);
           if (unsupported.length > 0) {
-            fail('zy/work-capability-unavailable', 409, `当前委派 Work 无法满足能力：${unsupported.join('/')}（不会伪装为可执行）；可改为目标或保留为建议`, { unsupported, requiredCapabilities: copy(entity.requiredCapabilities ?? []) });
+            fail('zy/work-capability-unavailable', 409, `当前委派 Work 无法满足能力：${unsupported.join('/')}（不会伪装为可执行）；可改为目标或保留为建议`, { unsupported, requiredCapabilities: copy(requiredCapabilities) });
           }
         }
       }
@@ -2762,12 +2845,20 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const nativeRequestId = nativeWorkRequestId({ kind, refId, chatSessionId: chatRef });
       // Resolve model provenance (background idea → idea-created goal → legacy feed/manual goal).
       const growthSnapshot = resolveGrowthSnapshotForDoc(doc, { kind, entity, nativeRequestId, at });
+      if (scope.frozenScope && scope.generationRunId && growthSnapshot && growthSnapshot.runId !== scope.generationRunId) {
+        // Frozen capability/target scope and the generation run snapshot must belong together.
+        fail('zy/goal-proposal-stale', 409, '冻结的能力范围与生成 run/growth snapshot 不一致，已阻止派发', {
+          kind, refId, expectedRunId: scope.generationRunId, actualRunId: growthSnapshot.runId ?? null, reason: 'snapshot-mismatch',
+        });
+      }
       const frozenTitle = kind === 'idea' ? entity.title : (entity.title ?? title ?? '');
       const frozenDescription = kind === 'idea' ? (entity.description ?? '') : (entity.description ?? description ?? '');
       const contentSnapshot = kind === 'idea' ? {
         proposalVersion: entity.proposalVersion ?? 1,
         title: frozenTitle, description: frozenDescription,
         deliverable: entity.deliverable ?? null, firstStep: entity.firstStep ?? null,
+        requiredCapabilities: copy(entity.requiredCapabilities ?? []),
+        targetUrls: normalizeIdeaTargetUrls(entity.targetUrls ?? []),
         evidenceRefs: copy(entity.evidenceRefs ?? []), opportunityKey: entity.opportunityKey ?? null,
         generationRunId: entity.generationRunId ?? null,
       } : null;
@@ -2788,10 +2879,22 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         chatSessionId: chatRef, chatDelivery: chatRef ? 'original-chat' : 'none',
         chatRequirement: requiresVerifiedChat ? 'verified-companion-chat' : 'legacy-optional',
         ...(rejectedReason ? { chatRefRejected: rejectedReason } : {}),
-        ...(kind === 'idea' ? {
-          requiredCapabilities: copy(entity.requiredCapabilities ?? []),
-          proposalType: entity.proposalType ?? null,
+        ...(kind === 'idea' || scope.frozenScope ? {
+          requiredCapabilities: copy(requiredCapabilities),
+          proposalType: scope.proposalType ?? entity.proposalType ?? null,
           targetUrls: copy(targetUrls),
+          acceptedScope: scope.acceptedScope,
+          proposalVersion: scope.proposalVersion ?? null,
+          ...(scope.frozenScope && kind === 'goal' ? {
+            proposalBinding: {
+              ideaId: scope.ideaId ?? null,
+              proposalVersion: scope.proposalVersion ?? null,
+              requiredCapabilities: copy(requiredCapabilities),
+              targetUrls: copy(targetUrls),
+              generationRunId: scope.generationRunId ?? null,
+              bindingHash: scope.bindingHash ?? null,
+            },
+          } : {}),
         } : {}),
         ...(kind === 'idea' && entity.opportunityKey ? { opportunityKey: entity.opportunityKey } : {}),
         ...(growthSnapshot ? { growthSnapshot } : {}),
@@ -2830,6 +2933,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         requireChatSession: pre.link.chatRequirement === 'verified-companion-chat',
         ...(Array.isArray(pre.link.requiredCapabilities) ? { requiredCapabilities: pre.link.requiredCapabilities } : {}),
         ...(Array.isArray(pre.link.targetUrls) ? { targetUrls: pre.link.targetUrls } : {}),
+        ...(typeof pre.link.acceptedScope === 'string' ? { acceptedScope: pre.link.acceptedScope } : {}),
       });
       if (!submitted || typeof submitted.taskId !== 'string' || submitted.taskId.length === 0) {
         dispatchError = Object.assign(new Error('EC0.13 任务适配未返回有效 taskId'), { code: 'zy/work-unavailable' });

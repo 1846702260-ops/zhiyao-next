@@ -20,6 +20,7 @@ export const REVIEW_BLOCKED_REASONS = Object.freeze({
 
 const SIMPLE_RECEIPT_LIMIT = 600;
 const MAX_RECEIPT_SUMMARY = 900;
+const MAX_PLAN_STEPS = 8;
 
 export function notice(text) {
   return {id:randomUUID(),role:'user',
@@ -33,45 +34,99 @@ function cleanText(value, max) {
     .replace(/\s+/g, ' ').trim()).slice(0, max);
 }
 
+/** Sanitized per-step plan findings (real native verification evidence only). */
+function planFindings(plan) {
+  const steps = Array.isArray(plan?.steps) ? plan.steps.slice(0, MAX_PLAN_STEPS) : [];
+  return steps.map((s) => ({
+    proof: typeof s?.proof === 'string' ? s.proof : 'source',
+    expect: cleanText(s?.expect ?? '', 180),
+    status: typeof s?.status === 'string' ? s.status : 'pending',
+    refs: (Array.isArray(s?.refs) ? s.refs : []).slice(0, 4).map((r) => (Number.isFinite(r) ? r : cleanText(r, 120))),
+    finding: cleanText(s?.finding ?? '', 260),
+  }));
+}
+
 /**
  * Decide whether a completed/failed native Work task can be reported deterministically
- * (verified plan receipt, short complete receipt, or honest failure) or needs a model review.
- * Simple verified receipts NEVER trigger an extra model call.
+ * (receipt with real summary + plan findings) or needs an authorized model review.
+ * Key rules:
+ *  - Never drop the native result summary or the plan findings (the user needs the answer).
+ *  - A verified plan without a deliverable conclusion is NOT "verified success": mark
+ *    `unverified` + `verification.needsConclusion:true` + 待核 message and attach the Work link.
+ *  - Complex/calculation results (including plans) still use the existing model review
+ *    when the Chat's current route is allowed by the task budget.
+ *  - Short ordinary results reuse the deterministic receipt without any model request.
  */
 export function deriveReceiptState(row, result) {
-  const summary = typeof result?.receipt?.summary === 'string' ? result.receipt.summary.trim() : '';
+  const receiptSummary = typeof result?.receipt?.summary === 'string' ? result.receipt.summary.trim() : '';
+  const detail = typeof result?.detail === 'string' ? result.detail.trim() : '';
+  const summary = receiptSummary || (result?.status === 'failed' ? detail : '');
+  const plan = row?.plan && typeof row.plan === 'object' ? row.plan : null;
   if (result?.status === 'failed') {
-    return { mode: 'receipt', state: 'failed', verified: false, summary: '' };
-  }
-  if (row?.plan) {
-    const verified = row.plan.stopReason === 'verified';
     return {
-      mode: 'receipt',
-      state: verified ? 'verified' : 'unverified',
-      verified,
-      summary: '',
-      stopReason: row.plan.stopReason ?? null,
+      mode: 'receipt', state: 'failed', verified: false, summary,
+      stopReason: plan?.stopReason ?? null, verificationLevel: 'failed',
+      needsConclusion: summary.length === 0, ...(plan ? { plan } : {}),
     };
   }
-  if (!summary) return { mode: 'receipt', state: 'incomplete', verified: false, summary: '', stopReason: null };
-  const truncated = summary.endsWith('…') || summary.length >= 1900;
   const hint = calculationHint(row?.supplement, row?.goal);
-  if (hint || truncated || summary.length > SIMPLE_RECEIPT_LIMIT) {
-    return { mode: 'model', state: 'complex', verified: false, summary };
+  const truncated = Boolean(summary) && (summary.endsWith('…') || summary.length >= 1900);
+  const complex = Boolean(summary) && (Boolean(hint) || truncated || summary.length > SIMPLE_RECEIPT_LIMIT);
+  if (plan) {
+    const planVerified = plan.stopReason === 'verified';
+    if (summary && complex) {
+      // Plan verification is evidence, not the user's answer: complex/calculation results
+      // still go through the authorized model review (when allowed), carrying plan findings.
+      return {
+        mode: 'model', state: 'complex', verified: false, summary,
+        stopReason: plan.stopReason ?? null,
+        verificationLevel: planVerified ? 'plan-verified' : 'plan-unverified', plan,
+      };
+    }
+    const hasConclusion = summary.length > 0;
+    // Keep the state vocabulary compatible with the shipped client parser
+    // ({verified, completed, failed, unverified, incomplete}); "pending verification" is
+    // expressed as unverified + verification.needsConclusion + an explicit 待核 message.
+    return {
+      mode: 'receipt',
+      state: planVerified && hasConclusion ? 'verified' : 'unverified',
+      verified: planVerified && hasConclusion,
+      summary, stopReason: plan.stopReason ?? null,
+      verificationLevel: planVerified ? 'plan-verified' : 'plan-unverified',
+      needsConclusion: !hasConclusion, plan,
+    };
   }
-  return { mode: 'receipt', state: 'completed', verified: false, summary, stopReason: null };
+  if (!summary) {
+    return { mode: 'receipt', state: 'incomplete', verified: false, summary: '', stopReason: null, verificationLevel: 'none', needsConclusion: true };
+  }
+  if (complex) return { mode: 'model', state: 'complex', verified: false, summary, stopReason: null, verificationLevel: 'none' };
+  return { mode: 'receipt', state: 'completed', verified: false, summary, stopReason: null, verificationLevel: 'none', needsConclusion: false };
 }
+
+const RECEIPT_STATE_MESSAGES = Object.freeze({
+  verified: '原生执行回执：已按计划核验通过，以下为原生结果摘要。',
+  unverified: '原生执行回执：任务已结束，证据未通过完整核验，不宣称成功。',
+  failed: '原生执行回执：任务未完成。',
+  incomplete: '原生执行回执：任务已结束，但未取得可核对的完整回执。',
+  completed: '原生执行回执：任务已完成。',
+});
+const RECEIPT_PENDING_CONCLUSION_MESSAGE = '原生执行回执：任务已结束，但未取得可交付的完整结论待核，请查看原生 Work 结果链接。';
 
 /** Deterministic native receipt payload (explicit execution receipt, never a fake model answer). */
 export function buildReceiptData({ row, view, receiptState, reviewId, blockedReason = null }) {
   const state = receiptState?.state ?? 'incomplete';
-  const summary = cleanText((receiptState?.summary ?? view?.receipt?.summary ?? ''), MAX_RECEIPT_SUMMARY);
-  const message = state === 'verified' ? '原生执行回执：已按计划核验通过。'
-    : state === 'failed' ? '原生执行回执：任务未完成。'
-    : state === 'unverified' ? '原生执行回执：任务已结束，但证据未通过完整核验，不宣称成功。'
-    : state === 'incomplete' ? '原生执行回执：任务已结束，但未取得可核对的完整回执。'
-    : '原生执行回执：任务已完成。';
+  const summary = cleanText(receiptState?.summary ?? view?.receipt?.summary ?? '', MAX_RECEIPT_SUMMARY);
+  const plan = receiptState?.plan ?? (row?.plan && typeof row.plan === 'object' ? row.plan : null);
+  const planVerified = Boolean(plan && plan.stopReason === 'verified');
+  const workSessionId = view?.receipt?.sessionId ?? row?.work?.sessionId ?? null;
+  const resultLink = view?.receipt?.link ?? (workSessionId ? `dsh-work://session/${workSessionId}` : null);
+  const receiptSeq = Number.isFinite(view?.receipt?.seq) ? view.receipt.seq : null;
+  const needsConclusion = receiptState?.needsConclusion === true || summary.length === 0;
+  const message = state === 'unverified' && needsConclusion
+    ? RECEIPT_PENDING_CONCLUSION_MESSAGE
+    : (RECEIPT_STATE_MESSAGES[state] ?? RECEIPT_STATE_MESSAGES.incomplete);
   const reason = blockedReason && Object.hasOwn(REVIEW_BLOCKED_REASONS, blockedReason) ? blockedReason : null;
+  const stopReason = receiptState?.stopReason ?? plan?.stopReason ?? null;
   return {
     v: 1,
     kind: 'task-receipt',
@@ -85,9 +140,22 @@ export function buildReceiptData({ row, view, receiptState, reviewId, blockedRea
     verified: receiptState?.verified === true,
     outcome: view?.outcome ?? null,
     controlState: view?.controlState ?? null,
-    stopReason: receiptState?.stopReason ?? null,
+    stopReason,
     summary,
     message,
+    verification: {
+      level: receiptState?.verificationLevel ?? (state === 'verified' ? 'plan-verified' : 'none'),
+      planVerified,
+      needsConclusion,
+    },
+    ...(plan ? { plan: { stopReason: plan.stopReason ?? null, steps: planFindings(plan) } } : {}),
+    resultRef: {
+      kind: plan ? 'plan' : 'receipt',
+      workSessionId,
+      link: resultLink,
+      receiptSeq,
+      stopReason,
+    },
     ...(reason ? { reviewBlockedReason: reason, reviewBlockedMessage: REVIEW_BLOCKED_REASONS[reason] } : {}),
     reviewNote: reason ? '复杂复核未执行（原因见 reviewBlockedReason）；本事件仅为原生执行回执，不代表模型复核或外部事实核实。' : null,
     originStateSeq: Number.isInteger(row.stateSeq) ? row.stateSeq : 0,
@@ -133,8 +201,12 @@ async function loadNativeReceiptApi(ctx) {
   return null;
 }
 
-async function writeNativeReceipt(ctx, session, data) {
-  const custom = ctx.get?.('zyTaskReceiptWriter');
+/**
+ * Append one native receipt plugin record to the ORIGINAL Chat session log and return its
+ * real committed sequence number. Exported for the isolated real-host round-trip probe.
+ */
+export async function appendNativeReceiptRecord(ctx, session, data) {
+  const custom = ctx?.get?.('zyTaskReceiptWriter');
   if (typeof custom === 'function') {
     const out = await custom({ session, type: RECEIPT_EVENT_TYPE, data });
     const seq = typeof out === 'number' && Number.isInteger(out) ? out : (Number.isInteger(out?.seq) ? out.seq : null);
@@ -148,46 +220,84 @@ async function writeNativeReceipt(ctx, session, data) {
   return seq;
 }
 
+/**
+ * Locate the committed native receipt record in the ORIGINAL Chat session log.
+ * Returns {status:'found',seq,time} | {status:'absent'} | {status:'unknown'}.
+ * 'absent' is only returned when a real native read succeeded and did not contain the
+ * exact record (same session, exact event type, taskId and reviewId).
+ */
+export async function findNativeReceiptRecord(ctx, session, { reviewId, taskId, chatSessionId = null }) {
+  const match = (ev) => {
+    if (!ev || ev.type !== RECEIPT_EVENT_TYPE) return false;
+    const d = ev.data;
+    if (!d || typeof d !== 'object' || d.kind !== 'task-receipt') return false;
+    if (d.reviewId !== reviewId || d.taskId !== taskId) return false;
+    return (d.chatSessionId ?? null) === (chatSessionId ?? null);
+  };
+  const custom = ctx?.get?.('zyTaskReceiptLookup');
+  if (typeof custom === 'function') {
+    try {
+      const out = await custom({ session, type: RECEIPT_EVENT_TYPE, reviewId, taskId, chatSessionId });
+      if (out === null || out === undefined) return { status: 'absent' };
+      if (Number.isInteger(out)) return { status: 'found', seq: out, time: null };
+      if (Number.isInteger(out.seq)) return { status: 'found', seq: out.seq, time: Number.isFinite(out.time) ? out.time : null };
+      if (out.status === 'found' || out.status === 'absent' || out.status === 'unknown') return out;
+      return { status: 'unknown' };
+    } catch (error) { return { status: 'unknown', error: String(error?.message ?? error) }; }
+  }
+  if (!session || typeof session.readEvents !== 'function') return { status: 'unknown' };
+  try {
+    const events = await session.readEvents();
+    if (!Array.isArray(events)) return { status: 'unknown' };
+    for (const ev of events) {
+      if (match(ev)) return { status: 'found', seq: ev.seq, time: Number.isFinite(ev.time) ? ev.time : null };
+    }
+    return { status: 'absent' };
+  } catch (error) {
+    return { status: 'unknown', error: String(error?.message ?? error) };
+  }
+}
+
+/** Whether a controlled Work row still needs its single review outcome / native receipt. */
+function needsReviewOutcome(row) {
+  if (!row || !(row.research || row.standardWork)) return false;
+  if (row.review === 'delivered') return false;
+  if (!row.review) return true;
+  if (row.review === 'blocked') return row.receiptDelivered !== true;
+  return Boolean(row.receiptAdmission) && row.receiptDelivered !== true;
+}
+
 // Exactly one review outcome per Work row (deterministic native receipt OR model review).
-// Uncertain crash windows stay pending for inspection; a delivered receipt is never duplicated.
+// Durable admission + native log read-back keep delivery exactly-once across crash windows.
 export function createReview(ctx, index, liveView, observe) {
   const inflight = new Set();
   const bump = (row) => { if (row && (row.research || row.standardWork)) row.stateSeq = (Number.isInteger(row.stateSeq) ? row.stateSeq : 0) + 1; };
-  const update = (key, fields) => index.mutate(doc=>{
-    const row = doc.tasks.find(r=>r.key===key);
-    if (row) { Object.assign(row,fields); bump(row); }
+  const update = (key, fields) => index.mutate((doc) => {
+    const row = doc.tasks.find((r) => r.key === key);
+    if (!row) return false;
+    let changed = false;
+    for (const [k, v] of Object.entries(fields)) {
+      if (JSON.stringify(row[k]) !== JSON.stringify(v)) { changed = true; break; }
+    }
+    if (!changed) return false;
+    Object.assign(row, fields);
+    bump(row);
+    return true;
   });
   const freshRow = async (key) => (await index.list()).find((r) => r.key === key) ?? null;
 
-  async function deliverReceipt({ row, agent, result, receiptState, blockedReason = null }) {
-    if (row.receiptDelivered === true || (row.review === 'delivered' && row.reviewMode !== 'receipt')) return { delivered: false, reason: 'already-delivered' };
-    const reviewId = `rcpt-${row.taskId}`;
-    const data = buildReceiptData({ row, view: result, receiptState, reviewId, blockedReason });
-    let seq;
-    try {
-      seq = await writeNativeReceipt(ctx, agent.session, data);
-    } catch {
-      // Native record append failed: never mark delivered and never fake delivery.
-      await update(row.key, {
-        review: 'blocked',
-        reviewMode: 'receipt',
-        reviewBlockedReason: 'native_receipt_unavailable',
-        reviewBlockedMessage: REVIEW_BLOCKED_REASONS.native_receipt_unavailable,
-      });
-      return { delivered: false, reason: 'native_receipt_unavailable' };
-    }
-    const stamp = Date.now();
-    await index.mutate((doc) => {
+  async function markReceiptDelivered({ row, receiptState, data, reviewId, seq, stamp, blockedReason = null, recovered = false }) {
+    return index.mutate((doc) => {
       const target = doc.tasks.find((r) => r.key === row.key);
-      if (!target) return;
-      // Monotonic delivery: once delivered (receipt or model reply), never overwrite/duplicate.
-      if (target.receiptDelivered === true && Number.isInteger(target.deliveredEventSeq)) return;
-      if (target.review === 'delivered' && target.reviewMode === 'model' && target.deliveredMessageId) return;
+      if (!target) return false;
+      if (target.receiptDelivered === true && target.review === 'delivered' && target.deliveredEventSeq === seq) return false;
+      if (target.review === 'delivered' && target.reviewMode === 'model' && target.deliveredMessageId) return false;
+      const prev = target.receiptAdmission && typeof target.receiptAdmission === 'object' ? target.receiptAdmission : null;
       target.review = 'delivered';
       target.reviewMode = 'receipt';
       target.reviewId = reviewId;
       target.receiptDelivered = true;
-      target.receiptDeliveredAtMs = stamp;
+      target.receiptDeliveredAtMs = target.receiptDeliveredAtMs ?? stamp;
       target.deliveredAt = target.deliveredAt ?? stamp;
       target.deliveredEventSeq = seq;
       target.deliveredEventType = RECEIPT_EVENT_TYPE;
@@ -195,14 +305,138 @@ export function createReview(ctx, index, liveView, observe) {
         state: receiptState.state,
         verified: receiptState.verified === true,
         summary: data.summary,
-        stopReason: receiptState.stopReason ?? null,
+        stopReason: data.stopReason ?? null,
         message: data.message,
+        verification: data.verification,
+        ...(data.plan ? { plan: data.plan } : {}),
+        resultRef: data.resultRef,
+        ...(recovered ? { recoveredFromNativeLog: true } : {}),
       };
       target.reviewBlockedReason = blockedReason ?? null;
       target.reviewBlockedMessage = blockedReason ? (REVIEW_BLOCKED_REASONS[blockedReason] ?? null) : null;
+      target.receiptUnconfirmed = false;
+      target.receiptAdmission = {
+        ...(prev ?? {}),
+        reviewId,
+        chatSessionId: row.chat?.sessionId ?? prev?.chatSessionId ?? null,
+        state: 'confirmed',
+        eventSeq: seq,
+        confirmedAtMs: stamp,
+      };
       bump(target);
+      return true;
     });
-    return { delivered: true, seq, state: receiptState.state };
+  }
+
+  async function deliverReceipt({ row, agent, result, receiptState, blockedReason = null }) {
+    if (row.review === 'delivered' && row.reviewMode === 'model' && row.deliveredMessageId) {
+      return { delivered: false, reason: 'already-delivered' };
+    }
+    const reviewId = `rcpt-${row.taskId}`;
+    const data = buildReceiptData({ row, view: result, receiptState, reviewId, blockedReason });
+    const priorDelivered = row.receiptDelivered === true && Number.isInteger(row.deliveredEventSeq);
+    const priorAdmission = row.receiptAdmission && typeof row.receiptAdmission === 'object' ? row.receiptAdmission : null;
+    const lookup = () => findNativeReceiptRecord(ctx, agent.session, {
+      reviewId, taskId: row.taskId, chatSessionId: row.chat?.sessionId ?? null,
+    });
+
+    // 1) The ORIGINAL native log is authoritative over any projected delivery flag.
+    let found = await lookup();
+    if (found.status === 'found') {
+      const stamp = Number.isFinite(found.time) ? found.time : Date.now();
+      const changed = await markReceiptDelivered({ row, receiptState, data, reviewId, seq: found.seq, stamp, blockedReason, recovered: true });
+      return { delivered: changed, recovered: true, seq: found.seq, state: receiptState.state, reason: changed ? undefined : 'already-delivered' };
+    }
+    if (found.status === 'unknown') {
+      if (priorDelivered) {
+        // A confirmed native seq already exists in the projection; never downgrade or re-append
+        // just because the log cannot be read right now.
+        return { delivered: false, reason: 'native_lookup_unknown', seq: row.deliveredEventSeq };
+      }
+      if (priorAdmission) {
+        // A previous attempt may have landed: never duplicate without a confirmed absence.
+        await update(row.key, {
+          review: 'blocked', reviewMode: 'receipt',
+          reviewBlockedReason: 'native_receipt_unavailable',
+          reviewBlockedMessage: REVIEW_BLOCKED_REASONS.native_receipt_unavailable,
+          receiptUnconfirmed: true,
+        });
+        return { delivered: false, reason: 'native_lookup_unknown' };
+      }
+      // First-ever attempt with no read-back API: the single append below is still safe
+      // (nothing was written by this review before).
+    }
+
+    // 2) Durable admission BEFORE the native append. Any later retry reads the native log
+    //    first, so an already-committed record is restored instead of appended twice.
+    const admittedAtMs = Date.now();
+    const admission = await index.mutate((doc) => {
+      const target = doc.tasks.find((r) => r.key === row.key);
+      if (!target) return { state: 'row-missing' };
+      if (target.review === 'delivered' && target.reviewMode === 'model' && target.deliveredMessageId) {
+        return { state: 'delivered' };
+      }
+      const prev = target.receiptAdmission && typeof target.receiptAdmission === 'object' ? target.receiptAdmission : null;
+      target.receiptAdmission = {
+        reviewId,
+        chatSessionId: row.chat?.sessionId ?? null,
+        admittedAtMs: prev?.admittedAtMs ?? admittedAtMs,
+        attempts: (Number.isInteger(prev?.attempts) ? prev.attempts : 0) + 1,
+        state: 'appending',
+        attemptAtMs: admittedAtMs,
+      };
+      target.reviewMode = 'receipt';
+      target.receiptUnconfirmed = false;
+      return { state: 'admitted' };
+    });
+    if (admission.state === 'row-missing') return { delivered: false, reason: 'row-missing' };
+    if (admission.state === 'delivered') return { delivered: false, reason: 'already-delivered' };
+
+    // 3) One append attempt for this admission.
+    let seq = null;
+    let appendError = null;
+    try {
+      seq = await appendNativeReceiptRecord(ctx, agent.session, data);
+    } catch (error) { appendError = error; }
+
+    if (appendError || !Number.isInteger(seq)) {
+      // The append may have committed and then thrown: read the native log back before failing.
+      const after = await lookup();
+      if (after.status === 'found') {
+        const stamp = Number.isFinite(after.time) ? after.time : Date.now();
+        const changed = await markReceiptDelivered({ row, receiptState, data, reviewId, seq: after.seq, stamp, blockedReason, recovered: true });
+        return { delivered: changed, recovered: true, seq: after.seq, state: receiptState.state, reason: changed ? undefined : 'already-delivered' };
+      }
+      await index.mutate((doc) => {
+        const target = doc.tasks.find((r) => r.key === row.key);
+        if (target?.receiptAdmission) {
+          target.receiptAdmission = { ...target.receiptAdmission, state: 'failed', failedAtMs: Date.now() };
+        }
+      });
+      if (after.status === 'unknown') {
+        // Unknown whether the record landed: stay pending/unconfirmed, never guess or duplicate.
+        await update(row.key, {
+          review: 'blocked', reviewMode: 'receipt',
+          reviewBlockedReason: 'native_receipt_unavailable',
+          reviewBlockedMessage: REVIEW_BLOCKED_REASONS.native_receipt_unavailable,
+          receiptUnconfirmed: true,
+        });
+        return { delivered: false, reason: 'native_receipt_unknown' };
+      }
+      // Confirmed absent: safe for the next reconciliation to append once with the same reviewId.
+      await update(row.key, {
+        review: 'blocked', reviewMode: 'receipt',
+        reviewBlockedReason: 'native_receipt_unavailable',
+        reviewBlockedMessage: REVIEW_BLOCKED_REASONS.native_receipt_unavailable,
+      });
+      return { delivered: false, reason: 'native_receipt_unavailable' };
+    }
+
+    // 4) Commit the projection from the REAL returned seq. If this write fails/crashes, the
+    //    next reconciliation finds the native record above and restores the index from it.
+    const stamp = Date.now();
+    const changed = await markReceiptDelivered({ row, receiptState, data, reviewId, seq, stamp, blockedReason });
+    return { delivered: true, changed, seq, state: receiptState.state };
   }
 
   async function reviewOne(row) {
@@ -217,8 +451,7 @@ export function createReview(ctx, index, liveView, observe) {
         row = { ...row, plan };
       }
       const fresh = await freshRow(row.key) ?? row;
-      if (fresh.receiptDelivered === true || (fresh.review === 'delivered' && fresh.reviewMode !== 'receipt')) return 'already-delivered';
-      if (fresh.review === 'delivered' && fresh.deliveredMessageId) return 'already-delivered';
+      if (fresh.review === 'delivered') return 'already-delivered';
       const agent = ctx.get('agents')?.get(fresh.chat.sessionId);
       const presetOk = agent && ctx.get('agentPresets')?.presetForSession(agent.session) === 'dsh-go-companion';
       if (!agent || !presetOk) {
@@ -333,8 +566,7 @@ export function createReview(ctx, index, liveView, observe) {
     const rows = (await index.list()).filter(r=>r.research || r.standardWork);
     for (const row of rows) {
       if (row.work.sessionId !== sessionId) continue;
-      const eligible = !row.review || (row.review === 'blocked' && row.receiptDelivered !== true);
-      if (!eligible) continue;
+      if (!needsReviewOutcome(row)) continue;
       try { await reviewOne(row); } catch { /* stay pending for next retry */ }
     }
   };
@@ -344,8 +576,7 @@ export function createReview(ctx, index, liveView, observe) {
 export function pendingReviewWorkSessions(rows) {
   const out = new Set();
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (!row || !(row.research || row.standardWork)) continue;
-    if (row.review && !(row.review === 'blocked' && row.receiptDelivered !== true)) continue;
+    if (!needsReviewOutcome(row)) continue;
     const sid = row.work?.sessionId;
     if (typeof sid === 'string' && sid.length > 0) out.add(sid);
   }
