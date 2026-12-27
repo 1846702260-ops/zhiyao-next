@@ -4,6 +4,8 @@
 // keep "no host" / "host lacks zy-life/1" / "request failed" distinct so the
 // pages show honest service states instead of fake content.
 
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../zy_life/zy_life_api.dart';
@@ -248,41 +250,272 @@ class ZyLifeActions {
     return idea;
   }
 
-  Future<ZyGoal> ideaToGoal(String ideaId, {int? expectedVersion}) async {
-    final goal = await _api.ideaToGoal(ideaId, requestId: newZyRequestId(), expectedVersion: expectedVersion);
-    _ref.invalidate(zyIdeasProvider);
-    _ref.invalidate(zyGoalsProvider);
-    return goal;
+  String get _hostId => _ref.read(activeHostProvider).id;
+
+  String _ideaIntentKey(String intent) {
+    // Stable, bounded key per host+intent (so the same intent resumes the same request id).
+    final normalized = intent.trim().replaceAll(RegExp(r'\s+'), ' ');
+    var hash = 2166136261;
+    for (final unit in normalized.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 16777619) & 0x7fffffff;
+    }
+    return 'intent-$hash';
   }
 
-  Future<ZyIdeaGenerateResult> generateIdeas({String? intent, String? seedIdeaId}) async {
-    final result = await _api.generateIdeas(requestId: newZyRequestId(), intent: intent, seedIdeaId: seedIdeaId);
-    _ref.invalidate(zyIdeasProvider);
-    return result;
+  /// Persistent, idempotent Ideas discovery. Reuses the Feed pattern: the same requestId is
+  /// stored per host+intent (or seed idea), looked up before any new paid call, and retained
+  /// across lost responses/cold restarts; explicit confirmation is required for paid/unknown
+  /// background models and the same requestId is resent with approval scope (no extra quota).
+  Future<ZyIdeaGenerateResult> generateIdeas({
+    String? intent,
+    String? seedIdeaId,
+    Future<bool> Function(Map<String, Object?> scope)? confirm,
+  }) async {
+    if (_pending) throw const ZyLifeException('zy/running', '点子请求正在处理');
+    final api = _api;
+    final hostId = _hostId;
+    final scopeKey = (seedIdeaId != null && seedIdeaId.isNotEmpty)
+        ? 'seed-$seedIdeaId'
+        : _ideaIntentKey(intent ?? '');
+    final key = 'zy.ideas.intent.v1.$hostId.$scopeKey';
+    _pending = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(key);
+      final id = saved ?? newZyRequestId();
+      void checkHost() {
+        if (!identical(api, _api)) throw const ZyLifeException('zy/recovery', '连接已切换，请回到原宿主查看');
+      }
+
+      try {
+        checkHost();
+        ZyIdeaGenerateResult? result;
+        if (saved != null) {
+          try {
+            result = await api.lookupIdeaGenerate(id);
+          } on ZyLifeException catch (e) {
+            // "running"/"run-expired"/... surface to the outer handler; absent maps to null.
+            if (e.status == 404) {
+              result = null;
+            } else {
+              rethrow;
+            }
+          }
+          if (result == null && prefs.getString('$key.retry') != id) {
+            throw const ZyLifeException('zy/not-received', '宿主未收到上次点子发现，请再次点击发现');
+          }
+        }
+        if (result == null) {
+          await prefs.remove('$key.retry');
+          if (!await prefs.setString(key, id)) throw const ZyLifeException('zy/storage', '无法保存请求编号');
+          checkHost();
+          try {
+            result = await api.generateIdeas(requestId: id, intent: intent, seedIdeaId: seedIdeaId);
+          } on ZyLifeException catch (e) {
+            if (confirm == null || !['zy/model-authorization-required', 'zy/model-cost-unknown'].contains(e.code)) rethrow;
+            final selection = e.details?['selection'];
+            final cost = e.details?['costClass'];
+            if (selection is! Map ||
+                selection['provider'] is! String ||
+                selection['model'] is! String ||
+                !['paid', 'unknown'].contains(cost)) {
+              rethrow;
+            }
+            final scope = <String, Object?>{
+              'provider': selection['provider'],
+              'model': selection['model'],
+              if (selection['reasoningEffort'] is String) 'reasoningEffort': selection['reasoningEffort'],
+              'costClass': cost,
+              'budgetUnits': 1,
+            };
+            checkHost();
+            if (!await confirm(scope)) throw const ZyLifeException('zy/declined', '已取消点子发现');
+            checkHost();
+            // Same requestId + explicit one-time approval scope; never auto-adds quota.
+            result = await api.generateIdeas(requestId: id, intent: intent, seedIdeaId: seedIdeaId, approval: scope);
+          }
+        }
+        await prefs.remove(key);
+        await prefs.remove('$key.retry');
+        _ref.invalidate(zyIdeasProvider);
+        return result;
+      } on ZyLifeException catch (e) {
+        if (e.code == 'zy/not-received') {
+          await prefs.setString('$key.retry', id);
+        } else if (e.status == 409 ||
+            e.details?['runId'] != null ||
+            ['zy/declined', 'zy/run-expired'].contains(e.code)) {
+          await prefs.remove(key);
+          await prefs.remove('$key.retry');
+        }
+        rethrow;
+      }
+    } finally {
+      _pending = false;
+    }
+  }
+
+  /// "More like this": persist the preference first (idempotent requestId), then generate with
+  /// the same seed intent key so a lost response / repeated tap never starts a second paid run.
+  Future<ZyIdeaGenerateResult> moreLikeIdea(
+    String ideaId, {
+    int? expectedVersion,
+    Future<bool> Function(Map<String, Object?> scope)? confirm,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final fbKey = 'zy.idea.more.v1.$_hostId.$ideaId';
+    final genKey = 'zy.ideas.intent.v1.$_hostId.seed-$ideaId';
+    var fbDone = prefs.getBool('$genKey.feedback');
+    if (fbDone != true) {
+      final fbId = prefs.getString(fbKey) ?? newZyRequestId();
+      if (!await prefs.setString(fbKey, fbId)) throw const ZyLifeException('zy/storage', '无法保存请求编号');
+      try {
+        await _api.ideaFeedback(ideaId, 'more', expectedVersion: expectedVersion, requestId: fbId);
+        await prefs.setBool('$genKey.feedback', true);
+        await prefs.remove(fbKey);
+      } on ZyLifeException catch (e) {
+        if (e.status == 409 || e.code == 'zy/idea-stale' || e.code == 'zy/idea-converting') {
+          await prefs.remove(fbKey);
+        }
+        rethrow;
+      }
+      fbDone = true;
+    }
+    try {
+      final result = await generateIdeas(
+        seedIdeaId: ideaId,
+        intent: '基于这条建议推荐方向相近但具体交付不同的机会；已有相似或正在做的不要重复。',
+        confirm: confirm,
+      );
+      await prefs.remove('$genKey.feedback');
+      return result;
+    } catch (_) {
+      rethrow;
+    }
   }
 
   Future<ZyIdea> ideaFeedback(String ideaId, String action, {String? scope, String? reason, int? expectedVersion}) async {
-    final idea = await _api.ideaFeedback(ideaId, action, scope: scope, reason: reason, expectedVersion: expectedVersion);
-    _ref.invalidate(zyIdeasProvider);
-    return idea;
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'zy.idea.fb.v1.$_hostId.$ideaId.$action';
+    final saved = prefs.getString(key);
+    final id = saved ?? newZyRequestId();
+    if (!await prefs.setString(key, id)) throw const ZyLifeException('zy/storage', '无法保存请求编号');
+    try {
+      final idea = await _api.ideaFeedback(ideaId, action, scope: scope, reason: reason, expectedVersion: expectedVersion, requestId: id);
+      await prefs.remove(key);
+      _ref.invalidate(zyIdeasProvider);
+      return idea;
+    } on ZyLifeException catch (e) {
+      if (e.status == 409 || ['zy/idea-stale', 'zy/idea-converting', 'zy/idea-archived', 'zy/idea-expired'].contains(e.code)) {
+        await prefs.remove(key);
+      }
+      rethrow;
+    }
   }
 
   Future<String> discussIdea(String ideaId, String chatId) async {
-    final out = await _api.discussIdea(ideaId, chatId);
-    _ref.invalidate(zyIdeasProvider);
-    return out.key;
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'zy.idea.discuss.v1.$_hostId.$ideaId';
+    final id = prefs.getString(key) ?? newZyRequestId();
+    if (!await prefs.setString(key, id)) throw const ZyLifeException('zy/storage', '无法保存请求编号');
+    try {
+      final out = await _api.discussIdea(ideaId, chatId, requestId: id);
+      await prefs.remove(key);
+      _ref.invalidate(zyIdeasProvider);
+      return out.key;
+    } on ZyLifeException catch (e) {
+      if (e.status == 409 || e.code == 'zy/chat-ref-rejected' || e.code == 'zy/idea-converting') {
+        await prefs.remove(key);
+      }
+      rethrow;
+    }
   }
 
-  Future<String> ideaToWork(String ideaId, {String? chatId, int? expectedVersion}) async {
-    final taskId = await _api.ideaToWork(
-      ideaId,
-      requestId: newZyRequestId(),
-      chatSessionId: chatId,
+  /// Persistent conversion request: the same requestId/expectedVersion is reused on retry so a
+  /// lost response or repeated tap cannot create a second Work/Goal or a second paid task.
+  Future<T> _persistentConversion<T>({
+    required String ideaId,
+    required String kind,
+    required int? expectedVersion,
+    required Future<T> Function(String requestId, int? frozenVersion) call,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'zy.idea.conv.v1.$_hostId.$ideaId.$kind';
+    final raw = prefs.getString(key);
+    String id;
+    int? version = expectedVersion;
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded['requestId'] is String) {
+          id = decoded['requestId'] as String;
+          version = decoded['expectedVersion'] is int ? decoded['expectedVersion'] as int : expectedVersion;
+        } else {
+          id = newZyRequestId();
+        }
+      } catch (_) {
+        id = newZyRequestId();
+      }
+    } else {
+      id = newZyRequestId();
+    }
+    if (raw == null) {
+      if (!await prefs.setString(key, jsonEncode({'requestId': id, 'expectedVersion': version}))) {
+        throw const ZyLifeException('zy/storage', '无法保存请求编号');
+      }
+    }
+    try {
+      final out = await call(id, version);
+      await prefs.remove(key);
+      _ref.invalidate(zyIdeasProvider);
+      if (kind == 'goal') _ref.invalidate(zyGoalsProvider);
+      return out;
+    } on ZyLifeException catch (e) {
+      // Keep the same requestId for pending/unconfirmed/failed-retriable (replay/probe/retry).
+      // Drop it for terminal refusals (stale/archived/expired/rejected) or lost races.
+      if (e.status == 409 && !['zy/work-unconfirmed', 'zy/work-unavailable'].contains(e.code) && e.code != 'zy/idea-converting') {
+        await prefs.remove(key);
+      } else if (['zy/idea-stale', 'zy/idea-archived', 'zy/idea-expired', 'zy/idea-rejected'].contains(e.code)) {
+        await prefs.remove(key);
+      }
+      rethrow;
+    }
+  }
+
+  Future<ZyGoal> ideaToGoal(String ideaId, {String? chatId, int? expectedVersion}) async {
+    return _persistentConversion<ZyGoal>(
+      ideaId: ideaId,
+      kind: 'goal',
       expectedVersion: expectedVersion,
+      call: (requestId, version) => _api.ideaToGoal(ideaId, requestId: requestId, expectedVersion: version, chatSessionId: chatId),
     );
-    _ref.invalidate(zyIdeasProvider);
-    _ref.invalidate(zyGoalsProvider);
-    return taskId;
+  }
+
+  Future<String> ideaToWork(String ideaId, {String? chatId, int? expectedVersion, bool retry = false}) async {
+    return _persistentConversion<String>(
+      ideaId: ideaId,
+      kind: 'work',
+      expectedVersion: expectedVersion,
+      call: (requestId, version) => _api.ideaToWork(
+        ideaId,
+        requestId: requestId,
+        chatSessionId: chatId,
+        expectedVersion: version,
+        retry: retry,
+      ),
+    );
+  }
+
+  Future<Map<String, Object?>> setIdeasEnabled(bool enabled, {int? refreshMinutes}) async {
+    final schedule = await _api.schedule(patch: {
+      'ideas': {
+        'enabled': enabled,
+        'refreshMinutes': ?refreshMinutes,
+      },
+    });
+    _ref.invalidate(zyLifeCatalogProvider);
+    return schedule;
   }
 
   Future<ZyGoal> createGoal(String title, {String? category}) async {

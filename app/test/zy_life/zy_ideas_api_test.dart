@@ -1,5 +1,10 @@
+import 'package:dsh_app/state/zy_life_state.dart';
 import 'package:dsh_app/zy_life/zy_life_api.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fake_zy_host.dart';
 
 void main() {
   test('assistant idea parses opportunity fields and stays compatible with legacy ideas', () {
@@ -100,5 +105,126 @@ void main() {
     })!;
     expect(skipped.skipped, 'no-new-signal');
     expect(skipped.ideas, isEmpty);
+  });
+
+  group('Ideas persistent intent / explicit approval', () {
+    Future<FakeZyHost> boot() => FakeZyHost.start(ideas: [
+          {
+            'id': 'idea-0001', 'title': '整理升级验收清单', 'description': '整理可复用的升级验收清单', 'status': 'open',
+            'source': {'kind': 'assistant'}, 'proposalVersion': 1,
+          },
+        ]);
+
+    ProviderContainer connect(FakeZyHost host) =>
+        ProviderContainer(overrides: [zyLifeApiProvider.overrideWithValue(ZyLifeApi(host.client))]);
+
+    test('paid/unknown discovery requires explicit one-time approval and resends the same requestId + scope', () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = await boot();
+      addTearDown(host.close);
+      host.ideaAuthRequired = true;
+      final container = connect(host);
+      addTearDown(container.dispose);
+      Map<String, Object?>? asked;
+      final result = await container.read(zyLifeActionsProvider).generateIdeas(
+            confirm: (scope) async {
+              asked = scope;
+              return true;
+            },
+          );
+      expect(result.ideas, hasLength(1));
+      expect(asked?['provider'], 'fixture');
+      expect(asked?['model'], 'demo');
+      expect(asked?['costClass'], 'paid');
+      expect(asked?['budgetUnits'], 1);
+      final posts = host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/ideas/generate')).toList();
+      expect(posts, hasLength(2));
+      expect(posts[0].body?.containsKey('approvalScope'), false);
+      expect(posts[1].body?['requestId'], posts[0].body?['requestId']);
+      expect(posts[1].body?['approvalScope'], asked);
+      expect(posts[1].body?['authorizePaidModel'], true);
+      expect(posts[1].body?['budgetUnits'], 1);
+      expect(posts[1].body?.containsKey('approvedAdditionalUnits'), false);
+    });
+
+    test('declining approval makes no second call and keeps nothing pending', () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = await boot();
+      addTearDown(host.close);
+      host.ideaAuthRequired = true;
+      final container = connect(host);
+      addTearDown(container.dispose);
+      await expectLater(
+        container.read(zyLifeActionsProvider).generateIdeas(confirm: (_) async => false),
+        throwsA(isA<ZyLifeException>().having((e) => e.code, 'code', 'zy/declined')),
+      );
+      final posts = host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/ideas/generate')).toList();
+      expect(posts, hasLength(1), reason: 'declined approval must not trigger another paid call');
+    });
+
+    test('lost discovery response resumes via lookup with the same requestId and no second POST', () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = await boot();
+      addTearDown(host.close);
+      host.ideaDropFirstResponse = true;
+      final first = connect(host);
+      await expectLater(first.read(zyLifeActionsProvider).generateIdeas(), throwsA(isA<ZyLifeException>()));
+      first.dispose();
+      final second = connect(host);
+      addTearDown(second.dispose);
+      final result = await second.read(zyLifeActionsProvider).generateIdeas();
+      expect(result.ideas, hasLength(1));
+      final posts = host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/ideas/generate')).toList();
+      final lookups = host.calls.where((c) => c.method == 'GET' && c.path.endsWith('/ideas/generate')).toList();
+      expect(posts, hasLength(1), reason: 'cold restart must not start a second paid generation');
+      expect(lookups, hasLength(1));
+      expect(lookups.single.query['requestId'], posts.single.body?['requestId']);
+    });
+
+    test('more-like records preference once, then resumes the same seed intent without duplicate paid call', () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = await boot();
+      addTearDown(host.close);
+      host.ideaDropFirstResponse = true;
+      final first = connect(host);
+      await expectLater(
+        first.read(zyLifeActionsProvider).moreLikeIdea('idea-0001', expectedVersion: 1),
+        throwsA(isA<ZyLifeException>()),
+      );
+      first.dispose();
+      final second = connect(host);
+      addTearDown(second.dispose);
+      final result = await second.read(zyLifeActionsProvider).moreLikeIdea('idea-0001', expectedVersion: 1);
+      expect(result.ideas, hasLength(1));
+      final feedbackPosts = host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/ideas/idea-0001/feedback')).toList();
+      final generatePosts = host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/ideas/generate')).toList();
+      expect(feedbackPosts, hasLength(1), reason: 'preference is persisted and not re-posted on resume');
+      expect(feedbackPosts.single.body?['action'], 'more');
+      expect(generatePosts, hasLength(1), reason: 'lost response resumes via lookup instead of a second paid generation');
+      expect(generatePosts.single.body?['seedIdeaId'], 'idea-0001');
+    });
+
+    test('lost to-work response retries with the same requestId/version and never creates a second task', () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = await boot();
+      addTearDown(host.close);
+      host.ideaWorkDropFirstResponse = true;
+      final first = connect(host);
+      await expectLater(
+        first.read(zyLifeActionsProvider).ideaToWork('idea-0001', chatId: 'chat-real-1', expectedVersion: 1),
+        throwsA(isA<ZyLifeException>()),
+      );
+      first.dispose();
+      final second = connect(host);
+      addTearDown(second.dispose);
+      final taskId = await second.read(zyLifeActionsProvider).ideaToWork('idea-0001', chatId: 'chat-real-1', expectedVersion: 1);
+      expect(taskId, 'muse-task-1');
+      final posts = host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/ideas/idea-0001/to-work')).toList();
+      expect(posts, hasLength(2));
+      expect(posts[1].body?['requestId'], posts[0].body?['requestId']);
+      expect(posts[1].body?['expectedVersion'], 1);
+      expect(posts[1].body?['chatSessionId'], 'chat-real-1');
+      expect(host.ideaWorkTasksCreated, 1, reason: 'same requestId must never create a second native task');
+    });
   });
 }

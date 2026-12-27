@@ -82,23 +82,62 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
     }
   }
 
+  /// Reused one-time model/cost confirmation for paid/unknown background models. Never
+  /// auto-approves and never increases quota; the same requestId is resent with the scope.
+  Future<bool> _confirmModelScope(Map<String, Object?> scope) async {
+    if (!mounted) return false;
+    final cost = scope['costClass'];
+    final units = scope['budgetUnits'];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_t(context, '仅授权本次点子发现？', 'Approve this ideas run only?')),
+        content: Text(
+          '${scope['provider']} / ${scope['model']} · ${scope['reasoningEffort'] ?? _t(context, '默认档位', 'default effort')}\n\n'
+          '${cost == 'unknown' ? _t(context, '费率未知，可能产生费用。', 'Cost is unknown; charges may occur.') : _t(context, '计量模型，可能产生费用。', 'Metered model; charges may occur.')}'
+          '${_t(context, '最多调用 $units 次，只使用已批准额度，不追加额度；拒绝不会发起调用。', 'Uses at most $units call, only within approved quota, no extra quota; declining makes no call.')}',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('home-idea-model-decline'),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(_t(context, '取消', 'Cancel')),
+          ),
+          TextButton(
+            key: const ValueKey('home-idea-model-approve'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(_t(context, '仅本次允许', 'Allow once')),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  void _showIdeaError(ZyLifeException error) {
+    if (!mounted) return;
+    if (error.code == 'zy/declined') return;
+    final message = switch (error.code) {
+      'zy/model-not-configured' => _t(context, '请先在动态设置中配置独立后台模型', 'Configure the independent background model first'),
+      'zy/model-unavailable' => _t(context, '后台模型不可用，请检查配置', 'Background model unavailable'),
+      'zy/model-budget-exhausted' => _t(context, '今日批准额度不足，至少需要 1 次调用', 'No approved model quota left (needs 1 call)'),
+      'zy/model-authorization-required' || 'zy/model-cost-unknown' => _t(context, '该后台模型需要本次显式授权', 'This background model needs explicit approval'),
+      'zy/not-received' => _t(context, '宿主未收到上次请求，请再次点击重试', 'Host did not receive the last request; tap again to retry'),
+      'zy/running' => _t(context, '上次发现仍在运行，请稍后查看', 'Previous discovery is still running'),
+      _ => error.message,
+    };
+    showZySnack(context, message);
+  }
+
   Future<void> _discover() async {
     if (_discovering) return;
     setState(() => _discovering = true);
     try {
-      final result = await ref.read(zyLifeActionsProvider).generateIdeas();
+      final result = await ref.read(zyLifeActionsProvider).generateIdeas(confirm: _confirmModelScope);
       if (!mounted) return;
       _showResult(result);
     } on ZyLifeException catch (error) {
-      if (!mounted) return;
-      final message = switch (error.code) {
-        'zy/model-not-configured' => _t(context, '请先在动态设置中配置独立后台模型', 'Configure the independent background model first'),
-        'zy/model-unavailable' => _t(context, '后台模型不可用，请检查配置', 'Background model unavailable'),
-        'zy/model-budget-exhausted' => _t(context, '今日批准额度不足，至少需要 1 次调用', 'No approved model quota left (needs 1 call)'),
-        'zy/model-authorization-required' || 'zy/model-cost-unknown' => _t(context, '该后台模型需要本次显式授权', 'This background model needs explicit approval'),
-        _ => error.message,
-      };
-      showZySnack(context, message);
+      _showIdeaError(error);
     } catch (error) {
       if (!mounted) return;
       showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
@@ -111,14 +150,15 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
     if (_busy.contains(idea.id)) return;
     setState(() => _busy.add(idea.id));
     try {
-      final actions = ref.read(zyLifeActionsProvider);
-      await actions.ideaFeedback(idea.id, 'more', expectedVersion: idea.proposalVersion);
-      final result = await actions.generateIdeas(seedIdeaId: idea.id);
+      final result = await ref.read(zyLifeActionsProvider).moreLikeIdea(
+            idea.id,
+            expectedVersion: idea.proposalVersion,
+            confirm: _confirmModelScope,
+          );
       if (!mounted) return;
       _showResult(result);
     } on ZyLifeException catch (error) {
-      if (!mounted) return;
-      showZySnack(context, error.message);
+      _showIdeaError(error);
     } catch (error) {
       if (!mounted) return;
       showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
@@ -203,14 +243,51 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
     }
   }
 
+  /// Returns a VERIFIED current companion Chat session id, or null. Never fabricates a binding.
+  Future<String?> _verifiedChatId() async {
+    try {
+      final chat = await growthChat(ref);
+      if (!chat.current()) return null;
+      return chat.chatId;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _toGoal(ZyIdea idea) async {
     if (_busy.contains(idea.id)) return;
     setState(() => _busy.add(idea.id));
     try {
-      await ref.read(zyLifeActionsProvider).ideaToGoal(idea.id, expectedVersion: idea.proposalVersion);
+      String? chatId = idea.chatSessionId;
+      if (idea.sourceKind == 'assistant' && (chatId == null || chatId.isEmpty)) {
+        // Assistant ideas must keep a verifiable source Chat for later result return.
+        chatId = await _verifiedChatId();
+        if (chatId == null) {
+          if (mounted) {
+            showZySnack(context, _t(context, '无法验证当前对话，未转换；请先讨论绑定对话后再试',
+                'Cannot verify the current chat; discuss this idea first, then retry'));
+          }
+          return;
+        }
+      }
+      await ref.read(zyLifeActionsProvider).ideaToGoal(
+            idea.id,
+            chatId: chatId,
+            expectedVersion: idea.proposalVersion,
+          );
       if (!mounted) return;
       final adjusted = idea.proposalType == 'goal-adjustment';
       showZySnack(context, adjusted ? _t(context, '已更新现有目标', 'Updated the existing goal') : context.l10n.zyIdeaToGoalDone);
+    } on ZyLifeException catch (error) {
+      if (!mounted) return;
+      final msg = switch (error.code) {
+        'zy/idea-stale' => _t(context, '点子已更新，请刷新后再操作', 'This idea changed; refresh and try again'),
+        'zy/idea-converting' => _t(context, '正在转换中，请稍候', 'Conversion in progress'),
+        'zy/idea-archived' => _t(context, '该点子已归档', 'This idea is archived'),
+        'zy/idea-expired' => _t(context, '该点子已过期，请重新发现', 'This idea expired'),
+        _ => zyActionErrorMessage(context, error),
+      };
+      showZySnack(context, context.l10n.zyActionFailed(msg));
     } catch (error) {
       if (!mounted) return;
       showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
@@ -227,6 +304,18 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
       return;
     }
     final knowsChat = idea.proposalType == 'work' || idea.proposalType == 'chat' || idea.proposalType == null;
+    String? verifiedChatId;
+    if (knowsChat) {
+      verifiedChatId = await _verifiedChatId();
+      if (verifiedChatId == null) {
+        if (mounted) {
+          showZySnack(context, _t(context, '无法验证当前对话，已取消派发；请重新连接后再试',
+              'Cannot verify the current chat; dispatch cancelled, reconnect and retry'));
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -272,18 +361,13 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
     try {
       final actions = ref.read(zyLifeActionsProvider);
       if (knowsChat) {
-        String? chatId;
-        try {
-          final chat = await growthChat(ref);
-          if (chat.current()) chatId = chat.chatId;
-        } catch (_) {
-          chatId = null;
-        }
-        await actions.ideaToWork(idea.id, chatId: chatId, expectedVersion: idea.proposalVersion);
+        // Chat binding was verified before confirmation; never dispatch unbound or claim a return.
+        await actions.ideaToWork(idea.id, chatId: verifiedChatId, expectedVersion: idea.proposalVersion);
         if (!mounted) return;
         showZySnack(context, _t(context, '已提交给 Work，完成后回原会话', 'Sent to Work; the result returns to the original chat'));
       } else {
-        await actions.ideaToGoal(idea.id, expectedVersion: idea.proposalVersion);
+        final goalChat = (idea.chatSessionId?.isNotEmpty ?? false) ? idea.chatSessionId : await _verifiedChatId();
+        await actions.ideaToGoal(idea.id, chatId: goalChat, expectedVersion: idea.proposalVersion);
         if (!mounted) return;
         showZySnack(context, idea.proposalType == 'goal-adjustment'
             ? _t(context, '已更新现有目标', 'Updated the existing goal')
@@ -291,12 +375,51 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
       }
     } on ZyLifeException catch (error) {
       if (!mounted) return;
+      if (error.code == 'zy/work-unconfirmed' && knowsChat) {
+        // Offer explicit probe/retry with the SAME persistent requestId; never silently re-create.
+        final retry = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(_t(context, '任务受理状态待确认', 'Task acceptance unconfirmed')),
+            content: Text(_t(
+              context,
+              '宿主尚未确认是否已受理该任务。可稍后复查（不会重复创建或扣费），或在你确认未被受理后，用同一请求编号重试。',
+              'The host has not confirmed acceptance. Check again later (no duplicate task/charge), or retry with the same request id once you confirm it was not accepted.',
+            )),
+            actions: [
+              TextButton(
+                key: const ValueKey('home-idea-unconfirmed-later'),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(_t(context, '稍后复查', 'Check later')),
+              ),
+              TextButton(
+                key: const ValueKey('home-idea-unconfirmed-retry'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(_t(context, '确认未受理并重试', 'Not accepted — retry')),
+              ),
+            ],
+          ),
+        );
+        if (retry == true && mounted) {
+          try {
+            await ref.read(zyLifeActionsProvider).ideaToWork(
+                  idea.id,
+                  chatId: verifiedChatId,
+                  expectedVersion: idea.proposalVersion,
+                  retry: true,
+                );
+            if (mounted) showZySnack(context, _t(context, '已用同一请求编号重试', 'Retried with the same request id'));
+          } catch (e) {
+            if (mounted) showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, e)));
+          }
+        }
+        return;
+      }
       final msg = switch (error.code) {
         'zy/idea-stale' => _t(context, '点子已更新，请刷新后再操作', 'This idea changed; refresh and try again'),
         'zy/idea-archived' => _t(context, '该点子已归档', 'This idea is archived'),
         'zy/idea-expired' => _t(context, '该点子已过期，请重新发现', 'This idea expired'),
         'zy/idea-converting' => _t(context, '正在转换中，请稍候', 'Conversion in progress'),
-        'zy/work-unconfirmed' => _t(context, '任务受理状态待确认，请勿重复提交', 'Task acceptance is unconfirmed; do not resubmit'),
         'zy/work-model-revoked' || 'zy/work-model-unavailable' => _t(context, '后台模型授权已变化，未发起任务', 'Background model authorization changed; no task was started'),
         _ => error.message,
       };

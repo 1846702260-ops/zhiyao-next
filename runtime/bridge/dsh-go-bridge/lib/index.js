@@ -48,7 +48,7 @@ import { createControl } from './companion/control.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
 import { createZyLifeGenerator } from './zy-life/generator.js';
-import { createIdeaEngine, defaultIdeaCapabilities } from './zy-life/idea-engine.js';
+import { createIdeaEngine, defaultIdeaCapabilities, createIdeaSignalProbe } from './zy-life/idea-engine.js';
 import { createHostModelInspector } from './zy-life/model-adapter.js';
 import { createMuseWorkAdapter } from './zy-life/work-adapter.js';
 import { activePersona } from '../persona/loader.js';
@@ -643,6 +643,10 @@ export function apply(ctx, config) {
       }),
       ideaGenerator: createIdeaEngine({
         webCtx,
+        memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+      }),
+      signalProbe: createIdeaSignalProbe({
+        home: process.env.DSH_HOME?.trim() || undefined,
         memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
       }),
       ideaCapabilities: defaultIdeaCapabilities({ webCtx, workAvailable: true }),

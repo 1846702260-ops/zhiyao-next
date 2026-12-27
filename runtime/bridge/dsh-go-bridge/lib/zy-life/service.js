@@ -16,6 +16,7 @@ import { nativeWorkRequestId } from './work-adapter.js';
 import {
   IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS,
   opportunityKeyOf, buildIdeaSignalFingerprint, validateIdeaProposals, defaultIdeaCapabilities,
+  findEquivalentIdea, matchesTopicRejection, topicAliasesOf, fingerprintChatContext,
 } from './idea-engine.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -293,7 +294,24 @@ function scheduleView(schedule, nowMs = Date.now()) {
     budget: copy(schedule.budget),
     custom: copy(schedule.custom),
     approvals: copy(schedule.approvals),
-    ideas: copy(schedule.ideas ?? { enabled: false }),
+    ideas: {
+      ...copy(schedule.ideas ?? { enabled: false, refreshMinutes: IDEA_SIGNAL_COOLDOWN_MINUTES }),
+      lastRunAt: schedule.kinds?.ideas?.lastRunAt ?? null,
+      lastResult: schedule.kinds?.ideas?.lastResult ? copy(schedule.kinds.ideas.lastResult) : null,
+    },
+    runKinds: {
+      feed: {
+        enabled: schedule.mode !== 'off' && schedule.enabled !== false,
+        lastRunAt: schedule.kinds?.feed?.lastRunAt ?? null,
+        lastResult: schedule.kinds?.feed?.lastResult ? copy(schedule.kinds.feed.lastResult) : null,
+      },
+      ideas: {
+        enabled: schedule.ideas?.enabled === true,
+        lastRunAt: schedule.kinds?.ideas?.lastRunAt ?? null,
+        lastResult: schedule.kinds?.ideas?.lastResult ? copy(schedule.kinds.ideas.lastResult) : null,
+      },
+    },
+    lastRunKind: schedule.lastRunKind ?? null,
     effective: eff,
     nextRunAt: scheduled ? schedule.nextRunAt : null,
     lastRunAt: schedule.lastRunAt,
@@ -320,8 +338,51 @@ function withInstruction(view, instruction) {
  * @param {object|null} [opts.workAdapter]
  * @param {() => boolean} [opts.isForegroundBusy]
  */
-export function createZyLife({ store, now = Date.now, generator = null, ideaGenerator = null, ideaCapabilities = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null, modelInspector = null, chatValidator = null } = {}) {
+export function createZyLife({ store, now = Date.now, generator = null, ideaGenerator = null, ideaCapabilities = null, signalProbe = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null, modelInspector = null, chatValidator = null } = {}) {
   if (!store) throw new Error('createZyLife requires a store');
+  const ideasRefreshMinutes = (schedule) => {
+    const n = Number(schedule?.ideas?.refreshMinutes);
+    return Number.isFinite(n) && n >= 30 ? Math.min(1440, Math.round(n)) : IDEA_SIGNAL_COOLDOWN_MINUTES;
+  };
+  /** Bounded read-only Chat/MemOS input probe (no model call, no writes). */
+  async function probeIdeaInputs({ instruction = '', intent = '', seedIdea = null, goals = [], nowMs = now() } = {}) {
+    if (typeof signalProbe === 'function') {
+      try {
+        const probed = await signalProbe({ instruction, intent, seedIdea, goals, nowMs });
+        if (probed && typeof probed === 'object') {
+          const chat = probed.chat && typeof probed.chat === 'object' ? probed.chat : { available: false, items: [], evidenceIds: [], degradedReason: 'probe-invalid' };
+          const memory = probed.memory && typeof probed.memory === 'object'
+            ? probed.memory
+            : { available: false, memories: [], refs: [], reason: 'probe-invalid', memoryFingerprint: 'unavailable' };
+          const chatFingerprint = typeof probed.chatFingerprint === 'string'
+            ? probed.chatFingerprint : (chat.available ? fingerprintChatContext(chat.items ?? []) : 'unavailable');
+          const memoryFingerprint = typeof probed.memoryFingerprint === 'string'
+            ? probed.memoryFingerprint : (memory.memoryFingerprint ?? 'unavailable');
+          return { chat: { ...chat, fingerprint: chatFingerprint }, memory: { ...memory, memoryFingerprint }, chatFingerprint, memoryFingerprint };
+        }
+      } catch { /* fall through to chat-only probe */ }
+    }
+    let chat = { available: false, items: [], evidenceIds: [], degradedReason: 'not-loaded' };
+    try {
+      const loader = typeof contextLoader === 'function' ? contextLoader : loadRecentChatContext;
+      const loaded = await loader({ home: dshHome, instruction: intent || instruction, goals, nowMs });
+      if (loaded && Array.isArray(loaded.items)) {
+        chat = {
+          available: loaded.available === true,
+          items: loaded.items.slice(0, 6),
+          evidenceIds: Array.isArray(loaded.evidenceIds) ? loaded.evidenceIds.slice(0, 6) : loaded.items.map((i) => i.evidenceId).filter(Boolean),
+          degradedReason: loaded.degradedReason ?? null,
+        };
+      }
+    } catch (error) { chat = { available: false, items: [], evidenceIds: [], degradedReason: `loader-error: ${String(error?.message ?? error).slice(0, 140)}` }; }
+    const chatFingerprint = chat.available ? fingerprintChatContext(chat.items) : 'unavailable';
+    return {
+      chat: { ...chat, fingerprint: chatFingerprint },
+      memory: { available: false, memories: [], refs: [], reason: 'memos-signal-unavailable', memoryFingerprint: 'unavailable' },
+      chatFingerprint,
+      memoryFingerprint: 'unavailable',
+    };
+  }
   let flight = null; // single-flight per owner (feed explore & ideas generation share it)
   const resolvedCapabilities = () => {
     if (typeof ideaCapabilities === 'function') {
@@ -659,6 +720,17 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return changed;
   }
 
+  /** Track per-kind scheduler status without changing the shared slot/ledger semantics. */
+  function recordKindResultInDoc(doc, kind, { runId = null, result, reason = null, at }) {
+    const s = doc.schedule;
+    s.lastRunKind = kind;
+    s.kinds = s.kinds ?? {};
+    s.kinds[kind] = {
+      lastRunAt: at,
+      lastResult: { runId, result, ...(reason ? { reason } : {}), at },
+    };
+  }
+
   function recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason, nowMs, dueSlot = null, runKind = 'explore', idemKind = 'explore' }) {
     doc.counters.run += 1;
     const runId = `run-${pad(doc.counters.run)}`;
@@ -674,6 +746,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (requestId) doc.idem[requestId] = { kind: idemKind, id: runId, at };
     if (trigger === 'schedule') {
       doc.schedule.lastResult = { runId, kind: runKind, result: 'skipped', reason, at };
+      recordKindResultInDoc(doc, runKind === 'ideas' ? 'ideas' : 'feed', { runId, result: 'skipped', reason, at });
       doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
     }
     return { kind: 'skipped', run: copy(run), reason };
@@ -1093,6 +1166,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         if (doc.schedule.emergencyStopped) doc.schedule.nextRunAt = null;
         else if (!doc.schedule.nextRunAt) doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
         doc.schedule.lastResult = { runId: run.id, result: finalResult, reason: finalReason, produced: created.length, at };
+        recordKindResultInDoc(doc, 'feed', { runId: run.id, result: finalResult, reason: finalReason, at });
       }
       Object.assign(run, {
         status: 'done', result: finalResult, reason: finalReason,
@@ -1299,6 +1373,13 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return store.mutate((doc) => {
       const idea = doc.ideas.find((i) => i.id === id);
       if (!idea) notFound('点子不存在');
+      if (idea.conversionState === 'converting') fail('zy/idea-converting', 409, '该点子正在转换中，不能修改内容或状态', { conversionState: 'converting' });
+      const activeLink = doc.workLinks.find((l) => l.kind === 'idea' && l.refId === id && !['failed', 'cancelled'].includes(l.status) && l.status !== 'failed-retriable');
+      const touchesContent = ['title', 'description', 'discussed'].some((k) => patch[k] !== undefined);
+      const touchesStatus = patch.status !== undefined;
+      if (activeLink && (touchesContent || touchesStatus)) {
+        fail('zy/idea-conversion-locked', 409, '该点子已有已提交/待确认或已完成的 Work 关联，不能改动已批准内容或状态', { linkId: activeLink.id, status: activeLink.status });
+      }
       if (patch.title !== undefined) idea.title = requireText(patch.title, 'title', 140);
       if (patch.description !== undefined) idea.description = optionalText(patch.description, 'description', 2000);
       if (patch.discussed !== undefined) {
@@ -1391,6 +1472,17 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         if (!goal.evidence.some((e) => e.kind === 'owner' && e.text === note)) {
           addEvidenceTo(doc, goal, { text: note, kind: 'owner', source: { kind: 'idea', ideaId: idea.id } }, at);
         }
+        // Goals adjusted by an idea keep their ORIGINAL provenance/model rules; the adjustment is
+        // recorded separately so a manual goal is never silently converted into a background-model
+        // delegated goal. Idea-created goals carry generationRunId in source (see below).
+        goal.adjustments = [
+          ...(Array.isArray(goal.adjustments) ? goal.adjustments : []),
+          {
+            ideaId: idea.id, proposalVersion: idea.proposalVersion ?? 1, at,
+            generationRunId: idea.generationRunId ?? null,
+            sourceKind: idea.source?.kind ?? 'manual',
+          },
+        ].slice(-20);
         goal.updatedAt = at;
         idea.status = 'converted';
         idea.convertedTo = { kind: 'goal', id: goal.id, adjustment: true };
@@ -1407,7 +1499,13 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         category: idea.category && idea.category !== 'general' ? String(idea.category).slice(0, 40) : 'other',
         nextStep: idea.firstStep ? String(idea.firstStep).slice(0, 500) : '',
         important: important === true,
-        source: { kind: 'idea', ideaId: idea.id, ...(idea.relatedFeedId ? { feedItemId: idea.relatedFeedId } : {}) },
+        source: {
+          kind: 'idea', ideaId: idea.id,
+          ...(idea.relatedFeedId ? { feedItemId: idea.relatedFeedId } : {}),
+          // Provenance for background-model ideas so Goal→Work inherits the SAME generation run snapshot.
+          ...(idea.generationRunId ? { generationRunId: idea.generationRunId } : {}),
+          ...(idea.source?.kind === 'assistant' ? { assistantIdea: true, ideaSourceKind: 'assistant' } : { ideaSourceKind: idea.source?.kind ?? 'manual' }),
+        },
         chatSessionId: chatRef ?? (idea.chatSessionId ? resolveChatRef(idea.chatSessionId).chatRef : null) ?? (relatedItem?.chatSessionId ? resolveChatRef(relatedItem.chatSessionId).chatRef : null),
       }, at);
       if (!goal.chatSessionId && resolvedChat.rejectedReason) goal.chatRefRejected = resolvedChat.rejectedReason;
@@ -1427,15 +1525,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (!workAdapter || typeof workAdapter.createWork !== 'function') {
       unsupported('未配置 EC0.13 任务适配，无法交 Work');
     }
-    // Do NOT pre-read the idea outside the mutation: conversion state is validated atomically
-    // inside submitWork so to-goal/to-work races can never both win.
-    const doc = await store.read();
-    const idea = doc.ideas.find((i) => i.id === ideaId);
-    if (!idea) notFound('点子不存在');
-    return submitWork({
-      kind: 'idea', refId: idea.id, title: idea.title, description: idea.description,
-      requestId, chatSessionId, retry, expectedVersion,
-    });
+    // No pre-read outside the mutation: title/description/version/snapshot are fixed atomically
+    // inside submitWork's preflight so an approved proposal can never drift to different content.
+    return submitWork({ kind: 'idea', refId: ideaId, requestId, chatSessionId, retry, expectedVersion });
   }
 
   // ------------------------------------------------------------ ideas: opportunity discovery (P1)
@@ -1451,8 +1543,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
 
   function activeTopicRejection(doc, proposal) {
     const prefs = doc.ideaPreferences ?? { rejectedTopics: [] };
-    const keys = new Set([proposal.topicKey, normalizeKey(proposal.topic), normalizeKey(proposal.category)].filter(Boolean));
-    return (prefs.rejectedTopics ?? []).find((t) => t && t.active !== false && keys.has(normalizeKey(t.key))) ?? null;
+    return (prefs.rejectedTopics ?? []).find((t) => t && t.active !== false && matchesTopicRejection(t, proposal)) ?? null;
   }
 
   function activeWorkConflict(doc, proposal) {
@@ -1494,6 +1585,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       category: proposal.category,
       topic: proposal.topic,
       topicKey: proposal.topicKey,
+      topicAliases: proposal.topicAliases ?? [],
+      entityKey: proposal.entityKey ?? null,
       opportunityKey: proposal.opportunityKey,
       triggerKey: `${trigger}:${seedIdeaId ?? ''}:${String(intent ?? '').slice(0, 80)}`.slice(0, 160),
       whyNow: proposal.whyNow,
@@ -1579,6 +1672,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   async function generateIdeasInner({ requestId, trigger, intent, seedIdeaId, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token }) {
     const startedAtMs = now();
     const preRead = await store.read();
+    // Bounded read-only Chat/MemOS input snapshot taken BEFORE preflight/run. The same snapshot
+    // is used by the model prompt, validation refs, and the consumed signal fingerprint.
+    const probeSeed = seedIdeaId ? (preRead.ideas.find((i) => i.id === seedIdeaId) ?? null) : null;
+    const probeGoals = preRead.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({ id: g.id, title: g.title, nextStep: g.nextStep }));
+    const inputProbe = await probeIdeaInputs({
+      instruction: preRead.feedInstruction.text || DEFAULT_FEED_INSTRUCTION,
+      intent: intent || '', seedIdea: probeSeed, goals: probeGoals, nowMs: startedAtMs,
+    });
     const rawSelection = preRead.schedule.growthModelSelection ?? null;
     const rawSelectionKey = JSON.stringify(rawSelection);
     let selectionInspection;
@@ -1652,6 +1753,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           }
         }
       }
+      const inputFingerprint = buildIdeaSignalFingerprint(doc, {
+        chatFingerprint: inputProbe.chatFingerprint,
+        memoryFingerprint: inputProbe.memoryFingerprint,
+      });
+      let triggerReason = 'owner-request';
       if (trigger === 'schedule') {
         if (s.ideas?.enabled !== true) return { kind: 'skipped-no-run', reason: 'ideas-disabled' };
         if (!strictModel && ideaGenerator.requiresPaidModel === true && s.approvals?.paidModel !== true) {
@@ -1660,12 +1766,18 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         dueSlot = typeof s.nextRunAt === 'string' ? s.nextRunAt : null;
         if (!dueSlot || Number.isNaN(Date.parse(dueSlot))) return { kind: 'skipped-no-run', reason: 'no-slot' };
         if (nowMs < Date.parse(dueSlot)) return { kind: 'skipped-no-run', reason: 'not-due' };
-        const fingerprint = buildIdeaSignalFingerprint(doc);
         const lastAt = Date.parse(doc.ideaSignal?.lastRunAt ?? '');
-        const cooldownMs = (Number(doc.ideaSignal?.cooldownMinutes) > 0 ? Number(doc.ideaSignal.cooldownMinutes) : IDEA_SIGNAL_COOLDOWN_MINUTES) * 60e3;
-        if (!seedIdeaId && !intent && doc.ideaSignal?.fingerprint === fingerprint && Number.isFinite(lastAt) && nowMs - lastAt < cooldownMs) {
-          return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'no-new-signal', nowMs, dueSlot, runKind: 'ideas', idemKind: 'ideas' });
+        const changed = doc.ideaSignal?.fingerprint !== inputFingerprint;
+        const refreshMs = ideasRefreshMinutes(s) * 60e3;
+        // "refresh-due" is an explicit independent wake condition (configurable); unchanged
+        // inputs before it expires produce zero model calls.
+        const refreshDue = !Number.isFinite(lastAt) || nowMs - lastAt >= refreshMs;
+        if (!seedIdeaId && !intent && !changed && !refreshDue) {
+          const skipped = recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'no-new-signal', nowMs, dueSlot, runKind: 'ideas', idemKind: 'ideas' });
+          doc.ideaSignal = { ...(doc.ideaSignal ?? {}), lastSkipAt: iso(nowMs), lastSkipFingerprint: inputFingerprint };
+          return skipped;
         }
+        triggerReason = (!changed && !seedIdeaId && !intent) ? 'refresh-due' : 'signal-changed';
       } else if (!strictModel && authorizePaidModel === false) {
         conflict('未授权本次模型调用');
       }
@@ -1707,6 +1819,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         reservedUnits, budgetUsed: 0, actualUnits: 0, produced: 0, updated: 0, duplicates: 0, invalid: 0, suppressed: 0,
         candidateCount: 0, itemIds: [], updatedItemIds: [], budgetDate: ledger.date,
         intent: intent || null, seedIdeaId: seedIdeaId ?? null, triggerKey: `${trigger}:${seedIdeaId ?? ''}:${String(intent ?? '').slice(0, 80)}`.slice(0, 160),
+        triggerReason, inputFingerprint,
+        inputSignals: { chat: inputProbe.chatFingerprint, memory: inputProbe.memoryFingerprint },
         growthModel: { configured: Boolean(strictModel ? selectionInspection?.configured : true), selection: snapshotSelection, costClass, costSource: selectionInspection?.costSource ?? 'unit-no-inspector', legacyInspector: !strictModel },
         authorization: trigger === 'manual'
           ? (strictModel && costClass === 'paid' ? 'manual-explicit-paid' : strictModel && costClass === 'unknown' ? 'manual-explicit-unknown-cost' : 'manual-explicit-owner-request')
@@ -1754,7 +1868,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         kind: 'run', run: copy(run), reservationId: resvId,
         instruction: instructionText, instructionVersion, limitItems, researchBudget: copy(s.budget),
         modelSelection: snapshotSelection, allowedRefs, activeGoals, tasks, feedItems, existingIdeas, feedback,
-        seedIdea, prefsVersion: prefs.version ?? 0, signalFingerprint: buildIdeaSignalFingerprint(doc),
+        seedIdea, prefsVersion: prefs.version ?? 0,
+        inputFingerprint, triggerReason,
         capabilities: resolvedCapabilities(),
       };
     });
@@ -1771,20 +1886,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (pre.kind === 'skipped') return { run: pre.run, ideas: [], skipped: pre.run.reason };
     if (pre.kind === 'skipped-no-run') return { run: null, ideas: [], skipped: pre.reason };
 
-    // ---- recent real Chat context (read-only, bounded, degraded gracefully)
-    let recentContext = { available: false, items: [], evidenceIds: [], degradedReason: 'not-loaded' };
-    try {
-      const loader = typeof contextLoader === 'function' ? contextLoader : loadRecentChatContext;
-      const loaded = await loader({ home: dshHome, instruction: intent || pre.instruction, goals: pre.activeGoals, nowMs: startedAtMs });
-      if (loaded && Array.isArray(loaded.items)) {
-        recentContext = {
-          available: loaded.available === true,
-          items: loaded.items.slice(0, 6),
-          evidenceIds: Array.isArray(loaded.evidenceIds) ? loaded.evidenceIds.slice(0, 6) : loaded.items.map((i) => i.evidenceId).filter(Boolean),
-          degradedReason: loaded.degradedReason ?? null,
-        };
-      }
-    } catch (error) { recentContext = { available: false, items: [], evidenceIds: [], degradedReason: `loader-error: ${String(error?.message ?? error).slice(0, 140)}` }; }
+    // Use the SAME bounded Chat snapshot taken before preflight (no second fetch; later Chat
+    // changes remain unconsumed and trigger the next run instead of being swallowed).
+    const recentContext = {
+      available: inputProbe.chat.available === true,
+      items: Array.isArray(inputProbe.chat.items) ? inputProbe.chat.items.slice(0, 6) : [],
+      evidenceIds: Array.isArray(inputProbe.chat.evidenceIds) ? inputProbe.chat.evidenceIds.slice(0, 6) : [],
+      degradedReason: inputProbe.chat.degradedReason ?? null,
+    };
 
     const controller = new AbortController();
     if (flight && flight.token === token) {
@@ -1802,6 +1911,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         modelSelection: pre.modelSelection, maxItems: pre.limitItems,
         trigger, now: now(), nowIso: iso(now()), signal: controller.signal,
         budgetUnits: pre.run.reservedUnits,
+        inputProbe,
         ...(pre.run.intent ? { intent: pre.run.intent } : {}),
       });
     } catch (error) { failure = error; }
@@ -1841,6 +1951,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           allowedCombined[item.evidenceId] = { kind: 'chat', id: item.evidenceId, version: 1, observedAt: item.at ?? null };
         }
       }
+      for (const ref of (Array.isArray(inputProbe.memory?.refs) ? inputProbe.memory.refs : [])) {
+        if (ref && typeof ref.id === 'string' && typeof ref.kind === 'string' && !allowedCombined[ref.id]) allowedCombined[ref.id] = ref;
+      }
       for (const ref of (Array.isArray(produced?.memoryRefs) ? produced.memoryRefs : [])) {
         if (ref && typeof ref.id === 'string' && typeof ref.kind === 'string') allowedCombined[ref.id] = ref;
       }
@@ -1867,8 +1980,13 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
             rejectedCounts['rejected-topic'] = (rejectedCounts['rejected-topic'] ?? 0) + 1;
             continue;
           }
-          const existing = doc.ideas.find((i) => i.opportunityKey === proposal.opportunityKey);
+          const existing = findEquivalentIdea(doc.ideas, proposal);
           if (existing) {
+            if (existing.conversionState === 'converting') {
+              suppressed += 1;
+              rejectedCounts['converting'] = (rejectedCounts['converting'] ?? 0) + 1;
+              continue;
+            }
             if (existing.feedback?.decision === 'rejected') {
               suppressed += 1;
               rejectedCounts['rejected-idea'] = (rejectedCounts['rejected-idea'] ?? 0) + 1;
@@ -1907,9 +2025,15 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
             existing.requiredCapabilities = proposal.requiredCapabilities;
             existing.capabilityGaps = proposal.capabilityGaps;
             existing.feasibility = proposal.feasibility;
-            existing.category = proposal.category;
-            existing.topic = proposal.topic;
-            existing.topicKey = proposal.topicKey;
+            existing.entityKey = existing.entityKey ?? proposal.entityKey ?? null;
+            if (!existing.category) existing.category = proposal.category;
+            if (!existing.topic) existing.topic = proposal.topic;
+            if (!existing.topicKey) existing.topicKey = proposal.topicKey;
+            if (proposal.topicKey && proposal.topicKey !== existing.topicKey) {
+              existing.topicAliases = [...new Set([...(existing.topicAliases ?? []), proposal.topic, ...(proposal.topicAliases ?? [])].filter(Boolean))].slice(0, 6);
+            } else if (Array.isArray(proposal.topicAliases) && proposal.topicAliases.length > 0) {
+              existing.topicAliases = [...new Set([...(existing.topicAliases ?? []), ...proposal.topicAliases])].slice(0, 6);
+            }
             existing.evidenceRefs = [...(existing.evidenceRefs ?? []), ...newRefs].slice(0, 12);
             existing.score = proposal.score;
             existing.scoreBreakdown = proposal.scoreBreakdown;
@@ -1961,11 +2085,21 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         if (doc.schedule.emergencyStopped) doc.schedule.nextRunAt = null;
         else if (!doc.schedule.nextRunAt) doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
         doc.schedule.lastResult = { runId: run.id, kind: 'ideas', result: finalResult, reason: finalReason, produced: created.length + updatedIdeas.length, at };
+        recordKindResultInDoc(doc, 'ideas', { runId: run.id, result: finalResult, reason: finalReason, at });
       }
       if (finalResult === 'ok' || (produced && !failedFinal)) {
-        // Fingerprint reflects the state AFTER this run's cards/updates so an unchanged next
-        // tick skips without any model call (the signal that triggered this run is now consumed).
-        doc.ideaSignal = { ...(doc.ideaSignal ?? {}), fingerprint: buildIdeaSignalFingerprint(doc), lastRunAt: at, lastSkipAt: doc.ideaSignal?.lastSkipAt ?? null };
+        // Store the PRE-RUN input snapshot as the consumed fingerprint. Own output (cards/runs) is
+        // excluded from inputs, and later external Chat/MemOS/feed/goal changes differ from this
+        // snapshot so they cannot be swallowed as already consumed.
+        doc.ideaSignal = {
+          ...(doc.ideaSignal ?? {}),
+          fingerprint: pre.inputFingerprint,
+          lastRunAt: at,
+          triggerReason: pre.triggerReason,
+          chatFingerprint: inputProbe.chatFingerprint,
+          memoryFingerprint: inputProbe.memoryFingerprint,
+          lastSkipAt: doc.ideaSignal?.lastSkipAt ?? null,
+        };
       }
       Object.assign(run, {
         status: 'done', result: finalResult, reason: finalReason,
@@ -2018,6 +2152,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (expectedVersion !== undefined && Number(expectedVersion) !== Number(idea.proposalVersion ?? 1)) {
         fail('zy/idea-stale', 409, '点子版本已变化，请刷新后再操作', { expectedVersion, actualVersion: idea.proposalVersion ?? 1 });
       }
+      if (idea.conversionState === 'converting' && action !== 'read') {
+        fail('zy/idea-converting', 409, '该点子正在转换中，不能修改反馈或重新绑定讨论', { conversionState: 'converting', action });
+      }
       const at = iso(now());
       const prefs = doc.ideaPreferences ?? { version: 0, rejectedTopics: [], moreLike: [] };
       const topicKey = normalizeKey(idea.topicKey || idea.topic || idea.category || idea.title);
@@ -2034,7 +2171,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         nextFeedback.scope = scope === 'topic' ? 'topic' : 'idea';
         if (idea.status !== 'converted') idea.status = 'archived';
         if (nextFeedback.scope === 'topic') {
-          const entry = { key: topicKey, topic: String(idea.topic ?? idea.category ?? '').slice(0, 40), ideaId: idea.id, at, active: true };
+          const aliases = topicAliasesOf(idea);
+          // Merge aliases accumulated from earlier rejections of the same topic so reworded topics stay suppressed.
+          const priorAliases = (prefs.rejectedTopics ?? []).filter((t) => t && normalizeKey(t.key) === topicKey).flatMap((t) => t.aliases ?? []);
+          const mergedAliases = [...new Set([...aliases, ...priorAliases])].slice(0, 8);
+          const entry = { key: topicKey, aliases: mergedAliases, topic: String(idea.topic ?? idea.category ?? '').slice(0, 40), ideaId: idea.id, at, active: true };
           prefs.rejectedTopics = [entry, ...(prefs.rejectedTopics ?? []).filter((t) => t && normalizeKey(t.key) !== topicKey)].slice(0, 50);
           prefs.version = (prefs.version ?? 0) + 1;
         }
@@ -2278,6 +2419,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           proposalVersion: idea.proposalVersion ?? 1,
         };
         idea.conversionError = null;
+        if (link.chatSessionId) idea.chatSessionId = link.chatSessionId;
         idea.updatedAt = at;
       }
       return;
@@ -2380,6 +2522,71 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     idea.updatedAt = at;
   }
 
+  /**
+   * Resolve the approved background-model snapshot for a Work dispatch.
+   * Rules:
+   *  - background ideas and goals created from them ALWAYS inherit the generation run's snapshot;
+   *    missing/revoked/changed/unavailable -> hard block (never host default, never another run);
+   *  - goals adjusted by an idea keep their original source/rules (goal-adjustment never silently
+   *    rewrites a manual goal into a background-model task);
+   *  - legacy manual/feed goals keep the pre-existing Feed-growth path untouched;
+   *  - isolated unit mode without host inspector keeps legacy behavior for tests.
+   */
+  function resolveGrowthSnapshotForDoc(doc, { kind, entity, nativeRequestId, at }) {
+    const buildOrFail = (run, gm, subject) => {
+      const snapshot = buildGrowthWorkSnapshot({
+        owner: doc.owner, runId: run.id, nativeRequestId, selection: gm.selection, costClass: gm.costClass, issuedAt: at,
+      });
+      if (!snapshot) fail('zy/work-model-unavailable', 409, '成长模型快照无效，无法委派（未发起模型请求）');
+      const policy = growthSnapshotPolicy(snapshot, doc.schedule);
+      if (!policy.ok) {
+        fail('zy/work-model-revoked', 409, `后台模型选择或授权已变更/撤销（${policy.reason}），未发起 Work 模型请求`, { reason: policy.reason, selection: snapshot.selection });
+      }
+      return snapshot;
+    };
+    if (kind === 'idea') {
+      const assistantIdea = entity.source?.kind === 'assistant' || Boolean(entity.generationRunId);
+      if (!assistantIdea) return null;
+      const run = entity.generationRunId ? doc.runs.find((r) => r.id === entity.generationRunId) : null;
+      const gm = run?.growthModel;
+      if (gm && gm.legacyInspector === true) return null;
+      if (!(gm && gm.configured === true && gm.legacyInspector !== true && gm.selection)) {
+        fail('zy/work-model-unavailable', 409, '该点子由后台模型生成，但缺少已批准的后台模型快照（不会回退宿主默认模型），已阻止交 Work', { reason: 'growth-model-snapshot-missing', generationRunId: entity.generationRunId ?? null });
+      }
+      return buildOrFail(run, gm, 'idea');
+    }
+    if (kind === 'goal') {
+      const source = entity.source ?? {};
+      const sourceIdea = source.kind === 'idea' && typeof source.ideaId === 'string'
+        ? doc.ideas.find((i) => i.id === source.ideaId) : null;
+      const fromAssistantIdea = Boolean(source.kind === 'idea' && (
+        source.assistantIdea === true || Boolean(source.generationRunId) || source.ideaSourceKind === 'assistant' ||
+        (sourceIdea && (sourceIdea.source?.kind === 'assistant' || Boolean(sourceIdea.generationRunId)))
+      ));
+      if (fromAssistantIdea) {
+        const runId = source.generationRunId ?? sourceIdea?.generationRunId ?? null;
+        const run = runId ? doc.runs.find((r) => r.id === runId) : null;
+        const gm = run?.growthModel;
+        if (gm && gm.legacyInspector === true) return null;
+        if (!(gm && gm.configured === true && gm.legacyInspector !== true && gm.selection)) {
+          fail('zy/work-model-unavailable', 409, '该目标来自后台自动点子，但缺少对应生成 run 的已批准后台模型快照（不会回退默认模型或其它 run），已阻止交 Work', { reason: 'growth-model-snapshot-missing', ideaId: source.ideaId, generationRunId: runId });
+        }
+        return buildOrFail(run, gm, 'goal-from-idea');
+      }
+      // Legacy Feed-growth goal path (manual/feed goals, including goals adjusted by an idea, keep
+      // their original provenance and model rules).
+      if (source.feedItemId) {
+        const item = doc.feedItems.find((i) => i.id === source.feedItemId);
+        const srcRun = item?.runId ? doc.runs.find((r) => r.id === (item.lastRunId ?? item.runId)) : null;
+        const gm = srcRun?.growthModel;
+        if (gm && gm.configured === true && gm.legacyInspector !== true && gm.selection) {
+          return buildOrFail(srcRun, gm, 'goal-feed');
+        }
+      }
+    }
+    return null;
+  }
+
   async function submitWork({ kind, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion }) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
     const rawChat = optionalChatRef(chatSessionId);
@@ -2421,14 +2628,21 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           existing.error = null;
           existing.updatedAt = nowAt;
           if (kind === 'idea') {
+            // Keep the original approved content snapshot intact across retries.
+            const prevSnapshot = existing.contentSnapshot ?? entity.conversion?.snapshot ?? {
+              proposalVersion: entity.proposalVersion ?? 1, title: existing.title ?? entity.title,
+              description: existing.description ?? entity.description ?? '',
+            };
+            existing.contentSnapshot = prevSnapshot;
             entity.conversionState = 'converting';
-            entity.conversion = { kind: 'work', requestId: requestId ?? null, nativeRequestId: existing.nativeRequestId, at: nowAt, proposalVersion: entity.proposalVersion ?? 1, retry: true };
+            entity.conversion = { ...(entity.conversion ?? {}), kind: 'work', requestId: requestId ?? null, nativeRequestId: existing.nativeRequestId, at: nowAt, proposalVersion: prevSnapshot.proposalVersion, snapshot: prevSnapshot, retry: true };
             entity.conversionError = null;
             entity.updatedAt = nowAt;
           }
           return {
             kind: 'dispatch', link: copy(existing),
-            description: description ?? entity.description ?? '', title: title ?? entity.title,
+            description: existing.contentSnapshot?.description ?? existing.description ?? entity.description ?? '',
+            title: existing.contentSnapshot?.title ?? existing.title ?? entity.title,
           };
         }
         if (existing.status === 'unconfirmed' && retry === true) {
@@ -2442,14 +2656,20 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           existing.error = null;
           existing.updatedAt = nowAt;
           if (kind === 'idea') {
+            const prevSnapshot = existing.contentSnapshot ?? entity.conversion?.snapshot ?? {
+              proposalVersion: entity.proposalVersion ?? 1, title: existing.title ?? entity.title,
+              description: existing.description ?? entity.description ?? '',
+            };
+            existing.contentSnapshot = prevSnapshot;
             entity.conversionState = 'converting';
-            entity.conversion = { kind: 'work', requestId: requestId ?? null, nativeRequestId: existing.nativeRequestId, at: nowAt, proposalVersion: entity.proposalVersion ?? 1, retry: true };
+            entity.conversion = { ...(entity.conversion ?? {}), kind: 'work', requestId: requestId ?? null, nativeRequestId: existing.nativeRequestId, at: nowAt, proposalVersion: prevSnapshot.proposalVersion, snapshot: prevSnapshot, retry: true };
             entity.conversionError = null;
             entity.updatedAt = nowAt;
           }
           return {
             kind: 'dispatch', link: copy(existing),
-            description: description ?? entity.description ?? '', title: title ?? entity.title,
+            description: existing.contentSnapshot?.description ?? existing.description ?? entity.description ?? '',
+            title: existing.contentSnapshot?.title ?? existing.title ?? entity.title,
           };
         }
         // submitting / unconfirmed without explicit retry: probe the native index before deciding.
@@ -2458,52 +2678,30 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const at = iso(now());
       doc.counters.work += 1;
       const nativeRequestId = nativeWorkRequestId({ kind, refId, chatSessionId: chatRef });
-      // Growth-originated goal (source feed item produced by a growth run) carries the approved
-      // growth model/budget snapshot down to the native Work task (per-task config, no silent
-      // switch, no host-default fallback). Non-growth goals keep the legacy path untouched.
-      let growthSnapshot = null;
-      if (kind === 'goal' && entity.source?.feedItemId) {
-        const item = doc.feedItems.find((i) => i.id === entity.source.feedItemId);
-        const srcRun = item?.runId ? doc.runs.find((r) => r.id === (item.lastRunId??item.runId)) : null;
-        const gm = srcRun?.growthModel;
-        if (gm && gm.configured === true && gm.legacyInspector !== true && gm.selection) {
-          growthSnapshot = buildGrowthWorkSnapshot({
-            owner: doc.owner, runId: srcRun.id, nativeRequestId, selection: gm.selection, costClass: gm.costClass, issuedAt: at,
-          });
-          if (!growthSnapshot) fail('zy/work-model-unavailable', 409, '成长模型快照无效，无法委派（未发起模型请求）');
-          const policy = growthSnapshotPolicy(growthSnapshot, doc.schedule);
-          if (!policy.ok) {
-            fail('zy/work-model-revoked', 409, `后台模型选择或授权已变更/撤销（${policy.reason}），未发起 Work 模型请求`, { reason: policy.reason, selection: growthSnapshot.selection });
-          }
-        }
-      } else if (kind === 'idea' && (entity.source?.kind === 'assistant' || entity.generationRunId)) {
-        // Model-generated ideas must inherit the approved growth model snapshot of the run
-        // that produced them; never silently fall back to the host default / higher-cost model.
-        // Legacy isolated unit mode (no host model inspector) keeps the legacy path only.
-        const srcRun = entity.generationRunId ? doc.runs.find((r) => r.id === entity.generationRunId) : null;
-        const gm = srcRun?.growthModel;
-        if (!(gm && gm.legacyInspector === true)) {
-          if (!(gm && gm.configured === true && gm.legacyInspector !== true && gm.selection)) {
-            fail('zy/work-model-unavailable', 409, '该点子由后台模型生成，但缺少已批准的后台模型快照（不会回退宿主默认模型），已阻止交 Work', { reason: 'growth-model-snapshot-missing' });
-          }
-          growthSnapshot = buildGrowthWorkSnapshot({
-            owner: doc.owner, runId: srcRun.id, nativeRequestId, selection: gm.selection, costClass: gm.costClass, issuedAt: at,
-          });
-          if (!growthSnapshot) fail('zy/work-model-unavailable', 409, '成长模型快照无效，无法委派（未发起模型请求）');
-          const policy = growthSnapshotPolicy(growthSnapshot, doc.schedule);
-          if (!policy.ok) {
-            fail('zy/work-model-revoked', 409, `后台模型选择或授权已变更/撤销（${policy.reason}），未发起 Work 模型请求`, { reason: policy.reason, selection: growthSnapshot.selection });
-          }
-        }
-      }
+      // Resolve model provenance (background idea → idea-created goal → legacy feed/manual goal).
+      const growthSnapshot = resolveGrowthSnapshotForDoc(doc, { kind, entity, nativeRequestId, at });
+      const frozenTitle = kind === 'idea' ? entity.title : (entity.title ?? title ?? '');
+      const frozenDescription = kind === 'idea' ? (entity.description ?? '') : (entity.description ?? description ?? '');
+      const contentSnapshot = kind === 'idea' ? {
+        proposalVersion: entity.proposalVersion ?? 1,
+        title: frozenTitle, description: frozenDescription,
+        deliverable: entity.deliverable ?? null, firstStep: entity.firstStep ?? null,
+        evidenceRefs: copy(entity.evidenceRefs ?? []), opportunityKey: entity.opportunityKey ?? null,
+        generationRunId: entity.generationRunId ?? null,
+      } : null;
       if (kind === 'idea') {
         entity.conversionState = 'converting';
-        entity.conversion = { kind: 'work', requestId: requestId ?? null, nativeRequestId, at, proposalVersion: entity.proposalVersion ?? 1 };
+        entity.conversion = {
+          kind: 'work', requestId: requestId ?? null, nativeRequestId, at,
+          proposalVersion: entity.proposalVersion ?? 1, snapshot: contentSnapshot,
+        };
         entity.conversionError = null;
         entity.updatedAt = at;
       }
       const link = {
-        id: `work-${pad(doc.counters.work)}`, kind, refId, title: title ?? entity.title,
+        id: `work-${pad(doc.counters.work)}`, kind, refId, title: frozenTitle,
+        description: frozenDescription,
+        ...(contentSnapshot ? { contentSnapshot } : {}),
         taskId: null, status: 'submitting', nativeRequestId, workSessionId: null,
         chatSessionId: chatRef, ...(rejectedReason ? { chatRefRejected: rejectedReason } : {}),
         ...(kind === 'idea' && entity.opportunityKey ? { opportunityKey: entity.opportunityKey } : {}),
@@ -2514,7 +2712,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (requestId) doc.idem[requestId] = { kind: idemKeyName, id: link.id, at };
       return {
         kind: 'dispatch', link: copy(link),
-        description: description ?? entity.description ?? '', title: title ?? entity.title,
+        description: frozenDescription, title: frozenTitle,
       };
     });
     if (pre.kind === 'existing') return { work: pre.link, deduplicated: true };
@@ -2641,58 +2839,131 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return submitWork({ kind: 'goal', refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId, retry });
   }
 
+  const NATIVE_REVIEW_STATES = ['waiting', 'queued', 'unconfirmed', 'delivered', 'failed'];
+
+  /**
+   * Apply a NATIVE-adapter readback to an idea Work link. Only real native status/review
+   * values are accepted; status and Chat delivery are monotonic (terminal results never
+   * regress; delivered never reverts). Work result and Chat delivery state are stored
+   * separately so review delivery can advance later without duplicating the outcome.
+   */
+  function applyIdeaNativeOutcomeInDoc(doc, { ideaId, taskId, status, summary = '', reviewState = null, reviewId = null, deliveredAt = null, deliveredMessageId = null, at, requestId }) {
+    const idea = doc.ideas.find((i) => i.id === ideaId);
+    if (!idea) notFound('点子不存在');
+    const link = doc.workLinks.find((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === ideaId);
+    if (!link) notFound('该点子没有关联这个 Work 任务');
+    if (!['completed', 'failed', 'running', 'cancelled'].includes(status)) {
+      fail('zy/work-status-invalid', 502, `原生 Work 返回未知状态：${String(status).slice(0, 40)}`);
+    }
+    const prevStatus = link.outcome?.status ?? link.status;
+    const prevTerminal = ['completed', 'failed', 'cancelled'].includes(prevStatus);
+    const nativeTerminal = ['completed', 'failed', 'cancelled'].includes(status);
+    // Monotonic status: a terminal result is never overwritten by a late "running" readback.
+    const effectiveStatus = prevTerminal && !nativeTerminal ? prevStatus : status;
+    const effectiveTerminal = ['completed', 'failed', 'cancelled'].includes(effectiveStatus);
+    const cleanSummary = String(summary ?? '').trim().slice(0, 900);
+    const finalSummary = cleanSummary || link.outcome?.summary || '';
+    const cleanReview = NATIVE_REVIEW_STATES.includes(reviewState) ? reviewState : (link.outcome?.reviewState ?? null);
+    const sameOutcome = Boolean(link.outcome && link.outcome.status === effectiveStatus && (link.outcome.summary ?? '') === finalSummary);
+    const idemHit = Boolean(requestId && doc.idem[requestId]?.kind === 'work-outcome' && doc.idem[requestId].id === taskId);
+    let outcomeChanged = false;
+    if (!(idemHit && sameOutcome)) {
+      if (!sameOutcome || link.outcome?.reviewState !== cleanReview) {
+        if (!prevTerminal || nativeTerminal) {
+          link.status = effectiveStatus;
+          link.outcome = {
+            status: effectiveStatus, summary: finalSummary, at: link.outcome?.at ?? at,
+            ...(cleanReview ? { reviewState: cleanReview, review: cleanReview } : {}),
+            ...(reviewId ? { reviewId } : {}),
+          };
+          idea.result = {
+            status: effectiveStatus, summary: finalSummary, at: link.outcome.at, taskId,
+            ...(cleanReview ? { review: cleanReview, reviewState: cleanReview } : {}),
+          };
+          if (idea.convertedTo?.kind === 'work') {
+            idea.convertedTo = { ...idea.convertedTo, status: effectiveStatus, ...(link.taskId ? { taskId: link.taskId } : {}) };
+          }
+          if (effectiveTerminal) idea.unreadUpdate = true;
+          outcomeChanged = true;
+        }
+      }
+    }
+    link.updatedAt = at;
+    // ---- Chat delivery projection (separate from Work result, monotonic, no duplicate report).
+    // The Chat that actually received this Work task is the link's validated chatSessionId;
+    // ideas inherited from a different Chat keep their own field but delivery uses the real link.
+    const deliverySessionId = link.chatSessionId || idea.chatSessionId;
+    if (link.chatSessionId && idea.chatSessionId !== link.chatSessionId) idea.chatSessionId = link.chatSessionId;
+    if (effectiveTerminal && deliverySessionId) {
+      const prev = idea.chatWriteback && typeof idea.chatWriteback === 'object' ? idea.chatWriteback : null;
+      const prevDelivered = prev?.state === 'delivered';
+      const nativeDelivered = cleanReview === 'delivered';
+      const state = prevDelivered || nativeDelivered ? 'delivered' : 'pending';
+      const next = {
+        sessionId: deliverySessionId, taskId,
+        at: prev?.at ?? at, updatedAt: at,
+        state,
+        review: cleanReview ?? prev?.review ?? 'waiting',
+        ...(prev?.reviewState || cleanReview ? { reviewState: cleanReview === 'delivered' ? 'delivered' : (cleanReview ?? prev?.reviewState ?? null) } : {}),
+        ...(prev?.deliveredAt || nativeDelivered ? { deliveredAt: prev?.deliveredAt ?? deliveredAt ?? at } : {}),
+        ...(prev?.deliveredMessageId || deliveredMessageId ? { deliveredMessageId: prev?.deliveredMessageId ?? deliveredMessageId } : {}),
+      };
+      const strip = (x) => x ? JSON.stringify({ ...x, at: undefined, updatedAt: undefined }) : null;
+      const deliveryChanged = strip(prev) !== strip(next) || prev?.state !== next.state;
+      if (deliveryChanged) {
+        idea.chatWriteback = next;
+        idea.updatedAt = at;
+      }
+    }
+    if (outcomeChanged) idea.updatedAt = at;
+    if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
+    return { idea: ideaView(idea), work: copy(link), deduplicated: Boolean(idemHit || sameOutcome) };
+  }
+
+  /** Owner-authored annotation on an idea: logs a note only; never touches real result/delivery. */
+  async function noteIdea(ideaId, { taskId, note, requestId } = {}) {
+    const clean = requireText(note, 'note', 500);
+    return store.mutate((doc) => {
+      const idea = doc.ideas.find((i) => i.id === ideaId);
+      if (!idea) notFound('点子不存在');
+      if (taskId !== undefined && taskId !== null && taskId !== '') {
+        const link = doc.workLinks.find((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === ideaId);
+        if (!link) notFound('该点子没有关联这个 Work 任务');
+      }
+      if (requestId && doc.idem[requestId]?.kind === 'idea-owner-note' && doc.idem[requestId].ideaId === ideaId) {
+        return { idea: ideaView(idea), note: doc.idem[requestId].note ?? null, deduplicated: true };
+      }
+      const at = iso(now());
+      const entry = {
+        id: `note-${(idea.ownerNotes?.length ?? 0) + 1}`, note: clean, at,
+        ...(taskId ? { taskId } : {}),
+      };
+      idea.ownerNotes = [...(idea.ownerNotes ?? []), entry].slice(-20);
+      idea.updatedAt = at;
+      if (requestId) doc.idem[requestId] = { kind: 'idea-owner-note', ideaId, id: entry.id, note: entry, at };
+      return { idea: ideaView(idea), note: copy(entry), deduplicated: false };
+    });
+  }
+
   /**
    * Record the outcome of a linked Work task, then feed it back into the goal and the
    * original feed item (复核 → 目标进展/动态反馈).
    */
   async function recordWorkOutcome({ goalId, ideaId, taskId, outcome, requestId } = {}) {
+    if (ideaId) {
+      fail('zy/owner-note-only', 400, '外部请求不能写入 Work 真实结果或送达状态；请使用 POST /ideas/:id/work-sync 由原生任务回读，或用 POST /ideas/:id/owner-note 记录主人标注', { ideaId });
+    }
     if (typeof taskId !== 'string' || taskId.length === 0) invalid('taskId 不能为空');
     if (!outcome || typeof outcome !== 'object' || !['completed', 'failed', 'running', 'cancelled'].includes(outcome.status)) {
       invalid('outcome.status 必须是 completed/failed/running/cancelled');
     }
     const summary = optionalText(outcome.summary, 'outcome.summary', 1000);
-    const reviewState = typeof outcome.review === 'string' ? outcome.review.slice(0, 40) : null;
+    if (ideaId) {
+      // External clients may NOT write real Work results or review/delivery state for Ideas.
+      // Real outcomes come exclusively from the native adapter readback (syncWorkOutcome / work-sync).
+      fail('zy/owner-note-only', 400, '外部请求不能写入 Work 真实结果或送达状态；请使用 POST /ideas/:id/work-sync 由原生任务回读，或用 POST /ideas/:id/owner-note 记录主人标注', { ideaId });
+    }
     return store.mutate((doc) => {
-      // ---- idea Work links write back into the Idea card (real task outcome, not manual completion).
-      if (ideaId) {
-        const idea = doc.ideas.find((i) => i.id === ideaId);
-        if (!idea) notFound('点子不存在');
-        const link = doc.workLinks.find((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === ideaId);
-        if (!link) notFound('该点子没有关联这个 Work 任务');
-        if (requestId && doc.idem[requestId]) {
-          const seen = doc.idem[requestId];
-          if (seen.kind === 'work-outcome' && seen.id === taskId) return { idea: ideaView(idea), work: copy(link), deduplicated: true };
-        }
-        const at = iso(now());
-        const already = link.outcome && link.outcome.status === outcome.status && link.outcome.summary === summary;
-        link.status = outcome.status;
-        link.updatedAt = at;
-        if (!already) {
-          link.outcome = { status: outcome.status, summary, at, ...(reviewState ? { review: reviewState } : {}) };
-          idea.result = { status: outcome.status, summary, at, taskId, ...(reviewState ? { review: reviewState } : {}) };
-          if (idea.convertedTo?.kind === 'work') idea.convertedTo = { ...idea.convertedTo, status: outcome.status };
-          if (idea.convertedTo?.kind === 'work' && link.id === idea.convertedTo.id) idea.convertedTo.taskId = idea.convertedTo.taskId ?? link.taskId;
-          if (['completed', 'failed', 'cancelled'].includes(outcome.status)) {
-            idea.unreadUpdate = true;
-            // Final result returns to the original Chat through the existing native task review
-            // pipeline (same chatSessionId was passed to Work); record its real state honestly.
-            if (idea.chatSessionId) {
-              idea.chatWriteback = {
-                sessionId: idea.chatSessionId, taskId, at,
-                state: reviewState === 'delivered' ? 'delivered' : 'pending',
-                ...(reviewState ? { review: reviewState } : {}),
-              };
-            }
-          }
-          idea.updatedAt = at;
-        } else {
-          if (!idea.result) idea.result = { status: outcome.status, summary, at, taskId, ...(reviewState ? { review: reviewState } : {}) };
-          if (idea.convertedTo?.kind === 'work') idea.convertedTo.status = outcome.status;
-          idea.updatedAt = at;
-        }
-        if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
-        return { idea: ideaView(idea), work: copy(link), deduplicated: Boolean(already) };
-      }
       const goal = doc.goals.find((g) => g.id === goalId);
       if (!goal) notFound('目标不存在');
       const link = doc.workLinks.find((l) => l.taskId === taskId && l.refId === goalId);
@@ -2812,63 +3083,114 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (isIdea) {
       const idea = doc.ideas.find((i) => i.id === link.refId);
       if (!idea) notFound('点子不存在');
-      // verify membership through the same link check used by recordWorkOutcome
       if (!(doc.workLinks.some((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === idea.id))) notFound('该点子没有关联这个 Work 任务');
     } else {
       const goal = doc.goals.find((g) => g.id === link.refId);
       if (!goal) notFound('目标不存在');
       if (!goal.works.some((w) => w.taskId === taskId)) notFound('该目标没有关联这个 Work 任务');
+      const info = await workAdapter.getWork(taskId);
+      if (info.status === 'running') {
+        return { goal: goalView(goal), work: copy(info), pending: true, deduplicated: false };
+      }
+      const review = typeof info.review === 'string' ? info.review : (info.review?.reviewState ?? null);
+      const outcome = {
+        status: info.status,
+        ...(typeof info.summary === 'string' && info.summary.trim().length > 0 ? { summary: info.summary.trim().slice(0, 900) } : {}),
+        ...(review ? { review } : {}),
+      };
+      const recorded = await recordWorkOutcome({ goalId: link.refId, taskId, outcome, requestId });
+      return {
+        goal: recorded.goal,
+        work: { ...copy(info), outcome: recorded.work.outcome },
+        deduplicated: recorded.deduplicated, pending: false,
+      };
     }
-    const refKey = isIdea ? { ideaId: link.refId } : { goalId: link.refId };
-    const sourceEntity = isIdea ? doc.ideas.find((i) => i.id === link.refId) : doc.goals.find((g) => g.id === link.refId);
+    // ---- Ideas: real native readback only; client-supplied status/review never enters here.
     const info = await workAdapter.getWork(taskId);
-    if (info.status === 'running') {
-      return { ...(isIdea ? { idea: ideaView(sourceEntity) } : { goal: goalView(sourceEntity) }), work: copy(info), pending: true, deduplicated: false };
+    if (!info || typeof info !== 'object' || !['completed', 'failed', 'cancelled', 'running'].includes(info.status)) {
+      fail('zy/work-status-invalid', 502, `原生任务状态读取无效：${String(info?.status ?? 'missing').slice(0, 40)}`);
     }
-    const review = typeof info.review === 'string' ? info.review : (info.review?.reviewState ?? null);
-    const outcome = {
-      status: info.status,
-      ...(typeof info.summary === 'string' && info.summary.trim().length > 0 ? { summary: info.summary.trim().slice(0, 900) } : {}),
-      ...(review ? { review } : {}),
-    };
-    const recorded = await recordWorkOutcome({ ...refKey, taskId, outcome, requestId });
+    const ideaNow = doc.ideas.find((i) => i.id === link.refId);
+    const reviewState = NATIVE_REVIEW_STATES.includes(info.reviewState)
+      ? info.reviewState
+      : (info.review === 'delivered' ? 'delivered' : (NATIVE_REVIEW_STATES.includes(info.review) && info.review !== 'delivered' ? info.review : null));
+    if (info.status === 'running') {
+      return {
+        idea: ideaView(ideaNow),
+        work: copy(info),
+        pending: !(ideaNow?.result && ['completed', 'failed', 'cancelled'].includes(ideaNow.result.status)),
+        deduplicated: false,
+      };
+    }
+    const applied = await store.mutate((d) => applyIdeaNativeOutcomeInDoc(d, {
+      ideaId: link.refId, taskId, status: info.status,
+      summary: typeof info.summary === 'string' ? info.summary.trim().slice(0, 900) : '',
+      reviewState, reviewId: info.reviewId ?? null,
+      deliveredAt: info.deliveredAt ?? null, deliveredMessageId: info.deliveredMessageId ?? null,
+      at: iso(now()), requestId,
+    }));
     return {
-      ...(isIdea ? { idea: recorded.idea } : { goal: recorded.goal }),
-      work: { ...copy(info), outcome: recorded.work.outcome },
-      deduplicated: recorded.deduplicated, pending: false,
+      idea: applied.idea,
+      work: { ...copy(info), outcome: applied.work.outcome },
+      deduplicated: applied.deduplicated, pending: false,
+      ...(applied.idea?.chatWriteback ? { chatWriteback: applied.idea.chatWriteback } : {}),
     };
   }
 
   /**
-   * Automatic idempotent writeback triggered when a tracked Work session ends its turn
-   * (session/event turn/end). No timer and no second poller: it reuses the same
-   * syncWorkOutcome path and dedupes on `auto-sync:<taskId>`.
+   * Automatic idempotent writeback triggered when a tracked Work session OR the original
+   * companion Chat session ends a turn (session/event turn/end). Terminal idea links stay
+   * eligible while Chat delivery is pending so a later native review "delivered" advances
+   * chatWriteback without duplicating the outcome or re-posting a report.
    */
   async function autoSyncForSession(sessionId) {
     if (typeof sessionId !== 'string' || sessionId.length === 0) return { checked: 0, updated: 0 };
     if (!workAdapter || typeof workAdapter.getWork !== 'function') return { checked: 0, updated: 0, unsupported: true };
     const doc = await store.read();
-    const links = doc.workLinks.filter((l) => ['goal', 'idea'].includes(l.kind) && l.workSessionId === sessionId && !['completed', 'failed', 'cancelled'].includes(l.status));
+    const targets = new Map();
+    for (const l of doc.workLinks) {
+      if (!['goal', 'idea'].includes(l.kind) || !l.taskId) continue;
+      const terminal = ['completed', 'failed', 'cancelled'].includes(l.status);
+      if (l.workSessionId === sessionId && (!terminal || l.kind === 'idea')) {
+        const idea = l.kind === 'idea' ? doc.ideas.find((i) => i.id === l.refId) : null;
+        if (!terminal || (idea && idea.chatSessionId && idea.chatWriteback?.state !== 'delivered')) targets.set(l.id, l);
+      } else if (l.kind === 'idea' && l.chatSessionId === sessionId) {
+        const idea = doc.ideas.find((i) => i.id === l.refId);
+        if (idea && ['completed', 'failed', 'cancelled'].includes(idea.result?.status) && idea.chatWriteback?.state !== 'delivered') targets.set(l.id, l);
+      }
+    }
     let updated = 0;
     let pending = 0;
-    for (const link of links) {
+    for (const link of targets.values()) {
       try {
+        const before = link.kind === 'idea'
+          ? JSON.stringify(doc.ideas.find((i) => i.id === link.refId)?.chatWriteback ?? null)
+          : null;
         const out = await syncWorkOutcome({ ...(link.kind === 'idea' ? { ideaId: link.refId } : { goalId: link.refId }), taskId: link.taskId, requestId: `auto-sync:${link.taskId}` });
-        if (out.pending !== true) updated += 1;
+        const after = link.kind === 'idea'
+          ? JSON.stringify(out.idea?.chatWriteback ?? null)
+          : null;
+        if (out.pending !== true && (link.kind !== 'idea' || before !== after || link.status !== out.idea?.result?.status)) updated += 1;
         else pending += 1;
       } catch { pending += 1; /* stay pending; next event/GET/recovery retries idempotently */ }
     }
-    return { checked: links.length, updated, pending };
+    return { checked: targets.size, updated, pending };
   }
 
-  /** Minimal reliable recovery after a restart: poll pending goal Work links once. */
+  /** Minimal reliable recovery after a restart: poll pending Work links (incl. pending Chat delivery). */
   async function recoverPendingWork() {
     if (!workAdapter || typeof workAdapter.getWork !== 'function') return { checked: 0, updated: 0 };
-    // First reconcile unbound submitting/unconfirmed links against the native index (same taskId).
     let reconciled = null;
     try { reconciled = await reconcileWorkLinks(); } catch { reconciled = null; }
     const doc = await store.read();
-    const links = doc.workLinks.filter((l) => ['goal', 'idea'].includes(l.kind) && ['submitted', 'running'].includes(l.status));
+    const links = doc.workLinks.filter((l) => {
+      if (l.kind === 'goal') return ['submitted', 'running'].includes(l.status);
+      if (l.kind !== 'idea' || !l.taskId) return false;
+      const idea = doc.ideas.find((i) => i.id === l.refId);
+      const nonTerminal = ['submitted', 'running'].includes(l.status);
+      const deliveryPending = idea && ['completed', 'failed', 'cancelled'].includes(idea.result?.status) && idea.chatSessionId && idea.chatWriteback?.state !== 'delivered';
+      return nonTerminal || deliveryPending;
+    });
     let updated = 0;
     for (const link of links) {
       try {
@@ -2956,10 +3278,17 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         };
       }
       if (patch.ideas !== undefined) {
-        if (patch.ideas === null || typeof patch.ideas !== 'object' || Array.isArray(patch.ideas)) invalid('ideas 必须是对象 {enabled?: boolean}');
-        for (const key of Object.keys(patch.ideas)) if (!['enabled'].includes(key)) invalid(`ideas 不支持字段 ${key}`);
+        if (patch.ideas === null || typeof patch.ideas !== 'object' || Array.isArray(patch.ideas)) invalid('ideas 必须是对象 {enabled?: boolean, refreshMinutes?: number}');
+        for (const key of Object.keys(patch.ideas)) if (!['enabled', 'refreshMinutes'].includes(key)) invalid(`ideas 不支持字段 ${key}`);
         if (patch.ideas.enabled !== undefined && typeof patch.ideas.enabled !== 'boolean') invalid('ideas.enabled 必须是布尔值');
-        s.ideas = { ...(s.ideas ?? { enabled: false }), ...(patch.ideas.enabled !== undefined ? { enabled: patch.ideas.enabled } : {}) };
+        if (patch.ideas.refreshMinutes !== undefined && (!Number.isInteger(patch.ideas.refreshMinutes) || patch.ideas.refreshMinutes < 30 || patch.ideas.refreshMinutes > 1440)) {
+          invalid('ideas.refreshMinutes 必须是 30..1440 的整数（分钟）');
+        }
+        s.ideas = {
+          enabled: false, refreshMinutes: IDEA_SIGNAL_COOLDOWN_MINUTES, ...(s.ideas ?? {}),
+          ...(patch.ideas.enabled !== undefined ? { enabled: patch.ideas.enabled } : {}),
+          ...(patch.ideas.refreshMinutes !== undefined ? { refreshMinutes: patch.ideas.refreshMinutes } : {}),
+        };
       }
       if (patch.approvals !== undefined) {
         const next = { ...s.approvals };
@@ -3064,8 +3393,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const s = doc.schedule;
     if (s.emergencyStopped) return { ran: false, reason: 'emergency-stopped', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     if (s.mode === 'off' || !s.enabled) return { ran: false, reason: 'disabled', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
-    const useIdeas = s.ideas?.enabled === true;
-    if (useIdeas ? !ideaGenerator : !generator) return { ran: false, reason: 'unsupported', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
+    const ideasEnabled = s.ideas?.enabled === true;
+    const hasFeed = Boolean(generator);
+    const hasIdeas = Boolean(ideaGenerator);
+    if (!(hasFeed || (ideasEnabled && hasIdeas))) return { ran: false, reason: 'unsupported', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     if (!s.nextRunAt) {
       const updated = await store.mutate((d) => {
         d.schedule.nextRunAt = computeNextRun(d.schedule, nowMs);
@@ -3099,18 +3430,59 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       });
       return { ran: false, reason: 'foreground-busy', schedule: updated };
     }
-    // Authorization / model quota / emergency stop are re-validated atomically inside the preflight.
-    const explored = useIdeas ? await generateIdeas({ trigger: 'schedule' }) : await explore({ trigger: 'schedule' });
-    if (explored.running) {
-      const docNow = await store.read();
-      return { ran: false, reason: 'in-flight', runId: explored.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
+    // ---- Fair single-slot selection between Feed and Ideas (SAME scheduler/flight/ledger/stop).
+    // When only Feed is enabled: exact legacy behavior. When only Ideas is enabled: Ideas.
+    // When both are enabled: alternate slots (lastRunKind), and an Ideas slot with no effective
+    // signal (unchanged inputs, refresh not due) yields to Feed instead of wasting/starving it.
+    let order;
+    if (!ideasEnabled) order = ['feed'];
+    else if (!hasFeed) order = ['ideas'];
+    else if (!hasIdeas) order = ['feed'];
+    else {
+      const preferred = s.lastRunKind === 'feed' ? 'ideas' : s.lastRunKind === 'ideas' ? 'feed' : 'feed';
+      if (preferred === 'ideas') {
+        const probe = await probeIdeaInputs({
+          instruction: s.feedInstruction?.text || doc.feedInstruction?.text || DEFAULT_FEED_INSTRUCTION,
+          intent: '', seedIdea: null,
+          goals: doc.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({ id: g.id, title: g.title, nextStep: g.nextStep })),
+          nowMs,
+        });
+        // If the run started while we probed, stop and let the next tick observe it.
+        if (flight) {
+          const docNow = await store.read();
+          return { ran: false, reason: 'in-flight', runId: flight.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
+        }
+        const fp = buildIdeaSignalFingerprint(doc, { chatFingerprint: probe.chatFingerprint, memoryFingerprint: probe.memoryFingerprint });
+        const lastAt = Date.parse(doc.ideaSignal?.lastRunAt ?? '');
+        const refreshMs = ideasRefreshMinutes(s) * 60e3;
+        const ideasDue = doc.ideaSignal?.fingerprint !== fp || !Number.isFinite(lastAt) || nowMs - lastAt >= refreshMs;
+        order = ideasDue ? ['ideas', 'feed'] : ['feed', 'ideas'];
+      } else {
+        order = ['feed', 'ideas'];
+      }
     }
+    let explored = null;
+    let useIdeas = false;
+    for (const kind of order) {
+      if (kind === 'feed' && !hasFeed) continue;
+      if (kind === 'ideas' && (!ideasEnabled || !hasIdeas)) continue;
+      const result = kind === 'ideas' ? await generateIdeas({ trigger: 'schedule' }) : await explore({ trigger: 'schedule' });
+      if (result.running) {
+        const docNow = await store.read();
+        return { ran: false, reason: 'in-flight', runId: result.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
+      }
+      explored = result;
+      useIdeas = kind === 'ideas';
+      break;
+    }
+    if (!explored) return { ran: false, reason: 'unsupported', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     const schedule = await getSchedule();
     const okRun = explored.run?.result === 'ok' && explored.run?.status === 'done';
     return {
       ran: okRun,
       reason: okRun ? null : (explored.skipped ?? explored.run?.reason ?? (useIdeas ? 'no-opportunities' : 'no-items')),
       run: explored.run,
+      runKind: useIdeas ? 'ideas' : 'feed',
       ...(useIdeas ? { ideas: explored.ideas ?? [] } : { items: explored.items ?? [] }),
       schedule,
     };
@@ -3156,7 +3528,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     listSources, updateSource, reconcileRuns, reconcileWorkLinks,
     // ideas
     createIdea, listIdeas, getIdea, updateIdea, ideaToGoal, ideaToWork,
-    generateIdeas, lookupIdeaGeneration, feedbackIdea, discussIdea, ideaPreferencesView,
+    generateIdeas, lookupIdeaGeneration, feedbackIdea, discussIdea, ideaPreferencesView, noteIdea,
     // goals
     createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, syncWorkOutcome, autoSyncForSession, recoverPendingWork, listWorkLinks,
     // schedule

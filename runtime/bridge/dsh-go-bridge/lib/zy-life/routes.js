@@ -81,8 +81,8 @@ export const CATALOG = Object.freeze({
     'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
     'feed-quality-time', 'feed-corrections', 'feed-dedup-semantic',
     'ideas', 'ideas-to-goal', 'ideas-to-work',
-    'ideas-generate', 'ideas-feedback', 'ideas-discuss', 'ideas-work-outcome',
-    'ideas-opportunity-discovery', 'ideas-conversion-state', 'ideas-signal-fingerprint',
+    'ideas-generate', 'ideas-feedback', 'ideas-discuss', 'ideas-work-outcome', 'ideas-work-sync', 'ideas-owner-note',
+    'ideas-opportunity-discovery', 'ideas-conversion-state', 'ideas-signal-fingerprint', 'ideas-chat-delivery-state',
     'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-auto-sync', 'work-links',
     'sources', 'source-controls', 'autonomous-retrieval', 'source-evolution', 'instruction-versioning',
     'growth-model-selection', 'growth-model-delegation', 'work-link-reconcile',
@@ -187,6 +187,7 @@ export function createZyLifeRoutes(webCtx, deps) {
       }:null;
       svc = createZyLife({
         store, now, generator, ideaGenerator: deps.ideaGenerator ?? null, ideaCapabilities: deps.ideaCapabilities ?? null,
+        signalProbe: deps.signalProbe ?? null,
         workAdapter, isForegroundBusy, chatValidator, modelInspector: deps.modelInspector ?? null, contextLoader: deps.contextLoader ?? null,
       });
       services.set(ownerKey, svc);
@@ -336,7 +337,7 @@ export function createZyLifeRoutes(webCtx, deps) {
         send(res, 200, { v: 1, preferences: svc.ideaPreferencesView(doc) });
         return true;
       }
-      const ideaMatch = /^\/ideas\/([^/]+)(?:\/(to-goal|to-work|feedback|discuss|work-outcome))?$/.exec(sub);
+      const ideaMatch = /^\/ideas\/([^/]+)(?:\/(to-goal|to-work|feedback|discuss|work-outcome|work-sync|owner-note))?$/.exec(sub);
       if (ideaMatch) {
         const id = decodeURIComponent(ideaMatch[1]);
         const action = ideaMatch[2];
@@ -369,9 +370,28 @@ export function createZyLifeRoutes(webCtx, deps) {
           send(res, 200, { v: 1, idea: out.idea, feedback: out.feedback, contextRef: out.contextRef, preferences: out.preferences });
           return true;
         }
-        if (action === 'work-outcome') {
-          const out = await svc.recordWorkOutcome({ ideaId: id, taskId: body.taskId, outcome: body.outcome, requestId: requestIdOf(req, body) });
-          send(res, 200, { v: 1, idea: out.idea, work: out.work, deduplicated: out.deduplicated });
+        if (action === 'work-outcome' || action === 'owner-note') {
+          // External clients cannot write real Work result/delivery state. Only an explicit owner
+          // note is accepted here; real outcomes come from /work-sync (native adapter readback).
+          if (body.outcome !== undefined || body.review !== undefined || body.deliverStatus !== undefined) {
+            fail('zy/owner-note-only', 400, '外部请求不能写入 Work 真实结果或送达状态；请使用 POST /ideas/:id/work-sync 由原生任务回读，或用 POST /ideas/:id/owner-note 记录主人标注');
+          }
+          const noteText = typeof body.note === 'string' ? body.note : (typeof body.ownerNote === 'string' ? body.ownerNote : '');
+          const out = await svc.noteIdea(id, { taskId: body.taskId, note: noteText || '（主人标注）', requestId: requestIdOf(req, body) });
+          send(res, out.deduplicated ? 200 : 201, { v: 1, idea: out.idea, note: out.note, deduplicated: out.deduplicated });
+          return true;
+        }
+        if (action === 'work-sync') {
+          // Read back the REAL native task/review state via the adapter; ignore any client status.
+          let taskId = typeof body.taskId === 'string' ? body.taskId : undefined;
+          if (!taskId) {
+            const docNow = await svc.store.read();
+            const link = docNow.workLinks.find((l) => l.kind === 'idea' && l.refId === id && l.taskId);
+            taskId = link?.taskId;
+          }
+          if (!taskId) invalid('该点子没有已绑定的原生 Work 任务，无法回读');
+          const out = await svc.syncWorkOutcome({ ideaId: id, taskId, requestId: requestIdOf(req, body) });
+          send(res, 200, { v: 1, idea: out.idea, work: out.work, pending: out.pending === true, deduplicated: out.deduplicated, ...(out.chatWriteback ? { chatWriteback: out.chatWriteback } : {}) });
           return true;
         }
         if (action === 'to-goal') {

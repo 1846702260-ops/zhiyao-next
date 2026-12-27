@@ -838,9 +838,9 @@ class ZyLifeApi {
       body: {
         'action': action,
         'requestId': requestId ?? newZyRequestId(),
-        if (scope != null) 'scope': scope,
+        'scope': ?scope,
         if (reason != null && reason.isNotEmpty) 'reason': reason,
-        if (expectedVersion != null) 'expectedVersion': expectedVersion,
+        'expectedVersion': ?expectedVersion,
       },
     );
     final idea = ZyIdea.tryParse(data['idea']);
@@ -879,7 +879,7 @@ class ZyLifeApi {
       body: {
         'requestId': requestId,
         if (chatSessionId != null && chatSessionId.isNotEmpty) 'chatSessionId': chatSessionId,
-        if (expectedVersion != null) 'expectedVersion': expectedVersion,
+        'expectedVersion': ?expectedVersion,
         if (retry) 'retry': true,
       },
       timeout: const Duration(seconds: 45),
@@ -905,11 +905,15 @@ class ZyLifeApi {
     return idea;
   }
 
-  Future<ZyGoal> ideaToGoal(String ideaId, {required String requestId, int? expectedVersion}) async {
+  Future<ZyGoal> ideaToGoal(String ideaId, {required String requestId, int? expectedVersion, String? chatSessionId}) async {
     final data = await _request(
       'POST',
       '/ideas/${Uri.encodeComponent(ideaId)}/to-goal',
-      body: {'requestId': requestId, if (expectedVersion != null) 'expectedVersion': expectedVersion},
+      body: {
+        'requestId': requestId,
+        'expectedVersion': ?expectedVersion,
+        if (chatSessionId != null && chatSessionId.isNotEmpty) 'chatSessionId': chatSessionId,
+      },
     );
     final goal = ZyGoal.tryParse(data['goal']);
     if (goal == null) throw const FormatException('zy-life: bad goal');

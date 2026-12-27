@@ -217,6 +217,7 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
         fail('zy/work-unavailable', 502, body?.error?.message ?? 'EC0.13 任务状态读取失败');
       }
       const task = body.task;
+      const rawReview = task.control?.review ?? null;
       return {
         taskId,
         status: mapStatus(task.status),
@@ -225,7 +226,13 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
         detail: task.detail ?? null,
         summary: typeof task.receipt?.summary === 'string' ? task.receipt.summary : (task.detail ?? null),
         workSessionId: task.work?.sessionId ?? null,
-        review: task.control?.review ?? null,
+        review: rawReview,
+        // Native wire view keeps backwards-compatible queued review + authoritative reviewState
+        // (e.g. review:"queued" + reviewState:"delivered"); never infer delivery from queued alone.
+        reviewState: task.control?.reviewState ?? rawReview,
+        reviewId: task.control?.reviewId ?? null,
+        deliveredAt: task.control?.deliveredAt ?? null,
+        deliveredMessageId: task.control?.deliveredMessageId ?? null,
         updatedAt: task.updatedAt ?? null,
         fetchedAt: new Date(now()).toISOString(),
       };

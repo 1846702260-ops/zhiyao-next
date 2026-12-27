@@ -61,7 +61,13 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
       // null means "not configured" — growth runs must not fall back to the host default model.
       growthModelSelection: null,
       // Ideas autonomous discovery is opt-in and off by default (does not inherit feed mode).
-      ideas: { enabled: false },
+      // refreshMinutes is an explicit independent wake condition after unchanged inputs.
+      ideas: { enabled: false, refreshMinutes: 360 },
+      lastRunKind: null,
+      kinds: {
+        feed: { lastRunAt: null, lastResult: null },
+        ideas: { lastRunAt: null, lastResult: null },
+      },
       nextRunAt: null,
       lastRunAt: null,
       lastResult: null,
@@ -90,7 +96,12 @@ function normalizeDoc(raw, { owner, now }) {
   doc.schedule.custom = { ...base.schedule.custom, ...(raw.schedule?.custom ?? {}) };
   doc.schedule.approvals = { ...base.schedule.approvals, ...(raw.schedule?.approvals ?? {}) };
   doc.schedule.runsToday = { ...base.schedule.runsToday, ...(raw.schedule?.runsToday ?? {}) };
-  doc.schedule.ideas = { enabled: false, ...(raw.schedule?.ideas ?? {}) };
+  doc.schedule.ideas = { enabled: false, refreshMinutes: 360, ...(raw.schedule?.ideas ?? {}) };
+  doc.schedule.kinds = {
+    feed: { lastRunAt: null, lastResult: null, ...(raw.schedule?.kinds?.feed ?? {}) },
+    ideas: { lastRunAt: null, lastResult: null, ...(raw.schedule?.kinds?.ideas ?? {}) },
+  };
+  doc.schedule.lastRunKind = raw.schedule?.lastRunKind ?? null;
   doc.ideaPreferences = { ...base.ideaPreferences, ...(raw.ideaPreferences ?? {}) };
   doc.ideaPreferences.rejectedTopics = Array.isArray(doc.ideaPreferences.rejectedTopics) ? doc.ideaPreferences.rejectedTopics : [];
   doc.ideaPreferences.moreLike = Array.isArray(doc.ideaPreferences.moreLike) ? doc.ideaPreferences.moreLike : [];
