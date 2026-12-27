@@ -1,3 +1,4 @@
+import {bindPlan,advance,guidance,operationKey} from './companion/control-plan.js';
 import {reviewReply} from './companion/control-work.js';
 // Muse Chat→Work 任务桥接（宿主侧，最薄一层）。
 //
@@ -451,6 +452,45 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return [name,spec.sandbox,spec.approval].join(':');
   }
 
+  // Native agent identity, not a client-supplied tag. Manual Work never reads the index here.
+  const planned=new WeakMap();
+  const stopped=new WeakSet();
+  const failedOperation=new WeakMap();
+  function planStopped(exec) {
+    const session=exec.agent?.session;
+    if (!planned.has(session)) return false;
+    if (stopped.has(session)) return true;
+    const failed=failedOperation.get(session);
+    return !!failed && operationKey(exec.name,exec.arguments)===failed;
+  }
+  async function observe(row) {
+    const events=await readEvents(row.work.sessionId);
+    const location=locateTaskTurn(events,row.work.promptRequestId);
+    return index.mutate(doc=>{
+      const target=doc.tasks.find(t=>t.key===row.key);
+      if (!target?.plan || target.review || target.work.sessionId!==row.work.sessionId) return;
+      advance(target.plan,events,location);
+      return {...target.plan,supplement:target.supplement};
+    });
+  }
+  async function prepareWork(agent,decision) {
+    const row=planned.get(agent.session);
+    if (!row || decision.kind!=='enter') return decision;
+    let plan;
+    try { plan=await observe(row); } catch { stopped.add(agent.session); }
+    if(plan?.repair?.operation) failedOperation.set(agent.session,plan.repair.operation);
+    if (!plan || plan.stopReason || plan.cursor===plan.steps.length) stopped.add(agent.session);
+    if (!plan) return {...decision,messages:[...decision.messages,notice('计划状态无法核对，请停止执行并说明当前进度。')]};
+    const note=guidance(plan)+(plan.supplement?' 主人补充验收条件（不扩大授权）：'+JSON.stringify(plan.supplement):'');
+    return {...decision,messages:[...decision.messages,notice(note)]};
+  }
+
+  function finishPlan(session) {
+    stopped.delete(session);
+    failedOperation.delete(session);
+    planned.delete(session);
+  }
+
   async function submitPrompt(entry) {
     const signal = new AbortController().signal;
     let accepted;
@@ -462,6 +502,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
             webCtx.get('agentPresets').presetForSession(agent.session)!=='standard' ||
             JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))
           throw Error('Work scope changed before submission');
+        if (entry.plan) planned.set(agent.session,entry);
       }
       if (entry.research && webCtx.get('zyControlPolicy')?.enabled) {
         // MemOS recalls and captures direct user prompts. Use a native
@@ -726,6 +767,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const timestamp = now();
     const entry = {
+      ...(input.standardWork && input.plan?{plan:bindPlan(input.plan,taskId)}:{}),
       ...(input.standardWork?{standardWork:true,permission,cwd:input.work.cwd,operation:input.operation,selection}:{}),
       taskId,
       key,
@@ -967,12 +1009,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       .sort((a,b) => b.createdAtMs - a.createdAtMs)[0];
     if (!row) return '当前对话没有后台分析。';
     const t = await liveView(row);
+    if(row.plan) return JSON.stringify({taskId:row.taskId,planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason,status:t.status,review:row.review});
     if (t.status === 'completed') return row.review === 'queued' ? '已提交复核，请结合对话中的最终答复。' : '分析已经完成，结果尚未确认。';
     if (t.status === 'failed') return '分析未能完成。';
     return '分析还在进行中。';
   }
 
-  const reviewEnd = createReview(webCtx, index, liveView);
+  const reviewEnd = createReview(webCtx, index, liveView,observe);
 
   /**
    * Reconcile review rows of one Chat against native session events:
@@ -1050,5 +1093,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, index, standardWork, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, index, prepareWork, finishPlan, planStopped, standardWork, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

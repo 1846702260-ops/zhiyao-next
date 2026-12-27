@@ -452,12 +452,18 @@ export function apply(ctx, config) {
   ctx.on('agent/pre-step', async ({ agent }, next) => {
     const decision = await next();
     const preset = ctx.get('agentPresets')?.presetForSession(agent.session);
+    if (preset==='standard' && currentTasks?.prepareWork)
+      return withRelationship(await currentTasks.prepareWork(agent,decision),preset);
     const prepared = preset === 'dsh-go-companion' && ctx.get('zyControlPolicy')?.enabled
       ? await control.prepare(agent,decision) : decision;
     return withRelationship(prepared,preset);
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   let currentTasks;
+  // Only an in-memory mark on the exact native session can stop a plan.
+  // No task-index read, tool allowlist or permission override for manual Work.
+  ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
+    ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
   const control = createControl(() => currentTasks);
   ctx.provide('zyControl', control);
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
@@ -471,6 +477,7 @@ export function apply(ctx, config) {
     usage.observe(event);
     if (event.type === 'user/message') companionPrompt.commit(session, event.data, event.time);
     if (event.type === 'turn/end') {
+      currentTasks?.finishPlan?.(session);
       control.end(session);
       companionPrompt.end(session);
       if (currentTasks) {

@@ -158,7 +158,47 @@ try {
     const events = async () => (await api.rpc('session/events', {request:{
       address:{kind:'session',sessionId},maxMessages:200}})).records.map(r=>r.event);
     const ended = async n => (await events()).filter(e=>e.type==='turn/end' && e.data.reason.kind==='completed').length >= n;
-    if (process.env.MUSE_DISPATCH_TEST==='1') {
+    if(process.env.MUSE_PLAN_TEST) {
+      await say('早上好呀');
+      await waitFor(()=>ended(1),'greeting',15000);
+      check('no planning on greeting',!(await events()).some(e=>e.type==='tool/call'));
+      await writeFile(join(workRoot,'alpha.txt'),'Alfa\n');
+      await writeFile(join(workRoot,'beta.txt'),'Delta');
+      await writeFile(join(workRoot,'draft.txt'),'草案');
+      const proc=spawn('python3',['-c','import time;open("/proc/self/comm","w").write("zyTideTest");time.sleep(80)']);
+      const rows=async()=>JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks;
+      try {
+        await say('看看这里开了哪些程序，回想我的风筝，对照 https://example.org/ ，比较两份方案（乙含 Delta），检查草案并生成潮汐报告 result.txt，回读报告应有推荐乙');
+        await waitFor(()=>ended(2),'combined',50000);
+        const ev=await events();
+        const results=ev.filter(e=>e.type==='tool/result').map(e=>JSON.stringify(e.data.message.content));
+        check('combined public, host and memory', ['Example Domain','zyTideTest','蓝色'].every(x=>results.some(r=>r.includes(x))),results.map(x=>x.length));
+        const [active]=await rows();
+        await say('办到哪了');
+        await waitFor(()=>ended(3),'progress',10000);
+        check('progress reports source plan',(await events()).some(e=>e.type==='tool/result' &&
+          JSON.stringify(e.data).includes(active.plan.planId)));
+        await say('补充：汇报时只讲结论');
+        await waitFor(()=>ended(4),'supplement',10000);
+        check('owner supplement',(await rows())[0].supplement==='汇报时只讲结论');
+        await waitFor(async()=> (await rows())[0]?.review==='delivered','plan receipt',50000);
+        const [task]=await rows();
+        check('one task, one repair',task.plan.revision===1 && task.plan.stopReason==='verified' &&
+          task.plan.cursor===2 && (await rows()).length===1,task.plan);
+        check('artifact read back',await readFile(join(workRoot,'result.txt'),'utf8')==='推荐乙');
+        check('exactly one report',(await events()).filter(e=>e.type==='assistant/message'&&
+          JSON.stringify(e.data).includes('已核对潮汐报告')).length===1,{taskId:task.taskId,review:task.review});
+        await stopHost(host);
+        host=startHost(0);
+        await waitFor(()=>host.url,'plan restart',25000);
+        api=client(host.url,await login(host.url));
+        const restored=(await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks;
+        const [saved]=await rows();
+        check('restart preserves plan and delivery',restored.length===1 && restored[0].taskId===task.taskId &&
+          saved.plan.planId===active.plan.planId && saved.reviewId===task.reviewId &&
+          saved.deliveredMessageId===task.deliveredMessageId && saved.review==='delivered');
+      } finally {proc.kill();}
+    } else if (process.env.MUSE_DISPATCH_TEST==='1') {
       const proc=spawn('python3',['-c','import time;open("/proc/self/comm","w").write("zyScopeTest");time.sleep(30)']);
       try {
         await say('看看电脑上开了啥');

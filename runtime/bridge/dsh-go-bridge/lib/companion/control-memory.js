@@ -3,14 +3,14 @@
 const sensitive = /密码|令牌|私钥|密钥|身份证|bearer\s|api[_-]?key|sk-[\w-]+|\d{11}/i;
 export async function recall(tools, origin, query, exec) {
   const deny = kind => JSON.stringify({ok:false,kind});
-  if (!origin.owner || origin.memoryUsed || origin.external ||
-      /^(你好|嗨|谢谢)[！!。]*$|不要|禁止|不许|别查|无需|不用/.test(origin.text)) return deny('memory_not_requested');
+  if (!origin.owner || origin.memoryUsed ||
+      /^(你好|嗨|谢谢)[！!。]*$|(?:不要|禁止|不许|别|无需|不用)(?:查|回忆|记住|检索)/.test(origin.text)) return deny('memory_not_requested');
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 64 ||
       sensitive.test(query+origin.text)) return deny('invalid_query');
   const terms = query.toLowerCase().match(/[a-z0-9]+|[\p{Script=Han}]+/gu)
     ?.flatMap(t=>/^[a-z0-9]/.test(t)?[t]:Array.from({length:t.length-1},(_,i)=>t.slice(i,i+2)))
     .filter(t=>origin.text.toLowerCase().includes(t) && !/记忆|记得|上次|之前|以前/.test(t));
-  if (!terms?.length) return deny('clarify_memory_subject');
+  if (!origin.text.toLowerCase().includes(query.trim().toLowerCase()) || !terms?.length) return deny('clarify_memory_subject');
   const tool=tools?.get('memos_search');
   if (!tool) return deny('memory_disabled');
   origin.memoryUsed=true;

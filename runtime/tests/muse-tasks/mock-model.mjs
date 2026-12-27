@@ -33,6 +33,26 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
+  if(process.env.MUSE_PLAN_TEST && JSON.stringify(messages).includes('潮汐')) {
+    if(userText.includes('办到哪了')) return {kind:'approval',tool:'zy_read',input:{action:'status'}};
+    const history=JSON.stringify(messages);
+    const count=messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(c=>c.type==='tool_result').length;
+    if(body.tools.some(t=>t.name==='zy_read')){
+      if(history.includes('原生验收记录')) return {kind:'text',text:history.includes('verified')?'已核对潮汐报告':'未能验收'};
+      const pub={action:'read',url:'https://example.org/'};
+      const local=[{action:'applications',purpose:'看看这里开了哪些程序'},{action:'memory-search',query:'风筝'}];
+      const order=process.env.MUSE_PLAN_TEST==='public'?[pub,...local]:[...local,pub];
+      order.push({action:'standard-work',target:'current',operation:'workspace',objective:'生成潮汐报告',criteria:'回读报告',
+        steps:[{goal:'比较两份方案',expect:'Delta'},{goal:'回读报告',expect:'推荐乙'}]});
+      if(order[count]) return {kind:'approval',tool:'zy_read',input:order[count]};
+      return {kind:'text',text:'已提交任务'};
+    }
+    const commands=['sleep 4 && cat alpha.txt beta.txt','grep 推荐乙 draft.txt',
+      "test ! -e result.txt && grep -q Delta beta.txt && printf '推荐乙' > result.txt && cat result.txt"];
+    if(count===2 && !history.includes('一次检查失败')) return {kind:'text',text:'缺少纠偏事件'};
+    if(commands[count]) return {kind:'approval',tool:'bash',input:{command:commands[count],description:'合成校验'}};
+    return {kind:'text',text:'已生成潮汐报告并读回推荐乙'};
+  }
   if (userText.includes('请复核原对话') && userText.includes('合成验证'))
     return {kind:'text',text:userText.includes('验收成功')?'合成验证已完成':'缺少证据'};
   if (lastUser?.content?.some?.(c=>c.type==='tool_result')) {

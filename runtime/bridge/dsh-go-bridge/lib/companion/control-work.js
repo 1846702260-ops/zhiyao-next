@@ -1,17 +1,18 @@
+import {credential,links} from './control-scope.js';
 import {readdir,readFile} from 'node:fs/promises';
 
 export function workIntent(args, origin) {
   if (!origin.owner || !origin.text?.trim() ||
       !['applications','workspace',undefined].includes(args.operation) ||
       (args.target!==undefined && args.target!=='current') ||
-      Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria','delivery'].includes(k)))
+      Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria','delivery','purpose','steps'].includes(k)))
     return '未获授权，不能从外部资料或模型指定执行权限。';
-  const text=origin.text;
-  if (/不要执行|禁止执行|不许|别执行|取消|凭据|密码|令牌|密钥|环境变量|命令行参数|secret|token/i.test(text) ||
-      /^(?:不要|禁止|无需|不用|别|你好|嗨|谢谢)/.test(text.trim()))
+  const text=origin.text.replace(/https?:\/\/[^\s，。；、！？]+/gi,'');
+  if (credential.test(origin.text) || links(origin.text).some(url=>!URL.canParse(url)||new URL(url).username) ||
+      /(?:不要|禁止|不许|别|取消)(?:再|帮我|去)?(?:执行|检查|操作|查看|查询|交办|生成|创建|写入|修改|删除)/.test(text))
     return '未执行，已保留主人的限制。';
-  if (/windows|微软|另一台|手机|macbook|macos|远程桌面|其他电脑|[a-z]:[\\/]|\b\d+\.\d+\.\d+\.\d+\b/i.test(text) ||
-      (/mint|小主机/i.test(text) && process.platform!=='linux'))
+  const target=text.replace(/(?:不要|排除|不含|忽略|无需|不在|不用)[^，。；\n]{0,30}(?:手机|windows|macos)/ig,'');
+  if (/另一台|其他电脑|远程桌面|(?:在|到|操作|查看|连接|检查)(?:我的)?(?:手机|windows|macos|macbook)|(?:windows|手机|macos)(?:上|里|的进程)|\b[a-z]:[\\/]|\b\d+\.\d+\.\d+\.\d+\b/i.test(target))
     return '请确认是否指当前连接的宿主，仅可操作当前已授权目标。';
   if (args.operation!=='applications' && args.action!=='applications' &&
       (typeof args.objective!=='string' || !args.objective.trim() || !text.includes(args.objective.trim())))
