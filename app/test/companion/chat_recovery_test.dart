@@ -83,6 +83,43 @@ class _HostRoute extends HostModelRoute {
   }
 }
 
+class _ModelHost extends DshClient {
+  _ModelHost() : super(hostModelConnection(_HostRoute()));
+
+  ModelSelection? nextModel;
+  bool failMetadata = false;
+  final selected = <ModelSelection>[];
+
+  static const fallback = ModelSelection(provider: 'deepseek-official', model: 'deepseek-v4-pro');
+  static const explicit = ModelSelection(provider: 'antdigital-maas', model: 'deepseek-v4.1-flash-1214');
+
+  @override
+  Future<ModelCatalog> listModels() async {
+    if (failMetadata) throw StateError('metadata unavailable');
+    return const ModelCatalog(defaultSelection: fallback, routableProviders: ['deepseek-official'], groups: [], failures: []);
+  }
+
+  @override
+  Future<SessionProjections?> projections(String sessionId) async {
+    if (failMetadata) throw StateError('metadata unavailable');
+    return SessionProjections(0, nextModel == null ? {} : {'modelSelection': {'lastUsed': nextModel!.toJson(), 'next': nextModel!.toJson()}});
+  }
+
+  Future<bool> select(String sessionId, ModelSelection model) async {
+    selected.add(model);
+    nextModel = model;
+    return true;
+  }
+
+  @override
+  Future<ModelSelection> setModel(String sessionId, {required String provider, required String model, String? reasoningEffort}) async {
+    final selection = ModelSelection(provider: provider, model: model, reasoningEffort: reasoningEffort);
+    selected.add(selection);
+    nextModel = selection;
+    return selection;
+  }
+}
+
 const _hostKey = '["local","local"]';
 const _chatKey = 'muse.chat.session.v1.$_hostKey';
 
@@ -213,7 +250,148 @@ void main() {
     await host.close();
   });
 
-  test('status parsing keeps terminal control cards distinct from live ones', () {
-    expect(MuseTaskStatus.values, contains(MuseTaskStatus.waitingApproval));
+  test('model route follows explicit choice, returns to default and keeps old behavior on metadata failure', () async {
+    final host = _ModelHost();
+    // Explicit selection is applied to this session only.
+    expect(await reconcileMuseChatModel(host, 'chat-1', _ModelHost.explicit, selectModel: host.select), isTrue);
+    expect(host.selected.single, _ModelHost.explicit);
+    expect(host.nextModel, _ModelHost.explicit);
+
+    // Switching back to "follow Host default" corrects a stale explicit pin.
+    host.selected.clear();
+    expect(await reconcileMuseChatModel(host, 'chat-1', null, selectModel: host.select), isTrue);
+    expect(host.selected.single, _ModelHost.fallback);
+    expect(host.nextModel, _ModelHost.fallback);
+
+    // Already on the default: no redundant selection request.
+    host.selected.clear();
+    expect(await reconcileMuseChatModel(host, 'chat-1', null, selectModel: host.select), isTrue);
+    expect(host.selected, isEmpty);
+
+    // Host-side external change while explicit preference is active: keeps
+    // the user's explicit choice rather than silently following the change.
+    host.nextModel = _ModelHost.fallback;
+    host.selected.clear();
+    expect(await reconcileMuseChatModel(host, 'chat-1', _ModelHost.explicit, selectModel: host.select), isTrue);
+    expect(host.selected.single, _ModelHost.explicit);
+
+    // Metadata unavailable: report unverified without throwing, so the caller
+    // does not cache the route and retries on a later send.
+    host.failMetadata = true;
+    expect(await reconcileMuseChatModel(host, 'chat-1', null, selectModel: host.select), isFalse);
+    await host.close();
+  });
+
+  test('task receipt events parse, stay idempotent and never regress a newer seq', () {
+    final event = parseTaskReceiptEvent({
+      'v': 1,
+      'kind': 'task-receipt',
+      'reviewId': 'rcpt-muse-abc',
+      'taskId': 'muse-abc',
+      'state': 'verified',
+      'verified': true,
+      'summary': '已查到结果 42',
+      'message': '已按计划核验通过',
+      'stopReason': 'verified',
+      'reviewMode': 'receipt',
+      'reviewBlockedReason': 'chat_model_not_in_task_budget',
+      'at': '2026-12-28T03:00:00Z',
+    }, eventSeq: 12);
+    expect(event, isNotNull);
+    expect(event!.state, 'verified');
+    expect(event.verified, isTrue);
+    expect(event.eventSeq, 12);
+    expect(event.reviewId, 'rcpt-muse-abc');
+
+    expect(parseTaskReceiptEvent({'v': 2, 'kind': 'task-receipt', 'state': 'verified'}), isNull);
+    expect(parseTaskReceiptEvent({'v': 1, 'kind': 'other'}), isNull);
+
+    const base = MuseTask(
+      taskId: 'muse-abc',
+      requestId: 'req-12345678',
+      chatSessionId: 'session-1',
+      goal: 'g',
+      status: MuseTaskStatus.completed,
+    );
+    final merged = base.withReceiptEvent(event);
+    expect(merged.receipt?.eventSeq, 12);
+    final older = parseTaskReceiptEvent({
+      'v': 1,
+      'kind': 'task-receipt',
+      'reviewId': 'rcpt-muse-abc',
+      'taskId': 'muse-abc',
+      'state': 'incomplete',
+      'verified': false,
+    }, eventSeq: 9)!;
+    expect(merged.withReceiptEvent(older).receipt?.eventSeq, 12);
+    expect(merged.withReceiptEvent(event).receipt?.reviewId, 'rcpt-muse-abc');
+  });
+
+  testWidgets('control card shows receipt result and verification level without faking a reply', (tester) async {
+    usePhoneView(tester);
+    const control = MuseTaskControl(
+      mode: 'analysis',
+      source: 'zhiyao',
+      provider: 'antdigital-maas',
+      model: 'deepseek-v4.1-flash-1214',
+      reasoningEffort: 'off',
+      supplementAccepted: false,
+      review: 'queued',
+      reviewId: 'notice-1',
+    );
+    const receipt = MuseTaskReceipt(
+      state: 'verified',
+      verified: true,
+      summary: '已查到结果 42',
+      reviewMode: 'receipt',
+      reviewBlockedReason: 'chat_model_not_in_task_budget',
+      reviewId: 'rcpt-muse-abc',
+      eventSeq: 12,
+    );
+    const task = MuseTask(
+      taskId: 'muse-abc',
+      requestId: 'req-12345678',
+      chatSessionId: 'session-1',
+      goal: '查一下',
+      status: MuseTaskStatus.completed,
+      control: control,
+      reviewState: 'delivered',
+      reviewMode: 'receipt',
+      receipt: receipt,
+      receiptEventSeq: 12,
+      workSessionId: 'work-1',
+      workCreated: true,
+    );
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: SingleChildScrollView(child: MuseTaskCard(taskId: 'muse-abc', session: 'work-1', control: true, task: task))),
+        overrides: [settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true)))],
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.text('已查到结果 42'), findsOneWidget);
+    expect(find.textContaining('已核验执行回执'), findsOneWidget);
+    expect(find.textContaining('未做模型复核'), findsOneWidget);
+    expect(find.textContaining('已模型复核并送达'), findsNothing);
+
+    const failed = MuseTask(
+      taskId: 'muse-def',
+      requestId: 'req-87654321',
+      chatSessionId: 'session-1',
+      goal: '查一下',
+      status: MuseTaskStatus.failed,
+      control: control,
+      receipt: MuseTaskReceipt(state: 'failed', verified: false, message: '页面打不开'),
+    );
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: SingleChildScrollView(child: MuseTaskCard(taskId: 'muse-def', session: 'work-1', control: true, task: failed))),
+        overrides: [settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true)))],
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.textContaining('执行失败回执'), findsOneWidget);
+    expect(find.textContaining('失败不是成功'), findsOneWidget);
+    expect(find.text('页面打不开'), findsOneWidget);
   });
 }

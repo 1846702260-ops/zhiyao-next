@@ -46,6 +46,54 @@ import 'muse_tasks.dart';
 import 'muse_chat_session.dart';
 import 'muse_intent.dart';
 
+/// Reconcile one Chat session's model with the explicit per-Host preference.
+/// Returns whether the route was verified (callers cache only on true).
+/// Explicit selection is applied directly; following the Host default also
+/// corrects a session that was previously pinned to an old explicit model.
+Future<bool> reconcileMuseChatModel(
+  DshClient client,
+  String sessionId,
+  ModelSelection? explicit, {
+  Future<bool> Function(String sessionId, ModelSelection model)? selectModel,
+}) async {
+  final select = selectModel ?? client.selectChatSessionModel;
+  if (explicit != null) {
+    if (!await select(sessionId, explicit)) {
+      await client.setModel(
+        sessionId,
+        provider: explicit.provider,
+        model: explicit.model,
+        reasoningEffort: explicit.reasoningEffort,
+      );
+    }
+    return true;
+  }
+  try {
+    final catalog = await client.listModels();
+    final fallback = catalog.defaultSelection;
+    final projection = await client.projections(sessionId);
+    final current = projection?.nextModel;
+    if (fallback != null &&
+        current != null &&
+        (current.provider != fallback.provider ||
+            current.model != fallback.model ||
+            current.reasoningEffort != fallback.reasoningEffort)) {
+      if (!await select(sessionId, fallback)) {
+        await client.setModel(
+          sessionId,
+          provider: fallback.provider,
+          model: fallback.model,
+          reasoningEffort: fallback.reasoningEffort,
+        );
+      }
+    }
+    return true;
+  } on Object {
+    // Model metadata is optional for a reply; retry on the next send.
+    return false;
+  }
+}
+
 class MuseChat extends ConsumerWidget {
   const MuseChat({super.key, required this.onOpenLeft, required this.onOpenRight, required this.drawerAction});
   final VoidCallback onOpenLeft, onOpenRight;
@@ -190,6 +238,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   bool _controlRefreshInFlight = false;
   bool _controlRefreshQueued = false;
   bool _sendQueued = false;
+  final _settleDeadlines = <String, DateTime>{};
   // zy-control-v1: Chat is the master controller and never routes a Muse
   // message into a Work dialog or a legacy submit.
   bool _control = false;
@@ -607,6 +656,37 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final next = task.browser;
     if (previous != null && (next == null || next.id != previous.id || next.seq < previous.seq)) return;
     _controlTasks[link] = task;
+    // A terminal task may still be waiting for its deterministic receipt or
+    // model review to land in the original Chat; keep polling for it briefly.
+    if (task.isTerminal && task.receiptEventSeq == null && task.reviewState != 'delivered') {
+      _settleDeadlines.putIfAbsent(link, () => DateTime.now().add(const Duration(seconds: 45)));
+    } else if (task.receiptEventSeq != null || task.reviewState == 'delivered') {
+      _settleDeadlines.remove(link);
+    }
+  }
+
+  /// Native `plugin:dsh-go-bridge/task-receipt` records from the Chat session
+  /// log, keyed by taskId. Merged by taskId/reviewId with the task DTO; same
+  /// task stays one card and an older event never overwrites a newer one.
+  Map<String, MuseTaskReceipt> _receiptEventsForChat(String chatId) {
+    final out = <String, MuseTaskReceipt>{};
+    try {
+      final controller = ref.read(chatProvider(chatId).notifier);
+      for (final event in controller.events) {
+        if (event is! UnknownEvent || event.type != taskReceiptEventType) continue;
+        final raw = event.rawData ?? event.data;
+        final receipt = parseTaskReceiptEvent(raw, eventSeq: event.seq);
+        if (receipt == null || raw is! Map) continue;
+        final taskId = raw['taskId'];
+        if (taskId is! String || taskId.isEmpty) continue;
+        final existing = out[taskId];
+        if (existing != null && (existing.eventSeq ?? -1) > (receipt.eventSeq ?? -1)) continue;
+        out[taskId] = receipt;
+      }
+    } on Object {
+      // Receipt records are optional; the task DTO fields still render.
+    }
+    return out;
   }
 
   void _pollControl() {
@@ -622,7 +702,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     // bounded discovery window so the card appears without another message.
     final discovering = _controlDiscoveryUntil != null && now.isBefore(_controlDiscoveryUntil!);
     final catchingUp = _controlCatchUpUntil != null && now.isBefore(_controlCatchUpUntil!);
-    if (running || activeTask || discovering || catchingUp) {
+    final awaitingSettle = _settleDeadlines.values.any((deadline) => now.isBefore(deadline));
+    if (running || activeTask || discovering || catchingUp || awaitingSettle) {
       unawaited(_refreshControlTasks(connection));
     }
   }
@@ -681,6 +762,14 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             _chatSessionId != chatId ||
             !_control) {
           return;
+        }
+      }
+      final receiptEvents = _receiptEventsForChat(chatId);
+      if (receiptEvents.isNotEmpty) {
+        for (final entry in receiptEvents.entries) {
+          final link = 'T${entry.key}';
+          final current = updates[link] ?? _controlTasks[link];
+          if (current != null) updates[link] = current.withReceiptEvent(entry.value);
         }
       }
       var anchorsChanged = false;
@@ -860,6 +949,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     WidgetsBinding.instance.removeObserver(this);
     _restoreTimer?.cancel();
     _restoreTimer = null;
+    _settleDeadlines.clear();
     _controlPoll?.cancel();
     _pendingChatRestore = null;
     _verifiedModelGeneration = null;
@@ -902,6 +992,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _restoreTimer = null;
         _restoreMissing = false;
         _controlDiscoveryUntil = null;
+        _controlCatchUpUntil = null;
+        _sendQueued = false;
+        _settleDeadlines.clear();
         _chatSub?.close();
         _chatSub = null;
         _recovered.clear();
@@ -1372,47 +1465,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           _verifiedModelSession == sessionId &&
           _verifiedModelIdentity == identity;
       if (!modelVerified) {
-        var modelChecked = true;
-        if (explicit != null) {
-          // Prefer the bridge's selection-only route so choosing Chat's model
-          // never rewrites the Host (and Work) default. Older bridges keep the
-          // old per-session RPC behavior.
-          if (!await client.selectChatSessionModel(sessionId, explicit)) {
-            await client.setModel(
-              sessionId,
-              provider: explicit.provider,
-              model: explicit.model,
-              reasoningEffort: explicit.reasoningEffort,
-            );
-          }
-        } else {
-          // Following the Host default again: a session previously pinned to
-          // a Chat-specific model must not stay on that stale selection.
-          try {
-            final catalog = await client.listModels();
-            final fallback = catalog.defaultSelection;
-            final projection = await client.projections(sessionId);
-            final currentModel = projection?.nextModel;
-            if (fallback != null &&
-                currentModel != null &&
-                (currentModel.provider != fallback.provider ||
-                    currentModel.model != fallback.model ||
-                    currentModel.reasoningEffort != fallback.reasoningEffort)) {
-              if (!await client.selectChatSessionModel(sessionId, fallback)) {
-                await client.setModel(
-                  sessionId,
-                  provider: fallback.provider,
-                  model: fallback.model,
-                  reasoningEffort: fallback.reasoningEffort,
-                );
-              }
-            }
-          } on Object {
-            // Model metadata is optional for a reply; do not cache so the
-            // next send can re-check the real routing.
-            modelChecked = false;
-          }
-        }
+        final modelChecked = await reconcileMuseChatModel(client, sessionId, explicit);
         if (!currentChat()) return;
         if (modelChecked) {
           _verifiedModelGeneration = generation;

@@ -89,3 +89,22 @@
 4. **busy 不丢后续消息**：`send()` 在 `busy/_probing` 时记录 `_sendQueued`，当前发送 `_finishSend()` 后自动重入同一发送路径；附件/普通/控制三条路径共用，不引入第二 Agent/队列。
 5. **模型缓存**：显式模型与默认偏好分别缓存；偏好为空（跟随默认）时在同一代际首次使用会读取默认选择并校正会话旧显式选择，元数据读取失败不缓存；切代际/会话/偏好即失效。该场景的真实路由单测尚未补（属未验项）。
 6. 回归：`dart analyze` 改动 4 文件 No issues；`chat_recovery_test`（5 项）+ `muse_chat_session_test` + `muse_core_b_dispatch_test` + `muse_test` 共 31 项全部通过。
+
+## 7. 三轮联调接入（2026-12-28 03:5x，回应 GPT #8129027553）
+按 D `529e86601d58a7d6787ee976d6f8cfaa8284d8c7` 的 `docs/chat-control-native-contract.md`（可选字段向后兼容）接入：
+1. **执行回执 DTO 与原生事件合并**：
+   - `MuseTaskReceipt` + 解析 DTO `receipt{state,verified,summary,message,stopReason}`、`reviewMode/reviewBlockedReason/reviewBlockedMessage/receiptEventSeq/createdAtMs`。
+   - 读取 Chat 会话事件里 `plugin:dsh-go-bridge/task-receipt`（`UnknownEvent.rawData`，`v=1 kind=task-receipt`），按 `taskId`/`reviewId` 与任务 DTO 合并为同一张卡；`withReceiptEvent` 幂等，旧 `eventSeq` 不覆盖新回执，旧事件不会盖掉带 receiptEventSeq 的现有回执。
+   - 任务终态后若 `receiptEventSeq == null && reviewState != 'delivered'`，保留 45s 有界回执/复核观察窗口（`_settleDeadlines`），期间继续 2s 刷新；收到回执或 delivered 即停。
+2. **回执展示（不伪造 assistant 消息）**：
+   - 控制任务卡展示 `receipt.summary/message` 实际结果文本与核实级别：`已核验执行回执（原生回传，非模型复核）`；`failed` 明确“执行失败回执（失败不是成功）”；`incomplete` 标“回执不完整，未完成核验”；`reviewMode=model` 且 `reviewState=delivered` 才显示“已模型复核并送达原对话”；有 `reviewBlockedReason` 时附“未做模型复核（reason）”。不向对话列表注入 assistant 气泡。
+3. **模型路由校验函数与测试**：
+   - 抽出 `reconcileMuseChatModel(client, sessionId, explicit, {selectModel})`：显式选模直接应用；跟随默认时读取 Host 默认选择并校正会话旧显式 pin；元数据读取失败返回 false（不缓存，下次重试）。
+   - 单测覆盖：显式选择、切回默认校正旧显式、已在默认不重复请求、同代际 Host 外部变化时遵循用户显式偏好、元数据失败不缓存不抛出。
+4. **测试结果**：
+   - `dart analyze` 改动 4 文件：No issues found。
+   - `chat_recovery_test`（7 项，新增模型路由 + 回执解析幂等 + 回执/失败卡展示）+ `muse_chat_session_test` + `muse_core_b_dispatch_test` + `muse_test` + `ux_polish_chat_model_test`：**36/36 通过**。
+   - 既有旧端 legacy 路径测试随 `muse_test`/`muse_core_b_dispatch_test` 通过。
+5. **仍未验/未补（如实）**：
+   - 连续发送排队/附件跨 Host/Chat 隔离的专门 widget 测试、断线恢复专项测试、`reconcileMuseChatModel` 通过真实 DshGo 路由（非注入 selectModel）的集成测试未补；
+   - 真实隔离 TLS / 真实原生 `task-receipt` 事件端到端（需 D 定稿部署或隔离宿主）未执行，本轮 3081 未改、无真实模型调用；D accepted 事件推送仍未提供，继续用列表轮询 + 有界观察兜底。
