@@ -10,9 +10,10 @@ export function notice(text) {
 // Exactly one review admission per Work row. An uncertain crash window
 // stays pending for inspection, never auto-replays a possibly billed call.
 export function createReview(ctx, index, liveView,observe) {
+  const bump = (row) => { if (row && (row.research || row.standardWork)) row.stateSeq = (Number.isInteger(row.stateSeq) ? row.stateSeq : 0) + 1; };
   const update = (key, fields) => index.mutate(doc=>{
     const row = doc.tasks.find(r=>r.key===key);
-    if (row) Object.assign(row,fields);
+    if (row) { Object.assign(row,fields); bump(row); }
   });
   return async function onEnd(sessionId) {
     const rows = (await index.list()).filter(r=>r.research || r.standardWork);
@@ -53,6 +54,7 @@ export function createReview(ctx, index, liveView,observe) {
         }
         target.review = 'pending';
         target.reviewId = message.id;
+        bump(target);
         return true;
       });
       if (!admitted) continue;

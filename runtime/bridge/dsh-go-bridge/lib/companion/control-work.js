@@ -1,5 +1,25 @@
-import {credential,links} from './control-scope.js';
+import {credential,links,isOwnerContinuation} from './control-scope.js';
 import {readdir,readFile} from 'node:fs/promises';
+
+/** Strip only real URL tokens (never swallows Chinese text adjacent to a URL). */
+function withoutUrls(text) {
+  let out = String(text ?? '');
+  for (const url of links(text)) out = out.split(url).join(' ');
+  return out;
+}
+
+/**
+ * Owner-only grounding text for a delegated objective: the current owner message, or —
+ * when the current message is a short continuation ("打开"/"点这个"/"继续") — the bounded
+ * recent owner messages of the SAME conversation. Model/web/file text is never included.
+ */
+export function groundingText(origin, objective) {
+  const current = String(origin?.text ?? '');
+  if (typeof objective === 'string' && objective.trim() && current.includes(objective.trim())) return current;
+  const corpus = typeof origin?.ownerCorpus === 'string' && origin.ownerCorpus ? origin.ownerCorpus : '';
+  if (corpus && origin?.continuation !== false && isOwnerContinuation(current)) return corpus;
+  return current;
+}
 
 export function workIntent(args, origin) {
   if (!origin.owner || !origin.text?.trim() ||
@@ -7,15 +27,17 @@ export function workIntent(args, origin) {
       (args.target!==undefined && args.target!=='current') ||
       Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria','delivery','purpose','steps'].includes(k)))
     return '未获授权，不能从外部资料或模型指定执行权限。';
-  const text=origin.text.replace(/https?:\/\/[^\s，。；、！？]+/gi,'');
+  const text=withoutUrls(origin.text);
+  const grounding=groundingText(origin,args.objective);
+  const restrictionText=grounding===origin.text?text:withoutUrls(grounding);
   if (credential.test(origin.text) || links(origin.text).some(url=>!URL.canParse(url)||new URL(url).username) ||
-      /(?:不要|禁止|不许|别|取消)(?:再|帮我|去)?(?:执行|检查|操作|查看|查询|交办|生成|创建|写入|修改|删除)/.test(text))
+      /(?:不要|禁止|不许|别|取消)(?:再|帮我|去)?(?:执行|检查|操作|查看|查询|交办|生成|创建|写入|修改|删除|打开|点击|访问|进入|读取)/.test(restrictionText))
     return '未执行，已保留主人的限制。';
-  const target=text.replace(/(?:不要|排除|不含|忽略|无需|不在|不用)[^，。；\n]{0,30}(?:手机|windows|macos)/ig,'');
+  const target=restrictionText.replace(/(?:不要|排除|不含|忽略|无需|不在|不用)[^，。；\n]{0,30}(?:手机|windows|macos)/ig,'');
   if (/另一台|其他电脑|远程桌面|(?:在|到|操作|查看|连接|检查)(?:我的)?(?:手机|windows|macos|macbook)|(?:windows|手机|macos)(?:上|里|的进程)|\b[a-z]:[\\/]|\b\d+\.\d+\.\d+\.\d+\b/i.test(target))
     return '请确认是否指当前连接的宿主，仅可操作当前已授权目标。';
   const browser=Array.isArray(args.steps)&&args.steps.some(s=>s?.proof==='browser');
-  const original=browser?origin.text:text;
+  const original=browser?grounding:withoutUrls(grounding);
   const objective=browser&&typeof args.objective==='string'
     ? args.objective.trim().replace(/^(?:主人原话[：:]\s*)?["“]([\s\S]+)["”]$/u,'$1')
     : args.objective;

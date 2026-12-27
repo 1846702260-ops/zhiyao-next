@@ -64,12 +64,15 @@ export function validatePlan(args,origin,budget={}) {
     const deps=s.dependsOn??(i?[i]:[]);
     if(!Array.isArray(deps)||deps.length!==new Set(deps).size||
         deps.some(d=>!Number.isInteger(d)||d<1||d>i)) return error('依赖只能引用前面步骤的序号（从 1 开始）。');
-    // New destinations are never taken from a model-authored checklist.
-    for(const ref of (s.goal+' '+s.expect).match(/https?:\/\/[^\s，。；]+|[\w.+-]+@[\w.-]+\.[a-z]+/gi)??[])
-      if(!origin.text.includes(ref)) return error('不得新增外部目标。');
+    // New destinations are never taken from a model-authored checklist. They must appear in
+    // the real owner text (current turn, or bounded previous owner messages for continuations).
+    const ownerAll=typeof origin.ownerCorpus==='string'&&origin.ownerCorpus?origin.ownerCorpus:(origin.text??'');
+    for(const ref of (s.goal+' '+s.expect).match(/https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+|[\w.+-]+@[\w.-]+\.[a-z]+/gi)??[])
+      if(!ownerAll.includes(ref) && !(origin.text??'').includes(ref)) return error('不得新增外部目标。');
     steps.push({goal:s.goal,expect:s.expect,proof,dependsOn:deps});
   }
-  const urls=links(origin.text);
+  // Owner targets resolved from this turn or (for a short continuation) recent owner turns.
+  const urls=Array.isArray(origin.targetUrls)&&origin.targetUrls.length?origin.targetUrls:links(origin.text);
   if(steps.some(s=>s.proof==='browser') && (!urls.length||steps.some(s=>s.proof!=='browser')))
     return {error:'浏览器任务需要主人网址，全部步骤使用 browser 证据，不能混入文件工具。'};
   if(steps.some(s=>s.proof==='web')&&!urls.length) return {error:'网页核验需要主人提供网址，公开检索请先使用研究能力。'};
