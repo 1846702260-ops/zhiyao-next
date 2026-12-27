@@ -19,9 +19,11 @@ export function proposal(args,origin) {
   for(const s of args.steps) {
     if (!s || Object.keys(s).some(k=>!['goal','expect'].includes(k)) ||
         [s.goal,s.expect].some(v=>typeof v!=='string'||!v.trim()||v.length>160||
-          !origin.text.includes(v)||credential.test(v))) return null;
+          credential.test(v))) return null;
     steps.push({goal:s.goal,expect:s.expect});
   }
+  // Generated prose is not a literal check or additional authority.
+  if(steps.some(s=>!origin.text.includes(s.goal)||!origin.text.includes(s.expect))) return;
   return {steps,ownerTurnRef:origin.id,inputs:origin.ledger.map(({action,visibility,ref,ok,ownerSpan})=>({action,visibility,ref,ok,ownerSpan}))};
 }
 

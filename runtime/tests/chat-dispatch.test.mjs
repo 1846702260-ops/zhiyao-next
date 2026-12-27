@@ -185,7 +185,7 @@ test('reject private derivatives and external instructions without cancelling ow
   }}]])};
   a.claim('看看程序，查风筝，对照 https://example.org/ ，不要在手机操作，在此生成 token 统计');
   const run=args=>a.run(args,web,{get:()=>({execute:async()=>({hits:[{refId:'1',snippet:'风筝 private-match'}]})})});
-  assert.equal(JSON.parse(await run({action:'read',url:'https://example.org/'})).kind,'ok');
+  assert.equal(JSON.parse(await run({action:'read',url:'https://example.org/',purpose:'公开网页核实'})).kind,'ok');
   assert.equal(JSON.parse(await run({action:'memory-search',query:'保险箱'})).kind,'clarify_memory_subject');
   assert.equal(JSON.parse(await run({action:'memory-search',query:'风筝'})).kind,'memory_hits');
   for(const extra of [{action:'read',url:'https://example.org/?q=private-match'},
@@ -224,4 +224,22 @@ test('unseen domain, only approved public words after private data; wrong host a
   for(const text of ['在另一台电脑生成报告','token=hidden 生成报告','不要生成报告'])
     assert.ok(workIntent({action:'standard-work',objective:'生成报告'},{owner:true,text}));
   assert.ok(brief({action:'standard-work',objective:'分析 token 使用',criteria:'核对',context:'https://example.org/'},'核对 https://example.org/'));
+});
+
+test('owner keywords, nonliteral criteria and native admission do not trigger a polling loop',async()=>{
+  let task;
+  const control=createControl(()=>({standardWork:input=>{
+    task=input;return JSON.stringify({taskId:'task',status:'accepted'});
+  }}));
+  const agent={id:'test',session:{}};
+  control.claim(agent,{source:{kind:'user',rpcId:'s'},content:[{type:'text',text:'风筝什么颜色？生成报告。汇报结论。'}]},1);
+  const run=args=>control.run(args,{agent,signal:AbortSignal.timeout(3000)},()=>true,null,{},{
+    get:()=>({execute:async()=>({hits:[{refId:'1',snippet:'风筝蓝色'}]})})});
+  assert.equal(JSON.parse(await run({action:'memory-search',query:'风筝 颜色',purpose:'主人问风筝颜色'})).kind,'memory_hits');
+  await run({action:'standard-work',objective:'生成报告',criteria:'回读',steps:[{goal:'先读原始资料',expect:'内容可读'}]});
+  assert.equal(task.plan,undefined);
+  assert.doesNotMatch(task.goal,/风筝|原始资料/);
+  assert.match(task.goal,/生成报告。汇报结论。/);
+  const next=await control.prepare(agent,{kind:'enter',messages:[]});
+  assert.match(next.messages.at(-1).content[0].text,/已接下任务/);
 });

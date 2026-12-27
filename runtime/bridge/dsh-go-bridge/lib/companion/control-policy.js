@@ -5,7 +5,7 @@ import {wrapController,unwrapController} from './history-budget.js';
 export function apply(ctx) {
   ctx.on('llm-pi-ai/request-headers',(request,headers,next)=>{
     const result=next();
-    if (request.provider==='custom-opencode-go' && request.sessionId &&
+    if (['custom-opencode-go','custom-go'].includes(request.provider) && request.sessionId &&
         (request.baseURL?.replace(/\/$/,'')==='https://opencode.ai/inference/go/openai/v1' ||
          (/^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(request.baseURL) &&
           ctx.get('zyResearchBudget')?.localGoEndpoint===request.baseURL)))

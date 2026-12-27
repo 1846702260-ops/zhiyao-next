@@ -9,7 +9,9 @@ export function purpose(origin,args) {
 }
 export function authorize(origin,args) {
   const {action}=args;
-  if (args.purpose!==undefined && !purpose(origin,args)) return denied('invalid_purpose');
+  // An explanation is never authority. Exact owner URLs and owner-bound
+  // memory terms have their own checks even if the model paraphrases purpose.
+  if (!['read','memory-search'].includes(action) && args.purpose!==undefined && !purpose(origin,args)) return denied('invalid_purpose');
   if (['read','weather','search'].includes(action)) origin.publicAttempt=true;
   const restricted=origin.ledger.some(x=>x.visibility==='private-memory'||x.visibility==='local-read');
   if (action==='read') {

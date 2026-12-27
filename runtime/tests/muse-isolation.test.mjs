@@ -76,6 +76,8 @@ test('OpenCode Go uses the current DSH session on authorized endpoints only',()=
   };
   assert.equal(header('https://opencode.ai/inference/go/openai/v1'),'session-test');
   assert.equal(header(relay),'session-test');
+  assert.equal(header(relay,'custom-go'),'session-test');
+  assert.equal(header('https://example.org','custom-go'),null);
   assert.equal(header('https://example.org'),null);
   assert.equal(header('http://127.0.0.1:1235/v1'),null);
   assert.equal(header(relay,'other'),null);
