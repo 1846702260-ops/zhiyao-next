@@ -55,11 +55,7 @@ class ZyLifeException implements Exception {
 // ── Models ──────────────────────────────────────────────────────────────────
 
 class ZyLifeCatalog {
-  const ZyLifeCatalog({
-    required this.contract,
-    required this.capabilities,
-    required this.mediaSupported,
-  });
+  const ZyLifeCatalog({required this.contract, required this.capabilities, required this.mediaSupported});
 
   final String contract;
   final Set<String> capabilities;
@@ -145,8 +141,18 @@ class ZyFeedItem {
       createdAt: _time(m['createdAt']),
       publishedAt: _time(m['publishedAt']),
       linkedIdeaId: _textOrNull(m['linkedIdeaId']),
-      linkedGoalIds: goals is List ? [for (final g in goals) if (g is String) g] : const [],
-      linkedTaskIds: tasks is List ? [for (final t in tasks) if (t is String) t] : const [],
+      linkedGoalIds: goals is List
+          ? [
+              for (final g in goals)
+                if (g is String) g,
+            ]
+          : const [],
+      linkedTaskIds: tasks is List
+          ? [
+              for (final t in tasks)
+                if (t is String) t,
+            ]
+          : const [],
       previousTitle: previousTitle,
     );
   }
@@ -294,12 +300,7 @@ class ZyPage<T> {
 }
 
 class ZyFeedInstruction {
-  const ZyFeedInstruction({
-    required this.text,
-    required this.version,
-    this.updatedAt,
-    this.note,
-  });
+  const ZyFeedInstruction({required this.text, required this.version, this.updatedAt, this.note});
 
   final String text;
   final int version;
@@ -411,12 +412,7 @@ class ZyLifeApi {
   }
 
   Future<ZyLifeCatalog> catalog() async {
-    final data = await _request(
-      'GET',
-      '/catalog',
-      timeout: const Duration(seconds: 8),
-      notFoundIsUnsupported: true,
-    );
+    final data = await _request('GET', '/catalog', timeout: const Duration(seconds: 8), notFoundIsUnsupported: true);
     final contract = _textOrNull(data['contract']);
     if (contract != zyLifeContract) throw ZyLifeUnsupported('host contract: ${contract ?? 'unknown'}');
     final capabilities = <String>{};
@@ -446,11 +442,7 @@ class ZyLifeApi {
   }
 
   Future<ZyFeedInstruction> saveFeedInstruction(String text, {int? expectedVersion}) async {
-    final data = await _request(
-      'PUT',
-      '/feed/instruction',
-      body: {'text': text, 'expectedVersion': ?expectedVersion},
-    );
+    final data = await _request('PUT', '/feed/instruction', body: {'text': text, 'expectedVersion': ?expectedVersion});
     final instruction = _map(data['instruction']);
     return ZyFeedInstruction(
       text: _text(instruction?['text']),
@@ -469,14 +461,52 @@ class ZyLifeApi {
     return _parsePage(data, ZyFeedItem.tryParse);
   }
 
-  Future<ZyExploreResult> exploreFeed({required String requestId, int maxItems = 3}) async {
+  Future<ZyExploreResult?> lookupExplore(String id) async {
+    final data = await _request('GET', '/feed/explore', query: {'requestId': id});
+    switch (data['state']) {
+      case 'absent':
+        return null;
+      case 'running':
+        throw const ZyLifeException('zy/running', '上次探索仍在运行，请稍后查看');
+      case 'expired':
+        throw const ZyLifeException('zy/run-expired', '原探索明细已过期，未重新执行');
+      case 'done':
+        return _parseExplore(data);
+      default:
+        throw const ZyLifeException('zy/recovery', '无法确认上次探索状态');
+    }
+  }
+
+  Future<ZyExploreResult> exploreFeed({
+    required String requestId,
+    int maxItems = 3,
+    Map<String, Object?>? approval,
+  }) async {
     final data = await _request(
       'POST',
       '/feed/explore',
-      body: {'requestId': requestId, 'maxItems': maxItems},
+      body: {
+        'requestId': requestId,
+        'maxItems': maxItems,
+        if (approval != null) ...{
+          'approvalScope': approval,
+          'budgetUnits': approval['budgetUnits'],
+          'authorizePaidModel': true,
+          'authorizeUnknownCost': approval['costClass'] == 'unknown',
+        },
+      },
+
       timeout: const Duration(seconds: 120),
     );
+    return _parseExplore(data);
+  }
+
+  ZyExploreResult _parseExplore(Map<String, Object?> data) {
     final run = _map(data['run']);
+    if (run?['status'] == 'running') throw const ZyLifeException('zy/running', '探索仍在运行');
+    if (run?['result'] == 'failed') {
+      throw ZyLifeException('zy/explore-failed', '上次探索失败，${run?['reason'] ?? '未完成'}', details: {'runId': run?['id']});
+    }
     final rawItems = data['items'];
     return ZyExploreResult(
       run: ZyExploreRun(
@@ -496,7 +526,11 @@ class ZyLifeApi {
   }
 
   Future<ZyFeedItem> feedFeedback(String itemId, String action) async {
-    final data = await _request('POST', '/feed/items/${Uri.encodeComponent(itemId)}/feedback', body: {'action': action});
+    final data = await _request(
+      'POST',
+      '/feed/items/${Uri.encodeComponent(itemId)}/feedback',
+      body: {'action': action},
+    );
     final item = ZyFeedItem.tryParse(data['item']);
     if (item == null) throw const FormatException('zy-life: bad feed item');
     return item;
@@ -557,19 +591,11 @@ class ZyLifeApi {
     return _parsePage(data, ZyGoal.tryParse);
   }
 
-  Future<ZyGoal> createGoal({
-    required String title,
-    String? category,
-    required String requestId,
-  }) async {
+  Future<ZyGoal> createGoal({required String title, String? category, required String requestId}) async {
     final data = await _request(
       'POST',
       '/goals',
-      body: {
-        'title': title,
-        if (category != null && category.isNotEmpty) 'category': category,
-        'requestId': requestId,
-      },
+      body: {'title': title, if (category != null && category.isNotEmpty) 'category': category, 'requestId': requestId},
     );
     final goal = ZyGoal.tryParse(data['goal']);
     if (goal == null) throw const FormatException('zy-life: bad goal');
@@ -578,11 +604,7 @@ class ZyLifeApi {
 
   Future<ZyGoal> goalAction(String goalId, String action) async {
     final payload = action == 'complete' ? const {'actor': 'owner'} : const <String, Object?>{};
-    final data = await _request(
-      'POST',
-      '/goals/${Uri.encodeComponent(goalId)}/$action',
-      body: payload,
-    );
+    final data = await _request('POST', '/goals/${Uri.encodeComponent(goalId)}/$action', body: payload);
     final goal = ZyGoal.tryParse(data['goal']);
     if (goal == null) throw const FormatException('zy-life: bad goal');
     return goal;

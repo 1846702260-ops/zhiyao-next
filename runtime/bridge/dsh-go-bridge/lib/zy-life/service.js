@@ -655,7 +655,18 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
    *  - settlement in one mutate: actual calls/tokens (failures count; unknown => conservative bound),
    *    unused quota released, run finalized, nextRunAt already advanced at preflight
    */
-  async function explore({ requestId, trigger = 'manual', maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvedAdditionalUnits } = {}) {
+  async function lookupExplore(requestId){
+    if(typeof requestId!=='string'||!requestId||requestId.length>120)invalid('缺少有效请求编号');
+    const doc=await store.read();
+    const seen=doc.idem[requestId];
+    if(seen?.kind!=='explore')return {state:flight?.requestId===requestId?'running':'absent'};
+    const run=doc.runs.find(r=>r.id===seen.id);
+    if(!run)return {state:'expired'};
+    return {state:run.status==='running'?'running':'done',run:copy(run),
+      items:doc.feedItems.filter(i=>i.runId===run.id).map(itemView),deduplicated:true};
+  }
+
+  async function explore({ requestId, trigger = 'manual', maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits } = {}) {
     if (!generator) unsupported('未配置探索生成能力，无法生成动态（不造假数据）');
     if (requestId !== undefined && (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > 120)) {
       invalid('requestId 必须是 1..120 字符的字符串');
@@ -670,7 +681,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     }
     const token = {};
     flight = { token, requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
-    const runPromise = exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvedAdditionalUnits, token });
+    const runPromise = exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token });
     const wrapped = runPromise.then(
       (value) => { if (flight && flight.token === token) flight = null; return value; },
       (error) => { if (flight && flight.token === token) flight = null; throw error; },
@@ -679,7 +690,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     return wrapped;
   }
 
-  async function exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvedAdditionalUnits, token }) {
+  async function exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token }) {
     const startedAtMs = now();
     const preRead = await store.read();
     const rawSelection = preRead.schedule.growthModelSelection ?? null;
@@ -703,6 +714,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         const seen = doc.idem[requestId];
         const run = doc.runs.find((r) => r.id === seen.id);
         if (run) return { kind: 'idem', run: copy(run) };
+        fail('zy/run-expired',409,'原探索明细已过期，未重新执行');
       }
       const s = doc.schedule;
       if (s.emergencyStopped) {
@@ -733,6 +745,11 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
           if (trigger === 'schedule') return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: `growth-model-unavailable:${why}`.slice(0, 120), nowMs });
           fail('zy/model-unavailable', 409, `后台模型不可用：${why}`, { selection: snapshotSelection, reason: why });
         }
+        if(trigger==='manual'&&approvalScope!==undefined&&
+          (approvalScope?.provider!==snapshotSelection.provider||approvalScope?.model!==snapshotSelection.model||
+           approvalScope?.costClass!==costClass||approvalScope?.budgetUnits!==budgetUnits||!Number.isInteger(budgetUnits)||
+           budgetUnits<2||budgetUnits>3||approvedAdditionalUnits!==undefined))
+          fail('zy/approval-changed',409,'后台模型、费率或额度已变化，请重新确认');
         if (costClass === 'paid' || costClass === 'unknown') {
           if (trigger === 'manual') {
             const authorized = authorizePaidModel === true && (costClass === 'paid' || authorizeUnknownCost === true);
@@ -743,7 +760,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
                 : '该后台模型费用未知，需本次显式 authorizePaidModel=true 且 authorizeUnknownCost=true（不会自动切换模型）';
               fail(code, 409, msg, { selection: snapshotSelection, costClass, costSource: selectionInspection?.costSource ?? null });
             }
-          } else if (s.approvals?.paidModel !== true || s.approvals?.unattendedRun !== true) {
+          } else if (s.approvals?.paidModel !== true || s.approvals?.unattendedRun !== true || (costClass==='unknown'&&s.approvals?.unknownCost!==true)) {
             return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: costClass === 'paid' ? 'paid-authorization-required' : 'unknown-cost-not-authorized', nowMs });
           }
         }
@@ -1968,6 +1985,9 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
         let normalized;
         try { normalized = normalizeGrowthSelection(patch.growthModelSelection); }
         catch (error) { invalid(error?.message ?? 'growthModelSelection 非法'); }
+        if(JSON.stringify(s.growthModelSelection??null)!==JSON.stringify(normalized)){
+          s.approvals={...s.approvals,paidModel:false,unknownCost:false};
+        }
         s.growthModelSelection = normalized;
       }
       if (patch.mode !== undefined) {
@@ -2006,7 +2026,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
       }
       if (patch.approvals !== undefined) {
         const next = { ...s.approvals };
-        for (const key of ['paidModel', 'externalSideEffects', 'unattendedRun']) {
+        for (const key of ['paidModel', 'unknownCost', 'externalSideEffects', 'unattendedRun']) {
           if (patch.approvals[key] !== undefined) {
             if (typeof patch.approvals[key] !== 'boolean') invalid(`approvals.${key} 必须是布尔值`);
             next[key] = patch.approvals[key];
@@ -2195,7 +2215,7 @@ export function createZyLife({ store, now = Date.now, generator = null, workAdap
     // goals
     createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, syncWorkOutcome, autoSyncForSession, recoverPendingWork, listWorkLinks,
     // schedule
-    getSchedule, updateSchedule, emergencyStop, clearEmergencyStop, tick, listRuns,
+    lookupExplore, getSchedule, updateSchedule, emergencyStop, clearEmergencyStop, tick, listRuns,
   };
 }
 

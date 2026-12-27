@@ -8,6 +8,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../zy_life/zy_life_api.dart';
 import 'connection_state.dart';
+import 'hosts_state.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
 
 final zyLifeApiProvider = Provider<ZyLifeApi>((ref) {
   final client = ref.watch(activeConnectionProvider).value?.client;
@@ -81,12 +84,7 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
       if (!ref.mounted) return;
       final latest = state.value;
       if (latest == null) return;
-      state = AsyncData(
-        ZyLifeListState<T>(
-          items: [...latest.items, ...page.items],
-          nextCursor: page.nextCursor,
-        ),
-      );
+      state = AsyncData(ZyLifeListState<T>(items: [...latest.items, ...page.items], nextCursor: page.nextCursor));
     } catch (error) {
       if (!ref.mounted) return;
       final latest = state.value;
@@ -131,21 +129,18 @@ class ZyGoalsController extends ZyLifeListController<ZyGoal> {
   }
 }
 
-final zyFeedProvider =
-    AsyncNotifierProvider<ZyFeedController, ZyLifeListState<ZyFeedItem>>(
-      ZyFeedController.new,
-      retry: (_, _) => null,
-    );
-final zyIdeasProvider =
-    AsyncNotifierProvider<ZyIdeasController, ZyLifeListState<ZyIdea>>(
-      ZyIdeasController.new,
-      retry: (_, _) => null,
-    );
-final zyGoalsProvider =
-    AsyncNotifierProvider<ZyGoalsController, ZyLifeListState<ZyGoal>>(
-      ZyGoalsController.new,
-      retry: (_, _) => null,
-    );
+final zyFeedProvider = AsyncNotifierProvider<ZyFeedController, ZyLifeListState<ZyFeedItem>>(
+  ZyFeedController.new,
+  retry: (_, _) => null,
+);
+final zyIdeasProvider = AsyncNotifierProvider<ZyIdeasController, ZyLifeListState<ZyIdea>>(
+  ZyIdeasController.new,
+  retry: (_, _) => null,
+);
+final zyGoalsProvider = AsyncNotifierProvider<ZyGoalsController, ZyLifeListState<ZyGoal>>(
+  ZyGoalsController.new,
+  retry: (_, _) => null,
+);
 
 /// Mutations: talk to the host once, then refresh the affected lists.
 class ZyLifeActions {
@@ -155,10 +150,76 @@ class ZyLifeActions {
 
   ZyLifeApi get _api => _ref.read(zyLifeApiProvider);
 
-  Future<ZyExploreResult> exploreFeed() async {
-    final result = await _api.exploreFeed(requestId: newZyRequestId());
-    _ref.invalidate(zyFeedProvider);
-    return result;
+  bool _pending = false;
+  Future<ZyExploreResult> exploreFeed({Future<bool> Function(Map<String, Object?> scope)? confirm}) async {
+    if (_pending) throw const ZyLifeException('zy/running', '探索请求正在处理');
+    final api = _api;
+    final key = 'zy.feed.intent.v1.${_ref.read(activeHostProvider).id}';
+    _pending = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(key);
+      final id = saved ?? newZyRequestId();
+      void checkHost() {
+        if (!identical(api, _api)) throw const ZyLifeException('zy/recovery', '连接已切换，请回到原宿主查看');
+      }
+
+      try {
+        checkHost();
+        ZyExploreResult? result;
+        if (saved != null) {
+          result = await api.lookupExplore(id);
+          if (result == null && prefs.getString('$key.retry') != id) {
+            throw const ZyLifeException('zy/not-received', '宿主未收到上次探索，请再次点击探索');
+          }
+        }
+        if (result == null) {
+          await prefs.remove('$key.retry');
+          if (!await prefs.setString(key, id)) throw const ZyLifeException('zy/storage', '无法保存请求编号');
+          checkHost();
+          try {
+            result = await api.exploreFeed(requestId: id);
+          } on ZyLifeException catch (e) {
+            if (confirm == null || !['zy/model-authorization-required', 'zy/model-cost-unknown'].contains(e.code)) {
+              rethrow;
+            }
+            final selection = e.details?['selection'];
+            final cost = e.details?['costClass'];
+            if (selection is! Map ||
+                selection['provider'] is! String ||
+                selection['model'] is! String ||
+                !['paid', 'unknown'].contains(cost)) {
+              rethrow;
+            }
+            final scope = {
+              'provider': selection['provider'],
+              'model': selection['model'],
+              'costClass': cost,
+              'budgetUnits': 3,
+            };
+            checkHost();
+            if (!await confirm(scope)) throw const ZyLifeException('zy/declined', '已取消探索');
+            checkHost();
+            result = await api.exploreFeed(requestId: id, approval: scope);
+          }
+        }
+        await prefs.remove(key);
+        _ref.invalidate(zyFeedProvider);
+        return result;
+      } on ZyLifeException catch (e) {
+        if (e.code == 'zy/not-received') {
+          // Keep the request ID for the next explicit tap.
+          await prefs.setString('$key.retry', id);
+        } else if (e.status == 409 ||
+            e.details?['runId'] != null ||
+            ['zy/declined', 'zy/run-expired'].contains(e.code)) {
+          await prefs.remove(key);
+        }
+        rethrow;
+      }
+    } finally {
+      _pending = false;
+    }
   }
 
   Future<ZyFeedInstruction> saveFeedInstruction(String text, {int? expectedVersion}) async {

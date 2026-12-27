@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'package:dsh_app/state/zy_life_state.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:dsh_app/zy_life/zy_life_api.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -56,17 +60,19 @@ void main() {
   });
 
   test('动态列表解析、丢弃畸形条目并支持游标分页', () async {
-    host = await start(feedItems: [
-      sampleFeedItem(id: 'feed-0001', title: '第一条'),
-      sampleFeedItem(
-        id: 'feed-0002',
-        title: '更正过的旧闻',
-        verification: 'corrected',
-        freshness: 'background',
-        timeNotice: '【背景·2026-07-29】',
-      ),
-      sampleFeedItem(id: 'feed-0003', title: '第三条'),
-    ]);
+    host = await start(
+      feedItems: [
+        sampleFeedItem(id: 'feed-0001', title: '第一条'),
+        sampleFeedItem(
+          id: 'feed-0002',
+          title: '更正过的旧闻',
+          verification: 'corrected',
+          freshness: 'background',
+          timeNotice: '【背景·2026-07-29】',
+        ),
+        sampleFeedItem(id: 'feed-0003', title: '第三条'),
+      ],
+    );
     host.feedItems.add({'id': ''});
     final page = await ZyLifeApi(host.client).listFeed(limit: 2);
     expect(page.items.map((e) => e.id), ['feed-0001', 'feed-0002']);
@@ -85,11 +91,46 @@ void main() {
     host.feedListErrorStatus = 500;
     await expectLater(
       ZyLifeApi(host.client).listFeed(),
-      throwsA(isA<ZyLifeException>()
-          .having((e) => e.status, 'status', 500)
-          .having((e) => e.code, 'code', 'zy/internal')
-          .having((e) => e.message, 'message', '动态服务暂时不可用')),
+      throwsA(
+        isA<ZyLifeException>()
+            .having((e) => e.status, 'status', 500)
+            .having((e) => e.code, 'code', 'zy/internal')
+            .having((e) => e.message, 'message', '动态服务暂时不可用'),
+      ),
     );
+  });
+
+  test('lost response survives provider restart without another POST', () async {
+    SharedPreferences.setMockInitialValues({});
+    host = await start();
+    host.exploreFail = true;
+    ProviderContainer connect() =>
+        ProviderContainer(overrides: [zyLifeApiProvider.overrideWithValue(ZyLifeApi(host.client))]);
+    final first = connect();
+    await expectLater(first.read(zyLifeActionsProvider).exploreFeed(), throwsA(isA<ZyLifeException>()));
+    first.dispose();
+    final second = connect();
+    addTearDown(second.dispose);
+    final result = await second.read(zyLifeActionsProvider).exploreFeed();
+    expect(result.run.id, 'recovered');
+    expect(host.calls.map((c) => c.method), ['POST', 'GET']);
+    expect(host.calls.last.query['requestId'], host.calls.first.body?['requestId']);
+    expect(host.calls.first.body?.containsKey('authorizePaidModel'), false);
+  });
+
+  test('one-time approval sends exact model, rate class and cap', () async {
+    host = await start();
+    final api = ZyLifeApi(host.client);
+    for (final cost in ['paid', 'unknown']) {
+      final scope = {'provider': 'fixture', 'model': 'demo', 'costClass': cost, 'budgetUnits': 3};
+      await api.exploreFeed(requestId: cost, approval: scope);
+      final body = host.calls.last.body!;
+      expect(body['approvalScope'], scope);
+      expect(body['authorizeUnknownCost'], cost == 'unknown');
+      expect(body['authorizePaidModel'], true);
+      expect(body['budgetUnits'], 3);
+      expect(body.containsKey('approvedAdditionalUnits'), false);
+    }
   });
 
   test('手动探索发送幂等 requestId/maxItems 并返回新动态；冲突与失败分别映射', () async {
@@ -109,18 +150,22 @@ void main() {
     host.exploreConflict = true;
     await expectLater(
       api.exploreFeed(requestId: 'zyreq-conflict'),
-      throwsA(isA<ZyLifeException>()
-          .having((e) => e.conflict, 'conflict', isTrue)
-          .having((e) => e.code, 'code', 'zy/conflict')),
+      throwsA(
+        isA<ZyLifeException>()
+            .having((e) => e.conflict, 'conflict', isTrue)
+            .having((e) => e.code, 'code', 'zy/conflict'),
+      ),
     );
 
     host.exploreConflict = false;
     host.exploreFail = true;
     await expectLater(
       api.exploreFeed(requestId: 'zyreq-fail'),
-      throwsA(isA<ZyLifeException>()
-          .having((e) => e.code, 'code', 'zy/explore-failed')
-          .having((e) => e.message, 'message', contains('探索生成失败'))),
+      throwsA(
+        isA<ZyLifeException>()
+            .having((e) => e.code, 'code', 'zy/explore-failed')
+            .having((e) => e.message, 'message', contains('探索生成失败')),
+      ),
     );
   });
 
@@ -167,11 +212,10 @@ void main() {
   });
 
   test('点子增查与转目标，目标增查与暂停/恢复/完成', () async {
-    host = await start(ideas: [
-      sampleIdea(id: 'idea-0001', title: '已有想法'),
-    ], goals: [
-      sampleGoal(id: 'goal-0001', title: '已有目标', workTaskId: 'muse-Task1'),
-    ]);
+    host = await start(
+      ideas: [sampleIdea(id: 'idea-0001', title: '已有想法')],
+      goals: [sampleGoal(id: 'goal-0001', title: '已有目标', workTaskId: 'muse-Task1')],
+    );
     final api = ZyLifeApi(host.client);
 
     final ideas = await api.listIdeas();
@@ -209,18 +253,20 @@ void main() {
   });
 
   test('goal 字段解析：证据数、最近证据、阶段、重要标记', () async {
-    host = await start(goals: [
-      sampleGoal(
-        id: 'goal-0009',
-        title: '重要目标',
-        phase: 'paused',
-        stage: 'review',
-        important: true,
-        evidenceCount: 3,
-        latestEvidence: 'Work 复核通过',
-        nextStep: '整理结论',
-      ),
-    ]);
+    host = await start(
+      goals: [
+        sampleGoal(
+          id: 'goal-0009',
+          title: '重要目标',
+          phase: 'paused',
+          stage: 'review',
+          important: true,
+          evidenceCount: 3,
+          latestEvidence: 'Work 复核通过',
+          nextStep: '整理结论',
+        ),
+      ],
+    );
     final goal = (await ZyLifeApi(host.client).listGoals()).items.single;
     expect(goal.phase, 'paused');
     expect(goal.stage, 'review');
@@ -235,10 +281,7 @@ void main() {
     host = await start();
     final api = ZyLifeApi(host.client);
     await api.createGoal(title: '带 cookie 的请求', category: 'study', requestId: 'zyreq-cookie');
-    final raw = await host.connection.postJson('/dsh-go/v1/zy/ideas', {
-      'title': '直接请求',
-      'requestId': 'zyreq-direct',
-    });
+    final raw = await host.connection.postJson('/dsh-go/v1/zy/ideas', {'title': '直接请求', 'requestId': 'zyreq-direct'});
     expect(raw.statusCode, 201);
     expect(jsonDecode(raw.text)['idea']['title'], '直接请求');
   });

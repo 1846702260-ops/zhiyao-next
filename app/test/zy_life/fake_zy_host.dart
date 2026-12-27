@@ -86,12 +86,7 @@ Map<String, dynamic> sampleGoal({
   'source': {'kind': sourceKind},
   'evidence': [
     if (latestEvidence != null)
-      {
-        'id': 'ev-1',
-        'kind': 'owner',
-        'text': latestEvidence,
-        'at': '2026-12-26T01:10:00.000Z',
-      },
+      {'id': 'ev-1', 'kind': 'owner', 'text': latestEvidence, 'at': '2026-12-26T01:10:00.000Z'},
   ],
   'progress': {'evidenceCount': evidenceCount, 'lastEvidenceAt': '2026-12-26T01:10:00.000Z'},
   'works': [
@@ -180,11 +175,7 @@ class FakeZyHost {
   int newItemsOnExplore = 0;
   Duration? exploreDelay;
 
-  final instruction = <String, dynamic>{
-    'text': '关注阳江近期新闻与本地热点',
-    'version': 1,
-    'updatedAt': '2026-12-25T10:00:00.000Z',
-  };
+  final instruction = <String, dynamic>{'text': '关注阳江近期新闻与本地热点', 'version': 1, 'updatedAt': '2026-12-25T10:00:00.000Z'};
   final feedItems = <Map<String, dynamic>>[];
   final ideas = <Map<String, dynamic>>[];
   final goals = <Map<String, dynamic>>[];
@@ -209,12 +200,7 @@ class FakeZyHost {
       final decoded = jsonDecode(text);
       if (decoded is Map) body = Map<String, dynamic>.from(decoded);
     }
-    calls.add((
-      method: method,
-      path: path,
-      body: body,
-      query: Map<String, String>.from(request.uri.queryParameters),
-    ));
+    calls.add((method: method, path: path, body: body, query: Map<String, String>.from(request.uri.queryParameters)));
     try {
       await _route(request, method, path, body);
     } catch (error) {
@@ -227,18 +213,34 @@ class FakeZyHost {
 
   Future<void> _route(HttpRequest request, String method, String path, Map<String, dynamic>? body) async {
     const root = '/dsh-go/v1/zy';
-    if (!path.startsWith(root)) return _json(request, 404, {'v': 1, 'error': {'code': 'route-not-found', 'message': 'not found'}});
+    if (!path.startsWith(root))
+      return _json(request, 404, {
+        'v': 1,
+        'error': {'code': 'route-not-found', 'message': 'not found'},
+      });
     final sub = path.substring(root.length);
     if (sub == '' || sub == '/catalog') {
       if (catalogMissing) {
-        return _json(request, 404, {'v': 1, 'error': {'code': 'zy/route-not-found', 'message': 'not found'}});
+        return _json(request, 404, {
+          'v': 1,
+          'error': {'code': 'zy/route-not-found', 'message': 'not found'},
+        });
       }
       return _json(request, 200, {
         'v': 1,
         'contract': catalogContract,
         'capabilities': [
-          'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
-          'ideas', 'ideas-to-goal', 'goals', 'goals-evidence', 'goals-to-work', 'schedule',
+          'feed-instruction',
+          'feed-explore',
+          'feed-items',
+          'feed-feedback',
+          'feed-to-idea',
+          'ideas',
+          'ideas-to-goal',
+          'goals',
+          'goals-evidence',
+          'goals-to-work',
+          'schedule',
         ],
         'media': {'supported': false},
       });
@@ -255,11 +257,7 @@ class FakeZyHost {
         instruction['text'] = '${body?['text'] ?? ''}'.trim();
         instruction['version'] = (instruction['version'] as int) + 1;
         instruction['updatedAt'] = '2026-12-26T02:00:00.000Z';
-        return _json(request, 200, {
-          'v': 1,
-          'instruction': instruction,
-          'note': '更改已保存，将在下一版动态生效',
-        });
+        return _json(request, 200, {'v': 1, 'instruction': instruction, 'note': '更改已保存，将在下一版动态生效'});
       }
     }
     if (sub == '/feed/items' && method == 'GET') {
@@ -270,6 +268,15 @@ class FakeZyHost {
         });
       }
       return _json(request, 200, {'v': 1, ..._page(feedItems, request.uri.queryParameters)});
+    }
+    if (sub == '/feed/explore' && method == 'GET') {
+      return _json(request, 200, {
+        'v': 1,
+        'state': 'done',
+        'run': {'id': 'recovered', 'status': 'done', 'result': 'ok', 'produced': 1},
+        'items': [],
+        'deduplicated': true,
+      });
     }
     if (sub == '/feed/explore' && method == 'POST') {
       if (exploreDelay != null) await Future<void>.delayed(exploreDelay!);
@@ -299,13 +306,7 @@ class FakeZyHost {
       }
       return _json(request, 201, {
         'v': 1,
-        'run': {
-          'id': 'run-0001',
-          'result': 'ok',
-          'produced': produced.length,
-          'duplicates': 0,
-          'invalid': 0,
-        },
+        'run': {'id': 'run-0001', 'result': 'ok', 'produced': produced.length, 'duplicates': 0, 'invalid': 0},
         'items': produced,
         'deduplicated': false,
       });
@@ -315,7 +316,11 @@ class FakeZyHost {
       final id = Uri.decodeComponent(feedMatch.group(1)!);
       final action = feedMatch.group(2)!;
       final index = feedItems.indexWhere((item) => item['id'] == id);
-      if (index < 0) return _json(request, 404, {'v': 1, 'error': {'code': 'zy/not-found', 'message': '动态不存在'}});
+      if (index < 0)
+        return _json(request, 404, {
+          'v': 1,
+          'error': {'code': 'zy/not-found', 'message': '动态不存在'},
+        });
       final item = feedItems[index];
       if (action == 'feedback') {
         final status = item['status'] as Map<String, dynamic>;
@@ -366,7 +371,11 @@ class FakeZyHost {
     if (ideaMatch != null && method == 'POST') {
       final id = Uri.decodeComponent(ideaMatch.group(1)!);
       final index = ideas.indexWhere((idea) => idea['id'] == id);
-      if (index < 0) return _json(request, 404, {'v': 1, 'error': {'code': 'zy/not-found', 'message': '点子不存在'}});
+      if (index < 0)
+        return _json(request, 404, {
+          'v': 1,
+          'error': {'code': 'zy/not-found', 'message': '点子不存在'},
+        });
       final idea = ideas[index];
       _goalCounter += 1;
       final goal = sampleGoal(
@@ -408,7 +417,11 @@ class FakeZyHost {
       final id = Uri.decodeComponent(goalMatch.group(1)!);
       final action = goalMatch.group(2)!;
       final index = goals.indexWhere((goal) => goal['id'] == id);
-      if (index < 0) return _json(request, 404, {'v': 1, 'error': {'code': 'zy/not-found', 'message': '目标不存在'}});
+      if (index < 0)
+        return _json(request, 404, {
+          'v': 1,
+          'error': {'code': 'zy/not-found', 'message': '目标不存在'},
+        });
       final goal = goals[index];
       switch (action) {
         case 'pause':
@@ -421,7 +434,10 @@ class FakeZyHost {
       }
       return _json(request, 200, {'v': 1, 'goal': goal});
     }
-    return _json(request, 404, {'v': 1, 'error': {'code': 'zy/route-not-found', 'message': 'not found'}});
+    return _json(request, 404, {
+      'v': 1,
+      'error': {'code': 'zy/route-not-found', 'message': 'not found'},
+    });
   }
 
   Map<String, dynamic> _page(List<Map<String, dynamic>> all, Map<String, String> query) {
@@ -429,10 +445,7 @@ class FakeZyHost {
     final offset = int.tryParse(query['cursor'] ?? '') ?? 0;
     final end = (offset + limit).clamp(0, all.length);
     final slice = offset >= all.length ? <Map<String, dynamic>>[] : all.sublist(offset, end);
-    return {
-      'items': slice,
-      'nextCursor': end < all.length ? '$end' : null,
-    };
+    return {'items': slice, 'nextCursor': end < all.length ? '$end' : null};
   }
 
   Future<void> _json(HttpRequest request, int status, Object body) async {
@@ -485,12 +498,7 @@ class _ZyMemoryHttpClientRequest implements HttpClientRequest {
       final decoded = jsonDecode(text);
       if (decoded is Map) body = Map<String, dynamic>.from(decoded);
     }
-    host.calls.add((
-      method: method,
-      path: uri.path,
-      body: body,
-      query: Map<String, String>.from(uri.queryParameters),
-    ));
+    host.calls.add((method: method, path: uri.path, body: body, query: Map<String, String>.from(uri.queryParameters)));
     final response = _ZyMemoryResponse();
     final request = _ZyMemoryRequest(method, uri, response);
     unawaited(host._route(request, method, uri.path, body));
@@ -552,17 +560,11 @@ class _ZyMemoryResponse extends Stream<List<int>> implements HttpResponse {
     Function? onError,
     void Function()? onDone,
     bool? cancelOnError,
-  }) => Stream<List<int>>.value(_bytes).listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
+  }) => Stream<List<int>>.value(_bytes).listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
-
 
 class _ZyMemoryClientResponse extends Stream<List<int>> implements HttpClientResponse {
   _ZyMemoryClientResponse(this.source);

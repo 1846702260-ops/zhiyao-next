@@ -114,6 +114,9 @@ test('explore: validates candidates (source + evidence + whyCreated), filters lo
   assert.equal(run1.run.invalid, 2);
   assert.equal(gen.calls(), 1);
   // same requestId -> no new generator call, same run, no duplicate items
+  assert.equal((await life.lookupExplore('explore-a')).run.id,run1.run.id);
+  assert.equal((await life.lookupExplore('explore-a')).state,'done');
+  assert.equal((await life.lookupExplore('missing')).state,'absent');
   const run1Again = await life.explore({ requestId: 'explore-a' });
   assert.equal(run1Again.deduplicated, true);
   assert.equal(run1Again.run.id, run1.run.id);
@@ -1396,6 +1399,9 @@ test('growth model policy: no implicit host default, no silent switch, explicit 
   await life.updateSchedule({ growthModelSelection: { provider: 'p', model: 'unknown-m' } });
   await assert.rejects(() => life.explore({ requestId: 'g4', authorizePaidModel: true }), (e) => e.code === 'zy/model-cost-unknown');
   assert.equal(calls, 1);
+  await assert.rejects(life.explore({requestId:'wrong-scope',budgetUnits:3,authorizePaidModel:true,authorizeUnknownCost:true,
+    approvalScope:{provider:'wrong',model:'wrong',costClass:'unknown',budgetUnits:3}}),{code:'zy/approval-changed'});
+  assert.equal((await life.lookupExplore('wrong-scope')).state,'absent');
   const unknownRun = await life.explore({ requestId: 'g5', authorizePaidModel: true, authorizeUnknownCost: true });
   assert.equal(unknownRun.run.result, 'ok');
   assert.equal(genArgs.modelSelection.model, 'unknown-m');
@@ -1417,6 +1423,8 @@ test('growth model policy: no implicit host default, no silent switch, explicit 
   const tickOk = await life.tick();
   assert.equal(tickOk.ran, true);
   assert.equal(genArgs.modelSelection.model, 'paid-m');
+  await life.updateSchedule({growthModelSelection:{provider:'p',model:'unknown-m'}});
+  assert.equal((await life.getSchedule()).approvals.paidModel,false);
   // generator module must no longer read agentDefaultModel (no implicit host default)
   const src = fs.readFileSync(new URL('../bridge/dsh-go-bridge/lib/zy-life/generator.js', import.meta.url), 'utf8');
   assert.equal(src.includes("get('agentDefaultModel')"), false);

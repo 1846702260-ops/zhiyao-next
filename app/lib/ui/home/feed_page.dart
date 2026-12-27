@@ -111,20 +111,44 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     if (_exploring) return;
     setState(() => _exploring = true);
     try {
-      final result = await ref.read(zyLifeActionsProvider).exploreFeed();
+      final result = await ref
+          .read(zyLifeActionsProvider)
+          .exploreFeed(
+            confirm: (scope) async {
+              if (!mounted) return false;
+              return await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('仅授权本次探索？'),
+                      content: Text(
+                        "${scope['provider']} / ${scope['model']}\n${scope['costClass'] == 'unknown' ? '费率未知，可能产生费用' : '计量模型，可能产生费用'}。最多调用 3 次，只使用已批准额度，不追加额度。",
+                      ),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+                        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('仅本次允许')),
+                      ],
+                    ),
+                  ) ??
+                  false;
+            },
+          );
       if (!mounted) return;
       final newCount = result.items.isNotEmpty ? result.items.length : result.run.produced;
-      showZySnack(
-        context,
-        newCount > 0
-            ? context.l10n.zyFeedExploreDone(newCount)
-            : context.l10n.zyFeedExploreEmpty,
-      );
+      showZySnack(context, newCount > 0 ? context.l10n.zyFeedExploreDone(newCount) : context.l10n.zyFeedExploreEmpty);
     } on ZyLifeException catch (error) {
       if (!mounted) return;
       final l = context.l10n;
-      if (error.conflict) {
+      if (error.code == 'zy/conflict' && (error.details?['status'] != null || error.message.contains('正在运行'))) {
         showZySnack(context, l.zyFeedExploreBusy);
+      } else if (error.code.startsWith('zy/model-') ||
+          error.conflict ||
+          ['zy/running', 'zy/not-received', 'zy/declined', 'zy/recovery'].contains(error.code)) {
+        showZySnack(context, switch (error.code) {
+          'zy/model-not-configured' => '请先设置独立后台模型',
+          'zy/model-unavailable' => '后台模型不可用，请检查配置',
+          'zy/model-budget-exhausted' => '今日批准额度不足，至少需要 2 次调用',
+          _ => error.message,
+        });
       } else if (error.code == 'zy/explore-failed' || error.status == 502) {
         showZySnack(context, l.zyFeedExploreFailed(error.message));
       } else {
@@ -258,21 +282,11 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                       onOpenSource: item.sourceUrl == null
                           ? null
                           : () => unawaited(openCommunityLink(context, item.sourceUrl!)),
-                      onLike: () => _itemAction(
-                        item.id,
-                        () => actions.setFeedFeedback(item.id, 'like'),
-                      ),
-                      onDislike: () => _itemAction(
-                        item.id,
-                        () => actions.setFeedFeedback(item.id, 'dislike'),
-                      ),
+                      onLike: () => _itemAction(item.id, () => actions.setFeedFeedback(item.id, 'like')),
+                      onDislike: () => _itemAction(item.id, () => actions.setFeedFeedback(item.id, 'dislike')),
                       onToIdea: item.linkedIdeaId != null
                           ? null
-                          : () => _itemAction(
-                              item.id,
-                              () => actions.feedToIdea(item.id),
-                              done: l.zyFeedToIdeaDone,
-                            ),
+                          : () => _itemAction(item.id, () => actions.feedToIdea(item.id), done: l.zyFeedToIdeaDone),
                     ),
                 ],
               ),
@@ -337,10 +351,7 @@ class _FeedRow extends StatelessWidget {
                   ],
                   const Spacer(),
                   if (date != null)
-                    Text(
-                      communityDate(date),
-                      style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                    ),
+                    Text(communityDate(date), style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary)),
                 ],
               ),
               const SizedBox(height: 7),
@@ -358,10 +369,7 @@ class _FeedRow extends StatelessWidget {
               ],
               if (item.timeNotice != null && item.timeNotice!.trim().isNotEmpty) ...[
                 const SizedBox(height: 3),
-                Text(
-                  item.timeNotice!,
-                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                ),
+                Text(item.timeNotice!, style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary)),
               ],
               if (item.verification == 'corrected' && item.previousTitle != null) ...[
                 const SizedBox(height: 3),

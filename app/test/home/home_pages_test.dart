@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/ui/home/feed_page.dart';
 import 'package:dsh_app/ui/home/goals_page.dart';
@@ -66,6 +67,7 @@ Future<void> _resetTree(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   tearDown(_closeHost);
 
   group('动态页（zy-life 真实数据）', () {

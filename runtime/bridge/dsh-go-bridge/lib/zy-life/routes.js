@@ -171,10 +171,14 @@ export function createZyLifeRoutes(webCtx, deps) {
         }
         return methodNotAllowed(send, res, ['GET', 'HEAD', 'PUT']), true;
       }
+      if (sub === '/feed/explore' && get) {
+        send(res,200,{v:1,...await svc.lookupExplore(q('requestId'))});
+        return true;
+      }
       if (sub === '/feed/explore') {
         if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
         const body = await readJson(req);
-        const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems, authorizePaidModel: body.authorizePaidModel, authorizeUnknownCost: body.authorizeUnknownCost, approvedAdditionalUnits: body.approvedAdditionalUnits, budgetUnits: body.budgetUnits });
+        const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems, approvalScope: body.approvalScope, authorizePaidModel: body.authorizePaidModel, authorizeUnknownCost: body.authorizeUnknownCost, approvedAdditionalUnits: body.approvedAdditionalUnits, budgetUnits: body.budgetUnits });
         if (result.run?.result === 'failed') {
           fail('zy/explore-failed', 502, `探索生成失败：${result.run.error ?? '未知原因'}`, { runId: result.run.id, reason: result.run.reason });
         }

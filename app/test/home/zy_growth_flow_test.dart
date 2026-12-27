@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/ui/home/feed_page.dart';
 import 'package:dsh_app/ui/home/goals_page.dart';
@@ -48,6 +49,7 @@ class _FlowPagesState extends State<_FlowPages> {
 
 void main() {
   testWidgets('跨页闭环：手动探索 → 动态页读到 → 转点子 → 转目标 → 目标页完成', (tester) async {
+    SharedPreferences.setMockInitialValues({});
     final host = await FakeZyHost.inMemory();
     addTearDown(host.close);
     tester.view.devicePixelRatio = 1;
