@@ -84,6 +84,8 @@ jobs:
       FLUTTER_REVISION: abaf9c523780a608bd46686fd5e53740a07077f8
       FLUTTER_ARCHIVE: flutter_macos_3.47.7-stable.zip
       FLUTTER_SHA256: 17d39b000a5d0681e3f7b61a105a36f6f31dd41ab9073f625fd466f38035f901
+      LLVM_PREFIX: /usr/local/opt/llvm@22
+      LLD_BIN: /Users/runner/.rustup/toolchains/stable-x86_64-apple-darwin/lib/rustlib/x86_64-apple-darwin/bin/rust-lld
     steps:
       # ref 必须是完整 40 位 SHA：分支名会在排队期间漂移，产物就不可复现。
       - name: Validate ref is a full commit SHA
@@ -135,12 +137,21 @@ jobs:
       - name: Install the iSH build tools
         run: |
           set -euo pipefail
-          brew install llvm lld
+          # Homebrew has no Intel x86_64 bottles for llvm/lld (latest llvm 23 would build from source for hours).
+          # Use the Intel runner's preinstalled Homebrew llvm@22 clang plus the Rust toolchain's bundled LLD (named ld.lld).
+          LLVM_PREFIX=/usr/local/opt/llvm@22
+          LLD_BIN="$HOME/.rustup/toolchains/stable-x86_64-apple-darwin/lib/rustlib/x86_64-apple-darwin/bin/rust-lld"
+          test -x "$LLVM_PREFIX/bin/clang" || { echo "::error title=ish toolchain::missing preinstalled $LLVM_PREFIX/bin/clang"; exit 1; }
+          test -x "$LLD_BIN" || { echo "::error title=ish toolchain::missing Rust bundled $LLD_BIN"; exit 1; }
+          "$LLVM_PREFIX/bin/clang" --version | head -1
+          "$LLD_BIN" --version | head -1
           python3 -m venv "$RUNNER_TEMP/ish-tools"
           "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
+          mkdir -p "$RUNNER_TEMP/ish-llvm-bin"
+          ln -sf "$LLD_BIN" "$RUNNER_TEMP/ish-llvm-bin/ld.lld"
           echo "$RUNNER_TEMP/ish-tools/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/ish-llvm-bin" >> "$GITHUB_PATH"
 
       - name: Restore Flutter SDK
         id: flutter-sdk
@@ -248,6 +259,8 @@ jobs:
             echo "flutter: $(flutter --version | head -1)"
             echo "flutter_archive: $FLUTTER_ARCHIVE"
             echo "flutter_sha256: $FLUTTER_SHA256"
+            echo "ish_clang: $($LLVM_PREFIX/bin/clang --version | head -1)"
+            echo "ish_lld: $($LLD_BIN --version | head -1)"
             echo "expected_sha: $EXPECTED_SHA"
             echo "actual_sha: $(git rev-parse HEAD)"
           } | tee build/zhiyao/intel-toolchain.txt
