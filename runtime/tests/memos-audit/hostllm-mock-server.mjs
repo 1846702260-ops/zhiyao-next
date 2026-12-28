@@ -15,6 +15,8 @@ const args = Object.fromEntries(process.argv.slice(2).map((arg) => {
 const port = Number(args.port || 18995);
 const out = args.out || '/tmp/hostllm-mock.jsonl';
 const auxDelayMs = Number(args['aux-delay-ms'] || process.env.HOSTLLM_AUX_DELAY_MS || 0);
+const mainText = args['main-text'] || 'OK';
+const watchTokens = (args['watch-tokens'] || '').split(',').map((token) => token.trim()).filter(Boolean);
 mkdirSync(path.dirname(out), { recursive: true });
 
 function markersOf(text) {
@@ -46,6 +48,8 @@ const server = createServer(async (request, response) => {
     hasSessionHeader: typeof header === 'string' && header.length > 0,
     sessionHeader: typeof header === 'string' ? header : null,
     toolsCount: hasTools ? body.tools.length : 0,
+    hasMemosContext: messageText.includes('<memos_context>'),
+    watchedTokens: watchTokens.filter((token) => messageText.includes(token)),
     status: 0,
   };
   if (request.url !== '/v1/chat/completions') {
@@ -65,7 +69,7 @@ const server = createServer(async (request, response) => {
   record.status = 200;
   appendFileSync(out, `${JSON.stringify(record)}\n`);
   response.writeHead(200, { 'content-type': 'text/event-stream' });
-  const content = mode === 'main' ? 'OK' : '{"ranked":[1,2,3],"sufficient":true}';
+  const content = mode === 'main' ? mainText : '{"ranked":[1,2,3],"sufficient":true}';
   for (const choice of [
     { delta: { role: 'assistant', content }, finish_reason: null },
     { delta: {}, finish_reason: 'stop' },

@@ -1,0 +1,46 @@
+{
+  "mode": "lightweight",
+  "tasks": 4,
+  "ok_turns": 4,
+  "turn_duration_ms": [
+    1188,
+    328,
+    248,
+    271
+  ],
+  "turn_p50": 328,
+  "turn_p95": 1188,
+  "retrieval_totalMs": [
+    610,
+    99,
+    32,
+    55
+  ],
+  "retrieval_p50": 99,
+  "retrieval_p95": 610,
+  "peak_rss_bytes": 563703808,
+  "rss_samples": 40,
+  "cpu_seconds": 5.499653,
+  "cpu_avg_pct": 30.24,
+  "wall_seconds": 18.19,
+  "disk_before_bytes": 5206705,
+  "disk_after_bytes": 5337777,
+  "disk_delta_bytes": 131072,
+  "peak_disk_bytes": 5337777,
+  "background_model_calls": 8,
+  "background_calls_per_task": 2.0,
+  "background_ops": {
+    "('retrieval.filter', 200)": 4,
+    "('capture.summarize', 200)": 4
+  },
+  "background_prompt_tokens_est": 6811,
+  "background_completion_tokens_est": 80,
+  "background_total_tokens_est": 6891,
+  "tokens_per_task_est": 1722.8,
+  "episode_closes": [
+    200,
+    200,
+    200,
+    200
+  ]
+}

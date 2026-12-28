@@ -87,6 +87,10 @@ async function handle(webCtx, req, res, peer) {
   if (peer?.principal?.kind !== 'owner') return send(res, 403, { v: 1, error: { code: 'forbidden', message: 'owner only' } });
   const url = new URL(req.url, 'http://127.0.0.1');
   const controller = webCtx.get?.('sessionController');
+  if (req.method === 'GET' && url.pathname === '/memos-audit/stats') {
+    const memory = process.memoryUsage();
+    return send(res, 200, { v: 1, ok: true, now: Date.now(), rss: memory.rss, heapUsed: memory.heapUsed, external: memory.external, cpuUsage: process.cpuUsage(), uptimeSec: process.uptime() });
+  }
   if (!controller || typeof controller.create !== 'function' || typeof controller.prompt !== 'function') {
     return send(res, 503, { v: 1, error: { code: 'session-controller-unavailable', message: 'sessionController unavailable' } });
   }

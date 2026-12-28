@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "durationMs": 1116,
+  "error": null,
+  "recallSources": [
+    "user",
+    "runtime-context",
+    "skill-catalog",
+    "time-context"
+  ],
+  "recallHasFact": true
+}

@@ -169,3 +169,12 @@ MemOS `config.yaml`：embedding `local / Xenova/all-MiniLM-L6-v2`，llm provider
 retrieval-filter/capture aux 带对各自会话的 header、无跨会话串身份、重启与超时回退保持正常。
 该改动需更新上游三条测试断言，**未改正式源码/配置，未部署**；确切文件、副作用、回滚、
 缺失 tarball 恢复提醒见 `HOSTLLM-REPORT.md` 与 `evidence/hostllm-*`。
+
+## 7. 补充（2026-12-28 夜）：完整记忆模式 + 独立学习模型候选
+
+按主人确认“完整模式加独立”，隔离验证了 `lightweightMemory.enabled:false` 的 L1/L2/L3/skill
+完整链、独立 `openai_compatible` provider（`fallbackToHost:false`、不借 DSH route）、
+暂停/恢复、重启、断网/429/超时安全降级、主模型切换不改 MemOS 路由、轻量/完整同批性能采样，
+并对比 2.0.22（与已装 2.0.16 功能文件相同、不修 hostLLM；建议保持已装版本）。
+生产零改动；配置模板、正式切换/回滚与证据见 `FULLMODE-REPORT.md`、
+`fullmode-config.template.yaml` 与 `evidence/fullmode-*`。

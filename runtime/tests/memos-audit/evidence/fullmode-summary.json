@@ -1,0 +1,701 @@
+{
+  "snapshotAt": "2026-12-28T15:47:06Z",
+  "runtime": {
+    "dsh": "0.3.0-rc.4",
+    "memosPackage": "@memtensor/memos-local-plugin@2.0.16-beta.1",
+    "memosIndependentProvider": true,
+    "independentProvider": "openai_compatible",
+    "independentModel": "synthetic-independent",
+    "fallbackToHost": false,
+    "hostLlmEnabled": false,
+    "apiKeyInjection": "__memos_secret__ -> LLM_API_KEY env (dummy test key only)"
+  },
+  "versionComparison22": {
+    "installedVersion": "2.0.16-beta.1",
+    "comparedVersion": "2.0.22",
+    "tarballSha512": "sha512-Bkc8IEwNUpHbHrxD3g1GLDU7GPG57etpvocF+HGtdP1CRImpxjPBfuj8vZJXJ79gG+JKLTYWzOOIXVpAIT61Tg==",
+    "shasum": "0ec621a83bce88c174da84c0cf0640c1e524ef1f",
+    "npmEngines": {
+      "node": ">=22.0.0"
+    },
+    "tagCommit": "6ad3d6f3f057fe78e0824fa0782667a02900439d",
+    "fileCountProd": 881,
+    "fileCount22": 879,
+    "onlyInProd": [
+      "node_modules/.bin/tsx",
+      "node_modules/.bin/uuid",
+      "node_modules/.bin/yaml"
+    ],
+    "onlyIn22": [
+      "telemetry.credentials.json"
+    ],
+    "changed": [
+      "adapters/hermes/plugin.yaml",
+      "package.json"
+    ],
+    "identicalRelevant": true,
+    "hostIssueFixedIn22": false,
+    "conclusion": "2.0.22 与已装 2.0.16-beta.1 的 core/viewer/adapter 文件完全相同，只多 telemetry.credentials.json、版本字符串与 hermes plugin.yaml；DSH host-llm 省略 sessionId 的问题在 2.0.22 仍未修。推荐保持已装 2.0.16-beta.1，不因版本号升级；若主人要求版本号升级，可用已校验 npm tarball（新 integrity，不假称原锁）并做受控快照/回滚。"
+  },
+  "full16": {
+    "db": {
+      "traces": 24,
+      "episodes": 24,
+      "policies": [
+        [
+          "Ops backup runbook",
+          "active",
+          20
+        ],
+        [
+          "合成策略 synthetic_full_policy",
+          "active",
+          24
+        ]
+      ],
+      "skills": [
+        [
+          "synthetic_full_skill",
+          "active",
+          0,
+          0,
+          0.639889376
+        ]
+      ],
+      "worldModels": [
+        [
+          "合成世界模型 synthetic_full_world",
+          0.9500000000000002
+        ]
+      ]
+    },
+    "chainOps": {
+      "('session.intent.classify', 200)": 9,
+      "('capture.summarize', 200)": 9,
+      "('reward.reward.r_human.v3', 200)": 7,
+      "('l2.l2.induction.v2', 200)": 5,
+      "('skill.crystallize', 200)": 8,
+      "('l3.abstraction.v2', 200)": 1
+    },
+    "restartReadbackFreshRequest": [
+      {
+        "mode": "main",
+        "hasMemosContext": true,
+        "watchedTokens": [
+          "synthetic_full_world"
+        ],
+        "markers": [
+          "FRESH1"
+        ]
+      },
+      {
+        "mode": "aux",
+        "hasMemosContext": false,
+        "watchedTokens": [],
+        "markers": [
+          "FRESH1"
+        ]
+      }
+    ],
+    "routeSwitchMemOSOps": [
+      {
+        "op": "retrieval.filter",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "session.intent.classify",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "capture.summarize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "reward.reward.r_human.v3",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "l2.l2.induction.v2",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH",
+          "AUDIT_MAIN:POLICY_B3",
+          "AUDIT_MAIN:POLICY_B4"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH",
+          "AUDIT_MAIN:POLICY_B3"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH",
+          "AUDIT_MAIN:POLICY_B3"
+        ]
+      },
+      {
+        "op": "l2.l2.induction.v2",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH",
+          "AUDIT_MAIN:POLICY_B3"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:PERF_F3",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "l2.l2.induction.v2",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:PERF_F3",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:PERF_F3",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      }
+    ],
+    "routeSwitchHostRows": [
+      {
+        "mode": "main",
+        "model": "deepseek-v4.1-flash-plain",
+        "status": 200,
+        "markers": [
+          "ROUTE_SWITCH"
+        ],
+        "hasMemosContext": true
+      },
+      {
+        "mode": "aux",
+        "model": "deepseek-v4.1-flash-plain",
+        "status": 200,
+        "markers": [
+          "ROUTE_SWITCH"
+        ],
+        "hasMemosContext": false
+      }
+    ]
+  },
+  "full22": {
+    "db": {
+      "traces": 29,
+      "episodes": 29,
+      "policies": [
+        [
+          "Ops backup runbook",
+          "active",
+          23
+        ],
+        [
+          "合成策略 synthetic_full_policy",
+          "active",
+          27
+        ]
+      ],
+      "skills": [
+        [
+          "synthetic_full_skill",
+          "active",
+          0,
+          0,
+          0.6751002922666667
+        ]
+      ],
+      "worldModels": [
+        [
+          "合成世界模型 synthetic_full_world",
+          1.0
+        ]
+      ]
+    },
+    "importedProbeVisibleAfterRestart": true,
+    "failureTrace": [
+      [
+        "合成失败样本 SAT_FAIL：SAT_FAIL 任务执行失败可用于负向学习",
+        -0.39,
+        0.0
+      ]
+    ],
+    "failureOps": [
+      {
+        "op": "session.intent.classify",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT_FAIL"
+        ],
+        "model": "synthetic-independent"
+      },
+      {
+        "op": "capture.summarize",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT_FAIL"
+        ],
+        "model": "synthetic-independent"
+      },
+      {
+        "op": "reward.reward.r_human.v3",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT_FAIL"
+        ],
+        "model": "synthetic-independent"
+      }
+    ],
+    "compatOps": [
+      {
+        "op": "capture.summarize",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:V2022_1"
+        ],
+        "model": "synthetic-independent"
+      },
+      {
+        "op": "capture.summarize",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:V2022_2"
+        ],
+        "model": "synthetic-independent"
+      },
+      {
+        "op": "capture.summarize",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:V2022_3"
+        ],
+        "model": "synthetic-independent"
+      }
+    ],
+    "note": "2.0.22 在同一 rc.4 隔离宿主加载复制 DB，读取既有 L1/L2/L3/skill，运行会话/捕获/hooks、原生 import+rebuild、重启 readback，并在 full 模式跑负向样本；未重跑完整正向 L1→L2→L3→skill 链（adapter/core 与 2.0.16 文件相同）；自动 recall 在 2.0.22 复制轻量配置下未观测注入，不因此声称 2.0.22 正向召回已验。"
+  },
+  "pauseResume": {
+    "pauseTurn": {
+      "ok": true,
+      "sessionId": "session-429550d4-e7d6-44ee-938e-1fb6acfdce38",
+      "durationMs": 827,
+      "error": null
+    },
+    "resumeTurn": {
+      "ok": true,
+      "sessionId": "session-95565ba3-c278-47f4-917b-5f2e8631022e",
+      "durationMs": 1332,
+      "error": null
+    },
+    "pauseOverview": "traces14 episodes14 skills1 policies2 world1; only capture.summarize op; lightweight_mode.enabled logged",
+    "resumeOverview": "traces15 episodes15; reward/L2/skill ops resumed; counts preserved",
+    "control": "native PATCH /api/v1/config {\"algorithm\":{\"lightweightMemory\":{\"enabled\":true/false}}} + host restart; Viewer exposes inverse toggle memory self-evolution; no dedicated pause flag; LLM timeout/retry config separate"
+  },
+  "offlineQuotaTimeout": {
+    "offline": {
+      "ok": true,
+      "durationMs": 129,
+      "sessionId": "session-32124560-b1ca-4a5b-8d69-164de3764276",
+      "error": null
+    },
+    "recover": {
+      "ok": true,
+      "sessionId": "session-0a57bd8f-83d5-4507-9449-60624931bfcc",
+      "durationMs": 129,
+      "error": null
+    },
+    "quota429": {
+      "ok": true,
+      "sessionId": "session-fcfa17d9-138d-4650-821a-e12b55b1e457",
+      "durationMs": 128,
+      "error": null
+    },
+    "timeout_slowBackground": {
+      "ok": true,
+      "sessionId": "session-7941282e-dda6-4740-a4b9-f2b7379011da",
+      "durationMs": 451,
+      "error": null,
+      "wallMs": 504
+    },
+    "timeout_provider1000ms": {
+      "ok": true,
+      "sessionId": "session-1524741c-abba-4d48-a485-6237586e69c1",
+      "durationMs": 1191,
+      "error": null,
+      "wallMs": 1253
+    },
+    "notes": "offline: independent provider killed, turn ok 129ms, only L1 traces grew, policies2/world1/skills1 unchanged, health lastError fetch failed; 429: turn ok, ops logged 429, counts unchanged; slow background delay 2500ms with recallTimeout 1000ms: turn ok 451ms, capture completed 3.3s background; provider timeout 1000ms: turn ok 1191ms, background score/l2/l3 logs timed out/aborted, counts unchanged, no fallback to host because hostLlmEnabled=false + fallbackToHost=false"
+  },
+  "routeSwitch": {
+    "hostModel": "plain-test/deepseek-v4.1-flash-plain",
+    "memosOpsOnIndependent": [
+      {
+        "op": "retrieval.filter",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "session.intent.classify",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "capture.summarize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "reward.reward.r_human.v3",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "l2.l2.induction.v2",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH",
+          "AUDIT_MAIN:POLICY_B3",
+          "AUDIT_MAIN:POLICY_B4"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH",
+          "AUDIT_MAIN:POLICY_B3"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH",
+          "AUDIT_MAIN:POLICY_B3"
+        ]
+      },
+      {
+        "op": "l2.l2.induction.v2",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH",
+          "AUDIT_MAIN:POLICY_B3"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:PERF_F3",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "l2.l2.induction.v2",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:PERF_F3",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      },
+      {
+        "op": "skill.crystallize",
+        "model": "synthetic-independent",
+        "status": 200,
+        "markers": [
+          "AUDIT_MAIN:SAT2",
+          "AUDIT_MAIN:RECOVER1",
+          "AUDIT_MAIN:PERF_F1",
+          "AUDIT_MAIN:PERF_F3",
+          "AUDIT_MAIN:FRESH1",
+          "AUDIT_MAIN:ROUTE_SWITCH"
+        ]
+      }
+    ],
+    "hostRowsOnHostMock": [
+      {
+        "mode": "main",
+        "model": "deepseek-v4.1-flash-plain",
+        "status": 200,
+        "markers": [
+          "ROUTE_SWITCH"
+        ],
+        "hasMemosContext": true
+      },
+      {
+        "mode": "aux",
+        "model": "deepseek-v4.1-flash-plain",
+        "status": 200,
+        "markers": [
+          "ROUTE_SWITCH"
+        ],
+        "hasMemosContext": false
+      }
+    ],
+    "conclusion": "Changing DSH main model only changes DSH host mock model; MemOS requests remain synthetic-independent to independent endpoint; host request still injects memos_context"
+  },
+  "perf": {
+    "note": "n=4 synthetic tasks each; mock local provider, all success; time includes DSH+MemOS+ONNX local; small sample, not production SLI; disk delta noisy; no system available-memory stop triggered (process RSS peak ~0.51-0.56GB incl DSH/ONNX, not a memory cap)",
+    "full": {
+      "mode": "full",
+      "tasks": 4,
+      "ok_turns": 4,
+      "turn_duration_ms": [
+        673,
+        260,
+        150,
+        136
+      ],
+      "turn_p50": 260,
+      "turn_p95": 673,
+      "retrieval_totalMs": [
+        65,
+        48,
+        16,
+        19
+      ],
+      "retrieval_p50": 48,
+      "retrieval_p95": 65,
+      "peak_rss_bytes": 513470464,
+      "rss_samples": 40,
+      "cpu_seconds": 4.650576,
+      "cpu_avg_pct": 26.79,
+      "wall_seconds": 17.36,
+      "disk_before_bytes": 5178034,
+      "disk_after_bytes": 5206706,
+      "disk_delta_bytes": 28672,
+      "peak_disk_bytes": 5206706,
+      "background_model_calls": 32,
+      "background_calls_per_task": 8.0,
+      "background_ops": {
+        "('session.intent.classify', 200)": 4,
+        "('capture.summarize', 200)": 4,
+        "('reward.reward.r_human.v3', 200)": 4,
+        "('l2.l2.induction.v2', 200)": 8,
+        "('skill.crystallize', 200)": 9,
+        "('retrieval.filter', 200)": 3
+      },
+      "background_prompt_tokens_est": 32157,
+      "background_completion_tokens_est": 2176,
+      "background_total_tokens_est": 34333,
+      "tokens_per_task_est": 8583.2,
+      "episode_closes": [
+        200,
+        200,
+        200,
+        200
+      ]
+    },
+    "light": {
+      "mode": "lightweight",
+      "tasks": 4,
+      "ok_turns": 4,
+      "turn_duration_ms": [
+        1188,
+        328,
+        248,
+        271
+      ],
+      "turn_p50": 328,
+      "turn_p95": 1188,
+      "retrieval_totalMs": [
+        610,
+        99,
+        32,
+        55
+      ],
+      "retrieval_p50": 99,
+      "retrieval_p95": 610,
+      "peak_rss_bytes": 563703808,
+      "rss_samples": 40,
+      "cpu_seconds": 5.499653,
+      "cpu_avg_pct": 30.24,
+      "wall_seconds": 18.19,
+      "disk_before_bytes": 5206705,
+      "disk_after_bytes": 5337777,
+      "disk_delta_bytes": 131072,
+      "peak_disk_bytes": 5337777,
+      "background_model_calls": 8,
+      "background_calls_per_task": 2.0,
+      "background_ops": {
+        "('retrieval.filter', 200)": 4,
+        "('capture.summarize', 200)": 4
+      },
+      "background_prompt_tokens_est": 6811,
+      "background_completion_tokens_est": 80,
+      "background_total_tokens_est": 6891,
+      "tokens_per_task_est": 1722.8,
+      "episode_closes": [
+        200,
+        200,
+        200,
+        200
+      ]
+    }
+  },
+  "tarballRecovery": {
+    "lockTarballPresent": false,
+    "sourceMatchesInstalled": true,
+    "repackIntegrityWarning": "repacked tarball not guaranteed to match original lock integrity; snapshot current installed + source manifest, verify or update lock only with owner approval",
+    "recommendation": "keep installed 2.0.16-beta.1; if future install needed use current installed tree/source snapshot or verified 2.0.22 tarball with new integrity, never claim old lock"
+  },
+  "productionUntouched": {
+    "formal3081_3080_18816": "not modified",
+    "formalMemOSVersion": "2.0.16-beta.1",
+    "formalOwner": "deepseek-harness/zy-ec012",
+    "formalLightweightCounts": "38 pipeline.ready / 149 lightweight capture (prior E report)",
+    "formalHistory": "149 private traces / 64 sessions retained; no full learning/deploy executed"
+  }
+}

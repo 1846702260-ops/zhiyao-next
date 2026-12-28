@@ -1,0 +1,4 @@
+{"ts":"2026-12-28T15:35:02.855Z","path":"/v1/chat/completions","model":"synthetic-independent","op":"session.intent.classify","markers":["AUDIT_MAIN:QUOTA1"],"hasAuth":true,"authOk":true,"promptChars":1187,"status":429,"responseJsonMode":true}
+{"ts":"2026-12-28T15:35:03.186Z","path":"/v1/chat/completions","model":"synthetic-independent","op":"session.intent.classify","markers":["AUDIT_MAIN:QUOTA1"],"hasAuth":true,"authOk":true,"promptChars":1187,"status":429,"responseJsonMode":true}
+{"ts":"2026-12-28T15:35:03.200Z","path":"/v1/chat/completions","model":"synthetic-independent","op":"capture.summarize","markers":["AUDIT_MAIN:QUOTA1"],"hasAuth":true,"authOk":true,"promptChars":967,"status":429,"responseJsonMode":true}
+{"ts":"2026-12-28T15:35:03.546Z","path":"/v1/chat/completions","model":"synthetic-independent","op":"capture.summarize","markers":["AUDIT_MAIN:QUOTA1"],"hasAuth":true,"authOk":true,"promptChars":967,"status":429,"responseJsonMode":true}

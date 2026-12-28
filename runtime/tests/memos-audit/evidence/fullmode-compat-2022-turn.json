@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "sessionId": "session-5dcda4e4-f79a-4d75-8966-5b15abbb3aa2",
+  "durationMs": 845,
+  "error": null,
+  "recallSources": [
+    "user",
+    "runtime-context",
+    "skill-catalog",
+    "time-context"
+  ]
+}
