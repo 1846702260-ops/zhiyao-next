@@ -1,85 +1,54 @@
-# 目标长期自主推进 — 验证摘要与缺口（脱敏）
+# 目标长期自主推进 — 复审修正与真实隔离验证摘要（脱敏）
 
-> 对应任务：#133 GPT 任务书（comment 8145869862）。
-> 分支 `d/zy-goal-autonomy`，固定基线 `5c6f5ed44c78455e94502fa04d3d1bcf03157885`（B23）。
-> 本分支提交：`2bcbde92b`（纯规划校验/验收/公平调度引擎模块 `goal-engine.js`）、`253e3d53d`（服务接线、可信闭环、撤回/预算/调度、客户端 Goals 接线、测试、契约 §18）、本文件提交（见 `git log`）。
-> 本轮**未新增真实模型调用/付费授权**，未启动隔离宿主做真实 E2E，未打包/部署，未触碰 3080/3081。
-> 契约细节见 `docs/zy-life-contract-v1.md` §18（与 §4 旧描述冲突处以 §18 为准）。
+> 对应：GPT 复审 [8148421735](https://github.com/1846702260-ops/zhiyao-workspace/issues/133#issuecomment-8148421735)、补充验收增量 [8149891755](https://github.com/1846702260-ops/zhiyao-workspace/issues/133#issuecomment-8149891755)。
+> 分支 `d/zy-goal-autonomy`，固定基线 B23 `5c6f5ed44c78455e94502fa04d3d1bcf03157885`。
+> 提交：`2bcbde92b`（纯引擎）、`253e3d53d`（服务/客户端接线与测试）、`c319310d2`（首版验证文档）、**`e55014512`（本轮复审修正：交付核验/政策适配/可配置预算/S10 幂等/S12 分页/l10n，20 文件 +1949/-181）**、本文件提交（见 `git log`）。
+> 本轮 0 新增真实模型调用/付费授权；未改动正式 3080/3081、未发包部署、未触碰 C/E 分支；真实宿主验证全部使用隔离前缀副本、独立 DSH_HOME、端口 3095 与**免费合成回环模型**（非真实模型质量实测）。
 
-## 1. 改动范围
+## 1. 复审修正（对应 GPT 5 条）
 
-| 模块 | 文件 | 内容 |
+| GPT 要求 | 实现 | 测试/证据 |
 |---|---|---|
-| 纯引擎 | `runtime/bridge/dsh-go-bridge/lib/zy-life/goal-engine.js` | `zy-goal-autonomy/1` 协议、规划器 payload/输出解析与结构校验（step/replan/wait/blocked/done、能力白名单、owner 目标 URL、危险动作审批、replan/步骤上限）、原生步骤结果判定（completed + 非空 summary + 修订绑定才 verified）、确定性目标验收、到期判断/少评估优先公平选择、宿主规划器适配 `createGoalPlanner` |
-| 服务接线 | `runtime/bridge/dsh-go-bridge/lib/zy-life/service.js` | `goalView` 透出 `autonomy`；`updateGoalAutonomy`（enable/pause/resume/disable/revoke + expectedPolicyVersion 409 + 撤回取消在途任务）；`dispatchGoalStep`/`reconcileGoalAutonomySteps`/`runGoalAutonomy`/`settleGoalRunInDoc`；`applyGoalNativeOutcomeInDoc` 步骤投影与 provenance；`tick` 单槽公平轮转与无到期不空转；`syncWorkOutcome`/`recoverPendingWork` 对账 |
-| 存储 | `runtime/bridge/dsh-go-bridge/lib/zy-life/store.js` | `schedule.goals{enabled,lastGoalId}` 默认关、`kinds.goals`；旧文档归一化兼容 |
-| 适配器 | `runtime/bridge/dsh-go-bridge/lib/zy-life/work-adapter.js` | `nativeWorkRequestId` 支持稳定 `stepId`（无 stepId 输出与旧版逐字节一致）；`acceptedScope='owner-confirmed-autonomy-policy'`；`cancelWork` 经 `sessionController.cancel`（查不到会话返回 `cancelled:false`，不伪称） |
-| 路由/入口 | `runtime/bridge/dsh-go-bridge/lib/zy-life/routes.js`、`lib/index.js` | `/goals/:id/autonomy`、`/goals/:id/owner-note`；`/work-outcome` 外部一律 400 `zy/owner-note-only`；注入 `goalPlanner` |
-| 后端测试 | `runtime/tests/goal-engine.test.mjs`（既有）、`runtime/tests/goal-autonomy.test.mjs`（新增）、`runtime/tests/zy-life.test.mjs`（适配新边界） | 协议校验 5 项；端到端 4 项（多步普通目标、重要目标、跟踪 wait、模糊/失败 replan→needs_owner→改内容暂停→撤回取消+迟到结果）；旧测试对外部 auto/伪结果/非 owner 证据被拒 + owner 手动完成 `owner-manual` |
-| 客户端 | `app/lib/zy_life/zy_life_api.dart`、`app/lib/state/zy_life_state.dart`、`app/lib/ui/home/goals_page.dart` | `ZyGoal` 解析 `autonomy{enabled,state,autoComplete,policyVersion,blockedReason}`；`updateGoalAutonomy` API/状态层；Goals 页自主状态标签与“开启自主（可勾选允许普通目标自动完成）/暂停自主/恢复自主/撤回授权”弹窗接线 |
-| 客户端测试 | `app/test/home/home_pages_test.dart`、`app/test/zy_life/fake_zy_host.dart` | FakeZyHost 支持 `/goals/:id/autonomy`（含 409 stale）；新增 widget 用例覆盖状态展示、开启（autoComplete/expectedPolicyVersion 载荷）、暂停/恢复/撤回 |
+| 1) 真实 rc.4 原生闭环（真实 HTTP + native Work 2–3 步、重放同 ID、不同步不同 ID、取消/迟到、真实 `createGoalPlanner prepareCall/stream`） | 独立前缀副本 `run/goal-autonomy/prefix`（复制自已装 B23 rc.4）、独立 `dsh-home`/`budget-dir`/overlay、端口 3095；合成回环 OpenAI provider `zy-loopback/scripted-goal`（免费路由，`zy-budget-synth.mjs`）；真实宿主各槽真实重启 + 模拟时钟偏移；`routes.js serviceFor` 修复漏转发 `goalPlanner/goalVerifier/goalPolicy/deliverableReader` | `run/goal-autonomy/e2e-real-evidence-final.json`（10/10 断言通过）、`e2e-real-evidence.json`、`host-p2-feed.log`..`host-p3-done.log`、`host-p4-verify.log`..`host-p6-after-revoke.log`、`mock-llm.log`；§2 |
+| 2) 三日加速 + 三次真实服务重启（未知受理对账、不重复派发、跨午夜账本、wait/pause/resume/revoke、Feed/Ideas 公平） | 编排器每槽真实启停宿主进程（本轮 ≥12 次真实宿主启动/重启，跨 2026-12-28→12-30/31 三个本地日）；每槽前按持久 `schedule.nextRunAt` 计算偏移；每次重启用持久 `state.json` 校验 taskIds/links/runs 不重复；`reconcileGoalAutonomySteps` 对账 `submitting` 链路并挂靠既有原生任务不重派 | 真实：`run-0001..0009` 主流程（4 次 planner run + 1 次 verify run + Feed 槽轮转失败），`runsToday` 跨日滚账（`2026-12-28`→`2026-12-30`→`2026-12-31`）；重启前后 completed goal/taskIds/3 links/file sha 不变；单测 `goal-autonomy.test.mjs`「reconcile unknown admission」`attached=1` 且 adapter.creates 仍为 1 |
+| 3) 成果验证不能只有非空摘要（机械只读证据 / 语义审验、反例、不要求简单任务额外调用） | `nativeVerification` 与 `deliverableVerification` 分离；file-* / summary-citations 机械检查（真实只读文件字节/内容/sha 与 citation 计数）；`files` 步骤强制 file-* checks；非 files 可选语义 verifier（同一后台模型，独立 `trigger='verify'` 计费 1 单位），pass 必须逐项 pass + `evidenceQuote` 为真实摘要字面子串，否则 `verdict-ungrounded`→unknown；伪造/错误文件/空文件/非空但失败摘要反例 | 真实：step1 机械 `summary-citations`、step2 语义（`run-0005 trigger=verify verify-passed`，grounded）、step3 文件机械（真实文件 `workspace/report/ocr-compare.md` 152 bytes，sha256 `c8666dc8…`，含「结论 A」「结论 B」）；单测 `goal-engine.test.mjs` 机械反例/语义 grounding、`goal-autonomy.test.mjs` 交付反例（缺失/错误/正确文件、伪造引文 unknown、无额外调用） |
+| 4) 避免过度限制（关键词只提示、站点前缀授权、可插拔 policy、预算上限可配置、不宣称完成、l10n） | `goal-policy.js` 可插拔 adapter：`登录/账号/上传` 仅 `riskHints`，只读「查询账号状态」可执行；真正副作用动词仍需 `needsOwnerApproval`；`https://host/*` 站点前缀授权（仍拒绝越界）；能力由适配器 `supportedCapabilities` 动态形成；`limits{maxSteps,maxReplans}` 经 `/autonomy` 配置，达限 `needs_owner`（`step-budget-reached`/`replan-budget-reached`），`resume` 可调高继续，不完成目标；新增文案进入 `parts/growth_{zh,en}.arb` + gen 产物 + 刷新 `tooling/ios/ec09-l10n.sha256` | 单测：policy adapter 关键词/副作用/前缀/limits 校验；`goal-autonomy.test.mjs` 预算达限→owner 调高→完成；`home_pages_test.dart` 12/12 与 `zy_life_api_test.dart`（合计 25/25）；`dart analyze` 0 新增问题（仅 2 条既有 material deprecation info） |
+| 5) 一次真实回执（SHA、协议/日志证据、回归、兼容/C 冲突、未验项） | 本文件 + 回执；兼容：原有 `work-outcome` 外部拒绝、重放同 ID、owner-manual、旧 `o:` 游标解码；与 C 边界：未改 C 分支/权限真源，前瞻 policy adapter 接口 `/autonomy` 可后续接入 C 统一策略 | 见 §2/§3/§4 |
 
-## 2. 关键边界与对应证据
+## 2. 真实 rc.4 隔离宿主 E2E（合成模型选择，非质量实测）
 
-| # | 要求 | 实现与测试证据 |
-|---|---|---|
-| 1 | 外部不能伪造目标 Work 结果/终态 | `routes.js` `/goals/:id/work-outcome` 固定 400 `zy/owner-note-only`；`service.js recordWorkOutcome` 同样拒绝；`/evidence` 非 `kind=owner` 400；`/owner-note` 以 owner 证据写入 `provenance{verifiedBy:'owner'}`。`zy-life.test.mjs` 外部伪造/非 owner 证据断言 |
-| 2 | 自动完成只能内部可信执行 | 外部 `/complete actor=auto` 403 `zy/auto-complete-internal-only`；`completeGoalTrustedAutoInDoc` 仅由 planner `done` + `assessGoalAcceptance` 调用；普通目标写 `completedBy='auto' / mode='auto-verified' / verifiedBy='native-adapter'`；主人手动写 `completedBy='owner' / mode='owner-manual' / verifiedBy='owner'`。`goal-autonomy.test.mjs` 1/2 |
-| 3 | 多步目标不被单步提前完成 | 步骤原生 verified 后只回 `idle` + `nextEvaluateAt=now`，等下一次规划；只有 planner 明确 `done` 才验收/收口。测试 1：3 步 + 第 4 次 `done` 才完成；步骤 1 后仍 active |
-| 4 | 重要目标永不自动完成 | `assessGoalAcceptance` 检查 `important/requiresOwnerConfirm`；重要目标在 `done` 后进入 `needs_owner / owner-confirm-required` 并停评估；之后 tick 不再派工。测试 2 |
-| 5 | 跟踪/等待不消耗 | `wait` 设置 `nextEvaluateAt`（支持 `waitUntil/retryAfterMinutes`）；未到期 tick 不调规划器、不建任务、不写运行/账本；新原生结果才追加真实证据。测试 3 |
-| 6 | 失败重规划、受阻、退回主人输入 | 原生 failed → 步骤 failed + `blocked` + 递增失败退避（`autonomyBackoffMs`）；退避前调度槽不调用；到期 `replan` 把旧未完成步骤 `superseded` + `replanReason`，新步骤独立 `nativeRequestId`；planner `blocked(needsOwner)` → `waiting-owner` 且 `nextEvaluateAt=null`；主人 `evidence` 唤醒 idle（不重置政策）。测试 4 |
-| 7 | 目标被修改需重新审批 | `goalContentHash` 覆盖 `title/description/category/nextStep/important/requiresOwnerConfirm/proposal` 绑定；`updateGoal` 修改这些字段时策略暂停 `goal-updated-reapproval-required` 且 `policyVersion+1`；`resume` 重新确认。测试 4（描述修改 + important 修改）。避免“重要目标被静默降级” |
-| 8 | 撤回与在途任务取消、迟到结果不推进 | `revoke` 标 in-flight 步骤 `policy_revoked`、策略停用，经 `cancelWork` 请求原生取消并写 `cancelResult`；撤回后到达的原生 completed 只记 `lateNativeResult`，目标保持 active/revoked，后续 tick 0 调用。测试 4 |
-| 9 | 原生结果单调与 provenance | `applyGoalNativeOutcomeInDoc` 比较修订（旧/同版冲突 `staleIgnored`，严格更新记 `revised + outcomeRevisions`）；每次真实终态证据带 `provenance{verifiedBy:'native-adapter',taskId,status,nativeRevision,nativeUpdatedAt,...}`；`goal-engine.test.mjs` 覆盖；真实回读入口 `syncWorkOutcome`（`zy-life.test.mjs`） |
-| 10 | 调度/预算/模型授权 | `schedule.goals.enabled` 默认关；`tick` Feed/Ideas/Goals 同槽轮转与 `lastGoalId` 轮转；每次规划先免费 reconcile；无到期推进 `nextRunAt` 且零调用；规划调用严格 `modelInspector` + `approvals`（paid/unknown），先预留 1 单位再按实际 calls 结算，失败/拒绝有 reason；中途策略/模型/授权变化 discard；测试 1 断言 4 次规划各 1 单位、runsToday 4、workCostNote 不称免费 |
-| 11 | 客户端接线 | Goals 页标签 + 开启/暂停/恢复/撤回按钮，请求带 `expectedPolicyVersion`，stale/失败按既有错误提示；`home_pages_test.dart` 新增用例通过 |
-| 12 | 旧数据/旧行为兼容 | `store.normalizeDoc` 为 `goals/kinds.goals` 补默认值；`nativeWorkRequestId` 无 stepId 逐字节不变；`zy-life`/`zy-life-public`/`zy-ideas`/`chat-standard-work-ideas` 回归通过 |
+环境：`run/goal-autonomy/`（独立目录，不入库；`prefix/` 为已装 `~/.local/dsh-app-b23-5c6f5ed44` 的隔离副本；`dsh-home/profiles/zy-core-b` 独立 profile：默认模型 `zy-loopback/scripted-goal`、默认权限 `workspace-write`；`overlay-goal.yml` 指向本分支 bridge；Node `24.22.3`；端口 3095；MemOS 独立 `memos-goal`；budget 插件仅授权合成路由为 free；`mock-llm.mjs` 本地回环实现 OpenAI chat-completions SSE：目标规划/语义验收/原生 research/standard Work 文件写入/companion）。
 
-## 3. 验证结果（本机，脱敏）
+主流程（目标 `goal-0001`「整理 OCR 工具对照并交付报告」）：
 
-### 3.1 后端单测/回归
-- 目标相关 6 文件：`node --test runtime/tests/{goal-engine,goal-autonomy,zy-life,zy-life-public,zy-ideas,chat-standard-work-ideas}.test.mjs` → **96 tests：92 pass / 4 skipped / 0 fail**
-  - `goal-engine.test.mjs` 5/5；`goal-autonomy.test.mjs` 4/4；`zy-life.test.mjs` 43/43；`zy-ideas.test.mjs` 20/20；`chat-standard-work-ideas.test.mjs` 8/8；`zy-life-public.test.mjs` 16（12 pass / 4 skip，跳过项均为该文件既有 `ZY_FEED_LIVE` 门控 live 用例）。
-- Chat-Control / Muse 定向：`chat-control-{intent,native,review}` + `muse-{check,control,isolation,progress,tasks-bridge}` → **全部通过（64 pass / 1 skip / 0 fail）**；同批命令中的 `schedule-authorization.test.mjs`、`schedule-native-lifecycle.test.mjs` 在加载期因本机未提供 `DSH_PREFIX` 隔离 0.3 运行时直接退出（`DSH_PREFIX must name an isolated 0.3 runtime`），属宿主环境门控，未改动这两个测试/对应宿主 fixture。
-- 语法检查：`node --check` 通过（`goal-engine.js`、`service.js` 等）。
+| 步骤 | 原生任务 ID / requestId / native revision | 原生结果与交付核验 | 证据/运行 |
+|---|---|---|---|
+| step-0001 research | `muse-ksYRssPK2AMRrpGDLwmxtQ` / `zylife-goal-goal-0001-df3ad332-s1e3cf952` / rev 18 | completed；`summary-citations` mechanical passed；`verification.source=native-adapter+mechanical` | evidence `ev-1` provenance `native-adapter`；run-0002 planner 1 单位；work-sync 重放 `deduplicated:true` 证据仍 1 条 |
+| step-0002 research + 语义验收 | `muse-72K82DPFiKf-KLsqlUCmmg` / `…-s3bd4a1be` / rev 18 | completed；semantic verifier `pass` 且引文逐字来自真实摘要；`source=native-adapter+semantic-verifier` | `run-0005 goals/verify ok verify-passed` 独立预留/结算 1 模型单位；evidence `ev-2` |
+| step-0003 standard Work 文件交付 | `muse-phTwm_Pn-5rpwRMvq3_zZC` / `…-s2cff0aaa` / rev 25 | completed；真实工作区文件 `workspace/report/ocr-compare.md`（152 bytes，sha256 `c8666dc86adbc089e2f4cf7c61ffc41dcad0cea880135d7f80b3f3dd1b7e577e`，含「结论 A」「结论 B」）；`file-exists` + `file-contains` mechanical passed | `run-0007` planner；evidence `ev-3` provenance `native-adapter`；`work-standard` 模型两次调用（tool_calls write → 完成摘要） |
+| done | — | 第 4 次 planner `done` 后确定性验收：3/3 verified + criteria + autoComplete + 非重要 + active → 内部完成 `completedBy=auto`, `completion.mode=auto-verified`, `verifiedBy=native-adapter` | `run-0009 goals/schedule ok completed-auto`；3 步 taskId/requestId 互不相同；3 条 work evidence 均 `native-adapter` |
 
-### 3.2 客户端
-- `flutter test --no-pub test/home/home_pages_test.dart` → **12/12 pass**（含新增“目标自主推进”用例：标签、开启弹窗勾选 autoComplete、请求体 `action/autoComplete/expectedPolicyVersion`、暂停/恢复/撤回确认与状态刷新）。
-- `dart analyze` 改动 5 个 Dart 文件 → **0 新增问题**；仅余 2 条既有 `package:flutter/material.dart` deprecation info（`goals_page.dart`、`home_pages_test.dart` 原 import）。
-- 环境说明：本机 `flutter pub get --offline` 可用（复用了本地 pub 缓存与既有 `sqlite3` 原生库缓存），测试字体经 `DSH_TEST_FONT_DIR` 指向本机 `tools/test-fonts`；工具自动改写的 `pubspec.lock` 与 windows 生成文件已还原，未纳入提交。
+调度/重启/跨日：`p1-feed`（Feed 槽轮转失败不饿死 Goals）→ `p1-step1` → `p2-feed`（跨到新模拟日）→ `p2-step2`（语义验收+跨日账本 `runsToday` 重置计数/累计模型单位）→ `p3-feed` → `p3-step3` → `p3-feed2` → `p3-done`；**每个调度槽均真实重启宿主进程**，共保留 8 个主流程宿主进程日志 + 收尾 4 次重启（`e2e-real-evidence-final.json.restartsInScript=4`），跨 2026-12-28/12-30/12-31（Asia/Shanghai）三个本地日。每次重启后 `goal.phase=completed`、3 个 taskId、3 条 work-link、3 条 evidence、文件 sha 均保持不变（`p4RestartVerify` 断言通过）；无重复派发。
 
-### 3.3 真实模型 / 宿主调用
-- **0 次真实模型调用、0 新增付费授权**；本轮所有规划器输出为测试脚本桩（注入 `goalPlanner`），原生 Work 为合成适配器（协议形状与真实 `getWork/createWork/cancelWork` 一致）；未启动 3090/3091/3080/3081，未做真实隔离宿主 E2E。
+收尾（`finish-rest.mjs` / `finish-p6.mjs`，10/10 断言通过）：
+- **公平轮转**：开启 `ideas.enabled=true` 后 `rotation` = `ideas(generator-error, run-0012)` → `goals(step goal-0002, run-0013)` → `feed(generator-error, run-0014)`；Feed/Ideas/Goals 均获得槽位且 Goals 未被饿死。
+- **撤回取消 + 迟到结果**：goal-0002 在途步骤 `muse-D5KxiHjvQPj-gNDWzBBxqU` 被 `POST /autonomy {action:"revoke"}` 撤回：`cancellations=[{taskId,cancelled:true,sessionId:session-a12e9647-e4f5-4a34-9bf6-ac341090bc63}]`；步骤 `status=policy_revoked`、`verification.verified=false`；原生任务实际被中止，迟到结果仅记 `lateNativeResult={status:"failed",summary:"已中止（user）",nativeRevision:11}`；goal-0002 保持 `phase=active, autonomy.state=revoked`、evidence 1 条、1 个 link；后续槽位不再重评/重派。
 
-## 4. 缺口与未验证（如实）
+可复跑：`run/goal-autonomy/{phase0-setup.mjs,orchestrate-e2e.mjs,finish-rest.mjs,finish-p6.mjs}`（仅读取本机隔离副本与本目录；不含任何 token/私钥入仓；`prefix` 副本 862M 不入库）。
 
-1. **无真实模型/真实原生 Work 端到端实跑**：`createGoalPlanner` 经 `webCtx.llm.prepareCall/stream` 的真实后台模型调用、真实模型输出的 JSON 解析质量、真实原生 Work 派发/完成/取消（含 `sessionController.cancel` 的真实行为）均未在隔离宿主实测；本轮仅由纯引擎单测 + 合成协议适配测试覆盖。真实模型规划费用无法给出实测账单（`growthModel.workCostNote` 已声明 Work 成本独立计量、不称免费）。
-2. **验收是状态/结构核验，不是内容 grader**：步骤 `verified=true` 的条件是“原生任务 completed + 非空 summary + 原生修订/更新时间绑定”；`criteria` 会写入步骤并传给原生 Work，但不会自动判定 summary 是否真正满足 criteria。目标自动完成还需要规划器明确 `done` + 全部步骤原生 verified + 有验收标准 + 显式 `autoComplete` + 非重要目标；重要目标永不自动完成。若要更强的内容级验收，需要额外复核/评分环节（本轮未实现）。
-3. **未做多日自然运行**：步骤完成后回到 `idle`，下一次规划在后续调度槽（受 `intervalMinutes`/窗口/预算约束）触发，不保证连续即时推进；长期推进、跨日账本、多目标公平轮转、自然节假日/急停组合仅单测覆盖。
-4. **客户端/真机未验**：仅 Flutter widget 测试（内存 FakeZyHost），未在真实宿主 App TLS / Android / iOS 真机运行；未打包、未发布、未部署；未改动 3080/3081。新增自主按钮未补英文 l10n（沿用该页中文文案现状）。
-5. **其他边界**：单进程内 `goalFlight` 单飞 + 现有 store 单写者假设，多进程并发未覆盖；每目标步骤上限 12（非 superseded）/replan 上限 3；策略重审批覆盖 title/description/category/nextStep/important/requiresOwnerConfirm 与 proposal 绑定（stage 不触发重审批；证据追加不触发）；`cancelWork` 依赖 muse 任务索引查到 `work.sessionId`，查不到时如实返回 `cancelled:false, reason:'task-session-unknown'`。
+## 3. 自动化回归（本机）
 
-## 5. 复跑方式
+- 后端目标相关 6 文件：`goal-engine(8) + goal-autonomy(9) + zy-life(43) + zy-life-public(16, 其中4个既有 ZY_FEED_LIVE skip) + zy-ideas(20) + chat-standard-work-ideas(8)` → **104 tests：100 pass / 4 skipped / 0 fail**。
+  - 新增/更新：`goal-engine.test.mjs`（政策/checks/机械/语义 grounding/wildcard/预算 3 项新增）；`goal-autonomy.test.mjs` 9 项（原 4 项 + 交付机械反例 + 语义反例/metering + 可配置预算 + S10 幂等/S12 锚点 + 未知受理对账）；`zy-ideas.test.mjs` frozen replay 断言按 S10 更新（同参重放去重、异 Chat 同键 409）。
+- Chat-Control / Muse 定向 8 文件：**65 tests：64 pass / 1 skip / 0 fail**（`schedule-authorization`/`schedule-native-lifecycle` 两项环境门控 live 仍未在本机跑，需 `DSH_PREFIX` 隔离 0.3 运行时；与本轮无关）。
+- 客户端：`flutter test --no-pub test/home/home_pages_test.dart test/zy_life/zy_life_api_test.dart` → **25/25 pass**；`dart analyze` 改动 5 个 Dart 文件 → **0 新增问题**（仅 2 条既有 `package:flutter/material.dart` deprecation info）。`tool/l10n_merge.py` 生成 114 parts/11557 keys，`tooling/ios/ec09-l10n.sha256` 已按 5 个生成文件刷新。
+- 语法：`node --check` 通过 `index.js`/`goal-engine.js`/`goal-policy.js`/`deliverable-reader.js`/`routes.js`/`service.js`。
 
-```bash
-cd zy-core-d-01/goal-autonomy
-node --test runtime/tests/goal-engine.test.mjs runtime/tests/goal-autonomy.test.mjs \
-  runtime/tests/zy-life.test.mjs runtime/tests/zy-life-public.test.mjs \
-  runtime/tests/zy-ideas.test.mjs runtime/tests/chat-standard-work-ideas.test.mjs
-node --test runtime/tests/chat-control-intent.test.mjs runtime/tests/chat-control-native.test.mjs \
-  runtime/tests/chat-control-review.test.mjs runtime/tests/muse-check.test.mjs \
-  runtime/tests/muse-control.test.mjs runtime/tests/muse-isolation.test.mjs \
-  runtime/tests/muse-progress.test.mjs runtime/tests/muse-tasks-bridge.test.mjs
+## 4. S05 / S10 / S12 边界与未验项（如实）
 
-cd app
-export PATH=<flutter-sdk>/bin:$PATH
-# 首次可离线取依赖（完成后注意还原 pubspec.lock 等自动生成文件）：
-flutter pub get --offline
-env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY NO_PROXY=127.0.0.1,localhost \
-  DSH_TEST_FONT_DIR=<本机测试字体目录> flutter test --no-pub test/home/home_pages_test.dart
-dart analyze lib/zy_life/zy_life_api.dart lib/state/zy_life_state.dart lib/ui/home/goals_page.dart \
-  test/home/home_pages_test.dart test/zy_life/fake_zy_host.dart
-```
-
-回滚：本分支为独立提交，`git revert` 即可；旧 `state.json` 无 `autonomy` 字段时目标按无自主策略处理，旧客户端忽略新增字段。
+- **S10（本分支已做）**：Goals/Ideas 主要 `requestId` 入口统一 `claimIdem`（kind+canonical hash+resource），同键跨操作/实体/参数 409 `zy/idempotency-conflict`，同体复用；`retry` 控制位不纳入哈希保留未确认重试；反例覆盖 `createIdea→createGoal`、`feedback(more→not-interested)`、`ideaToGoal` 不同 idea/不同 title、同参重放、`to-work` 异 Chat 同键 409。`work-outcome`/`idea-owner-note` 也做 kind/参数冲突校验；保留旧 `o:` 游标解码。
+- **S12（本分支已做）**：服务端锚点游标（动态前插不重复、删除锚点回退 offset）+ 列表 `pageVersion`；客户端 `_generation`/API 身份/游标一致性校验 + 按 ID 合并去重（Feed/Ideas/Goals）；`zy_life_state.dart` 分析 0 issue。延迟 A→B 主机、刷新并发分页等端到端 UI 反例未全部新增 Flutter 用例（现有 home/api 测试通过），列为待补测试项。
+- **S05（不在本分支）**：多子任务 identity 属 Chat P0 分支 `d/b23-chat-receipt-fix`（`muse-tasks.js`/`control.js` 等）；本分支按 GPT“保持各已授权分支独立”未抢改，也未修改 C 分支/共享权限真源。
+- **真实模型/真机/部署**：E2E 使用本地合成回环模型（`zy-loopback/scripted-goal`）验证真实宿主协议、真实原生任务与真实文件/取消路径，**不是真实模型质量/费用实测**；未调用 `antdigital-maas` 等付费模型、未新增付费授权；未打包/未部署/未改 3080/3081；真机 App TLS/多日自然运行仍为主人后验。
+- **验证边界**：隔离前缀为已装 B23 rc.4 副本，未按锁重新构建/未重跑 `verify_candidate.py`；主流程证据来自持久化 `state.json`、`runs run-0001..0009`、保留的 p2/p3 宿主日志与最终证据 JSON（一次重跑覆盖了 p1 阶段日志，但 state/最终证据为同一真实流程产物）；语义验收只在无机械 checks 的非 files 步骤触发，`files` 步骤强制 file-* 机械核验；语义判定基于原生摘要/复核状态，不读取未声明的任意文件内容；内容级语义 grader 仍为后续增强项。
+- **其它限制**：单进程 `goalFlight` 单飞；语义验收/规划共用后台 `growthModelSelection`（独立 verify run 记账）；达限等待主人调高 `limits`；`mock-llm.mjs`/隔离配置仅存本机 `run/goal-autonomy`，不入库。
