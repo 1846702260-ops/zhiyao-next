@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "package": "@memtensor/memos-local-plugin",
+  "version": "2.0.16-beta.1",
+  "engine": "0.3.0-rc.4",
+  "sourceFiles": [
+    {
+      "path": "adapters/deepseek-harness/bridge.ts",
+      "beforeSha256": "9494d02cd94a2f27d833127252d21fe6f6c83ebd01b0033df2b33e859df90bcb",
+      "afterSha256": "7664f814c9012d5cbbf1e5c85c53c69043466cb0a1a81d6a7a8b9e980ede7739"
+    },
+    {
+      "path": "adapters/deepseek-harness/index.ts",
+      "beforeSha256": "2767650da5936121a34f85046b06a57d5d825180e30e4b148312bf266afbccff",
+      "afterSha256": "81c37205cf990ff0ca69aa0c8a9247cffe748f7f404e65012443e84fa469a345"
+    },
+    {
+      "path": "adapters/deepseek-harness/tools.ts",
+      "beforeSha256": "53e4e872dfcd3b912b5fc36cae11cf30aa66a390bd5ff0bc6507b2bbf6a2dd9a",
+      "afterSha256": "c8da6c1d7f4441db39de1d9ae5ba3f0dd5ce437bb1fa0ee989a4838cce7df7df"
+    },
+    {
+      "path": "agent-contract/memory-core.ts",
+      "beforeSha256": "1d99ad1be75195a00b698d029996cde2c490b7d788f63f2a90290cfa294b6e51",
+      "afterSha256": "29e5d2660ab09c257fd7ef02a0ac7e3b49855989774c0460bfbc8138da6e24bd"
+    },
+    {
+      "path": "core/pipeline/memory-core.ts",
+      "beforeSha256": "7cc56a0aa4bb4424d08b9e863c9e04116da13b1b8530e09815e15490efcc29db",
+      "afterSha256": "205993ed66ee2dc927623ab3d287ddd005a6623277da56221738a4ecc9ec9a03"
+    },
+    {
+      "path": "core/skill/eligibility.ts",
+      "beforeSha256": "1cd4c03da05955b2c5ef85dbe87304d669eebeedebf8ea54983a3149cae99f7e",
+      "afterSha256": "d57341c8b9afcda76a5e893761db0838fd1df3df8c3ec93c7d41682fbce1730d"
+    },
+    {
+      "path": "core/skill/lifecycle.ts",
+      "beforeSha256": "8da7cd7dc3d9d9d1de27e88dae61ddcc6fede8eff093e5c0866db1d063826ad6",
+      "afterSha256": "e7dd293665e1ccacf0012af405b256b7f02a3c604a7fccde6bbe1755b88475a2"
+    },
+    {
+      "path": "core/skill/skill.ts",
+      "beforeSha256": "fc33d8513fefe33cb4d0f5bda5729e6fbb353760c7c332cbefeb46d4defddbe7",
+      "afterSha256": "d78ab466cdaab209d8c906e09b198eafb3170339067926bb88ed789d6ae18e59"
+    },
+    {
+      "path": "core/skill/subscriber.ts",
+      "beforeSha256": "f42616e4d6de2aadaec99909d365f7bb72831575a1c9b7a9af61745ec046a819",
+      "afterSha256": "85804d60df703d03a17cba272a7eb0ebdc9819c5aa6bcb069cb255772fd93951"
+    },
+    {
+      "path": "core/storage/repos/skill_trials.ts",
+      "beforeSha256": "eb16392efc49065732f8ac0eadf705c6e15b9ae3fcae26e1bf5f08d2f9817547",
+      "afterSha256": "dfa79c5735fdda0d8b366f159944a79399cc515b65ad2706e79153df9610110d"
+    },
+    {
+      "path": "core/storage/repos/skills.ts",
+      "beforeSha256": "2e5d90a23d71d1618c48a14bdc1951f77eba49c792c334bb0bd8906e4e3b46bc",
+      "afterSha256": "8436a2c40c52f3b46269622943e17e2a395bd6370feaf08a0c7ef4c266d5325f"
+    },
+    {
+      "path": "tests/unit/adapters/deepseek-harness-bridge.test.ts",
+      "beforeSha256": "6855a9a3989d9d93f58be2db27825dba17158d58b94f3b01006212aafb600c37",
+      "afterSha256": "3e0ae1e0fb3ab2ddbbcd07309e961fac00012623b2755b19cf7ba506d939b46c"
+    },
+    {
+      "path": "tests/unit/adapters/deepseek-harness-tools.test.ts",
+      "beforeSha256": "5a2839bb59c008e82f835ee50bf8eac38c94961e127d6a384a119d64c5a13325",
+      "afterSha256": "aca11ae42933d0b4f0f5e6fd5c540097093c3a10fbd4695be28844dc5b28d42e"
+    },
+    {
+      "path": "tests/unit/adapters/deepseek-harness-viewer.test.ts",
+      "beforeSha256": "24a387b8aa21305fc88c0604593e9c82213d4555ffe377256a306085c9f62903",
+      "afterSha256": "a20df8253e504b6db4a90118172d76c18bdef0fef571f57feed1beab2a511c62"
+    },
+    {
+      "path": "tests/unit/pipeline/memory-core.test.ts",
+      "beforeSha256": "c427cf6db2efb9ab071c7a8f6c589dc12777aea3e230ed6d65c177cb4fd524a5",
+      "afterSha256": "e92ca55c02d3c934d29491ddc4ca1bd345b107f93ad6193b4d81703b37e8f329"
+    },
+    {
+      "path": "tests/unit/skill/eligibility.test.ts",
+      "beforeSha256": "7829a49638c1e8c723530c5936c74fffed6630974dd1df041fb068af3adc4ae8",
+      "afterSha256": "5c53c2abac350af645c9dcb50aa06cc214b9816954cf0942fb85bb9c29b1bf27"
+    },
+    {
+      "path": "tests/unit/skill/lifecycle.test.ts",
+      "beforeSha256": "8c1038d985ed8b3955065ad3abb4adbca167f8bf2cfea19f7c385f088aa166d2",
+      "afterSha256": "3c8927bb121691bb1627277af504bc53801a396fd46222982a40c1a86502015e"
+    },
+    {
+      "path": "tests/unit/skill/skill.integration.test.ts",
+      "beforeSha256": "80dce2b4654ecb8116c6587f6b8496d586f248a4c98f7d29acc997f2647a5179",
+      "afterSha256": "6e1c9c9cac9ac9e9d49e09f2ebabe4d18bda48acdfae42f78aa5139bf4d98a68"
+    }
+  ],
+  "runtimeFiles": [
+    {
+      "path": "dist/adapters/deepseek-harness/bridge.d.ts",
+      "beforeSha256": "07b3d3ba0e167fcae0099c582250f007511ea14b6724072b451b135cc39d3ddb",
+      "afterSha256": "13eec60001344398118d116a89fbd3de3057321cfe03bc7df98b89839bf3cc21"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/bridge.js",
+      "beforeSha256": "6ee2f36f0a37988b8e132891ec2df1568c9ffbb2dc7ca3e167aec1dbe5e309c5",
+      "afterSha256": "53806cca632c92aa0eabd7c446ee183c037142730f1e02260418f07d757df521"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/index.js",
+      "beforeSha256": "70be22e49c58480d68962126692b53ba0ee48fdc3742dffb94fcdb34b9c7705c",
+      "afterSha256": "e118c0b65cb9c5d4bf5bceb2b792e518b5f9fefa3e56a021ef0a2495c5653360"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/tools.d.ts",
+      "beforeSha256": "6c932e52a31d7b58ad84a7279b7a9f636a1f68441e68d497edd0de3a0fabd713",
+      "afterSha256": "da5391869fe02bbd860ce32839e96812e8d35b998f4dfdf8130265bf4aacd516"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/tools.js",
+      "beforeSha256": "70c2c6fc61f5e06307bd412f0b23554ace66256ccc05bb177a346d1af29a44a4",
+      "afterSha256": "3ef748976d9b26973af6aa738195d0b2508992327702dc6f6bf7946b54754ffe"
+    },
+    {
+      "path": "dist/agent-contract/memory-core.d.ts",
+      "beforeSha256": "fe07f72977a96db47cff85c9df0a342877188cae5453b1a7816232ee1883a2b2",
+      "afterSha256": "d68ca8988c608a22286ba8070f693d7e41b88b5b1acff4aca8b582d6bc736590"
+    },
+    {
+      "path": "dist/core/pipeline/memory-core.js",
+      "beforeSha256": "588fe25c4c215b2343302e2c5f3e10d879fea7f2bc9a2c4e370e0b4656b57f4d",
+      "afterSha256": "16ed106ddeb6e144c5b2db44f9acf8de123227ea879a5d02e07cf9e14905e239"
+    },
+    {
+      "path": "dist/core/skill/eligibility.js",
+      "beforeSha256": "1fddb6e282111ca651bf41909c450ea65c0ae03afbfc7ce566aa3be9481244df",
+      "afterSha256": "0d6dfa823ed7daab94dcd8e18f2fa59940767cf97f61689d62fa08ae27007460"
+    },
+    {
+      "path": "dist/core/skill/lifecycle.js",
+      "beforeSha256": "61adfde5b46f24d20b9eb5dbf89f0f57b8a0ccfdb4fa9cc76d44deaf54f25a4c",
+      "afterSha256": "c93afad5b6c77b6a0c0862af7ff72228198a43e5bf828e9a78c8f37d9cb0b781"
+    },
+    {
+      "path": "dist/core/skill/skill.js",
+      "beforeSha256": "4d9580084448df3e24f94ae7dbe29314a985e1a4fb5524b2d27922f6c3cfcd98",
+      "afterSha256": "8a409465d0a9163d1a152197c4dea4f02440d79bce2c1772bcfa85dfc196be0e"
+    },
+    {
+      "path": "dist/core/skill/subscriber.js",
+      "beforeSha256": "331177e82f2760113597ff8faa6caee09ec633e8eff896e5fc6f3f5bfb568072",
+      "afterSha256": "b3ada454d4f4935bdc43b6b132689e99cd2a77d50f55e4efd222263ef416e7ba"
+    },
+    {
+      "path": "dist/core/storage/repos/skill_trials.d.ts",
+      "beforeSha256": "d4ae8a6f0c683a3593f7b9ef8a036707d358a3e58aaaea4b3debd589a7103e8a",
+      "afterSha256": "f0f60d11f3ed0cd1070085e1281c68911e02a6dfab820894c4019c30f6d5ab0d"
+    },
+    {
+      "path": "dist/core/storage/repos/skill_trials.js",
+      "beforeSha256": "18036ccaecb2df9cfcce736c2db76d04d660516cfa19b503f740048a80d67abf",
+      "afterSha256": "d5cc77ead7703c7b60919c09d3b0b8884331736d1c3ec18c9e2d682a60cf2e8e"
+    },
+    {
+      "path": "dist/core/storage/repos/skills.js",
+      "beforeSha256": "f18ba8f486416b9dfa92de76f020ef7a90cdf518426faf1a5906f2208f981a42",
+      "afterSha256": "a714bb297335db22df447885b40879c26e7a7ab33314defc175bf4e67bf781e4"
+    }
+  ]
+}

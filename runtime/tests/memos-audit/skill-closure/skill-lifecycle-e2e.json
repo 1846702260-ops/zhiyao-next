@@ -1,0 +1,605 @@
+{
+  "package": "2.0.16-beta.1",
+  "dshVersion": "0.3.0-rc.4",
+  "patched": true,
+  "checks": [
+    {
+      "name": "real startup recovery made no host model calls",
+      "ok": true,
+      "detail": {
+        "before": 2,
+        "after": 2
+      }
+    },
+    {
+      "name": "native full-mode recovery crystallized skill as candidate before trial",
+      "ok": true,
+      "detail": {
+        "id": "sk_c30vrm7vj50w",
+        "status": "candidate",
+        "version": 1,
+        "eta": 0.6537499999999999,
+        "trials_attempted": 0,
+        "trials_passed": 0,
+        "usage_count": 0,
+        "owner_profile_id": "astra-skill-audit",
+        "guideSha256": "c1f73c990b899cfc2fcbef3a4000eee88d30f7d925a105c6019b2d191963ce9d",
+        "procedureSha256": "408f1c0c719be49ff34cd2c2b6760ee21ea16ffeadafc0da7a504cd2a2986cfc"
+      }
+    },
+    {
+      "name": "two real native calls in first turn",
+      "ok": true,
+      "detail": {
+        "session": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+        "durationMs": 619,
+        "calls": [
+          {
+            "id": "call_1798477380219_0",
+            "name": "memos_skill_get"
+          },
+          {
+            "id": "call_1798477380219_1",
+            "name": "memos_skill_get"
+          }
+        ],
+        "traceRows": [
+          {
+            "id": "tr_rns55fnms61k",
+            "episode_id": "ep_173hytqdcvge",
+            "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+            "turn_id": 1798477379843,
+            "traceToolIds": []
+          },
+          {
+            "id": "tr_r6vv2nf54ddm",
+            "episode_id": "ep_173hytqdcvge",
+            "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+            "turn_id": 1798477379843,
+            "traceToolIds": [
+              "call_1798477380219_1"
+            ]
+          },
+          {
+            "id": "tr_98avqt3he99k",
+            "episode_id": "ep_173hytqdcvge",
+            "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+            "turn_id": 1798477379843,
+            "traceToolIds": [
+              "call_1798477380219_0"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "first-turn trial bound once to real captured episode",
+      "ok": true,
+      "detail": {
+        "firstEpisodes": [
+          "ep_173hytqdcvge"
+        ],
+        "matchingTrials": 1,
+        "trialCount": 1
+      }
+    },
+    {
+      "name": "real startup recovery made no host model calls",
+      "ok": true,
+      "detail": {
+        "before": 5,
+        "after": 5
+      }
+    },
+    {
+      "name": "actual reward resolves first trial and promotes active without content drift",
+      "ok": true,
+      "detail": {
+        "id": "sk_c30vrm7vj50w",
+        "status": "active",
+        "version": 1,
+        "eta": 0.826875,
+        "trials_attempted": 1,
+        "trials_passed": 1,
+        "usage_count": 2,
+        "owner_profile_id": "astra-skill-audit",
+        "guideSha256": "c1f73c990b899cfc2fcbef3a4000eee88d30f7d925a105c6019b2d191963ce9d",
+        "procedureSha256": "408f1c0c719be49ff34cd2c2b6760ee21ea16ffeadafc0da7a504cd2a2986cfc"
+      }
+    },
+    {
+      "name": "restart does not re-resolve closed trial or duplicate learning",
+      "ok": true,
+      "detail": {
+        "main": [
+          5,
+          5
+        ],
+        "aux": [
+          22,
+          22
+        ],
+        "snapshotEqual": true
+      }
+    },
+    {
+      "name": "separate native tool turn captures distinct episode",
+      "ok": true,
+      "detail": {
+        "session": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+        "durationMs": 830,
+        "calls": [
+          {
+            "id": "call_1798477389179_0",
+            "name": "memos_skill_get"
+          }
+        ],
+        "traceRows": [
+          {
+            "id": "tr_5h7amfvbdvgk",
+            "episode_id": "ep_6bwm4bk7p0ba",
+            "session_id": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+            "turn_id": 1798477388473,
+            "traceToolIds": []
+          },
+          {
+            "id": "tr_pz98by4yd9b9",
+            "episode_id": "ep_6bwm4bk7p0ba",
+            "session_id": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+            "turn_id": 1798477388473,
+            "traceToolIds": [
+              "call_1798477389179_0"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "real startup recovery made no host model calls",
+      "ok": true,
+      "detail": {
+        "before": 8,
+        "after": 8
+      }
+    },
+    {
+      "name": "same-content L2 stats update preserves active/version and counts real second feedback",
+      "ok": true,
+      "detail": {
+        "id": "sk_c30vrm7vj50w",
+        "status": "active",
+        "version": 1,
+        "eta": 0.8845833333333334,
+        "trials_attempted": 2,
+        "trials_passed": 2,
+        "usage_count": 3,
+        "owner_profile_id": "astra-skill-audit",
+        "guideSha256": "c1f73c990b899cfc2fcbef3a4000eee88d30f7d925a105c6019b2d191963ce9d",
+        "procedureSha256": "408f1c0c719be49ff34cd2c2b6760ee21ea16ffeadafc0da7a504cd2a2986cfc"
+      }
+    },
+    {
+      "name": "L2 support/gain updated while guide and procedure bytes stayed identical",
+      "ok": true,
+      "detail": {
+        "policySnapshots": [
+          [
+            {
+              "id": "po_vvsa2rk9nv80",
+              "status": "active",
+              "support": 1,
+              "gain": 0.3074999999999999
+            }
+          ],
+          [
+            {
+              "id": "po_vvsa2rk9nv80",
+              "status": "active",
+              "support": 4,
+              "gain": 0.3021561877971193
+            }
+          ],
+          [
+            {
+              "id": "po_vvsa2rk9nv80",
+              "status": "active",
+              "support": 6,
+              "gain": 0.2991557219553401
+            }
+          ]
+        ],
+        "guide": "c1f73c990b899cfc2fcbef3a4000eee88d30f7d925a105c6019b2d191963ce9d",
+        "procedure": "408f1c0c719be49ff34cd2c2b6760ee21ea16ffeadafc0da7a504cd2a2986cfc"
+      }
+    },
+    {
+      "name": "resolved evidence retains exact episode, native trace turn timestamp, skill version, real call and reward",
+      "ok": true,
+      "detail": [
+        {
+          "skill_id": "sk_c30vrm7vj50w",
+          "episode_id": "ep_173hytqdcvge",
+          "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+          "turn_id": 1798477379843,
+          "tool_call_id": "call_1798477380219_0",
+          "status": "pass",
+          "owner_profile_id": "astra-skill-audit",
+          "evidence": {
+            "source": "reward.updated",
+            "skillVersion": 1,
+            "episodeId": "ep_173hytqdcvge",
+            "rTask": 0.8074999999999999
+          }
+        },
+        {
+          "skill_id": "sk_c30vrm7vj50w",
+          "episode_id": "ep_6bwm4bk7p0ba",
+          "session_id": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+          "turn_id": 1798477388473,
+          "tool_call_id": "call_1798477389179_0",
+          "status": "pass",
+          "owner_profile_id": "astra-skill-audit",
+          "evidence": {
+            "source": "reward.updated",
+            "skillVersion": 1,
+            "episodeId": "ep_6bwm4bk7p0ba",
+            "rTask": 0.8074999999999999
+          }
+        }
+      ]
+    },
+    {
+      "name": "restart does not re-resolve closed trial or duplicate learning",
+      "ok": true,
+      "detail": {
+        "main": [
+          8,
+          8
+        ],
+        "aux": [
+          32,
+          32
+        ],
+        "snapshotEqual": true
+      }
+    },
+    {
+      "name": "all learning requests stayed on distinct independent fixture provider",
+      "ok": true,
+      "detail": {
+        "hostCalls": 8,
+        "independentCalls": 32,
+        "hostModels": [
+          "deepseek-v4.1-flash-plain"
+        ],
+        "independentModels": [
+          "synthetic-independent"
+        ],
+        "ops": [
+          "capture.alpha.reflection.score.v1",
+          "capture.reflection.batch",
+          "capture.summarize",
+          "l2.l2.induction.v2",
+          "reward.reward.r_human.v3",
+          "session.intent.classify",
+          "skill.crystallize",
+          "unknown"
+        ]
+      }
+    }
+  ],
+  "snapshots": {
+    "seed": {
+      "skills": [
+        {
+          "id": "sk_c30vrm7vj50w",
+          "status": "candidate",
+          "version": 1,
+          "eta": 0.6537499999999999,
+          "trials_attempted": 0,
+          "trials_passed": 0,
+          "usage_count": 0,
+          "owner_profile_id": "astra-skill-audit",
+          "guideSha256": "c1f73c990b899cfc2fcbef3a4000eee88d30f7d925a105c6019b2d191963ce9d",
+          "procedureSha256": "408f1c0c719be49ff34cd2c2b6760ee21ea16ffeadafc0da7a504cd2a2986cfc"
+        }
+      ],
+      "trials": [],
+      "episodes": [
+        {
+          "id": "ep_3bgkbx3gngmn",
+          "session_id": "session-19a47e81-c3c1-495e-a681-f7d1ec9ea839",
+          "status": "closed",
+          "r_task": 0.8074999999999999
+        }
+      ],
+      "policies": [
+        {
+          "id": "po_vvsa2rk9nv80",
+          "status": "active",
+          "support": 1,
+          "gain": 0.3074999999999999
+        }
+      ],
+      "traceCount": 1
+    },
+    "firstReward": {
+      "skills": [
+        {
+          "id": "sk_c30vrm7vj50w",
+          "status": "active",
+          "version": 1,
+          "eta": 0.826875,
+          "trials_attempted": 1,
+          "trials_passed": 1,
+          "usage_count": 2,
+          "owner_profile_id": "astra-skill-audit",
+          "guideSha256": "c1f73c990b899cfc2fcbef3a4000eee88d30f7d925a105c6019b2d191963ce9d",
+          "procedureSha256": "408f1c0c719be49ff34cd2c2b6760ee21ea16ffeadafc0da7a504cd2a2986cfc"
+        }
+      ],
+      "trials": [
+        {
+          "skill_id": "sk_c30vrm7vj50w",
+          "episode_id": "ep_173hytqdcvge",
+          "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+          "turn_id": 1798477379843,
+          "tool_call_id": "call_1798477380219_0",
+          "status": "pass",
+          "owner_profile_id": "astra-skill-audit",
+          "evidence": {
+            "source": "reward.updated",
+            "skillVersion": 1,
+            "episodeId": "ep_173hytqdcvge",
+            "rTask": 0.8074999999999999
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "id": "ep_3bgkbx3gngmn",
+          "session_id": "session-19a47e81-c3c1-495e-a681-f7d1ec9ea839",
+          "status": "closed",
+          "r_task": 0.8074999999999999
+        },
+        {
+          "id": "ep_173hytqdcvge",
+          "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+          "status": "closed",
+          "r_task": 0.8074999999999999
+        }
+      ],
+      "policies": [
+        {
+          "id": "po_vvsa2rk9nv80",
+          "status": "active",
+          "support": 4,
+          "gain": 0.3021561877971193
+        }
+      ],
+      "traceCount": 4
+    },
+    "secondReward": {
+      "skills": [
+        {
+          "id": "sk_c30vrm7vj50w",
+          "status": "active",
+          "version": 1,
+          "eta": 0.8845833333333334,
+          "trials_attempted": 2,
+          "trials_passed": 2,
+          "usage_count": 3,
+          "owner_profile_id": "astra-skill-audit",
+          "guideSha256": "c1f73c990b899cfc2fcbef3a4000eee88d30f7d925a105c6019b2d191963ce9d",
+          "procedureSha256": "408f1c0c719be49ff34cd2c2b6760ee21ea16ffeadafc0da7a504cd2a2986cfc"
+        }
+      ],
+      "trials": [
+        {
+          "skill_id": "sk_c30vrm7vj50w",
+          "episode_id": "ep_173hytqdcvge",
+          "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+          "turn_id": 1798477379843,
+          "tool_call_id": "call_1798477380219_0",
+          "status": "pass",
+          "owner_profile_id": "astra-skill-audit",
+          "evidence": {
+            "source": "reward.updated",
+            "skillVersion": 1,
+            "episodeId": "ep_173hytqdcvge",
+            "rTask": 0.8074999999999999
+          }
+        },
+        {
+          "skill_id": "sk_c30vrm7vj50w",
+          "episode_id": "ep_6bwm4bk7p0ba",
+          "session_id": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+          "turn_id": 1798477388473,
+          "tool_call_id": "call_1798477389179_0",
+          "status": "pass",
+          "owner_profile_id": "astra-skill-audit",
+          "evidence": {
+            "source": "reward.updated",
+            "skillVersion": 1,
+            "episodeId": "ep_6bwm4bk7p0ba",
+            "rTask": 0.8074999999999999
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "id": "ep_3bgkbx3gngmn",
+          "session_id": "session-19a47e81-c3c1-495e-a681-f7d1ec9ea839",
+          "status": "closed",
+          "r_task": 0.8074999999999999
+        },
+        {
+          "id": "ep_173hytqdcvge",
+          "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+          "status": "closed",
+          "r_task": 0.8074999999999999
+        },
+        {
+          "id": "ep_6bwm4bk7p0ba",
+          "session_id": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+          "status": "closed",
+          "r_task": 0.8074999999999999
+        }
+      ],
+      "policies": [
+        {
+          "id": "po_vvsa2rk9nv80",
+          "status": "active",
+          "support": 6,
+          "gain": 0.2991557219553401
+        }
+      ],
+      "traceCount": 6
+    }
+  },
+  "syntheticLoopbackOnly": true,
+  "health": {
+    "agentKind": "deepseek-harness",
+    "profileId": "astra-skill-audit",
+    "provider": "openai_compatible",
+    "model": "synthetic-independent"
+  },
+  "seed": {
+    "session": "session-19a47e81-c3c1-495e-a681-f7d1ec9ea839",
+    "durationMs": 834,
+    "calls": [],
+    "traceRows": [
+      {
+        "id": "tr_8m7vwk2kywjp",
+        "episode_id": "ep_3bgkbx3gngmn",
+        "session_id": "session-19a47e81-c3c1-495e-a681-f7d1ec9ea839",
+        "turn_id": 1798477375043,
+        "traceToolIds": []
+      }
+    ]
+  },
+  "firstTurn": {
+    "session": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+    "durationMs": 619,
+    "calls": [
+      {
+        "id": "call_1798477380219_0",
+        "name": "memos_skill_get"
+      },
+      {
+        "id": "call_1798477380219_1",
+        "name": "memos_skill_get"
+      }
+    ],
+    "traceRows": [
+      {
+        "id": "tr_rns55fnms61k",
+        "episode_id": "ep_173hytqdcvge",
+        "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+        "turn_id": 1798477379843,
+        "traceToolIds": []
+      },
+      {
+        "id": "tr_r6vv2nf54ddm",
+        "episode_id": "ep_173hytqdcvge",
+        "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+        "turn_id": 1798477379843,
+        "traceToolIds": [
+          "call_1798477380219_1"
+        ]
+      },
+      {
+        "id": "tr_98avqt3he99k",
+        "episode_id": "ep_173hytqdcvge",
+        "session_id": "session-f63d2209-c0d8-4f67-a208-2112308b3897",
+        "turn_id": 1798477379843,
+        "traceToolIds": [
+          "call_1798477380219_0"
+        ]
+      }
+    ]
+  },
+  "secondTurn": {
+    "session": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+    "durationMs": 830,
+    "calls": [
+      {
+        "id": "call_1798477389179_0",
+        "name": "memos_skill_get"
+      }
+    ],
+    "traceRows": [
+      {
+        "id": "tr_5h7amfvbdvgk",
+        "episode_id": "ep_6bwm4bk7p0ba",
+        "session_id": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+        "turn_id": 1798477388473,
+        "traceToolIds": []
+      },
+      {
+        "id": "tr_pz98by4yd9b9",
+        "episode_id": "ep_6bwm4bk7p0ba",
+        "session_id": "session-77a04484-e9e3-4229-8fd3-cf3ca9329c17",
+        "turn_id": 1798477388473,
+        "traceToolIds": [
+          "call_1798477389179_0"
+        ]
+      }
+    ]
+  },
+  "routes": {
+    "hostCalls": 8,
+    "independentCalls": 32,
+    "hostModels": [
+      "deepseek-v4.1-flash-plain"
+    ],
+    "independentModels": [
+      "synthetic-independent"
+    ],
+    "ops": [
+      "capture.alpha.reflection.score.v1",
+      "capture.reflection.batch",
+      "capture.summarize",
+      "l2.l2.induction.v2",
+      "reward.reward.r_human.v3",
+      "session.intent.classify",
+      "skill.crystallize",
+      "unknown"
+    ]
+  },
+  "allPassed": true,
+  "nativeLogEvidence": [
+    "17:02:55.820 INFO  [core.episode] episode.started episodeId=\"ep_3bgkbx3gngmn\" sessionId=\"session-19a47e81-c3c1-495e-a681-f7d1ec9ea839\" intent=\"task\" retrieval={tier1,tier2,tier3} sessionId=\"session-19a47e81-c3c1-495e-a681-f7d1ec9ea839\" episodeId=\"ep_3bgkbx3gngmn\"",
+    "17:02:58.824 INFO  [core.pipeline.memory-core] init.background_recovery_started staleCount=1 dirtyClosedCount=0",
+    "17:02:58.945 INFO  [core.reward] reward.done episodeId=\"ep_3bgkbx3gngmn\" sessionId=\"session-19a47e81-c3c1-495e-a681-f7d1ec9ea839\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=1 trigger=\"implicit_fallback\" totalMs=10 warnings=0",
+    "17:02:58.972 INFO  [core.skill] skill.run.done trigger=\"l2.policy.induced\" evaluated=0 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent=\"deepseek-harness\"",
+    "17:02:59.332 INFO  [core.skill] skill.run.done trigger=\"l2.policy.status_changed\" evaluated=1 crystallized=1 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent=\"deepseek-harness\"",
+    "17:02:59.334 INFO  [core.pipeline.memory-core] init.background_recovery_finished staleCount=1 dirtyClosedCount=0 durationMs=510",
+    "17:03:00.377 INFO  [core.episode] episode.started episodeId=\"ep_173hytqdcvge\" sessionId=\"session-f63d2209-c0d8-4f67-a[redacted]b3897\" intent=\"task\" retrieval={tier1,tier2,tier3} sessionId=\"session-f63d2209-c0d8-4f67-a[redacted]b3897\" episodeId=\"ep_173hytqdcvge\"",
+    "17:03:03.518 INFO  [core.pipeline.memory-core] init.background_recovery_started staleCount=1 dirtyClosedCount=0",
+    "17:03:03.653 INFO  [core.reward] reward.done episodeId=\"ep_173hytqdcvge\" sessionId=\"session-f63d2209-c0d8-4f67-a[redacted]b3897\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=3 trigger=\"implicit_fallback\" totalMs=10 warnings=0",
+    "17:03:03.667 INFO  [core.skill] skill.run.done trigger=\"l2.policy.status_changed\" evaluated=1 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent=\"deepseek-harness\"",
+    "17:03:03.670 INFO  [core.skill] skill.trial.resolved trialId=\"st_54d372fe-0af8-4c90-9cb7-05d699400055\" skillId=\"sk_c30vrm7vj50w\" episodeId=\"ep_173hytqdcvge\" outcome=\"pass\" rTask=0.8074999999999999 agent=\"deepseek-harness\"",
+    "17:03:03.671 INFO  [core.skill] skill.run.done trigger=\"reward.updated\" evaluated=0 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent=\"deepseek-harness\"",
+    "17:03:03.679 INFO  [core.pipeline.memory-core] init.background_recovery_finished staleCount=1 dirtyClosedCount=0 durationMs=160",
+    "17:03:09.278 INFO  [core.episode] episode.started episodeId=\"ep_6bwm4bk7p0ba\" sessionId=\"session-77a04484-e9e3-4229-8fd3-cf3ca9329c17\" intent=\"task\" retrieval={tier1,tier2,tier3} sessionId=\"session-77a04484-e9e3-4229-8fd3-cf3ca9329c17\" episodeId=\"ep_6bwm4bk7p0ba\"",
+    "17:03:12.208 INFO  [core.pipeline.memory-core] init.background_recovery_started staleCount=1 dirtyClosedCount=0",
+    "17:03:12.339 INFO  [core.reward] reward.done episodeId=\"ep_6bwm4bk7p0ba\" sessionId=\"session-77a04484-e9e3-4229-8fd3-cf3ca9329c17\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=2 trigger=\"implicit_fallback\" totalMs=10 warnings=0",
+    "17:03:12.353 INFO  [core.skill] skill.run.done trigger=\"l2.policy.status_changed\" evaluated=1 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent=\"deepseek-harness\"",
+    "17:03:12.356 INFO  [core.skill] skill.trial.resolved trialId=\"st_dab4cc5d-2d7e-47aa-855f-073f9045976f\" skillId=\"sk_c30vrm7vj50w\" episodeId=\"ep_6bwm4bk7p0ba\" outcome=\"pass\" rTask=0.8074999999999999 agent=\"deepseek-harness\"",
+    "17:03:12.358 INFO  [core.skill] skill.run.done trigger=\"reward.updated\" evaluated=0 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent=\"deepseek-harness\"",
+    "17:03:12.366 INFO  [core.pipeline.memory-core] init.background_recovery_finished staleCount=1 dirtyClosedCount=0 durationMs=158"
+  ],
+  "runtimeFileHashes": {
+    "adapters/deepseek-harness/tools.js": "3ef748976d9b26973af6aa738195d0b2508992327702dc6f6bf7946b54754ffe",
+    "adapters/deepseek-harness/bridge.js": "53806cca632c92aa0eabd7c446ee183c037142730f1e02260418f07d757df521",
+    "core/skill/skill.js": "8a409465d0a9163d1a152197c4dea4f02440d79bce2c1772bcfa85dfc196be0e",
+    "core/pipeline/memory-core.js": "16ed106ddeb6e144c5b2db44f9acf8de123227ea879a5d02e07cf9e14905e239",
+    "core/storage/repos/skills.js": "a714bb297335db22df447885b40879c26e7a7ab33314defc175bf4e67bf781e4",
+    "core/storage/repos/skill_trials.js": "d5cc77ead7703c7b60919c09d3b0b8884331736d1c3ec18c9e2d682a60cf2e8e",
+    "core/skill/subscriber.js": "b3ada454d4f4935bdc43b6b132689e99cd2a77d50f55e4efd222263ef416e7ba",
+    "core/skill/eligibility.js": "0d6dfa823ed7daab94dcd8e18f2fa59940767cf97f61689d62fa08ae27007460",
+    "core/skill/lifecycle.js": "c93afad5b6c77b6a0c0862af7ff72228198a43e5bf828e9a78c8f37d9cb0b781",
+    "adapters/deepseek-harness/index.js": "e118c0b65cb9c5d4bf5bceb2b792e518b5f9fefa3e56a021ef0a2495c5653360"
+  }
+}

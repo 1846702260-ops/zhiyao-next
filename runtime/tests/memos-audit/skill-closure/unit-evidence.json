@@ -1,0 +1,81 @@
+{
+  "engine": "TypeScript compile passed; Node 24; vitest",
+  "passed": 189,
+  "filesPassed": 18,
+  "suites": [
+    {
+      "file": "tests/unit/pipeline/memory-core.test.ts",
+      "tests": 49
+    },
+    {
+      "file": "tests/unit/adapters/deepseek-harness-bridge.test.ts",
+      "tests": 27
+    },
+    {
+      "file": "tests/unit/skill/skill.integration.test.ts",
+      "tests": 14
+    },
+    {
+      "file": "tests/unit/adapters/deepseek-harness-viewer.test.ts",
+      "tests": 11
+    },
+    {
+      "file": "tests/unit/skill/subscriber.test.ts",
+      "tests": 9
+    },
+    {
+      "file": "tests/unit/skill/crystallize.test.ts",
+      "tests": 12
+    },
+    {
+      "file": "tests/unit/storage/fts-keyword.test.ts",
+      "tests": 10
+    },
+    {
+      "file": "tests/unit/adapters/deepseek-harness-tools.test.ts",
+      "tests": 6
+    },
+    {
+      "file": "tests/unit/skill/lifecycle.test.ts",
+      "tests": 12
+    },
+    {
+      "file": "tests/unit/skill/verifier.test.ts",
+      "tests": 8
+    },
+    {
+      "file": "tests/unit/pipeline/lightweight-mode.test.ts",
+      "tests": 3
+    },
+    {
+      "file": "tests/unit/skill/eligibility.test.ts",
+      "tests": 6
+    },
+    {
+      "file": "tests/unit/pipeline/auto-recovery-role.test.ts",
+      "tests": 2
+    },
+    {
+      "file": "tests/unit/skill/packager.test.ts",
+      "tests": 3
+    },
+    {
+      "file": "tests/unit/skill/evidence.test.ts",
+      "tests": 3
+    },
+    {
+      "file": "tests/unit/skill/lifecycle-worker.test.ts",
+      "tests": 3
+    },
+    {
+      "file": "tests/unit/skill/crystallize-validator.test.ts",
+      "tests": 8
+    },
+    {
+      "file": "tests/unit/skill/events.test.ts",
+      "tests": 3
+    }
+  ],
+  "stageRuntimeVerified": true,
+  "existingOutputRefused": true
+}
