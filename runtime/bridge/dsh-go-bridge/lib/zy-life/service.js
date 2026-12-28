@@ -17,6 +17,7 @@ import {
   IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS,
   opportunityKeyOf, buildIdeaSignalFingerprint, validateIdeaProposals, defaultIdeaCapabilities,
   findEquivalentIdea, matchesTopicRejection, topicAliasesOf, fingerprintChatContext, normalizeIdeaTargetUrls,
+  selectIdeaFeedSignals, hasChangedIdeaEvidence, mergeIdeaEvidence,
 } from './idea-engine.js';
 import {
   GOAL_AUTONOMY_PROTOCOL, GOAL_AUTONOMY_CAPABILITIES, GOAL_AUTONOMY_MAX_STEPS,
@@ -508,7 +509,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       try { return ideaCapabilities(); } catch { /* fall through */ }
     }
     if (Array.isArray(ideaCapabilities)) return ideaCapabilities;
-    const caps = defaultIdeaCapabilities({ workAvailable: Boolean(workAdapter) });
+    const caps = defaultIdeaCapabilities({ workAvailable: Boolean(workAdapter), workAdapter });
     // Without a host web context, chat/goals/work availability is still known locally.
     return caps;
   };
@@ -1173,9 +1174,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const nowMs = Date.parse(at);
       const cancelledFinal = Boolean(cancelledRequested || doc.schedule.emergencyStopped || run.cancelRequested === true);
       const failedFinal = !cancelledFinal && !produced;
-      const overBudget = !cancelledFinal && !failedFinal && produced
-        ? (Number.isFinite(produced.budgetUsed) ? produced.budgetUsed : 0) > pre.run.reservedUnits
-        : false;
+      const overBudget = !cancelledFinal && !failedFinal && actualUnits > pre.run.reservedUnits;
       const rawCandidates = produced && !cancelledFinal ? (Array.isArray(produced) ? produced : Array.isArray(produced.items) ? produced.items : []) : [];
       const allowedEvidenceIds = new Set(Array.isArray(recentContext.evidenceIds) ? recentContext.evidenceIds : []);
       const keys = new Set(doc.feedItems.map((i) => i.dedupeKey));
@@ -1197,7 +1196,6 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const filtered = {};
       if (!overBudget && !cancelledFinal && !failedFinal) {
         for (const candidate of rawCandidates) {
-          if (created.length >= pre.limitItems) { overLimit += 1; continue; }
           const verdict = sanitizeCandidate(candidate, { nowMs, allowedEvidenceIds });
           if (!verdict.ok) { invalidCount += 1; filtered[verdict.reason] = (filtered[verdict.reason] ?? 0) + 1; continue; }
           const value = verdict.value;
@@ -1227,6 +1225,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
               filtered['duplicate-entity']=(filtered['duplicate-entity']??0)+1;
               continue;
             }
+            if (created.length + updatedItemIds.length >= pre.limitItems) { overLimit += 1; continue; }
             const {title,summary,source,eventAt,evidence,verification}=existing;
             existing.revisions.push({at,kind:'progress',previous:{title,summary,source,eventAt,evidence,verification},note:value.whyCreated});
             existing.updates.unshift({at,kind:'progress',text:value.summary.slice(0,200),source:value.source.url,eventAt:value.eventAt??value.publishedAt});
@@ -1242,6 +1241,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
             continue;
           }
           if(keys.has(value.dedupeKey)){duplicates++;continue;}
+          if (created.length + updatedItemIds.length >= pre.limitItems) { overLimit += 1; continue; }
           keys.add(value.dedupeKey);
           const item = buildItem(doc, value, at);
           if (value.canonicalUrl) byCanonical.set(value.canonicalUrl,item);
@@ -1250,7 +1250,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           created.push(item);
         }
       }
-      const sourceOpsStats = (!cancelledFinal && !failedFinal && produced)
+      const sourceOpsStats = (!cancelledFinal && !failedFinal && !overBudget && produced)
         ? applySourceOps(doc, produced?.sourceOps, at)
         : { discovered: 0, updated: 0, paused: 0, retired: 0, resumed: 0 };
       for (const item of created) doc.feedItems.unshift(item);
@@ -1712,7 +1712,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       description: proposal.description,
       source: {
         kind: 'assistant',
-        ...(feedItem ? { feedItemId: feedItem.id, eventVersion: feedItem.eventVersion ?? 1 } : {}),
+        ...(feedItem ? { feedItemId: feedItem.id, eventVersion: feedRef.version } : {}),
       },
       status: 'open',
       relatedFeedId: feedItem ? feedItem.id : null,
@@ -1994,13 +1994,16 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         allowedRefs[l.id] = { kind: 'work', id: l.id, version: l.status, observedAt: l.updatedAt ?? null };
         return { id: l.id, kind: l.kind, title: String(l.title ?? '').slice(0, 80), status: l.status };
       });
-      const feedItems = doc.feedItems.filter((i) => i.verification === 'verified' || i.verification === 'corrected').slice(0, 8).map((i) => {
+      const feedItems = selectIdeaFeedSignals(doc.feedItems).map((i) => {
         allowedRefs[i.id] = { kind: 'feed', id: i.id, version: i.eventVersion ?? 1, observedAt: i.updatedAt ?? null };
-        return { id: i.id, title: String(i.title ?? '').slice(0, 90), summary: String(i.summary ?? '').slice(0, 180), verification: i.verification, eventAt: i.eventAt ?? i.publishedAt ?? null, eventVersion: i.eventVersion ?? 1 };
+        return { id: i.id, title: String(i.title ?? '').slice(0, 90), summary: String(i.summary ?? '').slice(0, 180), verification: i.verification,
+          url:i.source?.url ?? null, eventAt: i.eventAt ?? i.publishedAt ?? null, eventVersion: i.eventVersion ?? 1 };
       });
       const existingIdeas = doc.ideas.slice(0, 16).map((i) => {
         allowedRefs[i.id] = { kind: 'idea', id: i.id, version: i.proposalVersion ?? 1, observedAt: i.updatedAt ?? null };
-        return { id: i.id, title: String(i.title ?? '').slice(0, 90), status: i.status, proposalVersion: i.proposalVersion ?? 1, opportunityKey: i.opportunityKey ?? null };
+        return { id: i.id, title: String(i.title ?? '').slice(0, 90), status: i.status,
+          deliverable:String(i.deliverable ?? '').slice(0,100), firstStep:String(i.firstStep ?? '').slice(0,100), feasibility:i.feasibility ?? null,
+          proposalVersion: i.proposalVersion ?? 1, opportunityKey: i.opportunityKey ?? null };
       });
       const prefs = doc.ideaPreferences ?? { version: 0, rejectedTopics: [], moreLike: [] };
       const feedback = {
@@ -2090,6 +2093,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const nowMs = Date.parse(at);
       const cancelledFinal = Boolean(cancelledRequested || doc.schedule.emergencyStopped || run.cancelRequested === true);
       const failedFinal = !cancelledFinal && !produced;
+      const overBudget = !cancelledFinal && !failedFinal && actualUnits > pre.run.reservedUnits;
       const rawProposals = produced && !cancelledFinal && Array.isArray(produced.proposals) ? produced.proposals : [];
       const allowedCombined = { ...pre.allowedRefs };
       for (const item of recentContext.items ?? []) {
@@ -2103,11 +2107,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       for (const ref of (Array.isArray(produced?.memoryRefs) ? produced.memoryRefs : [])) {
         if (ref && typeof ref.id === 'string' && typeof ref.kind === 'string') allowedCombined[ref.id] = ref;
       }
-      const { accepted, rejected } = produced && !cancelledFinal && !failedFinal
+      const { accepted, rejected } = produced && !cancelledFinal && !failedFinal && !overBudget
         ? validateIdeaProposals(rawProposals, {
           allowedRefs: allowedCombined,
-          capabilities: pre.capabilities,
+          capabilities: resolvedCapabilities(),
+          workPreflight: typeof workAdapter?.preflightCapabilities === 'function'
+            ? input => workAdapter.preflightCapabilities(input) : null,
           maxItems: pre.limitItems,
+          deferSelection: true,
           nowMs,
           existingKeys: new Set(),
         })
@@ -2119,8 +2126,30 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const updatedItemIds = [];
       let duplicates = 0;
       let suppressed = 0;
-      if (!cancelledFinal && !failedFinal && produced) {
-        for (const proposal of accepted) {
+      let overLimit = 0;
+      const perCategory = new Map();
+      const deferred = [];
+      const published = new Set();
+      const countPublication = (proposal, id) => {
+        published.add(id);
+        perCategory.set(proposal.category,(perCategory.get(proposal.category) ?? 0)+1);
+      };
+      if (!cancelledFinal && !failedFinal && !overBudget && produced) {
+        const atLimit = () => {
+          if (published.size < pre.limitItems) return false;
+          overLimit += 1;
+          rejectedCounts['over-limit'] = (rejectedCounts['over-limit'] ?? 0) + 1;
+          return true;
+        };
+        // First offer useful different categories. Fill unused slots only after the
+        // current owner's rejection, native Work, and duplicate checks.
+        for (let pass=0; pass<2; pass++) for (const proposal of pass===0 ? accepted : deferred) {
+          if (pass===0 && (perCategory.get(proposal.category) ?? 0) >= 2) { deferred.push(proposal); continue; }
+          if (hasChangedIdeaEvidence(doc,proposal.evidenceRefs)) {
+            suppressed += 1;
+            rejectedCounts['evidence-changed'] = (rejectedCounts['evidence-changed'] ?? 0) + 1;
+            continue;
+          }
           if (activeTopicRejection(doc, proposal)) {
             suppressed += 1;
             rejectedCounts['rejected-topic'] = (rejectedCounts['rejected-topic'] ?? 0) + 1;
@@ -2128,6 +2157,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           }
           const existing = findEquivalentIdea(doc.ideas, proposal);
           if (existing) {
+            if (published.has(existing.id)) {
+              duplicates += 1;
+              rejectedCounts['duplicate-batch'] = (rejectedCounts['duplicate-batch'] ?? 0) + 1;
+              continue;
+            }
             if (existing.conversionState === 'converting') {
               suppressed += 1;
               rejectedCounts['converting'] = (rejectedCounts['converting'] ?? 0) + 1;
@@ -2149,17 +2183,29 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
               continue;
             }
             const oldRefs = new Set((existing.evidenceRefs ?? []).map((r) => `${r.kind}:${r.id}:${r.version}`));
-            const newRefs = proposal.evidenceRefs.filter((r) => !oldRefs.has(`${r.kind}:${r.id}:${r.version}`));
-            const changed = newRefs.length > 0 ||
-              existing.title !== proposal.title || existing.description !== proposal.description ||
+            const newRefs = proposal.evidenceRefs.filter(r => !(r.kind==='idea' && r.id===existing.id)
+              && !oldRefs.has(`${r.kind}:${r.id}:${r.version}`));
+            const relatedGoalId = proposal.relatedGoalId ?? (proposal.proposalType === 'goal-adjustment'
+              ? proposal.evidenceRefs.find(r=>r.kind==='goal')?.id ?? null : null);
+            const setKey = values => JSON.stringify([...new Set((values ?? []).map(v=>typeof v==='string'?v:JSON.stringify(v)))].sort());
+            const scopeChanged = existing.feasibility !== proposal.feasibility ||
+              setKey(existing.requiredCapabilities) !== setKey(proposal.requiredCapabilities) ||
+              setKey(existing.capabilityGaps) !== setKey(proposal.capabilityGaps) ||
+              setKey(existing.targetUrls) !== setKey(proposal.targetUrls) ||
+              (existing.relatedGoalId ?? null) !== relatedGoalId;
+            const wordingChanged = existing.title !== proposal.title || existing.description !== proposal.description ||
               existing.deliverable !== proposal.deliverable || existing.whyNow !== proposal.whyNow ||
-              existing.whyRelevant !== proposal.whyRelevant || existing.feasibility !== proposal.feasibility ||
-              existing.firstStep !== proposal.firstStep;
+              existing.whyRelevant !== proposal.whyRelevant || existing.firstStep !== proposal.firstStep;
+            const expired = Boolean(existing.expiresAt && Date.parse(existing.expiresAt) <= nowMs);
+            // Scheduled paraphrases don't make a stale opportunity new. An explicit
+            // manual generation may revalidate an expired card or revise its wording.
+            const changed = newRefs.length > 0 || scopeChanged || (trigger === 'manual' && (wordingChanged || expired));
             if (!changed) {
               duplicates += 1;
               rejectedCounts['duplicate-existing'] = (rejectedCounts['duplicate-existing'] ?? 0) + 1;
               continue;
             }
+            if (atLimit()) continue;
             existing.proposalVersion = (existing.proposalVersion ?? 1) + 1;
             existing.title = proposal.title;
             existing.description = proposal.description;
@@ -2181,15 +2227,23 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
             } else if (Array.isArray(proposal.topicAliases) && proposal.topicAliases.length > 0) {
               existing.topicAliases = [...new Set([...(existing.topicAliases ?? []), ...proposal.topicAliases])].slice(0, 6);
             }
-            existing.evidenceRefs = [...(existing.evidenceRefs ?? []), ...newRefs].slice(0, 12);
+            existing.evidenceRefs = mergeIdeaEvidence((existing.evidenceRefs ?? []).filter(r=>!hasChangedIdeaEvidence(doc,[r])),proposal.evidenceRefs);
+            const feedRef = proposal.evidenceRefs.find(r => r.kind === 'feed');
+            if (feedRef) {
+              existing.source = { ...existing.source, feedItemId: feedRef.id, eventVersion: feedRef.version };
+              existing.relatedFeedId = feedRef.id;
+            }
             existing.score = proposal.score;
             existing.scoreBreakdown = proposal.scoreBreakdown;
             existing.generationRunId = run.id;
+            existing.generatedBy = { provider:pre.modelSelection?.provider ?? null, model:pre.modelSelection?.model ?? null, costClass:pre.run.growthModel.costClass };
+            existing.expiresAt = iso(nowMs + IDEA_EXPIRY_DAYS * 86400e3);
             existing.unreadUpdate = true;
             existing.updatedAt = at;
-            if (proposal.relatedGoalId) existing.relatedGoalId = proposal.relatedGoalId;
+            existing.relatedGoalId = relatedGoalId;
             updatedIdeas.push(existing);
             updatedItemIds.push(existing.id);
+            countPublication(proposal,existing.id);
             continue;
           }
           if (activeWorkConflict(doc, proposal)) {
@@ -2197,19 +2251,21 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
             rejectedCounts['active-work'] = (rejectedCounts['active-work'] ?? 0) + 1;
             continue;
           }
+          if (atLimit()) continue;
           const idea = buildAssistantIdea(doc, proposal, {
             at, runId: run.id, modelSelection: pre.modelSelection, costClass: pre.run.growthModel.costClass,
             trigger, seedIdeaId: pre.seedIdea?.id ?? null, intent: pre.run.intent,
           });
           doc.ideas.unshift(idea);
           created.push(idea);
+          countPublication(proposal,idea.id);
         }
       }
 
-      const finalResult = cancelledFinal ? 'cancelled' : failedFinal ? 'failed' : 'ok';
+      const finalResult = cancelledFinal ? 'cancelled' : failedFinal ? 'failed' : overBudget ? 'rejected-budget' : 'ok';
       const finalReason = cancelledFinal
         ? (doc.schedule.emergencyStopped ? 'emergency-stop' : 'aborted')
-        : failedFinal ? 'generator-error' : (created.length + updatedIdeas.length === 0 ? 'no-opportunities' : null);
+        : failedFinal ? 'generator-error' : overBudget ? 'budget-overrun' : (created.length + updatedIdeas.length === 0 ? 'no-opportunities' : null);
       const finalUnits = cancelledFinal && !(usageRecord && Number.isFinite(usageRecord.calls))
         ? (pre.run.reservedUnits ?? 0)
         : Math.max(0, actualUnits);
@@ -2234,7 +2290,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         doc.schedule.lastResult = { runId: run.id, kind: 'ideas', result: finalResult, reason: finalReason, produced: created.length + updatedIdeas.length, at };
         recordKindResultInDoc(doc, 'ideas', { runId: run.id, result: finalResult, reason: finalReason, at });
       }
-      if (finalResult === 'ok' || (produced && !failedFinal)) {
+      if (finalResult === 'ok') {
         // Store the PRE-RUN input snapshot as the consumed fingerprint. Own output (cards/runs) is
         // excluded from inputs, and later external Chat/MemOS/feed/goal changes differ from this
         // snapshot so they cannot be swallowed as already consumed.
@@ -2252,7 +2308,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         status: 'done', result: finalResult, reason: finalReason,
         error: failure ? String(failure?.message ?? failure).slice(0, 300) : null,
         finishedAt: at, budgetUsed: finalUnits, actualUnits: finalUnits,
-        produced: created.length, updated: updatedIdeas.length, duplicates, invalid: rejected.length, suppressed,
+        produced: created.length, updated: updatedIdeas.length, duplicates, invalid: rejected.length, suppressed, overLimit,
         filtered: rejectedCounts, candidateCount: rawProposals.length,
         itemIds: created.map((i) => i.id), updatedItemIds,
         memory: produced?.memory ? copy(produced.memory) : null,
@@ -2265,7 +2321,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const resv = (doc.reservations ?? []).find((r) => r.runId === run.id);
       if (resv) {
         Object.assign(resv, {
-          status: cancelledFinal ? 'cancelled' : failedFinal ? 'consumed-failed' : 'settled',
+          status: cancelledFinal ? 'cancelled' : failedFinal ? 'consumed-failed' : overBudget ? 'rejected' : 'settled',
           actualUnits: finalUnits,
           inputTokens: finalUsage?.inputTokens ?? null,
           outputTokens: finalUsage?.outputTokens ?? null,

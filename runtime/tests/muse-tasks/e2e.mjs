@@ -207,7 +207,36 @@ try {
         ev.data.reviewId === 'rcpt-' + task.taskId && ev.data.summary.includes(expected) &&
         ev.data.resultRef.workSessionId === task.work.sessionId;
     };
-    if (process.env.MUSE_UNIFIED_TEST) {
+    if (process.env.MUSE_IDEA_CAPS_TEST==='1') {
+      const zy='/dsh-go/v1/zy';
+      const selection={provider:'deepseek-official',model:'deepseek-flash'};
+      const config=await api.post(zy+'/schedule',{growthModelSelection:selection,budget:{maxModelUnitsPerDay:4}},'PUT');
+      const costClass=config.body.schedule.growthModelStatus.costClass;
+      check('Ideas uses isolated approved synthetic route',config.status===200&&config.body.schedule.growthModelStatus.available===true&&['free','paid','unknown'].includes(costClass));
+      check('Ideas starts with real goal', (await api.post(zy+'/goals',{title:'实际文件交付验收',nextStep:'生成并回读验收文件',requestId:'a1-goal'})).status===201);
+      await say('A1 隔离验收，请完成当前实际工作。');
+      await waitFor(()=>ended(1),'A1 companion current turn',15000);
+      const genRequest={requestId:'a1-native-generation',maxItems:1,budgetUnits:1,...(costClass==='free'?{}:{
+        authorizePaidModel:true,authorizeUnknownCost:costClass==='unknown',approvalScope:{...selection,costClass,budgetUnits:1}})};
+      const generated=await api.post(zy+'/ideas/generate',genRequest);
+      const idea=generated.body.ideas?.[0];
+      check('Production Ideas prompt sees actual native file capability',generated.status===201&&idea?.feasibility==='ready'&&idea.requiredCapabilities.includes('files')&&idea.capabilityGaps.length===0, {status:generated.status,result:generated.body.run?.result,reason:generated.body.error?.code,feasibility:idea?.feasibility});
+      check('One model unit, true goal reference',generated.body.run.actualUnits===1&&idea.evidenceRefs.some(r=>r.kind==='goal'));
+      const replay=await api.post(zy+'/ideas/generate',genRequest);
+      check('Generation replay preserves same card and run',replay.status===200&&replay.body.ideas[0].id===idea.id&&replay.body.run.id===generated.body.run.id);
+      const result=await api.post(zy+'/ideas/'+idea.id+'/to-work',{requestId:'a1-native-accept',chatSessionId:sessionId,expectedVersion:idea.proposalVersion});
+      const taskId=result.body.work?.taskId;
+      check('Confirmed Ideas enters actual native standard Work',!!taskId, {status:result.status,reason:result.body.error?.code});
+      const terminal=await pollTask(api,taskId,task=>['completed','failed','cancelled'].includes(task.status),45000);
+      check('Actual native Work completes file',terminal.task.status==='completed'&&(await readFile(join(workRoot,'a1-proof.txt'),'utf8'))==='a1-discovery-proof');
+      const nativeEvents=(await api.rpc('session/events',{request:{address:{kind:'session',sessionId:terminal.task.work.sessionId},maxMessages:180}})).records.map(r=>r.event);
+      check('Native command and actual file evidence',nativeEvents.some(e=>e.type==='tool/result'&&JSON.stringify(e.data).includes('a1-discovery-proof')));
+      // Native result projection and repeated acceptance must read the same task, not dispatch twice.
+      const synced=await api.post(zy+'/ideas/'+idea.id+'/work-sync',{taskId,requestId:'a1-native-sync'});
+      check('Ideas reads back native terminal outcome',synced.status===200&&synced.body.idea.result?.status==='completed');
+      const repeat=await api.post(zy+'/ideas/'+idea.id+'/to-work',{requestId:'a1-native-accept',chatSessionId:sessionId,expectedVersion:idea.proposalVersion});
+      check('Same confirmed Work replay is idempotent',repeat.status===200&&repeat.body.work.taskId===taskId&&(await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks.length===1);
+    } else if (process.env.MUSE_UNIFIED_TEST) {
       const {tlsClient} = await import('../../browser/test-tls.mjs');
       await writeFile(join(workRoot,'fixture.txt'),'sample-42');
       const run = phase => tlsClient({host,workRoot,sessionId,repoRoot,phase});

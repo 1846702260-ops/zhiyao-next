@@ -33,6 +33,27 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
+  if (process.env.MUSE_IDEA_CAPS_TEST==='1') {
+    if (system.includes('个人机会发现器')) {
+      const input=JSON.parse(userText);
+      const native=input.capabilities.some(c=>c.id==='work'&&c.mode==='research+standard-native')&&
+        input.capabilities.some(c=>c.id==='files'&&c.available);
+      const goal=input.goals[0];
+      return {kind:'text',text:JSON.stringify({proposals:[{
+        title:'A1 隔离文件交付',description:'把隔离验收内容写入本任务工作区 a1-proof.txt 后回读确认。',
+        proposalType:'work',category:'文件验收',topic:'文件验收',deliverable:'a1-proof.txt 文件',firstStep:'创建并回读文件',
+        whyNow:'合成验收任务需要实际交付文件',whyRelevant:'当前真实目标需要验收证据',constraints:['只写隔离工作区'],
+        requiredCapabilities:['work','files'],feasibility:native?'ready':'unavailable',evidenceRefs:[{kind:'goal',id:goal.ref}],
+        scores:{personalRelevance:1,expectedBenefit:1,timeliness:1,novelty:1,goalAlignment:1,uncertainty:0,attentionCost:0}
+      }]})};
+    }
+    if (userText.includes('【任务目标】围绕点子「A1 隔离文件交付」') ||
+        messages[0]?.content?.some?.(c=>c.type==='text'&&c.text?.includes('A1 隔离文件交付'))) {
+      if (lastUser?.content?.some?.(c=>c.type==='tool_result')) return {kind:'text',text:'A1_NATIVE_FILE_DONE'};
+      return {kind:'approval',tool:'bash',input:{description:'隔离验收文件写入与回读',command:"printf 'a1-discovery-proof' > a1-proof.txt && cat a1-proof.txt"}};
+    }
+    return {kind:'text',text:'A1 已确认局部验收信息'};
+  }
   if (process.env.MUSE_UNIFIED_TEST) {
     const all = JSON.stringify(messages);
     const label = all.includes('unifiedB') ? 'unifiedB' : 'unifiedA';

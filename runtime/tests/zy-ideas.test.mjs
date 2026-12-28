@@ -112,6 +112,10 @@ async function seedContext(store) {
       evidence: [], progress: { evidenceCount: 0, lastEvidenceAt: null }, works: [], createdAt: '2026-12-27T00:00:00.000Z', updatedAt: '2026-12-27T00:00:00.000Z', completedAt: null, completedBy: null,
     };
     doc.goals.unshift(g);
+    // Direct fixture insert must advance the normal allocator. Otherwise a
+    // subsequent real conversion creates a second goal-0001 and masks identity bugs.
+    doc.counters.goal = Math.max(doc.counters.goal,1);
+    doc.counters.feed = Math.max(doc.counters.feed,1);
     const at = '2026-12-27T01:00:00.000Z';
     doc.feedItems.unshift({
       id: 'feed-0001', title: '宿主 2.1 发布', summary: '官方博客公布 2.1 版本升级说明与验收要点。', whyCreated: '官方一手来源。',
@@ -794,6 +798,7 @@ test('Idea → Goal → Work keeps generation model snapshot; goal-adjustment an
 
   // Idea → Goal → Work inherits the SAME generation run/model/cost snapshot (even without feed ref).
   const { goal } = await life.ideaToGoal(idea.id, { requestId: 'ig-g1' });
+  assert.notEqual(goal.id,'goal-0001','fixture and converted goal must have distinct identities');
   assert.equal(goal.source.ideaId, idea.id);
   assert.equal(goal.source.generationRunId, generated.run.id);
 
