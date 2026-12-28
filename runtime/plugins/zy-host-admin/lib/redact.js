@@ -101,5 +101,9 @@ export function createStreamRedactor() {
       carry += decoder.end();
       return Buffer.from(flushLines(true), 'utf8');
     },
+    /** Actual classification used for the manifest: binary is opaque/passed through unscanned. */
+    scan() {
+      return mode === 'binary' ? 'opaque-binary' : 'text';
+    },
   };
 }

@@ -25,6 +25,10 @@ export const ACTIONS = Object.freeze([
   'backup.restore-isolated',
 ]);
 
+// Read-only actions do not need a durable receipt and must keep working even when the
+// idempotency ledger is degraded (corrupt/unwritable). Everything else can have side effects
+// and is refused before execution until the ledger is healthy again.
+const PURE_ACTIONS = new Set(['backup.verify', 'backup.restore-preflight']);
 const SCHEDULE_MODES = ['off', 'eco', 'balanced', 'active', 'custom'];
 const APPROVAL_KEYS = ['paidModel', 'unknownCost', 'externalSideEffects', 'unattendedRun', 'majorUpdates'];
 const BUDGET_KEYS = ['maxModelUnitsPerDay', 'maxRunsPerDay', 'maxItemsPerRun', 'maxReads', 'maxQueries', 'maxRemindersPerDay'];
@@ -122,6 +126,13 @@ function replayResponse(action, stored) {
   return { status: 200, body: { v: 1, action, ok: true, generatedAt: iso(), idempotent: true, readback: stored } };
 }
 
+function storeFailure(error) {
+  const code = typeof error?.code === 'string' && error.code.startsWith('idempotency-') ? error.code : 'idempotency-unavailable';
+  const extra = { degraded: true };
+  if (Number.isInteger(error?.details?.limit)) { extra.limit = error.details.limit; extra.inFlight = error.details.inFlight ?? null; }
+  return fail(503, code, truncate(error?.message ?? '幂等记录不可用，已拒绝副作用操作', 300), extra);
+}
+
 export async function runAction(ctx, body) {
   const action = body.action;
   if (typeof action !== 'string' || !ACTIONS.includes(action)) return fail(400, 'unknown-action', '不允许的动作');
@@ -132,6 +143,21 @@ export async function runAction(ctx, body) {
   const inflight = ctx.inflight;
   const key = `${ctx.ownerId}:${requestId}`;
   const fingerprint = bodyFingerprint(action, body);
+
+  if (PURE_ACTIONS.has(action)) {
+    try {
+      const result = await executeAction(ctx, action, body, { plan: null, async setPlan() { throw new Error('pure action must not set a plan'); } });
+      appendAudit(ctx.dshHome, { action, ok: result.status < 400, ...(result.status >= 400 ? { code: result.body?.error?.code ?? 'error' } : {}) });
+      return result;
+    } catch (error) {
+      if (error instanceof BackupError) {
+        appendAudit(ctx.dshHome, { action, ok: false, code: error.code });
+        return fail(error.status, error.code, error.message);
+      }
+      appendAudit(ctx.dshHome, { action, ok: false, code: 'action-failed' });
+      return fail(500, 'action-failed', truncate(error?.message ?? 'action failed', 300));
+    }
+  }
 
   const pending = inflight.get(key);
   if (pending) {
@@ -160,7 +186,19 @@ export async function runAction(ctx, body) {
 }
 
 async function executeWithStore(ctx, store, key, action, body, fingerprint) {
-  const existing = await store.get(key);
+  try {
+    await store.ensureReady();
+  } catch (error) {
+    appendAudit(ctx.dshHome, { action, ok: false, code: error?.code ?? 'idempotency-store-degraded' });
+    return storeFailure(error);
+  }
+  let existing;
+  try {
+    existing = await store.get(key);
+  } catch (error) {
+    appendAudit(ctx.dshHome, { action, ok: false, code: error?.code ?? 'idempotency-store-degraded' });
+    return storeFailure(error);
+  }
   if (existing) {
     if (existing.fingerprint !== fingerprint) return fail(409, 'idempotency-key-reused', '同一 requestId 已用于不同请求');
     if (existing.state === 'done') return replayResponse(action, existing.result);
@@ -169,7 +207,12 @@ async function executeWithStore(ctx, store, key, action, body, fingerprint) {
       // stopped/uncertain after planning; reconcile against real state before any replay.
       const reconciled = await reconcileAction(ctx, action, existing);
       if (reconciled.kind === 'done') {
-        await store.finish(key, reconciled.result);
+        try {
+          await store.finish(key, reconciled.result);
+        } catch (error) {
+          appendAudit(ctx.dshHome, { action, ok: false, code: 'idempotency-finish-failed' });
+          return fail(503, 'idempotency-finish-failed', '动作已执行，但受理结果未能持久化，结果未知；请用同一 requestId 重试核对', { reconcileRequired: true, degraded: true, reason: error?.message ?? null });
+        }
         return replayResponse(action, reconciled.result);
       }
       if (reconciled.kind === 'unknown') {
@@ -180,20 +223,30 @@ async function executeWithStore(ctx, store, key, action, body, fingerprint) {
       // kind === 'retry': proceed with the same persisted entry (same key).
     }
   } else {
-    await store.begin(key, { action, fingerprint });
+    try {
+      await store.begin(key, { action, fingerprint });
+    } catch (error) {
+      appendAudit(ctx.dshHome, { action, ok: false, code: error?.code ?? 'idempotency-persist-failed' });
+      return storeFailure(error);
+    }
   }
 
-  const state = { plan: existing?.plan ?? null, planSet: false };
+  const state = { plan: existing?.plan ?? null, planSet: existing?.plan !== undefined };
   const editor = {
     get plan() { return state.plan; },
-    async setPlan(plan) { state.plan = plan; state.planSet = true; await store.setPlan(key, plan); },
+    async setPlan(plan) { await store.setPlan(key, plan); state.plan = plan; state.planSet = true; },
   };
 
   try {
     const result = await executeAction(ctx, action, body, editor);
     if (result.status >= 200 && result.status < 300) {
       const safe = safeResult(action, result.body?.readback ?? {});
-      await store.finish(key, safe);
+      try {
+        await store.finish(key, safe);
+      } catch (error) {
+        appendAudit(ctx.dshHome, { action, ok: false, code: 'idempotency-finish-failed' });
+        return fail(503, 'idempotency-finish-failed', '动作已执行，但受理结果未能持久化，结果未知；请用同一 requestId 重试核对', { reconcileRequired: true, degraded: true, reason: error?.message ?? null });
+      }
       appendAudit(ctx.dshHome, { action, ok: true });
       return result;
     }
@@ -202,17 +255,23 @@ async function executeWithStore(ctx, store, key, action, body, fingerprint) {
       appendAudit(ctx.dshHome, { action, ok: false, code: result.body?.error?.code ?? 'error' });
       return result;
     }
-    await store.remove(key);
+    try { await store.remove(key); } catch { /* keep the original definite error; the store stays degraded for the next attempt */ }
     appendAudit(ctx.dshHome, { action, ok: false, code: result.body?.error?.code ?? 'error' });
     return result;
   } catch (error) {
+    if (error?.idempotency === true || (typeof error?.code === 'string' && error.code.startsWith('idempotency-'))) {
+      // setPlan failed before any side effect (planSet is only set after a durable write).
+      if (!state.planSet) { try { await store.remove(key); } catch { /* best effort */ } }
+      appendAudit(ctx.dshHome, { action, ok: false, code: error.code ?? 'idempotency-store-degraded' });
+      return storeFailure(error);
+    }
     if (error instanceof BackupError) {
       appendAudit(ctx.dshHome, { action, ok: false, code: error.code });
-      if (error.definite || !state.planSet) await store.remove(key);
+      if (error.definite || !state.planSet) { try { await store.remove(key); } catch { /* next retry is blocked by the degraded store */ } }
       return fail(error.status, error.code, error.message);
     }
     appendAudit(ctx.dshHome, { action, ok: false, code: 'action-failed' });
-    if (!state.planSet) await store.remove(key);
+    if (!state.planSet) { try { await store.remove(key); } catch { /* next retry is blocked by the degraded store */ } }
     return fail(500, 'action-failed', truncate(error?.message ?? 'action failed', 300));
   }
 }
@@ -220,6 +279,9 @@ async function executeWithStore(ctx, store, key, action, body, fingerprint) {
 async function reconcileAction(ctx, action, entry) {
   const plan = entry?.plan;
   try {
+    // A plan is persisted before any side effect starts, so a missing plan means the action
+    // never reached its mutation and is safe to execute again.
+    if (!plan) return { kind: 'retry' };
     if (action === 'memory.update') {
       if (!plan?.id || !plan.targetHashes) return { kind: 'unknown' };
       const subject = await resolveMemosSubject(ctx.memos);

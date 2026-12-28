@@ -179,7 +179,8 @@ async function copyRedacted(srcFull, destFull, { mode = 0o600, signal, maxBytes 
     await rm(destFull, { force: true }).catch(() => {});
     throw new BackupError(409, 'snapshot-changed', '文件在备份期间发生变化，已中止本次备份', true);
   }
-  return { bytes, sha256: hash.digest('hex'), sourceBytes: before.size, redacted: true };
+  const scan = redactor.scan();
+  return { bytes, sha256: hash.digest('hex'), sourceBytes: before.size, scan, redacted: scan === 'text' };
 }
 
 async function copyVerified(srcFull, destFull, expectedBytes, expectedSha, signal) {
@@ -281,10 +282,10 @@ export function backupSummary(ctx) {
       };
     }
     const categories = [
-      { id: 'config', title: '宿主配置（脱敏白名单）', kind: 'host', exists: configFiles.length > 0, files: configFiles.length, bytes: configBytes, note: '仅 profiles/*/{package.json,cordis.patch.yml,cordis.yml} 与首页 cordis.patch.yml；文件内容按密钥模式脱敏；排除 .credentials.yaml、launch.env、MemOS 凭据。' },
-      { id: 'sessions', title: '宿主任务/会话（脱敏）', kind: 'host', ...(await directorySummary(join(ctx.dshHome, 'sessions'))), note: '文本会话内容按密钥模式脱敏后写入；二进制文件原样保留。' },
+      { id: 'config', title: '宿主配置（脱敏白名单）', kind: 'host', exists: configFiles.length > 0, files: configFiles.length, bytes: configBytes, note: '仅 profiles/*/{package.json,cordis.patch.yml,cordis.yml} 与首页 cordis.patch.yml；文本内容按密钥模式尽力脱敏；排除 .credentials.yaml、launch.env、MemOS 凭据。' },
+      { id: 'sessions', title: '宿主任务/会话（尽力脱敏）', kind: 'host', ...(await directorySummary(join(ctx.dshHome, 'sessions'))), note: '文本会话内容按密钥模式尽力脱敏后写入；二进制文件原样保留并标记 opaque-binary（未扫描，不保证脱敏）。' },
       { id: 'zy-life', title: '成长数据（脱敏）', kind: 'host', ...(await directorySummary(join(ctx.dshHome, 'zy-life'))), note: '仅当前宿主数据，不含其他主体记忆。' },
-      { id: 'memory', title: 'MemOS 当前主体记忆（原生分页导出）', kind: 'memos', available: memosState.available, files: null, bytes: dbInfo?.bytes ?? null, scope: subject.ok ? { agentKind: subject.agentKind, profileId: subject.profileId } : null, note: memosState.available ? '按当前可信主体分页导出轨迹（不导出全宿主其他主体）；写入备份前脱敏。' : `不可用：${memosState.reason}` },
+      { id: 'memory', title: 'MemOS 当前主体记忆（原生分页导出）', kind: 'memos', available: memosState.available, files: null, bytes: dbInfo?.bytes ?? null, scope: subject.ok ? { agentKind: subject.agentKind, profileId: subject.profileId } : null, note: memosState.available ? '按当前可信主体分页导出轨迹（不导出全宿主其他主体）；写入备份前按文本模式尽力脱敏。' : `不可用：${memosState.reason}` },
       { id: 'attachments', title: '宿主附件', kind: 'not-supported', available: false, note: '第一版备份未包含宿主附件目录。' },
       { id: 'phone-local', title: '手机本地宠物/加密会话备份', kind: 'phone-only', available: false, note: '手机私有文件，宿主不可读；AES 密钥在手机安全存储，复制 .enc 不等于可恢复。' },
     ];
@@ -312,7 +313,7 @@ export function backupSummary(ctx) {
         memos: memosState,
         notes: [
           '备份仅在主人显式操作时在宿主侧流式生成，不整包载入内存；浏览器下载也需主人点击。',
-          '所有写入备份的文本文件（配置/会话/成长/记忆导出）按已知密钥模式脱敏；不支持完整敏感凭据备份（不伪称完整恢复）。',
+          '文本文件（配置/会话/成长/记忆导出）按已知密钥模式尽力脱敏；二进制文件原样复制并标记 opaque-binary（未扫描，不构成无秘密证明）；不支持完整敏感凭据备份。',
           '恢复隔离目录实测只写入 zy-host-admin/restore 下的隔离目录，不回写正式宿主数据；记忆恢复需用原生导入在隔离实例执行。',
           '不含 .credentials.yaml、launch.env、MemOS config.yaml/.auth.json 等凭据文件；不包含 attachments、手机 AES 备份。',
         ],
@@ -402,7 +403,7 @@ export async function createBackup(ctx, input = {}) {
       const destRel = `files/${file.kind}/${file.rel}`;
       const dest = safeJoin(staging, destRel);
       const result = await copyRedacted(file.full, dest, { mode: 0o600, signal, maxBytes: MAX_BYTES - total.bytes });
-      track({ path: destRel, kind: file.kind, bytes: result.bytes, sha256: result.sha256, sourceBytes: result.sourceBytes, redacted: true });
+      track({ path: destRel, kind: file.kind, bytes: result.bytes, sha256: result.sha256, sourceBytes: result.sourceBytes, scan: result.scan, redacted: result.redacted });
     }
 
     if (kinds.includes('memory')) {
@@ -412,7 +413,7 @@ export async function createBackup(ctx, input = {}) {
       const destRel = 'files/memory/memos-export.json';
       const result = await copyRedacted(rawPath, safeJoin(staging, destRel), { mode: 0o600, signal, maxBytes: MAX_BYTES - total.bytes });
       await rm(rawPath, { force: true });
-      track({ path: destRel, kind: 'memory', bytes: result.bytes, sha256: result.sha256, sourceBytes: result.sourceBytes, redacted: true, traces: exported.traces });
+      track({ path: destRel, kind: 'memory', bytes: result.bytes, sha256: result.sha256, sourceBytes: result.sourceBytes, scan: result.scan, redacted: result.redacted, traces: exported.traces });
     }
 
     const dshVersion = (() => {
@@ -428,7 +429,14 @@ export async function createBackup(ctx, input = {}) {
       scope: subject ? { agentKind: subject.agentKind, profileId: subject.profileId } : null,
       host: { platform: process.platform, arch: process.arch, dshVersion, node: process.version },
       excluded: ['.credentials.yaml', 'launch.env', 'memos config.yaml / .auth.json', 'attachments', 'phone-local private data', 'other MemOS owner namespaces', 'runtime .lock files and .dsh-go-lifecycle bookkeeping'],
-      redaction: { applied: true, rules: REDACTION_RULES },
+      redaction: {
+        mode: 'best-effort-text',
+        bestEffort: true,
+        textScanned: files.filter((file) => file.scan === 'text').length,
+        opaqueBinaryUnscanned: files.filter((file) => file.scan === 'opaque-binary').length,
+        rules: REDACTION_RULES,
+        note: '仅标记 scan=text 的文件按已知模式尽力脱敏；scan=opaque-binary 的文件原样复制、未扫描，不构成无秘密证明；完整敏感凭据备份不支持。',
+      },
       totals: { files: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) },
       files,
     };
@@ -551,7 +559,7 @@ export async function preflightRestore(ctx, id) {
   return {
     ok: true, id, stage: 'preflight', verification, safeToRestore: true,
     target: { mode: 'compare-live-only', liveWrite: false, note: '预检只读比较当前宿主数据；实际隔离恢复会写入 zy-host-admin/restore 下的新目录，不写正式宿主。' },
-    redactionNote: manifest.redaction?.applied ? '备份内容已按密钥模式脱敏；与原始宿主文件的 changed 差异可能来自脱敏，不得把脱敏备份直接覆盖正式宿主配置。' : null,
+    redactionNote: manifest.redaction?.bestEffort ? `备份文本已按密钥模式尽力脱敏（scan=text ${manifest.redaction.textScanned ?? 0} 个）；opaque-binary ${manifest.redaction.opaqueBinaryUnscanned ?? 0} 个原样未扫描；与原始宿主文件的 changed 差异可能来自脱敏，不得把脱敏备份直接覆盖正式宿主配置。` : null,
     differences, memory,
   };
 }
@@ -614,7 +622,7 @@ export async function restoreIsolated(ctx, id, { signal, restoreDir } = {}) {
         '用原生启动方式启动隔离宿主，读取恢复后的 sessions 与 zy-life 数据。',
         '若包含 memory/memos-export.json：启动隔离 MemOS 后 POST /api/v1/import 导入该导出文件（原生 MemOS 导入）。',
       ],
-      warning: '配置/会话/成长/记忆导出已按密钥模式脱敏；此恢复不含凭据文件，不伪称完整敏感恢复。',
+      warning: '配置/会话/成长/记忆导出等文本已按密钥模式尽力脱敏；opaque-binary 原样未扫描；此恢复不含凭据文件，不伪称完整敏感恢复。',
     };
     await writeFile(join(targetRoot, 'restore-plan.json'), JSON.stringify(plan, null, 2), { mode: 0o600 });
     const complete = {

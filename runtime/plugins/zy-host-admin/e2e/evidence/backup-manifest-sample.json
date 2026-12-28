@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "id": "bk-20261228-125610-0aa948",
-  "createdAt": "2026-12-28T12:56:10.355Z",
+  "id": "bk-20261228-131905-9ee9a6",
+  "createdAt": "2026-12-28T13:19:05.372Z",
   "kinds": [
     "config",
     "sessions",
@@ -28,13 +28,17 @@
     "runtime .lock files and .dsh-go-lifecycle bookkeeping"
   ],
   "redaction": {
-    "applied": true,
+    "mode": "best-effort-text",
+    "bestEffort": true,
+    "textScanned": 5,
+    "opaqueBinaryUnscanned": 6,
     "rules": [
       "key-value assignments for apiKey/secret/password/token/authorization/cookie/credential/private-key",
       "Bearer tokens",
       "GitHub/Sk/AWS/Slack/Google token prefixes",
       "PEM private key blocks"
-    ]
+    ],
+    "note": "仅标记 scan=text 的文件按已知模式尽力脱敏；scan=opaque-binary 的文件原样复制、未扫描，不构成无秘密证明；完整敏感凭据备份不支持。"
   },
   "totals": {
     "files": 11,
@@ -47,6 +51,7 @@
       "bytes": 534,
       "sha256": "42fe2a950ba2d434b0552af2cc113b38c2648ea409e129edb8bf643c3064b589",
       "sourceBytes": 534,
+      "scan": "text",
       "redacted": true
     },
     {
@@ -55,6 +60,7 @@
       "bytes": 1089,
       "sha256": "6a3a9d6b6bc2d2cbb063b94ecc415b8f78e6189a50c800f24a4463b666895c0a",
       "sourceBytes": 1089,
+      "scan": "text",
       "redacted": true
     },
     {
@@ -63,6 +69,7 @@
       "bytes": 223,
       "sha256": "c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e",
       "sourceBytes": 223,
+      "scan": "text",
       "redacted": true
     },
     {
@@ -71,7 +78,8 @@
       "bytes": 18751,
       "sha256": "e9420e2659d60de185f4bc89471db8e26474cf13daf703051d891287159d2699",
       "sourceBytes": 18751,
-      "redacted": true
+      "scan": "opaque-binary",
+      "redacted": false
     },
     {
       "path": "files/sessions/--home-zhiyao-AI~5DE5~4F5C~533A-dshzhiyao-zy-host-admin-e2e-run--/session-01bcf791-f148-4ae4-bf7d-88957862d6a6/session.v4.jsonl.zstd",
@@ -79,7 +87,8 @@
       "bytes": 19044,
       "sha256": "85cb9d2beca6fbaa4790705dabbf3ac0519f9205ebed5a8b49baf18eaff75b16",
       "sourceBytes": 19044,
-      "redacted": true
+      "scan": "opaque-binary",
+      "redacted": false
     },
     {
       "path": "files/sessions/--home-zhiyao-AI~5DE5~4F5C~533A-dshzhiyao-zy-host-admin-e2e-run--/session-0a8c216e-b6fc-4500-b2bc-05a7728f0725/session.v4.jsonl.zstd",
@@ -87,7 +96,8 @@
       "bytes": 19355,
       "sha256": "c5102b5961fbef2924879f06e49dde09437242769dd7df227518533f6ee59ead",
       "sourceBytes": 19355,
-      "redacted": true
+      "scan": "opaque-binary",
+      "redacted": false
     },
     {
       "path": "files/sessions/--home-zhiyao-AI~5DE5~4F5C~533A-dshzhiyao-zy-host-admin-e2e-run--/session-1ba5dd9d-8248-4612-9b1b-baf09b66234b/session.v4.jsonl.zstd",
@@ -95,7 +105,8 @@
       "bytes": 1150,
       "sha256": "1e3fff89fde790a965e1f2f4d7f3cfe4f94dc9e8cd4837b0cd2679761ce88f28",
       "sourceBytes": 1150,
-      "redacted": true
+      "scan": "opaque-binary",
+      "redacted": false
     },
     {
       "path": "files/sessions/--home-zhiyao-AI~5DE5~4F5C~533A-dshzhiyao-zy-host-admin-e2e-run--/session-9190b431-171d-455b-9f14-951629946e91/session.v4.jsonl.zstd",
@@ -103,7 +114,8 @@
       "bytes": 19039,
       "sha256": "ac23503bbdcee006c7ee88478388cf01c5728a60b769cad59f2990a50c90da6f",
       "sourceBytes": 19039,
-      "redacted": true
+      "scan": "opaque-binary",
+      "redacted": false
     },
     {
       "path": "files/sessions/--home-zhiyao-AI~5DE5~4F5C~533A-dshzhiyao-zy-host-admin-e2e-run--/session-b5e95c98-e660-4775-bc90-2d4940a0606c/session.v4.jsonl.zstd",
@@ -111,22 +123,25 @@
       "bytes": 18947,
       "sha256": "e28a48ef5735f2b0128f2a9179817e0ab99fa10b160214f3705b493455235bd6",
       "sourceBytes": 18947,
-      "redacted": true
+      "scan": "opaque-binary",
+      "redacted": false
     },
     {
       "path": "files/zy-life/owner/state.json",
       "kind": "zy-life",
       "bytes": 9219,
-      "sha256": "866cb7fcb551aea3e1a9d964716f424f872904bf147da836ff3bce1afbb09ea5",
+      "sha256": "d14bdc56cf43a62545879cc8db19b83a7029177d17bd2baa269d0b52e3217437",
       "sourceBytes": 9219,
+      "scan": "text",
       "redacted": true
     },
     {
       "path": "files/memory/memos-export.json",
       "kind": "memory",
       "bytes": 2640,
-      "sha256": "9a44ca83e1084876b3e497b8ad715f3607eda3cb33dd4bfdc784f03d1dc7df7b",
+      "sha256": "d0ed70cdf631b5ef91a705f3d27eb98697196399048d983cfe5c717a6b48de34",
       "sourceBytes": 2640,
+      "scan": "text",
       "redacted": true,
       "traces": 4
     }

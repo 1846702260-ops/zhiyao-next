@@ -206,6 +206,24 @@ export async function buildOverview(ctx) {
     };
   }
 
+  let idempotencyHealth = null;
+  if (ctx.idempotency && typeof ctx.idempotency.health === 'function') {
+    try {
+      const health = await ctx.idempotency.health();
+      idempotencyHealth = {
+        status: health.available ? 'healthy' : 'degraded',
+        reason: health.reason ?? null,
+        entries: health.entries,
+        inFlight: health.inFlight,
+        done: health.done,
+        limit: health.limit,
+        source: 'zy-host-admin idempotency store',
+      };
+    } catch (error) {
+      idempotencyHealth = { status: 'degraded', reason: error?.message ?? 'idempotency store unavailable', source: 'zy-host-admin idempotency store' };
+    }
+  }
+
   const mem = process.memoryUsage();
   const data = {
     versions: { dsh: dshVersion(), node: process.version, plugin: PLUGIN_VERSION, bridge: bridgeHealth.version ?? null },
@@ -232,6 +250,7 @@ export async function buildOverview(ctx) {
       memos: memosState,
       browser: browserHealth,
       growth,
+      ...(idempotencyHealth ? { idempotency: idempotencyHealth } : {}),
       tunnel: await probeTunnel(ctx.config.tunnelUrl),
     },
     bridgeCapabilities: caps.ok && Array.isArray(caps.data?.capabilities) ? caps.data.capabilities : null,

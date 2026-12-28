@@ -1,8 +1,8 @@
 {
   "step": "verify-restart",
   "base": "http://127.0.0.1:3098",
-  "startedAt": "2026-12-28T12:57:05.508Z",
-  "durationMs": 910,
+  "startedAt": "2026-12-28T13:20:09.043Z",
+  "durationMs": 901,
   "checks": [
     {
       "name": "re-login after host restart succeeds",

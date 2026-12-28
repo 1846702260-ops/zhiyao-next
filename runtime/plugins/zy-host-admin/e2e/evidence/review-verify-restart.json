@@ -1,7 +1,7 @@
 {
   "step": "verify-restart",
-  "runTag": "my7a5qr4",
-  "startedAt": "2026-12-28T12:55:36.880Z",
+  "runTag": "my7b341r",
+  "startedAt": "2026-12-28T13:21:33.759Z",
   "base": "http://127.0.0.1:3098",
   "memosUrl": "http://127.0.0.1:18998",
   "metrics": {
@@ -11,8 +11,8 @@
       "deleteStatus": 200,
       "deleteIdempotent": true,
       "conflictStatus": 409,
-      "auditBefore": 266,
-      "auditAfter": 266
+      "auditBefore": 365,
+      "auditAfter": 365
     }
   },
   "checks": [
@@ -49,10 +49,10 @@
     {
       "name": "restart replays appended no duplicate audit records",
       "ok": true,
-      "detail": "audit=266->266"
+      "detail": "audit=365->365"
     }
   ],
-  "finishedAt": "2026-12-28T12:55:37.142Z",
+  "finishedAt": "2026-12-28T13:21:34.029Z",
   "total": 7,
   "failed": 0,
   "passed": 7

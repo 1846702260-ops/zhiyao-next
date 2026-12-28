@@ -1,8 +1,8 @@
 {
   "step": "main",
   "base": "http://127.0.0.1:3098",
-  "startedAt": "2026-12-28T12:56:09.392Z",
-  "durationMs": 30687,
+  "startedAt": "2026-12-28T13:19:04.329Z",
+  "durationMs": 30619,
   "checks": [
     {
       "name": "unauthenticated admin API is refused (401)",
@@ -117,7 +117,7 @@
     {
       "name": "idempotent replay is not audited twice",
       "ok": true,
-      "detail": "[{\"at\":\"2026-12-28T12:56:10.055Z\",\"actor\":\"owner\",\"action\":\"memory.update\",\"ok\":true},{\"at\":\"2026-12-28T12:56:09.336Z\",\"actor\":\"owner\",\"action\":\"settings.update\",\"ok\":true},{\"at\":\"2026-12-28T12:55:09.453Z\",\"actor\":\"owner\",\"action\":\"backup.create\",\"ok\":false,\"code\":\"memory-auth-required\"}]"
+      "detail": "[{\"at\":\"2026-12-28T13:19:05.028Z\",\"actor\":\"owner\",\"action\":\"memory.update\",\"ok\":true},{\"at\":\"2026-12-28T12:57:06.415Z\",\"actor\":\"owner\",\"action\":\"settings.update\",\"ok\":true},{\"at\":\"2026-12-28T12:57:05.883Z\",\"actor\":\"owner\",\"action\":\"backup.verify\",\"ok\":true}]"
     },
     {
       "name": "stale expectedVersion is refused with 409",
@@ -202,7 +202,7 @@
     {
       "name": "backup.create produces a real backup with files",
       "ok": true,
-      "detail": "status=200 id=bk-20261228-125610-0aa948 \"\""
+      "detail": "status=200 id=bk-20261228-131905-9ee9a6 \"\""
     },
     {
       "name": "backup manifest excludes credentials and captures selected categories",
@@ -292,7 +292,7 @@
     {
       "name": "browser settings change persists in native settings and is read back",
       "ok": true,
-      "detail": "value=read-only revision=2"
+      "detail": "value=read-only revision=1"
     },
     {
       "name": "stale settings revision is refused after the browser change",
@@ -392,7 +392,7 @@
   ],
   "pass": true,
   "failed": [],
-  "permissionRevisionBeforeChange": 1,
-  "backupId": "bk-20261228-125610-0aa948",
+  "permissionRevisionBeforeChange": 0,
+  "backupId": "bk-20261228-131905-9ee9a6",
   "editedMemoryId": "tr_lab_005"
 }

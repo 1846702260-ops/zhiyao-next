@@ -1,50 +1,50 @@
 {
   "step": "main",
-  "runTag": "my7a4zf3",
-  "startedAt": "2026-12-28T12:55:01.455Z",
+  "runTag": "my7b27pp",
+  "startedAt": "2026-12-28T13:20:51.853Z",
   "base": "http://127.0.0.1:3098",
   "memosUrl": "http://127.0.0.1:18998",
   "metrics": {
     "largeBackup": {
       "requestedBytes": 100663296,
-      "backupId": "bk-20261228-125503-b5ff7a",
+      "backupId": "bk-20261228-132053-ed78e3",
       "durationMs": null,
       "concurrentRequests": {
-        "schedule": 25,
-        "tasks": 25,
-        "overview": 25
+        "schedule": 19,
+        "tasks": 19,
+        "overview": 19
       },
       "latencyMs": {
         "schedule": {
-          "count": 25,
-          "p50": 9,
-          "p95": 26,
-          "max": 57
+          "count": 19,
+          "p50": 4.5,
+          "p95": 24.1,
+          "max": 24.1
         },
         "tasks": {
-          "count": 25,
-          "p50": 8.2,
-          "p95": 23.2,
-          "max": 29.7
+          "count": 19,
+          "p50": 3.6,
+          "p95": 14.8,
+          "max": 14.8
         },
         "overview": {
-          "count": 25,
-          "p50": 31.9,
-          "p95": 140.1,
-          "max": 160.6
+          "count": 19,
+          "p50": 16.3,
+          "p95": 59.8,
+          "max": 59.8
         }
       },
-      "samples": 26,
-      "rssBeforeBytes": 514662400,
-      "rssMaxLiveBytes": 564731904,
-      "maxRssBytes": 564731904,
-      "maxRssDeltaBytes": 49938432
+      "samples": 20,
+      "rssBeforeBytes": 584183808,
+      "rssMaxLiveBytes": 586543104,
+      "maxRssBytes": 586727424,
+      "maxRssDeltaBytes": 0
     },
     "abort": {
       "abortedAtMs": 35,
       "leftoverTmpDirs": [],
       "newFinalBackupDirs": [],
-      "backupDirs": 19
+      "backupDirs": 27
     },
     "concurrentBackup": {
       "statuses": [
@@ -53,12 +53,12 @@
         200
       ],
       "backupIds": [
-        "bk-20261228-125509-dcd8a7",
-        "bk-20261228-125509-dcd8a7",
-        "bk-20261228-125509-dcd8a7"
+        "bk-20261228-132057-112f91",
+        "bk-20261228-132057-112f91",
+        "bk-20261228-132057-112f91"
       ],
-      "dirsBefore": 18,
-      "dirsAfter": 19
+      "dirsBefore": 26,
+      "dirsAfter": 27
     },
     "memosPassword": {
       "lockedStatus": "degraded",
@@ -68,7 +68,7 @@
       "lockedBackup": 503
     }
   },
-  "stateFile": "<workspace>/zy-host-admin-e2e/run/evidence/review/review-state.json",
+  "stateFile": "<evidence>/review/review-state.json",
   "checks": [
     {
       "name": "owner login via launch token",
@@ -78,7 +78,7 @@
     {
       "name": "MemOS health exposes trusted namespace",
       "ok": true,
-      "detail": "{\"agentKind\":\"deepseek-harness\",\"profileId\":\"zyadmin-lab\",\"profileLabel\":\"zyadmin-lab\"}"
+      "detail": "{\"agentKind\":\"deepseek-harness\",\"profileId\":\"zyadmin-lab\",\"profileLabel\":\"zyadmin-lab\",\"workspaceId\":\"c664adaa7f8a833b\",\"workspacePath\":\"<workspace>/zy-host-admin-e2e/run\",\"sessionKey\":\"session-3f39b25e-112e-4162-9aed-e2facf03d319\"}"
     },
     {
       "name": "synthetic owned/foreign traces imported into real MemOS",
@@ -93,7 +93,7 @@
     {
       "name": "admin memory list contains owned trace",
       "ok": true,
-      "detail": "status=200 ids=12"
+      "detail": "status=200 ids=7"
     },
     {
       "name": "admin memory list hides foreign profile/agent traces",
@@ -168,7 +168,7 @@
     {
       "name": "task.cancel replay after restart-free replay is idempotent and does not re-audit",
       "ok": true,
-      "detail": "status=200 idem=true audit=254->254"
+      "detail": "status=200 idem=true audit=353->353"
     },
     {
       "name": "original zy-life data non-empty before backup",
@@ -178,7 +178,7 @@
     {
       "name": "scoped backup created",
       "ok": true,
-      "detail": "status=200 id=bk-20261228-125503-84fbf9"
+      "detail": "status=200 id=bk-20261228-132053-da4341"
     },
     {
       "name": "manifest scope is the trusted subject",
@@ -198,7 +198,7 @@
     {
       "name": "memory export contains owned trace and no foreign traces",
       "ok": true,
-      "detail": "exported=13"
+      "detail": "exported=8"
     },
     {
       "name": "memory export scope matches trusted subject",
@@ -208,17 +208,17 @@
     {
       "name": "backup verify passes",
       "ok": true,
-      "detail": "checked=12"
+      "detail": "checked=14"
     },
     {
       "name": "preflight reports memory live count without writing",
       "ok": true,
-      "detail": "backupTraces=13"
+      "detail": "backupTraces=8"
     },
     {
       "name": "isolated restore completes with receipt",
       "ok": true,
-      "detail": "dir=<workspace>/zy-host-admin-e2e/run/dsh-home/zy-host-admin/restore/bk-20261228-125503-84fbf9-269bac89"
+      "detail": "dir=<workspace>/zy-host-admin-e2e/run/dsh-home/zy-host-admin/restore/bk-20261228-132053-da4341-2e3dfce9"
     },
     {
       "name": "restore directory contains isolated sessions/zy-life/memory",
@@ -228,7 +228,7 @@
     {
       "name": "restore receipt lists verified files and no mismatches",
       "ok": true,
-      "detail": "files=12"
+      "detail": "files=14"
     },
     {
       "name": "large backup succeeded via streaming",
@@ -238,17 +238,17 @@
     {
       "name": "native schedule/tasks/admin requests stayed responsive during backup",
       "ok": true,
-      "detail": "{\"schedule\":{\"count\":25,\"p50\":9,\"p95\":26,\"max\":57},\"tasks\":{\"count\":25,\"p50\":8.2,\"p95\":23.2,\"max\":29.7},\"overview\":{\"count\":25,\"p50\":31.9,\"p95\":140.1,\"max\":160.6}}"
+      "detail": "{\"schedule\":{\"count\":19,\"p50\":4.5,\"p95\":24.1,\"max\":24.1},\"tasks\":{\"count\":19,\"p50\":3.6,\"p95\":14.8,\"max\":14.8},\"overview\":{\"count\":19,\"p50\":16.3,\"p95\":59.8,\"max\":59.8}}"
     },
     {
       "name": "host RSS increase stayed far below the 96MiB file (streaming, not buffering)",
       "ok": true,
-      "detail": "delta=47.6MiB rssMax=538.6MiB samples=26"
+      "detail": "delta=0.0MiB rssMax=559.4MiB samples=20"
     },
     {
       "name": "backup list grew by exactly one",
       "ok": true,
-      "detail": ""
+      "detail": "26->27"
     },
     {
       "name": "aborted large backup left no staging temp dirs",
@@ -336,7 +336,7 @@
       "detail": ""
     }
   ],
-  "finishedAt": "2026-12-28T12:55:09.739Z",
+  "finishedAt": "2026-12-28T13:20:57.972Z",
   "total": 53,
   "failed": 0,
   "passed": 53

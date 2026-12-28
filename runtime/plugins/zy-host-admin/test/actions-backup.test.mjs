@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import * as nodeFs from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -276,12 +277,12 @@ function fakeActionMemos(initialTraces, options = {}) {
   };
 }
 
-function makeActionCtx(home, { memos, bridge, settings, config = {} } = {}) {
+function makeActionCtx(home, { memos, bridge, settings, config = {}, store } = {}) {
   return {
     dshHome: home, memos, bridge, ownerId: 'owner', signal: undefined, req: { headers: {} },
     webCtx: { get: (name) => (name === 'settings' ? settings : null) },
     config: { settingsNamespaces: ['permission'], ...config },
-    idempotency: createIdempotencyStore({ file: path.join(home, 'zy-host-admin', 'idempotency.json') }),
+    idempotency: store ?? createIdempotencyStore({ file: path.join(home, 'zy-host-admin', 'idempotency.json') }),
     inflight: new Map(),
   };
 }
@@ -463,4 +464,196 @@ test('backup create rejects too many files and invalid kinds cleanly', async () 
   await assert.rejects(() => createBackup(ctx, { kinds: ['config'], id: '../escape' }), (error) => error instanceof BackupError && error.status === 400);
   const ok = await createBackup(ctx, { kinds: ['config'] });
   assert.equal(statSync(path.join(backupRoot(home), ok.id, 'manifest.json')).isFile(), true);
+});
+
+test('corrupt or unreadable idempotency ledger is degraded, refuses side effects before mutation, and recovers after repair', async () => {
+  const home = await fixtureHome();
+  const ledger = path.join(home, 'zy-host-admin', 'idempotency.json');
+  mkdirSync(path.dirname(ledger), { recursive: true });
+  writeFileSync(ledger, '{"v":1,"entries":{"broken"');
+  const memos = fakeActionMemos([ownedTrace('tr_own_1')]);
+  const ctx = makeActionCtx(home, { memos });
+  const health = await ctx.idempotency.health();
+  assert.equal(health.degraded, true);
+  assert.match(health.reason, /JSON/);
+
+  const refused = await runAction(ctx, { action: 'backup.create', requestId: 'corrupt-backup-0001', kinds: ['config'] });
+  assert.equal(refused.status, 503);
+  assert.equal(refused.body.error.code, 'idempotency-store-degraded');
+  assert.equal(refused.body.error.degraded, true);
+  assert.equal(existsSync(backupRoot(home)) ? readdirSync(backupRoot(home)).length : 0, 0, 'corrupt ledger must block backup side effect');
+
+  const update = await runAction(ctx, { action: 'memory.update', requestId: 'corrupt-memory-0001', id: 'tr_own_1', expectedVersion: traceVersion(ownedTrace('tr_own_1')), patch: { summary: 'must not apply' } });
+  assert.equal(update.status, 503);
+  assert.equal(update.body.error.code, 'idempotency-store-degraded');
+  assert.equal(memos.counts.patch, 0);
+  assert.equal(memos.traces.get('tr_own_1').summary, 'summary tr_own_1');
+  const del = await runAction(ctx, { action: 'memory.delete', requestId: 'corrupt-memory-0002', id: 'tr_own_1', expectedVersion: traceVersion(ownedTrace('tr_own_1')), confirm: true });
+  assert.equal(del.status, 503);
+  assert.equal(del.body.error.code, 'idempotency-store-degraded');
+  assert.equal(memos.counts.delete, 0);
+  assert.equal(memos.traces.has('tr_own_1'), true);
+
+  const summary = await backupSummary({ dshHome: home, memos: fakeMemos({ traces: [] }), config: {} });
+  assert.equal(summary.status, 'ok', 'read-only sections must not depend on the idempotency ledger');
+  const verified = await runAction(ctx, { action: 'backup.verify', requestId: 'corrupt-verify-0001', id: 'bk-20260101-010101-abcdef' });
+  assert.equal(verified.status, 404);
+  assert.notEqual(verified.body.error?.code, 'idempotency-store-degraded', 'pure read-only action keeps working while ledger is degraded');
+
+  rmSync(ledger, { force: true });
+  const recovered = await runAction(ctx, { action: 'backup.create', requestId: 'corrupt-backup-0001', kinds: ['config'] });
+  assert.equal(recovered.status, 200);
+  assert.match(recovered.body.readback.backup.id, /^bk-/);
+  assert.equal(readdirSync(backupRoot(home)).filter((name) => name.startsWith('bk-')).length, 1);
+
+  const dirLedger = path.join(home, 'zy-host-admin', 'second.json');
+  mkdirSync(dirLedger);
+  const dirStore = createIdempotencyStore({ file: dirLedger });
+  await assert.rejects(() => dirStore.get('k'), (error) => error.code === 'idempotency-store-degraded');
+});
+
+test('ledger write/rename failures refuse before mutation; finish failures return unknown and reconcile after restart', async () => {
+  {
+    const home = await fixtureHome();
+    let failWrite = true;
+    const fsOps = { writeSync(...args) { if (failWrite) throw Object.assign(new Error('injected write failure'), { code: 'EIO' }); return nodeFs.writeSync(...args); } };
+    const store = createIdempotencyStore({ file: path.join(home, 'zy-host-admin', 'idempotency.json'), fsOps });
+    const memos = fakeActionMemos([ownedTrace('tr_own_1')]);
+    const ctx = makeActionCtx(home, { memos, store });
+    const body = { action: 'backup.create', requestId: 'write-fail-backup-0001', kinds: ['config'] };
+    const failed = await runAction(ctx, body);
+    assert.equal(failed.status, 503);
+    assert.equal(failed.body.error.code, 'idempotency-persist-failed');
+    assert.equal(existsSync(backupRoot(home)) ? readdirSync(backupRoot(home)).length : 0, 0, 'begin persistence failure must occur before the side effect');
+    assert.equal((await store.health()).degraded, true);
+    failWrite = false;
+    const retried = await runAction(ctx, body);
+    assert.equal(retried.status, 200);
+    assert.equal(readdirSync(backupRoot(home)).filter((name) => name.startsWith('bk-')).length, 1);
+  }
+  {
+    const home = await fixtureHome();
+    let renameCalls = 0;
+    let failOn = 2; // 1 begin, 2 setPlan
+    const fsOps = { renameSync(...args) { renameCalls += 1; if (renameCalls === failOn) throw Object.assign(new Error('injected rename failure'), { code: 'EIO' }); return nodeFs.renameSync(...args); } };
+    const store = createIdempotencyStore({ file: path.join(home, 'zy-host-admin', 'idempotency.json'), fsOps });
+    const memos = fakeActionMemos([ownedTrace('tr_own_1', { summary: 'before' })]);
+    const ctx = makeActionCtx(home, { memos, store });
+    const body = { action: 'memory.update', requestId: 'plan-fail-memory-0001', id: 'tr_own_1', expectedVersion: traceVersion(ownedTrace('tr_own_1', { summary: 'before' })), patch: { summary: 'after' } };
+    const failed = await runAction(ctx, body);
+    assert.equal(failed.status, 503);
+    assert.equal(failed.body.error.code, 'idempotency-persist-failed');
+    assert.equal(memos.counts.patch, 0, 'setPlan persistence failure must refuse before PATCH');
+    assert.equal(memos.traces.get('tr_own_1').summary, 'before');
+    failOn = 0;
+    const retried = await runAction(ctx, body);
+    assert.equal(retried.status, 200);
+    assert.equal(memos.counts.patch, 1);
+    assert.equal(memos.traces.get('tr_own_1').summary, 'after');
+  }
+  {
+    const home = await fixtureHome();
+    let renameCalls = 0;
+    let failOn = 3; // 1 begin, 2 setPlan, 3 finish
+    const fsOps = { renameSync(...args) { renameCalls += 1; if (renameCalls === failOn) throw Object.assign(new Error('injected finish rename failure'), { code: 'EIO' }); return nodeFs.renameSync(...args); } };
+    const store = createIdempotencyStore({ file: path.join(home, 'zy-host-admin', 'idempotency.json'), fsOps });
+    const memos = fakeActionMemos([]);
+    const ctx = makeActionCtx(home, { memos, store });
+    const body = { action: 'backup.create', requestId: 'finish-fail-backup-0001', kinds: ['config'] };
+    const unknown = await runAction(ctx, body);
+    assert.equal(unknown.status, 503);
+    assert.equal(unknown.body.error.code, 'idempotency-finish-failed');
+    assert.equal(unknown.body.error.reconcileRequired, true);
+    const dirs = readdirSync(backupRoot(home)).filter((name) => name.startsWith('bk-'));
+    assert.equal(dirs.length, 1, 'the side effect ran exactly once before finish failed');
+    failOn = 0;
+    const replay = await runAction(makeActionCtx(home, { memos, store: createIdempotencyStore({ file: path.join(home, 'zy-host-admin', 'idempotency.json'), fsOps }) }), body);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.idempotent, true);
+    assert.equal(replay.body.readback.backup.id, dirs[0]);
+    assert.equal(readdirSync(backupRoot(home)).filter((name) => name.startsWith('bk-')).length, 1, 'reconcile after restart must not create another backup');
+    assert.ok(readAudit(home, 50).some((entry) => entry.action === 'backup.create' && entry.ok === false && entry.code === 'idempotency-finish-failed'));
+  }
+  {
+    const home = await fixtureHome();
+    let renameCalls = 0;
+    let failOn = 3;
+    const fsOps = { renameSync(...args) { renameCalls += 1; if (renameCalls === failOn) throw Object.assign(new Error('injected finish rename failure'), { code: 'EIO' }); return nodeFs.renameSync(...args); } };
+    const store = createIdempotencyStore({ file: path.join(home, 'zy-host-admin', 'idempotency.json'), fsOps });
+    const memos = fakeActionMemos([ownedTrace('tr_own_1', { summary: 'before' })]);
+    const ctx = makeActionCtx(home, { memos, store });
+    const body = { action: 'memory.update', requestId: 'finish-fail-memory-0001', id: 'tr_own_1', expectedVersion: traceVersion(ownedTrace('tr_own_1', { summary: 'before' })), patch: { summary: 'after' } };
+    const unknown = await runAction(ctx, body);
+    assert.equal(unknown.status, 503);
+    assert.equal(unknown.body.error.code, 'idempotency-finish-failed');
+    assert.equal(memos.counts.patch, 1);
+    failOn = 0;
+    const replay = await runAction(makeActionCtx(home, { memos, store: createIdempotencyStore({ file: path.join(home, 'zy-host-admin', 'idempotency.json'), fsOps }) }), body);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.idempotent, true);
+    assert.equal(memos.counts.patch, 1, 'reconcile after unknown finish must not PATCH again');
+  }
+});
+
+test('TTL and capacity prune only done receipts and refuse new work instead of evicting in-flight entries', async () => {
+  const home = await fixtureHome();
+  let clock = 1_000_000;
+  const file = path.join(home, 'zy-host-admin', 'idempotency.json');
+  const store = createIdempotencyStore({ file, ttlMs: 1000, limit: 2, now: () => clock });
+  const fp = 'fingerprint-test';
+  await store.begin('owner:k-done', { action: 'backup.create', fingerprint: fp });
+  await store.setPlan('owner:k-done', { backupId: 'bk-20260101-010101-abcdef' });
+  await store.finish('owner:k-done', { verified: true });
+  await store.begin('owner:k-flight', { action: 'memory.update', fingerprint: fp });
+  await store.setPlan('owner:k-flight', { id: 'tr_1' });
+  clock += 50000;
+  await store.begin('owner:k-flight2', { action: 'memory.delete', fingerprint: fp });
+  const flight = await store.get('owner:k-flight');
+  assert.ok(flight, 'in-flight entry must survive TTL pruning');
+  assert.equal(flight.state, 'in-flight');
+  assert.deepEqual(flight.plan, { id: 'tr_1' });
+  assert.equal(await store.get('owner:k-done'), null, 'done entries are pruned after TTL');
+  await assert.rejects(
+    () => store.begin('owner:k-flight3', { action: 'memory.update', fingerprint: fp }),
+    (error) => error.code === 'idempotency-capacity' && error.details.limit === 2 && error.details.inFlight === 2,
+  );
+  assert.ok(await store.get('owner:k-flight'));
+  assert.ok(await store.get('owner:k-flight2'));
+  assert.equal(await store.get('owner:k-flight3'), null);
+
+  clock += 10;
+  await store.finish('owner:k-flight2', { id: 'tr_2', verified: true });
+  await store.begin('owner:k-new', { action: 'memory.update', fingerprint: fp });
+  assert.ok(await store.get('owner:k-flight'), 'capacity eviction must never remove in-flight entries');
+  assert.ok(await store.get('owner:k-new'));
+  assert.equal(await store.get('owner:k-flight2'), null, 'oldest done entry made room for the new entry');
+
+  const reloaded = createIdempotencyStore({ file, ttlMs: 1000, limit: 2, now: () => clock });
+  assert.ok(await reloaded.get('owner:k-flight'));
+  assert.ok(await reloaded.get('owner:k-new'));
+});
+
+test('backup manifest marks opaque binary files as unscanned instead of claiming redacted coverage', async () => {
+  const home = await fixtureHome();
+  const binary = Buffer.concat([Buffer.from([0, 1, 2, 3]), Buffer.from('opaque-binary-secret-marker: sk-not-scanned-1234567890\n'), Buffer.alloc(1024, 7)]);
+  await mkdir(path.join(home, 'sessions', 'ws'), { recursive: true });
+  await writeFile(path.join(home, 'sessions', 'ws', 'blob.bin'), binary);
+  const ctx = { dshHome: home, memos: fakeMemos({ traces: [] }), config: {} };
+  const created = await createBackup(ctx, { kinds: ['sessions'] });
+  const dir = path.join(backupRoot(home), created.id);
+  const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  const blob = manifest.files.find((file) => file.path === 'files/sessions/ws/blob.bin');
+  assert.equal(blob.scan, 'opaque-binary');
+  assert.equal(blob.redacted, false);
+  const text = manifest.files.find((file) => file.path.endsWith('session.jsonl'));
+  assert.equal(text.scan, 'text');
+  assert.equal(text.redacted, true);
+  assert.equal(manifest.redaction.bestEffort, true);
+  assert.equal(manifest.redaction.opaqueBinaryUnscanned, 1);
+  assert.equal(manifest.redaction.textScanned, 1);
+  assert.ok(manifest.redaction.note.includes('未扫描'));
+  assert.deepEqual(readFileSync(path.join(dir, 'files/sessions/ws/blob.bin')), binary, 'opaque binary is passed through unchanged');
+  assert.equal(existsSync(path.join(dir, 'files/sessions/ws/session.jsonl')), true);
+  const summary = await backupSummary({ dshHome: home, memos: fakeMemos({ traces: [] }), config: {} });
+  assert.equal(summary.data.categories.find((category) => category.id === 'sessions').note.includes('opaque-binary'), true);
 });

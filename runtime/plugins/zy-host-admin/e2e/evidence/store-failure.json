@@ -1,0 +1,115 @@
+{
+  "runTag": "my7b4140",
+  "startedAt": "2026-12-28T13:22:16.608Z",
+  "base": "http://127.0.0.1:3098",
+  "ledgerPath": "<DSH_HOME>/zy-host-admin/idempotency.json",
+  "metrics": {
+    "health": {
+      "status": "degraded",
+      "reason": "idempotency 记录文件不是有效 JSON：Unexpected end of JSON input",
+      "entries": 0,
+      "inFlight": 0,
+      "done": 0,
+      "limit": 1000,
+      "source": "zy-host-admin idempotency store"
+    },
+    "refused": {
+      "backup": {
+        "status": 503,
+        "code": "idempotency-store-degraded"
+      },
+      "delete": {
+        "status": 503,
+        "code": "idempotency-store-degraded"
+      },
+      "update": {
+        "status": 503,
+        "code": "idempotency-store-degraded"
+      },
+      "backupsBefore": 27,
+      "backupsAfter": 27
+    },
+    "pureVerify": {
+      "status": 200,
+      "ok": true
+    },
+    "recovered": {
+      "status": 200,
+      "backupId": "bk-20261228-132217-52cd85",
+      "backupsBefore": 27,
+      "backupsAfter": 28,
+      "health": "healthy"
+    }
+  },
+  "total": 13,
+  "passed": 13,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "owner login on host restarted with corrupt ledger",
+      "ok": true,
+      "detail": "status=303"
+    },
+    {
+      "name": "overview exposes degraded idempotency health instead of treating it as empty",
+      "ok": true,
+      "detail": "{\"status\":\"degraded\",\"reason\":\"idempotency 记录文件不是有效 JSON：Unexpected end of JSON input\",\"entries\":0,\"inFlight\":0,\"done\":0,\"limit\":1000,\"source\":\"zy-host-admin idempotency store\"}"
+    },
+    {
+      "name": "read-only backup page keeps working while ledger is degraded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "read-only memory list keeps working while ledger is degraded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "synthetic target memory imported for refusal checks",
+      "ok": true,
+      "detail": "{\"imported\":1,\"skipped\":0,\"duplicates\":0,\"invalid\":0,\"failed\":0,\"visible\":1,\"hidden\":0,\"dryRun\":false,\"issues\":[]}"
+    },
+    {
+      "name": "backup.create is refused with explicit degraded ledger error before creating anything",
+      "ok": true,
+      "detail": "status=503 code=idempotency-store-degraded"
+    },
+    {
+      "name": "no backup directory was created by the refused request",
+      "ok": true,
+      "detail": "27->27"
+    },
+    {
+      "name": "memory.delete/update are refused while ledger is degraded",
+      "ok": true,
+      "detail": "delete=503/idempotency-store-degraded update=503/idempotency-store-degraded"
+    },
+    {
+      "name": "memory content/version was not modified by the refused writes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "pure read-only action backup.verify still succeeds while ledger is degraded",
+      "ok": true,
+      "detail": "backup=bk-20261228-132057-112f91 status=200"
+    },
+    {
+      "name": "same requestId succeeds after repairing the corrupt ledger without restarting the host",
+      "ok": true,
+      "detail": "status=200 code=undefined"
+    },
+    {
+      "name": "exactly one backup directory was created after recovery",
+      "ok": true,
+      "detail": "27->28"
+    },
+    {
+      "name": "overview reports healthy idempotency ledger after repair",
+      "ok": true,
+      "detail": "{\"status\":\"healthy\",\"reason\":null,\"entries\":1,\"inFlight\":0,\"done\":1,\"limit\":1000,\"source\":\"zy-host-admin idempotency store\"}"
+    }
+  ],
+  "finishedAt": "2026-12-28T13:22:17.316Z"
+}

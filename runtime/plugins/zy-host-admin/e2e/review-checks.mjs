@@ -111,6 +111,11 @@ function auditLineCount() {
   } catch { return 0; }
 }
 
+function listBackupDirs() {
+  const root = path.join(dshHome, 'zy-host-admin', 'backups');
+  return existsSync(root) ? readdirSync(root).filter((name) => name.startsWith('bk-')) : [];
+}
+
 async function waitFor(fn, { timeoutMs = 20000, intervalMs = 150, label = 'condition' } = {}) {
   const deadline = Date.now() + timeoutMs;
   let last;
@@ -318,7 +323,7 @@ async function stepMain() {
   const largeBytes = 96 * 1024 * 1024;
   await writeLargeBinary(largeFile, largeBytes);
   await sleep(100);
-  const beforeList = await call(cookie, '/zy-admin/api/backup');
+  const dirsBeforePerf = new Set(listBackupDirs());
   const beforeRss = (await call(cookie, '/zy-admin/api/overview')).data?.data?.runtime?.rssBytes;
   const latencies = { schedule: [], tasks: [], overview: [] };
   const rssSamples = [];
@@ -358,8 +363,8 @@ async function stepMain() {
     JSON.stringify(latencySummary));
   check('host RSS increase stayed far below the 96MiB file (streaming, not buffering)',
     maxRss > 0 && memoryDelta < 64 * 1024 * 1024, `delta=${(memoryDelta / 1024 / 1024).toFixed(1)}MiB rssMax=${(maxLiveRss / 1024 / 1024).toFixed(1)}MiB samples=${rssSamples.length}`);
-  const afterPerfList = await call(cookie, '/zy-admin/api/backup');
-  check('backup list grew by exactly one', (afterPerfList.data?.data?.recentBackups?.length ?? 0) === (beforeList.data?.data?.recentBackups?.length ?? 0) + 1);
+  const dirsAfterPerf = listBackupDirs();
+  check('backup list grew by exactly one', dirsAfterPerf.length === dirsBeforePerf.size + 1 && dirsAfterPerf.includes(perfBackupId), `${dirsBeforePerf.size}->${dirsAfterPerf.length}`);
 
   const abortRequestId = `review-abort-${runTag}`;
   const abortController = new AbortController();
@@ -373,8 +378,8 @@ async function stepMain() {
   await abortPromise;
   await sleep(1800);
   const tmpDirs = existsSync(path.join(dshHome, 'zy-host-admin', 'backups')) ? readdirSync(path.join(dshHome, 'zy-host-admin', 'backups')).filter((name) => name.startsWith('.tmp-')) : [];
-  const backupDirsAfterAbort = existsSync(path.join(dshHome, 'zy-host-admin', 'backups')) ? readdirSync(path.join(dshHome, 'zy-host-admin', 'backups')).filter((name) => name.startsWith('bk-')) : [];
-  const abortFinalDirs = backupDirsAfterAbort.filter((name) => name !== perfBackupId && !(beforeList.data?.data?.recentBackups ?? []).some((entry) => entry.id === name));
+  const backupDirsAfterAbort = listBackupDirs();
+  const abortFinalDirs = backupDirsAfterAbort.filter((name) => !dirsBeforePerf.has(name) && name !== perfBackupId);
   evidence.metrics.abort = { abortedAtMs: 35, leftoverTmpDirs: tmpDirs, newFinalBackupDirs: abortFinalDirs, backupDirs: backupDirsAfterAbort.length };
   check('aborted large backup left no staging temp dirs', tmpDirs.length === 0, `tmp=${JSON.stringify(tmpDirs)}`);
   check('aborted large backup committed no final backup', abortFinalDirs.length === 0, `newFinals=${JSON.stringify(abortFinalDirs)}`);
@@ -392,13 +397,14 @@ async function stepMain() {
   section('5. concurrency singleflight + persisted receipts across restart');
   const concurrentRequestId = `review-concurrent-backup-${runTag}`;
   const concurrentBody = { requestId: concurrentRequestId, kinds: ['config', 'sessions', 'zy-life'] };
-  const listBeforeConcurrent = await call(cookie, '/zy-admin/api/backup');
+  const dirsBeforeConcurrent = new Set(listBackupDirs());
   const results = await Promise.all([act(cookie, 'backup.create', concurrentBody), act(cookie, 'backup.create', concurrentBody), act(cookie, 'backup.create', concurrentBody)]);
   const concurrentIds = results.map((result) => result.data?.readback?.backup?.id);
-  const listAfterConcurrent = await call(cookie, '/zy-admin/api/backup');
-  evidence.metrics.concurrentBackup = { statuses: results.map((result) => result.status), backupIds: concurrentIds, dirsBefore: listBeforeConcurrent.data?.data?.recentBackups?.length, dirsAfter: listAfterConcurrent.data?.data?.recentBackups?.length };
+  const dirsAfterConcurrent = listBackupDirs();
+  const newConcurrentDirs = dirsAfterConcurrent.filter((name) => !dirsBeforeConcurrent.has(name));
+  evidence.metrics.concurrentBackup = { statuses: results.map((result) => result.status), backupIds: concurrentIds, dirsBefore: dirsBeforeConcurrent.size, dirsAfter: dirsAfterConcurrent.length };
   check('concurrent same-request backup.create all return 200', results.every((result) => result.status === 200));
-  check('concurrent same-request backup.create produced exactly one backup', new Set(concurrentIds).size === 1 && /^bk-/.test(concurrentIds[0] ?? '') && (listAfterConcurrent.data?.data?.recentBackups?.length ?? 0) === (listBeforeConcurrent.data?.data?.recentBackups?.length ?? 0) + 1);
+  check('concurrent same-request backup.create produced exactly one backup', new Set(concurrentIds).size === 1 && /^bk-/.test(concurrentIds[0] ?? '') && newConcurrentDirs.length === 1 && newConcurrentDirs[0] === concurrentIds[0]);
   check('at least one concurrent waiter is marked idempotent', results.filter((result) => result.data?.idempotent === true).length >= 1);
 
   const deleteVersionSource = await call(cookie, `/zy-admin/api/memory?detail=${encodeURIComponent(deleteId)}`);
