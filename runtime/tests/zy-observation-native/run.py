@@ -17,6 +17,10 @@ if a.memory_provenance and not a.growth_control:p.error('--memory-provenance req
 if a.owner_needs and not a.memory_provenance:p.error('--owner-needs requires --memory-provenance')
 if a.proactive_full and not (a.owner_needs and a.owner_budget and a.chat_feedback):p.error('--proactive-full requires --owner-needs --owner-budget --chat-feedback')
 repo=a.repo.resolve(); fixtures=repo/'runtime/tests/memos-audit'; bridge=repo/'runtime/bridge/dsh-go-bridge'
+# Match the deployed private DSH_HOME boundary; a local default umask 0002
+# otherwise creates group-writable parents which the real isolation gate rejects.
+# This is the disposable fixture process only; never chmod a production home.
+os.umask(0o077)
 root=Path(tempfile.mkdtemp(prefix='a1-observation-' ,dir=a.lab_parent)); root.chmod(0o700)
 procs=[]; host=None; idx=0; op=None; checks=[]; details={}
 def check(label,condition,detail=None):
@@ -82,7 +86,7 @@ def lines(name):
     path=root/name
     return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
 try:
-    for name in ('user-home','workspace','memos-home','home/profiles/lab/node_modules/@memtensor','models-cache'):(root/name).mkdir(parents=True)
+    for name in ('user-home','workspace','memos-home','home/dsh-go','home/profiles/lab/node_modules/@memtensor','models-cache'):(root/name).mkdir(parents=True)
     destination=root/'home/profiles/lab/node_modules/@memtensor/memos-local-plugin'
     subprocess.run(['python3',str(fixtures/('owner-needs-closure' if a.owner_needs else 'provenance-closure' if a.memory_provenance else 'skill-closure')/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(destination)],check=True,stdout=subprocess.DEVNULL)
     version=json.loads((destination/'package.json').read_text())['version'];assert version=='2.0.16-beta.1'
