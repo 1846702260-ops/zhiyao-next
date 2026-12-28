@@ -788,6 +788,46 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
    *  - settlement in one mutate: actual calls/tokens (failures count; unknown => conservative bound),
    *    unused quota released, run finalized, nextRunAt already advanced at preflight
    */
+  // Bind the key before any effect, inside the store's serialized transaction.
+  // Only persist a digest of the scope, never a second copy of private inputs.
+  function boundMutation(requestId, kind, scope, change) {
+    if (requestId == null) return store.mutate(change);
+    if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 120 ||
+        Object.hasOwn(Object.prototype, requestId)) invalid('无效的请求编号');
+    const binding = createHash('sha256').update(JSON.stringify([kind, ...scope])).digest('hex');
+    return store.mutate(doc => {
+      const prior = doc.idem[requestId];
+      if (prior && (prior.kind !== kind || (prior.binding && prior.binding !== binding))) {
+        conflict('该请求编号已用于其他操作，请使用新的请求编号');
+      }
+      // Older entries did not store the target. Accept only provable matches.
+      if (prior && !prior.binding) {
+        const [id, action] = scope;
+        const matches = {
+          'idea-feedback': () => prior.id === id && prior.action === action,
+          'idea-to-goal': () => doc.ideas.some(i => i.id === id && i.convertedTo?.id === prior.id),
+          'goal-evidence': () => doc.goals.some(g => g.id === id && g.evidence.some(e => e.id === prior.id)),
+          'goal-complete': () => prior.id === id,
+          'idea-owner-note': () => prior.ideaId === id && (prior.note?.taskId ?? null) === action,
+          'work-outcome': () => prior.id === action && doc.workLinks.some(l => l.taskId === action && l.refId === id),
+          'idea-create': () => doc.ideas.some(i => i.id === prior.id && i.title === id && (i.source?.feedItemId ?? null) === action),
+          'goal-create': () => doc.goals.some(g => g.id === prior.id && g.title === id),
+          ideas: () => !id || doc.runs.some(r => r.id === prior.id && r.seedIdeaId === id),
+        }[kind];
+        if (matches && !matches()) conflict('请求编号与原操作不一致');
+      }
+      const result = change(doc);
+      let entry = doc.idem[requestId];
+      if (!entry && (result.deduplicated || result.link?.id)) {
+        const id = result.link?.id ?? result.evidence?.id ?? result.goal?.id ?? result.idea?.id;
+        if (id) entry = doc.idem[requestId] = {kind, id, at: iso(now())};
+      }
+      if (prior && entry !== prior) conflict('原请求记录已存在，不能覆盖');
+      if (entry) entry.binding = binding;
+      return result;
+    });
+  }
+
   async function lookupExplore(requestId){
     if(typeof requestId!=='string'||!requestId||requestId.length>120)invalid('缺少有效请求编号');
     const doc=await store.read();
@@ -845,7 +885,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         : { configured: false, selection: { provider: 'unit-isolated', model: 'mock-generator' }, available: true, costClass: 'free', costSource: 'unit-no-inspector', reason: null, legacyDefault: true };
     }
     const strictModel = Boolean(modelInspector);
-    const pre = await store.mutate((doc) => {
+    const pre = await boundMutation(requestId, 'explore', [], (doc) => {
       reconcileRunsInDoc(doc, startedAtMs);
       if (requestId && doc.idem[requestId] && doc.idem[requestId].kind !== 'explore') {
         conflict('该请求编号已用于其他操作，请使用新的请求编号');
@@ -1314,7 +1354,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const kind = source?.kind === 'feed' ? 'feed' : 'manual';
     const resolvedChat = resolveChatRef(optionalChatRef(chatSessionId));
     const chatRef = resolvedChat.chatRef;
-    return store.mutate((doc) => {
+    return boundMutation(requestId, 'idea-create', [cleanTitle, relatedFeedId ?? null, kind, cleanDescription], (doc) => {
       if (requestId) {
         const seen = doc.idem[requestId];
         if (seen && seen.kind === 'idea-create') {
@@ -1355,10 +1395,6 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const doc = await store.read();
     const item = doc.feedItems.find((i) => i.id === itemId);
     if (!item) notFound('动态不存在');
-    if (item.linkedIdeaId) {
-      const existing = doc.ideas.find((i) => i.id === item.linkedIdeaId);
-      if (existing) return { idea: ideaView(existing), deduplicated: true };
-    }
     return createIdea({
       title: item.title,
       description: item.verification === 'verified' && item.source?.url
@@ -1472,7 +1508,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   async function ideaToGoal(ideaId, { requestId, title, important = false, chatSessionId, expectedVersion } = {}) {
     const resolvedChat = resolveChatRef(optionalChatRef(chatSessionId));
     const chatRef = resolvedChat.chatRef;
-    return store.mutate((doc) => {
+    return boundMutation(requestId, 'idea-to-goal', [ideaId], (doc) => {
       const idea = doc.ideas.find((i) => i.id === ideaId);
       if (!idea) notFound('点子不存在');
       if (requestId) {
@@ -1706,14 +1742,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       conflict('正在派发 Work，请稍后再试');
     }
     if (flight) {
-      if (requestId && flight.kind === 'ideas' && flight.requestId === requestId) return flight.promise;
+      if (requestId && flight.kind === 'ideas' && flight.requestId === requestId && flight.seed === (seedIdeaId ?? null)) return flight.promise;
       if (trigger === 'schedule') {
         return { ran: false, reason: 'in-flight', running: true, runId: flight.runId ?? null, requestId: flight.requestId ?? null, ideas: [] };
       }
       conflict('已有成长运行正在进行，请等待完成或先急停', { runId: flight.runId ?? null, status: flight.status ?? 'starting', requestId: flight.requestId ?? null });
     }
     const token = {};
-    flight = { token, kind: 'ideas', requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
+    flight = { token, kind: 'ideas', seed: seedIdeaId ?? null, requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
     const runPromise = generateIdeasInner({ requestId, trigger, intent: cleanIntent, seedIdeaId: seedIdeaId ?? null, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token });
     const wrapped = runPromise.then(
       (value) => { if (flight && flight.token === token) flight = null; return value; },
@@ -1749,7 +1785,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         : { configured: false, selection: { provider: 'unit-isolated', model: 'mock-idea-generator' }, available: true, costClass: 'free', costSource: 'unit-no-inspector', reason: null, legacyDefault: true };
     }
     const strictModel = Boolean(modelInspector);
-    const pre = await store.mutate((doc) => {
+    const pre = await boundMutation(requestId, 'ideas', [seedIdeaId ?? null], (doc) => {
       reconcileRunsInDoc(doc, startedAtMs);
       if (requestId && doc.idem[requestId] && doc.idem[requestId].kind !== 'ideas') {
         conflict('该请求编号已用于其他操作，请使用新的请求编号');
@@ -2198,7 +2234,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       fail('zy/chat-ref-rejected', 409, '当前聊天会话无法验证为真实 companion Chat，未绑定讨论', { reason: resolvedChat.rejectedReason ?? 'invalid-chat-session' });
     }
     const cleanReason = optionalText(reason, 'reason', 200);
-    return store.mutate((doc) => {
+    return boundMutation(requestId, 'idea-feedback', [id, action, scope, chatSessionId, cleanReason], (doc) => {
       const idea = doc.ideas.find((i) => i.id === id);
       if (!idea) notFound('点子不存在');
       if (requestId) {
@@ -2288,7 +2324,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const cleanCategory = optionalText(category, 'category', 40) || 'other';
     const resolvedChat = resolveChatRef(optionalChatRef(chatSessionId));
     const chatRef = resolvedChat.chatRef;
-    return store.mutate((doc) => {
+    return boundMutation(requestId, 'goal-create', [cleanTitle, cleanDescription, cleanCategory, cleanNextStep, !!important], (doc) => {
       if (requestId) {
         const seen = doc.idem[requestId];
         if (seen && seen.kind === 'goal-create') {
@@ -2374,7 +2410,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const cleanText = requireText(text, 'text', 1000);
     const allowedKinds = ['owner', 'work', 'research', 'review'];
     if (!allowedKinds.includes(kind)) invalid(`kind 必须是 ${allowedKinds.join('/')}`);
-    return store.mutate((doc) => {
+    return boundMutation(requestId, 'goal-evidence', [id, kind, cleanText], (doc) => {
       const goal = doc.goals.find((g) => g.id === id);
       if (!goal) notFound('目标不存在');
       if (requestId && doc.idem[requestId]) {
@@ -2421,7 +2457,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   async function completeGoal(id, { actor = 'owner', note, requestId } = {}) {
     if (!['owner', 'auto'].includes(actor)) invalid('actor 只能是 owner 或 auto');
     const cleanNote = note === undefined ? '' : optionalText(note, 'note', 1000);
-    return store.mutate((doc) => {
+    return boundMutation(requestId, 'goal-complete', [id, actor, cleanNote], (doc) => {
       const goal = doc.goals.find((g) => g.id === id);
       if (!goal) notFound('目标不存在');
       if (goal.phase === 'completed') return { goal: goalView(goal), deduplicated: true };
@@ -2759,7 +2795,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const explicitResolved = resolveChatRef(rawChat);
     const idemKeyName = `${kind}-to-work:${refId}`;
     // ---- Atomic preflight: one placeholder per source with a stable native request key.
-    const pre = await store.mutate((doc) => {
+    const pre = await boundMutation(requestId, idemKeyName, [refId], (doc) => {
       if (requestId && doc.idem[requestId]?.kind === idemKeyName) {
         const seen = doc.idem[requestId];
         const link = doc.workLinks.find((l) => l.id === seen.id);
@@ -3253,14 +3289,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
     }
     if (outcomeChanged && !deliveryChanged) idea.updatedAt = at;
-    if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
+    if (requestId && !doc.idem[requestId]) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
     return { idea: ideaView(idea), work: copy(link), deduplicated: Boolean(!outcomeChanged && !deliveryChanged) && Boolean(idemHit || sameOutcome) };
   }
 
   /** Owner-authored annotation on an idea: logs a note only; never touches real result/delivery. */
   async function noteIdea(ideaId, { taskId, note, requestId } = {}) {
     const clean = requireText(note, 'note', 500);
-    return store.mutate((doc) => {
+    return boundMutation(requestId, 'idea-owner-note', [ideaId, taskId ?? null, clean], (doc) => {
       const idea = doc.ideas.find((i) => i.id === ideaId);
       if (!idea) notFound('点子不存在');
       if (taskId !== undefined && taskId !== null && taskId !== '') {
@@ -3300,7 +3336,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       // Real outcomes come exclusively from the native adapter readback (syncWorkOutcome / work-sync).
       fail('zy/owner-note-only', 400, '外部请求不能写入 Work 真实结果或送达状态；请使用 POST /ideas/:id/work-sync 由原生任务回读，或用 POST /ideas/:id/owner-note 记录主人标注', { ideaId });
     }
-    return store.mutate((doc) => {
+    return boundMutation(requestId, 'work-outcome', [goalId, taskId, 'goal', outcome.status, summary], (doc) => {
       const goal = doc.goals.find((g) => g.id === goalId);
       if (!goal) notFound('目标不存在');
       const link = doc.workLinks.find((l) => l.taskId === taskId && l.refId === goalId);
@@ -3391,7 +3427,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         }
         goal.updatedAt = at;
       }
-      if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
+      if (requestId && !doc.idem[requestId]) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
       return { goal: goalView(goal), work: copy(link), deduplicated: Boolean(already) };
     });
   }
@@ -3459,7 +3495,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         deduplicated: false,
       };
     }
-    const applied = await store.mutate((d) => applyIdeaNativeOutcomeInDoc(d, {
+    const applied = await boundMutation(requestId, 'work-outcome', [link.refId, taskId, 'idea'], (d) => applyIdeaNativeOutcomeInDoc(d, {
       ideaId: link.refId, taskId, status: info.status,
       summary: typeof info.summary === 'string' ? info.summary.trim().slice(0, 900) : '',
       reviewState, reviewId: info.reviewId ?? null,
