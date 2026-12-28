@@ -10,6 +10,7 @@ import '../community/community_widgets.dart' show communityDate;
 import '../theme/theme.dart';
 import 'growth_chat.dart';
 import 'growth_skeleton.dart';
+import 'feed_settings.dart';
 import 'zy_growth_widgets.dart';
 
 String _t(BuildContext context, String zh, String en) =>
@@ -450,6 +451,7 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
       onOpenLeft: widget.onOpenLeft,
       busy: async.isLoading && async.hasValue,
       onRefresh: _refresh,
+      onOpenSettings: () => openGrowthSettings(context, ref.read(zyLifeApiProvider)),
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(

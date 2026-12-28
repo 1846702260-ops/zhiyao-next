@@ -178,21 +178,18 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
   }
 
   const hasStandard = typeof museTaskRoutes?.standardWork === 'function';
-  const hasBrowser = Boolean(hasStandard && museTaskRoutes?.browser && typeof museTaskRoutes.browser.supports === 'function');
-  const unsupportedCaps = ['memory'];
-  if (!hasStandard) unsupportedCaps.push('files', 'browser');
-  else if (!hasBrowser) unsupportedCaps.push('browser');
-  const supportedCaps = ['work', 'research', 'web-read', 'search', 'chat', 'goals', ...(hasStandard ? ['files'] : []), ...(hasBrowser ? ['browser'] : [])];
+  // The browser broker may be registered or revoked after the adapter is created.
+  const hasBrowser = () => Boolean(hasStandard && typeof museTaskRoutes.browser?.supports === 'function');
   const adapter = {
     available: true,
     adapterName: 'ec013-muse-tasks-native',
     // Honest capability declaration from the live native routes: research-only path (zy-analysis)
     // plus native standard Work when the host exposes the trusted in-process route.
     workMode: hasStandard ? 'research+standard-native' : 'research-only',
-    supportedCapabilities: supportedCaps,
-    unsupportedCapabilities: unsupportedCaps,
+    get supportedCapabilities() { return ['work','research','web-read','search','chat','goals',...(hasStandard?['files']:[]),...(hasBrowser()?['browser']:[])]; },
+    get unsupportedCapabilities() { return ['memory',...(!hasStandard?['files']:[]),...(!hasBrowser()?['browser']:[])]; },
     standardCapable: hasStandard,
-    browserCapable: hasBrowser,
+    get browserCapable() { return hasBrowser(); },
 
     /** Pre-dispatch capability check (used by the zy-life service preflight so unsupported cards
      *  are refused BEFORE any placeholder link is created). */
@@ -209,7 +206,7 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
         if (targets.length === 0) {
           return { ok: false, reason: 'browser-target-missing', message: '浏览器类任务缺少主人确认冻结的显式 http(s) 目标网址（不会从描述或外部证据推断链接），无法合法执行（不会伪造页面结果）' };
         }
-        if (!hasBrowser || !museTaskRoutes.browser.supports(targets)) {
+        if (!hasBrowser() || !museTaskRoutes.browser.supports(targets)) {
           return { ok: false, reason: 'browser-site-not-allowed', message: '目标站点不在宿主已授权的浏览器范围，未派发', targetUrls: targets };
         }
         if (!['owner-confirmed-frozen-proposal', 'owner-confirmed-autonomy-policy'].includes(acceptedScope)) {

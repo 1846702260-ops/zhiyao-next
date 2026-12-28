@@ -1,19 +1,40 @@
+import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../state/models_state.dart';
+import '../../state/read_list_cache.dart';
+import '../../state/read_list_identity.dart';
 import '../../zy_life/zy_life_api.dart';
+import '../chat/model_sheet.dart';
 
-class FeedSettings extends StatefulWidget {
+Future<void> openGrowthSettings(BuildContext context, ZyLifeApi api) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FeedSettings(api: api)));
+
+class FeedSettings extends ConsumerStatefulWidget {
   const FeedSettings({super.key, required this.api});
   final ZyLifeApi api;
   @override
-  State<FeedSettings> createState() => _FeedSettingsState();
+  ConsumerState<FeedSettings> createState() => _FeedSettingsState();
 }
 
-class _FeedSettingsState extends State<FeedSettings> {
+class _FeedSettingsState extends ConsumerState<FeedSettings> {
   Map<String, Object?>? data;
   String? error;
   bool busy = false;
   int revision = 0;
+  Object? _scope;
+  ModelSelection? savedModel;
+  ModelSelection? selectedModel;
+  bool? goalsEnabled;
+
+  bool sameModel(ModelSelection? a, ModelSelection? b) =>
+      a?.provider == b?.provider && a?.model == b?.model && a?.reasoningEffort == b?.reasoningEffort;
+
+  bool get sameClient =>
+      widget.api.client != null && identical(widget.api.client, ref.read(readListLiveConnectionProvider)?.client);
+  bool get currentScope => sameClient && identical(_scope, ref.read(modelSelectionScopeProvider));
+  bool get modelChanged => !sameModel(savedModel, selectedModel);
   final values = <String, String>{};
   String mode = 'off';
   bool majorUpdates = false;
@@ -28,6 +49,15 @@ class _FeedSettingsState extends State<FeedSettings> {
 
   Future<void> load({String? action, Map<String, Object?>? patch}) async {
     if (busy) return;
+    // Never write a retained page into the previous host or an earlier connection generation.
+    if (!sameClient || ((patch != null || action == 'resume') && !currentScope)) {
+      setState(() => error = '当前宿主连接已失效或切换，请刷新或返回重新打开设置');
+      return;
+    }
+    final scope = ref.read(modelSelectionScopeProvider);
+    // Refresh/explicit emergency stop can rebind the SAME client after reconnect.
+    // Other setting writes require a fresh readback from that generation.
+    _scope = scope;
     setState(() {
       busy = true;
       error = null;
@@ -35,10 +65,16 @@ class _FeedSettingsState extends State<FeedSettings> {
     try {
       final result = await widget.api.schedule(action: action, patch: patch);
       if (!mounted) return;
+      if (!currentScope || !identical(scope, _scope)) {
+        setState(() => error = '宿主连接已变化，请重新读取后台设置');
+        return;
+      }
       values.clear();
       data = result;
       mode = result['mode'] as String;
-      for (final group in ['growthModelSelection', 'timeWindow', 'budget', 'custom']) {
+      savedModel = ModelSelection.fromJson(result['growthModelSelection']);
+      selectedModel = savedModel;
+      for (final group in ['timeWindow', 'budget', 'custom']) {
         final fields = result[group] as Map?;
         fields?.forEach((k, v) => values['$group.$k'] = v.toString());
       }
@@ -52,6 +88,8 @@ class _FeedSettingsState extends State<FeedSettings> {
       unattended = approvals['unattendedRun'] == true;
       final ideas = result['ideas'] as Map?;
       ideasEnabled = ideas?['enabled'] == true;
+      final goals = result['goals'] as Map?;
+      goalsEnabled = goals?['enabled'] is bool ? goals!['enabled'] as bool : null;
       ideasRefreshMinutes = ideas?['refreshMinutes'] is num ? (ideas?['refreshMinutes'] as num).round() : 360;
       revision++;
       if (patch != null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('后台设置已保存')));
@@ -64,24 +102,76 @@ class _FeedSettingsState extends State<FeedSettings> {
 
   String field(String key) => values[key]?.trim() ?? '';
   int number(String key) => int.tryParse(field(key)) ?? -1;
-  void save() {
-    final provider = field('growthModelSelection.provider'), model = field('growthModelSelection.model');
-    if (provider.isEmpty != model.isEmpty || (mode != 'off' && model.isEmpty)) {
-      setState(() => error = '请同时填写服务商和模型标识');
+  Future<void> chooseModel() async {
+    if (!currentScope || busy) return;
+    final scope = _scope;
+    ModelSelection? picked;
+    await showModelSheet(
+      context,
+      current: selectedModel,
+      confirmSelection: true,
+      allowAccountSetup: false,
+      selectionTitle: '选择独立后台模型',
+      onSelected: (selection) => picked = selection,
+    );
+    if (!mounted || picked == null) return;
+    if (!currentScope || !identical(scope, _scope)) {
+      setState(() => error = '宿主连接已变化，未选择模型。请刷新设置');
       return;
     }
-    final effort = field('growthModelSelection.reasoningEffort');
+    if (!isValidModelSelection(ref.read(currentModelCatalogProvider), picked)) {
+      setState(() => error = '模型目录或思考档位已变化，请重新选择');
+      return;
+    }
+    if (sameModel(selectedModel, picked)) return;
+    setState(() {
+      selectedModel = picked;
+      paid = false;
+      unknown = false;
+      error = null;
+    });
+  }
+
+  void clearModel() {
+    if (!currentScope) return;
+    setState(() {
+      selectedModel = null;
+      paid = false;
+      unknown = false;
+    });
+  }
+
+  void save() {
+    if (!currentScope) {
+      setState(() => error = '请先刷新当前宿主的后台设置');
+      return;
+    }
+    if (mode != 'off' && selectedModel == null) {
+      setState(() => error = '请先选择独立后台模型，或关闭自动探索');
+      return;
+    }
+    if (modelChanged &&
+        selectedModel != null &&
+        !isValidModelSelection(ref.read(currentModelCatalogProvider), selectedModel)) {
+      setState(() => error = '模型目录尚未确认或选择已失效，请重新选择');
+      return;
+    }
     load(
       patch: {
         'mode': mode,
-        'growthModelSelection': model.isEmpty
-            ? null
-            : {'provider': provider, 'model': model, if (effort.isNotEmpty) 'reasoningEffort': effort},
+        if (modelChanged) 'growthModelSelection': selectedModel?.toJson(),
         'timeWindow': {
           for (final key in ['startHour', 'endHour']) key: number('timeWindow.$key'),
         },
         'budget': {
-          for (final key in ['maxModelUnitsPerDay', 'maxRunsPerDay', 'maxItemsPerRun', 'maxQueries', 'maxReads', 'maxRemindersPerDay'])
+          for (final key in [
+            'maxModelUnitsPerDay',
+            'maxRunsPerDay',
+            'maxItemsPerRun',
+            'maxQueries',
+            'maxReads',
+            'maxRemindersPerDay',
+          ])
             key: number('budget.$key'),
         },
         if (mode == 'custom')
@@ -100,29 +190,89 @@ class _FeedSettingsState extends State<FeedSettings> {
         // Ideas autonomous discovery is an independent, opt-in toggle (default off). It shares
         // the same scheduler slot/quota/stop with Feed; disabling it never affects Feed.
         'ideas': {'enabled': ideasEnabled, 'refreshMinutes': ideasRefreshMinutes},
+        if (goalsEnabled != null && goalsEnabled != (data?['goals'] as Map?)?['enabled'])
+          'goals': {'enabled': goalsEnabled},
       },
     );
   }
 
-  Widget input(String key, String label, {bool numeric = true}) => Padding(
+  Widget input(String key, String label) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 5),
     child: TextFormField(
       key: ValueKey('$revision.$key'),
       initialValue: field(key),
       autocorrect: false,
-      keyboardType: numeric ? TextInputType.number : TextInputType.text,
+      keyboardType: TextInputType.number,
       decoration: InputDecoration(labelText: label),
-      onChanged: (v) {
-        values[key] = v;
-        if (!numeric) {
-          setState(() {
-            paid = false;
-            unknown = false;
-          });
-        }
-      },
+      onChanged: (v) => values[key] = v,
     ),
   );
+  Widget modelEditor(Map? status, ReadListView<ModelCatalog>? view, bool online, bool active) {
+    final selected = selectedModel;
+    final model = findModel(view?.value, selected);
+    final catalogReady = active && view != null && !view.readOnly && view.value != null;
+    final String state;
+    if (!online || !active) {
+      state = '尚未在线复核，请刷新当前宿主';
+    } else if (modelChanged) {
+      state = '待保存 · 费率尚未核实，不会自动调用';
+    } else if (selected == null) {
+      state = '未配置，不会使用聊天或工作模型';
+    } else if (catalogReady && model == null) {
+      state = '已保存模型不在当前宿主目录，请重新选择';
+    } else if (status?['available'] != true) {
+      state = '已保存模型不可用，请检查宿主配置';
+    } else {
+      state = '已保存模型可用 · ${{'free': '免费', 'paid': '计量'}[status?['costClass']] ?? '费率未知'}';
+    }
+    final effort = selected?.reasoningEffort;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('独立后台模型', style: Theme.of(context).textTheme.titleMedium),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 6),
+          child: Text('动态、点子、自主目标共用此后台模型；不改变 Chat / Work 当前选择，也不自动启用。'),
+        ),
+        Text(state, key: const ValueKey('growth-model-status')),
+        if (online && active && view?.readOnly == true) const Text('模型目录尚未实时确认，缓存仅供查看；可打开选择器刷新。'),
+        Card(
+          margin: const EdgeInsets.symmetric(vertical: 10),
+          child: ListTile(
+            key: const ValueKey('growth-model-picker'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            enabled: active && !busy,
+            onTap: active && !busy ? chooseModel : null,
+            leading: const Icon(Icons.smart_toy_outlined),
+            title: Text(
+              selected == null ? '选择独立后台模型' : model?.name ?? selected.model,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: selected == null
+                ? const Text('使用当前宿主的真实模型目录')
+                : Text('${selected.provider} / ${selected.model}\n思考：${effort == null ? '默认档位' : effortLabel(effort)}'),
+            trailing: const Icon(Icons.chevron_right),
+          ),
+        ),
+        if (model != null)
+          Text(
+            model.efforts.isEmpty
+                ? '当前模型没有独立思考档位'
+                : '支持档位：${model.efforts.map((e) => effortLabel(e.id, e.name)).join('、')}',
+            key: const ValueKey('growth-model-efforts'),
+          ),
+        if (selected != null)
+          TextButton(
+            key: const ValueKey('growth-model-clear'),
+            onPressed: active && !busy ? clearModel : null,
+            child: const Text('清除后台模型选择'),
+          ),
+        if (modelChanged) const Text('更换模型后须重新确认计量/未知费用授权；确认选择仅修改待保存设置。'),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = data;
@@ -130,13 +280,17 @@ class _FeedSettingsState extends State<FeedSettings> {
     final ledger = d?['runsToday'] as Map?;
     final last = d?['lastResult'] as Map?;
     final stopped = d?['emergencyStopped'] == true;
+    final online =
+        widget.api.client != null && identical(widget.api.client, ref.watch(readListLiveConnectionProvider)?.client);
+    final active = online && identical(_scope, ref.watch(modelSelectionScopeProvider));
+    final modelView = online ? ref.watch(modelListViewProvider) : null;
     return Scaffold(
       appBar: AppBar(
         title: const Text('动态探索设置'),
         actions: [
           IconButton(onPressed: busy ? null : () => load(), icon: const Icon(Icons.refresh), tooltip: '刷新状态'),
           TextButton(
-            onPressed: busy ? null : () => load(action: stopped ? 'resume' : 'stop'),
+            onPressed: busy || !online || (stopped && !active) ? null : () => load(action: stopped ? 'resume' : 'stop'),
             child: Text(stopped ? '解除急停' : '紧急停止'),
           ),
         ],
@@ -145,42 +299,47 @@ class _FeedSettingsState extends State<FeedSettings> {
         child: Column(
           children: [
             if (busy) const LinearProgressIndicator(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text(
+                online ? (active ? '当前宿主在线' : '宿主已重连，请刷新确认') : '当前宿主未连接或已经切换',
+                key: const ValueKey('growth-host-status'),
+              ),
+            ),
             if (error != null)
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
-            if (d != null)
+            if (d != null) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      stopped
+                          ? '已紧急停止'
+                          : d['enabled'] == true
+                          ? '已开启自动探索'
+                          : '自动探索已关闭',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text('今日已用 ${ledger?['modelUnits'] ?? 0} 次，预留 ${ledger?['reservedUnits'] ?? 0} 次'),
+                  ],
+                ),
+              ),
               Expanded(
                 child: AbsorbPointer(
-                  absorbing: busy,
+                  absorbing: busy || !active,
                   child: ListView(
                     padding: const EdgeInsets.all(18),
                     children: [
-                      Text(
-                        stopped
-                            ? '已紧急停止'
-                            : d['enabled'] == true
-                            ? '已开启自动探索'
-                            : '自动探索已关闭',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      Text('今日已用 ${ledger?['modelUnits'] ?? 0} 次，预留 ${ledger?['reservedUnits'] ?? 0} 次'),
                       if (last != null) Text('最近探索  ${last['result']}  ${last['reason'] ?? ''}'),
                       if (d['nextRunAt'] != null)
                         Text('下次探索  ${DateTime.tryParse(d['nextRunAt'].toString())?.toLocal()}'),
                       const SizedBox(height: 16),
-                      Text('独立后台模型', style: Theme.of(context).textTheme.titleMedium),
-                      Text(
-                        status?['configured'] != true
-                            ? '未配置，不会使用聊天模型'
-                            : status?['available'] != true
-                            ? '已保存的模型不可用'
-                            : '已保存模型可用 · ${{'free': '免费', 'paid': '计量'}[status?['costClass']] ?? '费率未知'}',
-                      ),
-                      input('growthModelSelection.provider', '宿主服务商标识', numeric: false),
-                      input('growthModelSelection.model', '模型标识', numeric: false),
-                      input('growthModelSelection.reasoningEffort', '思考档位标识（可选）', numeric: false),
+                      modelEditor(status, modelView, online, active),
                       DropdownButtonFormField<String>(
                         key: ValueKey(revision),
                         initialValue: mode,
@@ -229,6 +388,14 @@ class _FeedSettingsState extends State<FeedSettings> {
                           'Ideas ${((d['runKinds'] as Map)['ideas'] as Map?)?['lastResult']?['result'] ?? '—'}',
                         ),
                       ],
+                      if (goalsEnabled != null)
+                        SwitchListTile(
+                          key: const ValueKey('settings-goals-enabled'),
+                          title: const Text('允许自主推进目标'),
+                          subtitle: const Text('仅开启现有目标调度入口；每个目标仍按原有授权和进度规则执行。'),
+                          value: goalsEnabled!,
+                          onChanged: stopped ? null : (v) => setState(() => goalsEnabled = v),
+                        ),
                       SwitchListTile(
                         title: const Text('标记目标重大更新'),
                         subtitle: const Text('仅在上述时段标记已核实的进展，其他更新保留未读。无系统推送'),
@@ -261,11 +428,22 @@ class _FeedSettingsState extends State<FeedSettings> {
                         value: unknown,
                         onChanged: !paid || !unattended ? null : (v) => setState(() => unknown = v),
                       ),
-                      FilledButton(onPressed: save, child: const Text('保存后台设置')),
                     ],
                   ),
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    key: const ValueKey('growth-settings-save'),
+                    onPressed: busy || !active ? null : save,
+                    child: const Text('保存后台设置'),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

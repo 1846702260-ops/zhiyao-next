@@ -191,6 +191,15 @@ class FakeZyHost {
   final ideas = <Map<String, dynamic>>[];
   final goals = <Map<String, dynamic>>[];
   final calls = <ZyCall>[];
+  final growthSchedule = <String,dynamic>{
+    'mode':'off','emergencyStopped':false,'approvals':<String,dynamic>{},
+    'timeWindow':{'startHour':8,'endHour':23},
+    'budget':{'maxModelUnitsPerDay':0,'maxRunsPerDay':6,'maxItemsPerRun':5},
+    'custom':{'intervalMinutes':120},'growthModelSelection':null,
+    'ideas':{'enabled':false,'refreshMinutes':360},'goals':{'enabled':false},
+  };
+  bool growthModelAvailable = true;
+  String growthCostClass = 'unknown';
 
   int _feedCounter = 100;
   int _ideaCounter = 100;
@@ -232,11 +241,23 @@ class FakeZyHost {
     }
     final sub = path.substring(root.length);
     if(sub=='/schedule'||sub=='/schedule/stop'||sub=='/schedule/resume'){
+      if(sub=='/schedule/stop') growthSchedule['emergencyStopped']=true;
+      if(sub=='/schedule/resume') growthSchedule['emergencyStopped']=false;
+      if(method=='PUT'&&body!=null){
+        for(final entry in body.entries){
+          final old=growthSchedule[entry.key];
+          growthSchedule[entry.key]=old is Map&&entry.value is Map
+              ? {...old,...entry.value as Map} : entry.value;
+        }
+      }
+      final selection=growthSchedule['growthModelSelection'];
       return _json(request,200,{'v':1,'schedule':{
-        'mode':'off','emergencyStopped':sub=='/schedule/stop','approvals':{},
-        'timeWindow':{'startHour':8,'endHour':23},
-        'budget':{'maxModelUnitsPerDay':0,'maxRunsPerDay':6,'maxItemsPerRun':5},
-        'custom':{'intervalMinutes':120},...?body,
+        ...growthSchedule,
+        'growthModelStatus':{
+          'configured':selection!=null,'selection':selection,
+          'available':selection!=null&&growthModelAvailable,
+          'costClass':growthCostClass,
+        },
       }});
     }
     if (sub == '' || sub == '/catalog') {

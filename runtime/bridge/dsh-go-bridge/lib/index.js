@@ -670,6 +670,7 @@ export function apply(ctx, config) {
         browserViewer().upgrade(req,socket,head,requestAdmission(webCtx,req,peer)?.peer);
       }
     }),'dsh-go-bridge: browser viewer');
+    const workAdapter = createMuseWorkAdapter({ webCtx, museTaskRoutes });
     const zyLifeRoutes = createZyLifeRoutes(webCtx, {
       send,
       readBody,
@@ -686,8 +687,8 @@ export function apply(ctx, config) {
         home: process.env.DSH_HOME?.trim() || undefined,
         memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
       }),
-      ideaCapabilities: defaultIdeaCapabilities({ webCtx, workAvailable: true }),
-      workAdapter: createMuseWorkAdapter({ webCtx, museTaskRoutes }),
+      ideaCapabilities: () => defaultIdeaCapabilities({ webCtx, workAdapter }),
+      workAdapter,
       modelInspector: createHostModelInspector({ webCtx }),
       goalPlanner: createGoalPlanner({ webCtx }),
       goalVerifier: createGoalPlanner({ webCtx }),
