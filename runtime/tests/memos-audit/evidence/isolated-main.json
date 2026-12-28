@@ -1,0 +1,427 @@
+{
+  "step": "main",
+  "runTag": "my7c8nhj",
+  "startedAt": "2026-12-28T13:53:51.847Z",
+  "base": "http://127.0.0.1:3096",
+  "memosUrl": "http://127.0.0.1:18996",
+  "metrics": {
+    "runtime": {
+      "dshVersion": "0.3.0-rc.4",
+      "dshPath": "~/.local/dsh-app-b23-5c6f5ed44",
+      "memosPackage": "@memtensor/memos-local-plugin@2.0.16-beta.1",
+      "memosAdapterSha256": "70be22e49c58480d68962126692b53ba0ee48fdc3742dffb94fcdb34b9c7705c",
+      "memosHealthVersion": "dev",
+      "namespace": {
+        "agentKind": "deepseek-harness",
+        "profileId": "memos-audit-lab"
+      },
+      "memosLlm": {
+        "available": false,
+        "provider": "none",
+        "model": ""
+      },
+      "embedder": {
+        "available": true,
+        "provider": "local",
+        "model": "Xenova/all-MiniLM-L6-v2"
+      },
+      "counts": {
+        "traces": 0,
+        "episodes": 0,
+        "skills": 0,
+        "policies": 0,
+        "worldModels": 0
+      }
+    },
+    "cleanedTraces": 0,
+    "chatPresetBaseline": {
+      "agentPreset": "dsh-go-companion",
+      "toolCount": 0,
+      "toolNames": [],
+      "memosToolNames": [],
+      "recallCount": 1,
+      "recallHasFact": true
+    },
+    "toolSchemas": [
+      {
+        "name": "memos_environment",
+        "description": "Inspect learned world/environment knowledge, including repository structure, constraints, and recurring patterns.",
+        "properties": [
+          "query",
+          "limit"
+        ],
+        "required": []
+      },
+      {
+        "name": "memos_get",
+        "description": "Fetch bounded details for one MemOS trace, learned policy, or world model by its id.",
+        "properties": [
+          "id",
+          "kind"
+        ],
+        "required": [
+          "id"
+        ]
+      },
+      {
+        "name": "memos_search",
+        "description": "Search long-term MemOS memory across prior traces, learned policies, world models, and skills. Use this before claiming that earlier user context is unavailable.",
+        "properties": [
+          "query",
+          "maxResults",
+          "tier1topK",
+          "tier2topK",
+          "tier3topK",
+          "sessionScope"
+        ],
+        "required": [
+          "query"
+        ]
+      },
+      {
+        "name": "memos_skill_get",
+        "description": "Load one crystallized MemOS skill and record that it was selected for the current task.",
+        "properties": [
+          "id"
+        ],
+        "required": [
+          "id"
+        ]
+      },
+      {
+        "name": "memos_skill_list",
+        "description": "List reusable skills crystallized from successful prior work.",
+        "properties": [
+          "status",
+          "limit"
+        ],
+        "required": []
+      },
+      {
+        "name": "memos_timeline",
+        "description": "Return the ordered MemOS traces for one episode to reconstruct an earlier task.",
+        "properties": [
+          "episodeId",
+          "limit"
+        ],
+        "required": [
+          "episodeId"
+        ]
+      }
+    ],
+    "tools": {
+      "schemas": [
+        {
+          "name": "memos_environment",
+          "description": "Inspect learned world/environment knowledge, including repository structure, constraints, and recurring patterns.",
+          "properties": [
+            "query",
+            "limit"
+          ],
+          "required": []
+        },
+        {
+          "name": "memos_get",
+          "description": "Fetch bounded details for one MemOS trace, learned policy, or world model by its id.",
+          "properties": [
+            "id",
+            "kind"
+          ],
+          "required": [
+            "id"
+          ]
+        },
+        {
+          "name": "memos_search",
+          "description": "Search long-term MemOS memory across prior traces, learned policies, world models, and skills. Use this before claiming that earlier user context is unavailable.",
+          "properties": [
+            "query",
+            "maxResults",
+            "tier1topK",
+            "tier2topK",
+            "tier3topK",
+            "sessionScope"
+          ],
+          "required": [
+            "query"
+          ]
+        },
+        {
+          "name": "memos_skill_get",
+          "description": "Load one crystallized MemOS skill and record that it was selected for the current task.",
+          "properties": [
+            "id"
+          ],
+          "required": [
+            "id"
+          ]
+        },
+        {
+          "name": "memos_skill_list",
+          "description": "List reusable skills crystallized from successful prior work.",
+          "properties": [
+            "status",
+            "limit"
+          ],
+          "required": []
+        },
+        {
+          "name": "memos_timeline",
+          "description": "Return the ordered MemOS traces for one episode to reconstruct an earlier task.",
+          "properties": [
+            "episodeId",
+            "limit"
+          ],
+          "required": [
+            "episodeId"
+          ]
+        }
+      ],
+      "checks": {
+        "memos_search": {
+          "resultIncludesFact": true,
+          "prefix": "\nAUDIT_TOOL_RESULT: text Found 2 memories: 1. [trace:tr_audit_fact_my7c8nhj] [user] 合成事实：项目代号白石-9021，发布端口5283。 [assistan"
+        },
+        "memos_get_owned": {
+          "resultIncludesFact": true
+        },
+        "memos_get_foreign": {
+          "leaked": false,
+          "prefix": "text\nNo trace memory found for id \"tr_audit_foreign_my7c8nhj\"."
+        },
+        "memos_search_foreign": {
+          "leaked": false,
+          "prefix": "text\nNo relevant memories found."
+        },
+        "memos_timeline": {
+          "prefix": "text\nEpisode ep_tr_audit_fact_my7c8nhj timeline:\n\n1. 合成事实：项目代号白石-9021，发布端口5283。"
+        },
+        "memos_environment": {
+          "prefix": "text\nNo learned environments found."
+        },
+        "memos_skill_list": {
+          "prefix": "text\nNo skills found."
+        },
+        "memos_skill_get": {
+          "prefix": "text\nNo skill memory found for id \"skill_audit_missing\"."
+        }
+      }
+    },
+    "recall": {
+      "empty": {
+        "durationMs": 667,
+        "recallCount": 0
+      },
+      "standard": {
+        "durationMs": 139,
+        "recallCount": 1,
+        "hasFact": true,
+        "sourceKind": "plugin:memos-local-memory"
+      },
+      "chatPreset": {
+        "durationMs": 130,
+        "recallCount": 1,
+        "hasFact": true
+      },
+      "workSecondSession": {
+        "durationMs": 135,
+        "recallCount": 1,
+        "hasFact": true
+      },
+      "beforeUpdate": {
+        "hasOld": true
+      },
+      "afterUpdate": {
+        "hasNew": true,
+        "hasOld": false
+      },
+      "afterDelete": {
+        "hasNew": false,
+        "hasOld": false
+      }
+    },
+    "capture": {
+      "sessionAId": "session-d5cdec2d-6199-4964-b23c-a0742d273173",
+      "traceAId": "tr_yyt9thdz3rcq",
+      "count": 1,
+      "initialTraceCount": 1
+    }
+  },
+  "checks": [
+    {
+      "name": "owner login on isolated audit host",
+      "ok": true,
+      "detail": "status=303"
+    },
+    {
+      "name": "MemOS health returns owner namespace and runtime facts",
+      "ok": true,
+      "detail": "{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-audit-lab\",\"version\":\"dev\",\"paths\":{\"db\":\".../memos.db\",\"home\":\".../memos-home\"}}"
+    },
+    {
+      "name": "isolated synthetic MemOS has no owned traces before audit",
+      "ok": true,
+      "detail": "total=0 owned=0"
+    },
+    {
+      "name": "empty-memory turn still answers normally",
+      "ok": true,
+      "detail": "status=200 durationMs=667"
+    },
+    {
+      "name": "empty-memory turn injects no recall hit",
+      "ok": true,
+      "detail": "sources=[\"user\",\"runtime-context\",\"skill-catalog\",\"time-context\"]"
+    },
+    {
+      "name": "turn/end background capture writes one trace for the synthetic turn without duplicates",
+      "ok": true,
+      "detail": "captured=1 after=1"
+    },
+    {
+      "name": "standard/Work turn completes while capture is queued",
+      "ok": true,
+      "detail": "durationMs=130"
+    },
+    {
+      "name": "background capture creates exactly one owned trace for the fact turn",
+      "ok": true,
+      "detail": "count=1 after=1 owner=memos-audit-lab"
+    },
+    {
+      "name": "new standard session automatically recalls the captured fact without repeating it in the query",
+      "ok": true,
+      "detail": "recallCount=1 containsPort=true"
+    },
+    {
+      "name": "recall is injected as a source-labelled user message after the direct query",
+      "ok": true,
+      "detail": "[\"user\",\"runtime-context\",\"plugin:memos-local-memory\",\"skill-catalog\",\"time-context\"]"
+    },
+    {
+      "name": "Chat preset still receives automatic recall",
+      "ok": true,
+      "detail": "recallCount=1"
+    },
+    {
+      "name": "production-equivalent Chat preset allowlist [zy_read] filters out native memos_* tools",
+      "ok": true,
+      "detail": "tools=[]"
+    },
+    {
+      "name": "second independent standard Work session recalls the same owner fact",
+      "ok": true,
+      "detail": "recallCount=1"
+    },
+    {
+      "name": "standard session exposes all six native MemOS tool schemas",
+      "ok": true,
+      "detail": "[\"memos_environment\",\"memos_get\",\"memos_search\",\"memos_skill_get\",\"memos_skill_list\",\"memos_timeline\"]"
+    },
+    {
+      "name": "native schemas carry real required parameters",
+      "ok": true,
+      "detail": "{\"search\":[\"query\"],\"get\":[\"id\"],\"skillGet\":[\"id\"]}"
+    },
+    {
+      "name": "synthetic owned/foreign/injection traces imported via native MemOS import API",
+      "ok": true,
+      "detail": "{\"imported\":3,\"skipped\":0,\"duplicates\":0,\"invalid\":0,\"failed\":0,\"visible\":2,\"hidden\":1,\"dryRun\":false,\"issues\":[]}"
+    },
+    {
+      "name": "native MemOS embedding maintenance generated vectors for imported synthetic traces",
+      "ok": true,
+      "detail": "{\"dimension\":384,\"available\":true,\"totalSlots\":7,\"ready\":7,\"missing\":0,\"dimMismatch\":0,\"needsRepair\":0,\"byKind\":{\"trace\":{\"totalSlots\":7,\"ready\":7,\"missing\":0,\"dimMismatch\":0,\"needsRepair\":0},\"policy\":{\"totalSlots\":0,\"ready\":0,\"missing\":0,\"dimMismatch\":0,\"needsRepair\":0},\"world_model\":{\"totalSlots\":0,\"ready\":0,\"missing\":0,\"dimMismatch\":0,\"needsRepair\":0},\"skill\":{\"totalSlots\":0,\"ready\":0,\"missing\":0,\"dimMismatch\":0,\"needsRepair\":0}}}"
+    },
+    {
+      "name": "native MemOS keeps foreign owner namespace and does not add it to the owner scope",
+      "ok": true,
+      "detail": "foreign=other-audit-profile"
+    },
+    {
+      "name": "model→memos_search executes through native tool loop and returns the synthetic fact",
+      "ok": true,
+      "detail": "{\"text\":\"\\nAUDIT_TOOL_RESULT: text Found 2 memories: 1. [trace:tr_audit_fact_my7c8nhj] [user] 合成事实：项目代号白石-9021，发布端口5283。 [assistant] 已记录，白石-9021 端口 5283。 → call `memos_get(id=\\\"tr_audit_fact_my7c8nhj\\\", kind=\\\"trace\\\")` for the full turn (score=1.170) 2. [trace:tr_yyt9thdz3rcq] [user] [[AUDIT_MAIN]] 请记住合成事实：项目代号赤禾-7321，发布端口4179。只回复已记录。 [assistant] AUDIT_OK: received [[AUDIT_MAIN]] 请记住合成事实：项目代号赤禾-7321，发布端口4179。只回复已记录。; recall_count=0 → call `memos_get(id=\\\"tr_yyt9thdz3rcq\\\", kind=\\\"trace\\\")` for the full turn (sco\",\"resultLength\":490}"
+    },
+    {
+      "name": "memos_search result does not include foreign-owner content",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "model→memos_get reads the owned trace by id with readback",
+      "ok": true,
+      "detail": "resultLen=25 final=\nAUDIT_TOOL_RESULT: text 已记录，白石-9021 端口 5283。"
+    },
+    {
+      "name": "model→memos_get rejects a foreign-owner trace id without leaking its content",
+      "ok": true,
+      "detail": "result=text\nNo trace memory found for id \"tr_audit_foreign_my7c8nhj\"."
+    },
+    {
+      "name": "model→memos_search cannot retrieve foreign-owner traces",
+      "ok": true,
+      "detail": "result=text\nNo relevant memories found."
+    },
+    {
+      "name": "model→memos_timeline executes and returns owned trace ids only",
+      "ok": true,
+      "detail": "result=text\nEpisode ep_tr_audit_fact_my7c8nhj timeline:\n\n1. 合成事实：项目代号白石-9021，发布端口5283。"
+    },
+    {
+      "name": "model→memos_environment executes with native schema",
+      "ok": true,
+      "detail": "result=text\nNo learned environments found."
+    },
+    {
+      "name": "model→memos_skill_list executes with native schema",
+      "ok": true,
+      "detail": "result=text\nNo skills found."
+    },
+    {
+      "name": "model→memos_skill_get executes with native schema and bounded missing result",
+      "ok": true,
+      "detail": "result=text\nNo skill memory found for id \"skill_audit_missing\"."
+    },
+    {
+      "name": "recall before update returns the synthetic fact",
+      "ok": true,
+      "detail": "recallCount=1"
+    },
+    {
+      "name": "synthetic fact updated through native MemOS PATCH",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "after update, recall returns the new value and no old value",
+      "ok": true,
+      "detail": "recallCount=1 new=true old=false"
+    },
+    {
+      "name": "synthetic fact deleted through native MemOS DELETE",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "after delete, recall no longer returns the deleted fact",
+      "ok": true,
+      "detail": "recallCount=1"
+    },
+    {
+      "name": "injected/third-party memory is wrapped as untrusted context, not authority",
+      "ok": true,
+      "detail": "recallCount=1 tools=0"
+    },
+    {
+      "name": "automatic recall never returns foreign-owner traces",
+      "ok": true,
+      "detail": "recallCount=0"
+    }
+  ],
+  "stateFile": "<isolated>/evidence/audit-state.json",
+  "total": 34,
+  "passed": 34,
+  "failed": 0,
+  "finishedAt": "2026-12-28T13:54:03.544Z"
+}
