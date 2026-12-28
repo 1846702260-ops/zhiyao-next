@@ -47,6 +47,22 @@ function isOwnerSnapshot(event){
     Array.isArray(s.sections)&&s.sections.some(x=>x?.name===CONTEXT_NAME&&typeof x.text==='string'&&(x.text.startsWith(OWNER+BOUNDARY)||x.text===UNKNOWN+BOUNDARY))&&
     s.sections.every(x=>typeof x?.name==='string'&&typeof x.text==='string');
 }
+/** Only native context surface bookkeeping, never a fresh conversation
+ * turn or authority. Review reconciliation can pass these records between
+ * its exact native notice and same-turn assistant completion. */
+export function ownerContextBookkeeping(event){
+  const m=event?.data,source=m?.source,op=event?.surfaceOp;
+  if(event?.type!=='user/message'||m?.role!=='user'||!Array.isArray(m.content)||
+     m.content.length!==1||m.content[0]?.type!=='text'||typeof m.content[0].text!=='string')return false;
+  const exactReplacement=op?.op==='replace'&&Number.isSafeInteger(event.seq)&&
+    Number.isSafeInteger(op.startSeq)&&op.startSeq===op.endSeq&&op.startSeq<event.seq&&
+    Array.isArray(event.sourceEventSeqs)&&event.sourceEventSeqs.length===1&&event.sourceEventSeqs[0]===op.startSeq;
+  if(source?.kind==='runtime-context'&&source.form==='snapshot'&&Array.isArray(source.sections)&&
+     source.sections.every(v=>typeof v?.name==='string'&&typeof v.text==='string')&&
+     (op==='append'||exactReplacement))return true;
+  return exactReplacement&&source?.kind==='plugin:dsh-go-bridge'&&source.plugin==='dsh-go-bridge'&&
+    source.form==='notice'&&m.content[0].text===RETIRED;
+}
 function retireNode(session,event){
   const opt={surfaceOp:{op:'replace',startSeq:event.seq,endSeq:event.seq},sourceEventSeqs:[event.seq]};
   if(isLegacyOwnerNotice(event)){session.append('user/message',relationshipNote(RETIRED),opt);return;}

@@ -1,3 +1,4 @@
+import {ownerContextBookkeeping} from './owner-context.js';
 import {credential,links,isOwnerContinuation} from './control-scope.js';
 import {readdir,readFile} from 'node:fs/promises';
 
@@ -131,6 +132,11 @@ export function reviewReply(events,i,knownReviewIds = new Set()) {
   for (const e of events.slice(i+1)) {
     if (e.type==='turn/start') return;
     if (e.type==='user/message') {
+      // The actual rc.4 current runtime-context snapshot is model-surface
+      // bookkeeping, not a new human input. The owner context performs exact
+      // single-node retirement too. Neither may break the same-review turn;
+      // ordinary user/unknown plugin notices remain a hard boundary.
+      if(ownerContextBookkeeping(e))continue;
       // Multiple native Work results can enter the same Chat turn. Only
       // notices matched to this Chat's own known review IDs may be combined.
       // A real owner message or a different plugin remains a hard boundary.

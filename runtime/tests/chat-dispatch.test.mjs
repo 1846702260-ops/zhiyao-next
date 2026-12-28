@@ -87,6 +87,24 @@ test('review final must belong to the notice turn, never later chat, tool call o
     [reply,{...reply,data:{turn:2,message:{content:[{type:'tool-call'}]}}},end]])
     assert.equal(reviewReply([start,notice,...tail],1),undefined);
 });
+test('review final spans real native runtime context refresh and exact surface retirement, never a new owner/other plugin',()=>{
+  const start={type:'turn/start',seq:10,data:{turn:2}},notice={type:'user/message',seq:11,data:{id:'zy-review-original',source:{kind:'plugin:dsh-go-bridge',plugin:'dsh-go-bridge',form:'notice'}}};
+  const snapshot={type:'user/message',seq:12,surfaceOp:'append',data:{id:'ctx1',role:'user',source:{kind:'runtime-context',form:'snapshot',sections:[{name:'zy-owner:current-relationship',text:'current rules'}]},content:[{type:'text',text:'<system-reminder>current rules</system-reminder>'}]}};
+  const retire={type:'user/message',seq:13,surfaceOp:{op:'replace',startSeq:7,endSeq:7},sourceEventSeqs:[7],data:{...snapshot.data,id:'retired',source:{kind:'plugin:dsh-go-bridge',plugin:'dsh-go-bridge',form:'notice'},content:[{type:'text',text:'（历史宿主关系快照已失效；以当前宿主标记为准。）'}]}};
+  const reply={type:'assistant/message',seq:14,data:{turn:2,message:{id:'actual-review',content:[{type:'text',text:'done'}]}}};
+  const end={type:'turn/end',seq:15,data:{turn:2,reason:{kind:'completed'}}};
+  const ids=new Set(['zy-review-original']);
+  assert.equal(reviewReply([start,notice,snapshot,retire,reply,end],1,ids),reply);
+  const replaced={...snapshot,seq:13,surfaceOp:{op:'replace',startSeq:6,endSeq:6},sourceEventSeqs:[6]};
+  assert.equal(reviewReply([start,notice,snapshot,replaced,reply,end],1,ids),reply);
+  for(const interruption of [
+    {...snapshot,data:{...snapshot.data,source:{kind:'user',rpcId:'actual-owner'}}},
+    {...snapshot,data:{...snapshot.data,source:{kind:'runtime-context',form:'external',sections:[]}}},
+    {...retire,sourceEventSeqs:[8]},
+    {...retire,data:{...retire.data,content:[{type:'text',text:'not exact retirement'}]}},
+    {...snapshot,data:{...snapshot.data,source:{kind:'plugin:other',plugin:'other',form:'notice'}}},
+  ])assert.equal(reviewReply([start,notice,interruption,reply,end],1,ids),undefined);
+});
 test('network retry requires independent budget approval',async t=>{
   const grants=[];let fetches=0;
   t.mock.method(globalThis,'fetch',async()=>{fetches++; throw Error('network');});
