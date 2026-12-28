@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {collectWorkEvidence} from '../bridge/dsh-go-bridge/lib/companion/control-work-evidence.js';
+import {SIGNAL_META,validateCommittedRunResult,projectRunResult} from '../bridge/dsh-go-bridge/lib/companion/signals-schema.js';
+
+const row={taskId:'task-fixture',standardWork:true,cwd:'/synthetic/workspace',work:{sessionId:'native-worker-1',promptRequestId:'exact-native-prompt'}};
+const prompt={role:'user',source:{kind:'user',rpcId:row.work.promptRequestId}};
+const ev=(seq,type,data={},extra={})=>({seq,type,data,...extra});
+const anchor=()=>ev(1,'agent/inbox/spliced',{inserted:[prompt]});
+const start=()=>ev(2,'turn/start',{turn:1});
+const finish=(seq,kind='completed')=>ev(seq,'turn/end',{turn:1,reason:{kind}});
+const call=(seq,name,args={},step=1,id='c-'+seq)=>ev(seq,'tool/call',{turn:1,step,name,arguments:JSON.stringify(args),callId:id});
+const result=(seq,c,body='tool output',error=false,meta)=>ev(seq,'tool/result',{turn:1,step:c.data.step,message:{role:'tool',source:{kind:'tool',callId:c.data.callId},toolCallId:c.data.callId,isError:error,content:[{type:'text',text:body}]},...(meta?{meta:{[SIGNAL_META]:meta}}:{})},{sourceEventSeqs:[c.seq]});
+const run=(middle=[],extra={})=>{const events=[anchor(),start(),...middle,finish(middle.at(-1)?.seq+1||3)];return collectWorkEvidence({row,events,coverage:true,location:{anchorSeq:1,turn:1,end:events.at(-1)},...extra});};
+const native=(c,kind='test',status='succeeded',exitCode=0)=>({v:1,runId:c.data.callId,runKind:kind,result:status,exitCode,durationMs:10,passed:null,failed:null,skipped:null});
+const rendered=(p,text)=>`<path>${p}</path>\n<type>file</type>\n<content>\n${text}\n</content>`;
+const digest=s=>createHash('sha256').update(s).digest('hex');
+
+test('completed no-tool result not asserted as success, no false negative for knowledge-only tasks',async()=>{
+  const evidence=await run([ev(3,'assistant/message',{turn:1,message:{content:[{type:'text',text:'I created SECRET_FILE'}]}})]);
+  assert.equal(evidence.coverage,'complete');assert.equal(evidence.terminal,'completed');
+  assert.deepEqual(evidence.tools,{called:0,paired:0,failed:0,unknown:0,omitted:0});
+  assert.deepEqual(evidence.facts,[]);assert.ok(evidence.limitations.includes('no-native-tool-evidence'));
+  assert.doesNotMatch(JSON.stringify(evidence),/SECRET_FILE|I created/);
+});
+test('native tool failure with successful terminal is retained as failure, not model claimed success',async()=>{
+  const c=call(3,'read',{file_path:'missing.txt'}), r=result(4,c,'secret error for /private/path',true);
+  const evidence=await run([c,r,ev(5,'assistant/message',{turn:1,message:{content:[{type:'text',text:'all done'}]}})]);
+  assert.equal(evidence.terminal,'completed');assert.equal(evidence.tools.failed,1);
+  assert.deepEqual(evidence.facts,[{tool:'read',kind:'file-read',status:'failed',callSeq:3,resultSeq:4}]);
+  assert.doesNotMatch(JSON.stringify(evidence),/private|missing\.txt|all done/);
+});
+test('exact real write/read anchored, independently matched file content without leaking path or hash',async()=>{
+  const p=row.cwd+'/real-result.txt', content='PRIVATE_SYNTHETIC_RESULT\n';
+  const w=call(3,'write',{file_path:p,content}), wr=result(4,w,rendered(p,'Created file'));
+  const read=call(5,'read',{file_path:p},2), rr=result(6,read,rendered(p,'1: PRIVATE_SYNTHETIC_RESULT\n\n(End of file - total 1 lines)'));
+  const seen=[];
+  const proof=await run([w,wr,read,rr],{verifyFile:async a=>{seen.push(a);return {exists:true,bytes:Buffer.byteLength(content),sha256:digest(content),content:'never leak'};}});
+  assert.equal(seen.length,1);assert.equal(seen[0].relativePath,'real-result.txt');assert.equal(seen[0].readResultSeq,6);assert.equal(seen[0].readAfterWrite,true);
+  assert.equal(proof.facts[0].fileRef,proof.facts[1].fileRef);
+  assert.deepEqual(proof.facts[0].readback,{status:'matches-write',bytes:Buffer.byteLength(content)});
+  assert.equal(proof.facts[1].readAfterWrite,4);
+  assert.doesNotMatch(JSON.stringify(proof),/PRIVATE|real-result\.txt|never leak|sha256/);
+});
+test('shell exit metadata exactly paired, trusted pinned producer required, test counts never inferred',async()=>{
+  const a=call(3,'bash',{command:'private command'}), b=call(5,'bash',{command:'private compound'},2);
+  const middle=[a,result(4,a,'fake stdout [exit code: 0]',false,native(a,'test','failed',1)),b,result(6,b,'all tests passed',false,native(b,'command','unknown',0))];
+  const proof=await run(middle,{nativeBashTrusted:true});
+  assert.deepEqual(proof.facts.map(f=>[f.status,f.exitCode,f.runKind,f.runResult]),[['failed',1,'test','failed'],['unknown',0,'command','unknown']]);
+  assert.equal(proof.tools.failed,1);assert.equal(proof.tools.unknown,1);
+  assert.doesNotMatch(JSON.stringify(proof),/private|stdout|all tests|passed/);
+  const untrusted=await run(middle);
+  assert.deepEqual(untrusted.facts.map(f=>[f.status,f.exitCode]),[['unknown',null],['unknown',null]]);
+  assert.ok(untrusted.limitations.includes('process-exit-unverified'));
+});
+test('metadata validator remains strict and SSE exact same original contract',()=>{
+  const c=call(3,'bash',{command:'test'});
+  const source={sessionId:'x',turn:1,step:1,callId:c.data.callId,seq:4};
+  const valid={source,metadata:native(c)};
+  assert.deepEqual(validateCommittedRunResult(valid),valid);
+  const e=projectRunResult(valid,'00000000-0000-4000-8000-000000000000');
+  assert.equal(e.payload.exitCode,0);assert.equal(e.payload.passed,null);assert.equal(e.source.seq,4);
+  assert.equal(validateCommittedRunResult({...valid,metadata:{...valid.metadata,passed:1}}),null);
+  assert.equal(validateCommittedRunResult({...valid,metadata:{...valid.metadata,runId:'wrong'}}),null);
+  assert.equal(projectRunResult(valid,'not a generation'),null);
+});
+test('sourceEventSeqs/turn/step/call identity mismatches and duplicate result do not grant success',async()=>{
+  const c=call(3,'bash'), base=result(4,c,'text',false,native(c));
+  for(const malformed of [
+    {...base,sourceEventSeqs:[999]},
+    {...base,sourceEventSeqs:[3,999]},
+    {...base,data:{...base.data,step:2}},
+    {...base,data:{...base.data,message:{...base.data.message,source:{kind:'tool',callId:'wrong'}}}},
+    {...base,data:{...base.data,message:{...base.data.message,toolCallId:'wrong'}}},
+    {...base,data:{...base.data,turn:2}},
+  ]){
+    const e=await run([c,malformed],{nativeBashTrusted:true});
+    assert.equal(e.tools.paired,0);assert.equal(e.facts[0].status,'unknown');assert.equal(e.facts[0].exitCode,undefined);
+  }
+  const duplicate=await run([c,base,{...base,seq:5}],{nativeBashTrusted:true});
+  assert.equal(duplicate.tools.paired,0);assert.ok(duplicate.limitations.includes('duplicated-tool-result'));
+});
+test('partial page reports positive facts only, no absence/readback; missing real anchor or foreign prompt unverified',async()=>{
+  const c=call(3,'read',{file_path:'safe.txt'}),r=result(4,c,rendered(row.cwd+'/safe.txt','1: safe'));
+  const seen=[];
+  const partial=await run([c,r],{coverage:false,verifyFile:a=>seen.push(a)});
+  assert.equal(partial.coverage,'partial');assert.equal(partial.tools.paired,1);assert.equal(seen.length,0);
+  const noTool=await run([],{coverage:false});assert.ok(!noTool.limitations.includes('no-native-tool-evidence'));
+  const evs=[start(),c,r,finish(5)];
+  const missing=await collectWorkEvidence({row,events:evs,coverage:true,location:{anchorSeq:1,turn:1,end:evs.at(-1)}});
+  assert.equal(missing.coverage,'unknown');assert.equal(missing.facts.length,0);
+  const mixed=await run([ev(3,'user/message',{source:{kind:'user',rpcId:'foreign'}}),call(4,'read')]);
+  assert.equal(mixed.coverage,'unknown');assert.ok(mixed.limitations.includes('mixed-or-ambiguous-turn'));
+  const gap=await run([call(4,'read'),result(5,call(4,'read'))]);assert.equal(gap.coverage,'partial');assert.ok(gap.limitations.includes('history-gap'));
+});
+test('sensitive, foreign, host, partial or failed reads/writes never invoke file readback',async()=>{
+  for(const args of [
+    {file_path:row.cwd+'/.env',content:'secret'},
+    {file_path:'/other/file',content:'secret'},
+    {file_path:row.cwd+'/normal.txt',host:'foreign',content:'secret'},
+    {file_path:row.cwd+'/normal.txt',sandbox_permissions:'extra',content:'secret'},
+    {file_path:row.cwd+'/normal.txt',offset:1,content:'secret'}
+  ]){
+    const c=call(3,'write',args), proof=await run([c,result(4,c,rendered(args.file_path,'Created file'))],{verifyFile:()=>assert.fail('unauthorized readback')});
+    assert.equal(proof.facts[0].status,'unknown');assert.equal(proof.facts[0].fileRef,undefined);
+    assert.doesNotMatch(JSON.stringify(proof),/\.env|secret|foreign|normal\.txt|other\/file/);
+  }
+  const w=call(3,'write',{file_path:row.cwd+'/safe',content:'contents'});
+  const proof=await run([w,result(4,w,'Created file',true)],{verifyFile:()=>assert.fail('failed result')});assert.equal(proof.tools.failed,1);
+});
+test('simultaneous read not falsely called after write and current bytes mismatch stays explicit',async()=>{
+  const p=row.cwd+'/safe',w=call(3,'write',{file_path:p,content:'actual'}),r=call(4,'read',{file_path:p});
+  const proof=await run([w,r,result(5,w,rendered(p,'Created file')),result(6,r,rendered(p,'1: old'))],
+    {verifyFile:async a=>{assert.equal(a.readAfterWrite,false);return {exists:true,bytes:3,sha256:digest('different')};}});
+  assert.equal(proof.facts[1].readAfterWrite,undefined);assert.equal(proof.facts[0].readback.status,'differs-from-write');
+  assert.ok(proof.limitations.includes('durable-file-mismatch'));
+});
+test('terminal max-tokens separate from paired positive fact and no file contents on evidence output',async()=>{
+  const c=call(3,'read',{file_path:'safe'}),r=result(4,c,rendered(row.cwd+'/safe','1: sensitive raw data'));
+  const events=[anchor(),start(),c,r,finish(5,'max-tokens')];
+  const proof=await collectWorkEvidence({row,events,coverage:true,location:{anchorSeq:1,turn:1,end:events.at(-1)}});
+  assert.equal(proof.terminal,'max-tokens');assert.equal(proof.tools.paired,1);assert.ok(proof.limitations.includes('worker-output-truncated'));
+  assert.doesNotMatch(JSON.stringify(proof),/sensitive raw data/);
+});
+
+test('real Work bridge notice and original user message after turn/start do not mix task identity',async()=>{
+  const ordinary=ev(3,'user/message',{id:'runtime-notice-uuid',source:{kind:'plugin:dsh-go-bridge',plugin:'dsh-go-bridge',form:'notice'},content:[{type:'text',text:'trusted runtime context'}]});
+  const actual=ev(4,'user/message',prompt);
+  const c=call(5,'read',{file_path:'safe'}),r=result(6,c,rendered(row.cwd+'/safe','1: safe'));
+  assert.equal((await run([ordinary,actual,c,r])).coverage,'complete');
+  const other={...ordinary,data:{...ordinary.data,id:'muse-ABCDEFGHIJKLMNOPQRSTUV-p'}};
+  const mixed=await run([other,actual,c,r]);assert.equal(mixed.coverage,'unknown');assert.ok(mixed.limitations.includes('mixed-or-ambiguous-turn'));
+});
+
+test('anchor-to-start hole or conflicting exact event sequence cannot prove original turn',async()=>{
+  const events=[anchor(),ev(3,'turn/start',{turn:1}),call(4,'bash'),finish(5)];
+  const result=await collectWorkEvidence({row,events,coverage:{covered:true},location:{anchorSeq:1,turn:1,end:events.at(-1)}});
+  assert.equal(result.coverage,'unknown');assert.equal(result.facts.length,0);
+  const callEvent=call(3,'read',{file_path:'safe'});
+  const duplicate=await run([callEvent,{...callEvent,data:{...callEvent.data,name:'write'}},resultFixture(4,callEvent),]);
+  assert.equal(duplicate.coverage,'unknown');assert.equal(duplicate.facts.length,0);
+});
+function resultFixture(seq,c){return result(seq,c,rendered(row.cwd+'/safe','1: safe'));}

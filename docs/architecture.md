@@ -143,6 +143,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 1. **对话流**：UI → `app/lib/state/chat_state.dart`（`autoDispose.family(sessionId)`）→ `DshClient.prompt`（`POST /api/session/prompt`）；下行由引擎 `$events` 经 `DshMux`（首帧必为 `ready`）→ `DshClient.watch()` → `ChatTranscript.apply()` → `ChatState` → `ChatList` + `ChatRowsCache`。
    - Chat 与标准 Work 会话分别经 `/dsh-go/v1/chat/model` 和 `/dsh-go/v1/work/model` 选模。桥校验主人、预设和可用模型，仅改当前会话。旧桥或非标准预设保留原生 RPC 的默认值行为。
    - 独立自动模型授权由 `/dsh-go/v1/owner-budget`（主人认证 + 原生选模验证 + revision CAS）交给唯一 `runtime/plugins/zy-research-budget`。模型目录中的可用不等于自动费用授权；标准 Work、失败后备用模型、独立成长分别按用途准入，撤销只拦后续真实请求。手动 Chat/Work 默认模型不被授权修改。旧宿主未接线时界面明确不可用。Chat 可在 `zy_read capabilities{query:"work-models"}` 获取原生真实已准 Work 模型及档位目录，自主为新子任务指定精确模型而不改现有默认；同目标更换模型不算第二项任务。原 Chat 自动回报沿原任务 Work/成长用途、实际发出调用前计量，备用授权仅供失败执行。各档分别批准、各自计数。迁移与验证见[宿主预算插件](../runtime/plugins/zy-research-budget/README.md)。
+   - 普通无计划 Work 终态的原生工具证据从同一 prompt/turn 的真实事件链和工作区当前只读元数据获得，持久化于原任务索引并仅将最小脱敏事实交原 Chat 已有复核。原生结束不等于目标已达成，未知或截断不假称结果；命令退出结果只信已验证原生生产者的结构化记录，不以退出0冒充完整测试结论，知识/文字任务不强制工具。
    - Chat 的简短状态追问按当前会话读取最近一条原生任务并刷新同一张卡，不提交目标。成功发送后仅在同一连接代内复用预设探测，仍校验会话投影。宿主在 pre-step 读取 DSH 来源元数据补充称呼上下文，不改工具或授权。
    - Full 的 `/dsh-go/v1/companion/prompt-context` 允许主人提交表达偏好与当轮事件。关闭旧记忆时，查询和手机记忆注入仍返回 410。
    - 失败回合继续：`session/control` → 共享 `SessionControlHub` → `SessionPanelsController` → `ChatState.conversationContinuation`；control 变化不重启 follow，延迟的 follow 快照不覆盖实时资格。`DshClient.continueConversation` 经 `conversation_continuation_api.dart` 发送空 `session/prompt`，主机复核队列与可继续性，拒绝仍保留原错误。

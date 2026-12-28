@@ -1,0 +1,222 @@
+// Ordinary Work receipt evidence. The caller supplies only an actual native
+// task event window, not a worker/model-generated transcript. No new model,
+// task, or history store. All sensitive arguments/output remain in Work.
+import {createHash} from 'node:crypto';
+import {isAbsolute,resolve} from 'node:path';
+import {fileEvidence} from './control-plan.js';
+import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
+
+const MAX_FACTS=24,MAX_FILES=8,MAX_TEXT=300_000,MAX_WINDOW=2400;
+const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create']);
+const SENSITIVE_PATH=/(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.git|\.ssh|\.aws|\.gnupg|\.config|[^\\/]*(?:credential|secret|password|token|id_rsa|id_ed25519)[^\\/]*|[^\\/]*\.(?:pem|key|p12|pfx|sqlite|db))(?:$|[\\/])/iu;
+const SHA=/^[a-f0-9]{64}$/;
+const CONTROLLED_PROMPT=/^muse-[A-Za-z0-9_-]{22}-p$/;
+const idx=v=>Number.isSafeInteger(v)&&v>=0;
+const positive=v=>Number.isSafeInteger(v)&&v>0;
+const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const safeId=v=>typeof v==='string'&&v.length>0&&v.length<=256&&!/[\u0000-\u001f\u007f]/u.test(v);
+const hash=value=>createHash('sha256').update(value).digest('hex');
+function matchesPrompt(message,id){
+  return message?.source?.kind==='user'&&message.source.rpcId===id ||
+    message?.source?.kind==='plugin:dsh-go-bridge'&&message.source.plugin==='dsh-go-bridge'&&message.id===id;
+}
+function distinctOwnerPrompt(message,id){
+  const source=message?.source;
+  return source?.kind==='user'&&safeId(source.rpcId)&&source.rpcId!==id ||
+    // The bridge inserts a trusted runtime notice into every standard worker
+    // turn. It is not a second independent task; only a different derived
+    // native controlled prompt has that identity.
+    source?.kind==='plugin:dsh-go-bridge'&&source.plugin==='dsh-go-bridge'&&CONTROLLED_PROMPT.test(message.id??'')&&message.id!==id;
+}
+function ownerMessages(event){
+  if(event.type==='agent/inbox/spliced'&&Array.isArray(event.data?.inserted))return event.data.inserted;
+  if(event.type==='user/message')return [event.data];
+  return [];
+}
+function textOf(message){
+  if(!Array.isArray(message?.content))return null;
+  const blocks=message.content;
+  if(blocks.some(b=>b?.type!=='text'||typeof b.text!=='string'))return null;
+  let length=0;
+  for(const b of blocks){length+=b.text.length;if(length>MAX_TEXT)return null;}
+  return blocks.map(b=>b.text).join('\n');
+}
+function safePath(call,text,cwd) {
+  if(!isAbsolute(cwd??'')||typeof text!=='string'||!['read','write','edit'].includes(call.name))return null;
+  let args;
+  try{args=JSON.parse(call.arguments);}catch{return null;}
+  if(!obj(args)||['host','sandbox_permissions','offset','limit'].some(k=>Object.hasOwn(args,k)) ||
+    [args.cwd,args.workdir].some(d=>d!==undefined&&(typeof d!=='string'||resolve(cwd,d)!==cwd)))return null;
+  const relativePath=fileEvidence(call,text,cwd);
+  if(!relativePath||relativePath.length>400||/[\u0000-\u001f\u007f]/u.test(relativePath)||SENSITIVE_PATH.test(relativePath))return null;
+  // Only known write args may supply an expected byte digest. This is never
+  // exposed to Chat; the hash remains private to the optional readback check.
+  const expectedHash=call.name==='write'&&typeof args.content==='string'&&Buffer.byteLength(args.content)<=262144?hash(args.content):null;
+  return {relativePath,expectedHash};
+}
+function emptyEvidence() {
+  return {v:1,coverage:'unknown',anchorSeq:null,turn:null,endSeq:null,terminal:null,
+    tools:{called:0,paired:0,failed:0,unknown:0,omitted:0},facts:[],limitations:[]};
+}
+function coverageClaim(coverage){return coverage===true||coverage?.complete===true||coverage?.covered===true;}
+function terminalKind(event){
+  const kind=event?.data?.reason?.kind;
+  return ['completed','max-tokens','error','blocked','aborted','interrupted','forked'].includes(kind)?kind:null;
+}
+
+/** Plain committed event evidence (turn/call/step/source sequence). */
+export async function collectWorkEvidence({row,events,coverage,location,nativeBashTrusted=false,verifyFile}={}) {
+  const out=emptyEvidence();
+  const add=code=>{if(!out.limitations.includes(code))out.limitations.push(code);};
+  if(!safeId(row?.work?.sessionId)||!safeId(row?.work?.promptRequestId)||!Array.isArray(events)){
+    add('task-anchor-unverified');return out;
+  }
+  const id=row.work.promptRequestId,expectedAnchor=location?.anchorSeq;
+  const expectedTurn=location?.turn,expectedEnd=location?.end?.seq??location?.endSeq;
+  const valid=events.filter(e=>obj(e)&&idx(e.seq));
+  let incomplete=valid.length!==events.length||valid.length>MAX_WINDOW;
+  const sorted=valid.slice(-MAX_WINDOW).sort((a,b)=>a.seq-b.seq);
+  const map=new Map(),duplicateSeqs=new Set();
+  for(const e of sorted){if(map.has(e.seq)){incomplete=true;duplicateSeqs.add(e.seq);add('duplicate-events');}else map.set(e.seq,e);}
+  const ordered=[...map.values()];
+  const anchor=map.get(expectedAnchor);
+  if(!idx(expectedAnchor)||!positive(expectedTurn)||!anchor||!ownerMessages(anchor).some(m=>matchesPrompt(m,id))){
+    add('task-anchor-unverified');return out;
+  }
+  // An anchor is accepted only when the original prompt was actually present,
+  // and this is the first subsequent native start (never a guessed later turn).
+  const start=ordered.find(e=>e.seq>=anchor.seq&&e.type==='turn/start');
+  if(!start||start.data?.turn!==expectedTurn){add('task-turn-unverified');return out;}
+  // If events between the original anchor and first start are missing, a
+  // later start cannot prove which turn actually claimed this prompt.
+  const anchorToStart=ordered.filter(e=>e.seq>=anchor.seq&&e.seq<=start.seq);
+  if(anchorToStart.length!==start.seq-anchor.seq+1){add('task-turn-unverified');add('history-gap');return out;}
+  const candidateEnd=ordered.find(e=>e.seq>start.seq&&e.type==='turn/end');
+  const end=candidateEnd?.seq===expectedEnd&&candidateEnd.data?.turn===expectedTurn?candidateEnd:null;
+  if(!end||!terminalKind(end)){incomplete=true;add('task-terminal-unverified');}
+  // Mixed independent owner prompts cannot be assigned to just one task.
+  const boundary=end?.seq??ordered.at(-1)?.seq??start.seq;
+  const range=ordered.filter(e=>e.seq>=anchor.seq&&e.seq<=boundary);
+  if(range.some(e=>duplicateSeqs.has(e.seq))){add('task-turn-unverified');return out;}
+  if(range.some(e=>ownerMessages(e).some(m=>distinctOwnerPrompt(m,id)))||
+    range.some(e=>e.type==='turn/start'&&e.seq!==start.seq)){
+    add('mixed-or-ambiguous-turn');return out;
+  }
+  for(let i=1;i<range.length;i++)if(range[i].seq!==range[i-1].seq+1){incomplete=true;add('history-gap');break;}
+  out.anchorSeq=anchor.seq;out.turn=expectedTurn;out.endSeq=end?.seq??null;out.terminal=terminalKind(end);
+  if(!coverageClaim(coverage)||incomplete){out.coverage='partial';add('history-incomplete');}
+  else out.coverage='complete';
+  if(!out.terminal)add('task-terminal-unverified');
+  if(out.terminal==='max-tokens')add('worker-output-truncated');
+
+  const calls=new Map(),results=new Map();
+  for(const e of range){
+    if(e.seq<=start.seq||(end&&e.seq>=boundary))continue;
+    if(!['tool/call','tool/result'].includes(e.type))continue;
+    if(e.data?.turn!==expectedTurn){out.tools.unknown++;add('tool-turn-unverified');continue;}
+    const d=e.data;
+    if(e.type==='tool/call'){
+      out.tools.called++;
+      if(!safeId(d.callId)||!positive(d.step)||typeof d.name!=='string'){
+        out.tools.unknown++;add('tool-identity-unverified');continue;
+      }
+      calls.set(e.seq,e);
+    }else if(e.type==='tool/result'){
+      const refs=e.sourceEventSeqs;
+      if(!Array.isArray(refs)||refs.length!==1||!idx(refs[0])){
+        add('unmatched-tool-result');out.tools.unknown++;continue;
+      }
+      const call=calls.get(refs[0]),m=d.message;
+      if(!call||call.seq>=e.seq||d.step!==call.data.step||
+        m?.role!=='tool'||m?.source?.kind!=='tool'||m?.toolCallId!==call.data.callId||m?.source?.callId!==call.data.callId){
+        add('unmatched-tool-result');out.tools.unknown++;continue;
+      }
+      const seen=results.get(call.seq)??[];seen.push(e);results.set(call.seq,seen);
+    }
+  }
+  if(out.coverage==='complete'&&out.tools.called===0&&!out.tools.unknown)add('no-native-tool-evidence');
+  const facts=[],files=new Map(),fileRefs=new Map();
+  const fileRef=p=>{if(!fileRefs.has(p))fileRefs.set(p,'file-'+(fileRefs.size+1));return fileRefs.get(p);};
+  const orderedCalls=[...calls.values()].sort((a,b)=>(results.get(a.seq)?.[0]?.seq??a.seq)-(results.get(b.seq)?.[0]?.seq??b.seq));
+  for(const call of orderedCalls){
+    const d=call.data,tool=SAFE_TOOLS.has(d.name)?d.name:'other';
+    const matching=results.get(call.seq);
+    if(matching?.length!==1){
+      out.tools.unknown++;add(matching?.length?'duplicated-tool-result':'tool-result-unverified');
+      facts.push({tool,callSeq:call.seq,resultSeq:null,kind:'tool',status:'unknown'});continue;
+    }
+    const result=matching[0],message=result.data.message;
+    out.tools.paired++;
+    let fact={tool,callSeq:call.seq,resultSeq:result.seq,kind:tool==='read'?'file-read':['write','edit'].includes(tool)?'file-write':'tool',
+      status:message.isError===true||result.data.error?'failed':message.isError===false?'returned':'unknown'};
+    if(tool==='bash'||tool==='pwsh'){
+      fact.kind='process';
+      const native=tool==='bash'&&nativeBashTrusted===true?validateCommittedRunResult({
+        source:{sessionId:row.work.sessionId,turn:expectedTurn,step:d.step,callId:d.callId,seq:result.seq},
+        metadata:result.data.meta?.[SIGNAL_META]}):null;
+      if(native){
+        const m=native.metadata;
+        fact={...fact,exitCode:m.exitCode,runKind:m.runKind,runResult:m.result};
+        if(m.result==='cancelled')fact.status='cancelled';
+        else if(m.result==='not_run')fact.status='not-run';
+        else if(m.result==='failed'||m.exitCode!==null&&m.exitCode!==0)fact.status='failed';
+        else if(fact.status!=='failed'&&m.result==='succeeded')fact.status='returned';
+        else if(fact.status!=='failed'&&m.result==='unknown'){fact.status='unknown';add('process-outcome-unverified');}
+      }else{
+        fact.exitCode=null;
+        if(fact.status!=='failed')fact.status='unknown';
+        add('process-exit-unverified');
+      }
+    }else if(['read','write','edit'].includes(tool)&&fact.status==='returned'){
+      const t=textOf(message);
+      const info=safePath(d,t,row.cwd);
+      if(info){
+        fact.kind=tool==='read'?'file-read':'file-write';
+        fact.fileRef=fileRef(info.relativePath);
+        let f=files.get(info.relativePath);
+        if(!f){f={lastWrite:null,lastRead:null};files.set(info.relativePath,f);}
+        if(tool==='read'){
+          f.lastRead={fact,resultSeq:result.seq,callSeq:call.seq};
+          if(f.lastWrite&&f.lastWrite.resultSeq<call.seq)fact.readAfterWrite=f.lastWrite.resultSeq;
+        }else{
+          f.lastWrite={fact,resultSeq:result.seq,expectedHash:info.expectedHash,callSeq:call.seq};
+          f.lastRead=null;
+        }
+      }else{
+        fact.kind=tool==='read'?'file-read':'file-write';
+        // Native call returned, but its path/completeness cannot safely
+        // establish a workspace file read/write fact.
+        fact.status='unknown';add('file-path-or-content-unverified');
+      }
+    }
+    if(['failed','cancelled','not-run'].includes(fact.status))out.tools.failed++;
+    else if(fact.status==='unknown')out.tools.unknown++;
+    facts.push(fact);
+  }
+  // Current durable readback is separate from historical tool facts. Do not
+  // inspect unwitnessed paths, failed/unmatched calls or earlier file versions.
+  // No raw path/hash/content is returned to the model or persisted receipt.
+  if(typeof verifyFile==='function'&&out.coverage==='complete'){
+    let checked=0;
+    for(const [relativePath,f] of files){
+      const w=f.lastWrite;if(!w)continue;
+      if(checked++>=MAX_FILES){add('file-readback-limit');break;}
+      const readAfterWrite=f.lastRead&&f.lastRead.callSeq>w.resultSeq;
+      let metadata;
+      try{metadata=await verifyFile({row,relativePath,callSeq:w.callSeq,resultSeq:w.resultSeq,kind:'file-write',
+        readAfterWrite:Boolean(readAfterWrite),readResultSeq:readAfterWrite?f.lastRead.resultSeq:null});}catch{/* unavailable */}
+      if(!obj(metadata)||metadata.exists!==true||!idx(metadata.bytes)){
+        w.fact.readback={status:metadata?.exists===false?'missing-or-unavailable':'unavailable'};
+        add('durable-file-unverified');continue;
+      }
+      const match=w.expectedHash&&typeof metadata.sha256==='string'&&SHA.test(metadata.sha256)?metadata.sha256===w.expectedHash:null;
+      w.fact.readback={status:match===true?'matches-write':match===false?'differs-from-write':'exists-now',bytes:metadata.bytes};
+      if(match!==true)add(match===false?'durable-file-mismatch':'durable-file-content-unverified');
+    }
+  }
+  if([...files.values()].some(f=>f.lastWrite&&!f.lastWrite.fact.readback))add('durable-file-unverified');
+  out.facts=facts.sort((a,b)=>a.callSeq-b.callSeq).slice(0,MAX_FACTS);
+  out.tools.omitted=Math.max(0,facts.length-MAX_FACTS);
+  if(out.tools.omitted)add('facts-limited');
+  return out;
+}
