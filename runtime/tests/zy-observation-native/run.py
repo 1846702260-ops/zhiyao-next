@@ -352,12 +352,19 @@ logging:
         if a.owner_budget:
             actual_grant=growth_grant()
             physical_after=actual_grant['callsToday']
-            check('same native Work is physically bound to exact growth grant, not fallback or legacy',native.get('budgetGrant',{}).get('id')==actual_grant['id'] and native.get('budgetGrant',{}).get('purpose')=='growth' and physical_after>=3 and next(g for g in budget_state()['grants'] if g['purpose']=='work-fallback')['callsToday']==0,
-                {'purpose':native.get('budgetGrant',{}).get('purpose'),'chargedSyntheticCalls':physical_after,'actualModelRequests':len([q for q in lines('main.jsonl') if q.get('kind')=='work'])})
+            work_calls=[q for q in lines('main.jsonl') if q.get('kind')=='work']
+            review_calls=[q for q in lines('main.jsonl') if q.get('kind')=='review']
+            check('same native Work and original Chat natural review each physically use exact growth grant, not fallback or legacy',native.get('budgetGrant',{}).get('id')==actual_grant['id'] and native.get('budgetGrant',{}).get('purpose')=='growth' and native.get('reviewBudget',{}).get('purpose')=='growth' and native.get('reviewBudget',{}).get('selection')==route_selection and physical_after==1+len(work_calls)+len(review_calls)==4 and len(review_calls)==1 and review_calls[0].get('hasActualFile') and next(g for g in budget_state()['grants'] if g['purpose']=='work-fallback')['callsToday']==0,
+                {'purpose':native.get('budgetGrant',{}).get('purpose'),'chargedSyntheticCalls':physical_after,'actualWorkModelRequests':len(work_calls),'nativeChatReviewRequests':len(review_calls)})
         status,ws=request(base+'/memos-audit/session?sessionId='+link['workSessionId'])
         check('actual separate native standard Work reads the synthetic file, not a fabricated report',status==200 and native.get('standardWork') is True and any(e.get('type')=='tool/call' and e.get('toolName')=='read' for e in ws.get('events',[])) and any(e.get('type')=='tool/result' and 'A1_GROWTH_ACTUAL_FILE_73' in e.get('text','') for e in ws.get('events',[])))
         status,origin_chat=request(base+'/memos-audit/session?sessionId='+sid)
-        check('same original native Chat receives real natural Work result anchored to owner event',status==200 and native.get('originChatMessageId') is not None and native.get('chat',{}).get('sessionId')==sid and any(e.get('type')=='assistant/message' and 'A1_GROWTH_ACTUAL_FILE_73' in e.get('text','') for e in origin_chat.get('events',[])),{'review':native.get('review'),'reviewMode':native.get('reviewMode')})
+        origin_events=origin_chat.get('events',[])
+        owner_ids=[e.get('messageId') for e in origin_events if e.get('type')=='user/message' and e.get('source')=='user' and e.get('text','').startswith('A1G_REPLAY')]
+        check('same original native Chat receives real natural Work result anchored to exact owner event',status==200 and native.get('originChatMessageId') in owner_ids and native.get('chat',{}).get('sessionId')==sid and native.get('reviewMode')=='model' and any(e.get('type')=='assistant/message' and 'A1_GROWTH_ACTUAL_FILE_73' in e.get('text','') for e in origin_events),{'review':native.get('review'),'reviewMode':native.get('reviewMode')})
+        if a.owner_budget:
+            review_id=native.get('reviewBudget',{}).get('reviewId','')
+            check('actual native review notice identity is persisted in same original Chat and original model unchanged',review_id.startswith('zy-review-') and review_id==native.get('reviewId') and any(e.get('type')=='user/message' and e.get('messageId')==review_id for e in origin_events) and all(q.get('model')==route_selection['model'] for q in lines('main.jsonl') if q.get('kind') in ('chat','review','work')))
         stop(host);start()
         check('same persisted goal/work task survives actual isolated host restart without re-dispatch',request(root_url+'/goals/'+gid)[1].get('goal',{}).get('id')==gid and len(current_links())==1 and current_links()[0].get('taskId')==tid and reservation_count()==before_budget+1)
         status,result,_=native_turn(f'A1G_REPLAY 请将目标 {gid} 交给 Work 核验任务',sid)

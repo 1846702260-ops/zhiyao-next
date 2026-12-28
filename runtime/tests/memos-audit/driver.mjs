@@ -52,6 +52,7 @@ function summarizeEvent(record) {
     type: event?.type ?? 'unknown',
     time: event?.time ?? event?.timestamp ?? null,
     source,
+    messageId: data?.message?.id ?? data?.id ?? null,
     toolCallId: data?.callId ?? data?.toolCallId ?? data?.message?.toolCallId ?? null,
     toolName: event?.type === 'tool/call' ? data?.name ?? null : null,
     isError: data?.message?.isError ?? data?.isError ?? data?.error ?? null,

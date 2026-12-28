@@ -1,0 +1,270 @@
+{
+  "engine": "0.3.0-rc.4",
+  "memoryPackage": "2.0.16-beta.1",
+  "actualOwnerBudget": true,
+  "syntheticLoopbackOnly": true,
+  "production": false,
+  "testedBusinessMerge": "c7e29a2bc",
+  "sources": {
+    "priorNative": "62ce209a0cbb5dbd8c92e3737363564336177ad1",
+    "A1NativeGrowth": "197e531897990acba5c9a09505035da4c01aee95",
+    "ownerBudget": "d996e21e3c9632bf55ac075cfc8a5182a46f977b",
+    "AInitialModelAndReview": "763b5877f2af0d5b0817db44bf32057ebc6949a4",
+    "generatedL10nOnly": "933468aaef331770a349ef78dcad9f813a8c74c2"
+  },
+  "checks": [
+    {
+      "name": "actual MemOS isolated owner namespace",
+      "ok": true
+    },
+    {
+      "name": "native Work captured prior preference",
+      "ok": true
+    },
+    {
+      "name": "first native memory fingerprint available",
+      "ok": true
+    },
+    {
+      "name": "unchanged probe 1 stable",
+      "ok": true
+    },
+    {
+      "name": "unchanged probe 2 stable",
+      "ok": true
+    },
+    {
+      "name": "unchanged probe 3 stable",
+      "ok": true
+    },
+    {
+      "name": "metadata probe never invokes separate learning model",
+      "ok": true
+    },
+    {
+      "name": "actual semantic recall returns positively owned native source ID",
+      "ok": true
+    },
+    {
+      "name": "native Chat captures actual owner correction",
+      "ok": true
+    },
+    {
+      "name": "native capture changed revision fingerprint",
+      "ok": true
+    },
+    {
+      "name": "actual native semantic recall contains correction with stable native ID",
+      "ok": true
+    },
+    {
+      "name": "native import has independent foreign profile fixture",
+      "ok": true
+    },
+    {
+      "name": "foreign native record does not alter owner probe",
+      "ok": true
+    },
+    {
+      "name": "foreign native record never becomes owner evidence",
+      "ok": true
+    },
+    {
+      "name": "authenticated actual schedule has independent synthetic route",
+      "ok": true
+    },
+    {
+      "name": "actual unified budget fallback grant does not authorize native growth",
+      "ok": true
+    },
+    {
+      "name": "unapproved synthetic route never generates",
+      "ok": true
+    },
+    {
+      "name": "actual separate owner growth grant authorizes the selected loopback model",
+      "ok": true
+    },
+    {
+      "name": "actual authenticated growth request uses native correction and owner evidence",
+      "ok": true
+    },
+    {
+      "name": "actual host publishes correction-aware proposal with native reference",
+      "ok": true
+    },
+    {
+      "name": "actual generated Idea consumes one physical growth-grant call only",
+      "ok": true
+    },
+    {
+      "name": "same request replays without growth model call",
+      "ok": true
+    },
+    {
+      "name": "native restart recalls owner correction still",
+      "ok": true
+    },
+    {
+      "name": "native restart reads the same persisted idea",
+      "ok": true
+    },
+    {
+      "name": "idempotent replay after real host restart no new model call",
+      "ok": true
+    },
+    {
+      "name": "actual native Chat reads persisted correction-generated Idea",
+      "ok": true
+    },
+    {
+      "name": "native model cannot turn an inquiry/negative into a goal",
+      "ok": true
+    },
+    {
+      "name": "denied native write produces no goal state",
+      "ok": true
+    },
+    {
+      "name": "native Chat converts exact real Idea into persisted planned Goal without autonomous execution",
+      "ok": true
+    },
+    {
+      "name": "native owner pause still works when memory personalization explicitly off",
+      "ok": true
+    },
+    {
+      "name": "paused goal cannot create native Work or consume budget",
+      "ok": true
+    },
+    {
+      "name": "owner resumes exact goal through same native state",
+      "ok": true
+    },
+    {
+      "name": "generation route without durable cost approval is refused before any Work reservation",
+      "ok": true
+    },
+    {
+      "name": "synthetic owner grants existing growth model policy for verified dispatch",
+      "ok": true
+    },
+    {
+      "name": "native Chat requests actual Work and same-turn replay through same service",
+      "ok": true
+    },
+    {
+      "name": "only one genuine native task and budget reservation after replay",
+      "ok": true
+    },
+    {
+      "name": "same native Work and original Chat natural review each physically use exact growth grant, not fallback or legacy",
+      "ok": true
+    },
+    {
+      "name": "actual separate native standard Work reads the synthetic file, not a fabricated report",
+      "ok": true
+    },
+    {
+      "name": "same original native Chat receives real natural Work result anchored to exact owner event",
+      "ok": true
+    },
+    {
+      "name": "actual native review notice identity is persisted in same original Chat and original model unchanged",
+      "ok": true
+    },
+    {
+      "name": "same persisted goal/work task survives actual isolated host restart without re-dispatch",
+      "ok": true
+    },
+    {
+      "name": "owner repeat after restart returns same task and never consumes another reservation",
+      "ok": true
+    },
+    {
+      "name": "existing authenticated owner may independently enable a goal policy",
+      "ok": true
+    },
+    {
+      "name": "native Chat revokes the real owner goal policy, no new task",
+      "ok": true
+    },
+    {
+      "name": "existing background scheduler honors revocation without extra reservation",
+      "ok": true
+    },
+    {
+      "name": "native restart, same-turn replay and scheduler revocation do not consume extra growth physical calls",
+      "ok": true
+    },
+    {
+      "name": "actual owner revoking only growth model forbids later native generation before physical call",
+      "ok": true
+    },
+    {
+      "name": "native delete invalidates prior memory fingerprint",
+      "ok": true
+    },
+    {
+      "name": "actual owner creates feedback fixture",
+      "ok": true
+    },
+    {
+      "name": "authenticated native more-like operation stored",
+      "ok": true
+    },
+    {
+      "name": "real native ordinary Chat sees current button feedback, same existing model call",
+      "ok": true
+    },
+    {
+      "name": "native memory capture remains direct owner user text; no feedback notice forged as user",
+      "ok": true
+    },
+    {
+      "name": "manual native Work does not inject Chat-only feedback",
+      "ok": true
+    },
+    {
+      "name": "owner explicit opt-out skips projection on actual native turn",
+      "ok": true
+    },
+    {
+      "name": "actual owner revoke removes positive business-state preference",
+      "ok": true
+    },
+    {
+      "name": "next real Chat does not silently remember revoked button as current preference",
+      "ok": true
+    },
+    {
+      "name": "same continued native Chat has replaced/cleared old feedback snapshot after revoke",
+      "ok": true
+    },
+    {
+      "name": "only loopback synthetic model route used",
+      "ok": true
+    }
+  ],
+  "summary": {
+    "passed": 58,
+    "failed": 0,
+    "total": 58
+  },
+  "actualGrowthBudgetProof": {
+    "purpose": "growth",
+    "chargedSyntheticCalls": 4,
+    "actualWorkModelRequests": 2,
+    "nativeChatReviewRequests": 1
+  },
+  "otherRegressions": {
+    "nodePass": 283,
+    "nodeSkipped": 5,
+    "nodeFailures": 0,
+    "flutterWidgetsPass": 17,
+    "targetedDartAnalyzeExit": 0,
+    "generatedL10nChecks": 5,
+    "webAdminPass": 39,
+    "webAdminSkipped": 1
+  }
+}

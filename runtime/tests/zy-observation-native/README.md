@@ -101,3 +101,32 @@ skipped and zero failures. These tests exercise the pinned native services with
 a deterministic loopback model; they are not real model intelligence scores,
 a production deployment, an iPhone test or an assertion about third-party Muse
 internals.
+
+### Unified source-owned model-budget acceptance
+
+Run the same actual rc.4 and MemOS harness with
+`--growth-control --chat-feedback --owner-budget`. The extra option replaces
+the compatibility budget fixture with the source-owned
+`runtime/plugins/zy-research-budget` plugin, its actual authenticated owner
+HTTP surface, persisted grants and actual physical-call interception. It still
+uses **only isolated loopback synthetic models**, never a provider account.
+
+The joint run proves a fallback-only grant cannot generate Ideas; a true
+independent growth grant is then approved via the owner API. Work is denied
+when its original durable cost approval is unavailable. After the synthetic
+owner authorizes that scope, actual generation + native standard Work read
+and final result + actual native Chat natural review consume **exactly four
+physical growth-grant calls** (1 + 2 + 1). Chat retains the original model;
+the genuine native review notice and original owner message IDs are verified
+in the same original Chat. Fallback usage is zero. The same owner repeats
+the task in its original session after native host restart; the real existing
+task is returned and the budget stays at four. Revoking a persistent goal and
+separately revoking the growth model grant are both enforced without another
+physical model request. Evidence: `unified-owner-native-evidence.json` (58/58).
+
+The model responses are deterministic protocol fixtures. This is proof of
+native runtime ownership, permission and budget enforcement, cross-page
+state, persistence, execution and natural result delivery, not evidence of
+human-like semantic judgment on unrestricted prompts. Real owner-device
+(iPhone/network/system push), long-term use and actual provider quality are
+separate acceptance, not a development-suite blocker.
