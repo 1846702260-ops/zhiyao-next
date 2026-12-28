@@ -1591,7 +1591,8 @@ test('brief quality: structured objective/context/criteria carries user data & c
     list: async () => rows,
     mutate: async (fn) => fn({ tasks: rows }),
   };
-  const liveView = async () => ({ status: 'completed', outcome: 'done', receipt: { summary: 'A 更合适，B 超预算 10 元' } });
+  // Complex result (long receipt) keeps the model-review path; simple verified results now use deterministic receipts.
+  const liveView = async () => ({ status: 'completed', outcome: 'done', receipt: { summary: 'A 更合适，B 超预算 10 元。' + '详细复核说明。'.repeat(120) } });
   const ctx = {
     get(name) {
       if (name === 'agents') return { get: (sid) => sid === 'chat-1' && active ? { session: { id: 'chat-1' }, model: { current: () => ({ provider: 'p', model: 'm' }) }, followup: (msg) => followups.push(msg) } : undefined };
@@ -2014,7 +2015,7 @@ test('review delivery confirmation & active-Chat admission: native notice+assist
   const workEvents = (promptRequestId) => [
     { seq: 1, type: 'user/message', data: { id: promptRequestId } },
     { seq: 2, type: 'turn/start', data: { turn: 1 } },
-    { seq: 3, type: 'assistant/message', data: { turn: 1, message: { id: 'am-w', content: [{ type: 'text', text: 'Work 结论：A 更合适' }] } } },
+    { seq: 3, type: 'assistant/message', data: { turn: 1, message: { id: 'am-w', content: [{ type: 'text', text: 'Work 结论：A 更合适。' + '复杂复核细节。'.repeat(120) }] } } },
     { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
   ];
   const makeRow = (key, taskId, chatId, workSessionId, extra = {}) => ({

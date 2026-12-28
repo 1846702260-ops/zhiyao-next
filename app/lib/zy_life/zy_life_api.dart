@@ -170,6 +170,28 @@ class ZyFeedItem {
   }
 }
 
+class ZyIdeaEvidenceRef {
+  const ZyIdeaEvidenceRef({required this.kind, required this.id, this.version, this.observedAt});
+
+  final String kind;
+  final String id;
+  final Object? version;
+  final DateTime? observedAt;
+
+  static ZyIdeaEvidenceRef? tryParse(Object? raw) {
+    final m = _map(raw);
+    if (m == null) return null;
+    final id = _textOrNull(m['id']);
+    if (id == null) return null;
+    return ZyIdeaEvidenceRef(
+      kind: _textOrNull(m['kind']) ?? 'unknown',
+      id: id,
+      version: m['version'],
+      observedAt: _time(m['observedAt']),
+    );
+  }
+}
+
 class ZyIdea {
   const ZyIdea({
     required this.id,
@@ -181,6 +203,31 @@ class ZyIdea {
     this.convertedKind,
     this.convertedId,
     this.createdAt,
+    this.proposalVersion = 1,
+    this.proposalType,
+    this.category,
+    this.topic,
+    this.whyNow,
+    this.whyRelevant,
+    this.deliverable,
+    this.firstStep,
+    this.constraints = const [],
+    this.requiredCapabilities = const [],
+    this.capabilityGaps = const [],
+    this.evidenceRefs = const [],
+    this.feasibility,
+    this.relatedGoalId,
+    this.generationRunId,
+    this.feedbackDecision,
+    this.feedbackVersion = 0,
+    this.conversionState,
+    this.unreadUpdate = false,
+    this.resultStatus,
+    this.resultSummary,
+    this.chatWritebackState,
+    this.expiresAt,
+    this.discussed = false,
+    this.chatSessionId,
   });
 
   final String id;
@@ -190,7 +237,7 @@ class ZyIdea {
   /// open | adopted | parked | converted | archived
   final String status;
 
-  /// manual | feed
+  /// manual | feed | assistant
   final String sourceKind;
   final String? relatedFeedId;
 
@@ -199,6 +246,40 @@ class ZyIdea {
   final String? convertedId;
   final DateTime? createdAt;
 
+  final int proposalVersion;
+
+  /// chat | work | goal | goal-adjustment
+  final String? proposalType;
+  final String? category;
+  final String? topic;
+  final String? whyNow;
+  final String? whyRelevant;
+  final String? deliverable;
+  final String? firstStep;
+  final List<String> constraints;
+  final List<String> requiredCapabilities;
+  final List<String> capabilityGaps;
+  final List<ZyIdeaEvidenceRef> evidenceRefs;
+
+  /// ready | needs-input | needs-permission | unavailable
+  final String? feasibility;
+  final String? relatedGoalId;
+  final String? generationRunId;
+
+  /// more | rejected | saved | discussed | null
+  final String? feedbackDecision;
+  final int feedbackVersion;
+
+  /// idle | converting | converted | failed
+  final String? conversionState;
+  final bool unreadUpdate;
+  final String? resultStatus;
+  final String? resultSummary;
+  final String? chatWritebackState;
+  final DateTime? expiresAt;
+  final bool discussed;
+  final String? chatSessionId;
+
   static ZyIdea? tryParse(Object? raw) {
     final m = _map(raw);
     if (m == null) return null;
@@ -206,6 +287,20 @@ class ZyIdea {
     if (id == null) return null;
     final source = _map(m['source']);
     final converted = _map(m['convertedTo']);
+    final feedback = _map(m['feedback']);
+    final result = _map(m['result']);
+    final writeback = _map(m['chatWriteback']);
+    List<String> strings(Object? raw) => raw is List ? [for (final v in raw) if (v is String && v.isNotEmpty) v] : const [];
+    final refs = m['evidenceRefs'];
+    final gaps = m['capabilityGaps'];
+    final gapIds = <String>[];
+    if (gaps is List) {
+      for (final g in gaps) {
+        final gm = _map(g);
+        final gid = _textOrNull(gm?['id']);
+        if (gid != null) gapIds.add(gid);
+      }
+    }
     return ZyIdea(
       id: id,
       title: _text(m['title']),
@@ -216,8 +311,89 @@ class ZyIdea {
       convertedKind: _textOrNull(converted?['kind']),
       convertedId: _textOrNull(converted?['id']),
       createdAt: _time(m['createdAt']),
+      proposalVersion: m['proposalVersion'] == null ? 1 : _int(m['proposalVersion']),
+      proposalType: _textOrNull(m['proposalType']),
+      category: _textOrNull(m['category']),
+      topic: _textOrNull(m['topic']),
+      whyNow: _textOrNull(m['whyNow']),
+      whyRelevant: _textOrNull(m['whyRelevant']),
+      deliverable: _textOrNull(m['deliverable']),
+      firstStep: _textOrNull(m['firstStep']),
+      constraints: strings(m['constraints']),
+      requiredCapabilities: strings(m['requiredCapabilities']),
+      capabilityGaps: gapIds,
+      evidenceRefs: refs is List ? [for (final r in refs) ?ZyIdeaEvidenceRef.tryParse(r)] : const [],
+      feasibility: _textOrNull(m['feasibility']),
+      relatedGoalId: _textOrNull(m['relatedGoalId']),
+      generationRunId: _textOrNull(m['generationRunId']),
+      feedbackDecision: _textOrNull(feedback?['decision']),
+      feedbackVersion: feedback?['version'] == null ? 0 : _int(feedback?['version']),
+      conversionState: _textOrNull(m['conversionState']),
+      unreadUpdate: m['unreadUpdate'] == true,
+      resultStatus: _textOrNull(result?['status']),
+      resultSummary: _textOrNull(result?['summary']),
+      chatWritebackState: _textOrNull(writeback?['state']),
+      expiresAt: _time(m['expiresAt']),
+      discussed: m['discussed'] == true,
+      chatSessionId: _textOrNull(m['chatSessionId']),
     );
   }
+}
+
+class ZyIdeaGenerateResult {
+  const ZyIdeaGenerateResult({
+    required this.runId,
+    required this.result,
+    this.reason,
+    this.skipped,
+    required this.ideas,
+    this.deduplicated = false,
+    this.produced = 0,
+    this.updated = 0,
+    this.duplicates = 0,
+    this.suppressed = 0,
+  });
+
+  final String runId;
+  final String result;
+  final String? reason;
+  final String? skipped;
+  final List<ZyIdea> ideas;
+  final bool deduplicated;
+  final int produced;
+  final int updated;
+  final int duplicates;
+  final int suppressed;
+
+  static ZyIdeaGenerateResult? tryParse(Object? raw) {
+    final m = _map(raw);
+    if (m == null) return null;
+    final run = _map(m['run']) ?? m;
+    final rawIdeas = m['ideas'];
+    return ZyIdeaGenerateResult(
+      runId: _textOrNull(run['id']) ?? '',
+      result: _textOrNull(run['result']) ?? 'ok',
+      reason: _textOrNull(run['reason']),
+      skipped: _textOrNull(m['skipped']),
+      ideas: [
+        if (rawIdeas is List)
+          for (final item in rawIdeas) ?ZyIdea.tryParse(item),
+      ],
+      deduplicated: m['deduplicated'] == true,
+      produced: _int(run['produced']),
+      updated: _int(run['updated']),
+      duplicates: _int(run['duplicates']),
+      suppressed: _int(run['suppressed']),
+    );
+  }
+}
+
+class ZyIdeaDiscussion {
+  const ZyIdeaDiscussion({required this.key, required this.proposalVersion, this.chatSessionId});
+
+  final String key;
+  final int proposalVersion;
+  final String? chatSessionId;
 }
 
 class ZyGoal {
@@ -599,13 +775,122 @@ class ZyLifeApi {
     return idea;
   }
 
-  Future<ZyPage<ZyIdea>> listIdeas({String? cursor, int limit = 30}) async {
+  Future<ZyPage<ZyIdea>> listIdeas({String? cursor, int limit = 30, String? status, String? source}) async {
     final data = await _request(
       'GET',
       '/ideas',
-      query: {'limit': '$limit', if (cursor != null && cursor.isNotEmpty) 'cursor': cursor},
+      query: {
+        'limit': '$limit',
+        if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+        if (status != null && status.isNotEmpty) 'status': status,
+        if (source != null && source.isNotEmpty) 'source': source,
+      },
     );
     return _parsePage(data, ZyIdea.tryParse);
+  }
+
+  Future<ZyIdeaGenerateResult?> lookupIdeaGenerate(String requestId) async {
+    final data = await _request('GET', '/ideas/generate', query: {'requestId': requestId});
+    final state = _textOrNull(data['state']);
+    if (state == 'absent') return null;
+    if (state == 'running') throw const ZyLifeException('zy/running', '上次点子发现仍在运行，请稍后查看');
+    if (state == 'expired') throw const ZyLifeException('zy/run-expired', '原点子发现明细已过期，未重新执行');
+    if (state == 'done') return ZyIdeaGenerateResult.tryParse(data);
+    throw const ZyLifeException('zy/recovery', '无法确认上次点子发现状态');
+  }
+
+  Future<ZyIdeaGenerateResult> generateIdeas({
+    required String requestId,
+    String? intent,
+    String? seedIdeaId,
+    int maxItems = 3,
+    Map<String, Object?>? approval,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/ideas/generate',
+      body: {
+        'requestId': requestId,
+        if (intent != null && intent.trim().isNotEmpty) 'intent': intent.trim(),
+        if (seedIdeaId != null && seedIdeaId.isNotEmpty) 'seedIdeaId': seedIdeaId,
+        'maxItems': maxItems,
+        if (approval != null) ...{
+          'approvalScope': approval,
+          'budgetUnits': approval['budgetUnits'],
+          'authorizePaidModel': true,
+          'authorizeUnknownCost': approval['costClass'] == 'unknown',
+          if (approval['approvedAdditionalUnits'] != null) 'approvedAdditionalUnits': approval['approvedAdditionalUnits'],
+        },
+      },
+      timeout: const Duration(seconds: 120),
+    );
+    return ZyIdeaGenerateResult.tryParse(data) ?? (throw const ZyLifeException('zy/ideas', '无效的点子发现结果'));
+  }
+
+  Future<ZyIdea> ideaFeedback(
+    String ideaId,
+    String action, {
+    String? scope,
+    String? reason,
+    int? expectedVersion,
+    String? requestId,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/ideas/${Uri.encodeComponent(ideaId)}/feedback',
+      body: {
+        'action': action,
+        'requestId': requestId ?? newZyRequestId(),
+        'scope': ?scope,
+        if (reason != null && reason.isNotEmpty) 'reason': reason,
+        'expectedVersion': ?expectedVersion,
+      },
+    );
+    final idea = ZyIdea.tryParse(data['idea']);
+    if (idea == null) throw const FormatException('zy-life: bad idea');
+    return idea;
+  }
+
+  Future<ZyIdeaDiscussion> discussIdea(String ideaId, String chatId, {String? requestId}) async {
+    final data = await _request(
+      'POST',
+      '/ideas/${Uri.encodeComponent(ideaId)}/discuss',
+      body: {'chatSessionId': chatId, 'requestId': requestId ?? newZyRequestId()},
+    );
+    final ref = _map(data['contextRef']);
+    final key = _textOrNull(ref?['key']);
+    if (key == null || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(key)) {
+      throw const ZyLifeException('zy/discuss', '宿主无法绑定当前聊天，请检查版本或重新连接');
+    }
+    return ZyIdeaDiscussion(
+      key: key,
+      proposalVersion: ref?['proposalVersion'] is num ? _int(ref?['proposalVersion']) : 1,
+      chatSessionId: _textOrNull(ref?['chatSessionId']),
+    );
+  }
+
+  Future<String> ideaToWork(
+    String ideaId, {
+    required String requestId,
+    String? chatSessionId,
+    int? expectedVersion,
+    bool retry = false,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/ideas/${Uri.encodeComponent(ideaId)}/to-work',
+      body: {
+        'requestId': requestId,
+        if (chatSessionId != null && chatSessionId.isNotEmpty) 'chatSessionId': chatSessionId,
+        'expectedVersion': ?expectedVersion,
+        if (retry) 'retry': true,
+      },
+      timeout: const Duration(seconds: 45),
+    );
+    final taskId = _textOrNull(_map(data['work'])?['taskId']);
+    if (taskId != null) return taskId;
+    if (data['pending'] == true) throw const ZyLifeException('zy/work-unconfirmed', '任务受理状态待确认');
+    throw const ZyLifeException('zy/work-unavailable', '任务未能提交');
   }
 
   Future<ZyIdea> createIdea({required String title, String? description, required String requestId}) async {
@@ -623,11 +908,15 @@ class ZyLifeApi {
     return idea;
   }
 
-  Future<ZyGoal> ideaToGoal(String ideaId, {required String requestId}) async {
+  Future<ZyGoal> ideaToGoal(String ideaId, {required String requestId, int? expectedVersion, String? chatSessionId}) async {
     final data = await _request(
       'POST',
       '/ideas/${Uri.encodeComponent(ideaId)}/to-goal',
-      body: {'requestId': requestId},
+      body: {
+        'requestId': requestId,
+        'expectedVersion': ?expectedVersion,
+        if (chatSessionId != null && chatSessionId.isNotEmpty) 'chatSessionId': chatSessionId,
+      },
     );
     final goal = ZyGoal.tryParse(data['goal']);
     if (goal == null) throw const FormatException('zy-life: bad goal');

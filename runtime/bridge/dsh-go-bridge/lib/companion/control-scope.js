@@ -1,8 +1,174 @@
 // Only owner text and public search result URLs may supply outbound arguments.
 // Keep provenance, not copies of private results, in the per-turn ledger.
 export const credential = /(?:bearer\s+\S+|(?:password|secret|token|api[_-]?key|密码|令牌|密钥)\s*[:=：]\s*\S+|sk-[\w-]{12}|-----BEGIN .*PRIVATE KEY)/i;
-export const links = text => text.match(/https?:\/\/[^\s，。；、！？<>“”"']+/gi) ?? [];
+export const OWNER_CONTEXT_TTL_MS = 30 * 60e3;
+
+/**
+ * Extract real http(s) URLs from owner text. Only ASCII URL characters are consumed, so
+ * Chinese text immediately following a URL ("https://example.org打开这个") is never folded
+ * into the hostname; trailing sentence punctuation is trimmed. Percent-encoded paths work;
+ * raw CJK path characters are intentionally not guessed (never construct a wrong domain).
+ */
+export function links(text) {
+  const out = [];
+  const re = /https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gi;
+  for (const m of String(text ?? '').matchAll(re)) {
+    const raw = m[0].replace(/[.,;:!?'")\]}]+$/u, '');
+    if (raw.length < 8) continue;
+    out.push(raw);
+  }
+  return out;
+}
+
+/** Owner explicitly cancels/revokes the previous instruction or target. */
+const REVOCATION = /(?:^|[\s，。,.!?！？])(?:算了|取消|撤销|不要了|不用了|别做了|停止|停下|不需要了|作废|不查了|不看了|不打开了|别开了)|(?:取消|撤销|作废|停止)(?:刚才|上面|这个|那个|之前的?|的)?(?:任务|请求|网址|链接|页面|操作|指令|它|工作)/u;
+export function isRevocationText(text) {
+  return REVOCATION.test(String(text ?? '').trim());
+}
+
+/** Explicit actionable command words (a bare "它/那个/继续" is NOT enough to auto-execute). */
+const ACTION_VERB = /(?:打开|点开|点一下|点击|进入|访问|查看|读取|阅读|搜索|搜一下|查一下|查查|看看|整理|研究|分析|总结|执行|开始|继续做|接着做|动手|处理|保存|下载|生成|撰写|写一份|修改|删除|发送|提交|对比|比较|汇总|统计|计算|安排|做一下|再做|重新做|重新打开|重新看|重新查|重新搜|来一次|再来一次|照着做|按上面|照上面)/u;
+/** Short continuation turns that refer to the immediately preceding owner context. */
+const CONTINUATION = /(?:打开|点开|点一下|点击|进入|访问|继续|接着|就这个|就是这个|这个页面|这个网页|这个链接|那个|它|上面|刚才|前面|下一页|再点|看看这个|打开这个|去这|按照上面|照上面|就用这个|开始吧|执行吧)/u;
+export function isOwnerContinuation(text) {
+  const value = String(text ?? '').trim();
+  if (!value || value.length > 40) return false;
+  return CONTINUATION.test(value);
+}
+export const isRepeatCommand = (text) => /(?:重新|再(?:打开|看|查|搜|做|试|执行)|来一次|再来一次|再做一遍)/u.test(String(text ?? ''));
+
+/** URLs present in the bounded recent owner messages (never model/web/assistant text). */
+export function priorOwnerUrls(turns = [], { windowMs = OWNER_CONTEXT_TTL_MS, nowMs = Date.now(), maxTurns = 4, maxUrls = 6 } = {}) {
+  const out = [];
+  const list = (Array.isArray(turns) ? turns : []).slice(-maxTurns);
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const t = list[i];
+    if (!t || typeof t.text !== 'string') continue;
+    if (typeof t.at === 'number' && Number.isFinite(t.at) && nowMs - t.at > windowMs) continue;
+    for (const url of links(t.text)) {
+      if (!out.includes(url)) out.push(url);
+    }
+    if (out.length >= maxUrls) break;
+  }
+  return out.slice(0, maxUrls);
+}
+
+const CN_NUM = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+function ordinalNumber(value) {
+  const v = String(value ?? '');
+  if (/^\d+$/.test(v)) return Number(v);
+  if (v === '十') return 10;
+  if (/^十[一二三四五六七八九]$/.test(v)) return 10 + CN_NUM[v[1]];
+  if (CN_NUM[v]) return CN_NUM[v];
+  return null;
+}
+export function parseTargetOrdinal(text) {
+  const t = String(text ?? '');
+  if (/最后(?:一)?个/u.test(t)) return { kind: 'last' };
+  let m = /倒数第\s*([一二三四五六七八九十\d]+)\s*个/u.exec(t);
+  if (m) { const n = ordinalNumber(m[1]); return n === null ? { kind: 'invalid' } : { kind: 'fromEnd', index: n - 1 }; }
+  m = /第\s*([一二三四五六七八九十\d]+)\s*个/u.exec(t);
+  if (m) { const n = ordinalNumber(m[1]); return n === null ? { kind: 'invalid' } : { kind: 'index', index: n - 1 }; }
+  return null;
+}
+
+/**
+ * Resolve the owner's current target URL(s) from current text or a clearly explicit
+ * continuation. Reference and authorization are separated:
+ *  - only the NEAREST prior owner message containing URLs is considered (and only within TTL);
+ *  - any intervening revocation clears the chain; explicit revocations return revoked;
+ *  - multiple URLs require an ordinal ("第一个/第2个/最后一个") or the turn is ambiguous;
+ *  - a bare pronoun/continue without an action verb (它/那个/继续) needs clarification;
+ *  - a target already consumed by a dispatched task is NOT auto-revived without a repeat verb.
+ */
+export function resolveOwnerTargets({
+  currentText = '', history = [], consumed = {}, lastDispatchedAt = null, revokedAt = null,
+  nowMs = Date.now(), ttlMs = OWNER_CONTEXT_TTL_MS, currentMessageId = null, currentEventRef = null,
+} = {}) {
+  const base = {
+    targetUrls: [], targetRefs: [], ambiguousCandidates: [], source: 'none',
+    continuation: false, hasActionVerb: false, revoked: false, ambiguous: false,
+    consumed: false, expired: false, needsClarification: false, allowPriorGrounding: false, priorTurns: [],
+  };
+  const currentFrom = (urls) => ({
+    ...base, targetUrls: urls, source: 'current',
+    targetRefs: urls.map((url) => ({ kind: 'url', url, source: 'current-owner-message', messageId: currentMessageId ?? null, eventRef: currentEventRef ?? null })),
+  });
+  const currentUrls = links(currentText);
+  if (currentUrls.length) return currentFrom(currentUrls);
+  if (isRevocationText(currentText)) return { ...base, continuation: isOwnerContinuation(currentText), revoked: true };
+  if (!isOwnerContinuation(currentText)) return base;
+
+  // A prior owner revocation stays effective until the owner supplies a new URL or target.
+  if (Number.isFinite(revokedAt) && nowMs - revokedAt <= ttlMs) {
+    const newerUrl = (Array.isArray(history) ? history : []).some((t) => t && Number.isFinite(t.at) && t.at > revokedAt && typeof t.text === 'string' && links(t.text).length > 0);
+    if (!newerUrl) return { ...base, continuation: true, revoked: true, needsClarification: true };
+  }
+  const continuation = true;
+  const action = ACTION_VERB.test(String(currentText ?? ''));
+  const repeat = isRepeatCommand(currentText);
+  const turns = (Array.isArray(history) ? history : [])
+    .filter((t) => t && typeof t.text === 'string' && Number.isFinite(t.at))
+    .slice(-8);
+  const fresh = turns.filter((t) => nowMs - t.at <= ttlMs);
+  const common = { ...base, continuation, hasActionVerb: action, priorTurns: fresh };
+
+  // Nearest prior owner turn containing URLs (regardless of age, so staleness is explicit).
+  const nearestUrlIdx = turns.map((t) => links(t.text).length > 0).lastIndexOf(true);
+  if (nearestUrlIdx < 0) {
+    // No URL context; explicit action commands may still ground against recent owner text.
+    return { ...common, needsClarification: !action, allowPriorGrounding: action };
+  }
+  const urlTurn = turns[nearestUrlIdx];
+  if (nowMs - urlTurn.at > ttlMs) return { ...common, expired: true, needsClarification: true };
+  // An intervening owner revocation after the candidate URL turn kills the chain.
+  for (let i = nearestUrlIdx + 1; i < turns.length; i += 1) {
+    if (isRevocationText(turns[i].text)) return { ...common, revoked: true, needsClarification: true };
+  }
+  if (!action) return { ...common, needsClarification: true };
+
+  const turn = urlTurn;
+  const urls = links(turn.text);
+  const ref = (url) => ({ kind: 'url', url, source: 'previous-owner-message', messageId: turn.messageId ?? null, eventRef: turn.eventRef ?? null });
+  const ordinal = parseTargetOrdinal(currentText);
+  if (ordinal) {
+    let index = null;
+    if (ordinal.kind === 'last') index = urls.length - 1;
+    else if (ordinal.kind === 'fromEnd') index = urls.length - 1 - ordinal.index;
+    else if (ordinal.kind === 'index') index = ordinal.index;
+    if (index === null || index < 0 || index >= urls.length) {
+      return { ...common, ambiguous: true, ambiguousCandidates: urls, needsClarification: true };
+    }
+    const url = urls[index];
+    return { ...common, source: 'ordinal', targetUrls: [url], targetRefs: [ref(url)], allowPriorGrounding: true };
+  }
+  if (urls.length > 1) {
+    return { ...common, ambiguous: true, ambiguousCandidates: urls, needsClarification: true };
+  }
+  const url = urls[0];
+  // A dispatched task consumed this target: bare "打开/看看" cannot resurrect it; an explicit
+  // repeat verb ("重新打开/再看一次") may reuse the same owner target.
+  const alreadyConsumed = Number.isFinite(consumed?.[url]) || (Number.isFinite(lastDispatchedAt) && nowMs - lastDispatchedAt <= ttlMs && !repeat);
+  if (alreadyConsumed && !repeat) {
+    return { ...common, consumed: true, needsClarification: true };
+  }
+  return { ...common, source: 'previous', targetUrls: [url], targetRefs: [ref(url)], allowPriorGrounding: true };
+}
+
+/** Explicit owner constraints/negations from the authorization-scoped owner text only. */
+export function extractConstraints(text) {
+  const out = [];
+  for (const raw of String(text ?? '').split(/[。！？\n；;]+/u)) {
+    const s = raw.trim();
+    if (s.length >= 4 && s.length <= 120 && /(?:不要|禁止|不得|不许|别|只许|只能|仅|限制|不可|勿|无需|不用)/u.test(s)) {
+      if (!out.includes(s)) out.push(s);
+    }
+  }
+  return out.slice(-5);
+}
+
 const denied = kind=>JSON.stringify({ok:false,kind,message:'仅拒绝本次操作，请保留其他步骤。公开参数须来自主人指定的公开主题或来源，不可外发本机或记忆内容。'});
+const deniedRef = (kind, message) => JSON.stringify({ ok: false, kind, message });
 export function purpose(origin,args) {
   const quote=typeof args.purpose==='string' && args.purpose.trim();
   return quote && origin.text.includes(quote) ? quote : undefined;
@@ -15,13 +181,29 @@ export function authorize(origin,args) {
   if (['read','weather','search'].includes(action)) origin.publicAttempt=true;
   const restricted=origin.ledger.some(x=>x.visibility==='private-memory'||x.visibility==='local-read');
   if (action==='read') {
-    if (typeof args.url!=='string' || !args.url || credential.test(args.url) ||
-        !(links(origin.text).includes(args.url)||origin.urls.has(args.url))) return denied('private_context');
+    // Owner URLs: this turn's explicit URLs, or the UNIQUE current owner target resolved from an
+    // explicit continuation. Search-result URLs already surfaced in this turn stay readable too.
+    const ownerUrls = links(origin.text).concat(Array.isArray(origin.targetUrls) ? origin.targetUrls : []);
+    const allowed = typeof args.url==='string' && args.url && !credential.test(args.url) &&
+      (ownerUrls.includes(args.url) || origin.urls.has(args.url));
+    if (!allowed) {
+      if (origin.revokedReference) return deniedRef('reference_revoked', '主人已撤销/取消之前的指令或目标，不能自动复活旧链接；请主人重新明确目标。');
+      if (origin.ambiguousTargets?.length) return deniedRef('ambiguous_reference', '近期主人消息里有多个网址，请先向主人确认要打开哪一个，不能猜测或改写。');
+      if (origin.consumedReference) return deniedRef('reference_consumed', '刚才针对该目标的操作已受理/执行，不自动重复；请主人明确要再做哪一步。');
+      if (origin.expiredReference) return deniedRef('reference_expired', '主人之前给的网址已超出近期上下文有效期，请主人重新提供或确认目标。');
+      if (origin.needsClarification) return deniedRef('clarify_reference', '“它/那个/继续”等指代缺少明确动作或唯一目标，请先向主人确认要打开或操作哪个目标。');
+      return denied('private_context');
+    }
   }
   if (action==='search') {
     const query=args.query?.trim();
     const owner=purpose(origin,args)??origin.hot??origin.text;
-    if (!query || credential.test(query) || !(owner.includes(query)||owner.replace(/的/g,'').includes(query)) ||
+    // Only authorization-scoped owner text (current + explicitly continued owner context).
+    const corpus=typeof origin.authText==='string' && origin.authText ? origin.authText
+      : (typeof origin.ownerCorpus==='string' && origin.ownerCorpus ? origin.ownerCorpus : owner);
+    const grounded = owner.includes(query)||owner.replace(/的/g,'').includes(query)||
+      corpus.includes(query)||corpus.replace(/的/g,'').includes(query);
+    if (!query || credential.test(query) || !grounded ||
         (restricted && !purpose(origin,args) && !origin.hot)) return denied('private_context');
   }
 

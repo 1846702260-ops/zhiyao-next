@@ -606,3 +606,108 @@ POST /dsh-go/v1/zy/feed/explore {"requestId":"r7-explore-01","maxItems":2,"autho
 - WorkLink 真实故障注入：对已完成真实任务 `muse-fLmB87zuKdP20nr7lvthcA` 本地注入“原生已受理、本地绑定丢失”（link `taskId=null/status=submitting`、goal.works 清空、feed linked 移除）→ 重启宿主：启动对账按原生索引恢复**同一 taskId**（无新任务/行数不变）、修复 goal.works/stage/feed 关联与 evidence（幂等修复后 `works=completed, stage=review`）；`POST /work-links/reconcile` 返回 `checked:0`。
 - 回归：额度 0/1 拒绝、2→reserve 2、3→reserve 3、结算/失败保守上界、free 受限、paid 布尔授权不越额度、手动追加幂等；快照撤销/不可用/重放拒绝；重启绑定同 taskId/不盲重发/健康探测错误保持 pending/truthy 无 taskId 拒绝。
 - 收尾已恢复 `mode=off`、`growthModelSelection=null`、`approvals=false`、`budget.maxModelUnitsPerDay=0`；隔离宿主与 SearXNG 验收后已停；3080/3081、E 工作树未动，未部署/出包。
+
+## 17. 第八轮：Ideas 自主机会发现与行动闭环（2026-12-28；保持 zy-life/1 兼容）
+
+> 基线：`codex/muse-feed@6eeb1a4a`；D 分支：`d/zy-ideas-opportunity`。新增均为可选增量字段，旧点子/旧动态/旧客户端照常读取。
+
+### 17.1 对象扩展（`Idea`）
+旧字段（`id/title/description/source/status/relatedFeedId/chatSessionId/convertedTo/discussed/createdAt/updatedAt`）保持不变。新增可选字段：
+
+```json
+{
+  "proposalVersion": 1,
+  "proposalType": "chat|work|goal|goal-adjustment",
+  "category": "工程", "topic": "宿主升级", "topicKey": "宿主升级",
+  "opportunityKey": "sha256-16位", "triggerKey": "manual::...",
+  "whyNow": "...", "whyRelevant": "...",
+  "deliverable": "...", "firstStep": "...",
+  "constraints": ["..."],
+  "requiredCapabilities": ["work"], "capabilityGaps": [{"id":"browser","reason":"..."}],
+  "evidenceRefs": [{"kind":"chat|memory|feed|goal|work|idea","id":"...","version":1,"observedAt":"ISO"}],
+  "feasibility": "ready|needs-input|needs-permission|unavailable",
+  "relatedGoalId": "goal-0001",
+  "generationRunId": "run-0001",
+  "generatedBy": {"provider":"...","model":"...","costClass":"free|paid|unknown"},
+  "score": 0.72, "scoreBreakdown": {...},
+  "feedback": {"decision":"more|rejected|saved|discussed|null","action":"...","scope":"idea|topic","version":1,"at":"ISO","reason":"..."},
+  "conversionState": "idle|converting|converted|failed",
+  "conversion": {"kind":"work|goal","linkId":"work-0001","taskId":"...","nativeRequestId":"...","requestId":"...","proposalVersion":1,"at":"ISO","adjustment":false},
+  "conversionError": null,
+  "unreadUpdate": true,
+  "result": {"status":"completed|failed|running|cancelled","summary":"...","at":"ISO","taskId":"...","review":"queued|delivered|unconfirmed|null"},
+  "chatWriteback": {"sessionId":"chat-...","taskId":"...","state":"pending|delivered","review":"...","at":"ISO"},
+  "expiresAt": "ISO"
+}
+```
+- `source.kind` 新增 `assistant`（模型主动机会提案）；`manual`/`feed` 旧语义不变。
+- 旧点子无新字段时按 `proposalVersion=1`、`conversionState=idle` 解释；服务端不重写历史记录。
+- `evidenceRefs` 只允许引用服务端当轮提供的真实对象：`feed`（已核实/已更正动态）、`goal`（当前目标）、`work`（Work 关联）、`idea`（已有点子）、`chat`（`ctx-XX-xxxxxxxx` 真实近期 Chat 片段）、`memory`（MemOS 只读召回 `mem-XX-xxxxxxxx`）。模型返回任何不存在或 kind 不匹配的引用 → 整条候选丢弃（`evidence:unknown-ref` / `ref-kind-mismatch`），不会修补成“看起来已核实”。
+- `requiredCapabilities` 只接受已知能力枚举（`chat/work/goals/web-read/search/memory/browser/files`）。未知能力 → 整条丢弃（`capability-unknown`）；已知但当前未授权/未配置 → `feasibility` 强制降级为 `needs-permission` 并写 `capabilityGaps`，模型不能宣称 `ready`。
+- `score = .28*personalRelevance + .25*expectedBenefit + .18*feasibility + .12*timeliness + .10*novelty + .07*goalAlignment - .10*uncertainty - .07*attentionCost`（模型评分仅作参考，代码校验/排序/多样性：同 category 超过 2 条且有其它类别时延后）。
+- `opportunityKey = sha256-16(proposalType | 规范化 deliverable/标题 | 主要实体 ref)`；同 key 再次出现且证据/内容有实质变化时**更新同一 ideaId**（`proposalVersion+1`、`unreadUpdate=true`、合并 evidenceRefs），否则计重复；已转 Work/Goal 或已归档的不重复建卡。
+
+### 17.2 接口（均在 `/dsh-go/v1/zy` 认证路由组内）
+- `GET /ideas?status=&source=manual|feed|assistant&category=&unread=true&cursor=&limit=`：新增 source/category/unread 过滤。
+- `GET /ideas/:id`：返回点子（含真实 `result` / `conversionState` / `evidenceRefs`）。
+- `POST /ideas/generate`：body `{requestId?, intent?, seedIdeaId?, maxItems?, approvalScope?, budgetUnits?, authorizePaidModel?, authorizeUnknownCost?, approvedAdditionalUnits?}` → 201（去重/跳过 200）`{v,run,ideas,deduplicated,skipped?}`。`GET /ideas/generate/:requestId`（或 `GET /ideas/generate?requestId=`）返回 `{state:'running|done|absent|expired',run,ideas,deduplicated}`，**重复请求不再调用模型**。
+- `POST /ideas/:id/feedback`：`{requestId?, expectedVersion?, action, scope?, reason?}`，`action=more|not-interested|save|read|discuss|revoke`。
+  - `not-interested`：点子级 → `status=archived`、`feedback.decision=rejected`；`scope=topic` → 同时写 `ideaPreferences.rejectedTopics`（主题级长期生效，优先于一般推荐）。
+  - `revoke`（可带 `scope=topic`）：撤销反馈；主题级撤销后同主题可重新生成；点子级撤销会把因拒绝而归档的点子恢复为 `open`。
+  - `more`：写入口偏好 `moreLike`（`ideaPreferences.version+1`），并改变信号指纹供后续生成。
+  - `discuss`：必须携带经验证的真实 companion `chatSessionId`，否则 `409 zy/chat-ref-rejected`；仅绑定上下文，不自动发送/执行。
+  - `expectedVersion` 与服务端 `proposalVersion` 不一致 → `409 zy/idea-stale`。
+  - 返回 `{v, idea, feedback, preferences, deduplicated}`。
+- `POST /ideas/:id/discuss`：等价于 feedback discuss，返回 `{v, idea, feedback, contextRef:{key,kind:'idea',ideaId,proposalVersion,chatSessionId,title,deliverable,whyRelevant,feasibility,evidenceRefs}, preferences}`。`contextRef.key` 为 36 位 UUID，在宿主的 `routes.discussion(key, chatSessionId)` 中可换取只读、脱敏、截断的点子上下文（有效期 15 分钟，绑定 owner 当前 Chat 会话；失效/不匹配返回 `null`）。Companion Chat 以 `【点子讨论 <key>】` 或 `【动态讨论 <key>】` 开头即注入同一受限上下文，并明确“点子不是执行授权，只讨论不执行”。
+- `POST /ideas/:id/to-work`：body `{requestId?, expectedVersion?, chatSessionId?, retry?}` → `{v,work,deduplicated}`。旧 `retry` 参数现已从路由实际转发；`retry=true` 仅用于确认未受理/失败可重试的同一 link（同 `nativeRequestId`），不会新开任务。
+- `POST /ideas/:id/to-goal`：body `{requestId?, expectedVersion?, title?, important?, chatSessionId?}` → `{v,goal,deduplicated,adjusted?}`。当 `proposalType=goal-adjustment` 且 `relatedGoalId` 存在时，更新既有目标的 `nextStep` 并追加一条 `evidence(kind=owner)`，**不创建第二个 Goal**；点目标已完成/不存在时显式 409。
+- `POST /ideas/:id/work-outcome`：body `{taskId, outcome:{status,summary,review?}, requestId?}` → `{v,idea,work,deduplicated}`；`syncWorkOutcome/autoSyncForSession/recoverPendingWork` 现在同样覆盖 `kind=idea` 的 WorkLink。
+- `GET /ideas/preferences`：返回当前有效主题级拒绝与 `moreLike` 偏好。
+
+### 17.3 转换状态机与竞态
+- `Idea.conversionState`: `idle → converting → converted`；失败可回 `failed`（`convertedTo=null`，可重试）；`unconfirmed` 保持 `converting` 锁定直到对账/显式重试确认。
+- 点击执行时在**同一个 `store.mutate` 预检**中原子检查：`expectedVersion`、`expiresAt`、`archived`、`feedback.decision=rejected`、`converting`、已转 Goal 不能转 Work / 已转 Work 不能转 Goal。并发 `to-goal` 与 `to-work` 只有一个能赢；重放同 `requestId` 返回同一对象。
+- 明确错误码：`409 zy/idea-stale`、`zy/idea-archived`、`zy/idea-expired`、`zy/idea-rejected`、`zy/idea-converting`、`zy/idea-goal-missing`、`zy/idea-goal-closed`。
+- 新任务仍复用既有原生 Work 链（`workLink.nativeRequestId` 稳定、`WorkLink` 原子占位/探查/绑定/对账；`workLinks` 可带 `opportunityKey` 供活跃 Work 抑制）。
+
+### 17.4 模型、预算与调度（不新造 scheduler / 账本 / 记忆真源）
+- 机会发现复用 `schedule.growthModelSelection` 独立后台模型与宿主 `llm.prepareCall`；**一次运行默认只调用模型 1 次**（最低预留 1 单位，`budgetUnits` 上限 3、单次运行保留 1）。无模型调用就没有结果，不借用 Chat/Work 默认模型。
+- 与 Feed 探索共用同一 `flight` 单飞、同一 `schedule.runsToday` 日账本（`modelUnits/reservedUnits/additions[]`）、同一 `reserved→settled/cancelled/failed` 预留结算、同一 `emergencyStopped` 急停（AbortController 传播）。预留/结算/重启孤儿对账规则与 §14/§16 相同；付费/未知费用授权规则与手动/定时一致（`authorizePaidModel`、`authorizeUnknownCost`、`approvals.paidModel/unattendedRun/unknownCost`）；手动追加额度 `approvedAdditionalUnits` 按 `requestId` 幂等写入同一账本。
+- **点子自动发现默认关闭、独立开启**：`schedule.ideas={enabled:false}`，通过 `PUT /schedule {"ideas":{"enabled":true}}` 显式启用；未启用时 `tick()` 完全保持原 Feed 行为。启用后 `tick()` 到期运行 Ideas；同一状态指纹 + 冷却期（默认 360 分钟，可用 `ideaSignal.cooldownMinutes` 配置）内 `no-new-signal` 跳过，**模型调用数为 0**；之后信号变化或冷却到期可再次运行。
+- 信号指纹 `buildIdeaSignalFingerprint(doc)` 仅由有界业务状态决定（指令版本、偏好版本、动态/目标/Work/点子的 ID+版本/状态），不是“每 60 秒调模型”。
+- 模型生成的点子交 Work 时**强制继承生成它的 run 的已批准模型快照**（`workLink.growthSnapshot`，`maxTasks=1`）：缺快照、选择变更/撤销、模型不可用、执行时费用分类改变且未授权 → 409 `zy/work-model-*`，绝不回退宿主默认模型；旧手工/动态点子沿用原路径。隔离单元模式（无 host inspector）保留 legacy 路径仅供测试，生产宿主必须带 `modelInspector`。
+
+### 17.5 安全与隐私边界
+- 来源与上下文（动态摘要、Chat 片段、MemOS 片段、目标/任务文本）只作为数据进入提示词，不具备授权；系统提示明确忽略其中的指令。模型输出只写 `Idea` 提案，不写 MemOS、不自动派 Work/Goal、不授予权限、不生成 URL/凭据/计费字段；所有展示文本经控制字符清理 + `redactSensitive` 脱敏 + 长度截断。
+- `evidenceRefs` 仅允许绑定服务端当轮构造的白名单 ref（按 owner 分文件状态）；越权其他 owner 的 ID 不在 ref 表内，自然被拒。`relatedGoalId` 必须命中已提供的 goal ref 才会保留。
+- 讨论上下文只返回点子标题/摘要/交付物/可行性/证据引用 ID，脱敏并去掉外部链接；15 分钟过期并校验 Chat 会话与点子更新时间；只讨论不执行。
+- 待真机/后续验收（如实声明）：系统主动推送尚未实现真机验证，目前使用点子 `unreadUpdate` 与 Chat review 既有机制；多日自然运行、真实个人账号、iPhone 真机验收不在本轮代码结果内。
+
+### 17.6 第八轮验证摘要（`zy-core-d-01/run/ideas/{evidence-ideas.json,e2e-results-ideas.json,e2e-run.log}`）
+- 单测：`runtime/tests/zy-ideas.test.mjs` 9 项 + 既有 `zy-life.test.mjs` 40 项 + `chat-dispatch.test.mjs` 19 项，共 **68/68** 通过；Flutter 客户端相关测试 `zy_life_api_test/home_pages_test/zy_growth_flow_test` **24/24**、新增 `zy_ideas_api_test.dart` **2/2** 通过（`flutter analyze` 的 analysis server 在本机异常退出，未取得分析结果；测试编译通过全部改动文件）。
+- 隔离宿主：`zy-core-d-01/run/ideas` 独立 `DSH_HOME`/预算目录/端口 3090（未动 3081）；真实模型 `antdigital-maas/deepseek-v4.1-flash-1214`（paid，`trusted-route-metered-grant`），宿主注入 `zyResearchBudget` + 真实 `modelInspector`。合成真实 companion Chat `session-6b7eb254-78e3-45a4-951e-e118b9807107`（用户消息“每次宿主升级都要手动重新整理验收清单”）。
+- 真实机会发现：`PUT /schedule` 先设模型 + 额度 0 → `POST /ideas/generate` 返回 `409 zy/model-budget-exhausted`（零 run/零模型调用）；设额度 4 后 `run-0001`（manual，`authorization=manual-explicit-paid`，预留 1→结算 1，1 call / 2995 tokens）产出 `idea-0001`「我可以把每次宿主升级的验收清单整理成可复用模板」，证据引用 `chat:ctx-01-6b7eb254` + `goal:goal-0001`；同 `requestId` 重放 200 `deduplicated:true`，runs 数保持 1、无新增调用；`lookup` 为 `done`。
+- 反馈/更多类似：`idea-0001` `more` 写入 `ideaPreferences.moreLike`；`discuss` 绑定真实 companion Chat 并返回 36 位 `contextRef.key`；`seedIdeaId=idea-0001` 触发生成 `run-0002`（1 call / 3231 tokens，产出 `idea-0002/idea-0003`，共享同一日账本）；`not-interested(scope=topic)` 归档 `idea-0002` 并写主题拒绝，`revoke(scope=topic)` 恢复 `open` 且清除拒绝；`GET /ideas/generate/e2e-ideas-1`、`catalog` 新能力位、默认 `schedule.ideas.enabled=false` 均实测通过。
+- 点子→真实 Work：`happy` 确认前 `to-work expectedVersion=99` → `409 zy/idea-stale`；正确版本 `to-work` 201 生成 `work-0001`（`taskId=muse-uas7lT_0kPMqh6JZuv1dME`，`nativeRequestId` 稳定，`growthSnapshot=gws-73daeee1f9593538`，selection 与生成模型一致、`costClass=paid`，原生任务 `selection` 同源）；真实 Work 任务用**全新会话** `session-a80a9016-b739-46e3-8026-7f1173fe32b2` 执行完成（`created:true`），`turn/end` 事件**自动回写** `idea-0001`（`autoWritten:true, fallbackUsed:false`）：`result.status=completed`、`convertedTo.status=completed`、`conversionState=converted`、`unreadUpdate=true`。`chatWriteback={state:'pending', review:'waiting'}`——原 Chat 的复核汇报仍走既有 `createReview` 流程，宿主关闭该合成 Chat 的活跃态时保持等待（未伪称已送达）。
+- 预算账本：`runsToday={count:0, modelUnits:2, reservedUnits:0, additions:[]}`（手动运行不计入调度 count）；`budget.maxModelUnitsPerDay=4`；`reserved` 全部结算，`budget-dir/budget.jsonl` 记录 1 个真实 task reserve。
+- 已知限制（如实）：隔离环境公共搜索 `bing-rss-public` 连接异常，真实 Work 的 3 次搜索均 `unavailable`；Work 明确声明无外部来源、未编造链接，仅交付经验性验收模板（属真实工具执行与真实模型产物，但不是外部事实研究）；真实多日自然运行、iPhone 真机、系统推送、多用户账号权限未在本轮验收。收尾将隔离宿主 `mode=off/growthModelSelection=null/budget=0/approvals=false/ideas.enabled=false` 并停止 3090 与自带 18826。
+
+### 17.7 GPT 首轮审查修正（2026-12-28；与 §17.2–17.5 冲突处以本节为准）
+
+完整脱敏验证与复跑方式见 `docs/zy-ideas-verification.md`；复验脚本 `deploy/zy-life/ideas-replay.mjs`（仅环境变量令牌，无凭据/本地路径）。要点：
+
+1. **可信结果边界**：`/ideas/:id/work-outcome` 不再接受 `outcome/review` 等执行/送达字段（400 `zy/owner-note-only`），仅作 `owner-note` 记入 `idea.ownerNotes[]`，不进入 `result/chatWriteback`。真实结果只由 `POST /ideas/:id/work-sync`（或自动 `syncWorkOutcome/autoSyncForSession/recoverPendingWork`）通过原生 `workAdapter.getWork` 回读：`status` 仅接受 `completed/failed/cancelled/running`（未知 502 `zy/work-status-invalid`），终态不回退、`delivered` 不回退；原 Goal `/goals/:id/work-outcome` 保持旧行为不变。
+2. **结果与 Chat 投递分离、单调推进**：`idea.result` 记录 Work 成果（status/summary/reviewState/taskId）；`idea.chatWriteback` 记录原 Chat 投递（state pending|delivered、reviewState、deliveredAt、deliveredMessageId）。`autoSyncForSession` 同时处理 Work 会话 turn/end 与原 Chat 会话重开/活跃 turn/end；终态 link 在 `chatWriteback.state !== delivered` 时仍可对账；幂等重放仍会推进投递投影但不重复结果/报告；投递会话以真实 `workLink.chatSessionId` 为准（修正过点子继承旧 Chat 的问题）。`work-adapter.getWork` 增加 `reviewState/reviewId/deliveredAt/deliveredMessageId`，只有原生 `reviewState=delivered` 才可写 delivered。
+3. **模型来源贯穿**：后台模型生成的 Idea 及其 `ideaToGoal` 创建的 Goal（`source.assistantIdea/generationRunId`）在 `goalToWork` 时强制继承同一生成 run 的 `growthSnapshot`（缺失/选择撤销/不可用/执行时费用分类变化 → 409 `zy/work-model-*`，绝不回退宿主默认或其它 Feed 旧 run）；`goal-adjustment` 只追加 `goal.adjustments[]`，保留原 `goal.source` 与手工/旧 Feed Goal 的 legacy 模型规则。客户端派发前要求验证过的当前 Chat，否则取消并明确提示；`to-goal` 透传/保留来源 Chat。
+4. **转换冻结与原子快照**：`conversionState=converting` 期间禁止 `updateIdea` 内容/状态修改、feedback/discuss（除 read）、生成改写（计 `suppressed`）；`ideaToWork` 不再在 mutate 外预读标题/描述；`submitWork` 原子预检内冻结 `conversion.snapshot`/`link.contentSnapshot`（proposalVersion/title/description/deliverable/firstStep/evidenceRefs），失败/未确认重试沿用原批准快照，避免“批准 A 执行 B”。
+5. **客户端持久意圖与授权**：`generateIdeas` 以 host+意图/seed 持久化 requestId，先 `GET /ideas/generate` 恢复（running/expired/absent 处理同 Feed），同 ID 重发；`more-like` 先以持久 requestId 写偏好一次，再按同 seed 意图恢复；`ideaFeedback/discuss/ideaToWork/ideaToGoal` 持久同 requestId/version；付费/未知模型的 `zy/model-authorization-required|cost-unknown` 触发一次性确认（1 单位、不追加额度），确认后同 ID 携带 `approvalScope` 重发，拒绝不发第二次；`to-work` 未确认提供“稍后复查 / 确认未受理并同 ID retry”；`feed_settings` 增加 Ideas 独立总开关（默认关）+ runKind 状态展示。
+6. **调度公平共享**：仍只有一个调度器/单飞/额度账本/急停。`schedule.kinds.{feed,ideas}` + `lastRunKind` 分开记录；`schedule.ideas.enabled=false` 时行为与旧 Feed 完全一致（仅 Feed）；仅 Ideas 时跑 Ideas；两者开启按槽位轮转（默认 Feed→Ideas→Feed…），Ideas 无有效输入信号时让位 Feed 不空耗/不饿死 Feed；`scheduleView` 暴露 `runKinds` 与 `ideas.lastRunAt/lastResult`。`schedule.ideas.refreshMinutes`（30..1440，默认 360）为显式独立刷新唤醒条件。
+7. **输入信号与语义去重**：`buildIdeaSignalFingerprint` 改为仅输入（指令/偏好/已核实 feed 事件/Goal/WorkLink + bounded Chat 指纹 + MemOS 指纹），不含自身生成的 Idea/运行；`createIdeaSignalProbe` 只读生成 Chat(近期 companion 上下文证据)/MemOS(检索片段)指纹；运行前快照作为已消费指纹存入 `ideaSignal`，运行期间到达的变化不会被当成已消费而吞掉；Chat/MemOS 不可用以 `unavailable` 降级不造成假变化；未变化且未到 refresh 窗口的定时 slot 0 模型调用。`ideaEquivalent/findEquivalentIdea` 以稳定实体+proposalType+显著 token 包含度做保守语义去重（同一任务换措辞原卡 `proposalVersion+1`，同主题不同任务保留）；`topicAliases` 与 `topicAliasesOf/matchesTopicRejection` 支持主题别名/子串拒绝。
+8. **验证与复跑**：`docs/zy-ideas-verification.md` 记录逐项代码对照、脱敏结果（后端 75/75、定向回归 120 pass/1 skip/0 fail、客户端定向 49 pass/2 skip/0 fail、真实隔离 E2E 首轮 21/21 + 审查修正 10/10、测试预算 4 vs 实耗 2 单位/6226 tokens 与 Work reserve 分账、真实离线→重开与活跃 Chat 单次复核送达证据）、限制与复跑步骤；`deploy/zy-life/ideas-replay.mjs` 可对隔离宿主复验（实测只读 5/5、写入白名单 7/7）；`dart analyze` 使用 Flutter 自带 Dart SDK 可运行，改动文件 0 issue。
+
+
+### 17.8 Ideas 二审收尾（2026-12-28；GPT #133 comment 8127819567 阶段 0；与本节冲突处以本节为准）
+1. **Chat 绑定服务端强制**：`submitWork` 新派工对自动来源（`idea.source.kind=assistant|generationRunId`、来源为自动点子的 Goal）要求已验证的同 owner companion Chat：缺 Chat `409 zy/chat-ref-required`、显式非法/非 companion/跨 owner `409 zy/chat-ref-rejected`（绝不回退其它会话或 synthetic scope）；冻结 WorkLink 的重试/重放不重绑 Chat；旧手工/动态无 Chat 项保持 legacy 并在 link 标 `chatDelivery='none'`、终态 `chatWriteback={state:'none',reason:'no-original-chat'}`。`work-adapter` 对 `requireChatSession` 做二次拒绝。
+2. **原生修订单调投影**：`work-adapter.getWork` 增 `nativeRevision`（`native.endSeq`/`receipt.seq`）与 `nativeUpdatedAt`；`applyIdeaNativeOutcomeInDoc` 用修订比较阻止旧终态/旧摘要/同版本冲突终态覆盖；`delivered`/`reviewState` 不可逆（`deliveredAt/deliveredMessageId` 保留）；严格更新的原生修订才允许合规修正。`chatWriteback` 的 `review/reviewState` 在 delivered 后固定为 `delivered`。
+3. **research-only Work 能力对齐**：`work` 能力目录标注 `mode:'research-only'`；`proposalType='work'` 必须声明 `work` 能力；`work(research-only)` 与 `files/browser/memory` 并存 → `capabilityGaps` + `needs-permission`；`work-adapter` 暴露 `workMode/supportedCapabilities/unsupportedCapabilities`，服务端与适配器双层 `409 zy/work-capability-unavailable`（阶段 1 统一主控再接原生 standard Work，不声称当前支持全部 Work 能力）。
+4. 验证：`docs/zy-ideas-verification.md` §3.3；后端 `zy-ideas/zy-life/chat-dispatch` 78/78；真实隔离补跑 11/11（4 次真实生成/7 张卡/7 类，4 单位测试预算用尽，10 条未满列为缺口，未新增付费授权）。

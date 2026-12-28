@@ -159,9 +159,15 @@ test('native evidence only, sequential verification, bounded revision and replay
   const plan=make();
   const row={plan,cwd:'/tmp/test'};
   assert.ok(inScope(row,'read',{file_path:'a'}));
-  for(const [name,input] of [['bash',{command:'echo ok'}],['read',{file_path:'../a'}],
-      ['write',{file_path:'/etc/x'}],['glob',{pattern:'../*'}],['web_fetch',{url:'https://evil.test'}]])
-    assert.equal(inScope(row,name,input),false);
+  // Proof is acceptance evidence, not an action whitelist: native tools (e.g. bash) stay usable
+  // under native permission/approval; explicit overrides, browser tools, out-of-cwd paths and
+  // non-owner web_fetch destinations remain blocked.
+  assert.ok(inScope(row,'bash',{command:'echo ok'}), 'native tool is not removed by plan proof type');
+  for(const [name,input] of [['read',{file_path:'../a'}],['write',{file_path:'/etc/x'}],
+      ['glob',{pattern:'../*'}],['web_fetch',{url:'https://evil.test'}],
+      ['zy_browser',{action:'open',url:'https://example.org/'}],['bash',{command:'x',host:'remote'}],
+      ['bash',{command:'x',sandbox_permissions:'danger-full-access'}]])
+    assert.equal(inScope(row,name,input),false,name);
   const history=[...result(2,'bash','fake'),...result(4,'read','wrong',3),...result(6,'read','a'),...result(8,'write','b'),...result(10,'read','c')];
   advance(plan,history,loc,'/tmp');
   assert.deepEqual(plan.evidence.map(e=>e.seq),[7,9,11]);

@@ -175,6 +175,14 @@ class FakeZyHost {
   bool saveInstructionConflict = false;
   int newItemsOnExplore = 0;
   Duration? exploreDelay;
+  bool ideaAuthRequired = false;
+  bool ideaDropFirstResponse = false;
+  bool ideaWorkDropFirstResponse = false;
+  int ideaGeneratePosts = 0;
+  int ideaWorkPosts = 0;
+  int ideaWorkTasksCreated = 0;
+  final ideaGenerations = <String, Map<String, dynamic>>{};
+  final ideaWorkRequests = <String, Map<String, dynamic>>{};
 
   final instruction = <String, dynamic>{'text': '关注阳江近期新闻与本地热点', 'version': 1, 'updatedAt': '2026-12-25T10:00:00.000Z'};
   final feedItems = <Map<String, dynamic>>[];
@@ -365,6 +373,70 @@ class FakeZyHost {
       item['linkedIdeaId'] = idea['id'];
       return _json(request, 201, {'v': 1, 'idea': idea, 'deduplicated': false});
     }
+    if (sub == '/ideas/generate' && method == 'GET') {
+      final rid = request.uri.queryParameters['requestId'] ?? '';
+      final saved = ideaGenerations[rid];
+      if (saved == null) return _json(request, 200, {'v': 1, 'state': 'absent'});
+      return _json(request, 200, {
+        'v': 1,
+        'state': 'done',
+        'run': saved['run'],
+        'ideas': saved['ideas'],
+        'deduplicated': true,
+      });
+    }
+    if (sub == '/ideas/generate' && method == 'POST') {
+      ideaGeneratePosts += 1;
+      final rid = '${body?['requestId'] ?? ''}';
+      final existing = ideaGenerations[rid];
+      if (existing != null) {
+        return _json(request, 200, {...existing, 'deduplicated': true});
+      }
+      if (ideaAuthRequired && body?['approvalScope'] == null) {
+        return _json(request, 409, {
+          'v': 1,
+          'error': {
+            'code': 'zy/model-authorization-required',
+            'message': '该后台模型为付费/计量模型，需本次显式授权',
+            'details': {
+              'selection': {'provider': 'fixture', 'model': 'demo', 'reasoningEffort': 'low'},
+              'costClass': 'paid',
+              'costSource': 'fixture',
+            },
+          },
+        });
+      }
+      _ideaCounter += 1;
+      final idea = sampleIdea(
+        id: 'idea-0$_ideaCounter',
+        title: '把重复的升级验收整理成清单',
+        description: '根据近期对话整理可复用的升级验收清单。',
+        sourceKind: 'assistant',
+      );
+      idea['proposalVersion'] = 1;
+      idea['proposalType'] = 'work';
+      idea['conversionState'] = 'idle';
+      idea['unreadUpdate'] = true;
+      ideas.insert(0, idea);
+      final generated = <String, dynamic>{
+        'v': 1,
+        'run': {
+          'id': 'run-gen-1', 'kind': 'ideas', 'result': 'ok', 'produced': 1,
+          'usage': {'calls': 1, 'totalTokens': 123},
+        },
+        'ideas': [idea],
+        'deduplicated': false,
+      };
+      ideaGenerations[rid] = generated;
+      if (ideaDropFirstResponse) {
+        ideaDropFirstResponse = false;
+        return _json(request, 500, {
+          'v': 1,
+          'error': {'code': 'zy/internal', 'message': 'response lost'},
+        });
+      }
+      return _json(request, 201, generated);
+    }
     if (sub == '/ideas' && method == 'GET') {
       return _json(request, 200, {'v': 1, ..._page(ideas, request.uri.queryParameters)});
     }
@@ -377,6 +449,50 @@ class FakeZyHost {
       );
       ideas.insert(0, idea);
       return _json(request, 201, {'v': 1, 'idea': idea, 'deduplicated': false});
+    }
+    final ideaFeedbackMatch = RegExp(r'^/ideas/([^/]+)/feedback$').firstMatch(sub);
+    if (ideaFeedbackMatch != null && method == 'POST') {
+      final id = Uri.decodeComponent(ideaFeedbackMatch.group(1)!);
+      final index = ideas.indexWhere((idea) => idea['id'] == id);
+      if (index < 0) {
+        return _json(request, 404, {'v': 1, 'error': {'code': 'zy/not-found', 'message': '点子不存在'}});
+      }
+      final idea = ideas[index];
+      idea['feedback'] = {'decision': body?['action'], 'version': 1, 'at': '2026-12-27T00:00:00.000Z', 'scope': body?['scope']};
+      if (body?['action'] == 'not-interested') idea['status'] = 'archived';
+      return _json(request, 200, {
+        'v': 1, 'idea': idea, 'feedback': idea['feedback'],
+        'preferences': {'version': 1, 'rejectedTopics': [], 'moreLike': []},
+        'deduplicated': false,
+      });
+    }
+    final ideaWorkMatch = RegExp(r'^/ideas/([^/]+)/to-work$').firstMatch(sub);
+    if (ideaWorkMatch != null && method == 'POST') {
+      ideaWorkPosts += 1;
+      final id = Uri.decodeComponent(ideaWorkMatch.group(1)!);
+      final rid = '${body?['requestId'] ?? ''}';
+      final existing = ideaWorkRequests[rid];
+      if (existing != null) return _json(request, 200, {...existing, 'deduplicated': true});
+      final index = ideas.indexWhere((idea) => idea['id'] == id);
+      if (index < 0) {
+        return _json(request, 404, {'v': 1, 'error': {'code': 'zy/not-found', 'message': '点子不存在'}});
+      }
+      ideaWorkTasksCreated += 1;
+      final taskId = 'muse-task-$ideaWorkTasksCreated';
+      final work = <String, dynamic>{
+        'id': 'work-0$ideaWorkTasksCreated', 'kind': 'idea', 'refId': id,
+        'taskId': taskId, 'status': 'submitted', 'chatSessionId': body?['chatSessionId'],
+      };
+      final result = <String, dynamic>{'v': 1, 'work': work, 'deduplicated': false};
+      ideaWorkRequests[rid] = result;
+      final idea = ideas[index];
+      idea['status'] = 'converted';
+      idea['convertedTo'] = {'kind': 'work', 'id': work['id'], 'taskId': taskId};
+      if (ideaWorkDropFirstResponse) {
+        ideaWorkDropFirstResponse = false;
+        return _json(request, 500, {'v': 1, 'error': {'code': 'zy/internal', 'message': 'response lost'}});
+      }
+      return _json(request, 201, result);
     }
     final ideaMatch = RegExp(r'^/ideas/([^/]+)/to-goal$').firstMatch(sub);
     if (ideaMatch != null && method == 'POST') {

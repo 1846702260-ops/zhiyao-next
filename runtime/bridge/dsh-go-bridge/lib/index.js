@@ -48,6 +48,7 @@ import { createControl } from './companion/control.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
 import { createZyLifeGenerator } from './zy-life/generator.js';
+import { createIdeaEngine, defaultIdeaCapabilities, createIdeaSignalProbe } from './zy-life/idea-engine.js';
 import { createHostModelInspector } from './zy-life/model-adapter.js';
 import { createMuseWorkAdapter } from './zy-life/work-adapter.js';
 import { activePersona } from '../persona/loader.js';
@@ -468,7 +469,7 @@ export function apply(ctx, config) {
   // No task-index read, tool allowlist or permission override for manual Work.
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
     ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
-  const control = createControl(() => currentTasks);
+  const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name) });
   ctx.provide('zyControl', control);
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (ctx.get('agentPresets')?.presetForSession(agent.session) === 'dsh-go-companion')
@@ -640,6 +641,15 @@ export function apply(ctx, config) {
         officialPaths: (process.env.ZY_LIFE_OFFICIAL_PATHS??"").split(",").map(x=>x.trim()),
         memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
       }),
+      ideaGenerator: createIdeaEngine({
+        webCtx,
+        memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+      }),
+      signalProbe: createIdeaSignalProbe({
+        home: process.env.DSH_HOME?.trim() || undefined,
+        memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+      }),
+      ideaCapabilities: defaultIdeaCapabilities({ webCtx, workAvailable: true }),
       workAdapter: createMuseWorkAdapter({ webCtx, museTaskRoutes }),
       modelInspector: createHostModelInspector({ webCtx }),
     });

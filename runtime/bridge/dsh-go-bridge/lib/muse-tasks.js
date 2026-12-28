@@ -57,6 +57,27 @@ const defaultTitle = (goal) => {
   return (line.length > 24 ? `${line.slice(0, 23)}…` : line) || DEFAULT_TITLE;
 };
 
+/**
+ * Trusted in-process intent envelope (never accepted from HTTP parseSubmitRequest).
+ * Only real native owner event ids (hashed rpcId) / revision / owner target refs are kept.
+ */
+function sanitizeIntent(intent) {
+  if (!intent || typeof intent !== 'object' || Array.isArray(intent)) return null;
+  // Native owner message IDs are host UUIDs; RPC digests are kept separately as ownerEventRef.
+  const idOk = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(v);
+  const currentEventId = idOk(intent.currentEventId) ? intent.currentEventId : null;
+  const ownerEventIds = Array.isArray(intent.ownerEventIds)
+    ? [...new Set(intent.ownerEventIds.filter(idOk))].slice(-8) : [];
+  const intentRevision = Number.isSafeInteger(intent.intentRevision) && intent.intentRevision >= 0 ? intent.intentRevision : null;
+  const ownerEventRef = typeof intent.ownerEventRef === 'string' && /^[a-f0-9]{16,64}$/.test(intent.ownerEventRef) ? intent.ownerEventRef : null;
+  const targetRefs = Array.isArray(intent.targetRefs)
+    ? intent.targetRefs.slice(0, 6).filter((t) => t && t.kind === 'url' && typeof t.url === 'string' && /^https?:\/\//i.test(t.url))
+      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : 'current-owner-message' }))
+    : [];
+  if (!currentEventId && ownerEventIds.length === 0 && intentRevision === null && targetRefs.length === 0 && !ownerEventRef) return null;
+  return { currentEventId, ownerEventIds, ownerEventRef, intentRevision, targetRefs };
+}
+
 /** 校验并规范化 POST /muse/tasks 请求体。返回 {ok, value} 或 {ok:false, error}。 */
 export function parseSubmitRequest(body) {
   const fail = (message, field) => ({ ok: false, error: { code: 'muse/invalid-request', message, field } });
@@ -509,6 +530,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
             args.checks?.some(c=>c.refs?.includes(e.seq))))return {ok:false,message:'须引用最近交还控制后的页面证据。'};
       }
       const result=verdict(target.plan,args);
+      if(result?.ok) bumpStateSeq(target);
       if(result.stop) stopped.add(agent.session);
       return result;
     });
@@ -566,11 +588,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           if(entry.plan.browserId)await getBrowser().open(entry,state=>{
             index.mutate(doc=>{
               const target=doc.tasks.find(t=>t.key===entry.key);
-              if(target?.browser?.browserId===state.browserId&&target.browser.seq<state.seq)target.browser=state;
+              if(target?.browser?.browserId===state.browserId&&target.browser.seq<state.seq){target.browser=state;bumpStateSeq(target);}
             }).catch(()=>{});
           });
-          const dispose=agent.ctx.get('tools').restrict({allow:planTools(entry.plan)});
-          release.set(agent.session,dispose);
+          if(entry.plan.browserId){
+            const dispose=agent.ctx.get('tools').restrict({allow:planTools(entry.plan)});
+            release.set(agent.session,dispose);
+          }
           planned.set(agent.session,entry);
         }
       }
@@ -594,7 +618,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const wrapped = controllerFailure('prompt', error);
       await index.mutate((doc) => {
         const row = doc.tasks.find((task) => task.taskId === entry.taskId);
-        if (row) { row.phase = entry.standardWork?'unknown':'submit_failed'; row.lastError = wrapped.message; row.updatedAtMs = now(); }
+        if (row) { row.phase = entry.standardWork?'unknown':'submit_failed'; row.lastError = wrapped.message; row.updatedAtMs = now(); bumpStateSeq(row); }
       });
       throw wrapped;
     }
@@ -602,7 +626,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const failure = new MuseTaskError(502, 'muse/prompt-failed', '宿主未确认接收该任务提示');
       await index.mutate((doc) => {
         const row = doc.tasks.find((task) => task.taskId === entry.taskId);
-        if (row) { row.phase = 'submit_failed'; row.lastError = failure.message; row.updatedAtMs = now(); }
+        if (row) { row.phase = 'submit_failed'; row.lastError = failure.message; row.updatedAtMs = now(); bumpStateSeq(row); }
       });
       throw failure;
     }
@@ -622,6 +646,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         row.anchorSeq = anchorSeq;
         row.lastError = null;
         row.updatedAtMs = now();
+        if ((row.research || row.standardWork) && row.acceptedAtMs == null) row.acceptedAtMs = row.updatedAtMs;
+        bumpStateSeq(row);
       }
     });
   }
@@ -641,6 +667,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       },
       title: entry.title,
       goal: entry.goal,
+      ...controlledFields(entry),
       createdAt: new Date(entry.createdAtMs).toISOString(),
       updatedAt: new Date(entry.updatedAtMs).toISOString(),
     };
@@ -649,7 +676,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   function viewFromDerived(entry, derived) {
     if ((entry.research || entry.standardWork) && derived.outcome === 'max_tokens')
       derived = {...derived, status:'failed', receipt:null};
-    return {
+    const view = {
       ...baseView(entry),
       ...((entry.research || entry.standardWork) ? {control: {
         mode: entry.standardWork?'standard-work':'analysis', source: 'zhiyao',
@@ -668,11 +695,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         link: `dsh-work://session/${entry.work.sessionId}`,
       },
     };
+    return {...view, ...controlledViewExtras(entry, view)};
   }
 
   async function liveView(entry) {
     if (entry.phase === 'submitting' && !entry.standardWork) {
-      return {
+      const view = {
         ...baseView(entry),
         ...((entry.research || entry.standardWork) ? {control: {
           mode: entry.standardWork?'standard-work':'analysis', source: "zhiyao", review: "waiting",
@@ -684,9 +712,10 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         native: null,
         receipt: null,
       };
+      return {...view, ...controlledViewExtras(entry, view)};
     }
     if (entry.phase === 'submit_failed') {
-      return {
+      const view = {
         ...baseView(entry),
         ...((entry.research || entry.standardWork) ? {control: {
           mode: entry.standardWork?'standard-work':'analysis', source: "zhiyao", review: "failed",
@@ -698,6 +727,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         native: null,
         receipt: null,
       };
+      return {...view, ...controlledViewExtras(entry, view)};
     }
     let state;
     let events = [];
@@ -729,16 +759,27 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         liveViewCache.set(entry.taskId, { key: cacheKey, derived });
       }
     }
-    // 惰性把最后观察到的状态写回索引（只更新既有行，不改语义）。
+    // 惰性把最后观察到的状态写回索引（只更新既有行，不改语义）。受控任务的 stateSeq 覆盖
+    // 真实 native live 状态/终态迁移（running/completed/failed）；等待写入以返回一致序号。
     if (entry.lastStatus !== derived.status || entry.lastOutcome !== derived.outcome) {
-      void index.mutate((doc) => {
-        const row = doc.tasks.find((task) => task.taskId === entry.taskId);
-        if (row && row.phase === 'submitted') {
-          row.lastStatus = derived.status;
-          row.lastOutcome = derived.outcome;
-          row.updatedAtMs = Math.max(row.updatedAtMs, 0);
-        }
-      }).catch(() => {});
+      try {
+        await index.mutate((doc) => {
+          const row = doc.tasks.find((task) => task.taskId === entry.taskId);
+          if (row && row.phase === 'submitted' &&
+              (row.lastStatus !== derived.status || row.lastOutcome !== derived.outcome)) {
+            row.lastStatus = derived.status;
+            row.lastOutcome = derived.outcome;
+            row.updatedAtMs = Math.max(row.updatedAtMs, 0);
+            if ((row.research || row.standardWork) && ['completed', 'failed'].includes(derived.status) && row.terminalAtMs == null)
+              row.terminalAtMs = now();
+            bumpStateSeq(row);
+            entry.stateSeq = row.stateSeq;
+            entry.lastStatus = row.lastStatus;
+            entry.lastOutcome = row.lastOutcome;
+            entry.terminalAtMs = row.terminalAtMs;
+          }
+        });
+      } catch { /* observation write-back is best effort; next read retries */ }
     }
     return viewFromDerived(entry, derived);
   }
@@ -788,18 +829,99 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
 
   async function assertSnapshotCapacity(snapshotInfo, key) {
     const rows = await index.list();
-    const used = rows.filter((r) => r && r.research && r.growthSnapshotId === snapshotInfo.snap.id && r.key !== key).length;
+    const used = rows.filter((r) => r && (r.research || r.standardWork) && r.growthSnapshotId === snapshotInfo.snap.id && r.key !== key).length;
     if (used >= snapshotInfo.maxTasks) {
       throw new MuseTaskError(409, 'muse/model-snapshot-exhausted', '模型/预算快照已达有效限额，不能重放再用');
     }
   }
 
+  /** Monotonic state sequence for Chat-controlled tasks (submitted → accepted → review → terminal). */
+  function bumpStateSeq(row) {
+    if (row && (row.research || row.standardWork)) {
+      row.stateSeq = (Number.isInteger(row.stateSeq) ? row.stateSeq : 0) + 1;
+    }
+  }
+
+  /** Additive contract fields for Chat-controlled tasks only (plain HTTP tasks keep old shape). */
+  function controlledFields(entry) {
+    if (!(entry.research || entry.standardWork)) return {};
+    return {
+      workSessionId: entry.work?.sessionId ?? null,
+      originChatMessageId: entry.originChatMessageId ?? null,
+      ownerEventIds: Array.isArray(entry.ownerEventIds) ? entry.ownerEventIds.slice(-8) : [],
+      originEventRef: entry.ownerEventRef ?? null,
+      intentRevision: Number.isInteger(entry.intentRevision) ? entry.intentRevision : null,
+      createdAtMs: Number.isFinite(entry.createdAtMs) ? entry.createdAtMs : null,
+      acceptedAt: entry.acceptedAtMs ? new Date(entry.acceptedAtMs).toISOString() : null,
+      stateSeq: Number.isInteger(entry.stateSeq) ? entry.stateSeq : 0,
+    };
+  }
+
+  /** Project native execution status onto the compact control vocabulary (additive). */
+  function controlStateFor(entry, view) {
+    const status = view?.status;
+    if (status === 'pending') return entry.phase === 'submitting' ? 'submitted' : 'accepted';
+    if (status === 'running') return 'running';
+    if (status === 'waiting_approval') return 'waiting_user';
+    if (status === 'completed') {
+      if (entry.plan && !entry.plan.stopReason) return 'verifying';
+      return 'completed';
+    }
+    if (status === 'failed') return (view?.outcome === 'aborted' || view?.outcome === 'cancelled') ? 'stopped' : 'failed';
+    return status ?? null;
+  }
+
+  /** Host-observed stage timestamps (real native acceptance/terminal/delivery events only). */
+  function timingOf(entry, deliveredMs) {
+    const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+    const created = Number.isFinite(entry.createdAtMs) ? entry.createdAtMs : null;
+    const accepted = Number.isFinite(entry.acceptedAtMs) ? entry.acceptedAtMs : null;
+    const terminal = Number.isFinite(entry.terminalAtMs) ? entry.terminalAtMs : null;
+    const delivered = Number.isFinite(deliveredMs) ? deliveredMs : null;
+    const diff = (a, b) => (a !== null && b !== null && b >= a ? b - a : null);
+    return {
+      receivedAt: iso(created), acceptedAt: iso(accepted), terminalAt: iso(terminal), deliveredAt: iso(delivered),
+      createdToAcceptedMs: diff(created, accepted),
+      createdToTerminalMs: diff(created, terminal),
+      createdToDeliveredMs: diff(created, delivered),
+    };
+  }
+
+  function controlledViewExtras(entry, view) {
+    if (!(entry.research || entry.standardWork)) return {};
+    const terminal = view?.status === 'completed' || view?.status === 'failed';
+    const deliveredMs = Number.isFinite(entry.receiptDeliveredAtMs) ? entry.receiptDeliveredAtMs
+      : (Number.isFinite(entry.deliveredAt) ? entry.deliveredAt : null);
+    return {
+      controlState: controlStateFor(entry, view),
+      reviewState: entry.review ?? null,
+      reviewMode: entry.reviewMode ?? null,
+      reviewBlockedReason: entry.reviewBlockedReason ?? null,
+      ...(entry.reviewBlockedReason ? { reviewBlockedMessage: entry.reviewBlockedMessage ?? null } : {}),
+      ...(entry.review === 'delivered' ? { deliveredMessageId: entry.deliveredMessageId ?? null } : {}),
+      ...(Number.isInteger(entry.deliveredEventSeq) ? {
+        receiptEventSeq: entry.deliveredEventSeq,
+        receiptEventType: entry.deliveredEventType ?? null,
+      } : {}),
+      ...(entry.receipt ? { receipt: entry.receipt } : {}),
+      ...(Number.isFinite(entry.terminalAtMs) ? { terminalAt: new Date(entry.terminalAtMs).toISOString() } : {}),
+      timing: timingOf(entry, deliveredMs),
+      resultRef: terminal ? {
+        kind: entry.plan ? 'plan' : 'receipt',
+        workSessionId: entry.work?.sessionId ?? null,
+        receiptSeq: view?.receipt?.seq ?? null,
+        planStopReason: entry.plan?.stopReason ?? null,
+      } : null,
+    };
+  }
+
   async function submitNew(input, key) {
     const { taskId, promptRequestId } = deriveIds(key);
+    const intentInfo = input.intent ? sanitizeIntent(input.intent) : null;
     const snapshotInfo = taskModelSnapshotOf(input);
     let routes = null;
     let plannedSelection = null;
-    if (input.research && snapshotInfo) {
+    if ((input.research || input.standardWork) && snapshotInfo) {
       // Validate the trusted growth snapshot BEFORE creating a Work session or any model request.
       routes = await approvedRoutesForTask(input.requestId);
       routeCoversSelection(routes, snapshotInfo.snap.selection);
@@ -831,12 +953,22 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if (agent.id!==workSessionId || agent.session.header?.cwd!==input.work.cwd) throw Error('Work target changed');
       if (webCtx.get('agentPresets').presetForSession(agent.session)!=='standard') throw Error('standard unavailable');
       permission=nativePolicy(agent.session);
-      selection=agent.model.current();
-      const routes=await webCtx.get('zyResearchBudget').routes(input.requestId);
-      if (!selection || !routes.some(r=>(r.free===true||r.meteredGrant===true) &&
-        r.provider===selection.provider && r.model===selection.model &&
-        r.efforts?.some(e=>e==='default'||e===selection.reasoningEffort)))
-        throw Error('Work model not authorized');
+      if (snapshotInfo) {
+        // Trusted per-task growth snapshot: apply on THIS standard Work session only (never the
+        // host default or the original Chat selection). Route coverage/capacity already checked.
+        try {
+          selection = await applyApprovedSelection(agent, routes, plannedSelection);
+        } catch (error) {
+          throw new MuseTaskError(409, 'muse/model-not-authorized', `后台模型不可用或未获授权：${summarize(error?.message ?? error)}`);
+        }
+      } else {
+        selection=agent.model.current();
+        const currentRoutes=await webCtx.get('zyResearchBudget').routes(input.requestId);
+        if (!selection || !currentRoutes.some(r=>(r.free===true||r.meteredGrant===true) &&
+          r.provider===selection.provider && r.model===selection.model &&
+          r.efforts?.some(e=>e==='default'||e===selection.reasoningEffort)))
+          throw Error('Work model not authorized');
+      }
     }
     const timestamp = now();
     if(input.plan?.steps.some(s=>s.proof==='browser')){
@@ -853,9 +985,21 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       requestId: input.requestId,
       chat: input.chat,
       ...(input.research ? {research: true, selection, ...(snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {})} : {}),
+      ...(input.standardWork && snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {}),
       goal: input.goal,
       title: input.title ?? defaultTitle(input.goal),
       work: { sessionId: workSessionId, promptRequestId, created: sessionCreated },
+      ...((input.research || input.standardWork) ? {
+        ...(intentInfo ? {
+          originChatMessageId: intentInfo.currentEventId,
+          ownerEventIds: intentInfo.ownerEventIds,
+          ownerEventRef: intentInfo.ownerEventRef,
+          intentRevision: intentInfo.intentRevision,
+          intentTargets: intentInfo.targetRefs,
+        } : {}),
+        acceptedAtMs: null,
+        stateSeq: 0,
+      } : {}),
       phase: 'submitting',
       anchorSeq: null,
       lastStatus: 'pending',
@@ -871,7 +1015,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       try { await controller().rename({ sessionId: workSessionId, title: entry.title }); } catch { /* ignore */ }
     }
     if (input.standardWork && (input.signal.aborted || webCtx.get('agents')?.get(input.chat.sessionId)!==input.owner)) {
-      await index.mutate(doc=>{doc.tasks.find(t=>t.key===key).phase='submit_failed';});
+      await index.mutate(doc=>{const t=doc.tasks.find(t=>t.key===key); if(t){t.phase='submit_failed'; bumpStateSeq(t);}});
       throw Error('cancelled');
     }
     await submitPrompt(entry);
@@ -1025,7 +1169,27 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const existing=rows.find(r=>r.key===key);
       if (existing) {
         const state=await liveView(existing);
-        return JSON.stringify({taskId:existing.taskId,sessionId:existing.work.sessionId,status:state.status,duplicate:true});
+        return JSON.stringify({
+          taskId:existing.taskId, sessionId:existing.work.sessionId, workSessionId:existing.work.sessionId,
+          status:state.status, duplicate:true,
+          originChatMessageId: existing.originChatMessageId ?? null,
+          originEventRef: existing.ownerEventRef ?? null,
+          createdAtMs: existing.createdAtMs ?? null,
+          acceptedAt: existing.acceptedAtMs ? new Date(existing.acceptedAtMs).toISOString() : null,
+          stateSeq: Number.isInteger(existing.stateSeq) ? existing.stateSeq : 0,
+        });
+      }
+      if (input.taskModel) {
+        // Trusted in-process growth snapshot: validate BEFORE busy-check, reserve or task creation.
+        try {
+          const snapshotInfo = taskModelSnapshotOf(input);
+          const routes = await approvedRoutesForTask(input.requestId);
+          routeCoversSelection(routes, snapshotInfo.snap.selection);
+          await assertSnapshotCapacity(snapshotInfo, key);
+        } catch (error) {
+          if (error instanceof MuseTaskError) return JSON.stringify({ ok:false, code:error.code, message:error.message });
+          return JSON.stringify({ ok:false, code:'muse/model-not-authorized', message:summarize(error?.message ?? error) });
+        }
       }
       for (const row of rows.filter(r=>(r.standardWork || r.research) && !['completed','failed'].includes(r.lastStatus))) {
         if (!['completed','failed','cancelled'].includes((await liveView(row)).status)) return '已有后台任务，请等待完成。';
@@ -1035,8 +1199,21 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if (signal.aborted || await reserve(input.requestId)!==true || signal.aborted)
         return '未获可用预算或已取消，未提交。';
       const {entry}=await submitNew({...input,work:{cwd},standardWork:true,signal,owner},key);
-      return JSON.stringify({taskId:entry.taskId,sessionId:entry.work.sessionId,status:'accepted'});
-    } catch {
+      const acceptedRow = (await index.byId(entry.taskId)) ?? entry;
+      return JSON.stringify({
+        taskId:entry.taskId, sessionId:entry.work.sessionId, workSessionId:entry.work.sessionId,
+        status:'accepted',
+        originChatMessageId: entry.originChatMessageId ?? null,
+        originEventRef: entry.ownerEventRef ?? null,
+        createdAtMs: acceptedRow.createdAtMs ?? entry.createdAtMs ?? null,
+        acceptedAt: acceptedRow.acceptedAtMs ? new Date(acceptedRow.acceptedAtMs).toISOString() : null,
+        stateSeq: Number.isInteger(acceptedRow.stateSeq) ? acceptedRow.stateSeq : 0,
+      });
+    } catch (error) {
+      if (error instanceof MuseTaskError && /^muse\/(model|request-conflict)/.test(error.code))
+        return JSON.stringify({ ok:false, code:error.code, message:error.message });
+      if (error?.code === 'cancelled' || /cancelled/.test(String(error?.message ?? '')))
+        return JSON.stringify({ ok:false, code:'muse/cancelled', message:'已取消，未提交。' });
       return '未确认标准工作受理，请核对授权、模型预算与原任务状态，勿重复提交。';
     } finally { admitting=false; }
   }
@@ -1079,6 +1256,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         return '补充未写入任务。请明确告诉主人这条补充未被采纳，不得确认已记录、已更新或承诺稍后处理。';
       row.supplement = note;
       row.supplementId = requestId;
+      bumpStateSeq(row);
       return accepted;
     });
   }
@@ -1089,7 +1267,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if (!row) return '当前对话没有后台分析。';
     const t = await liveView(row);
     if(row.plan) return JSON.stringify({taskId:row.taskId,planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason,status:t.status,review:row.review});
-    if (t.status === 'completed') return row.review === 'queued' ? '已提交复核，请结合对话中的最终答复。' : '分析已经完成，结果尚未确认。';
+    if (t.status === 'completed') {
+      if (row.review === 'queued') return '已提交复核，请结合对话中的最终答复。';
+      if (row.review === 'delivered') return row.reviewMode === 'receipt' ? '结果回执已送达原对话（未执行模型复核）。' : '分析已经完成并已送达原对话。';
+      return '分析已经完成，结果尚未确认。';
+    }
     if (t.status === 'failed') return '分析未能完成。';
     return '分析还在进行中。';
   }
@@ -1123,6 +1305,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
               t.review = 'delivered';
               t.deliveredAt = now();
               t.deliveredMessageId = assistantAfter.data?.message?.id ?? null;
+              bumpStateSeq(t);
             }
           });
           summary.delivered += 1;
@@ -1138,6 +1321,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
             t.review = null;
             t.reviewId = null;
             t.reviewReattempted = true;
+            bumpStateSeq(t);
           }
         });
         summary.readmitted += 1;
@@ -1164,7 +1348,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           reconciled.checked += r.checked; reconciled.delivered += r.delivered; reconciled.readmitted += r.readmitted;
         } catch { /* next retry */ }
       }
-      const freshRows = await index.list();
+        const freshRows = await index.list();
       for (const workSessionId of pendingReviewWorkSessions(freshRows)) {
         retried += 1;
         try { await reviewEnd(workSessionId); } catch { /* retry next startup/turn */ }

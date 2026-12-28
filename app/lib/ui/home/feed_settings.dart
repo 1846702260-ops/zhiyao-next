@@ -18,6 +18,8 @@ class _FeedSettingsState extends State<FeedSettings> {
   String mode = 'off';
   bool majorUpdates = false;
   bool paid = false, unknown = false, unattended = false;
+  bool ideasEnabled = false;
+  int ideasRefreshMinutes = 360;
   @override
   void initState() {
     super.initState();
@@ -48,6 +50,9 @@ class _FeedSettingsState extends State<FeedSettings> {
       unknown = approvals['unknownCost'] == true;
       majorUpdates = approvals['majorUpdates'] == true;
       unattended = approvals['unattendedRun'] == true;
+      final ideas = result['ideas'] as Map?;
+      ideasEnabled = ideas?['enabled'] == true;
+      ideasRefreshMinutes = ideas?['refreshMinutes'] is num ? (ideas?['refreshMinutes'] as num).round() : 360;
       revision++;
       if (patch != null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('后台设置已保存')));
     } catch (e) {
@@ -92,6 +97,9 @@ class _FeedSettingsState extends State<FeedSettings> {
           'majorUpdates': majorUpdates,
           if (!unattended) 'externalSideEffects': false,
         },
+        // Ideas autonomous discovery is an independent, opt-in toggle (default off). It shares
+        // the same scheduler slot/quota/stop with Feed; disabling it never affects Feed.
+        'ideas': {'enabled': ideasEnabled, 'refreshMinutes': ideasRefreshMinutes},
       },
     );
   }
@@ -197,6 +205,30 @@ class _FeedSettingsState extends State<FeedSettings> {
                       input('budget.maxReads', '每轮最多选读正文数（1–6）'),
                       input('timeWindow.startHour', '北京时间开始小时（0–23）'),
                       input('timeWindow.endHour', '北京时间结束小时（1–24）'),
+                      const SizedBox(height: 12),
+                      Text('Ideas 自主发现（独立开关）', style: Theme.of(context).textTheme.titleMedium),
+                      SwitchListTile(
+                        key: const ValueKey('settings-ideas-enabled'),
+                        title: const Text('允许定时主动发现点子'),
+                        subtitle: Text(
+                          '默认关闭；与动态 Feed 共用同一调度器、额度与急停，两者都开启时按槽位公平轮转（Feed 不会被挤占）。'
+                          '关闭不影响动态探索。当前每个 slot：${d['lastRunKind'] ?? '首次尚未运行'}。'
+                          '同一信号在 $ideasRefreshMinutes 分钟内不重复调用模型。',
+                        ),
+                        value: ideasEnabled,
+                        onChanged: stopped ? null : (v) => setState(() => ideasEnabled = v),
+                      ),
+                      if (ideasEnabled && mode == 'off')
+                        const Padding(
+                          padding: EdgeInsets.only(left: 16, bottom: 6),
+                          child: Text('总调度当前为“关闭”，Ideas 需在保持总调度开启（或手动点击“为我发现”）时才会定时运行。'),
+                        ),
+                      if ((d['runKinds'] as Map?) != null) ...[
+                        Text(
+                          '最近槽位：Feed ${((d['runKinds'] as Map)['feed'] as Map?)?['lastResult']?['result'] ?? '—'} / '
+                          'Ideas ${((d['runKinds'] as Map)['ideas'] as Map?)?['lastResult']?['result'] ?? '—'}',
+                        ),
+                      ],
                       SwitchListTile(
                         title: const Text('标记目标重大更新'),
                         subtitle: const Text('仅在上述时段标记已核实的进展，其他更新保留未读。无系统推送'),
