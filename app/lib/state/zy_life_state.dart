@@ -58,8 +58,16 @@ class ZyLifeListState<T> {
 abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>> {
   Future<ZyPage<T>> fetchPage(ZyLifeApi api, {String? cursor});
 
+  /// Stable identity used to merge pages by id (never append a duplicate row).
+  String idOf(T item);
+
+  /// Logical view generation: bumps on every rebuild/refresh so a delayed page response from
+  /// an old host/owner/refresh can never mutate the current list.
+  int _generation = 0;
+
   @override
   Future<ZyLifeListState<T>> build() async {
+    _generation += 1;
     // Availability first: a missing host or an older host surfaces as its
     // own typed error, never as an empty list.
     await ref.watch(zyLifeCatalogProvider.future);
@@ -69,6 +77,7 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
   }
 
   Future<void> refresh() async {
+    _generation += 1;
     ref.invalidateSelf();
     try {
       await future;
@@ -80,23 +89,38 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
   Future<void> loadMore() async {
     final current = state.value;
     if (current == null || current.loadingMore || current.nextCursor == null) return;
+    final generation = _generation;
+    final api = ref.read(zyLifeApiProvider);
+    final cursor = current.nextCursor;
     state = AsyncData(current.copyWith(loadingMore: true, clearLoadMoreError: true));
     try {
-      final page = await fetchPage(ref.read(zyLifeApiProvider), cursor: current.nextCursor);
-      if (!ref.mounted) return;
+      final page = await fetchPage(api, cursor: cursor);
+      if (!ref.mounted || generation != _generation) return;
+      // Host/owner or connection changed while the page was in flight: drop the stale response.
+      if (!identical(api, ref.read(zyLifeApiProvider))) return;
       final latest = state.value;
-      if (latest == null) return;
-      state = AsyncData(ZyLifeListState<T>(items: [...latest.items, ...page.items], nextCursor: page.nextCursor));
+      if (latest == null || latest.nextCursor != cursor) return;
+      final seen = latest.items.map(idOf).toSet();
+      final merged = [...latest.items];
+      for (final item in page.items) {
+        final id = idOf(item);
+        if (seen.add(id)) merged.add(item);
+      }
+      state = AsyncData(ZyLifeListState<T>(items: merged, nextCursor: page.nextCursor));
     } catch (error) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || generation != _generation) return;
+      if (!identical(api, ref.read(zyLifeApiProvider))) return;
       final latest = state.value;
-      if (latest == null) return;
+      if (latest == null || latest.nextCursor != cursor) return;
       state = AsyncData(latest.copyWith(loadingMore: false, loadMoreError: error));
     }
   }
 }
 
 class ZyFeedController extends ZyLifeListController<ZyFeedItem> {
+  @override
+  String idOf(ZyFeedItem item) => item.id;
+
   @override
   Future<ZyPage<ZyFeedItem>> fetchPage(ZyLifeApi api, {String? cursor}) => api.listFeed(cursor: cursor);
 
@@ -113,10 +137,16 @@ class ZyFeedController extends ZyLifeListController<ZyFeedItem> {
 
 class ZyIdeasController extends ZyLifeListController<ZyIdea> {
   @override
+  String idOf(ZyIdea item) => item.id;
+
+  @override
   Future<ZyPage<ZyIdea>> fetchPage(ZyLifeApi api, {String? cursor}) => api.listIdeas(cursor: cursor);
 }
 
 class ZyGoalsController extends ZyLifeListController<ZyGoal> {
+  @override
+  String idOf(ZyGoal item) => item.id;
+
   @override
   Future<ZyPage<ZyGoal>> fetchPage(ZyLifeApi api, {String? cursor}) => api.listGoals(cursor: cursor);
 

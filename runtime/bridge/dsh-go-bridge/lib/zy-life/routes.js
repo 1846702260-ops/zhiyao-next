@@ -189,6 +189,8 @@ export function createZyLifeRoutes(webCtx, deps) {
         store, now, generator, ideaGenerator: deps.ideaGenerator ?? null, ideaCapabilities: deps.ideaCapabilities ?? null,
         signalProbe: deps.signalProbe ?? null,
         workAdapter, isForegroundBusy, chatValidator, modelInspector: deps.modelInspector ?? null, contextLoader: deps.contextLoader ?? null,
+        goalPlanner: deps.goalPlanner ?? null, goalVerifier: deps.goalVerifier ?? null,
+        goalPolicy: deps.goalPolicy ?? null, deliverableReader: deps.deliverableReader ?? null,
       });
       services.set(ownerKey, svc);
       created.push(svc);
@@ -464,7 +466,7 @@ export function createZyLifeRoutes(webCtx, deps) {
           const body = await readJson(req);
           const out = await svc.updateGoalAutonomy(id, {
             action: body.action, autoComplete: body.autoComplete, allowedTargets: body.allowedTargets,
-            expectedPolicyVersion: body.expectedPolicyVersion,
+            expectedPolicyVersion: body.expectedPolicyVersion, limits: body.limits,
           });
           send(res, 200, { v: 1, goal: out.goal, autonomy: out.goal.autonomy ?? null, cancellations: out.cancellations });
           return true;

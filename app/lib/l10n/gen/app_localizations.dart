@@ -76,17 +76,14 @@ abstract class L10n {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
   /// of delegates is preferred or required.
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates = <LocalizationsDelegate<dynamic>>[
     delegate,
-    GlobalMaterialLocalizations.delegate,
-    GlobalCupertinoLocalizations.delegate,
-    GlobalWidgetsLocalizations.delegate,
+    ...GlobalMaterialLocalizations.delegates,
   ];
 
   /// A list of this localizations delegate's supported locales.
@@ -25325,6 +25322,156 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'重要'**
   String get zyGoalImportant;
+
+  /// No description provided for @zyGoalAutonomyEnable.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启自主'**
+  String get zyGoalAutonomyEnable;
+
+  /// No description provided for @zyGoalAutonomyPause.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停自主'**
+  String get zyGoalAutonomyPause;
+
+  /// No description provided for @zyGoalAutonomyResume.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复自主'**
+  String get zyGoalAutonomyResume;
+
+  /// No description provided for @zyGoalAutonomyRevoke.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回授权'**
+  String get zyGoalAutonomyRevoke;
+
+  /// No description provided for @zyGoalAutonomyTagRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'自主推进中'**
+  String get zyGoalAutonomyTagRunning;
+
+  /// No description provided for @zyGoalAutonomyTagWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'自主等待中'**
+  String get zyGoalAutonomyTagWaiting;
+
+  /// No description provided for @zyGoalAutonomyTagNeedsConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'待主人确认'**
+  String get zyGoalAutonomyTagNeedsConfirm;
+
+  /// No description provided for @zyGoalAutonomyTagNeedsOwner.
+  ///
+  /// In zh, this message translates to:
+  /// **'待主人处理'**
+  String get zyGoalAutonomyTagNeedsOwner;
+
+  /// No description provided for @zyGoalAutonomyTagBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'自主受阻'**
+  String get zyGoalAutonomyTagBlocked;
+
+  /// No description provided for @zyGoalAutonomyTagPaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'自主已暂停'**
+  String get zyGoalAutonomyTagPaused;
+
+  /// No description provided for @zyGoalAutonomyTagRevoked.
+  ///
+  /// In zh, this message translates to:
+  /// **'自主已撤回'**
+  String get zyGoalAutonomyTagRevoked;
+
+  /// No description provided for @zyGoalAutonomyEnableTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启目标自主推进？'**
+  String get zyGoalAutonomyEnableTitle;
+
+  /// No description provided for @zyGoalAutonomyEnableBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启后，知遥会按授权范围调用原生 Work 逐步推进，消耗已授权的模型与任务额度；涉及发送、购买、账户或删除等操作仍需主人确认。'**
+  String get zyGoalAutonomyEnableBody;
+
+  /// No description provided for @zyGoalAutonomyAutoComplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许普通目标自动完成'**
+  String get zyGoalAutonomyAutoComplete;
+
+  /// No description provided for @zyGoalAutonomyAutoCompleteHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅当全部步骤都由原生结果核验且验收标准已记录；重要目标始终等你确认'**
+  String get zyGoalAutonomyAutoCompleteHint;
+
+  /// No description provided for @zyGoalAutonomyRevokeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回自主授权？'**
+  String get zyGoalAutonomyRevokeTitle;
+
+  /// No description provided for @zyGoalAutonomyRevokeBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'将停止自主推进并请求取消在途的原生任务，之后不会自动派发新工作；已产生的真实结果仍会如实记录。'**
+  String get zyGoalAutonomyRevokeBody;
+
+  /// No description provided for @zyGoalAutonomyEnabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'已开启自主推进'**
+  String get zyGoalAutonomyEnabled;
+
+  /// No description provided for @zyGoalAutonomyPaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停自主推进'**
+  String get zyGoalAutonomyPaused;
+
+  /// No description provided for @zyGoalAutonomyResumed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已恢复自主推进'**
+  String get zyGoalAutonomyResumed;
+
+  /// No description provided for @zyGoalAutonomyRevoked.
+  ///
+  /// In zh, this message translates to:
+  /// **'已撤回自主授权，在途任务已请求取消'**
+  String get zyGoalAutonomyRevoked;
+
+  /// No description provided for @zyGoalAutonomyUpdated.
+  ///
+  /// In zh, this message translates to:
+  /// **'已更新自主推进'**
+  String get zyGoalAutonomyUpdated;
+
+  /// No description provided for @zyGoalAutonomyCancel.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消'**
+  String get zyGoalAutonomyCancel;
+
+  /// No description provided for @zyGoalAutonomyEnableConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启自主'**
+  String get zyGoalAutonomyEnableConfirm;
+
+  /// No description provided for @zyGoalAutonomyRevokeConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回授权'**
+  String get zyGoalAutonomyRevokeConfirm;
 
   /// No description provided for @harmonyUnknownResults.
   ///

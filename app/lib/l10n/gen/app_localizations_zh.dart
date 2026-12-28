@@ -13756,6 +13756,81 @@ class L10nZh extends L10n {
   String get zyGoalImportant => '重要';
 
   @override
+  String get zyGoalAutonomyEnable => '开启自主';
+
+  @override
+  String get zyGoalAutonomyPause => '暂停自主';
+
+  @override
+  String get zyGoalAutonomyResume => '恢复自主';
+
+  @override
+  String get zyGoalAutonomyRevoke => '撤回授权';
+
+  @override
+  String get zyGoalAutonomyTagRunning => '自主推进中';
+
+  @override
+  String get zyGoalAutonomyTagWaiting => '自主等待中';
+
+  @override
+  String get zyGoalAutonomyTagNeedsConfirm => '待主人确认';
+
+  @override
+  String get zyGoalAutonomyTagNeedsOwner => '待主人处理';
+
+  @override
+  String get zyGoalAutonomyTagBlocked => '自主受阻';
+
+  @override
+  String get zyGoalAutonomyTagPaused => '自主已暂停';
+
+  @override
+  String get zyGoalAutonomyTagRevoked => '自主已撤回';
+
+  @override
+  String get zyGoalAutonomyEnableTitle => '开启目标自主推进？';
+
+  @override
+  String get zyGoalAutonomyEnableBody => '开启后，知遥会按授权范围调用原生 Work 逐步推进，消耗已授权的模型与任务额度；涉及发送、购买、账户或删除等操作仍需主人确认。';
+
+  @override
+  String get zyGoalAutonomyAutoComplete => '允许普通目标自动完成';
+
+  @override
+  String get zyGoalAutonomyAutoCompleteHint => '仅当全部步骤都由原生结果核验且验收标准已记录；重要目标始终等你确认';
+
+  @override
+  String get zyGoalAutonomyRevokeTitle => '撤回自主授权？';
+
+  @override
+  String get zyGoalAutonomyRevokeBody => '将停止自主推进并请求取消在途的原生任务，之后不会自动派发新工作；已产生的真实结果仍会如实记录。';
+
+  @override
+  String get zyGoalAutonomyEnabled => '已开启自主推进';
+
+  @override
+  String get zyGoalAutonomyPaused => '已暂停自主推进';
+
+  @override
+  String get zyGoalAutonomyResumed => '已恢复自主推进';
+
+  @override
+  String get zyGoalAutonomyRevoked => '已撤回自主授权，在途任务已请求取消';
+
+  @override
+  String get zyGoalAutonomyUpdated => '已更新自主推进';
+
+  @override
+  String get zyGoalAutonomyCancel => '取消';
+
+  @override
+  String get zyGoalAutonomyEnableConfirm => '开启自主';
+
+  @override
+  String get zyGoalAutonomyRevokeConfirm => '撤回授权';
+
+  @override
   String get harmonyUnknownResults => '有工具调用中断、结果未知（可能已执行）。先处理它们，才能继续在此对话调用工具。';
 
   @override

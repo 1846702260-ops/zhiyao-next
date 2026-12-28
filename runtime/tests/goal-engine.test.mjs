@@ -5,7 +5,11 @@ import {
   emptyGoalAutonomy, normalizeGoalAutonomy, buildGoalPlannerPayload, parseGoalPlannerOutput,
   validateGoalDecision, assessNativeStepOutcome, assessGoalAcceptance, selectGoalForAutonomy,
   nextAutonomyEvaluateAt, goalAutonomyDue, createGoalPlanner, GOAL_PLANNER_SYSTEM,
+  evaluateMechanicalChecks, validateStepVerificationOutput, parseGoalChecks,
 } from '../bridge/dsh-go-bridge/lib/zy-life/goal-engine.js';
+import {
+  createGoalPolicyAdapter, goalRiskHints, goalRequiresOwnerApproval, goalTargetAllowed, normalizeGoalLimits,
+} from '../bridge/dsh-go-bridge/lib/zy-life/goal-policy.js';
 
 test('decision parsing/validation: strict JSON extraction and bounded step/replan/wait/blocked/done rules', () => {
   assert.equal(parseGoalPlannerOutput('').ok, false);
@@ -70,7 +74,32 @@ test('decision parsing/validation: strict JSON extraction and bounded step/repla
     { allowedCapabilities: ['work'] });
   assert.equal(replan.ok, true);
   assert.equal(replan.decision.replanReason, '原来源已失效，改查官方文档');
-  assert.equal(validateGoalDecision({ action: 'replan', replanReason: 'x', objective: 'o', criteria: 'c' }, { replansUsed: 3 }).reason, 'replan-limit-reached');
+  assert.equal(validateGoalDecision({ action: 'replan', replanReason: 'x', objective: 'o', criteria: 'c' }, { replansUsed: 3 }).reason, 'replan-budget-reached');
+  // Owner-configurable budgets: raised limits allow more; exhausted steps wait for owner.
+  const raised = validateGoalDecision({ action: 'replan', replanReason: '原来源已失效，改查官方文档', objective: '查官方文档并核对版本', criteria: '官方链接与日期' }, { replansUsed: 3, maxReplans: 5 });
+  assert.equal(raised.ok, true);
+  assert.equal(validateGoalDecision({ action: 'step', objective: '再查一步', criteria: '有结论' }, { pendingSteps: [1, 2], maxSteps: 2 }).reason, 'step-budget-reached');
+  // Read-only keyword queries are NOT blocked; they only carry risk hints.
+  const accountQuery = validateGoalDecision({ action: 'step', objective: '查询公开账号状态与登录说明', criteria: '给出页面显示的状态' }, { allowedCapabilities: ['work', 'browser'], allowedTargets: ['https://example.org/*'], targetUrls: [] });
+  assert.equal(accountQuery.ok, true);
+  assert.deepEqual(accountQuery.decision.riskHints.sort(), ['auth']);
+  assert.equal(validateGoalDecision({ action: 'step', objective: '登录账号并上传报告到云端', criteria: '上传记录' }, { allowedCapabilities: ['work'] }).ok, true, 'keywords alone do not hard-block; side-effect verbs do');
+  // Wildcard site-prefix authorization for browser pages (no exact URL needed for every page).
+  const wild = validateGoalDecision({ action: 'step', objective: '打开站点页面核对说明', criteria: '核对页面结果', requiredCapabilities: ['browser'], targetUrls: ['https://example.org/docs/a'] },
+    { allowedCapabilities: ['work', 'browser'], allowedTargets: ['https://example.org/*'] });
+  assert.equal(wild.ok, true);
+  assert.deepEqual(wild.decision.targetUrls, ['https://example.org/docs/a']);
+  assert.equal(validateGoalDecision({ action: 'step', objective: '打开站点页面核对说明', criteria: '核对页面结果', requiredCapabilities: ['browser'], targetUrls: ['https://example.org.evil.net/docs/a'] },
+    { allowedCapabilities: ['work', 'browser'], allowedTargets: ['https://example.org/*'] }).reason, 'target-url-not-authorized');
+  // Mechanical deliverable checks are required for file steps and validated structurally.
+  assert.equal(validateGoalDecision({ action: 'step', objective: '写入报告文件', criteria: '文件可读', requiredCapabilities: ['files'] },
+    { allowedCapabilities: ['work', 'files'] }).reason, 'deliverable-checks-required');
+  assert.equal(validateGoalDecision({ action: 'step', objective: '写入报告文件', criteria: '文件可读', requiredCapabilities: ['files'], checks: [{ type: 'file-exists', path: '../secret' }] },
+    { allowedCapabilities: ['work', 'files'] }).reason, 'invalid-check-path');
+  assert.equal(validateGoalDecision({ action: 'step', objective: '写入报告文件', criteria: '文件可读', requiredCapabilities: ['files'], checks: [{ type: 'file-contains', path: 'report/a.md', values: ['结论'] }] },
+    { allowedCapabilities: ['work', 'files'] }).ok, true);
+  assert.equal(validateGoalDecision({ action: 'step', objective: '核对公开资料', criteria: '有可靠来源', requiredCapabilities: ['search'], checks: [{ type: 'file-exists', path: 'a.md' }] },
+    { allowedCapabilities: ['work', 'search'] }).reason, 'check-capability-mismatch');
   const blocked = validateGoalDecision({ action: 'blocked', reason: '缺少账号权限', needsOwner: true }, {});
   assert.equal(blocked.ok, true);
   assert.equal(blocked.decision.needsOwner, true);
@@ -120,7 +149,7 @@ test('goal acceptance: planner done alone cannot complete; requires all verified
   const baseGoal = { id: 'goal-0001', phase: 'active', important: false, requiresOwnerConfirm: false };
   const a = emptyGoalAutonomy();
   a.enabled = true; a.autoComplete = true; a.acceptance = { criteria: ['有官方链接与版本号'], summary: '核对版本发布' };
-  a.steps = [{ id: 'step-0001', status: 'completed', criteria: '官方链接与版本', verification: { verified: true, source: 'native-adapter' }, resultRef: { source: 'native-adapter', summary: '官方 2.1 发布，链接…' } }];
+  a.steps = [{ id: 'step-0001', status: 'completed', criteria: '官方链接与版本', verification: { verified: true, source: 'native-adapter', nativeVerified: true, deliverableStatus: 'passed' }, resultRef: { source: 'native-adapter', summary: '官方 2.1 发布，链接…' } }];
   const ok = assessGoalAcceptance({ goal: baseGoal, autonomy: a });
   assert.equal(ok.allStepsVerified, true);
   assert.equal(ok.autoCompleteAllowed, true);
@@ -144,6 +173,8 @@ test('goal acceptance: planner done alone cannot complete; requires all verified
   assert.equal(assessGoalAcceptance({ goal: baseGoal, autonomy: failedA }).reason, 'steps-failed');
   const unverified = { ...a, steps: [{ id: 'step-0001', status: 'completed', verification: { verified: false }, resultRef: { source: 'native-adapter', summary: 'x' } }] };
   assert.equal(assessGoalAcceptance({ goal: baseGoal, autonomy: unverified }).reason, 'verification-incomplete');
+  const nativeOnly = { ...a, steps: [{ id: 'step-0001', status: 'completed', verification: { verified: false, nativeVerified: true, deliverableStatus: 'failed' }, resultRef: { source: 'native-adapter', summary: 'x' } }] };
+  assert.equal(assessGoalAcceptance({ goal: baseGoal, autonomy: nativeOnly }).allStepsVerified, false, 'native completion alone without deliverable pass cannot complete');
   assert.equal(assessGoalAcceptance({ goal: baseGoal, autonomy: { ...a, steps: [] } }).reason, 'no-steps');
   // Already completed goal never re-completes.
   assert.equal(assessGoalAcceptance({ goal: { ...baseGoal, phase: 'completed' }, autonomy: a }).autoCompleteAllowed, false);
@@ -223,4 +254,78 @@ test('planner adapter: uses only passed model selection, tracks usage, parses de
   const badOut = await bad.plan({ selection: { provider: 'p', model: 'm' }, payload });
   assert.equal(badOut.ok, false);
   assert.equal(badOut.error, 'invalid-json');
+});
+
+
+test('deliverable checks: mechanical readonly evidence detects missing/empty/wrong files and passes real correct artifacts', () => {
+  const checks = [
+    { type: 'file-exists', path: 'report/a.md', minBytes: 10 },
+    { type: 'file-contains', path: 'report/a.md', values: ['结论一', '结论二'] },
+    { type: 'summary-citations', min: 2 },
+  ];
+  const summary = '见 https://a.example.org/1 与 https://b.example.org/2';
+  const good = evaluateMechanicalChecks({ checks, summary, files: { 'report/a.md': { exists: true, bytes: 24, content: '# 报告\n结论一：A\n结论二：B' } } });
+  assert.equal(good.status, 'passed');
+  assert.equal(good.checks.every((c) => c.ok === true), true);
+  // Missing file / empty file / wrong content / insufficient citations all fail.
+  assert.equal(evaluateMechanicalChecks({ checks, summary, files: {} }).status, 'failed');
+  assert.equal(evaluateMechanicalChecks({ checks, summary, files: {} }).reason, 'file-missing');
+  const empty = evaluateMechanicalChecks({ checks: [{ type: 'file-exists', path: 'report/a.md' }], summary, files: { 'report/a.md': { exists: true, bytes: 0, content: '' } } });
+  assert.equal(empty.status, 'failed');
+  assert.equal(empty.reason, 'file-empty');
+  const wrong = evaluateMechanicalChecks({ checks, summary, files: { 'report/a.md': { exists: true, bytes: 20, content: '完全无关的内容' } } });
+  assert.equal(wrong.status, 'failed');
+  assert.equal(wrong.reason, 'file-content-missing');
+  const fewCitations = evaluateMechanicalChecks({ checks, summary: '只有 https://a.example.org/1', files: { 'report/a.md': { exists: true, bytes: 24, content: '# 报告\n结论一：A\n结论二：B' } } });
+  assert.equal(fewCitations.status, 'failed');
+  assert.equal(fewCitations.reason, 'summary-citations-insufficient');
+  // JSON structure check + forged checks rejected by parser.
+  const jsonOk = evaluateMechanicalChecks({ checks: [{ type: 'file-json', path: 'out.json', keys: ['version', 'items'] }], summary: '', files: { 'out.json': { exists: true, content: '{"version":2,"items":[]}' } } });
+  assert.equal(jsonOk.status, 'passed');
+  assert.equal(parseGoalChecks([{ type: 'file-exists', path: '/etc/passwd' }], { requiredCapabilities: ['files'] }).reason, 'invalid-check-path');
+  assert.equal(parseGoalChecks([{ type: 'summary-citations', min: 99 }]).reason, 'invalid-check');
+});
+
+test('semantic verifier verdict validation: pass requires per-item pass and a real quote from raw evidence', () => {
+  const raw = '项目 A 官方 2.1 发布说明：https://a.example.org/release，发布日期 2026-12-20';
+  const grounded = validateStepVerificationOutput({
+    parsed: { verdict: 'pass', reason: '官方来源与日期齐全', items: [{ criterion: '官方链接与版本号', verdict: 'pass', evidenceQuote: '官方 2.1 发布说明：https://a.example.org/release' }] },
+    rawEvidence: raw,
+  });
+  assert.equal(grounded.ok, true);
+  assert.equal(grounded.verification.status, 'passed');
+  // Forged quote (not present in raw evidence) cannot pass.
+  const forged = validateStepVerificationOutput({
+    parsed: { verdict: 'pass', reason: '已核对', items: [{ criterion: '官方链接与版本号', verdict: 'pass', evidenceQuote: '官方 9.9 发布说明：https://fake.example.org' }] },
+    rawEvidence: raw,
+  });
+  assert.equal(forged.ok, false);
+  assert.equal(forged.reason, 'verdict-ungrounded');
+  // Missing items / mixed verdicts cannot pass.
+  assert.equal(validateStepVerificationOutput({ parsed: { verdict: 'pass', reason: 'ok', items: [] }, rawEvidence: raw }).reason, 'no-criteria-items');
+  assert.equal(validateStepVerificationOutput({ parsed: { verdict: 'pass', reason: 'ok', items: [{ criterion: 'a', verdict: 'fail', evidenceQuote: '官方 2.1 发布说明' }] }, rawEvidence: raw }).reason, 'mixed-item-verdicts');
+  const fail = validateStepVerificationOutput({ parsed: { verdict: 'fail', reason: '查不到结果', items: [{ criterion: '官方链接', verdict: 'fail', evidenceQuote: '' }] }, rawEvidence: raw });
+  assert.equal(fail.ok, true);
+  assert.equal(fail.verification.status, 'failed');
+  const unknown = validateStepVerificationOutput({ parsed: { verdict: 'unknown', reason: '证据不足', items: [] }, rawEvidence: raw });
+  assert.equal(unknown.ok, true);
+  assert.equal(unknown.verification.status, 'unknown');
+  assert.equal(validateStepVerificationOutput({ parsed: { verdict: 'maybe' }, rawEvidence: raw }).ok, false);
+});
+
+test('pluggable goal policy adapter: keyword hints vs side-effect approval, site-prefix authorization, owner limits', () => {
+  assert.equal(goalRequiresOwnerApproval('查询账号状态与登录说明'), false);
+  assert.deepEqual(goalRiskHints('查询账号状态与登录说明'), ['auth']);
+  assert.equal(goalRiskHints('上传周报并发送给外部邮箱').includes('outbound'), true);
+  assert.equal(goalRequiresOwnerApproval('把周报发送给外部邮箱'), true);
+  assert.equal(goalTargetAllowed('https://example.org/a/b', ['https://example.org/*']), true);
+  assert.equal(goalTargetAllowed('https://example.org.evil.net/a', ['https://example.org/*']), false);
+  assert.deepEqual(normalizeGoalLimits({ maxSteps: 20 }), { maxSteps: 20, maxReplans: 3 });
+  assert.throws(() => normalizeGoalLimits({ maxSteps: 999 }), /maxSteps/);
+  // Custom adapter overrides plug in without changing engine code.
+  const custom = createGoalPolicyAdapter({ overrides: { requiresOwnerApproval: () => false, riskHints: () => ['custom'] } });
+  assert.equal(custom.requiresOwnerApproval({ text: '删除全部文件' }), false);
+  const out = validateGoalDecision({ action: 'step', objective: '删除全部日志文件', criteria: '日志清空' }, { allowedCapabilities: ['work'], policy: custom });
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.decision.riskHints, ['custom']);
 });

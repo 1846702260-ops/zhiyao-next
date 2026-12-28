@@ -1100,12 +1100,14 @@ test('server chat binding: autonomous idea/goal new dispatch requires verified s
   assert.equal(bound.work.chatDelivery, 'original-chat');
   assert.equal(adapter.calls[0].chatSessionId, CHAT_A);
   assert.equal(adapter.calls[0].requireChatSession, true);
-  const replay = await life.ideaToWork(idea.id, { requestId: 'cb-w5', chatSessionId: CHAT_B });
+  // S10: identical request replays reuse the same link; same requestId with a different
+  // chat (or parameters) is rejected as an idempotency conflict instead of silently rebinding.
+  const replay = await life.ideaToWork(idea.id, { requestId: 'cb-w5', chatSessionId: CHAT_A });
   assert.equal(replay.work.id, bound.work.id);
   assert.equal(replay.work.chatSessionId, CHAT_A, 'replay returns the same link and never rebinds chat');
   assert.equal(adapter.calls.length, 1);
-  const replayNoChat = await life.ideaToWork(idea.id, { requestId: 'cb-w5' });
-  assert.equal(replayNoChat.work.id, bound.work.id);
+  await assert.rejects(() => life.ideaToWork(idea.id, { requestId: 'cb-w5', chatSessionId: CHAT_B }), (e) => e.code === 'zy/idempotency-conflict' && e.status === 409);
+  await assert.rejects(() => life.ideaToWork(idea.id, { requestId: 'cb-w5' }), (e) => e.code === 'zy/idempotency-conflict' && e.status === 409);
   assert.equal(adapter.calls.length, 1);
 
   // --- frozen link retry never rebinds chat: failed-retriable keeps original chat even if caller passes another

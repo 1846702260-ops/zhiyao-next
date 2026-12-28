@@ -71,24 +71,26 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('开启目标自主推进？'),
+          title: Text(context.l10n.zyGoalAutonomyEnableTitle),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${goal.title}\n开启后，知遥会按授权范围调用原生 Work 逐步推进，消耗已授权的模型与任务额度；涉及发送、购买、账户或删除等操作仍需主人确认。'),
+              Text(goal.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(context.l10n.zyGoalAutonomyEnableBody),
               const SizedBox(height: 8),
               CheckboxListTile(
                 key: const ValueKey('home-goal-autonomy-autocomplete'),
                 contentPadding: EdgeInsets.zero,
                 value: autoComplete,
                 onChanged: (value) => setDialogState(() => autoComplete = value == true),
-                title: const Text('允许普通目标自动完成'),
-                subtitle: const Text('仅当全部步骤都由原生结果核验且验收标准已记录；重要目标始终等你确认'),
+                title: Text(context.l10n.zyGoalAutonomyAutoComplete),
+                subtitle: Text(context.l10n.zyGoalAutonomyAutoCompleteHint),
               ),
             ]),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-            FilledButton(key: const ValueKey('home-goal-autonomy-enable-confirm'), onPressed: () => Navigator.pop(ctx, true), child: const Text('开启自主')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.l10n.zyGoalAutonomyCancel)),
+            FilledButton(key: const ValueKey('home-goal-autonomy-enable-confirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(context.l10n.zyGoalAutonomyEnableConfirm)),
           ],
         ),
       ),
@@ -102,11 +104,15 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('撤回自主授权？'),
-        content: Text('${goal.title}\n将停止自主推进并请求取消在途的原生任务，之后不会自动派发新工作；已产生的真实结果仍会如实记录。'),
+        title: Text(context.l10n.zyGoalAutonomyRevokeTitle),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(goal.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Text(context.l10n.zyGoalAutonomyRevokeBody),
+        ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(key: const ValueKey('home-goal-autonomy-revoke-confirm'), onPressed: () => Navigator.pop(ctx, true), child: const Text('撤回授权')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.l10n.zyGoalAutonomyCancel)),
+          FilledButton(key: const ValueKey('home-goal-autonomy-revoke-confirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(context.l10n.zyGoalAutonomyRevokeConfirm)),
         ],
       ),
     );
@@ -127,12 +133,11 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       );
       if (!mounted) return;
       showZySnack(context, switch (action) {
-        'enable' => '已开启自主推进',
-        'pause' => '已暂停自主推进',
-        'resume' => '已恢复自主推进',
-        'revoke' => '已撤回自主授权，在途任务已请求取消',
-        'disable' => '已关闭自主推进',
-        _ => '已更新自主推进',
+        'enable' => l.zyGoalAutonomyEnabled,
+        'pause' => l.zyGoalAutonomyPaused,
+        'resume' => l.zyGoalAutonomyResumed,
+        'revoke' => l.zyGoalAutonomyRevoked,
+        _ => l.zyGoalAutonomyUpdated,
       });
     } catch (error) {
       if (!mounted) return;
@@ -309,22 +314,23 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
   }
 }
 
-String? _zyAutonomyLabel(ZyGoal goal) {
+String? _zyAutonomyLabel(L10n l, ZyGoal goal) {
   switch (goal.autonomyState) {
     case 'idle':
     case 'planning':
     case 'running':
-      return goal.autonomyEnabled ? '自主推进中' : null;
+    case 'verifying':
+      return goal.autonomyEnabled ? l.zyGoalAutonomyTagRunning : null;
     case 'waiting':
-      return '自主等待中';
+      return l.zyGoalAutonomyTagWaiting;
     case 'needs_owner':
-      return goal.autonomyBlockedReason == 'owner-confirm-required' ? '待主人确认' : '待主人处理';
+      return goal.autonomyBlockedReason == 'owner-confirm-required' ? l.zyGoalAutonomyTagNeedsConfirm : l.zyGoalAutonomyTagNeedsOwner;
     case 'blocked':
-      return '自主受阻';
+      return l.zyGoalAutonomyTagBlocked;
     case 'paused':
-      return '自主已暂停';
+      return l.zyGoalAutonomyTagPaused;
     case 'revoked':
-      return '自主已撤回';
+      return l.zyGoalAutonomyTagRevoked;
     default:
       return null;
   }
@@ -362,7 +368,7 @@ class _GoalRow extends StatelessWidget {
     final colors = DshColors.of(context);
     final done = goal.phase == 'completed';
     final paused = goal.phase == 'paused';
-    final autonomyLabel = _zyAutonomyLabel(goal);
+    final autonomyLabel = _zyAutonomyLabel(l, goal);
     return Column(
       key: ValueKey('zy-goal-item-${goal.id}'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -494,26 +500,26 @@ class _GoalRow extends StatelessWidget {
                               if (!goal.autonomyEnabled)
                                 _GoalAction(
                                   key: ValueKey('home-goal-autonomy-enable-${goal.id}'),
-                                  label: '开启自主',
+                                  label: l.zyGoalAutonomyEnable,
                                   onPressed: busy ? null : onAutonomyEnable,
                                 )
                               else ...[
                                 if (goal.autonomyState == 'paused')
                                   _GoalAction(
                                     key: ValueKey('home-goal-autonomy-resume-${goal.id}'),
-                                    label: '恢复自主',
+                                    label: l.zyGoalAutonomyResume,
                                     onPressed: busy ? null : onAutonomyResume,
                                   )
-                                else if (!['needs_owner', 'revoked', 'disabled', 'completed'].contains(goal.autonomyState))
+                                else if (!['needs_owner', 'revoked', 'disabled', 'completed', 'verifying'].contains(goal.autonomyState))
                                   _GoalAction(
                                     key: ValueKey('home-goal-autonomy-pause-${goal.id}'),
-                                    label: '暂停自主',
+                                    label: l.zyGoalAutonomyPause,
                                     onPressed: busy ? null : onAutonomyPause,
                                   ),
                                 if (goal.autonomyState != 'revoked')
                                   _GoalAction(
                                     key: ValueKey('home-goal-autonomy-revoke-${goal.id}'),
-                                    label: '撤回授权',
+                                    label: l.zyGoalAutonomyRevoke,
                                     onPressed: busy ? null : onAutonomyRevoke,
                                   ),
                               ],
