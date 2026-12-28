@@ -106,6 +106,63 @@ MuseTaskStatus? _status(String? value) => switch (value) {
   _ => null,
 };
 
+/// Deterministic native execution receipt attached to an original Chat
+/// session by the D-side bridge. `verified` means the host verified the
+/// execution evidence; it is NOT a model review, and delivery is not an
+/// assistant message.
+class MuseReceiptStep {
+  const MuseReceiptStep({this.proof, this.expect, this.status, this.finding, this.refs = const []});
+  final String? proof;
+  final String? expect;
+  final String? status;
+  final String? finding;
+  final List<int> refs;
+}
+
+class MuseTaskReceipt {
+  const MuseTaskReceipt({
+    required this.state,
+    required this.verified,
+    this.summary,
+    this.message,
+    this.stopReason,
+    this.reviewMode,
+    this.reviewBlockedReason,
+    this.reviewBlockedMessage,
+    this.reviewId,
+    this.eventSeq,
+    this.at,
+    this.verificationLevel,
+    this.planVerified,
+    this.needsConclusion = false,
+    this.planSteps = const [],
+    this.resultRefLink,
+    this.resultRefWorkSessionId,
+    this.recoveredFromNativeLog = false,
+  });
+
+  static const states = {'verified', 'completed', 'failed', 'unverified', 'incomplete'};
+
+  final String state;
+  final bool verified;
+  final String? summary;
+  final String? message;
+  final String? stopReason;
+  final String? reviewMode;
+  final String? reviewBlockedReason;
+  final String? reviewBlockedMessage;
+  final String? reviewId;
+  final int? eventSeq;
+  final String? at;
+  final String? verificationLevel;
+  final bool? planVerified;
+  final bool needsConclusion;
+  final List<MuseReceiptStep> planSteps;
+  final String? resultRefLink;
+  final String? resultRefWorkSessionId;
+  final bool recoveredFromNativeLog;
+}
+
 /// A validated view of one bridge task. Only fields E actually needs are kept.
 class MuseTask {
   const MuseTask({
@@ -126,6 +183,17 @@ class MuseTask {
     this.nativeTurn,
     this.nativeEndSeq,
     this.nativeRunning,
+    this.originChatMessageId,
+    this.stateSeq,
+    this.controlState,
+    this.reviewState,
+    this.deliveredMessageId,
+    this.reviewBlockedReason,
+    this.reviewBlockedMessage,
+    this.reviewMode,
+    this.receipt,
+    this.receiptEventSeq,
+    this.createdAtMs,
   });
 
   final BrowserState? browser;
@@ -156,6 +224,76 @@ class MuseTask {
   final int? nativeEndSeq;
   final bool? nativeRunning;
 
+  /// Optional D-side chat-control-native fields (all additive). Older hosts
+  /// omit them; never infer an anchor or review state when absent.
+  final String? originChatMessageId;
+  final int? stateSeq;
+  final String? controlState;
+  final String? reviewState;
+  final String? deliveredMessageId;
+  final String? reviewBlockedReason;
+  final String? reviewBlockedMessage;
+  final String? reviewMode;
+  final MuseTaskReceipt? receipt;
+  final int? receiptEventSeq;
+  final int? createdAtMs;
+
+  /// Merge a native `plugin:dsh-go-bridge/task-receipt` event into this DTO.
+  /// Same taskId/reviewId stays one card; an older event never regresses a
+  /// newer receipt sequence.
+  MuseTask withReceiptEvent(MuseTaskReceipt event) {
+    final existing = receipt;
+    // A delivered model review is already the final Chat answer; a later or
+    // re-read deterministic receipt must never overwrite or hide it.
+    if (reviewState == 'delivered' && reviewMode == 'model' && event.reviewMode != 'model') {
+      return this;
+    }
+    if (existing?.eventSeq != null && event.eventSeq != null && event.eventSeq! < existing!.eventSeq!) {
+      return this;
+    }
+    if (existing?.eventSeq != null && event.eventSeq == null) return this;
+    final nextReviewId = event.reviewId;
+    final existingId = existing?.reviewId;
+    if (existingId != null && nextReviewId != null && existingId != nextReviewId && existing?.eventSeq != null) {
+      return this;
+    }
+    return MuseTask(
+      taskId: taskId,
+      requestId: requestId,
+      chatSessionId: chatSessionId,
+      goal: goal,
+      status: status,
+      outcome: outcome,
+      detail: detail,
+      workSessionId: workSessionId,
+      workLink: workLink,
+      workCreated: workCreated,
+      summary: summary,
+      pendingApproval: pendingApproval,
+      control: control,
+      browser: browser,
+      nativeTurn: nativeTurn,
+      nativeEndSeq: nativeEndSeq,
+      nativeRunning: nativeRunning,
+      originChatMessageId: originChatMessageId,
+      stateSeq: stateSeq,
+      controlState: controlState,
+      reviewState: reviewState ??
+          (event.eventSeq != null
+              ? 'delivered'
+              : event.state == 'failed'
+              ? 'failed'
+              : reviewState),
+      deliveredMessageId: deliveredMessageId,
+      reviewBlockedReason: reviewBlockedReason ?? event.reviewBlockedReason,
+      reviewBlockedMessage: reviewBlockedMessage ?? event.reviewBlockedMessage,
+      reviewMode: reviewMode ?? event.reviewMode,
+      receipt: event,
+      receiptEventSeq: event.eventSeq ?? receiptEventSeq,
+      createdAtMs: createdAtMs,
+    );
+  }
+
   bool get isTerminal =>
       status == MuseTaskStatus.completed || status == MuseTaskStatus.failed;
 }
@@ -164,6 +302,92 @@ final _requestId = RegExp(r'^[A-Za-z0-9_-]{8,128}$');
 final _sessionId = RegExp(r'^[ -~]{1,200}$');
 final _taskId = RegExp(r'^muse-[A-Za-z0-9_-]{1,64}$');
 const _maxBody = 256 * 1024;
+
+/// Native plugin record type written by the D bridge for deterministic
+/// execution receipts (`plugin:dsh-go-bridge/task-receipt`).
+const taskReceiptEventType = 'plugin:dsh-go-bridge/task-receipt';
+
+String? _boundedText(Object? value, {int max = 4000}) =>
+    value is String && value.isNotEmpty ? (value.length > max ? value.substring(0, max) : value) : null;
+
+List<MuseReceiptStep> _receiptSteps(Object? raw) {
+  if (raw is! List) return const [];
+  final out = <MuseReceiptStep>[];
+  for (final item in raw.take(20)) {
+    if (item is! Map) continue;
+    final refs = <int>[];
+    final rawRefs = item['refs'];
+    if (rawRefs is List) {
+      for (final r in rawRefs.take(20)) {
+        if (r is int) refs.add(r);
+      }
+    }
+    out.add(MuseReceiptStep(
+      proof: _boundedText(item['proof'], max: 40),
+      expect: _boundedText(item['expect'], max: 300),
+      status: _boundedText(item['status'], max: 60),
+      finding: _boundedText(item['finding'], max: 600),
+      refs: refs,
+    ));
+  }
+  return out;
+}
+
+MuseTaskReceipt? _receiptFromMap(
+  Map receipt, {
+  String? reviewMode,
+  String? reviewBlockedReason,
+  String? reviewBlockedMessage,
+  String? reviewId,
+  int? eventSeq,
+  Object? verificationRaw,
+  Object? planRaw,
+  Object? resultRefRaw,
+  bool recoveredFromNativeLog = false,
+}) {
+  final state = receipt['state'];
+  if (state is! String || !MuseTaskReceipt.states.contains(state)) return null;
+  final verification = verificationRaw is Map ? verificationRaw : receipt['verification'];
+  final plan = planRaw is Map ? planRaw : receipt['plan'];
+  final resultRef = resultRefRaw is Map ? resultRefRaw : receipt['resultRef'];
+  return MuseTaskReceipt(
+    state: state,
+    verified: receipt['verified'] == true,
+    summary: _boundedText(receipt['summary']),
+    message: _boundedText(receipt['message']),
+    stopReason: _boundedText(receipt['stopReason'], max: 120),
+    reviewMode: reviewMode ?? _boundedText(receipt['reviewMode'], max: 40),
+    reviewBlockedReason: reviewBlockedReason ?? _boundedText(receipt['reviewBlockedReason'], max: 120),
+    reviewBlockedMessage: reviewBlockedMessage ?? _boundedText(receipt['reviewBlockedMessage']),
+    reviewId: reviewId ?? _boundedText(receipt['reviewId'], max: 120),
+    eventSeq: eventSeq,
+    at: _boundedText(receipt['at'], max: 80),
+    verificationLevel: verification is Map ? _boundedText(verification['level'], max: 60) : null,
+    planVerified: verification is Map && verification['planVerified'] is bool ? verification['planVerified'] as bool : null,
+    needsConclusion: verification is Map && verification['needsConclusion'] == true,
+    planSteps: plan is Map ? _receiptSteps(plan['steps']) : const [],
+    resultRefLink: resultRef is Map ? _boundedText(resultRef['link'], max: 300) : null,
+    resultRefWorkSessionId: resultRef is Map ? _boundedText(resultRef['workSessionId'], max: 200) : null,
+    recoveredFromNativeLog: recoveredFromNativeLog || receipt['recoveredFromNativeLog'] == true,
+  );
+}
+
+MuseTaskReceipt? parseTaskReceiptEvent(Object? data, {int? eventSeq}) {
+  if (data is! Map) return null;
+  final map = Map<String, dynamic>.from(data);
+  if (map['v'] != 1 || map['kind'] != 'task-receipt') return null;
+  return _receiptFromMap(
+    map,
+    reviewMode: _boundedText(map['reviewMode'], max: 40),
+    reviewBlockedReason: _boundedText(map['reviewBlockedReason'], max: 120),
+    reviewBlockedMessage: _boundedText(map['reviewBlockedMessage']),
+    reviewId: _boundedText(map['reviewId'], max: 120),
+    eventSeq: eventSeq,
+    verificationRaw: map['verification'],
+    planRaw: map['plan'],
+    resultRefRaw: map['resultRef'],
+  );
+}
 
 Object? _jsonBody(List<int> bytes) {
   if (bytes.length > _maxBody) throw const FormatException('too large');
@@ -292,6 +516,54 @@ MuseTask _task(Map<String, dynamic> map) {
     nativeEndSeq = endSeq as int?;
     nativeRunning = running as bool?;
   }
+  const controlStates = {
+    'submitted',
+    'accepted',
+    'running',
+    'waiting_user',
+    'verifying',
+    'completed',
+    'failed',
+    'stopped',
+  };
+  const reviewStates = {'waiting', 'pending', 'queued', 'blocked', 'unconfirmed', 'failed', 'delivered'};
+  final rawOrigin = map['originChatMessageId'];
+  final originChatMessageId = rawOrigin is String && rawOrigin.isNotEmpty && rawOrigin.length <= 200
+      ? rawOrigin
+      : null;
+  final rawSeq = map['stateSeq'];
+  final stateSeq = rawSeq is int && rawSeq >= 0 ? rawSeq : null;
+  final rawControlState = map['controlState'];
+  final controlState = rawControlState is String && controlStates.contains(rawControlState) ? rawControlState : null;
+  final rawReviewState = map['reviewState'];
+  final reviewState = rawReviewState is String && reviewStates.contains(rawReviewState) ? rawReviewState : null;
+  final rawDelivered = map['deliveredMessageId'];
+  final deliveredMessageId = rawDelivered is String && rawDelivered.isNotEmpty ? rawDelivered : null;
+  final rawControlMap = rawControl is Map ? rawControl : null;
+  final rawBlocked = map['reviewBlockedReason'] ?? rawControlMap?['reviewBlockedReason'];
+  final reviewBlockedReason = rawBlocked is String && rawBlocked.isNotEmpty && rawBlocked.length <= 200
+      ? rawBlocked
+      : null;
+  final reviewBlockedMessage = _boundedText(map['reviewBlockedMessage'] ?? rawControlMap?['reviewBlockedMessage']);
+  final reviewMode = _boundedText(map['reviewMode'] ?? rawControlMap?['reviewMode'], max: 40);
+  final rawReceiptSeq = map['receiptEventSeq'];
+  final receiptEventSeq = rawReceiptSeq is int && rawReceiptSeq >= 0 ? rawReceiptSeq : null;
+  final rawCreatedAt = map['createdAtMs'];
+  final createdAtMs = rawCreatedAt is int && rawCreatedAt > 0 ? rawCreatedAt : null;
+  MuseTaskReceipt? taskReceipt;
+  if (receipt is Map) {
+    taskReceipt = _receiptFromMap(
+      Map<String, dynamic>.from(receipt),
+      reviewMode: reviewMode,
+      reviewBlockedReason: reviewBlockedReason,
+      reviewBlockedMessage: reviewBlockedMessage,
+      reviewId: _boundedText(map['reviewId'] ?? receipt['reviewId'], max: 120),
+      eventSeq: receiptEventSeq,
+      verificationRaw: receipt['verification'] ?? map['verification'],
+      planRaw: receipt['plan'] ?? map['plan'],
+      resultRefRaw: receipt['resultRef'] ?? map['resultRef'],
+    );
+  }
   return MuseTask(
     taskId: taskId,
     requestId: requestId,
@@ -310,6 +582,17 @@ MuseTask _task(Map<String, dynamic> map) {
     nativeTurn: nativeTurn,
     nativeEndSeq: nativeEndSeq,
     nativeRunning: nativeRunning,
+    originChatMessageId: originChatMessageId,
+    stateSeq: stateSeq,
+    controlState: controlState,
+    reviewState: reviewState,
+    deliveredMessageId: deliveredMessageId,
+    reviewBlockedReason: reviewBlockedReason,
+    reviewBlockedMessage: reviewBlockedMessage,
+    reviewMode: reviewMode,
+    receipt: taskReceipt,
+    receiptEventSeq: receiptEventSeq,
+    createdAtMs: createdAtMs,
   );
 }
 
@@ -585,7 +868,7 @@ class _LegacyTaskCardState extends ConsumerState<_LegacyTaskCard> with WidgetsBi
           OutlinedButton.icon(
             key: const ValueKey('muse-open-work'),
             onPressed: () {
-              final target = task.workSessionId;
+              final target = task.workSessionId ?? task.receipt?.resultRefWorkSessionId;
               if (target != null && target.isNotEmpty) openMuseWork(ref, target);
             },
             icon: const Icon(Icons.open_in_new, size: 16),
@@ -608,10 +891,35 @@ class _ControlTaskCard extends ConsumerWidget {
   Future<void> _showDetails(BuildContext context, L10n l) {
     final task = this.task;
     final selection = task?.control;
+    final receipt = task?.receipt;
     final lines = <String>[
       if (selection?.provider != null && selection?.model != null)
         '${l.activityModel} · ${selection!.provider}/${selection.model}'
             '${selection.reasoningEffort == null ? '' : ' · ${selection.reasoningEffort}'}',
+      if (task != null) 'Task · ${task.taskId}',
+      if (task?.workSessionId != null) 'Work · ${task!.workSessionId}',
+      if (task?.stateSeq != null) 'stateSeq · ${task!.stateSeq}',
+      if (task?.reviewState != null) 'reviewState · ${task!.reviewState}',
+      if (task?.reviewMode != null) 'reviewMode · ${task!.reviewMode}',
+      if (receipt != null) ...<String>[
+        '回执 · ${receipt.state}${receipt.verified ? ' · verified' : ' · unverified'}'
+            '${receipt.eventSeq == null ? '' : ' · seq ${receipt.eventSeq}'}'
+            '${receipt.recoveredFromNativeLog ? ' · 原生日志恢复' : ''}',
+        if (receipt.verificationLevel != null)
+          '核实等级 · ${receipt.verificationLevel}'
+              '${receipt.planVerified == true ? ' · planVerified' : ''}'
+              '${receipt.needsConclusion ? ' · 待核（缺完整结论）' : ''}',
+        if ((receipt.summary ?? '').trim().isNotEmpty) '摘要 · ${receipt.summary!.trim()}',
+        if ((receipt.message ?? '').trim().isNotEmpty) '说明 · ${receipt.message!.trim()}',
+        if (receipt.planSteps.isNotEmpty)
+          '计划步骤 ·\n${receipt.planSteps.indexed.map((e) => '  ${e.$1 + 1}. [${e.$2.status ?? '-'}] ${e.$2.expect ?? ''}'
+              '${e.$2.finding == null ? '' : '\n     发现：${e.$2.finding}'}'
+              '${e.$2.refs.isEmpty ? '' : ' ${e.$2.refs.map((r) => '[$r]').join(' ')}'}').join('\n')}',
+        if (receipt.resultRefLink != null) '原生 Work 链接 · ${receipt.resultRefLink}',
+        if (receipt.reviewBlockedReason != null)
+          '未做模型复核 · ${receipt.reviewBlockedReason}'
+              '${receipt.reviewBlockedMessage == null ? '' : '（${receipt.reviewBlockedMessage}）'}',
+      ],
     ];
     return showDialog<void>(
       context: context,
@@ -640,11 +948,52 @@ class _ControlTaskCard extends ConsumerWidget {
         task.nativeRunning == true &&
         task.nativeEndSeq == null &&
         !task.isTerminal;
+    final review = task?.reviewState ?? task?.control?.review;
+    final blockedNote = task != null && review == 'blocked' && (task.reviewBlockedMessage == null && task.receipt == null)
+        ? 'Chat 未收到最终回报${task.reviewBlockedReason == null ? '' : '（${task.reviewBlockedReason}）'}'
+        : null;
+    final receipt = task?.receipt;
+    String? resultLine;
+    String? verifyLine;
+    if (task != null && receipt != null) {
+      final text = (receipt.summary ?? '').trim().isNotEmpty
+          ? receipt.summary!.trim()
+          : (receipt.message ?? '').trim();
+      if (text.isNotEmpty) resultLine = text;
+      final mode = receipt.reviewMode ?? task.reviewMode;
+      if (mode == 'model' && review == 'delivered') {
+        verifyLine = '已模型复核并送达原对话';
+      } else if (receipt.state == 'failed') {
+        verifyLine = '执行失败回执（失败不是成功）';
+      } else if (receipt.needsConclusion) {
+        verifyLine = '待核：未取得可交付的完整结论（原生回执已投递，非模型复核）';
+      } else if (receipt.state == 'incomplete') {
+        verifyLine = '回执不完整，未完成核验';
+      } else if (receipt.verified) {
+        verifyLine = '已核验执行回执（原生回传，非模型复核）';
+      } else {
+        verifyLine = '执行回执：${receipt.state}（未核验，非模型复核）';
+      }
+      if (receipt.recoveredFromNativeLog) {
+        verifyLine = '$verifyLine · 已从原生日志恢复';
+      }
+      final blocked = receipt.reviewBlockedReason ?? task.reviewBlockedReason;
+      if (blocked != null && mode != 'model') {
+        verifyLine = '$verifyLine · 未做模型复核（$blocked）';
+      }
+    } else if (task != null && review == 'blocked') {
+      final reason = task.reviewBlockedMessage ?? task.reviewBlockedReason;
+      resultLine = null;
+      verifyLine = 'Chat 未收到最终回报${reason == null ? '' : '（$reason）'}';
+    }
     return _TaskFrame(
       task: task,
       control: true,
       loading: task == null,
       failed: false,
+      note: blockedNote,
+      resultLine: resultLine,
+      verifyLine: verifyLine,
       actions: [
         if (task != null && task.browser != null)
           OutlinedButton.icon(
@@ -667,7 +1016,7 @@ class _ControlTaskCard extends ConsumerWidget {
           OutlinedButton.icon(
             key: const ValueKey('muse-open-work'),
             onPressed: () {
-              final target = task.workSessionId;
+              final target = task.workSessionId ?? task.receipt?.resultRefWorkSessionId;
               if (target != null && target.isNotEmpty) openMuseWork(ref, target);
             },
             icon: const Icon(Icons.open_in_new, size: 16),
@@ -719,11 +1068,17 @@ class _TaskFrame extends StatelessWidget {
     required this.loading,
     required this.failed,
     required this.actions,
+    this.note,
+    this.resultLine,
+    this.verifyLine,
   });
   final MuseTask? task;
   final bool control;
   final bool loading;
   final bool failed;
+  final String? note;
+  final String? resultLine;
+  final String? verifyLine;
   final List<Widget> actions;
 
   @override
@@ -759,6 +1114,24 @@ class _TaskFrame extends StatelessWidget {
             if (task == null && loading)
               Text(l.musePending, style: TextStyle(color: colors.onSurfaceVariant)),
             if (failed) Text(l.museOffline),
+            if (note != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(note!, style: TextStyle(color: colors.error)),
+              ),
+            if (resultLine != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: SelectableText(resultLine!),
+              ),
+            if (verifyLine != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  verifyLine!,
+                  style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+                ),
+              ),
             if (!control && task?.summary != null) SelectableText(task!.summary!),
             if (!control && task?.detail != null) SelectableText(task!.detail!),
             const SizedBox(height: 6),

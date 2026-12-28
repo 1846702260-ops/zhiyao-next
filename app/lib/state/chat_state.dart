@@ -1041,6 +1041,12 @@ class ChatController extends Notifier<ChatState> {
               _activateInteraction();
             } else if (changed) {
               _schedule();
+            } else if (event is UnknownEvent && event.type == 'plugin:dsh-go-bridge/task-receipt') {
+              // A native execution receipt does not change transcript items,
+              // but its arrival is a real projection notification: publish a
+              // state update so the Chat screen refreshes task/receipt cards
+              // without waiting for the next message or a poll window.
+              _schedule();
             }
           },
           onError: (Object e, StackTrace stack) {

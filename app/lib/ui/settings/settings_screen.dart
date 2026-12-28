@@ -101,7 +101,7 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final settings = ref.watch(settingsProvider);
+    final foldTurns = ref.watch(settingsProvider.select((s) => s.foldCompletedTurns));
     final runtime = ref.watch(localRuntimeProvider);
     final engine = EngineStatusView.of(runtime);
     final colors = DshColors.of(context);
@@ -269,7 +269,7 @@ class SettingsScreen extends ConsumerWidget {
               icon: AppIcons.foldTurns,
               tint: SettingsHues.appearance,
               spot: Spots.foldTurns,
-              value: settings.foldCompletedTurns,
+              value: foldTurns,
               onChanged: (v) => unawaited(notifier.setFoldCompletedTurns(v)),
             ),
             if (slim.shows(SlimFeature.pets)) const PetEntryTile(tint: SettingsHues.appearance),
@@ -460,7 +460,7 @@ class _SettingsOverviewState extends ConsumerState<SettingsOverview> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final account = ref.watch(accountProvider);
-    final settings = ref.watch(settingsProvider);
+    final (hasApiKey, apiKey) = ref.watch(settingsProvider.select((s) => (s.hasApiKey, s.apiKey)));
     final balance = ref.watch(balanceProvider);
     final wallets = ref.watch(accountWalletBalanceProvider);
     final runtime = ref.watch(localRuntimeProvider);
@@ -501,14 +501,14 @@ class _SettingsOverviewState extends ConsumerState<SettingsOverview> {
         subtitle = [l10n.commonRemoteHost, link.label].join(' · ');
         warn = link.tone == StatusTone.error || link.tone == StatusTone.warn;
         hostLink = link.label;
-      case _ when settings.hasApiKey:
+      case _ when hasApiKey:
         leading = const OverviewGlyph(AppIcons.apiKey);
         title = l10n.hubSettingsApiKey;
         if (balance.status == BalanceStatus.invalidKey) {
           subtitle = l10n.hubSettingsInvalidKey;
           warn = true;
         } else {
-          subtitle = balanceLine ?? maskApiKey(settings.apiKey);
+          subtitle = balanceLine ?? maskApiKey(apiKey);
           mono = balanceLine == null;
           warn = low;
         }
