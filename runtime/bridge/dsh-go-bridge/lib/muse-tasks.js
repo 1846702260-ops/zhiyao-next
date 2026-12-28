@@ -427,6 +427,19 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
       const doc = await ensure();
       return structuredClone(doc.tasks);
     },
+    // Only clone rows belonging to this native session. Keep the same
+    // durable index and row identity; do not copy unrelated history on an
+    // ordinary Chat/Work event.
+    async byChatSession(sessionId) {
+      if(typeof sessionId!=='string'||!sessionId)return [];
+      const doc=await ensure();
+      return structuredClone(doc.tasks.filter(task=>task.chat?.sessionId===sessionId));
+    },
+    async byWorkSession(sessionId) {
+      if(typeof sessionId!=='string'||!sessionId)return [];
+      const doc=await ensure();
+      return structuredClone(doc.tasks.filter(task=>task.work?.sessionId===sessionId));
+    },
     async byId(taskId) {
       const doc = await ensure();
       const found = doc.tasks.find((task) => task.taskId === taskId);
@@ -1645,7 +1658,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
    * call. If native history and an idle live queue prove no pending delivery,
    * recover the exact Work receipt through the existing durable receipt path. */
   async function reconcileChatReviews(chatSessionId) {
-    const rows=(await index.list()).filter(r=>r&&(r.research||r.standardWork)&&r.chat?.sessionId===chatSessionId&&['pending','queued','unconfirmed','delivered'].includes(r.review));
+    const rows=(await index.byChatSession(chatSessionId)).filter(r=>r&&(r.research||r.standardWork)&&['pending','queued','unconfirmed','delivered'].includes(r.review));
     // The common Chat path has no outstanding review: avoid history I/O at
     // every new turn merely because older delivered rows are retained.
     if(!rows.some(r=>r.review!=='delivered'))return {checked:0,delivered:0,readmitted:0};
@@ -1738,8 +1751,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     let retried = 0;
     const reconciled = { checked: 0, delivered: 0, readmitted: 0 };
     try {
-      const matches = r => !chatSessionId || r.chat?.sessionId===chatSessionId;
-      const rows = (await index.list()).filter(matches);
+      const scopedRows=()=>chatSessionId===null?index.list():index.byChatSession(chatSessionId);
+      const rows=await scopedRows();
+      if(!rows.length)return {checked:retried,reconciled};
       await reconcileRecoveryAttempts(rows);
       const chatIds = [...new Set(rows.filter((r) => r && (r.research || r.standardWork) && ['pending', 'queued', 'unconfirmed'].includes(r.review)).map((r) => r.chat?.sessionId).filter(Boolean))];
       for (const cid of chatIds) {
@@ -1748,7 +1762,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           reconciled.checked += r.checked; reconciled.delivered += r.delivered; reconciled.readmitted += r.readmitted;
         } catch { /* next retry */ }
       }
-        const freshRows = (await index.list()).filter(matches);
+      const freshRows=await scopedRows();
       for (const workSessionId of pendingReviewWorkSessions(freshRows)) {
         retried += 1;
         try { await reviewEnd(workSessionId); } catch { /* retry next startup/turn */ }

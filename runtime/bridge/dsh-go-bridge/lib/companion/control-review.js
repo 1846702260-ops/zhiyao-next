@@ -302,7 +302,7 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
     bump(row);
     return true;
   });
-  const freshRow = async (key) => (await index.list()).find((r) => r.key === key) ?? null;
+  const freshRow = async (key) => (typeof index.get==='function'?await index.get(key):(await index.list()).find(r=>r.key===key))??null;
 
   async function markReceiptDelivered({ row, receiptState, data, reviewId, seq, stamp, blockedReason = null, recovered = false }) {
     return index.mutate((doc) => {
@@ -660,12 +660,23 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
   }
 
   async function onEnd(sessionId) {
-    const rows = (await index.list()).filter(r=>r.research || r.standardWork);
-    for (const row of rows) {
-      if (row.work.sessionId !== sessionId) continue;
-      if (!needsReviewOutcome(row)) continue;
-      try { await reviewOne(row); } catch { /* stay pending for next retry */ }
+    const scoped=typeof index.byWorkSession==='function'?await index.byWorkSession(sessionId):
+      (await index.list()).filter(r=>r.work?.sessionId===sessionId);
+    const deferredChatSessionIds=new Set();
+    for (const row of scoped) {
+      if (!(row.research||row.standardWork)||!needsReviewOutcome(row)) continue;
+      try {
+        const outcome=await reviewOne(row);
+        // Work terminal delivery can fail while its original Chat is already
+        // idle (no next idle transition). Ask the same event-driven scoped
+        // retry once; a successfully queued notice is reconciled when Chat
+        // ends/attaches. Never send a second model review just to retry.
+        if (['inactive','blocked-inactive','not-terminal','plan-unavailable','unconfirmed','missing'].includes(outcome)||
+            outcome&&typeof outcome==='object'&&outcome.delivered===false)
+          deferredChatSessionIds.add(row.chat?.sessionId);
+      } catch { deferredChatSessionIds.add(row.chat?.sessionId); }
     }
+    return {deferredChatSessionIds:[...deferredChatSessionIds].filter(id=>typeof id==='string'&&id)};
   }
   // A pending row is durable BEFORE budget/followup. A parallel retry must
   // not treat an admission still running in this process as a crash.

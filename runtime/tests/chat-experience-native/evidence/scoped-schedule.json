@@ -1,0 +1,44 @@
+{
+  "checks": [
+    {
+      "name": "native schedule consent FIXTURE_CREATE_WORK 请十几秒后读取工作区 alpha.txt，把内容发回本对话，不要修改文件",
+      "ok": true
+    },
+    {
+      "name": "complex schedule persisted to original Chat",
+      "ok": true
+    },
+    {
+      "name": "complex Work is bound to exact native schedule occurrence and original Chat",
+      "ok": true
+    },
+    {
+      "name": "complex Work goal contains scoped scheduled prompt and no extra action",
+      "ok": true
+    },
+    {
+      "name": "actual independent native Work reads synthetic file exactly once",
+      "ok": true
+    },
+    {
+      "name": "complex original Chat natural or durable native result contains actual work data",
+      "ok": true
+    },
+    {
+      "name": "schedule remains one occurrence and one Work after state readback",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:43:49.037Z",
+  "synthetic": true,
+  "realClock": true,
+  "complex": {
+    "mode": "model",
+    "originalChatResult": true,
+    "workNativeResult": true,
+    "scheduleOccurrenceBound": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:44:15.053Z",
+  "syntheticModelRequestCount": 8
+}

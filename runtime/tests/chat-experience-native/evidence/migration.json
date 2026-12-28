@@ -1,0 +1,734 @@
+{
+  "checks": [
+    {
+      "name": "synthetic owner policy text size between 1 and 3KB",
+      "ok": true,
+      "detail": {
+        "bytes": 1928
+      }
+    },
+    {
+      "name": "real authenticated owner rule CAS saved",
+      "ok": true
+    },
+    {
+      "name": "stale policy CAS refused",
+      "ok": true
+    },
+    {
+      "name": "native same session restored after actual old-to-new host restart",
+      "ok": true
+    },
+    {
+      "name": "real owner changed current rule marker via CAS",
+      "ok": true
+    },
+    {
+      "name": "real owner clears latest private rule via CAS",
+      "ok": true
+    },
+    {
+      "name": "real current owner rule marker reaches physical model in each turn",
+      "ok": true
+    },
+    {
+      "name": "old host created five legacy persisted owner notices",
+      "ok": true
+    },
+    {
+      "name": "after restart only one current old marker, then latest replacement only one new marker, clearing yields none",
+      "ok": true,
+      "detail": {
+        "counts": [
+          {
+            "turn": 6,
+            "currentRule": "old",
+            "systemBytes": 2985,
+            "messagesBytes": 7593,
+            "totalJsonBytes": 64449,
+            "oldSystem": 0,
+            "newSystem": 0,
+            "oldMessages": 1,
+            "newMessages": 0
+          },
+          {
+            "turn": 7,
+            "currentRule": "old",
+            "systemBytes": 2985,
+            "messagesBytes": 8301,
+            "totalJsonBytes": 65156,
+            "oldSystem": 0,
+            "newSystem": 0,
+            "oldMessages": 1,
+            "newMessages": 0
+          },
+          {
+            "turn": 8,
+            "currentRule": "new",
+            "systemBytes": 2985,
+            "messagesBytes": 9009,
+            "totalJsonBytes": 65864,
+            "oldSystem": 0,
+            "newSystem": 0,
+            "oldMessages": 0,
+            "newMessages": 1
+          },
+          {
+            "turn": 9,
+            "currentRule": "new",
+            "systemBytes": 2985,
+            "messagesBytes": 9717,
+            "totalJsonBytes": 66572,
+            "oldSystem": 0,
+            "newSystem": 0,
+            "oldMessages": 0,
+            "newMessages": 1
+          },
+          {
+            "turn": 10,
+            "currentRule": "none",
+            "systemBytes": 2985,
+            "messagesBytes": 8308,
+            "totalJsonBytes": 65163,
+            "oldSystem": 0,
+            "newSystem": 0,
+            "oldMessages": 0,
+            "newMessages": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "all original historical user messages and original host notes preserved; exactly one single-node replacement per legacy note",
+      "ok": true
+    },
+    {
+      "name": "real manual Work receives latest rule exactly once",
+      "ok": true
+    },
+    {
+      "name": "two real assigned Work sessions receive latest rule exactly once, across native tool/reply steps",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:52:06.965Z",
+  "synthetic": true,
+  "hostReadyMs": 4587.48,
+  "fixedSyntheticFirstChunkMs": 130,
+  "fixedSyntheticChunkGapMs": 30,
+  "migration": {
+    "legacyNotes": 5,
+    "humanMessages": 5,
+    "replacements": 5,
+    "workerRequests": 4
+  },
+  "rules": {
+    "syntheticRuleBytes": 1928,
+    "turns": [
+      {
+        "turn": 1,
+        "currentRule": "old",
+        "systemBytes": 2985,
+        "messagesBytes": 5645,
+        "totalJsonBytes": 62501,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 1,
+        "newMessages": 0
+      },
+      {
+        "turn": 2,
+        "currentRule": "old",
+        "systemBytes": 2985,
+        "messagesBytes": 8269,
+        "totalJsonBytes": 65124,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 2,
+        "newMessages": 0
+      },
+      {
+        "turn": 3,
+        "currentRule": "old",
+        "systemBytes": 2985,
+        "messagesBytes": 10893,
+        "totalJsonBytes": 67748,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 3,
+        "newMessages": 0
+      },
+      {
+        "turn": 4,
+        "currentRule": "old",
+        "systemBytes": 2985,
+        "messagesBytes": 13517,
+        "totalJsonBytes": 70372,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 4,
+        "newMessages": 0
+      },
+      {
+        "turn": 5,
+        "currentRule": "old",
+        "systemBytes": 2985,
+        "messagesBytes": 16141,
+        "totalJsonBytes": 72996,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 5,
+        "newMessages": 0
+      },
+      {
+        "turn": 6,
+        "currentRule": "old",
+        "systemBytes": 2985,
+        "messagesBytes": 7593,
+        "totalJsonBytes": 64449,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 1,
+        "newMessages": 0
+      },
+      {
+        "turn": 7,
+        "currentRule": "old",
+        "systemBytes": 2985,
+        "messagesBytes": 8301,
+        "totalJsonBytes": 65156,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 1,
+        "newMessages": 0
+      },
+      {
+        "turn": 8,
+        "currentRule": "new",
+        "systemBytes": 2985,
+        "messagesBytes": 9009,
+        "totalJsonBytes": 65864,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      {
+        "turn": 9,
+        "currentRule": "new",
+        "systemBytes": 2985,
+        "messagesBytes": 9717,
+        "totalJsonBytes": 66572,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      {
+        "turn": 10,
+        "currentRule": "none",
+        "systemBytes": 2985,
+        "messagesBytes": 8308,
+        "totalJsonBytes": 65163,
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 0
+      }
+    ],
+    "oldMarkerAfterReplacement": [
+      1,
+      1,
+      0,
+      0,
+      0
+    ],
+    "historicalAccumulationObserved": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:52:23.604Z",
+  "syntheticModelRequestCount": 22,
+  "providerRequests": [
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_0",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 62501,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 5645,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 1,
+        "newMessages": 0
+      },
+      "firstTextMs": 133.71,
+      "totalMs": 194.69
+    },
+    {
+      "kind": "title",
+      "id": "PERF_PAIR_RULE_0",
+      "model": "deepseek-flash",
+      "thinkingType": "disabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 16040,
+      "systemBytes": 487,
+      "toolsBytes": 2,
+      "messagesBytes": 195,
+      "toolsCount": 0,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 0
+      },
+      "firstTextMs": 134.83,
+      "totalMs": 195.5
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_1",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 65124,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 8269,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 2,
+        "newMessages": 0
+      },
+      "firstTextMs": 131.54,
+      "totalMs": 192.65
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_2",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 67748,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 10893,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 3,
+        "newMessages": 0
+      },
+      "firstTextMs": 131.54,
+      "totalMs": 192.27
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_3",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 70372,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 13517,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 4,
+        "newMessages": 0
+      },
+      "firstTextMs": 131.64,
+      "totalMs": 191.59
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_4",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 72996,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 16141,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 5,
+        "newMessages": 0
+      },
+      "firstTextMs": 132.27,
+      "totalMs": 192.6
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_5",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 64449,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 7593,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 1,
+        "newMessages": 0
+      },
+      "firstTextMs": 131.76,
+      "totalMs": 191.48
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_6",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 65156,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 8301,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 1,
+        "newMessages": 0
+      },
+      "firstTextMs": 133.67,
+      "totalMs": 194.39
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_7",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 65864,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 9009,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": 131.24,
+      "totalMs": 192.05
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_8",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 66572,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 9717,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": 131.44,
+      "totalMs": 192.87
+    },
+    {
+      "kind": "simple",
+      "role": "chat",
+      "id": "PERF_PAIR_RULE_9",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 65163,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 8308,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 0
+      },
+      "firstTextMs": 131.8,
+      "totalMs": 192.54
+    },
+    {
+      "kind": "simple",
+      "role": "work",
+      "id": "PERF_PAIR_RULE_MANUAL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 62572,
+      "systemBytes": 8238,
+      "toolsBytes": 32207,
+      "messagesBytes": 6591,
+      "toolsCount": 33,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": 131.09,
+      "totalMs": 190.79
+    },
+    {
+      "kind": "title",
+      "id": "PERF_PAIR_RULE_MANUAL",
+      "model": "deepseek-flash",
+      "thinkingType": "disabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 16179,
+      "systemBytes": 487,
+      "toolsBytes": 2,
+      "messagesBytes": 200,
+      "toolsCount": 0,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 0
+      },
+      "firstTextMs": 130.24,
+      "totalMs": 189.98
+    },
+    {
+      "kind": "dispatch",
+      "role": "chat",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 62509,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 5654,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": null,
+      "totalMs": 131.44
+    },
+    {
+      "kind": "title",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "disabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 16071,
+      "systemBytes": 487,
+      "toolsBytes": 2,
+      "messagesBytes": 226,
+      "toolsCount": 0,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 0
+      },
+      "firstTextMs": 131.08,
+      "totalMs": 191.89
+    },
+    {
+      "kind": "ack",
+      "role": "chat",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 64771,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 7916,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": 131.35,
+      "totalMs": 191.31
+    },
+    {
+      "kind": "worker-tool",
+      "role": "beta-worker",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 63315,
+      "systemBytes": 8238,
+      "toolsBytes": 32207,
+      "messagesBytes": 7334,
+      "toolsCount": 33,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": null,
+      "totalMs": 251.3
+    },
+    {
+      "kind": "worker-tool",
+      "role": "alpha-worker",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 63316,
+      "systemBytes": 8238,
+      "toolsBytes": 32207,
+      "messagesBytes": 7335,
+      "toolsCount": 33,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": null,
+      "totalMs": 252.94
+    },
+    {
+      "kind": "worker-result",
+      "role": "beta-worker",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 65090,
+      "systemBytes": 8238,
+      "toolsBytes": 32207,
+      "messagesBytes": 9109,
+      "toolsCount": 33,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": 252.1,
+      "totalMs": 313.09
+    },
+    {
+      "kind": "worker-result",
+      "role": "alpha-worker",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 65094,
+      "systemBytes": 8238,
+      "toolsBytes": 32207,
+      "messagesBytes": 9113,
+      "toolsCount": 33,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 1
+      },
+      "firstTextMs": 251.23,
+      "totalMs": 312.87
+    },
+    {
+      "kind": "review",
+      "role": "chat",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 65505,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 8649,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 0
+      },
+      "firstTextMs": 131.64,
+      "totalMs": 192.79
+    },
+    {
+      "kind": "review",
+      "role": "chat",
+      "id": "PERF_PARALLEL",
+      "model": "deepseek-flash",
+      "thinkingType": "enabled",
+      "reasoningEffort": null,
+      "reasoningBudget": null,
+      "totalJsonBytes": 68633,
+      "systemBytes": 2985,
+      "toolsBytes": 38469,
+      "messagesBytes": 11777,
+      "toolsCount": 35,
+      "ruleCounts": {
+        "oldSystem": 0,
+        "newSystem": 0,
+        "oldMessages": 0,
+        "newMessages": 0
+      },
+      "firstTextMs": 131.04,
+      "totalMs": 191.26
+    }
+  ]
+}

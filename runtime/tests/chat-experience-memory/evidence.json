@@ -1,0 +1,2247 @@
+{
+  "schema": 1,
+  "candidate": "b26061e6c00901ea36b7c407d93aba5ad3657c32",
+  "nativeEngine": "0.3.0-rc.4",
+  "nativeMemos": "2.0.16-beta.1",
+  "syntheticLoopbackOnly": true,
+  "productionTouched": false,
+  "realSupplierRequests": 0,
+  "realFees": 0,
+  "defaultProductWarmupImplemented": false,
+  "releaseBlocker": false,
+  "decision": "Diagnostic only: do not add default warmup in this release. Current owner-defined memory configuration remains unchanged. Consider re-testing only if observed device cold start remains slow.",
+  "limits": [
+    "Sequential small samples on shared mini-host; no guarantee of general latency or boot delay.",
+    "Synthetic local HTTP model measures native path; real provider network and iPhone acceptance not measured.",
+    "Prewarm is conditional only where already-offline local memory and complete verified cache are present. No auto-download or config changes.",
+    "The boot check proves native ready before probe finishes, not absence of CPU contention."
+  ],
+  "fixedMemoryPerformance": {
+    "startedAtBJT": "2026-12-29T04:43:46+08:00",
+    "finishedAtBJT": "2026-12-29T04:45:39+08:00",
+    "rawSummarySha256": "a1972c0a776cbc1c669b3702f0e0ecf145efe75a4be34f4762514c603c06cbea",
+    "sourceManifestSha256": "6ef54be69974a08663c7f488b0ee9b2be6b39dfa66c48fa11b42439fad0a0ef9",
+    "data": {
+      "sourceFixtureSha256": "4a24c4748d9290dcd79666fbd7cc76b00b0345595709a71e5b98e19178097d1b",
+      "samples": 6,
+      "results": [
+        {
+          "mode": "light",
+          "status": 0,
+          "summary": {
+            "engine": "0.3.0-rc.4",
+            "package": "2.0.16-beta.1",
+            "syntheticLoopbackOnly": true,
+            "production": false,
+            "actualOwnerBudget": true,
+            "checks": [
+              {
+                "name": "actual MemOS isolated owner namespace",
+                "ok": true
+              },
+              {
+                "name": "same synthetic owner memory seed imported",
+                "ok": true
+              },
+              {
+                "name": "sample 1 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 2 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 3 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 4 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 5 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 6 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "native retrieval observed or explicitly disabled",
+                "ok": true
+              },
+              {
+                "name": "all model requests local synthetic identity",
+                "ok": true
+              },
+              {
+                "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+                "ok": true
+              }
+            ],
+            "details": {
+              "mode": "light",
+              "sampleCount": 6,
+              "samples": [
+                {
+                  "sample": 1,
+                  "temperature": "cold-host-first-turn",
+                  "apiWallMs": 1068.93,
+                  "nativeTurnMs": 1005,
+                  "modelBeforeMs": 951.31,
+                  "nativeUserToModelMs": 202,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    542
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 2,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 325.67,
+                  "nativeTurnMs": 295,
+                  "modelBeforeMs": 279.33,
+                  "nativeUserToModelMs": 70,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    46
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 3,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 150.94,
+                  "nativeTurnMs": 130,
+                  "modelBeforeMs": 114.18,
+                  "nativeUserToModelMs": 23,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    10
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 4,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 170.44,
+                  "nativeTurnMs": 141,
+                  "modelBeforeMs": 151.15,
+                  "nativeUserToModelMs": 33,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    11
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 5,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 276.53,
+                  "nativeTurnMs": 257,
+                  "modelBeforeMs": 183.43,
+                  "nativeUserToModelMs": 65,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    18
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 6,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 426.77,
+                  "nativeTurnMs": 379,
+                  "modelBeforeMs": 320.6,
+                  "nativeUserToModelMs": 74,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    33
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                }
+              ],
+              "all": {
+                "apiWallMs": {
+                  "n": 6,
+                  "p50": 276.53,
+                  "p95": 1068.93
+                },
+                "nativeTurnMs": {
+                  "n": 6,
+                  "p50": 257,
+                  "p95": 1005
+                },
+                "modelBeforeMs": {
+                  "n": 6,
+                  "p50": 183.43,
+                  "p95": 951.31
+                },
+                "nativeUserToModelMs": {
+                  "n": 6,
+                  "p50": 65,
+                  "p95": 202
+                },
+                "retrievalMs": {
+                  "n": 6,
+                  "p50": 18,
+                  "p95": 542
+                }
+              },
+              "warm": {
+                "apiWallMs": {
+                  "n": 5,
+                  "p50": 276.53,
+                  "p95": 426.77
+                },
+                "nativeTurnMs": {
+                  "n": 5,
+                  "p50": 257,
+                  "p95": 379
+                },
+                "modelBeforeMs": {
+                  "n": 5,
+                  "p50": 183.43,
+                  "p95": 320.6
+                },
+                "nativeUserToModelMs": {
+                  "n": 5,
+                  "p50": 65,
+                  "p95": 74
+                },
+                "retrievalMs": {
+                  "n": 5,
+                  "p50": 18,
+                  "p95": 46
+                }
+              },
+              "cold": {
+                "sample": 1,
+                "temperature": "cold-host-first-turn",
+                "apiWallMs": 1068.93,
+                "nativeTurnMs": 1005,
+                "modelBeforeMs": 951.31,
+                "nativeUserToModelMs": 202,
+                "retrievalCount": 1,
+                "retrievalTotalMs": [
+                  542
+                ],
+                "physicalMainCalls": 1,
+                "titleCalls": 1,
+                "recallMarkerCount": 2,
+                "actualSeedVisible": true,
+                "auxOps": {
+                  "retrieval.filter": 1,
+                  "capture.summarize": 1
+                },
+                "capturedTraceCount": 1,
+                "captureUserMatches": 1,
+                "ok": true
+              },
+              "nativeOwnerProfile": "astra-observation-audit",
+              "fixedPromptSha256": "804f6dc0a8d83416f4683ba5a524322966191ef051fab29e3ed4f82fb12e32f3",
+              "physicalMainCalls": 6,
+              "titleCalls": 6,
+              "auxPhysicalCalls": 12,
+              "auxOps": {
+                "retrieval.filter": 6,
+                "capture.summarize": 6
+              },
+              "captureCount": 6,
+              "onlySyntheticAux": true,
+              "boundedAsyncWindowSecPerTurn": 3,
+              "finalAsyncDrainSec": 3
+            }
+          }
+        },
+        {
+          "mode": "full",
+          "status": 0,
+          "summary": {
+            "engine": "0.3.0-rc.4",
+            "package": "2.0.16-beta.1",
+            "syntheticLoopbackOnly": true,
+            "production": false,
+            "actualOwnerBudget": true,
+            "checks": [
+              {
+                "name": "actual MemOS isolated owner namespace",
+                "ok": true
+              },
+              {
+                "name": "same synthetic owner memory seed imported",
+                "ok": true
+              },
+              {
+                "name": "sample 1 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 2 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 3 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 4 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 5 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 6 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "native retrieval observed or explicitly disabled",
+                "ok": true
+              },
+              {
+                "name": "all model requests local synthetic identity",
+                "ok": true
+              },
+              {
+                "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+                "ok": true
+              }
+            ],
+            "details": {
+              "mode": "full",
+              "sampleCount": 6,
+              "samples": [
+                {
+                  "sample": 1,
+                  "temperature": "cold-host-first-turn",
+                  "apiWallMs": 1621.08,
+                  "nativeTurnMs": 1524,
+                  "modelBeforeMs": 1497.07,
+                  "nativeUserToModelMs": 342,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    797
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 2,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 329.07,
+                  "nativeTurnMs": 287,
+                  "modelBeforeMs": 218.32,
+                  "nativeUserToModelMs": 36,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    27
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 3,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 158.57,
+                  "nativeTurnMs": 131,
+                  "modelBeforeMs": 141.73,
+                  "nativeUserToModelMs": 24,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    17
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 4,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 301.61,
+                  "nativeTurnMs": 273,
+                  "modelBeforeMs": 196.06,
+                  "nativeUserToModelMs": 36,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    20
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 5,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 163.83,
+                  "nativeTurnMs": 135,
+                  "modelBeforeMs": 141.88,
+                  "nativeUserToModelMs": 31,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    14
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 6,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 153.17,
+                  "nativeTurnMs": 133,
+                  "modelBeforeMs": 113.92,
+                  "nativeUserToModelMs": 19,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    12
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                }
+              ],
+              "all": {
+                "apiWallMs": {
+                  "n": 6,
+                  "p50": 163.83,
+                  "p95": 1621.08
+                },
+                "nativeTurnMs": {
+                  "n": 6,
+                  "p50": 135,
+                  "p95": 1524
+                },
+                "modelBeforeMs": {
+                  "n": 6,
+                  "p50": 141.88,
+                  "p95": 1497.07
+                },
+                "nativeUserToModelMs": {
+                  "n": 6,
+                  "p50": 31,
+                  "p95": 342
+                },
+                "retrievalMs": {
+                  "n": 6,
+                  "p50": 17,
+                  "p95": 797
+                }
+              },
+              "warm": {
+                "apiWallMs": {
+                  "n": 5,
+                  "p50": 163.83,
+                  "p95": 329.07
+                },
+                "nativeTurnMs": {
+                  "n": 5,
+                  "p50": 135,
+                  "p95": 287
+                },
+                "modelBeforeMs": {
+                  "n": 5,
+                  "p50": 141.88,
+                  "p95": 218.32
+                },
+                "nativeUserToModelMs": {
+                  "n": 5,
+                  "p50": 31,
+                  "p95": 36
+                },
+                "retrievalMs": {
+                  "n": 5,
+                  "p50": 17,
+                  "p95": 27
+                }
+              },
+              "cold": {
+                "sample": 1,
+                "temperature": "cold-host-first-turn",
+                "apiWallMs": 1621.08,
+                "nativeTurnMs": 1524,
+                "modelBeforeMs": 1497.07,
+                "nativeUserToModelMs": 342,
+                "retrievalCount": 1,
+                "retrievalTotalMs": [
+                  797
+                ],
+                "physicalMainCalls": 1,
+                "titleCalls": 1,
+                "recallMarkerCount": 2,
+                "actualSeedVisible": true,
+                "auxOps": {
+                  "session.intent.classify": 1,
+                  "capture.summarize": 1
+                },
+                "capturedTraceCount": 1,
+                "captureUserMatches": 1,
+                "ok": true
+              },
+              "nativeOwnerProfile": "astra-observation-audit",
+              "fixedPromptSha256": "804f6dc0a8d83416f4683ba5a524322966191ef051fab29e3ed4f82fb12e32f3",
+              "physicalMainCalls": 6,
+              "titleCalls": 6,
+              "auxPhysicalCalls": 17,
+              "auxOps": {
+                "session.intent.classify": 6,
+                "capture.summarize": 6,
+                "retrieval.filter": 5
+              },
+              "captureCount": 6,
+              "onlySyntheticAux": true,
+              "boundedAsyncWindowSecPerTurn": 3,
+              "finalAsyncDrainSec": 3
+            }
+          }
+        },
+        {
+          "mode": "capture-recall-off",
+          "status": 0,
+          "summary": {
+            "engine": "0.3.0-rc.4",
+            "package": "2.0.16-beta.1",
+            "syntheticLoopbackOnly": true,
+            "production": false,
+            "actualOwnerBudget": true,
+            "checks": [
+              {
+                "name": "actual MemOS isolated owner namespace",
+                "ok": true
+              },
+              {
+                "name": "same synthetic owner memory seed imported",
+                "ok": true
+              },
+              {
+                "name": "sample 1 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 2 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 3 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 4 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 5 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 6 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "native retrieval observed or explicitly disabled",
+                "ok": true
+              },
+              {
+                "name": "all model requests local synthetic identity",
+                "ok": true
+              },
+              {
+                "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+                "ok": true
+              }
+            ],
+            "details": {
+              "mode": "capture-recall-off",
+              "sampleCount": 6,
+              "samples": [
+                {
+                  "sample": 1,
+                  "temperature": "cold-host-first-turn",
+                  "apiWallMs": 581.65,
+                  "nativeTurnMs": 510,
+                  "modelBeforeMs": 464.7,
+                  "nativeUserToModelMs": 255,
+                  "retrievalCount": 0,
+                  "retrievalTotalMs": [],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 1,
+                  "actualSeedVisible": false,
+                  "auxOps": {},
+                  "capturedTraceCount": 0,
+                  "captureUserMatches": 0,
+                  "ok": true
+                },
+                {
+                  "sample": 2,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 152.16,
+                  "nativeTurnMs": 131,
+                  "modelBeforeMs": 101.43,
+                  "nativeUserToModelMs": 25,
+                  "retrievalCount": 0,
+                  "retrievalTotalMs": [],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 1,
+                  "actualSeedVisible": false,
+                  "auxOps": {},
+                  "capturedTraceCount": 0,
+                  "captureUserMatches": 0,
+                  "ok": true
+                },
+                {
+                  "sample": 3,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 156.29,
+                  "nativeTurnMs": 130,
+                  "modelBeforeMs": 105.39,
+                  "nativeUserToModelMs": 25,
+                  "retrievalCount": 0,
+                  "retrievalTotalMs": [],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 1,
+                  "actualSeedVisible": false,
+                  "auxOps": {},
+                  "capturedTraceCount": 0,
+                  "captureUserMatches": 0,
+                  "ok": true
+                },
+                {
+                  "sample": 4,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 284.36,
+                  "nativeTurnMs": 263,
+                  "modelBeforeMs": 178.47,
+                  "nativeUserToModelMs": 35,
+                  "retrievalCount": 0,
+                  "retrievalTotalMs": [],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 1,
+                  "actualSeedVisible": false,
+                  "auxOps": {},
+                  "capturedTraceCount": 0,
+                  "captureUserMatches": 0,
+                  "ok": true
+                },
+                {
+                  "sample": 5,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 152.7,
+                  "nativeTurnMs": 130,
+                  "modelBeforeMs": 96.2,
+                  "nativeUserToModelMs": 23,
+                  "retrievalCount": 0,
+                  "retrievalTotalMs": [],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 1,
+                  "actualSeedVisible": false,
+                  "auxOps": {},
+                  "capturedTraceCount": 0,
+                  "captureUserMatches": 0,
+                  "ok": true
+                },
+                {
+                  "sample": 6,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 145.73,
+                  "nativeTurnMs": 129,
+                  "modelBeforeMs": 87.76,
+                  "nativeUserToModelMs": 20,
+                  "retrievalCount": 0,
+                  "retrievalTotalMs": [],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 1,
+                  "actualSeedVisible": false,
+                  "auxOps": {},
+                  "capturedTraceCount": 0,
+                  "captureUserMatches": 0,
+                  "ok": true
+                }
+              ],
+              "all": {
+                "apiWallMs": {
+                  "n": 6,
+                  "p50": 152.7,
+                  "p95": 581.65
+                },
+                "nativeTurnMs": {
+                  "n": 6,
+                  "p50": 130,
+                  "p95": 510
+                },
+                "modelBeforeMs": {
+                  "n": 6,
+                  "p50": 101.43,
+                  "p95": 464.7
+                },
+                "nativeUserToModelMs": {
+                  "n": 6,
+                  "p50": 25,
+                  "p95": 255
+                },
+                "retrievalMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                }
+              },
+              "warm": {
+                "apiWallMs": {
+                  "n": 5,
+                  "p50": 152.7,
+                  "p95": 284.36
+                },
+                "nativeTurnMs": {
+                  "n": 5,
+                  "p50": 130,
+                  "p95": 263
+                },
+                "modelBeforeMs": {
+                  "n": 5,
+                  "p50": 101.43,
+                  "p95": 178.47
+                },
+                "nativeUserToModelMs": {
+                  "n": 5,
+                  "p50": 25,
+                  "p95": 35
+                },
+                "retrievalMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                }
+              },
+              "cold": {
+                "sample": 1,
+                "temperature": "cold-host-first-turn",
+                "apiWallMs": 581.65,
+                "nativeTurnMs": 510,
+                "modelBeforeMs": 464.7,
+                "nativeUserToModelMs": 255,
+                "retrievalCount": 0,
+                "retrievalTotalMs": [],
+                "physicalMainCalls": 1,
+                "titleCalls": 1,
+                "recallMarkerCount": 1,
+                "actualSeedVisible": false,
+                "auxOps": {},
+                "capturedTraceCount": 0,
+                "captureUserMatches": 0,
+                "ok": true
+              },
+              "nativeOwnerProfile": "astra-observation-audit",
+              "fixedPromptSha256": "804f6dc0a8d83416f4683ba5a524322966191ef051fab29e3ed4f82fb12e32f3",
+              "physicalMainCalls": 6,
+              "titleCalls": 6,
+              "auxPhysicalCalls": 0,
+              "auxOps": {},
+              "captureCount": 0,
+              "onlySyntheticAux": true,
+              "boundedAsyncWindowSecPerTurn": 3,
+              "finalAsyncDrainSec": 3
+            }
+          }
+        }
+      ]
+    },
+    "auxPhaseDeltas": {
+      "description": "actual isolated full protocol logs, nearest main arrival within serial sample windows; diagnostic subset collected during run",
+      "mode": "full",
+      "mainCallsObserved": 6,
+      "auxOperationDeltas": [
+        {
+          "sample": 1,
+          "op": "session.intent.classify",
+          "deltaToMainArrivalMs": 117
+        },
+        {
+          "sample": 1,
+          "op": "capture.summarize",
+          "deltaToMainArrivalMs": 205
+        },
+        {
+          "sample": 2,
+          "op": "retrieval.filter",
+          "deltaToMainArrivalMs": -74
+        },
+        {
+          "sample": 2,
+          "op": "session.intent.classify",
+          "deltaToMainArrivalMs": 24
+        },
+        {
+          "sample": 2,
+          "op": "capture.summarize",
+          "deltaToMainArrivalMs": 68
+        },
+        {
+          "sample": 3,
+          "op": "retrieval.filter",
+          "deltaToMainArrivalMs": -53
+        },
+        {
+          "sample": 3,
+          "op": "session.intent.classify",
+          "deltaToMainArrivalMs": 12
+        },
+        {
+          "sample": 3,
+          "op": "capture.summarize",
+          "deltaToMainArrivalMs": 24
+        },
+        {
+          "sample": 4,
+          "op": "retrieval.filter",
+          "deltaToMainArrivalMs": -76
+        },
+        {
+          "sample": 4,
+          "op": "session.intent.classify",
+          "deltaToMainArrivalMs": 18
+        },
+        {
+          "sample": 4,
+          "op": "capture.summarize",
+          "deltaToMainArrivalMs": 41
+        },
+        {
+          "sample": 5,
+          "op": "retrieval.filter",
+          "deltaToMainArrivalMs": -51
+        },
+        {
+          "sample": 5,
+          "op": "session.intent.classify",
+          "deltaToMainArrivalMs": 20
+        },
+        {
+          "sample": 5,
+          "op": "capture.summarize",
+          "deltaToMainArrivalMs": 32
+        },
+        {
+          "sample": 6,
+          "op": "retrieval.filter",
+          "deltaToMainArrivalMs": -38
+        },
+        {
+          "sample": 6,
+          "op": "session.intent.classify",
+          "deltaToMainArrivalMs": 9
+        },
+        {
+          "sample": 6,
+          "op": "capture.summarize",
+          "deltaToMainArrivalMs": 17
+        }
+      ]
+    }
+  },
+  "nativeWarmupExperiment": {
+    "startedAtBJT": "2026-12-29T04:52:57+08:00",
+    "finishedAtBJT": "2026-12-29T04:54:57+08:00",
+    "rawSummarySha256": "be4a6f76d2c26217e94c146031756297c420697d2b827115a171eeb69d0091ec",
+    "runnerSha256": "b8fcd9941aee9fa4294d517069fac0d4da558d4a44614b0e72f441c64802da1a",
+    "data": {
+      "sourceFixtureSha256": "4a24c4748d9290dcd79666fbd7cc76b00b0345595709a71e5b98e19178097d1b",
+      "samples": 5,
+      "results": [
+        {
+          "mode": "baseline",
+          "status": 0,
+          "summary": {
+            "engine": "0.3.0-rc.4",
+            "package": "2.0.16-beta.1",
+            "syntheticLoopbackOnly": true,
+            "production": false,
+            "actualOwnerBudget": true,
+            "checks": [
+              {
+                "name": "actual MemOS isolated owner namespace",
+                "ok": true
+              },
+              {
+                "name": "same synthetic owner memory seed imported",
+                "ok": true
+              },
+              {
+                "name": "no provider calls during cold startup warmup",
+                "ok": true
+              },
+              {
+                "name": "baseline never starts probe",
+                "ok": true
+              },
+              {
+                "name": "sample 1 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 2 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 3 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 4 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 5 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "native retrieval observed or explicitly disabled",
+                "ok": true
+              },
+              {
+                "name": "all model requests local synthetic identity",
+                "ok": true
+              },
+              {
+                "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+                "ok": true
+              }
+            ],
+            "details": {
+              "probeMode": "baseline",
+              "hostReadyMs": 4362.36,
+              "warmupEvents": [],
+              "preChatModelCalls": 0,
+              "sameArrivalDelayMs": 3000,
+              "mode": "baseline",
+              "sampleCount": 5,
+              "samples": [
+                {
+                  "sample": 1,
+                  "temperature": "cold-host-first-turn",
+                  "apiWallMs": 1204.51,
+                  "nativeTurnMs": 1145,
+                  "modelBeforeMs": 1067.48,
+                  "nativeUserToModelMs": 229,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    622
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 2,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 286.89,
+                  "nativeTurnMs": 267,
+                  "modelBeforeMs": 174.35,
+                  "nativeUserToModelMs": 25,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    13
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 3,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 477.45,
+                  "nativeTurnMs": 401,
+                  "modelBeforeMs": 428.54,
+                  "nativeUserToModelMs": 53,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    33
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 4,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 154.45,
+                  "nativeTurnMs": 129,
+                  "modelBeforeMs": 113.55,
+                  "nativeUserToModelMs": 24,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    10
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 5,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 326.93,
+                  "nativeTurnMs": 270,
+                  "modelBeforeMs": 206.66,
+                  "nativeUserToModelMs": 39,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    23
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                }
+              ],
+              "all": {
+                "apiWallMs": {
+                  "n": 5,
+                  "p50": 326.93,
+                  "p95": 1204.51
+                },
+                "nativeTurnMs": {
+                  "n": 5,
+                  "p50": 270,
+                  "p95": 1145
+                },
+                "modelBeforeMs": {
+                  "n": 5,
+                  "p50": 206.66,
+                  "p95": 1067.48
+                },
+                "nativeUserToModelMs": {
+                  "n": 5,
+                  "p50": 39,
+                  "p95": 229
+                },
+                "retrievalMs": {
+                  "n": 5,
+                  "p50": 23,
+                  "p95": 622
+                }
+              },
+              "warm": {
+                "apiWallMs": {
+                  "n": 4,
+                  "p50": 286.89,
+                  "p95": 477.45
+                },
+                "nativeTurnMs": {
+                  "n": 4,
+                  "p50": 267,
+                  "p95": 401
+                },
+                "modelBeforeMs": {
+                  "n": 4,
+                  "p50": 174.35,
+                  "p95": 428.54
+                },
+                "nativeUserToModelMs": {
+                  "n": 4,
+                  "p50": 25,
+                  "p95": 53
+                },
+                "retrievalMs": {
+                  "n": 4,
+                  "p50": 13,
+                  "p95": 33
+                }
+              },
+              "cold": {
+                "sample": 1,
+                "temperature": "cold-host-first-turn",
+                "apiWallMs": 1204.51,
+                "nativeTurnMs": 1145,
+                "modelBeforeMs": 1067.48,
+                "nativeUserToModelMs": 229,
+                "retrievalCount": 1,
+                "retrievalTotalMs": [
+                  622
+                ],
+                "physicalMainCalls": 1,
+                "titleCalls": 1,
+                "recallMarkerCount": 2,
+                "actualSeedVisible": true,
+                "auxOps": {
+                  "session.intent.classify": 1,
+                  "capture.summarize": 1
+                },
+                "capturedTraceCount": 1,
+                "captureUserMatches": 1,
+                "ok": true
+              },
+              "nativeOwnerProfile": "astra-observation-audit",
+              "fixedPromptSha256": "804f6dc0a8d83416f4683ba5a524322966191ef051fab29e3ed4f82fb12e32f3",
+              "physicalMainCalls": 5,
+              "titleCalls": 5,
+              "auxPhysicalCalls": 14,
+              "auxOps": {
+                "session.intent.classify": 5,
+                "capture.summarize": 5,
+                "retrieval.filter": 4
+              },
+              "captureCount": 5,
+              "onlySyntheticAux": true,
+              "boundedAsyncWindowSecPerTurn": 3,
+              "finalAsyncDrainSec": 3
+            }
+          }
+        },
+        {
+          "mode": "prewarm",
+          "status": 0,
+          "summary": {
+            "engine": "0.3.0-rc.4",
+            "package": "2.0.16-beta.1",
+            "syntheticLoopbackOnly": true,
+            "production": false,
+            "actualOwnerBudget": true,
+            "checks": [
+              {
+                "name": "actual MemOS isolated owner namespace",
+                "ok": true
+              },
+              {
+                "name": "same synthetic owner memory seed imported",
+                "ok": true
+              },
+              {
+                "name": "no provider calls during cold startup warmup",
+                "ok": true
+              },
+              {
+                "name": "exact native local probe completed once",
+                "ok": true
+              },
+              {
+                "name": "host became ready without awaiting native probe",
+                "ok": true
+              },
+              {
+                "name": "sample 1 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 2 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 3 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 4 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "sample 5 actual native turn and one main stream",
+                "ok": true
+              },
+              {
+                "name": "native retrieval observed or explicitly disabled",
+                "ok": true
+              },
+              {
+                "name": "all model requests local synthetic identity",
+                "ok": true
+              },
+              {
+                "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+                "ok": true
+              }
+            ],
+            "details": {
+              "probeMode": "prewarm",
+              "hostReadyMs": 5420.9,
+              "warmupEvents": [
+                {
+                  "event": "probe-start",
+                  "at": 1798491224631
+                },
+                {
+                  "event": "probe-ready",
+                  "at": 1798491225441
+                }
+              ],
+              "preChatModelCalls": 0,
+              "sameArrivalDelayMs": 3000,
+              "mode": "prewarm",
+              "sampleCount": 5,
+              "samples": [
+                {
+                  "sample": 1,
+                  "temperature": "cold-host-first-turn",
+                  "apiWallMs": 812.33,
+                  "nativeTurnMs": 716,
+                  "modelBeforeMs": 651.38,
+                  "nativeUserToModelMs": 256,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    39
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 2,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 150.85,
+                  "nativeTurnMs": 131,
+                  "modelBeforeMs": 113.2,
+                  "nativeUserToModelMs": 23,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    12
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 3,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 154.15,
+                  "nativeTurnMs": 132,
+                  "modelBeforeMs": 130.92,
+                  "nativeUserToModelMs": 24,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    12
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 4,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 155.5,
+                  "nativeTurnMs": 133,
+                  "modelBeforeMs": 124.92,
+                  "nativeUserToModelMs": 27,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    14
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                },
+                {
+                  "sample": 5,
+                  "temperature": "warm-host-new-session",
+                  "apiWallMs": 145.81,
+                  "nativeTurnMs": 130,
+                  "modelBeforeMs": 102.84,
+                  "nativeUserToModelMs": 20,
+                  "retrievalCount": 1,
+                  "retrievalTotalMs": [
+                    9
+                  ],
+                  "physicalMainCalls": 1,
+                  "titleCalls": 1,
+                  "recallMarkerCount": 2,
+                  "actualSeedVisible": true,
+                  "auxOps": {
+                    "retrieval.filter": 1,
+                    "session.intent.classify": 1,
+                    "capture.summarize": 1
+                  },
+                  "capturedTraceCount": 1,
+                  "captureUserMatches": 1,
+                  "ok": true
+                }
+              ],
+              "all": {
+                "apiWallMs": {
+                  "n": 5,
+                  "p50": 154.15,
+                  "p95": 812.33
+                },
+                "nativeTurnMs": {
+                  "n": 5,
+                  "p50": 132,
+                  "p95": 716
+                },
+                "modelBeforeMs": {
+                  "n": 5,
+                  "p50": 124.92,
+                  "p95": 651.38
+                },
+                "nativeUserToModelMs": {
+                  "n": 5,
+                  "p50": 24,
+                  "p95": 256
+                },
+                "retrievalMs": {
+                  "n": 5,
+                  "p50": 12,
+                  "p95": 39
+                }
+              },
+              "warm": {
+                "apiWallMs": {
+                  "n": 4,
+                  "p50": 150.85,
+                  "p95": 155.5
+                },
+                "nativeTurnMs": {
+                  "n": 4,
+                  "p50": 131,
+                  "p95": 133
+                },
+                "modelBeforeMs": {
+                  "n": 4,
+                  "p50": 113.2,
+                  "p95": 130.92
+                },
+                "nativeUserToModelMs": {
+                  "n": 4,
+                  "p50": 23,
+                  "p95": 27
+                },
+                "retrievalMs": {
+                  "n": 4,
+                  "p50": 12,
+                  "p95": 14
+                }
+              },
+              "cold": {
+                "sample": 1,
+                "temperature": "cold-host-first-turn",
+                "apiWallMs": 812.33,
+                "nativeTurnMs": 716,
+                "modelBeforeMs": 651.38,
+                "nativeUserToModelMs": 256,
+                "retrievalCount": 1,
+                "retrievalTotalMs": [
+                  39
+                ],
+                "physicalMainCalls": 1,
+                "titleCalls": 1,
+                "recallMarkerCount": 2,
+                "actualSeedVisible": true,
+                "auxOps": {
+                  "session.intent.classify": 1,
+                  "capture.summarize": 1
+                },
+                "capturedTraceCount": 1,
+                "captureUserMatches": 1,
+                "ok": true
+              },
+              "nativeOwnerProfile": "astra-observation-audit",
+              "fixedPromptSha256": "804f6dc0a8d83416f4683ba5a524322966191ef051fab29e3ed4f82fb12e32f3",
+              "physicalMainCalls": 5,
+              "titleCalls": 5,
+              "auxPhysicalCalls": 14,
+              "auxOps": {
+                "session.intent.classify": 5,
+                "capture.summarize": 5,
+                "retrieval.filter": 4
+              },
+              "captureCount": 5,
+              "onlySyntheticAux": true,
+              "boundedAsyncWindowSecPerTurn": 3,
+              "finalAsyncDrainSec": 3
+            }
+          }
+        },
+        {
+          "mode": "stop",
+          "status": 0,
+          "summary": {
+            "engine": "0.3.0-rc.4",
+            "package": "2.0.16-beta.1",
+            "syntheticLoopbackOnly": true,
+            "production": false,
+            "actualOwnerBudget": true,
+            "checks": [
+              {
+                "name": "actual MemOS isolated owner namespace",
+                "ok": true
+              },
+              {
+                "name": "same synthetic owner memory seed imported",
+                "ok": true
+              },
+              {
+                "name": "no provider calls during cold startup warmup",
+                "ok": true
+              },
+              {
+                "name": "guard blocks local probe before any embedding call",
+                "ok": true
+              },
+              {
+                "name": "native retrieval observed or explicitly disabled",
+                "ok": true
+              },
+              {
+                "name": "all model requests local synthetic identity",
+                "ok": true
+              },
+              {
+                "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+                "ok": true
+              }
+            ],
+            "details": {
+              "probeMode": "stop",
+              "hostReadyMs": 4780.88,
+              "warmupEvents": [
+                {
+                  "event": "skipped",
+                  "reason": "stopped",
+                  "at": 1798491258180
+                }
+              ],
+              "preChatModelCalls": 0,
+              "sameArrivalDelayMs": 3000,
+              "mode": "stop",
+              "sampleCount": 0,
+              "samples": [],
+              "all": {
+                "apiWallMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeTurnMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "modelBeforeMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeUserToModelMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "retrievalMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                }
+              },
+              "warm": {
+                "apiWallMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeTurnMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "modelBeforeMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeUserToModelMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "retrievalMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                }
+              },
+              "cold": null,
+              "nativeOwnerProfile": "astra-observation-audit",
+              "fixedPromptSha256": "804f6dc0a8d83416f4683ba5a524322966191ef051fab29e3ed4f82fb12e32f3",
+              "physicalMainCalls": 0,
+              "titleCalls": 0,
+              "auxPhysicalCalls": 0,
+              "auxOps": {},
+              "captureCount": 0,
+              "onlySyntheticAux": true,
+              "boundedAsyncWindowSecPerTurn": 3,
+              "finalAsyncDrainSec": 3
+            }
+          }
+        },
+        {
+          "mode": "off",
+          "status": 0,
+          "summary": {
+            "engine": "0.3.0-rc.4",
+            "package": "2.0.16-beta.1",
+            "syntheticLoopbackOnly": true,
+            "production": false,
+            "actualOwnerBudget": true,
+            "checks": [
+              {
+                "name": "actual MemOS isolated owner namespace",
+                "ok": true
+              },
+              {
+                "name": "same synthetic owner memory seed imported",
+                "ok": true
+              },
+              {
+                "name": "no provider calls during cold startup warmup",
+                "ok": true
+              },
+              {
+                "name": "guard blocks local probe before any embedding call",
+                "ok": true
+              },
+              {
+                "name": "native retrieval observed or explicitly disabled",
+                "ok": true
+              },
+              {
+                "name": "all model requests local synthetic identity",
+                "ok": true
+              },
+              {
+                "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+                "ok": true
+              }
+            ],
+            "details": {
+              "probeMode": "off",
+              "hostReadyMs": 5135.8,
+              "warmupEvents": [
+                {
+                  "event": "skipped",
+                  "reason": "recall-disabled",
+                  "at": 1798491274842
+                }
+              ],
+              "preChatModelCalls": 0,
+              "sameArrivalDelayMs": 3000,
+              "mode": "off",
+              "sampleCount": 0,
+              "samples": [],
+              "all": {
+                "apiWallMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeTurnMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "modelBeforeMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeUserToModelMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "retrievalMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                }
+              },
+              "warm": {
+                "apiWallMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeTurnMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "modelBeforeMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeUserToModelMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "retrievalMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                }
+              },
+              "cold": null,
+              "nativeOwnerProfile": "astra-observation-audit",
+              "fixedPromptSha256": "804f6dc0a8d83416f4683ba5a524322966191ef051fab29e3ed4f82fb12e32f3",
+              "physicalMainCalls": 0,
+              "titleCalls": 0,
+              "auxPhysicalCalls": 0,
+              "auxOps": {},
+              "captureCount": 0,
+              "onlySyntheticAux": true,
+              "boundedAsyncWindowSecPerTurn": 3,
+              "finalAsyncDrainSec": 3
+            }
+          }
+        },
+        {
+          "mode": "incomplete",
+          "status": 0,
+          "summary": {
+            "engine": "0.3.0-rc.4",
+            "package": "2.0.16-beta.1",
+            "syntheticLoopbackOnly": true,
+            "production": false,
+            "actualOwnerBudget": true,
+            "checks": [
+              {
+                "name": "actual MemOS isolated owner namespace",
+                "ok": true
+              },
+              {
+                "name": "same synthetic owner memory seed imported",
+                "ok": true
+              },
+              {
+                "name": "no provider calls during cold startup warmup",
+                "ok": true
+              },
+              {
+                "name": "guard blocks local probe before any embedding call",
+                "ok": true
+              },
+              {
+                "name": "native retrieval observed or explicitly disabled",
+                "ok": true
+              },
+              {
+                "name": "all model requests local synthetic identity",
+                "ok": true
+              },
+              {
+                "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+                "ok": true
+              }
+            ],
+            "details": {
+              "probeMode": "incomplete",
+              "hostReadyMs": 4833.8,
+              "warmupEvents": [
+                {
+                  "event": "skipped",
+                  "reason": "cache-incomplete",
+                  "at": 1798491292001
+                }
+              ],
+              "preChatModelCalls": 0,
+              "sameArrivalDelayMs": 3000,
+              "mode": "incomplete",
+              "sampleCount": 0,
+              "samples": [],
+              "all": {
+                "apiWallMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeTurnMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "modelBeforeMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeUserToModelMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "retrievalMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                }
+              },
+              "warm": {
+                "apiWallMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeTurnMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "modelBeforeMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "nativeUserToModelMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                },
+                "retrievalMs": {
+                  "n": 0,
+                  "p50": null,
+                  "p95": null
+                }
+              },
+              "cold": null,
+              "nativeOwnerProfile": "astra-observation-audit",
+              "fixedPromptSha256": "804f6dc0a8d83416f4683ba5a524322966191ef051fab29e3ed4f82fb12e32f3",
+              "physicalMainCalls": 0,
+              "titleCalls": 0,
+              "auxPhysicalCalls": 0,
+              "auxOps": {},
+              "captureCount": 0,
+              "onlySyntheticAux": true,
+              "boundedAsyncWindowSecPerTurn": 3,
+              "finalAsyncDrainSec": 3
+            }
+          }
+        }
+      ]
+    },
+    "earlierTimerCounterexample": {
+      "rawSummarySha256": "248110aa78189e5514d830d946c1afb7de13c2ae069bd710a41980f4a43bcef2",
+      "intervalMs": 300,
+      "relativeTo": "MemOS adapter initialization rather than native web bound",
+      "result": "Probe finished before whole-host ready; no product adoption.",
+      "arms": [
+        {
+          "mode": "baseline",
+          "exit": 0,
+          "checks": [
+            {
+              "name": "actual MemOS isolated owner namespace",
+              "ok": true
+            },
+            {
+              "name": "same synthetic owner memory seed imported",
+              "ok": true
+            },
+            {
+              "name": "no provider calls during cold startup warmup",
+              "ok": true
+            },
+            {
+              "name": "baseline never starts probe",
+              "ok": true
+            },
+            {
+              "name": "sample 1 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "sample 2 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "sample 3 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "sample 4 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "sample 5 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "native retrieval observed or explicitly disabled",
+              "ok": true
+            },
+            {
+              "name": "all model requests local synthetic identity",
+              "ok": true
+            },
+            {
+              "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+              "ok": true
+            }
+          ],
+          "details": {
+            "hostReadyMs": 4054.03,
+            "preChatModelCalls": 0,
+            "warmupEvents": [],
+            "cold": {
+              "sample": 1,
+              "temperature": "cold-host-first-turn",
+              "apiWallMs": 1243.09,
+              "nativeTurnMs": 1125,
+              "modelBeforeMs": 1125.59,
+              "nativeUserToModelMs": 224,
+              "retrievalCount": 1,
+              "retrievalTotalMs": [
+                648
+              ],
+              "physicalMainCalls": 1,
+              "titleCalls": 1,
+              "recallMarkerCount": 2,
+              "actualSeedVisible": true,
+              "auxOps": {
+                "session.intent.classify": 1,
+                "capture.summarize": 1
+              },
+              "capturedTraceCount": 1,
+              "captureUserMatches": 1,
+              "ok": true
+            },
+            "auxPhysicalCalls": 14
+          }
+        },
+        {
+          "mode": "prewarm",
+          "exit": 1,
+          "checks": [
+            {
+              "name": "actual MemOS isolated owner namespace",
+              "ok": true
+            },
+            {
+              "name": "same synthetic owner memory seed imported",
+              "ok": true
+            },
+            {
+              "name": "no provider calls during cold startup warmup",
+              "ok": true
+            },
+            {
+              "name": "exact native local probe completed once",
+              "ok": true
+            },
+            {
+              "name": "host became ready without awaiting native probe",
+              "ok": false
+            },
+            {
+              "name": "sample 1 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "sample 2 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "sample 3 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "sample 4 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "sample 5 actual native turn and one main stream",
+              "ok": true
+            },
+            {
+              "name": "native retrieval observed or explicitly disabled",
+              "ok": true
+            },
+            {
+              "name": "all model requests local synthetic identity",
+              "ok": true
+            },
+            {
+              "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+              "ok": true
+            }
+          ],
+          "details": {
+            "hostReadyMs": 4754.42,
+            "preChatModelCalls": 0,
+            "warmupEvents": [
+              {
+                "event": "probe-start",
+                "at": 1798491094827
+              },
+              {
+                "event": "probe-ready",
+                "at": 1798491095296
+              }
+            ],
+            "cold": {
+              "sample": 1,
+              "temperature": "cold-host-first-turn",
+              "apiWallMs": 568.56,
+              "nativeTurnMs": 479,
+              "modelBeforeMs": 451.68,
+              "nativeUserToModelMs": 205,
+              "retrievalCount": 1,
+              "retrievalTotalMs": [
+                32
+              ],
+              "physicalMainCalls": 1,
+              "titleCalls": 1,
+              "recallMarkerCount": 2,
+              "actualSeedVisible": true,
+              "auxOps": {
+                "session.intent.classify": 1,
+                "capture.summarize": 1
+              },
+              "capturedTraceCount": 1,
+              "captureUserMatches": 1,
+              "ok": true
+            },
+            "auxPhysicalCalls": 14
+          }
+        },
+        {
+          "mode": "stop",
+          "exit": 0,
+          "checks": [
+            {
+              "name": "actual MemOS isolated owner namespace",
+              "ok": true
+            },
+            {
+              "name": "same synthetic owner memory seed imported",
+              "ok": true
+            },
+            {
+              "name": "no provider calls during cold startup warmup",
+              "ok": true
+            },
+            {
+              "name": "guard blocks local probe before any embedding call",
+              "ok": true
+            },
+            {
+              "name": "native retrieval observed or explicitly disabled",
+              "ok": true
+            },
+            {
+              "name": "all model requests local synthetic identity",
+              "ok": true
+            },
+            {
+              "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+              "ok": true
+            }
+          ],
+          "details": {
+            "hostReadyMs": 4297.92,
+            "preChatModelCalls": 0,
+            "warmupEvents": [
+              {
+                "event": "skipped",
+                "reason": "stopped",
+                "at": 1798491127146
+              }
+            ],
+            "cold": null,
+            "auxPhysicalCalls": 0
+          }
+        },
+        {
+          "mode": "off",
+          "exit": 0,
+          "checks": [
+            {
+              "name": "actual MemOS isolated owner namespace",
+              "ok": true
+            },
+            {
+              "name": "same synthetic owner memory seed imported",
+              "ok": true
+            },
+            {
+              "name": "no provider calls during cold startup warmup",
+              "ok": true
+            },
+            {
+              "name": "guard blocks local probe before any embedding call",
+              "ok": true
+            },
+            {
+              "name": "native retrieval observed or explicitly disabled",
+              "ok": true
+            },
+            {
+              "name": "all model requests local synthetic identity",
+              "ok": true
+            },
+            {
+              "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+              "ok": true
+            }
+          ],
+          "details": {
+            "hostReadyMs": 4355.35,
+            "preChatModelCalls": 0,
+            "warmupEvents": [
+              {
+                "event": "skipped",
+                "reason": "recall-disabled",
+                "at": 1798491143956
+              }
+            ],
+            "cold": null,
+            "auxPhysicalCalls": 0
+          }
+        },
+        {
+          "mode": "incomplete",
+          "exit": 0,
+          "checks": [
+            {
+              "name": "actual MemOS isolated owner namespace",
+              "ok": true
+            },
+            {
+              "name": "same synthetic owner memory seed imported",
+              "ok": true
+            },
+            {
+              "name": "no provider calls during cold startup warmup",
+              "ok": true
+            },
+            {
+              "name": "guard blocks local probe before any embedding call",
+              "ok": true
+            },
+            {
+              "name": "native retrieval observed or explicitly disabled",
+              "ok": true
+            },
+            {
+              "name": "all model requests local synthetic identity",
+              "ok": true
+            },
+            {
+              "name": "capture/recall-off contrast did not write traces or call auxiliary model",
+              "ok": true
+            }
+          ],
+          "details": {
+            "hostReadyMs": 4024.07,
+            "preChatModelCalls": 0,
+            "warmupEvents": [
+              {
+                "event": "skipped",
+                "reason": "cache-incomplete",
+                "at": 1798491159181
+              }
+            ],
+            "cold": null,
+            "auxPhysicalCalls": 0
+          }
+        }
+      ]
+    }
+  }
+}

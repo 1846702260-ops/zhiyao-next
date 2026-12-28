@@ -1,0 +1,22 @@
+# Native Chat / Work latency and mechanism fixture
+
+Real isolated rc.4 native Web host and the same client-compatible `/api/remote.mux` / `session/follow` carrier. First visible token means the first nonempty **actual WebSocket** `assistant-stream` frame whose chunk is `text-delta`, not reasoning, tool calls, snapshots, the model's first byte, or a committed assistant/message. End time is actual native `turn/end` received via that same follow stream. A local synthetic Messages-protocol SSE server emits first text after a fixed 130 ms delay, then three text chunks 30 ms apart. Simple workloads use identical paired prompt and same model provider. Each new session has a first-prompt (session-cold) and second-prompt (session-warm) measurement, alternating Chat/Work order; the host starts once. Six sessions per mode by default (5–10 supported). This is not a physical iPhone, public tunnel, production load, or remote-model inference benchmark.
+
+The evidence separates native prompt admission, native start, provider request, first emitted provider text, WebSocket receipt, and terminal completion. p50/p95 use the nearest-rank method; for small n, p95 is essentially the observed maximum, not a population estimate. It includes UTF-8 JSON byte counts for full model body, system, messages and tools plus the number of tools and actual outbound reasoning configuration. Background title calls are measured separately from the main reply. Synthetic HTTP usage values are fixture constants, not actual token consumption. Fixed local provider latency cannot measure prompt-prefill latency.
+
+There is also a real direct read with no new Work row and a real complex two-Work dispatch with separately grounded objectives, read results, overlapping physical provider requests, visible acknowledgement, and both original Chat natural review answers. Worker mocks deliberately use a longer fixed delay (250 ms instead of 130 ms) to make overlap and acknowledgement timing observable. No private model data, API service, paid model, production 3081, or deployment is used. Temporary isolated HOME, DSH_HOME, workspace and budget state are removed.
+
+Run with Node 24:
+
+```sh
+env -i HOME="$HOME" PATH="$HOME/.local/node24/bin:/usr/bin:/bin" LANG=C.UTF-8 \
+ DSH_PREFIX=/path/to/isolated-rc4-prefix \
+ ZY_PERF_EVIDENCE=/tmp/chat-experience.json \
+ "$HOME/.local/node24/bin/node" runtime/tests/chat-experience-native/run.mjs
+```
+
+Snapshot overrides: `ZY_BRIDGE_DIR`, `ZY_BUDGET_PLUGIN`. Do not combine instrumented measurements with the uninstrumented timing distribution; `ZY_PERF_INSTRUMENTED=1 ZY_PERF_SAMPLES=1` is permitted only for short, separately labelled instrumentation runs.
+
+Set `ZY_PERF_RULES_ONLY=1` for the independent owner-context experiment. A real authenticated owner-policy CAS sets a 1.9 KB synthetic rule with a unique marker, sends five consecutive short native Chat turns, actually replaces it with a different marker, and sends two further turns. Only the actual model request marker counts and UTF-8 byte totals are recorded (never the rules text). This is observational baseline evidence of whether obsolete rule content persists in the model payload; it does not assert the observed behavior is correct.
+
+For strict migration acceptance, additionally set `ZY_PERF_OLD_BRIDGE_DIR=/path/to/frozen/pre-fix/bridge`. The fixture first starts the old native host, creates five persisted old-rule notices using real owner CAS and native Chat turns, stops the host, restarts with the new native bridge and the same isolated HOME/session, and verifies exactly one current rule across continued turns, actual replacement/clear, and preservation of original append-origin human messages and source-event identity. It then checks real manual Work and two independent Chat-assigned native Workers each see exactly one latest rule across physical tool and response requests. Rules text is synthetic and omitted from recorded metrics. The legacy migration removes only precise model-surface host notice nodes and the current owner section from trusted native runtime snapshots, not historical conversation, external/user content, or already mixed compaction summaries. Such summaries remain historical and current context explicitly supersedes them. Guest/mixed-source rejection is checked in `runtime/tests/owner-context.test.mjs`; the local single-owner Web fixture does not simulate guest login as owner.

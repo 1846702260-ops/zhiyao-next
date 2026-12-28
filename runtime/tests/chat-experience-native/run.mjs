@@ -1,0 +1,296 @@
+// Actual rc.4 loopback Chat/Work latency on client-compatible remote.mux session/follow.
+// DSH_PREFIX=/path/to/isolated-rc4-prefix node runtime/tests/chat-experience-native/run.mjs
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { randomUUID,createHash } from 'node:crypto';
+import { mkdir,mkdtemp,readFile,writeFile,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname,join,resolve } from 'node:path';
+import { fileURLToPath,pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+
+const here=dirname(fileURLToPath(import.meta.url));
+const bridge=resolve(process.env.ZY_BRIDGE_DIR??join(here,'../../bridge/dsh-go-bridge'));
+const plugin=resolve(process.env.ZY_BUDGET_PLUGIN??join(here,'../../plugins/zy-research-budget/index.mjs'));
+const rulesOnly=process.env.ZY_PERF_RULES_ONLY==='1';
+const oldBridge=process.env.ZY_PERF_OLD_BRIDGE_DIR?resolve(process.env.ZY_PERF_OLD_BRIDGE_DIR):null;
+const migrating=rulesOnly&&!!oldBridge;
+const oldRuleMarker='SYNTH_OWNER_OLD_RULE_UNIQUE',newRuleMarker='SYNTH_OWNER_NEW_RULE_UNIQUE';
+const markerCount=(text,key)=>String(text).split(key).length-1;
+const samples=Number(process.env.ZY_PERF_SAMPLES??6);assert.ok(Number.isInteger(samples)&&samples<=(10)&&samples>=(process.env.ZY_PERF_INSTRUMENTED==='1'?1:5));
+const firstDelay=130,chunkDelay=30;
+const prefix=resolve(process.env.DSH_PREFIX??'');
+assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
+const root=await mkdtemp(join(tmpdir(),'zy-chat-experience-native-')), home=join(root,'home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
+await mkdir(dshHome,{recursive:true});await mkdir(cwd,{recursive:true});
+const alphaFile=join(cwd,'alpha.txt'),betaFile=join(cwd,'beta.txt'),directFile=join(cwd,'direct.txt');await writeFile(alphaFile,'PERF_ALPHA_CONTENT\n');await writeFile(betaFile,'PERF_BETA_CONTENT\n');await writeFile(directFile,'PERF_DIRECT_CONTENT\n');
+const stateDir=join(root,'oldstate'),stateFile=join(stateDir,'state.json');await mkdir(stateDir,{recursive:true});
+const oldCounts={searchesTotal:0,tasksTotal:0,reviewsTotal:0};await writeFile(stateFile,JSON.stringify({...oldCounts,updatedAt:new Date(Date.now()-86400000).toISOString()}));
+const evidence={checks:[],startedAt:new Date().toISOString(),synthetic:true};
+const check=(name,ok,detail)=>{evidence.checks.push({name,ok:!!ok,detail});console.log(ok?'PASS':'FAIL',name,detail??'');if(!ok)throw Error(name);};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function waitFor(fn,label,ms=40000){const end=Date.now()+ms;while(Date.now()<end){const r=await fn();if(r)return r;await sleep(100);}throw Error('timeout '+label);}
+const textOf=v=>typeof v==='string'?v:Array.isArray(v)?v.map(textOf).join('\n'):v&&typeof v==='object'?(v.type==='text'&&typeof v.text==='string'?v.text:textOf(v.content)):'';
+const patch=join(root,'overlay.yml');
+async function selectBridge(bridgeDir){
+ const patchText=await readFile(join(bridgeDir,'cordis.patch.yml'),'utf8');
+ let shared=patchText.split('    # --- shared rows ---\n')[1];
+ shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+join(bridgeDir,'lib/companion/full-context.js'));
+ const {controlOverlay}=await import(pathToFileURL(join(bridgeDir,'lib/companion/control-overlay.js')));
+ shared=controlOverlay(shared,bridgeDir)+'\n    - id: owner-test-budget\n      name: '+plugin+'\n';
+ await writeFile(patch,'- id: llm-deepseek\n  config:\n    retryPolicy:\n      mode: normal\n      maxRetries: 1\n      retryableCodes: [SERVER]\n      backoff: {initialDelayMs: 20, maxDelayMs: 20, jitterRatio: 0}\n- insert:\n    - id: dsh-go-bridge\n      name: '+join(bridgeDir,'lib/index.js')+'\n      config:\n        appExecHosts: true\n'+shared);
+}
+await selectBridge(migrating?oldBridge:bridge);
+
+const {default:WebSocket}=await import(pathToFileURL(join(prefix,'node_modules/ws/index.js')));
+const clock=()=>performance.now();
+const requests=[];
+const objectiveA='整理 alpha 报告',objectiveB='整理 beta 报告';
+const token=t=>[...String(t??'').matchAll(/PERF_(?:PAIR_[A-Z0-9_]+|DIRECT|PARALLEL)/gu)].at(-1)?.[0]??null;
+const chunksFor=text=>[text.slice(0,Math.ceil(text.length/3)),text.slice(Math.ceil(text.length/3),Math.ceil(text.length*2/3)),text.slice(Math.ceil(text.length*2/3))].filter(Boolean);
+function decide(body){
+ const sys=textOf(body.system),m=body.messages??[],last=m.at(-1),user=textOf([...m].reverse().find(x=>x.role==='user')?.content),all=m.map(x=>textOf(x.content)).join('\n');
+ const results=Array.isArray(last?.content)?last.content.filter(c=>c.type==='tool_result'):[];
+ const isChat=sys.includes('这是有原生工具能力的知遥主对话。');
+ const id=token(user)??token(all);
+ if(/create a concise title|generate a (concise )?title|会话标题/iu.test(sys))return {kind:'title',text:'Synthetic performance session',id};
+ const scope=all.match(/本次唯一执行目标：([^\n]+)/u)?.[1];
+ if(!isChat&&scope){
+   const file=scope===objectiveA?alphaFile:scope===objectiveB?betaFile:null;
+   const role=scope===objectiveA?'alpha-worker':'beta-worker';
+   if(!file)return {kind:'error',text:'SYNTH_SCOPE_ERROR',id,role};
+   if(results.length){const marker=textOf(results.at(-1).content).match(/PERF_(?:ALPHA|BETA)_CONTENT/u)?.[0];return {kind:'worker-result',text:marker?'已实际读取：'+marker:'SYNTH_READ_ERROR',id,role};}
+   return {kind:'worker-tool',calls:[{name:'read',input:{file_path:file}}],id,role};
+ }
+ if(isChat&&(user.includes('请复核原对话中')||user.includes('以下执行资料'))){
+   const markers=[...new Set(user.match(/PERF_(?:ALPHA|BETA)_CONTENT/gu)??[])];
+   return {kind:'review',text:markers.length?'我核对了实际结果：'+markers.join(' '):'尚未取得可确认的结果。',id,role:'chat'};
+ }
+ if(id==='PERF_DIRECT'){
+  if(results.length){const marker=textOf(results.at(-1).content).match(/PERF_DIRECT_CONTENT/u)?.[0];return {kind:'direct-result',text:marker?'文件内容是 '+marker:'未读取到内容',id,role:'chat'};}
+  return {kind:'direct-tool',calls:[{name:'read',input:{file_path:directFile}}],id,role:'chat'};
+ }
+ if(id==='PERF_PARALLEL'){
+  if(results.length)return {kind:'ack',text:'两项工作已分别安排，核实后把结果告诉你。',id,role:'chat'};
+  return {kind:'dispatch',calls:[
+   {name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectiveA,criteria:'给出 alpha 整理结果'}},
+   {name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectiveB,criteria:'给出 beta 整理结果'}}],id,role:'chat'};
+ }
+ return {kind:'simple',text:'你好，今天可以轻松一点。',id,role:isChat?'chat':'work'};
+}
+const mock=createServer(async(req,res)=>{
+ const requestAt=clock();
+ if(req.url==='/models'||req.url==='/v1/models')return res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({object:'list',data:[{id:'deepseek-flash',object:'model'}]}));
+ if(req.method!=='POST'||req.url!=='/v1/messages')return res.writeHead(404).end();
+ const bufs=[];for await(const b of req)bufs.push(b);
+ const raw=Buffer.concat(bufs),body=JSON.parse(raw),plan=decide(body);
+ const rec={requestAt,bodyReadyAt:clock(),sessionId:req.headers['x-deepseek-harness-session-id']??null,id:plan.id,kind:plan.kind,role:plan.role,model:body.model,thinkingType:body.thinking?.type??null,reasoningEffort:body.reasoning_effort??null,reasoningBudget:body.thinking?.budget_tokens??null,totalJsonBytes:raw.length,promptBytes:Buffer.byteLength(JSON.stringify(body.messages??[])),systemBytes:Buffer.byteLength(JSON.stringify(body.system??'')),toolsCount:body.tools?.length??0,toolsBytes:Buffer.byteLength(JSON.stringify(body.tools??[]))};
+ rec.ruleCounts={oldSystem:markerCount(JSON.stringify(body.system??''),oldRuleMarker),newSystem:markerCount(JSON.stringify(body.system??''),newRuleMarker),oldMessages:markerCount(JSON.stringify(body.messages??[]),oldRuleMarker),newMessages:markerCount(JSON.stringify(body.messages??[]),newRuleMarker)};
+ requests.push(rec);
+ res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
+ const emit=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify({type:event,...data})+'\n\n');
+ // Same delay for both simple Chat and Work; longer workers intentionally
+ // expose parallelism and leave actual time for a natural short acknowledgement.
+ await sleep(plan.kind.startsWith('worker-')?firstDelay+120:firstDelay);
+ rec.firstSseAt=clock();
+ emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:8,output_tokens:1}}});
+ if(plan.calls){
+  for(const [index,call] of plan.calls.entries()){
+   emit('content_block_start',{index,content_block:{type:'tool_use',id:'toolu_'+randomUUID(),name:call.name,input:{}}});
+   emit('content_block_delta',{index,delta:{type:'input_json_delta',partial_json:JSON.stringify(call.input)}});
+   emit('content_block_stop',{index});
+  }
+ }else{
+  emit('content_block_start',{index:0,content_block:{type:'text',text:''}});
+  const parts=chunksFor(plan.text);
+  for(let i=0;i<parts.length;i++){
+   if(i)await sleep(chunkDelay);
+   else rec.firstTextAt=clock();
+   emit('content_block_delta',{index:0,delta:{type:'text_delta',text:parts[i]}});
+  }
+  emit('content_block_stop',{index:0});
+ }
+ emit('message_delta',{delta:{stop_reason:plan.calls?'tool_use':'end_turn',stop_sequence:null},usage:{output_tokens:4}});
+ emit('message_stop',{});rec.endAt=clock();res.end();
+});
+await new Promise(r=>mock.listen(0,'127.0.0.1',r));const mockPort=mock.address().port;
+let child,hostUrl,cookie;
+async function boot(){
+ const env={HOME:home,DSH_HOME:dshHome,PATH:process.env.PATH,LANG:'C.UTF-8',TZ:'Asia/Shanghai',DSH_TELEMETRY_DISABLED:'1',DEEPSEEK_API_KEY:'synthetic-only',DEEPSEEK_BASE_URL:'http://127.0.0.1:'+mockPort,ZY_BUDGET_DIR:stateDir,ZY_BUDGET_PROVIDER:'deepseek-official',ZY_BUDGET_MODEL:'deepseek-flash'};
+ child=spawn(process.execPath,[join(prefix,'node_modules/@deepseek-ai/dsh/lib/bin.js'),'web','--patch',patch,'--host','127.0.0.1','--port','0','--no-open'],{env,cwd:root,stdio:['ignore','pipe','pipe']});
+ let log='';
+ const capture=c=>{log+=String(c);hostUrl=log.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+)/)?.[1];};
+ hostUrl=null;child.stdout.on('data',capture);child.stderr.on('data',capture);
+ await waitFor(()=>{if(child.exitCode!==null)throw Error('isolated host exited '+child.exitCode);return hostUrl;},'host',90000);
+ const response=await fetch(hostUrl,{redirect:'manual'});cookie=response.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');assert.ok(cookie);
+}
+async function stop(){
+ if(child&&child.exitCode===null){child.kill('SIGTERM');await waitFor(()=>child.exitCode!==null||child.signalCode!==null,'stop',10000).catch(()=>child.kill('SIGKILL'));}
+}
+async function rpc(method,args={}){
+ const origin=new URL(hostUrl).origin;
+ const response=await fetch(origin+'/api/'+method,{method:'POST',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method,payload:{args}})});
+ assert.equal(response.status,200);
+ const body=await response.json();assert.equal(body.result.ok,true,JSON.stringify(body.result.error));return body.result.value;
+}
+
+const follows=new Set();
+const openFollow=async sessionId=>{
+ const origin=new URL(hostUrl).origin;
+ const ws=new WebSocket(origin.replace('http:','ws:')+'/api/remote.mux',{headers:{cookie,origin}});
+ follows.add(ws);const obs={sessionId,ws,frames:[],errors:[],attempts:new Map()};
+ ws.on('message',data=>{
+  const t=clock(),f=JSON.parse(String(data));
+  if(f.type==='error'){obs.errors.push({stream:f.streamId,code:f.error?.code});return;}
+  if(f.type!=='item')return;
+  const v=f.value;
+  if(f.streamId==='events'&&v.type==='ready')obs.ready=true;
+  if(f.streamId!=='follow')return;
+  if(v.type==='snapshot'){obs.snapshot={at:t,cursor:v.cursor};return;}
+  if(v.type==='event'){
+   const e=v.event;obs.frames.push({t,kind:'event',event:e});return;
+  }
+  if(v.type==='assistant-stream'){
+   const a=v.frame;
+   if(a.type==='start')obs.attempts.set(a.attemptId,{turn:a.turn,step:a.step,at:t,text:'',deltas:[]});
+   if(a.type==='chunk'&&a.chunk?.type==='text-delta'&&typeof a.chunk.text==='string'&&a.chunk.text){
+     const rec=obs.attempts.get(a.attemptId);
+     if(rec){rec.deltas.push({at:t,text:a.chunk.text});rec.text+=a.chunk.text;}
+     else obs.errors.push({code:'text-without-attempt'});
+   }
+  }
+ });
+ await new Promise((r,j)=>{ws.once('open',r);ws.once('error',j);});
+ ws.send(JSON.stringify({type:'open',streamId:'events',endpoint:'$events',payload:{args:{}}}));
+ await waitFor(()=>obs.ready,'mux ready');
+ ws.send(JSON.stringify({type:'open',streamId:'follow',endpoint:'session/follow',payload:{args:{request:{address:{kind:'session',sessionId},assistantStream:true,maxMessages:100}}}}));
+ await waitFor(()=>obs.snapshot,'follow snapshot');
+ return obs;
+};
+const events=async id=>(await rpc('session/events',{request:{address:{kind:'session',sessionId:id},maxMessages:1000}})).records.map(r=>r.event);
+const readIndex=async()=>{try{return JSON.parse(await readFile(join(dshHome,'dsh-go/muse-tasks.json'),'utf8')).tasks;}catch{return [];}};
+async function create(preset){const {sessionId}=await rpc('session/create',{request:{cwd,agentPreset:preset}});await rpc('commands/execute',{agentId:sessionId,line:'/permission workspace-write',submittedAttachments:[]});return sessionId;}
+async function sendPrompt(obs,text){
+ const t=clock(),requestId=randomUUID();
+ const response=await rpc('session/prompt',{request:{sessionId:obs.sessionId,requestId,mode:'queue',content:[{type:'text',text}]}});
+ assert.equal(response.accepted,true);return {t,acceptedAt:clock(),requestId};
+}
+function actualEnd(obs,after,turn){return obs.frames.find(x=>x.t>=after&&x.kind==='event'&&x.event.type==='turn/end'&&(!turn||x.event.data.turn===turn));}
+function actualStart(obs,after){return obs.frames.find(x=>x.t>=after&&x.kind==='event'&&x.event.type==='turn/start');}
+const ms=x=>Math.round(x*100)/100;
+function stats(values){
+ const a=values.filter(Number.isFinite).sort((x,y)=>x-y),pick=p=>a[Math.min(a.length-1,Math.ceil(a.length*p)-1)];
+ return {n:a.length,p50:a.length?ms(pick(.5)):null,p95:a.length?ms(pick(.95)):null,min:a.length?ms(a[0]):null,max:a.length?ms(a.at(-1)):null};
+}
+const metrics=['promptToNativeTurnStartMs','turnStartToProviderMs','stepStartToProviderMs','httpAcceptMs','promptToProviderMs','providerFirstTextMs','providerToWsMs','visibleTtftMs','providerEndToNativeEndMs','nativeEndMs'];
+const pairs=[];
+async function simple(obs,id,phase,kind){
+ const req=await sendPrompt(obs,id+' 你好，简单问候我。');
+ const end=await waitFor(()=>actualEnd(obs,req.t),'actual native terminal WS');
+ const turn=end.event.data.turn;
+ const attempts=[...obs.attempts.values()].filter(a=>a.turn===turn&&a.at>=req.t);
+ const visible=attempts.flatMap(a=>a.deltas).sort((a,b)=>a.at-b.at);
+ const calls=requests.filter(r=>r.sessionId===obs.sessionId&&r.id===id&&r.kind==='simple'&&r.requestAt>=req.t);
+ const request=calls[0];
+ check('simple actual '+kind+'/'+phase+' provider and native WS',!!request&&calls.length===1&&end.event.data.reason.kind==='completed'&&visible.length>=2&&visible.map(v=>v.text).join('')==='你好，今天可以轻松一点。'&&!obs.errors.length,{visibleChunks:visible.length,physical:calls.length});
+ const start=actualStart(obs,req.t);const firstStep=obs.frames.find(f=>f.t>=req.t&&f.event.type==='step/start'&&f.event.data.turn===turn);
+ const one={kind,phase,id,visibleChunks:visible.length,promptToNativeTurnStartMs:start?ms(start.t-req.t):null,turnStartToProviderMs:start?ms(request.requestAt-start.t):null,stepStartToProviderMs:firstStep?ms(request.requestAt-firstStep.t):null,httpAcceptMs:ms(req.acceptedAt-req.t),promptToProviderMs:ms(request.requestAt-req.t),providerFirstTextMs:ms(request.firstTextAt-request.requestAt),providerToWsMs:ms(visible[0].at-request.firstTextAt),visibleTtftMs:ms(visible[0].at-req.t),providerEndToNativeEndMs:ms(end.t-request.endAt),nativeEndMs:ms(end.t-req.t),titleRequests:requests.filter(r=>r.sessionId===obs.sessionId&&r.id===id&&r.kind==='title').length,thinkingType:request.thinkingType,reasoningEffort:request.reasoningEffort,reasoningBudget:request.reasoningBudget,totalJsonBytes:request.totalJsonBytes,promptBytes:request.promptBytes,systemBytes:request.systemBytes,toolsCount:request.toolsCount,toolsBytes:request.toolsBytes};
+ pairs.push(one);
+}
+try{
+ const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
+ if(rulesOnly){
+   async function policy(body){
+    const origin=new URL(hostUrl).origin,path=origin+'/dsh-go/v1/owner-policy';
+    const r=await fetch(path,{method:body?'POST':'GET',headers:{cookie,origin,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    return {status:r.status,body:await r.json()};
+   }
+   let state=await policy();assert.equal(state.status,200);
+   const makeRule=marker=>marker+'\n'+('合成规则测试：以当前主人明确决定为准；这是一段固定的无害测试文字。\n'.repeat(19));
+   const originalRule=makeRule(oldRuleMarker),replacement=makeRule(newRuleMarker);
+   check('synthetic owner policy text size between 1 and 3KB',Buffer.byteLength(originalRule)>=1024&&Buffer.byteLength(originalRule)<=3072,{bytes:Buffer.byteLength(originalRule)});
+   let changed=await policy({...state.body,rules:originalRule});check('real authenticated owner rule CAS saved',changed.status===200&&changed.body.revision===state.body.revision+1);
+   check('stale policy CAS refused',(await policy({...state.body,rules:replacement})).status===409);
+   let obs=await openFollow(await create('dsh-go-companion'));const rows=[],sessionId=obs.sessionId;let oldEvents=[];
+   for(let i=0;i<(migrating?10:7);i++){
+     if(i===5&&migrating){
+       oldEvents=await events(sessionId);obs.ws.terminate();await stop();await selectBridge(bridge);await boot();obs=await openFollow(sessionId);
+       check('native same session restored after actual old-to-new host restart',obs.sessionId===sessionId);
+     }
+     if(i===(migrating?7:5)){state=await policy();changed=await policy({...state.body,rules:replacement});check('real owner changed current rule marker via CAS',changed.status===200&&changed.body.revision===state.body.revision+1);}
+     if(migrating&&i===9){state=await policy();changed=await policy({...state.body,rules:''});check('real owner clears latest private rule via CAS',changed.status===200&&changed.body.revision===state.body.revision+1);}
+     const id='PERF_PAIR_RULE_'+i;
+     const req=await sendPrompt(obs,id+' 你好，简单问候我。');await waitFor(()=>actualEnd(obs,req.t),'rule native terminal');
+     const model=requests.find(r=>r.sessionId===obs.sessionId&&r.id===id&&r.kind==='simple');
+     assert.ok(model);
+     rows.push({turn:i+1,currentRule:i<(migrating?7:5)?'old':migrating&&i===9?'none':'new',systemBytes:model.systemBytes,messagesBytes:model.promptBytes,totalJsonBytes:model.totalJsonBytes,...model.ruleCounts});
+   }
+   check('real current owner rule marker reaches physical model in each turn',rows.every(x=>x.currentRule==='old'?x.oldSystem+x.oldMessages>=1:x.currentRule==='new'?x.newSystem+x.newMessages>=1:x.oldSystem+x.oldMessages+x.newSystem+x.newMessages===0));
+   if(migrating){
+    check('old host created five legacy persisted owner notices',rows.slice(0,5).every((x,i)=>x.oldMessages===i+1));
+    check('after restart only one current old marker, then latest replacement only one new marker, clearing yields none',rows.slice(5,7).every(x=>x.oldMessages+x.oldSystem===1&&x.newMessages+x.newSystem===0)&&rows.slice(7,9).every(x=>x.oldMessages+x.oldSystem===0&&x.newMessages+x.newSystem===1)&&rows[9].oldMessages+rows[9].newMessages+rows[9].oldSystem+rows[9].newSystem===0,{counts:rows.slice(5)});
+    const after=await events(sessionId),legacy=oldEvents.filter(e=>e.type==='user/message'&&e.data?.source?.kind==='plugin:dsh-go-bridge'&&JSON.stringify(e.data).includes(oldRuleMarker));
+    const human=oldEvents.filter(e=>e.type==='user/message'&&e.data?.source?.kind==='user');
+    check('all original historical user messages and original host notes preserved; exactly one single-node replacement per legacy note',legacy.length===5&&human.length===5&&[...legacy,...human].every(e=>JSON.stringify(after.find(x=>x.seq===e.seq))===JSON.stringify(e))&&legacy.every(e=>after.filter(x=>x.surfaceOp?.op==='replace'&&x.surfaceOp.startSeq===e.seq&&x.surfaceOp.endSeq===e.seq&&x.sourceEventSeqs?.length===1&&x.sourceEventSeqs[0]===e.seq).length===1));
+    // New latest rule for real manual Work plus assigned independent workers.
+    state=await policy();changed=await policy({...state.body,rules:replacement});assert.equal(changed.status,200);
+    const manual=await openFollow(await create('standard')),manualId='PERF_PAIR_RULE_MANUAL';
+    const m=await sendPrompt(manual,manualId+' 你好，简单问候我。');await waitFor(()=>actualEnd(manual,m.t),'manual Work rule check');
+    const mr=requests.find(r=>r.sessionId===manual.sessionId&&r.id===manualId&&r.kind==='simple');
+    check('real manual Work receives latest rule exactly once',mr.ruleCounts.newMessages+mr.ruleCounts.newSystem===1&&mr.ruleCounts.oldMessages+mr.ruleCounts.oldSystem===0);
+    const parent=await openFollow(await create('dsh-go-companion'));
+    const pr=await sendPrompt(parent,'PERF_PARALLEL 请独立整理 alpha 报告；另独立整理 beta 报告。');await waitFor(()=>actualEnd(parent,pr.t),'assigned parent accepted');
+    const rr=await waitFor(async()=>{const r=(await readIndex()).filter(x=>x.chat.sessionId===parent.sessionId);return r.length===2&&r.every(x=>x.review==='delivered')?r:null;},'assigned rules actual read and original return');
+    const workers=requests.filter(x=>['alpha-worker','beta-worker'].includes(x.role)&&rr.some(r=>r.work.sessionId===x.sessionId));
+    check('two real assigned Work sessions receive latest rule exactly once, across native tool/reply steps',workers.length===4&&workers.every(x=>x.ruleCounts.newMessages+x.ruleCounts.newSystem===1&&x.ruleCounts.oldMessages+x.ruleCounts.oldSystem===0));
+    evidence.migration={legacyNotes:legacy.length,humanMessages:human.length,replacements:5,workerRequests:workers.length};
+   }
+   evidence.rules={syntheticRuleBytes:Buffer.byteLength(originalRule),turns:rows,oldMarkerAfterReplacement:rows.slice(5).map(x=>x.oldSystem+x.oldMessages),historicalAccumulationObserved:rows[4].oldMessages>rows[0].oldMessages};
+   console.log('RULE_COUNTS',JSON.stringify(evidence.rules));
+ }else{
+ for(let i=0;i<samples;i++){
+   const chat=await openFollow(await create('dsh-go-companion')),work=await openFollow(await create('standard'));
+   for(const phase of ['cold-session','warm-session']){
+    const id='PERF_PAIR_'+i+'_'+(phase==='cold-session'?'COLD':'WARM');
+    // Alternate pair order; identical prompt and provider delays.
+    for(const [kind,obs] of i%2?[['work',work],['chat',chat]]:[['chat',chat],['work',work]])await simple(obs,id,phase,kind);
+   }
+   chat.ws.terminate();work.ws.terminate();
+ }
+ evidence.samples=pairs;
+ evidence.aggregate={};
+ for(const phase of ['cold-session','warm-session'])for(const kind of ['chat','work']){
+  const group=pairs.filter(x=>x.phase===phase&&x.kind===kind);
+  evidence.aggregate[phase+'-'+kind]=Object.fromEntries([...metrics,'titleRequests','totalJsonBytes','promptBytes','systemBytes','toolsCount','toolsBytes'].map(k=>[k,stats(group.map(x=>x[k]))]));
+ }
+ console.log('AGGREGATE',JSON.stringify(evidence.aggregate));
+ const direct=await openFollow(await create('dsh-go-companion')),before=(await readIndex()).length;
+ let req=await sendPrompt(direct,'PERF_DIRECT 请直接读取 direct.txt 的内容后告诉我。');
+ const end=await waitFor(()=>actualEnd(direct,req.t),'direct native end');
+ let ev=await events(direct.sessionId);
+ const directVisible=[...direct.attempts.values()].filter(a=>a.turn===end.event.data.turn).flatMap(a=>a.deltas).sort((a,b)=>a.at-b.at);
+ const dr=requests.filter(r=>r.sessionId===direct.sessionId&&r.id==='PERF_DIRECT'&&r.kind!=='title');
+ check('direct simple native tool, no delegated Work, real natural Chat',ev.filter(e=>e.type==='tool/call'&&e.data.name==='read').length===1&&JSON.stringify(ev.filter(e=>e.type==='tool/result')).includes('PERF_DIRECT_CONTENT')&&directVisible.map(x=>x.text).join('').includes('PERF_DIRECT_CONTENT')&&(await readIndex()).length===before&&dr.length===2,{readCalls:ev.filter(e=>e.type==='tool/call'&&e.data.name==='read').length,actualRead:JSON.stringify(ev.filter(e=>e.type==='tool/result')).includes('PERF_DIRECT_CONTENT'),visible:directVisible.map(x=>x.text).join('').includes('PERF_DIRECT_CONTENT'),workCreated:(await readIndex()).length-before,requests:dr.map(r=>r.kind)});
+ evidence.direct={visibleTtftMs:ms(directVisible[0].at-req.t),nativeEndMs:ms(end.t-req.t),physicalRequests:dr.length,workTasks:0,firstProviderMs:ms(dr[0].requestAt-req.t),finalProviderMs:ms(dr.at(-1).requestAt-req.t)};
+ const parallel=await openFollow(await create('dsh-go-companion'));
+ req=await sendPrompt(parallel,'PERF_PARALLEL 请独立整理 alpha 报告；另独立整理 beta 报告。');
+ const initialEnd=await waitFor(()=>actualEnd(parallel,req.t),'parallel acceptance native end');
+ const rows=await waitFor(async()=>{const r=(await readIndex()).filter(x=>x.chat.sessionId===parallel.sessionId);return r.length===2&&r.every(x=>x.review==='delivered')?r:null;},'parallel original Chat actual result received',60000);
+ ev=await events(parallel.sessionId);
+ const reports=rows.map(r=>ev.find(e=>e.type==='assistant/message'&&e.data.message.id===r.deliveredMessageId));
+ const workerEvents=await Promise.all(rows.map(r=>events(r.work.sessionId)));
+ check('complex two independent native workers actually read distinct files and report to originating Chat',rows[0].work.sessionId!==rows[1].work.sessionId&&workerEvents.every((e,i)=>e.filter(x=>x.type==='tool/call'&&x.data.name==='read').length===1&&JSON.stringify(e.filter(x=>x.type==='tool/result')).includes(rows[i].goal.includes('本次唯一执行目标：'+objectiveA)?'PERF_ALPHA_CONTENT':'PERF_BETA_CONTENT'))&&reports.every(Boolean)&&JSON.stringify(reports).includes('PERF_ALPHA_CONTENT')&&JSON.stringify(reports).includes('PERF_BETA_CONTENT'));
+ const attempts=[...parallel.attempts.values()];
+ const ack=attempts.find(a=>a.text.includes('两项工作已分别安排'));
+ const reportAttempts=attempts.filter(a=>a.text.includes('PERF_ALPHA_CONTENT')||a.text.includes('PERF_BETA_CONTENT'));
+ const w=requests.filter(r=>['alpha-worker','beta-worker'].includes(r.role));
+ const a=w.filter(r=>r.role==='alpha-worker'),b=w.filter(r=>r.role==='beta-worker');
+ const overlap=Math.min(a[0].endAt,b[0].endAt)-Math.max(a[0].requestAt,b[0].requestAt);
+ check('parallel worker physical model requests overlap; natural ack genuinely before result',overlap>0&&!!ack&&reportAttempts.length>=1&&ack.deltas[0].at<Math.min(...reportAttempts.map(r=>r.deltas[0].at)),{overlapMs:ms(overlap),ack:!!ack,reports:reportAttempts.length});
+ const accepts=ev.filter(e=>e.type==='tool/result'&&e.data.message?.content?.some(c=>c.type==='text'&&String(c.text).includes('"status":"accepted"')));
+ const acceptReceived=parallel.frames.filter(f=>accepts.some(e=>e.seq===f.event.seq));
+ evidence.parallel={initialEndMs:ms(initialEnd.t-req.t),ackVisibleMs:ms(ack.deltas[0].at-req.t),taskAcceptVisibleMs:acceptReceived.map(x=>ms(x.t-req.t)),firstWorkerProviderMs:ms(Math.min(a[0].requestAt,b[0].requestAt)-req.t),overlapMs:ms(overlap),workerFirstProviderGapMs:ms(Math.abs(a[0].requestAt-b[0].requestAt)),allResultVisibleMs:ms(Math.max(...reportAttempts.flatMap(r=>r.deltas.map(d=>d.at)))-req.t),workTasks:rows.length,physicalWorkRequests:w.length,reviewPhysicalRequests:requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='review').length};
+ }
+ evidence.success=true;
+}catch(e){evidence.success=false;evidence.error=String(e.message).slice(0,300);console.error('FAIL',evidence.error);process.exitCode=1;}
+finally{evidence.finishedAt=new Date().toISOString();evidence.syntheticModelRequestCount=requests.length;evidence.providerRequests=requests.map(r=>({kind:r.kind,role:r.role,id:r.id,model:r.model,thinkingType:r.thinkingType,reasoningEffort:r.reasoningEffort,reasoningBudget:r.reasoningBudget,totalJsonBytes:r.totalJsonBytes,systemBytes:r.systemBytes,toolsBytes:r.toolsBytes,messagesBytes:r.promptBytes,toolsCount:r.toolsCount,ruleCounts:r.ruleCounts,firstTextMs:r.firstTextAt===undefined?null:ms(r.firstTextAt-r.requestAt),totalMs:r.endAt===undefined?null:ms(r.endAt-r.requestAt)}));for(const ws of follows)ws.terminate();await stop().catch(()=>{});mock.closeAllConnections();await new Promise(r=>mock.close(r));const out=process.env.ZY_PERF_EVIDENCE;if(out)await writeFile(out,JSON.stringify(evidence,null,2));console.log(JSON.stringify(evidence,null,2));await rm(root,{recursive:true,force:true});}

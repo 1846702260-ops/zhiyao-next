@@ -87,6 +87,19 @@ class _QueuedSend {
 // In-memory only. Retired sends can be edited, never replayed automatically.
 final _savedDraftsProvider = Provider((ref) => <_QueuedSend>[]);
 
+/// A derived copy of the native immutable durable prefix. Retain only while
+/// LiveChatItems proves prefix identity and the receipt projection is unchanged.
+class _MuseDisplayPrefix {
+  const _MuseDisplayPrefix(this.items, this.fallbacks, this.rows, this.ids, this.media, this.receipts, this.cursor);
+  final LiveChatItems items;
+  final List<MuseReceiptFallback> fallbacks;
+  final List<(bool, String)> rows;
+  final List<String> ids;
+  final Map<int, Widget> media;
+  final Map<int, MuseReceiptFallback> receipts;
+  final int cursor;
+}
+
 class MuseChat extends ConsumerWidget {
   const MuseChat({super.key, required this.onOpenLeft, required this.onOpenRight, required this.drawerAction});
   final VoidCallback onOpenLeft, onOpenRight;
@@ -247,6 +260,15 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   int _sendEpoch = 0;
   bool _scheduled = false;
   DateTime? _chatEventRefreshAt;
+  // Native log versions change only for durable events, not text deltas.
+  Object? _lastTaskRefreshSignal;
+  int _controlPresentationRevision = 0;
+  Object? _receiptProjectionKey;
+  List<MuseReceiptFallback> _receiptProjection = const [];
+  _MuseDisplayPrefix? _displayPrefix;
+  // Reuse the exact immutable message widget for unchanged history, even
+  // when the streaming tail or an unrelated task update rebuilds this page.
+  final _messageWidgets = <(String?, String), ({String text, bool mine, String? reaction, Widget widget})>{};
   // zy-control-v1: Chat is the master controller and never routes a Muse
   // message into a Work dialog or a legacy submit.
   bool _control = false;
@@ -509,7 +531,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
       if (_control) {
         final key = '${widget.hostKey}|${task.chatSessionId}|${task.taskId}';
-        setState(() => _mergeControlTask(link, task));
+        if (_mergeControlTask(link, task)) setState(() {});
         if (_controlSeen.add(key)) _markTaskOrigin(task);
         return;
       }
@@ -530,7 +552,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     if (_chatSessionId != null && _chatSessionId != sessionId) {
       _saveComposer();
       _retireSends();
-      _controlTasks.clear();
+      _clearControlPresentation();
       links.clear();
       positions.clear();
     }
@@ -541,14 +563,30 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     _controlCatchUpUntil = DateTime.now().add(const Duration(seconds: 20));
     _eventTail?.cancel();
     _chatEventRefreshAt = null;
+    _lastTaskRefreshSignal = null;
     _chatSub?.close();
     _chatSub = ref.listenManual(chatProvider(sessionId), (previous, next) {
       if (!mounted || !_control || _chatSessionId != sessionId) return;
       final connection = ref.read(activeConnectionProvider).asData?.value;
       if (connection == null) return;
-      // Native turn-end, task-receipt and projection changes all publish a new
-      // ChatState; refresh the task view promptly instead of waiting for a
-      // discovery/settle window or the next user message.
+      // The same native SessionLogView survives all stream chunks, with a
+      // new epoch on replacement/prepend. Refresh on durable changes or
+      // lifecycle/turn boundaries, not on every typed delta. Untyped event
+      // sources retain the conservative previous behavior.
+      final events = ref.read(chatProvider(sessionId).notifier).events;
+      if (events is SessionLogView) {
+        final turn = next.turns.lastOrNull;
+        final signal = (
+          events, events.epoch, events.newestSeq,
+          turn?.turn, turn?.startSeq, turn?.endSeq, next.running,
+          next.loading, next.syncing, next.resyncing, next.streamLost,
+          next.connection, connection.client.mux.generation,
+        );
+        if (_lastTaskRefreshSignal == signal) return;
+        _lastTaskRefreshSignal = signal;
+      } else {
+        _lastTaskRefreshSignal = null;
+      }
       final now = DateTime.now();
       final elapsed = now.difference(_chatEventRefreshAt ?? DateTime(1970));
       _eventTail?.cancel();
@@ -628,13 +666,38 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     unawaited(_refreshTasks(connection));
   }
 
-  void _mergeControlTask(String link, MuseTask task) {
+  void _clearControlPresentation() {
+    _controlTasks.clear();
+    _controlPresentationRevision++;
+    _receiptProjectionKey = null;
+    _receiptProjection = const [];
+    _displayPrefix = null;
+    _messageWidgets.clear();
+  }
+
+  // Only values used for receipt projection or the browser affordance need
+  // trigger a page rebuild. Still retain the newest complete DTO for guards
+  // and subsequent reads, including native stateSeq.
+  Object _controlPresentation(MuseTask task) {
+    final browser = task.browser, receipt = task.receipt;
+    return (
+      task.taskId, task.requestId, task.chatSessionId, task.chatScope,
+      task.originChatMessageId, task.workSessionId, task.status,
+      task.reviewState ?? task.control?.review, task.reviewMode,
+      task.deliveredMessageId, task.receiptEventSeq,
+      browser == null ? null : (browser.id, browser.task, browser.host, browser.epoch, browser.state, browser.seq, browser.readOnly),
+      receipt == null ? null : (receipt.state, receipt.verified, receipt.summary, receipt.needsConclusion,
+        receipt.reviewMode, receipt.reviewId, receipt.resultRefWorkSessionId, receipt.resultRefLink, receipt.eventSeq),
+    );
+  }
+
+  bool _mergeControlTask(String link, MuseTask task) {
     final previousTask = _controlTasks[link];
     if (previousTask?.receiptEventSeq != null &&
         task.receiptEventSeq != null &&
         task.receiptEventSeq! < previousTask!.receiptEventSeq! &&
         task.reviewMode != 'model') {
-      return;
+      return false;
     }
     if (previousTask?.receipt?.eventSeq != null &&
         (task.receiptEventSeq ?? -1) <= previousTask!.receipt!.eventSeq! &&
@@ -647,21 +710,24 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       // Monotonic guards: an older read must never regress a terminal task,
       // a delivered review, or the server's stateSeq (which covers native
       // live state, terminal state and delivery, not only browser frames).
-      if (previousTask.isTerminal && !task.isTerminal) return;
+      if (previousTask.isTerminal && !task.isTerminal) return false;
       if (previousTask.stateSeq != null && (task.stateSeq ?? -1) < previousTask.stateSeq!) {
-        return;
+        return false;
       }
       final review = previousTask.reviewState ?? previousTask.control?.review;
       final nextReview = task.reviewState ?? task.control?.review;
       if (review == 'delivered' &&
           (nextReview != 'delivered' || (previousTask.reviewMode == 'model' && task.reviewMode != 'model'))) {
-        return;
+        return false;
       }
     }
     final previous = previousTask?.browser;
     final next = task.browser;
-    if (previous != null && (next == null || next.id != previous.id || next.seq < previous.seq)) return;
+    if (previous != null && (next == null || next.id != previous.id || next.seq < previous.seq)) return false;
+    final changed = previousTask == null || _controlPresentation(previousTask) != _controlPresentation(task);
     _controlTasks[link] = task;
+    if (changed) _controlPresentationRevision++;
+    return changed;
   }
 
   void _pollControl() {
@@ -717,7 +783,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         final key = '${widget.hostKey}|$chatId|${task.taskId}';
         if (_controlSeen.add(key)) marks.add(task);
       }
-      if (mounted) setState(() => updates.forEach(_mergeControlTask));
+      var presentationChanged = false;
+      for (final entry in updates.entries) {
+        if (_mergeControlTask(entry.key, entry.value)) presentationChanged = true;
+      }
+      if (mounted && presentationChanged) setState(() {});
       for (final task in marks) {
         _markTaskOrigin(task);
       }
@@ -759,7 +829,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
       if (task.taskId != link.substring(1)) return;
       if (task.chatSessionId != chatId || (task.chatScope != null && task.chatScope != chatId)) return;
-      setState(() => _mergeControlTask('T${task.taskId}', task));
+      if (_mergeControlTask('T${task.taskId}', task)) setState(() {});
     } on Object {
       // Keep the last live view; the single-task read never invents a result.
     }
@@ -772,20 +842,52 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     return messages.length;
   }
 
-  /// The Chat transcript as plain text bubbles. Persona stage marks
-  /// (`[表情:…]`/`[动作:…]`) are removed here: the three-page Chat tab has no
-  /// stage, and the raw marks must not leak into the conversation.
+  /// The durable receipt fold is unchanged during a pure stream update.
+  List<MuseReceiptFallback> _currentReceipts(ChatState state) {
+    final sessionId = _chatSessionId;
+    if (!_control || sessionId == null) return const [];
+    final events = ref.read(chatProvider(sessionId).notifier).events;
+    // The production event source exposes an epoch and cursor. Unknown
+    // sources are not assumed immutable and take the full correctness path.
+    final key = events is SessionLogView
+        ? (sessionId, events, events.epoch, events.newestSeq, _controlPresentationRevision, state.hasMoreHistory)
+        : null;
+    if (key != null && key == _receiptProjectionKey) return _receiptProjection;
+    final projection = projectMuseReceipts(
+      chatSessionId: sessionId,
+      events: events,
+      tasks: _controlTasks.values,
+      hasMoreHistory: state.hasMoreHistory,
+    );
+    _receiptProjectionKey = key;
+    _receiptProjection = projection;
+    return projection;
+  }
+
+  /// Plain text bubbles; persona marks must not leak into the conversation.
   List<(bool, String)> _dshDisplay(ChatState state, [List<String>? ids, Map<int, Widget>? media, Map<int, MuseReceiptFallback>? receipts]) {
     final out = <(bool, String)>[];
-    final fallbacks = _control && _chatSessionId != null
-        ? projectMuseReceipts(
-            chatSessionId: _chatSessionId!,
-            events: ref.read(chatProvider(_chatSessionId!).notifier).events,
-            tasks: _controlTasks.values,
-            hasMoreHistory: state.hasMoreHistory,
-          )
-        : const <MuseReceiptFallback>[];
+    final fallbacks = _currentReceipts(state);
     var cursor = 0;
+    var start = 0;
+    final items = state.items;
+    final prefix = _displayPrefix;
+    if (items is! LiveChatItems) _displayPrefix = null;
+    if (_control && items is LiveChatItems &&
+        prefix != null && items.sharesDurablePrefix(prefix.items) && identical(fallbacks, prefix.fallbacks)) {
+      out.addAll(prefix.rows);
+      ids?.addAll(prefix.ids);
+      media?.addAll(prefix.media);
+      receipts?.addAll(prefix.receipts);
+      cursor = prefix.cursor;
+      start = items.durableLength;
+    }
+    void rememberPrefix() {
+      if (!_control || items is! LiveChatItems || ids == null || media == null || receipts == null) return;
+      _displayPrefix = _MuseDisplayPrefix(
+        items, fallbacks, List.of(out), List.of(ids), Map.of(media), Map.of(receipts), cursor,
+      );
+    }
     void insertReceiptsBefore(int? seq) {
       while (cursor < fallbacks.length && (seq == null || fallbacks[cursor].seq < seq)) {
         final fallback = fallbacks[cursor++];
@@ -794,7 +896,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         out.add((false, fallback.text(english: AppLocale.isEnglish)));
       }
     }
-    for (final item in state.items) {
+    for (var index = start; index < items.length; index++) {
+      // The prefix contains only committed items/receipts. Pending input
+      // and live drafts always use today's data and keep their keys.
+      if (start == 0 && items is LiveChatItems && index == items.durableLength) rememberPrefix();
+      final item = items[index];
       if (item is UserChatItem || item is AssistantChatItem) {
         insertReceiptsBefore(item is UserChatItem ? item.seq : (item as AssistantChatItem).seq);
       }
@@ -818,7 +924,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     }
     insertReceiptsBefore(null);
     for (final pending in state.pending) {
-      if (pending.sourceKind == 'plugin:dsh-go-bridge') continue;
+      if (pending.sourceKind == 'plugin:dsh-go-bridge' || pending.isAutomatic) continue;
       ids?.add('u:${pending.requestId}');
       if (media != null && pending.attachments.isNotEmpty) {
         media[out.length] = SentAttachments.pending(pending.attachments);
@@ -972,7 +1078,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _controlCatchUpUntil = null;
         _saveComposer();
         _retireSends();
-        _controlTasks.clear();
+        _clearControlPresentation();
+        _lastTaskRefreshSignal = null;
         _eventTail?.cancel();
         _chatEventRefreshAt = null;
         _chatSub?.close();
@@ -1658,6 +1765,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final media = <int, Widget>{};
     final receipts = <int, MuseReceiptFallback>{};
     final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts);
+    final visibleMessageKeys = {
+      for (var index = 0; index < display.length; index++)
+        if (!receipts.containsKey(index)) (_chatSessionId, chatState == null ? 'local:$index' : ids[index]),
+    };
+    _messageWidgets.removeWhere((key, _) => !visibleMessageKeys.contains(key));
     Widget message(int index) {
       final (mine, text) = display[index];
       final id = (_chatSessionId, chatState == null ? 'local:$index' : ids[index]);
@@ -1681,11 +1793,16 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           ),
         );
       }
-      return MuseMessage(
+      final reaction = _reactions[id];
+      final cached = _messageWidgets[id];
+      if (cached != null && cached.text == text && cached.mine == mine && cached.reaction == reaction) {
+        return cached.widget;
+      }
+      final bubble = MuseMessage(
         key: ValueKey(id),
         text: text,
         mine: mine,
-        reaction: _reactions[id],
+        reaction: reaction,
         onReact: (emoji) => setState(() {
           if (emoji == null) {
             _reactions.remove(id);
@@ -1703,6 +1820,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           focus.requestFocus();
         },
       );
+      _messageWidgets[id] = (text: text, mine: mine, reaction: reaction, widget: bubble);
+      return bubble;
     }
 
     // zy-control: Chat never renders task/receipt cards. Native tasks, real
