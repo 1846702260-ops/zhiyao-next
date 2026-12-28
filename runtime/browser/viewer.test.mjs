@@ -59,3 +59,24 @@ test('a revoked browser plan cannot reopen after owner re-enables browsing',asyn
   assert.equal(service.supports(['https://example.org']),false);
   await assert.rejects(service.open({plan:{urls:[fixture],browserRevision:0}}),/denied/);
 });
+
+
+test('owner revision zero overrides legacy public default; later stale/equal revisions cannot widen it',()=>{
+  // Only construct/check grants; no real browser launch or external traffic.
+  const launcher=realpathSync('/usr/bin/true');
+  const service=manager({root:'/tmp/test',hostId:'h',ownerId:'o',profileId:'p',
+    allowedOrigins:['https://example.org'],allowPublicWeb:true,
+    workerUid:process.getuid()===1000?1001:1000,launcher});
+  assert.equal(service.supports(['https://www.python.org/downloads/']),true);
+  service.setPolicy({mode:'configured',revision:0,sites:[]});
+  assert.equal(service.supports(['https://example.org/']),true);
+  assert.equal(service.supports(['https://www.python.org/downloads/']),false);
+  service.setPolicy({mode:'public',revision:0,sites:[]});
+  assert.equal(service.supports(['https://www.python.org/downloads/']),false);
+  service.setPolicy({mode:'public',revision:1,sites:[]});
+  assert.equal(service.supports(['https://www.python.org/downloads/']),true);
+  service.setPolicy({mode:'off',revision:2,sites:[]});
+  service.setPolicy({mode:'public',revision:1,sites:[]});
+  assert.equal(service.enabled,false);
+  assert.equal(service.supports(['https://example.org/']),false);
+});

@@ -129,11 +129,17 @@ export function manager(config){
   checkIsolation(config);
   let active;
   let policy={mode:allowPublicWeb?'public':'configured',sites:[],revision:0};
+  let ownerPolicyInitialized=false;
   return {
     get enabled(){return policy.mode!=='off';},
     get revision(){return policy.revision;},
     setPolicy(next){
-      if(next.revision<=policy.revision)return;
+      // The first authenticated owner snapshot can be revision zero. It must
+      // supersede the legacy launcher default, even when the revision matches.
+      // Later equal/stale snapshots cannot re-open a revoked lease.
+      if(!Number.isSafeInteger(next?.revision)||next.revision<policy.revision||
+          (ownerPolicyInitialized&&next.revision===policy.revision))return;
+      ownerPolicyInitialized=true;
       policy={mode:next.mode,sites:[...next.sites],revision:next.revision};
       // end() publishes a terminal epoch synchronously, invalidating tickets and leases.
       if(active)void this.close(active.scope.taskId,active.viewTimer?'completed':'stopped');

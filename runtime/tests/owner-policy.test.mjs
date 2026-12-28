@@ -107,3 +107,30 @@ test('assigned Work turns receive the same live versioned owner rules and withdr
   policy.update({...policy.snapshot(),rules:''});
   assert.doesNotMatch(assigned(),/合成规则/);
 });
+
+
+test('each configurable direct capability is denied before dispatch and reflected in catalog',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'owner-matrix-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const policy=ownerPolicy(dir);
+  let downstream=0;
+  const routes={research:async()=>{downstream++;throw Error('must not dispatch');},
+    standardWork:async()=>{downstream++;throw Error('must not dispatch');},browser:{enabled:true}};
+  const ctl=createControl(()=>routes,{getService:name=>name==='zyOwnerPolicy'?policy:undefined});
+  const agent={id:'owner-matrix',session:{}};
+  let turn=0;
+  const run=async (args)=>JSON.parse(await ctl.run(args,{agent,signal:new AbortController().signal},()=>true,null,{maxChatTools:64}));
+  for(const action of policy.snapshot().actions){
+    ctl.claim(agent,{source:{kind:'user',rpcId:'owner-matrix-'+(++turn),principal:{kind:'owner'}},
+      content:[{type:'text',text:'按当前主人设置查看各项能力'}]},turn);
+    policy.update({...policy.snapshot(),disabled:[action]});
+    const catalog=(await run({action:'capabilities'})).catalog;
+    assert.equal(catalog.capabilities.find(cap=>cap.id===action)?.availability.reason,'owner-disabled',action);
+    assert.equal((await run({action})).kind,'owner_disabled',action);
+    if(action==='standard-work') assert.equal(catalog.capabilities.find(cap=>cap.id==='browser-work').availability.reason,'owner-disabled');
+    if(action==='applications') assert.equal((await run({action:'standard-work',operation:'applications'})).kind,'owner_disabled');
+    policy.update({...policy.snapshot(),disabled:[]});
+    assert.notEqual((await run({action:'capabilities'})).catalog.capabilities.find(cap=>cap.id===action)?.availability.reason,'owner-disabled',action);
+  }
+  assert.equal(downstream,0);
+});
