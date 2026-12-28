@@ -93,7 +93,7 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
       final page = await fetchPage(api, cursor: cursor);
       if (!ref.mounted || generation != _generation || !identical(ref.read(zyLifeApiProvider), api)) return;
       final latest = state.value;
-      if (latest == null) return;
+      if (latest == null || latest.nextCursor != cursor) return;
       final seen = <String>{};
       final merged = <T>[];
       for (final item in [...latest.items, ...page.items]) {
@@ -103,7 +103,7 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
     } catch (error) {
       if (!ref.mounted || generation != _generation || !identical(ref.read(zyLifeApiProvider), api)) return;
       final latest = state.value;
-      if (latest == null) return;
+      if (latest == null || latest.nextCursor != cursor) return;
       state = AsyncData(latest.copyWith(loadingMore: false, loadMoreError: error));
     }
   }
@@ -546,6 +546,22 @@ class ZyLifeActions {
 
   Future<ZyGoal> goalAction(String goalId, String action) async {
     final goal = await _api.goalAction(goalId, action);
+    _ref.read(zyGoalsProvider.notifier).replaceItem(goal);
+    return goal;
+  }
+
+  Future<ZyGoal> updateGoalAutonomy(
+    String goalId,
+    String action, {
+    bool? autoComplete,
+    int? expectedPolicyVersion,
+  }) async {
+    final goal = await _api.updateGoalAutonomy(
+      goalId,
+      action: action,
+      autoComplete: autoComplete,
+      expectedPolicyVersion: expectedPolicyVersion,
+    );
     _ref.read(zyGoalsProvider.notifier).replaceItem(goal);
     return goal;
   }

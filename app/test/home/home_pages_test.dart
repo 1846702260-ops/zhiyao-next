@@ -386,5 +386,65 @@ void main() {
       expect(find.text('未连接宿主'), findsOneWidget);
       expect(find.byKey(const ValueKey('zy-goals-empty')), findsNothing);
     });
+
+    testWidgets('目标自主推进：展示状态，开启/暂停/恢复/撤回走宿主策略接口并更新界面', (tester) async {
+      final host = _host = await FakeZyHost.inMemory(goals: [
+        sampleGoal(id: 'goal-0001', title: '每周跑步三次'),
+        sampleGoal(
+          id: 'goal-0002',
+          title: '持续跟进公开文档更新',
+          autonomy: {
+            'protocol': 'zy-goal-autonomy/1',
+            'enabled': true,
+            'autoComplete': false,
+            'policyVersion': 1,
+            'state': 'idle',
+            'blockedReason': null,
+            'steps': <dynamic>[],
+          },
+        ),
+      ]);
+      await _pumpPage(tester, const GoalsPage(), host: host);
+
+      expect(find.text('自主推进中'), findsOneWidget);
+      final second = find.byKey(const ValueKey('zy-goal-item-goal-0002'));
+      expect(find.descendant(of: second, matching: find.text('暂停自主')), findsOneWidget);
+      expect(find.descendant(of: second, matching: find.text('撤回授权')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-goal-autonomy-enable-goal-0001')), findsOneWidget);
+
+      await _tapKey(tester, 'home-goal-autonomy-enable-goal-0001');
+      expect(find.text('开启目标自主推进？'), findsOneWidget);
+      await _tapKey(tester, 'home-goal-autonomy-autocomplete');
+      await _tapKey(tester, 'home-goal-autonomy-enable-confirm');
+      var enable = host.calls.lastWhere((c) => c.path.endsWith('/goals/goal-0001/autonomy'));
+      expect(enable.body?['action'], 'enable');
+      expect(enable.body?['autoComplete'], true);
+      expect(enable.body?['expectedPolicyVersion'], 0);
+      expect(host.goals.firstWhere((g) => g['id'] == 'goal-0001')['autonomy']['enabled'], true);
+      expect(find.byKey(const ValueKey('home-goal-autonomy-pause-goal-0001')), findsOneWidget);
+
+      await _tapKey(tester, 'home-goal-autonomy-pause-goal-0001');
+      var call = host.calls.lastWhere((c) => c.path.endsWith('/goals/goal-0001/autonomy'));
+      expect(call.body?['action'], 'pause');
+      expect(call.body?['expectedPolicyVersion'], 1);
+      expect(host.goals.firstWhere((g) => g['id'] == 'goal-0001')['autonomy']['state'], 'paused');
+      expect(find.byKey(const ValueKey('home-goal-autonomy-resume-goal-0001')), findsOneWidget);
+
+      await _tapKey(tester, 'home-goal-autonomy-resume-goal-0001');
+      call = host.calls.lastWhere((c) => c.path.endsWith('/goals/goal-0001/autonomy'));
+      expect(call.body?['action'], 'resume');
+      expect(host.goals.firstWhere((g) => g['id'] == 'goal-0001')['autonomy']['state'], 'idle');
+
+      await _tapKey(tester, 'home-goal-autonomy-revoke-goal-0001');
+      expect(find.text('撤回自主授权？'), findsOneWidget);
+      await _tapKey(tester, 'home-goal-autonomy-revoke-confirm');
+      call = host.calls.lastWhere((c) => c.path.endsWith('/goals/goal-0001/autonomy'));
+      expect(call.body?['action'], 'revoke');
+      final revoked = host.goals.firstWhere((g) => g['id'] == 'goal-0001')['autonomy'] as Map;
+      expect(revoked['enabled'], false);
+      expect(revoked['state'], 'revoked');
+      expect(find.text('自主已撤回'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-goal-autonomy-enable-goal-0001')), findsOneWidget);
+    });
   });
 }

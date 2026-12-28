@@ -64,6 +64,89 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
     }
   }
 
+  Future<void> _enableAutonomy(ZyGoal goal) async {
+    if (_busy.contains(goal.id)) return;
+    var autoComplete = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(context.l10n.zyGoalAutonomyEnableTitle),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(goal.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(context.l10n.zyGoalAutonomyEnableBody),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                key: const ValueKey('home-goal-autonomy-autocomplete'),
+                contentPadding: EdgeInsets.zero,
+                value: autoComplete,
+                onChanged: (value) => setDialogState(() => autoComplete = value == true),
+                title: Text(context.l10n.zyGoalAutonomyAutoComplete),
+                subtitle: Text(context.l10n.zyGoalAutonomyAutoCompleteHint),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.l10n.zyGoalAutonomyCancel)),
+            FilledButton(key: const ValueKey('home-goal-autonomy-enable-confirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(context.l10n.zyGoalAutonomyEnableConfirm)),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _autonomyAction(goal, 'enable', autoComplete: autoComplete);
+  }
+
+  Future<void> _revokeAutonomy(ZyGoal goal) async {
+    if (_busy.contains(goal.id)) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(context.l10n.zyGoalAutonomyRevokeTitle),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(goal.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Text(context.l10n.zyGoalAutonomyRevokeBody),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.l10n.zyGoalAutonomyCancel)),
+          FilledButton(key: const ValueKey('home-goal-autonomy-revoke-confirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(context.l10n.zyGoalAutonomyRevokeConfirm)),
+        ],
+      ),
+    );
+    if (!mounted || ok != true) return;
+    await _autonomyAction(goal, 'revoke');
+  }
+
+  Future<void> _autonomyAction(ZyGoal goal, String action, {bool? autoComplete}) async {
+    if (_busy.contains(goal.id)) return;
+    setState(() => _busy.add(goal.id));
+    final l = context.l10n;
+    try {
+      await ref.read(zyLifeActionsProvider).updateGoalAutonomy(
+        goal.id,
+        action,
+        autoComplete: autoComplete,
+        expectedPolicyVersion: goal.autonomyPolicyVersion,
+      );
+      if (!mounted) return;
+      showZySnack(context, switch (action) {
+        'enable' => l.zyGoalAutonomyEnabled,
+        'pause' => l.zyGoalAutonomyPaused,
+        'resume' => l.zyGoalAutonomyResumed,
+        'revoke' => l.zyGoalAutonomyRevoked,
+        _ => l.zyGoalAutonomyUpdated,
+      });
+    } catch (error) {
+      if (!mounted) return;
+      showZySnack(context, l.zyActionFailed(zyActionErrorMessage(context, error)));
+    } finally {
+      if (mounted) setState(() => _busy.remove(goal.id));
+    }
+  }
+
   Future<void> _goalAction(ZyGoal goal, String action) async {
     if (_busy.contains(goal.id)) return;
     setState(() => _busy.add(goal.id));
@@ -216,6 +299,10 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
                       onPause: () => _goalAction(goal, 'pause'),
                       onResume: () => _goalAction(goal, 'resume'),
                       onComplete: () => _goalAction(goal, 'complete'),
+                      onAutonomyEnable: () => _enableAutonomy(goal),
+                      onAutonomyPause: () => _autonomyAction(goal, 'pause'),
+                      onAutonomyResume: () => _autonomyAction(goal, 'resume'),
+                      onAutonomyRevoke: () => _revokeAutonomy(goal),
                     ),
                 ],
               ),
@@ -227,6 +314,28 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
   }
 }
 
+String? _zyAutonomyLabel(L10n l, ZyGoal goal) {
+  switch (goal.autonomyState) {
+    case 'idle':
+    case 'planning':
+    case 'running':
+    case 'verifying':
+      return goal.autonomyEnabled ? l.zyGoalAutonomyTagRunning : null;
+    case 'waiting':
+      return l.zyGoalAutonomyTagWaiting;
+    case 'needs_owner':
+      return goal.autonomyBlockedReason == 'owner-confirm-required' ? l.zyGoalAutonomyTagNeedsConfirm : l.zyGoalAutonomyTagNeedsOwner;
+    case 'blocked':
+      return l.zyGoalAutonomyTagBlocked;
+    case 'paused':
+      return l.zyGoalAutonomyTagPaused;
+    case 'revoked':
+      return l.zyGoalAutonomyTagRevoked;
+    default:
+      return null;
+  }
+}
+
 class _GoalRow extends StatelessWidget {
   const _GoalRow({
     required this.goal,
@@ -235,6 +344,10 @@ class _GoalRow extends StatelessWidget {
     required this.onPause,
     required this.onResume,
     required this.onComplete,
+    required this.onAutonomyEnable,
+    required this.onAutonomyPause,
+    required this.onAutonomyResume,
+    required this.onAutonomyRevoke,
   });
 
   final ZyGoal goal;
@@ -243,6 +356,10 @@ class _GoalRow extends StatelessWidget {
   final VoidCallback onPause;
   final VoidCallback onResume;
   final VoidCallback onComplete;
+  final VoidCallback onAutonomyEnable;
+  final VoidCallback onAutonomyPause;
+  final VoidCallback onAutonomyResume;
+  final VoidCallback onAutonomyRevoke;
 
   @override
   Widget build(BuildContext context) {
@@ -251,6 +368,7 @@ class _GoalRow extends StatelessWidget {
     final colors = DshColors.of(context);
     final done = goal.phase == 'completed';
     final paused = goal.phase == 'paused';
+    final autonomyLabel = _zyAutonomyLabel(l, goal);
     return Column(
       key: ValueKey('zy-goal-item-${goal.id}'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -310,6 +428,7 @@ class _GoalRow extends StatelessWidget {
                             if (goal.sourceKind == 'idea') ZyTag(label: l.zyGoalFromIdea),
                             if (goal.workTaskId != null) ZyTag(label: l.zyGoalHasWork),
                             if (goal.important) ZyTag(label: l.zyGoalImportant),
+                            if (autonomyLabel != null) ZyTag(label: autonomyLabel),
                           ],
                         ),
                         if (goal.description.trim().isNotEmpty) ...[
@@ -371,6 +490,42 @@ class _GoalRow extends StatelessWidget {
                               ),
                           ],
                         ),
+                        if (!done && !paused) ...[
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (!goal.autonomyEnabled)
+                                _GoalAction(
+                                  key: ValueKey('home-goal-autonomy-enable-${goal.id}'),
+                                  label: l.zyGoalAutonomyEnable,
+                                  onPressed: busy ? null : onAutonomyEnable,
+                                )
+                              else ...[
+                                if (goal.autonomyState == 'paused')
+                                  _GoalAction(
+                                    key: ValueKey('home-goal-autonomy-resume-${goal.id}'),
+                                    label: l.zyGoalAutonomyResume,
+                                    onPressed: busy ? null : onAutonomyResume,
+                                  )
+                                else if (!['needs_owner', 'revoked', 'disabled', 'completed', 'verifying'].contains(goal.autonomyState))
+                                  _GoalAction(
+                                    key: ValueKey('home-goal-autonomy-pause-${goal.id}'),
+                                    label: l.zyGoalAutonomyPause,
+                                    onPressed: busy ? null : onAutonomyPause,
+                                  ),
+                                if (goal.autonomyState != 'revoked')
+                                  _GoalAction(
+                                    key: ValueKey('home-goal-autonomy-revoke-${goal.id}'),
+                                    label: l.zyGoalAutonomyRevoke,
+                                    onPressed: busy ? null : onAutonomyRevoke,
+                                  ),
+                              ],
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
