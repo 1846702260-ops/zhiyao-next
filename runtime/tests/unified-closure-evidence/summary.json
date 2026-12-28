@@ -1,0 +1,636 @@
+{
+  "schemaVersion": 1,
+  "testedCodeSha": "f304a2745a35fc074f98f1679180996e0c149457",
+  "candidateAncestors": {
+    "chat": "87f41f4e3d6421822ee1332595adf706403ab734",
+    "browser": "d3f388ebbe3d07f3dc7fd9d70f394047ddd506b2",
+    "memory": "4c159320c457794ea23976b90fca65adf1ed8253",
+    "goals": "69151627558c6f102cde27b174e67e81242617d6",
+    "admin": "3c97e4743d009aa87f8f5a8df4072262a199a5c2"
+  },
+  "node": {
+    "total": 270,
+    "pass": 258,
+    "skip": 12,
+    "fail": 0
+  },
+  "flutter": {
+    "pass": 119,
+    "fail": 0
+  },
+  "staticAnalysis": {
+    "error": 0,
+    "warning": 0,
+    "nonfatalInfo": 1938
+  },
+  "languageResources": {
+    "parts": 114,
+    "keys": 11585,
+    "verifiedHashes": 5
+  },
+  "host": "Actual isolated DeepSeek Harness 0.3.0-rc.4, pinned same-version MemOS 2.0.16-beta.1, loopback synthetic models, ephemeral profiles; no real model calls or production changes.",
+  "native": {
+    "chatToolParity": {
+      "total": 32,
+      "passed": 32,
+      "checks": [
+        {
+          "name": "both sessions resolved with same cwd/preset",
+          "ok": true
+        },
+        {
+          "name": "same model envelope for both tool schemas",
+          "ok": true
+        },
+        {
+          "name": "Chat native tool schema equals standard",
+          "ok": true
+        },
+        {
+          "name": "Chat keeps zy_read compatibility tool",
+          "ok": true
+        },
+        {
+          "name": "Chat keeps Chen Zhiyao persona",
+          "ok": true
+        },
+        {
+          "name": "native web/fs/bash/skill tools present in Chat",
+          "ok": true
+        },
+        {
+          "name": "synthetic MemOS six tools discovered in Chat and Work",
+          "ok": true
+        },
+        {
+          "name": "chat native skill tool invoked",
+          "ok": true
+        },
+        {
+          "name": "chat native memos_search invoked",
+          "ok": true
+        },
+        {
+          "name": "chat native read readback",
+          "ok": true
+        },
+        {
+          "name": "chat native pre-execute deny applies",
+          "ok": true
+        },
+        {
+          "name": "standard native skill tool invoked",
+          "ok": true
+        },
+        {
+          "name": "standard native memos_search invoked",
+          "ok": true
+        },
+        {
+          "name": "standard native read readback",
+          "ok": true
+        },
+        {
+          "name": "standard native pre-execute deny applies",
+          "ok": true
+        },
+        {
+          "name": "dynamic tool appears live in both presets",
+          "ok": true
+        },
+        {
+          "name": "dynamic tool disappears live in both presets",
+          "ok": true
+        },
+        {
+          "name": "two distinct standard-work subtasks in one turn are both admitted once",
+          "ok": true
+        },
+        {
+          "name": "both subtasks returned accepted results to the Chat turn",
+          "ok": true
+        },
+        {
+          "name": "owner policy endpoint readable",
+          "ok": true
+        },
+        {
+          "name": "owner policy CAS update enables native-tool restrictions",
+          "ok": true
+        },
+        {
+          "name": "stale owner policy save refused",
+          "ok": true
+        },
+        {
+          "name": "Chat native memos tool denied by owner memory switch",
+          "ok": true
+        },
+        {
+          "name": "Chat native web_search denied by owner search switch",
+          "ok": true
+        },
+        {
+          "name": "Work native memos tool is not downgraded by Chat owner switch",
+          "ok": true
+        },
+        {
+          "name": "owner policy revocation restores native Chat tools",
+          "ok": true
+        },
+        {
+          "name": "Chat native memos tool works after owner revocation",
+          "ok": true
+        },
+        {
+          "name": "owner rules CAS update saved",
+          "ok": true
+        },
+        {
+          "name": "owner rules survive restart in a fresh Chat session",
+          "ok": true
+        },
+        {
+          "name": "owner rules survive restart in a fresh standard Work session",
+          "ok": true
+        },
+        {
+          "name": "owner rules clear CAS update saved",
+          "ok": true
+        },
+        {
+          "name": "cleared owner rules are absent in new Chat and Work sessions",
+          "ok": true
+        }
+      ]
+    },
+    "controlWork": {
+      "total": 21,
+      "passed": 21,
+      "checks": [
+        {
+          "name": "capabilities 含 muse-tasks",
+          "ok": true
+        },
+        {
+          "name": "opt-in control capability",
+          "ok": true
+        },
+        {
+          "name": "unrestricted POST blocked",
+          "ok": true
+        },
+        {
+          "name": "direct chat",
+          "ok": true
+        },
+        {
+          "name": "quick turn disabled reasoning",
+          "ok": true
+        },
+        {
+          "name": "Chat exposes native tools alongside compatibility zy_read",
+          "ok": true
+        },
+        {
+          "name": "calculation result",
+          "ok": true
+        },
+        {
+          "name": "direct arithmetic without a synthesis call",
+          "ok": true
+        },
+        {
+          "name": "analysis started",
+          "ok": true
+        },
+        {
+          "name": "durable local receipt",
+          "ok": true
+        },
+        {
+          "name": "work still active during chat",
+          "ok": true
+        },
+        {
+          "name": "analysis receipt",
+          "ok": true
+        },
+        {
+          "name": "worker used scoped read-only tool set",
+          "ok": true
+        },
+        {
+          "name": "worker tools are only zy_search and zy_web_read",
+          "ok": true
+        },
+        {
+          "name": "worker pinned to read-only permission preset",
+          "ok": true
+        },
+        {
+          "name": "review persisted in Chat",
+          "ok": true
+        },
+        {
+          "name": "no receipt mirroring",
+          "ok": true
+        },
+        {
+          "name": "budget refused",
+          "ok": true
+        },
+        {
+          "name": "restored task",
+          "ok": true
+        },
+        {
+          "name": "single work",
+          "ok": true
+        },
+        {
+          "name": "no false confirmation after restart",
+          "ok": true
+        }
+      ]
+    },
+    "realTlsFlutter": {
+      "total": 18,
+      "passed": 18,
+      "checks": [
+        {
+          "name": "capabilities 含 muse-tasks",
+          "ok": true
+        },
+        {
+          "name": "opt-in control capability",
+          "ok": true
+        },
+        {
+          "name": "unrestricted POST blocked",
+          "ok": true
+        },
+        {
+          "name": "isolated schedule off",
+          "ok": true
+        },
+        {
+          "name": "independent settings",
+          "ok": true
+        },
+        {
+          "name": "single conversion",
+          "ok": true
+        },
+        {
+          "name": "stop",
+          "ok": true
+        },
+        {
+          "name": "two original messages, two Work sessions",
+          "ok": true
+        },
+        {
+          "name": "file readback",
+          "ok": true
+        },
+        {
+          "name": "original native event",
+          "ok": true
+        },
+        {
+          "name": "file readback",
+          "ok": true
+        },
+        {
+          "name": "original native event",
+          "ok": true
+        },
+        {
+          "name": "persisted settings and stop",
+          "ok": true
+        },
+        {
+          "name": "same goal on retry",
+          "ok": true
+        },
+        {
+          "name": "cold native recovery before new prompt",
+          "ok": true
+        },
+        {
+          "name": "no new tasks after restart",
+          "ok": true
+        },
+        {
+          "name": "original cursor and payload",
+          "ok": true
+        },
+        {
+          "name": "original cursor and payload",
+          "ok": true
+        }
+      ]
+    },
+    "realBrowserWss": {
+      "total": 32,
+      "passed": 32,
+      "checks": [
+        {
+          "name": "capabilities 含 muse-tasks",
+          "ok": true
+        },
+        {
+          "name": "opt-in control capability",
+          "ok": true
+        },
+        {
+          "name": "unrestricted POST blocked",
+          "ok": true
+        },
+        {
+          "name": "policy default",
+          "ok": true
+        },
+        {
+          "name": "policy owner update",
+          "ok": true
+        },
+        {
+          "name": "policy stale blocked",
+          "ok": true
+        },
+        {
+          "name": "anonymous policy denied",
+          "ok": true
+        },
+        {
+          "name": "profile policy restored",
+          "ok": true
+        },
+        {
+          "name": "owner revocation",
+          "ok": true
+        },
+        {
+          "name": "forged browser rejected",
+          "ok": true
+        },
+        {
+          "name": "viewer authenticated",
+          "ok": true
+        },
+        {
+          "name": "anonymous socket denied",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "disconnect leaves task paused",
+          "ok": true
+        },
+        {
+          "name": "human lease",
+          "ok": true
+        },
+        {
+          "name": "stale epoch rejected",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "concurrent recovery rejected",
+          "ok": true
+        },
+        {
+          "name": "resume human control",
+          "ok": true
+        },
+        {
+          "name": "retired lease rejected",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "wrong lease rejected",
+          "ok": true
+        },
+        {
+          "name": "resume",
+          "ok": true
+        },
+        {
+          "name": "viewer remains available after receipt",
+          "ok": true
+        },
+        {
+          "name": "completed Work grants no input",
+          "ok": true
+        },
+        {
+          "name": "revoke held browser via owner settings",
+          "ok": true
+        },
+        {
+          "name": "closed browser rejects previous epoch",
+          "ok": true
+        },
+        {
+          "name": "real browser proof",
+          "ok": true
+        },
+        {
+          "name": "one original chat model report",
+          "ok": true
+        }
+      ]
+    },
+    "fullMemoryLifecycle": {
+      "total": 14,
+      "passed": 14,
+      "checks": [
+        {
+          "name": "real startup recovery made no host model calls",
+          "ok": true
+        },
+        {
+          "name": "native full-mode recovery crystallized skill as candidate before trial",
+          "ok": true
+        },
+        {
+          "name": "two real native calls in first turn",
+          "ok": true
+        },
+        {
+          "name": "first-turn trial bound once to real captured episode",
+          "ok": true
+        },
+        {
+          "name": "real startup recovery made no host model calls",
+          "ok": true
+        },
+        {
+          "name": "actual reward resolves first trial and promotes active without content drift",
+          "ok": true
+        },
+        {
+          "name": "restart does not re-resolve closed trial or duplicate learning",
+          "ok": true
+        },
+        {
+          "name": "separate native tool turn captures distinct episode",
+          "ok": true
+        },
+        {
+          "name": "real startup recovery made no host model calls",
+          "ok": true
+        },
+        {
+          "name": "same-content L2 stats update preserves active/version and counts real second feedback",
+          "ok": true
+        },
+        {
+          "name": "L2 support/gain updated while guide and procedure bytes stayed identical",
+          "ok": true
+        },
+        {
+          "name": "resolved evidence retains exact episode, native trace turn timestamp, skill version, real call and reward",
+          "ok": true
+        },
+        {
+          "name": "restart does not re-resolve closed trial or duplicate learning",
+          "ok": true
+        },
+        {
+          "name": "all learning requests stayed on distinct independent fixture provider",
+          "ok": true
+        }
+      ]
+    },
+    "adminNativeAndChromium": {
+      "total": 18,
+      "passed": 18,
+      "checks": [
+        {
+          "name": "actual admin requires authentication",
+          "ok": true
+        },
+        {
+          "name": "actual rc4 native owner-policy available",
+          "ok": true
+        },
+        {
+          "name": "actual native private rules present in native authenticated owner endpoint",
+          "ok": true
+        },
+        {
+          "name": "admin GET uses actual native revision, actions, mode",
+          "ok": true
+        },
+        {
+          "name": "admin does not disclose native private rules",
+          "ok": true
+        },
+        {
+          "name": "admin POST actual native CAS and verified readback",
+          "ok": true
+        },
+        {
+          "name": "admin response no private rules",
+          "ok": true
+        },
+        {
+          "name": "native readback retains private owner rule and selected switches",
+          "ok": true
+        },
+        {
+          "name": "durable ledger and audit do not retain private rule",
+          "ok": true
+        },
+        {
+          "name": "stale admin expectedRevision rejected by actual owner state",
+          "ok": true
+        },
+        {
+          "name": "actual host restart persisted owner revision and rule",
+          "ok": true
+        },
+        {
+          "name": "actual admin restart idempotency returns safe receipt",
+          "ok": true
+        },
+        {
+          "name": "idempotent replay did not change native revision",
+          "ok": true
+        },
+        {
+          "name": "real admin browser shows current switches and browser mode",
+          "ok": true
+        },
+        {
+          "name": "real admin browser DOM contains no private rule",
+          "ok": true
+        },
+        {
+          "name": "real browser cancel leaves native revision unchanged",
+          "ok": true
+        },
+        {
+          "name": "real browser save changes actual native state only once",
+          "ok": true
+        },
+        {
+          "name": "real narrow browser page has no horizontal overflow",
+          "ok": true
+        }
+      ]
+    }
+  },
+  "goals": {
+    "evidence": "goal-native-final.json",
+    "sha256": "ba2fc01ac6d10c96651ecd63b9be422d6489cf666474d42a6be213396b6ad7cb",
+    "hostProcessStarts": 15,
+    "restartSlots": 14,
+    "initialPass": 13,
+    "initialHarnessFailure": "Legacy runs limit=100 exceeded max 50; correct same-state readback passed, no Work replay.",
+    "correctedFollowupPass": 12,
+    "correctedFollowupTotal": 12
+  },
+  "browserScreenshot": {
+    "file": "browser-flutter-fixture.png",
+    "sha256": "ba3dfcf7318420397f4ae5deca2fe597c17ad1ef3e836ae1b3d8e0b9e410edca",
+    "width": 585,
+    "height": 1266,
+    "scope": "Actual Flutter Linux test plus GTK WebKit adapter and noVNC on the isolated loopback fixture; real displayed pixels, not iPhone WKWebView or real public model semantics."
+  },
+  "previousPublicBrowserScreenshot": {
+    "file": "docs/assets/b23-public-browser.png",
+    "sha256": "1f4119b832bb79aae27545bec7beac656e2a71bc145df8a5f0053a9693682661",
+    "scope": "Preserved earlier real public source and candidate evidence; not rerun with a real model here."
+  },
+  "browserResourceSha256": "b0f95437e31f880b59575228c3b8438281e4e2d2470fb5d6785acd95099b40d1",
+  "productionModified": false,
+  "realModelCalls": 0,
+  "paidCalls": 0
+}
