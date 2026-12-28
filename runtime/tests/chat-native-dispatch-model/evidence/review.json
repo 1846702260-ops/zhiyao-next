@@ -1,0 +1,137 @@
+{
+  "checks": [
+    {
+      "name": "managed Work natural return has actual native zy-review notice and exactly one physical Pro request",
+      "ok": true,
+      "detail": {
+        "notice": true,
+        "mode": "model",
+        "reviewPhysical": 1,
+        "grantCalls": 1
+      }
+    },
+    {
+      "name": "manual owner Pro Chat remains available with exhausted automation grant; no grant debit",
+      "ok": true
+    },
+    {
+      "name": "exhausted work review budget truthfully delivers native receipt without Pro automatic physical request",
+      "ok": true,
+      "detail": {
+        "mode": "receipt",
+        "receipt": true
+      }
+    },
+    {
+      "name": "growth grant cannot fund ordinary Work natural return; native receipt delivered",
+      "ok": true,
+      "detail": {
+        "mode": "receipt",
+        "receipt": true
+      }
+    },
+    {
+      "name": "work-fallback grant cannot fund ordinary Work natural return; native receipt delivered",
+      "ok": true,
+      "detail": {
+        "mode": "receipt",
+        "receipt": true
+      }
+    },
+    {
+      "name": "review really queued with managed native notice identity before owner revokes",
+      "ok": true
+    },
+    {
+      "name": "queued automatic review canceled by owner revocation before physical provider call; truthful native receipt",
+      "ok": true,
+      "detail": {
+        "mode": "receipt",
+        "receipt": true,
+        "reviewPhysical": 0
+      }
+    },
+    {
+      "name": "explicit Chat pro selection did not modify native default Work model",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:17:17.701Z",
+  "synthetic": true,
+  "reviews": {
+    "physical": {
+      "REVIEWOK": [
+        {
+          "model": "deepseek-v4-pro",
+          "thinking": "disabled"
+        }
+      ]
+    },
+    "worker": {
+      "REVIEWOK": [
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        },
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        }
+      ],
+      "REVIEWEXHAUSTED": [
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        },
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        }
+      ],
+      "REVIEWGROWTH": [
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        },
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        }
+      ],
+      "REVIEWFALLBACK": [
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        },
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        }
+      ],
+      "REVIEWRACE": [
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        },
+        {
+          "model": "deepseek-flash",
+          "thinking": "disabled",
+          "effort": null
+        }
+      ]
+    },
+    "zeroOtherPurpose": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:17:24.784Z",
+  "syntheticModelRequestCount": 34
+}

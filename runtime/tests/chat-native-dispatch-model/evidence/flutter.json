@@ -1,0 +1,12 @@
+{
+  "base": "763b5877f2af0d5b0817db44bf32057ebc6949a4",
+  "fullWidget": "18/18 PASS before manual Chat/Work clarification",
+  "finalTargetedWidget": "1/1 PASS after identical manual Chat/Work copy clarification",
+  "finalDart": "No issues found!",
+  "fileSha256": {
+    "app/lib/ui/features/owner_model_budget_page.dart": "44d69294ca3708f3947e5ad4a864472f46a9fa1a5bccbee530aba3d1331c2dd4",
+    "app/test/features/owner_model_budget_test.dart": "cb84fab0474c491a42cc58a7d893716079130939b022e47d4698092561686c2c",
+    "app/test/home/growth_model_picker_test.dart": "382681192a146590ca874484de608049b907822213b85344a9f77ac33c85ae39",
+    "app/lib/ui/home/feed_settings.dart": "3bc95fadb2dad6588937a11cae1ae7d2bcbb270f10f9616767801e6f03d122c8"
+  }
+}

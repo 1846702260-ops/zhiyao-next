@@ -245,6 +245,8 @@ test('Chromium owner model controls: dropdown, explicit fee confirmation, native
   await model.selectOption('metered-alternative');
   await page.locator('#owner-budget-reasoning option[value=off]').waitFor({state:'attached'});
   await page.locator('#owner-budget-reasoning').selectOption('off');
+  assert.match(await page.locator('#owner-budget-purpose option[value=work]').innerText(),/原 Chat 结果回报/);
+  assert.match(await page.locator('#owner-budget-purpose option[value=growth]').innerText(),/原 Chat 结果回报/);
   await page.locator('#owner-budget-purpose').selectOption('work-fallback');
   await page.locator('#owner-budget-calls').fill('5');
   await page.locator('#owner-budget-days').fill('3');
@@ -256,7 +258,10 @@ test('Chromium owner model controls: dropdown, explicit fee confirmation, native
   await page.getByRole('button',{name:'取消',exact:true}).click();
   assert.equal(f.postCalls(),0,'cancelled explicit owner confirmation is not authorization');
   await page.locator('#owner-budget-grant').click();
-  assert.match(await page.locator('#modal-body').innerText(),/知遥未核实服务商余额/);
+  const confirmation=await page.locator('#modal-body').innerText();
+  assert.match(confirmation,/知遥未核实服务商余额/);
+  assert.match(confirmation,/仅用于备选执行，不用于 Chat 回报/);
+  assert.match(confirmation,/其他档位独立授权/);
   await page.getByRole('button',{name:'授权（可能产生费用）',exact:true}).click();
   const revoke=page.locator('[data-owner-budget-revoke]');
   await revoke.waitFor();
