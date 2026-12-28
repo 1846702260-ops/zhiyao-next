@@ -266,6 +266,7 @@ class GrowthFrame extends StatelessWidget {
     required this.onOpenLeft,
     required this.busy,
     required this.onRefresh,
+    this.onOpenSettings,
     required this.body,
   });
   final String tab;
@@ -273,6 +274,7 @@ class GrowthFrame extends StatelessWidget {
   final VoidCallback? onOpenLeft;
   final bool busy;
   final Future<void> Function() onRefresh;
+  final VoidCallback? onOpenSettings;
   final Widget body;
 
   @override
@@ -307,6 +309,13 @@ class GrowthFrame extends StatelessWidget {
                 ),
                 const Spacer(),
                 ZyRefreshButton(key: ValueKey('home-$tab-refresh'), busy: busy, onPressed: onRefresh),
+                if (onOpenSettings != null)
+                  HeaderAction(
+                    key: ValueKey('home-$tab-growth-settings'),
+                    onTap: onOpenSettings,
+                    icon: AppIcons.settings,
+                    tooltip: tab == 'feed' ? '动态探索设置' : '后台探索设置',
+                  ),
               ],
             ),
           ),

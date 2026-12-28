@@ -7,6 +7,7 @@ import '../../zy_life/zy_life_api.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'growth_skeleton.dart';
+import 'feed_settings.dart';
 import 'growth_chat.dart';
 import 'zy_growth_widgets.dart';
 
@@ -215,6 +216,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       onOpenLeft: widget.onOpenLeft,
       busy: async.isLoading && async.hasValue,
       onRefresh: _refresh,
+      onOpenSettings: () => openGrowthSettings(context, ref.read(zyLifeApiProvider)),
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(

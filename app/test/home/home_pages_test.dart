@@ -1,5 +1,8 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/models_state.dart';
+import 'package:dsh_app/state/read_list_cache.dart';
+import 'package:dsh_app/state/read_list_identity.dart';
 import 'package:dsh_app/ui/home/feed_page.dart';
 import 'package:dsh_app/ui/home/goals_page.dart';
 import 'package:dsh_app/ui/home/ideas_page.dart';
@@ -44,6 +47,9 @@ Future<void> _pumpPage(
       page,
       overrides: [
         activeConnectionProvider.overrideWithValue(AsyncData(host.hostConnection)),
+        readListLiveConnectionProvider.overrideWithValue(host.hostConnection),
+        modelCatalogProvider.overrideWith((ref) async=>testCatalog),
+        modelListViewProvider.overrideWithValue(ReadListView(value:testCatalog)),
         ...extra,
       ],
     ),
@@ -95,7 +101,7 @@ void main() {
       expect(patch['budget']['maxRemindersPerDay'], 1);
       expect(patch['approvals']['majorUpdates'], isTrue);
       expect(patch['approvals']['paidModel'],false);
-      expect(patch['growthModelSelection'],isNull);
+      expect(patch.containsKey('growthModelSelection'),isFalse);
       await tester.tap(find.text('紧急停止'));
       await tester.pumpAndSettle();
       expect(find.text('已紧急停止'),findsOneWidget);
