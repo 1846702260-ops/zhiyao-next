@@ -1,0 +1,412 @@
+{
+  "schemaVersion": 1,
+  "source": "C previously executed isolated live Go test, cross-checked by GPT from persisted native task and session records; no re-execution of real provider",
+  "startedAt": "2026-12-28T16:08:46.560Z",
+  "finishedAt": "2026-12-28T16:09:21.910Z",
+  "checks": [
+    {
+      "name": "capabilities 含 muse-tasks",
+      "ok": true
+    },
+    {
+      "name": "opt-in control capability",
+      "ok": true
+    },
+    {
+      "name": "unrestricted POST blocked",
+      "ok": true
+    },
+    {
+      "name": "dedicated broker configured",
+      "ok": true
+    },
+    {
+      "name": "isolated public mode",
+      "ok": true
+    },
+    {
+      "name": "same task",
+      "ok": true
+    },
+    {
+      "name": "Flutter",
+      "ok": true
+    }
+  ],
+  "chatSessionId": "session-4b46f9cc-b2ca-44ac-b092-5dc2ece58205",
+  "workSessionId": "session-9773cf5e-35ef-4436-acb7-4d4434ecbe38",
+  "taskId": "muse-4OfORDdvg24rb6OvIM19PO",
+  "browserId": "4aa44e05-688e-43a8-bf42-fe5cb53cda1c",
+  "browserFinalState": "stopped",
+  "createdAtMs": 1798474141769,
+  "terminalAtMs": 1798474156250,
+  "deliveredAtMs": 1798474161331,
+  "status": "completed",
+  "planCursor": 2,
+  "planStepCount": 2,
+  "planStopReason": "verified",
+  "browserEvidence": [
+    {
+      "seq": 19,
+      "kind": "browser",
+      "url": "https://docs.python.org/zh-cn/3/",
+      "frame": 2,
+      "at": 1798474149004,
+      "epoch": 0
+    }
+  ],
+  "review": "delivered",
+  "reviewMode": "model",
+  "deliveredMessageId": "ab633ec5-f640-492c-a2d9-7b816d46baf8",
+  "matchingReplyCount": 1,
+  "assistantVisibleReply": "[表情:平静] 页面确实是 docs.python.org 的中文文档，版本选择框里选中的是 3.15.3，和页面显示的文档版本一致。不过这边没法确认实时画面真的传到你手机屏幕上了；要是你那边没看到浏览器画面，跟我说一声，我再重新打开一次。",
+  "screenshot": {
+    "file": "b23-public-browser.png",
+    "bytes": 98547,
+    "sha256": "1f4119b832bb79aae27545bec7beac656e2a71bc145df8a5f0053a9693682661",
+    "environment": "Linux Flutter test binding capturing actual WSS/noVNC WebKitGTK pixels; held read-only view closed, not real iPhone/WKWebView or live handoff"
+  },
+  "limitations": [
+    "prior temporary test script passed; repository reproducible entry has not driven another paid/live model call",
+    "installed dedicated launcher uses previous B22 worker; not evidence of new cross-origin production worker",
+    "first two live attempts failed and were not counted as pass"
+  ],
+  "nativeBrowserSelection": {
+    "sessionEventSeq": 19,
+    "browserId": "4aa44e05-688e-43a8-bf42-fe5cb53cda1c",
+    "frame": 2,
+    "url": "https://docs.python.org/zh-cn/3/",
+    "selectedValue": "3.15.3",
+    "humanHandoffs": 0
+  },
+  "gptIndependentRegression": {
+    "controlSynthetic": {
+      "startedAt": "2026-12-28T16:29:20.568Z",
+      "finishedAt": "2026-12-28T16:29:39.095Z",
+      "checks": [
+        {
+          "name": "capabilities 含 muse-tasks",
+          "ok": true
+        },
+        {
+          "name": "opt-in control capability",
+          "ok": true
+        },
+        {
+          "name": "unrestricted POST blocked",
+          "ok": true
+        },
+        {
+          "name": "direct chat",
+          "ok": true
+        },
+        {
+          "name": "quick turn disabled reasoning",
+          "ok": true
+        },
+        {
+          "name": "Chat 有 peer CLI 时仍只暴露 zy_read",
+          "ok": true
+        },
+        {
+          "name": "calculation result",
+          "ok": true
+        },
+        {
+          "name": "direct arithmetic without a synthesis call",
+          "ok": true
+        },
+        {
+          "name": "analysis started",
+          "ok": true
+        },
+        {
+          "name": "durable local receipt",
+          "ok": true
+        },
+        {
+          "name": "work still active during chat",
+          "ok": true
+        },
+        {
+          "name": "analysis receipt",
+          "ok": true
+        },
+        {
+          "name": "worker used scoped read-only tool set",
+          "ok": true
+        },
+        {
+          "name": "worker tools are only zy_search and zy_web_read",
+          "ok": true
+        },
+        {
+          "name": "worker pinned to read-only permission preset",
+          "ok": true
+        },
+        {
+          "name": "review persisted in Chat",
+          "ok": true
+        },
+        {
+          "name": "no receipt mirroring",
+          "ok": true
+        },
+        {
+          "name": "budget refused",
+          "ok": true
+        },
+        {
+          "name": "restored task",
+          "ok": true
+        },
+        {
+          "name": "single work",
+          "ok": true
+        },
+        {
+          "name": "no false confirmation after restart",
+          "ok": true
+        }
+      ],
+      "count": 21
+    },
+    "browserHandoffSynthetic": {
+      "startedAt": "2026-12-28T16:32:28.326Z",
+      "finishedAt": "2026-12-28T16:32:39.409Z",
+      "checks": [
+        {
+          "name": "capabilities 含 muse-tasks",
+          "ok": true
+        },
+        {
+          "name": "opt-in control capability",
+          "ok": true
+        },
+        {
+          "name": "unrestricted POST blocked",
+          "ok": true
+        },
+        {
+          "name": "forged browser rejected",
+          "ok": true
+        },
+        {
+          "name": "viewer authenticated",
+          "ok": true
+        },
+        {
+          "name": "anonymous socket denied",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "disconnect leaves task paused",
+          "ok": true
+        },
+        {
+          "name": "human lease",
+          "ok": true
+        },
+        {
+          "name": "stale epoch rejected",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "concurrent recovery rejected",
+          "ok": true
+        },
+        {
+          "name": "resume human control",
+          "ok": true
+        },
+        {
+          "name": "retired lease rejected",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "wrong lease rejected",
+          "ok": true
+        },
+        {
+          "name": "resume",
+          "ok": true
+        },
+        {
+          "name": "real browser proof",
+          "ok": true
+        },
+        {
+          "name": "one original chat model report",
+          "ok": true
+        }
+      ],
+      "count": 22
+    },
+    "heldViewerSynthetic": {
+      "startedAt": "2026-12-28T16:33:32.016Z",
+      "finishedAt": "2026-12-28T16:33:39.478Z",
+      "checks": [
+        {
+          "name": "capabilities 含 muse-tasks",
+          "ok": true
+        },
+        {
+          "name": "opt-in control capability",
+          "ok": true
+        },
+        {
+          "name": "unrestricted POST blocked",
+          "ok": true
+        },
+        {
+          "name": "viewer remains available after receipt",
+          "ok": true
+        },
+        {
+          "name": "completed Work grants no input",
+          "ok": true
+        },
+        {
+          "name": "close without cancelling Work",
+          "ok": true
+        },
+        {
+          "name": "real browser proof",
+          "ok": true
+        },
+        {
+          "name": "one original chat model report",
+          "ok": true
+        }
+      ],
+      "count": 8
+    },
+    "flutterWebKitTLSFixture": {
+      "startedAt": "2026-12-28T16:35:38.138Z",
+      "finishedAt": "2026-12-28T16:35:59.697Z",
+      "checks": [
+        {
+          "name": "capabilities 含 muse-tasks",
+          "ok": true
+        },
+        {
+          "name": "opt-in control capability",
+          "ok": true
+        },
+        {
+          "name": "unrestricted POST blocked",
+          "ok": true
+        },
+        {
+          "name": "forged browser rejected",
+          "ok": true
+        },
+        {
+          "name": "viewer authenticated",
+          "ok": true
+        },
+        {
+          "name": "anonymous socket denied",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "disconnect leaves task paused",
+          "ok": true
+        },
+        {
+          "name": "human lease",
+          "ok": true
+        },
+        {
+          "name": "stale epoch rejected",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "concurrent recovery rejected",
+          "ok": true
+        },
+        {
+          "name": "resume human control",
+          "ok": true
+        },
+        {
+          "name": "retired lease rejected",
+          "ok": true
+        },
+        {
+          "name": "short ticket",
+          "ok": true
+        },
+        {
+          "name": "live noVNC",
+          "ok": true
+        },
+        {
+          "name": "wrong lease rejected",
+          "ok": true
+        },
+        {
+          "name": "resume",
+          "ok": true
+        },
+        {
+          "name": "real browser proof",
+          "ok": true
+        },
+        {
+          "name": "one original chat model report",
+          "ok": true
+        }
+      ],
+      "count": 22,
+      "flutterTestCount": 1,
+      "screenshotSha256": "970572089381289cd3f2b5ade8f1d41215a755e84fd74e15d4803d88ac3f0d87",
+      "screenshotBytes": 41855
+    },
+    "nodeTargeted": {
+      "count": 41,
+      "pass": 41,
+      "fail": 0
+    }
+  }
+}

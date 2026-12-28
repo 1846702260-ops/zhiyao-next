@@ -71,6 +71,8 @@ if(process.env.MUSE_BROWSER_TEST==='1'){
       xserver:process.env.ZY_XSERVER,ownerId:'demo',hostId:'test',profileId:'demo'})+'\n';
   console.log('isolated',workRoot);
 }
+const live=process.env.ZY_PUBLIC_VIEW==='1' ? await (await import('./public-view.mjs')).liveViewer(repoRoot) : null;
+if(live)shared+=live.plugin;
 const overlay = `- insert:\n    - id: dsh-go-bridge\n      name: ${join(bridgeDir, 'lib', 'index.js')}\n      config:\n        appExecHosts: true\n${shared}`;
 const overlayPath = join(workRoot, 'overlay.yml');
 const newApi=process.env.DSH_WEB_FETCH_PROVIDER==='deepseek-fetch-api';
@@ -80,7 +82,7 @@ const webConfig=process.env.MUSE_PUBLIC_TEST==='1' ? `
     searchProvider: ${newApi?'deepseek-search-api':'deepseek-official'}
     fetchProvider: ${newApi?'deepseek-fetch-api':'http'}
 ` : '';
-await writeFile(overlayPath, overlay+webConfig);
+await writeFile(overlayPath, overlay+(live?.overlay??webConfig));
 
 // ---- 2. 合成模型 ----
 const mockLog = [];
@@ -97,7 +99,7 @@ function startHost(port = 0) {
   const child = spawn(nodeBin, [binJs, 'web', '--patch', overlayPath, '--host', '127.0.0.1', '--port', String(port), '--no-open'], {
     cwd: workRoot,
     env: {
-      ...process.env, HOME: homeDir, DSH_HOME: dshHome, TZ: 'Asia/Shanghai', LANG: 'C.UTF-8',
+      ...process.env, ...live?.childEnv, HOME: homeDir, DSH_HOME: dshHome, TZ: 'Asia/Shanghai', LANG: 'C.UTF-8',
       PATH: `${fakeBin}:${process.env.PATH}`,
       DEEPSEEK_API_KEY: 'muse-isolated-e2e-key', DEEPSEEK_BASE_URL: mockBase,
     },
@@ -166,7 +168,9 @@ try {
   const caps = await api.get('/dsh-go/v1/capabilities');
   check('capabilities 含 muse-tasks', caps.status === 200 && caps.body.capabilities.includes('muse-tasks'), caps.body.capabilities.slice(-3));
 
-  if (control) {
+  if(live){
+    await live.run({api,host,workRoot,homeDir,dshHome,check,sleep});
+  }else if (control) {
     check('opt-in control capability',caps.body.capabilities.includes('zy-control-v1'));
     check('unrestricted POST blocked',(await api.post(TASKS,{v:1,requestId:'manual-1234',
       chat:{sessionId:'chat'},goal:'test'})).status===403);
@@ -274,7 +278,10 @@ try {
       }
       await say('打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间'+(process.env.MUSE_HOLD_TEST?'，让我看实时画面':''));
       await waitFor(()=>ended(process.env.MUSE_BROWSER_ROUTING?3:1),'dispatch',25000);
-      const rows=async()=>JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks;
+      const rows=async()=>{
+        try { return JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks; }
+        catch (error) { if (error.code==='ENOENT') return []; throw error; }
+      };
       if(process.env.MUSE_BROWSER_STOP){
         const {stopExercise}=await import('../../browser/exercise.mjs');
         await stopExercise({api,cookie,rows,check,waitFor});
@@ -576,6 +583,7 @@ try {
   evidence.checks = checks;
   evidence.finishedAt = new Date().toISOString();
   await writeFile(join(workRoot, 'evidence.json'), JSON.stringify(evidence, null, 2)).catch(() => {});
+  live?.close();
   fixture?.close();
   await writeFile(join(workRoot, 'host.log'), hostLogs.join('').replace(/token=[A-Za-z0-9_-]+/g,'token=<redacted>')).catch(() => {});
   await stopHost(host).catch(() => {});
