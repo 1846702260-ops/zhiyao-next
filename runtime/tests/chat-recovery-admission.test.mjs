@@ -71,6 +71,13 @@ async function fixture(t, {failureCode='SERVER', effect=false, omitOwner=false, 
         let selected=model;
         const worker={id,preset:req.agentPreset,session:{id,header:{cwd:req.cwd??cwd}},
           model:{current:()=>selected,select:selection=>{selected={...selection};selections.push({id,model:selection});}},
+          followup(message){
+            assert.equal(message.source.kind,'plugin:dsh-go-bridge');
+            const req={sessionId:id,requestId:message.id,content:message.content,source:message.source};
+            prompts.push(req);promptAction(req);
+            const log=events.get(id),seq=log.length+1;
+            log.push(nativeEvent(seq,'user/message',message));
+          },
           ctx:{get:name=>name==='llm'?{
             resolveModelInfo:async()=>({reasoning:{efforts:[{id:'off'}]}}),
             resolveCallConfig:async()=>({}),
@@ -80,13 +87,7 @@ async function fixture(t, {failureCode='SERVER', effect=false, omitOwner=false, 
         return {sessionId:id,agentPreset:req.agentPreset};
       },
       async resolveAgent(id){return {agent:workers.get(id)};},
-      async prompt(req){
-        prompts.push(req);
-        await promptAction(req);
-        const log=events.get(req.sessionId);const seq=log.length+1;
-        log.push(nativeEvent(seq,'user/message',{id:'work-msg-'+req.sessionId,source:{kind:'user',rpcId:req.requestId},content:req.content}));
-        return {accepted:true};
-      },
+      async prompt(){assert.fail('derived Work uses exact native plugin notice');},
       async rename(){return {title:'fixture',seq:0};},
       async state({sessionId}){
         const log=events.get(sessionId)??[];

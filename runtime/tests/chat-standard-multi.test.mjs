@@ -24,11 +24,11 @@ test('two distinct standard-work subtasks in one owner turn are both admitted', 
       async create(req) {
         created.push(req);
         const id = `worker-${created.length}`;
-        workers.set(id, { id, session: { id, header: { cwd: '/owner-ws' } }, model: { current: () => model } });
+        workers.set(id, { id, session: { id, header: { cwd: '/owner-ws' } }, model: { current: () => model },followup(message){assert.equal(message.source.kind,'plugin:dsh-go-bridge');prompts.push(message);} });
         return { sessionId: id };
       },
       async resolveAgent(id) { return { agent: workers.get(id) }; },
-      async prompt(req) { prompts.push(req); return { accepted: true }; },
+      async prompt() { assert.fail('derived Work uses native plugin source'); },
       async rename() { return { title: 'work', seq: 0 }; },
       async state() { return { cursor: 0, active: false, running: false, queue: [], pendingInput: [] }; },
       async events() { return { cursor: 0, records: [], hasMore: false }; },
@@ -92,8 +92,8 @@ test('native scheduled occurrence cannot create another Work from repeated deliv
   const services={agents:{get:id=>chats.get(id)??workers.get(id)},agentPresets:{presetForSession:s=>chats.has(s.id)?'dsh-go-companion':'standard'},
     permissionPresets:{current:()=> 'workspace-write',resolve:()=>({sandbox:'workspace-write',approval:'ask'}),set(){}},
     zyControlPolicy:{enabled:true},zyResearchBudget:{routes:async()=>[{provider:model.provider,model:model.model,free:true,efforts:['default']}]},
-    workspaceRegistry:{list:()=>[{id:'ws',path:'/owner-ws'}]},sessionController:{async create(req){created.push(req);const id='worker-'+created.length;workers.set(id,{id,session:{id,header:{cwd:'/owner-ws'}},model:{current:()=>model}});return {sessionId:id};},
-      async resolveAgent(id){return {agent:workers.get(id)};},async prompt(){return {accepted:true};},async rename(){return {title:'work',seq:0};},
+    workspaceRegistry:{list:()=>[{id:'ws',path:'/owner-ws'}]},sessionController:{async create(req){created.push(req);const id='worker-'+created.length;workers.set(id,{id,session:{id,header:{cwd:'/owner-ws'}},model:{current:()=>model},followup(message){assert.equal(message.source.kind,'plugin:dsh-go-bridge');}});return {sessionId:id};},
+      async resolveAgent(id){return {agent:workers.get(id)};},async prompt(){assert.fail('derived Work uses native plugin source');},async rename(){return {title:'work',seq:0};},
       async state(){return {cursor:0,active:false,running:false,queue:[],pendingInput:[]};},async events(){return {cursor:0,records:[],hasMore:false};}}};
   const routes=createMuseTaskRoutes({get:n=>services[n]},{send:()=>{},readBody:async()=>Buffer.from('{}'),filePath:join(root,'muse-tasks.json')});
   const sd={scheduleId:'schedule-11111111-1111-4111-8111-111111111111',occurrenceAt:'2026-12-29T05:00:00.000Z',messageId:'native-schedule-message-1'};
