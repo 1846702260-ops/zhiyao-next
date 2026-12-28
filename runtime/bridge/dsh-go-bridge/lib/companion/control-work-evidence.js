@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {isAbsolute,resolve} from 'node:path';
 import {fileEvidence} from './control-plan.js';
 import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
+import {preparationArtifactPath} from './proactive-preparation.js';
 
 const MAX_FACTS=24,MAX_FILES=8,MAX_TEXT=300_000,MAX_WINDOW=2400;
 const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create']);
@@ -210,7 +211,10 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
         add('durable-file-unverified');continue;
       }
       const match=w.expectedHash&&typeof metadata.sha256==='string'&&SHA.test(metadata.sha256)?metadata.sha256===w.expectedHash:null;
-      w.fact.readback={status:match===true?'matches-write':match===false?'differs-from-write':'exists-now',bytes:metadata.bytes};
+      w.fact.readback={status:match===true?'matches-write':match===false?'differs-from-write':'exists-now',bytes:metadata.bytes,
+        ...(row.preparation?{hashVerified:typeof metadata.sha256==='string'&&SHA.test(metadata.sha256),
+          ...(typeof metadata.sha256==='string'&&SHA.test(metadata.sha256)&&preparationArtifactPath(relativePath)?
+            {artifactPath:relativePath,sha256:metadata.sha256}:{})}:{})};
       if(match!==true)add(match===false?'durable-file-mismatch':'durable-file-content-unverified');
     }
   }
