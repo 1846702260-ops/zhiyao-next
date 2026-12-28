@@ -1,0 +1,44 @@
+{
+  "checks": [
+    {
+      "name": "single owner command accepted",
+      "ok": true
+    },
+    {
+      "name": "actual first Work terminal SERVER error and zero tool calls",
+      "ok": true,
+      "detail": {
+        "reason": "error",
+        "code": "SERVER",
+        "seq": 21,
+        "toolCalls": 0,
+        "providerRequests": 2
+      }
+    },
+    {
+      "name": "native Chat received real failure review but re-delegation was rejected",
+      "ok": true,
+      "detail": {
+        "reviewPrompts": 1,
+        "refusalSeq": 34,
+        "reportSeq": 37,
+        "reviewMode": "model"
+      }
+    },
+    {
+      "name": "no duplicate worker created, original remains failed",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T19:30:45.946Z",
+  "synthetic": true,
+  "baseline": {
+    "nativeCode": "SERVER",
+    "nativeWorkToolCalls": 0,
+    "reviewUnauthorized": true,
+    "originalStatus": "failed"
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T19:30:50.199Z",
+  "syntheticModelRequestCount": 7
+}

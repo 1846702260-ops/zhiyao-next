@@ -1,0 +1,22 @@
+✔ one real review opens one durable native alternative, replay and rebuild cannot reserve again (51.91573ms)
+✔ forged review, task and foreign Chat cannot begin another native task (8.482081ms)
+✔ original model, unapproved model and unauthorized reasoning never reserve (8.180596ms)
+✔ current route revoked before recovery leaves durable parent untouched (5.844986ms)
+✔ budget denial is durable and no non-idempotent reserve is repeated after restart (10.889201ms)
+✔ unknown reserve outcome is durable, even if provider later becomes available (9.46767ms)
+✔ crash after durable admission, reserve, or unknown marker cannot reserve after index restart (37.724829ms)
+✔ owner revocation before recovery and in-flight cancellation do not launch a child (16.013897ms)
+✔ route revoked during non-idempotent reserve blocks child irreversibly (7.628507ms)
+✔ owner queues a cancellation while reserve is pending: do not start the alternative (9.318097ms)
+✔ native permission changed: never send child prompt with a different permission (11.5209ms)
+✔ failed child cannot recursively begin a third attempt (16.76702ms)
+✔ uncertain native child prompt admits no fresh child after restart (14.336614ms)
+✔ non-recoverable native outcomes, missing owner, partial log and tool effects never offer recovery (63.906976ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 410.41384

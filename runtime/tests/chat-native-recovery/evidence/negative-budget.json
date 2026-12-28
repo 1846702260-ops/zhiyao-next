@@ -1,0 +1,50 @@
+{
+  "checks": [
+    {
+      "name": "single owner command accepted",
+      "ok": true
+    },
+    {
+      "name": "actual first Work terminal error and expected side-effect boundary",
+      "ok": true,
+      "detail": {
+        "reason": "error",
+        "code": "SERVER",
+        "seq": 21,
+        "toolCalls": 0,
+        "providerRequests": 2
+      }
+    },
+    {
+      "name": "original Work remains failed",
+      "ok": true
+    },
+    {
+      "name": "unsafe or unavailable recovery does not create new Work",
+      "ok": true
+    },
+    {
+      "name": "negative recovery has exact native call-correlated typed refusal",
+      "ok": true,
+      "detail": {
+        "scenario": "budget",
+        "attempted": 1,
+        "refusalKind": "recovery_budget_denied"
+      }
+    }
+  ],
+  "startedAt": "2026-12-28T19:41:59.623Z",
+  "synthetic": true,
+  "scenario": "budget",
+  "rejected": {
+    "scenario": "budget",
+    "nativeCode": "SERVER",
+    "firstWorkToolCalls": 0,
+    "noChild": true,
+    "attempted": 1,
+    "refusalKind": "recovery_budget_denied"
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T19:42:05.420Z",
+  "syntheticModelRequestCount": 7
+}

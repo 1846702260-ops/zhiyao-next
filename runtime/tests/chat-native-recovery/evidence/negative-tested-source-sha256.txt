@@ -1,0 +1,4 @@
+09f3f1473f6214993dbccbe02b33ccf00a124aadb767ead00a69cc9ef57301f9  lib/companion/control.js
+dc660ef7c4db479c59113aa25f7056dc2dadc81edf44a0ce0484c5df5b7956f0  lib/companion/control-recovery.js
+8467fe281be08191f2828da964e261dc9325d3bb32df25063fe2314e0aa6c302  lib/companion/control-review.js
+5fa11993b933f181de776dfb1a71ead1791a4b498f0dbd2d9f57b39c31264f38  lib/muse-tasks.js

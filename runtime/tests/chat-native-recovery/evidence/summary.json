@@ -1,0 +1,91 @@
+{
+  "base": "ae168d9c7c4313258c6b3c7a1d58ca1b177ac482",
+  "testedSource": "14bb07907081bfeab9d59a6f2c66342d7de8ae6d",
+  "engine": "0.3.0-rc.4",
+  "baselineDiagnostic": {
+    "checks": 4,
+    "actualServerCode": "SERVER",
+    "firstWorkerToolCalls": 0,
+    "nativeChatRecoveryRejected": true
+  },
+  "actualNative": {
+    "passed": 42,
+    "cases": {
+      "final-native-success-status.json": {
+        "passed": 12,
+        "syntheticRequests": 13
+      },
+      "negative-auth.json": {
+        "passed": 5,
+        "syntheticRequests": 6
+      },
+      "negative-budget.json": {
+        "passed": 5,
+        "syntheticRequests": 7
+      },
+      "negative-effect.json": {
+        "passed": 5,
+        "syntheticRequests": 8
+      },
+      "negative-revoked.json": {
+        "passed": 5,
+        "syntheticRequests": 8
+      },
+      "negative-same-route.json": {
+        "passed": 5,
+        "syntheticRequests": 7
+      },
+      "negative-unknown-route.json": {
+        "passed": 5,
+        "syntheticRequests": 7
+      }
+    },
+    "syntheticRequestsInFinalEvidence": 56,
+    "note": "The 6 negative scenarios ran against the exact same execution files; only progress projection (parent/child status fields) in muse-tasks.js changed afterwards. Final success plus new native status checks ran with final source, and final 14 admission tests include status."
+  },
+  "relatedNode": {
+    "passed": 233,
+    "skipped": 5,
+    "failed": 0,
+    "total": 238
+  },
+  "targeted": {
+    "admission": 14,
+    "provenance": 8,
+    "includedInRelated": true
+  },
+  "sourceSha256": {
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-recovery.js": "dc660ef7c4db479c59113aa25f7056dc2dadc81edf44a0ce0484c5df5b7956f0",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-review.js": "8467fe281be08191f2828da964e261dc9325d3bb32df25063fe2314e0aa6c302",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control.js": "09f3f1473f6214993dbccbe02b33ccf00a124aadb767ead00a69cc9ef57301f9",
+    "runtime/bridge/dsh-go-bridge/lib/muse-tasks.js": "f1e79db0300be692e99cd22e170193cf5613c9f3848d7adc6aacbe2846f7620e",
+    "runtime/tests/chat-native-recovery/README.md": "59018423c19e11bada08097184530ed522a1f82dd476eea0e16757048f276097",
+    "runtime/tests/chat-native-recovery/budget.mjs": "8a5720466a3e1612c9a9e94ae39e781f388770a7e8e204101ba20a825e210516",
+    "runtime/tests/chat-native-recovery/run.mjs": "2ac56628e36aea09f6f4e5fa01e5f61ff00c5c1e8e642f0d5a2a8d3d61e13572",
+    "runtime/tests/chat-recovery-admission.test.mjs": "11dd5dc9a86b16696ebd4fdeef011ff35273a10f5d9027654059608eb7d09f1e",
+    "runtime/tests/chat-recovery-provenance.test.mjs": "09428f565cbb92a12ea76f737f2feaa05a70aeaf9e6d8584a0af8d6ca1effb09"
+  },
+  "evidenceSha256": {
+    "baseline-native.json": "c5cf566c57938f4c553dcb49fe35b61ed1e5a1c502236ec0020d5a8339924e0f",
+    "final-native-success-status.json": "7f0137b3a0fbc2ad554f45faa9d89a27c6df2113548a0ca08da2223a033443e1",
+    "final-tested-source-sha256.txt": "74ebd743785635d677be5e99278a729d4ff3c0de4f2653ff1dfedec33b319017",
+    "negative-auth.json": "1d8cb566c8a834db9d311b3515e2d83447a43e231f51f2c7f8e9973ab718c51a",
+    "negative-budget.json": "1e0c2e179f8eb7236cac6b17f6c2a9327240230d013977f6bc8af3a163d88fe2",
+    "negative-effect.json": "a4f0c1ee2e38053e624c18f04c346750ea8cab5812e3f5b43cac3125c31115dd",
+    "negative-revoked.json": "84ede50f9c9de6b1af3c35fa2b894498f60ff57bca69031cbb1b7722f9f5920d",
+    "negative-same-route.json": "8e759aea88d9a49a10f23ab2efd94f84b4352685658797e1c5b1ec63fd37a4af",
+    "negative-tested-source-sha256.txt": "a9d9016ec236411fcfb3ce0e2891bc726f6f23bcfff2e653f78511a374d163cd",
+    "negative-unknown-route.json": "c50208a184536f4fbae20d1437ba48edf2cb504bbb841d5ebf2a65e365a200e9",
+    "provenance-tests.json": "4f88eedb2b43fb1eb0f11aca2161c89b7d9c4edeac6e4b57d0e518879d677f53",
+    "admission-tests.txt": "000b168705fb8f0f98b4440b74f4eac61822644d6e9e50b26c851dc776f49d66"
+  },
+  "actualProviderCalls": 0,
+  "productionChanged": false,
+  "releaseTriggered": false,
+  "knownLimits": [
+    "Requires two genuinely authorized distinct model routes; no fabricated route.",
+    "Initial automated fallback only for verified native model error before any tool/side effect; partial/unknown effects, explicit cancellation, budget/auth/refusal and unverifiable history are not replayed.",
+    "Unknown reserve/submit result is not recharged or restarted.",
+    "Actual real-model quality and provider cost/route authorization remain owner/environment acceptance."
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "checks": [
+    {
+      "name": "single owner command accepted",
+      "ok": true
+    },
+    {
+      "name": "actual first Work terminal error and expected side-effect boundary",
+      "ok": true,
+      "detail": {
+        "reason": "error",
+        "code": "AUTH",
+        "seq": 18,
+        "toolCalls": 0,
+        "providerRequests": 1
+      }
+    },
+    {
+      "name": "original Work remains failed",
+      "ok": true
+    },
+    {
+      "name": "unsafe or unavailable recovery does not create new Work",
+      "ok": true
+    },
+    {
+      "name": "negative recovery has exact native call-correlated typed refusal",
+      "ok": true,
+      "detail": {
+        "scenario": "auth",
+        "attempted": 1,
+        "refusalKind": "recovery_not_authorized"
+      }
+    }
+  ],
+  "startedAt": "2026-12-28T19:42:06.020Z",
+  "synthetic": true,
+  "scenario": "auth",
+  "rejected": {
+    "scenario": "auth",
+    "nativeCode": "AUTH",
+    "firstWorkToolCalls": 0,
+    "noChild": true,
+    "attempted": 1,
+    "refusalKind": "recovery_not_authorized"
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T19:42:11.625Z",
+  "syntheticModelRequestCount": 6
+}
