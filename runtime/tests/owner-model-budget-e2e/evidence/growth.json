@@ -1,0 +1,71 @@
+{
+  "checks": [
+    {
+      "name": "only fallback approval initially exists",
+      "ok": true
+    },
+    {
+      "name": "configured native growth model is available but not automation-authorized by fallback grant",
+      "ok": true
+    },
+    {
+      "name": "real native Goals entry created",
+      "ok": true
+    },
+    {
+      "name": "fallback grant cannot start actual Ideas model call",
+      "ok": true,
+      "detail": {
+        "status": 409,
+        "code": "zy/model-purpose-not-authorized"
+      }
+    },
+    {
+      "name": "explicit growth approval saved separately",
+      "ok": true
+    },
+    {
+      "name": "native growth preflight recognizes owner grant",
+      "ok": true
+    },
+    {
+      "name": "actual native Ideas model generates one proposal with real goal reference",
+      "ok": true,
+      "detail": {
+        "status": 201,
+        "actualUnits": 1
+      }
+    },
+    {
+      "name": "exactly one growth physical call counted, fallback untouched",
+      "ok": true
+    },
+    {
+      "name": "owner revokes only growth grant",
+      "ok": true
+    },
+    {
+      "name": "native growth preflight recognizes revocation",
+      "ok": true
+    },
+    {
+      "name": "revoked growth next actual Ideas request denied before upstream call",
+      "ok": true,
+      "detail": {
+        "status": 409,
+        "code": "zy/model-purpose-not-authorized"
+      }
+    }
+  ],
+  "startedAt": "2026-12-28T20:05:38.366Z",
+  "synthetic": true,
+  "growth": {
+    "physicalRequests": 1,
+    "nativeGoalReference": true,
+    "independentPurpose": true,
+    "revocationDenied": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:05:42.454Z",
+  "syntheticModelRequestCount": 3
+}

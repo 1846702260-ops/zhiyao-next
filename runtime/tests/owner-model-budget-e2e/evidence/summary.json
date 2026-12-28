@@ -1,0 +1,64 @@
+{
+  "testedSourceCommit": "e78b3c0c4988456f603bc312a5a64beb870b0de7",
+  "engine": "actual isolated DSH rc.4, local synthetic provider only",
+  "native": {
+    "passed": 46,
+    "core": 35,
+    "growth": 11,
+    "localSyntheticModelRequests": 36,
+    "externalProviderRequests": 0
+  },
+  "node": {
+    "passed": 285,
+    "skippedConditional": 5,
+    "failed": 0
+  },
+  "flutter": {
+    "passed": 17,
+    "staticAnalysis": "no issues"
+  },
+  "webAdmin": {
+    "passed": 40,
+    "realChromium": true
+  },
+  "docsHygiene": "OK",
+  "production": false,
+  "phoneHardware": false,
+  "verifiedProviderBalance": false,
+  "sourceSha256": {
+    "runtime/bridge/dsh-go-bridge/lib/index.js": "228de775a4a0db1e1a0ff11e74347183380d60e1c95275b68a765d56c98d1eb7",
+    "runtime/bridge/dsh-go-bridge/lib/muse-tasks.js": "e3fcf8d004adcf7b52cb12e174b0e8cba120116708a26b2c4fa144930e6d7cd2",
+    "runtime/bridge/dsh-go-bridge/lib/companion/owner-budget-route.js": "3e6553730fd3a31605dc10016c38e54a7df36b68cc80f3129d0ffaf104d37b2a",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-review.js": "2b91814206c02c8f9832f4bdefe9da6537160836dddb07709c776e4088a2471a",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-recovery.js": "dc660ef7c4db479c59113aa25f7056dc2dadc81edf44a0ce0484c5df5b7956f0",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/model-adapter.js": "457e0f2feba4bc3d4c08d6e99debdf0ef353a45f1f1a91d45e4cbda20c1ebff0",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/service.js": "2788582826f62eeaf000fa19d2c0e2610fa0839bfe3811aa2c28f7406a1184a2",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/generator.js": "56ac779d59e83d8aef304a6f6f1de52f0d53ac659544e61dbac80f5022f0ca01",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/goal-engine.js": "fbe47d54b90b7ba9bd35c9ed13257c29fc893d9a5399385f5679f4b863c99930",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/idea-engine.js": "c7d5607e019d39b23ff2341be88cf210e3f2257bda9efe5aad609d8cc9f077fb",
+    "runtime/plugins/zy-research-budget/index.mjs": "84a43424f89855b49bb065368a702b8335ce965d1341613f4841695c21264c9d",
+    "app/lib/ui/features/owner_policy_page.dart": "ac338cdddf5913511e8ebf217bd440c227b30989647d5ba667dc476443e920b7",
+    "app/lib/ui/features/owner_model_budget_page.dart": "19afaec9c0fdee5e34a87c07b4eb6ced2c7094bac481b861a7337d49372aff25",
+    "app/lib/ui/home/feed_settings.dart": "3bc95fadb2dad6588937a11cae1ae7d2bcbb270f10f9616767801e6f03d122c8",
+    "app/test/features/owner_model_budget_test.dart": "dd68a6b2e4d5a0226acc33463ab70e97baa8ccfefb22233afd5e37060eddbe80",
+    "app/test/home/growth_model_picker_test.dart": "382681192a146590ca874484de608049b907822213b85344a9f77ac33c85ae39",
+    "docs/architecture.md": "fba6079cc91d4bde30187d5ea2b12be309e6849be5f19001c5820d19a8b3b084",
+    "runtime/tests/owner-model-budget-e2e/run.mjs": "9ed95bc5bb3375939940a9feadc0442bc2855b4ca8c6689d4c6973ac884c6967",
+    "runtime/tests/owner-budget-route.test.mjs": "964731337ec618bafd0cbc1159feefc6ec580355164ba11434e2975bb9707cbb",
+    "runtime/plugins/zy-research-budget/test/budget.test.mjs": "09ee2b236529392eec0590397e754c6b16c282d41ce2acac93646668eba7b43e",
+    "runtime/plugins/zy-host-admin/lib/actions.js": "06cfbcfaec5ede40d3e70f00f6fc65da4e3eccdf99a6f6f2ca54bcb3b48882a4",
+    "runtime/plugins/zy-host-admin/lib/index.js": "3dfb769146e989c7b23749ba668eeeaabc7a512cc4b15c89ed8ebf6c417a1466",
+    "runtime/plugins/zy-host-admin/lib/sections.js": "d8e744a982a3e55ff766f2b94239a07fb74e1c3b94372da3ac1382982e84c07b",
+    "runtime/plugins/zy-host-admin/lib/owner-budget.js": "8b41e70dd76076167f380e63654fa6298ce8305bc9f7dd6ebe92b79e1e225d32",
+    "runtime/plugins/zy-host-admin/public/admin.js": "96d213ecada29828d9489a889a6b8eb0e5a59eae953226c9f4abc973e17e00c0",
+    "runtime/plugins/zy-host-admin/test/owner-budget.test.mjs": "eb47824a84b128e97b4613275c05c587b441460749f6f6cee56c34bda92f4b43",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-model.js": "dcdaa4ab17d756b0de90babce4f5a880d1ea0815fb07443e06560d097600d750"
+  },
+  "evidenceSha256": {
+    "evidence.json": "7c1c7be453168e630998176de7d40c22ef99f1856fbbaded3039d6ea7d02fc9c",
+    "flutter.json": "555d9f2f05972eea2bc3ec6c1a5c0ca1d66e36a1b8b36eb21ace01440f0e3d99",
+    "growth.json": "b110373df3146858de99306c72e632200798f35fc48f93263dbc5c0f0c1476ae",
+    "node.json": "ef929375ca68a7519aea4b1ace61970182c8b3949861af757e48b6b6141a4fe9",
+    "webAdmin.json": "4375e9cedca256779506971a20204ca8105c48fe758948e778f4fb36f0aab4cd"
+  }
+}

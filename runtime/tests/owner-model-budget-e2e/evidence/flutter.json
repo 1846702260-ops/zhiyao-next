@@ -1,0 +1,23 @@
+{
+  "baseline": "8cb839e41d67a54c8a260578526d747a82ab8baf",
+  "currentHEAD": "8cb839e41d67a54c8a260578526d747a82ab8baf",
+  "scope": "Flutter 3.47.7 actual widget harness, real DshConnection HTTP code with synthetic in-memory Host, no external model/fee/production",
+  "sourceSha256": {
+    "app/lib/ui/features/owner_policy_page.dart": "ac338cdddf5913511e8ebf217bd440c227b30989647d5ba667dc476443e920b7",
+    "app/lib/ui/features/owner_model_budget_page.dart": "19afaec9c0fdee5e34a87c07b4eb6ced2c7094bac481b861a7337d49372aff25",
+    "app/lib/ui/home/feed_settings.dart": "3bc95fadb2dad6588937a11cae1ae7d2bcbb270f10f9616767801e6f03d122c8",
+    "app/test/features/owner_model_budget_test.dart": "dd68a6b2e4d5a0226acc33463ab70e97baa8ccfefb22233afd5e37060eddbe80",
+    "app/test/home/growth_model_picker_test.dart": "382681192a146590ca874484de608049b907822213b85344a9f77ac33c85ae39"
+  },
+  "sameTestedSource": {
+    "app/lib/ui/features/owner_policy_page.dart": true,
+    "app/lib/ui/features/owner_model_budget_page.dart": true,
+    "app/lib/ui/home/feed_settings.dart": true,
+    "app/test/features/owner_model_budget_test.dart": true,
+    "app/test/home/growth_model_picker_test.dart": true
+  },
+  "dartAnalyze": "Analyzing owner_policy_page.dart, owner_model_budget_page.dart, feed_settings.dart, owner_model_budget_test.dart, growth_model_picker_test.dart...\nNo issues found!\n",
+  "widgets": "00:00 +0: loading <isolated>/app/test/features/owner_model_budget_test.dart\n00:00 +0: <isolated>/app/test/features/owner_model_budget_test.dart: (setUpAll)\n00:00 +0: <isolated>/app/test/features/owner_model_budget_test.dart: owner policy opens independent model authorization without saving the existing permissions\n00:02 +1: <isolated>/app/test/features/owner_model_budget_test.dart: explicit selected model/effort and provider-cap confirmation grant only requested purpose then revoke after readback\n00:04 +2: <isolated>/app/test/features/owner_model_budget_test.dart: quota fields and purpose changes reset confirmation; invalid calls cannot submit\n00:05 +3: <isolated>/app/test/features/owner_model_budget_test.dart: old host 404 explicitly unavailable without writes\n00:05 +4: <isolated>/app/test/features/owner_model_budget_test.dart: old host 503 explicitly unavailable without writes\n00:05 +5: <isolated>/app/test/features/owner_model_budget_test.dart: 409 stale forces refresh and fresh confirmation, never retries automatically\n00:06 +6: <isolated>/app/test/features/owner_model_budget_test.dart: POST response alone never claims saved when independent GET cannot verify\n00:07 +7: <isolated>/app/test/features/owner_model_budget_test.dart: same-host generation/scope change clears draft and confirmation before any POST\n00:07 +8: <isolated>/app/test/features/owner_model_budget_test.dart: actual same-client mux generation changes invalidate an admitted draft and stale response\n00:08 +9: <isolated>/app/test/features/owner_model_budget_test.dart: host changes during confirmation or response never replay a grant on another host\n00:08 +10: <isolated>/app/test/features/owner_model_budget_test.dart: (tearDownAll)\n00:09 +10: loading <isolated>/app/test/home/growth_model_picker_test.dart\n00:11 +10: <isolated>/app/test/home/growth_model_picker_test.dart: (setUpAll)\n00:11 +10: <isolated>/app/test/home/growth_model_picker_test.dart: picker uses Work catalog and supported efforts, save only changes independent background selection\n00:16 +11: <isolated>/app/test/home/growth_model_picker_test.dart: configured but unauthorized growth model offers owner budget link without saving the growth draft\n00:16 +12: <isolated>/app/test/home/growth_model_picker_test.dart: missing persisted route stays visibly selected but is never replaced by default\n00:17 +13: <isolated>/app/test/home/growth_model_picker_test.dart: a stale host page cannot save model or budget after current host is switched\n00:17 +14: <isolated>/app/test/home/growth_model_picker_test.dart: verified fee class and model-supported reasoning are shown without activating automation\n00:17 +15: <isolated>/app/test/home/growth_model_picker_test.dart: Goals global scheduling remains an explicit owner switch, not a mode side effect\n00:18 +16: <isolated>/app/test/home/growth_model_picker_test.dart: Feed Ideas and Goals open one shared independent model settings page\n00:19 +17: <isolated>/app/test/home/growth_model_picker_test.dart: (tearDownAll)\n00:19 +17: All tests passed!\n",
+  "production": false,
+  "realModel": false
+}
