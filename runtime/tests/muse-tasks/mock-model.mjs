@@ -38,12 +38,15 @@ function decide(body) {
       const input=JSON.parse(userText);
       const native=input.capabilities.some(c=>c.id==='work'&&c.mode==='research+standard-native')&&
         input.capabilities.some(c=>c.id==='files'&&c.available);
+      const feedbackVerified=process.env.MUSE_IDEA_FEEDBACK_TEST!=='1'||
+        (input.feedback.feedDisliked?.some(x=>x.id==='feed-0001')&&input.feedback.feedLiked?.some(x=>x.id==='feed-0002')&&
+          !input.verifiedFeedEvents.some(x=>x.ref==='feed-0001')&&input.verifiedFeedEvents.some(x=>x.ref==='feed-0002'));
       const goal=input.goals[0];
       return {kind:'text',text:JSON.stringify({proposals:[{
         title:'A1 隔离文件交付',description:'把隔离验收内容写入本任务工作区 a1-proof.txt 后回读确认。',
         proposalType:'work',category:'文件验收',topic:'文件验收',deliverable:'a1-proof.txt 文件',firstStep:'创建并回读文件',
         whyNow:'合成验收任务需要实际交付文件',whyRelevant:'当前真实目标需要验收证据',constraints:['只写隔离工作区'],
-        requiredCapabilities:['work','files'],feasibility:native?'ready':'unavailable',evidenceRefs:[{kind:'goal',id:goal.ref}],
+        requiredCapabilities:['work','files'],feasibility:native&&feedbackVerified?'ready':'unavailable',evidenceRefs:[{kind:'goal',id:goal.ref}],
         scores:{personalRelevance:1,expectedBenefit:1,timeliness:1,novelty:1,goalAlignment:1,uncertainty:0,attentionCost:0}
       }]})};
     }

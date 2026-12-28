@@ -17,7 +17,7 @@ import {
   IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS,
   opportunityKeyOf, buildIdeaSignalFingerprint, validateIdeaProposals, defaultIdeaCapabilities,
   findEquivalentIdea, matchesTopicRejection, topicAliasesOf, fingerprintChatContext, normalizeIdeaTargetUrls,
-  selectIdeaFeedSignals, hasChangedIdeaEvidence, mergeIdeaEvidence,
+  selectIdeaFeedSignals, hasChangedIdeaEvidence, mergeIdeaEvidence, activeFeedDislike, ideaFeedFeedback, rejectedFeedOnly,
 } from './idea-engine.js';
 import {
   GOAL_AUTONOMY_PROTOCOL, GOAL_AUTONOMY_CAPABILITIES, GOAL_AUTONOMY_MAX_STEPS,
@@ -1354,7 +1354,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       item.unreadUpdate = false;
       delete item.pendingNotification;
-      if (action === 'like' || action === 'dislike') item.feedbackVersion = doc.feedInstruction.version;
+      if (action === 'like' || action === 'dislike') {
+        item.feedbackVersion = doc.feedInstruction.version;
+        item.feedbackAt = at;
+      }
       if (action === 'read') item.status.read = true;
       if (action === 'like') { item.status.feedback = item.status.feedback === 'like' ? null : 'like'; item.status.read = true; }
       if (action === 'dislike') { item.status.feedback = item.status.feedback === 'dislike' ? null : 'dislike'; item.status.read = true; }
@@ -1994,9 +1997,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         allowedRefs[l.id] = { kind: 'work', id: l.id, version: l.status, observedAt: l.updatedAt ?? null };
         return { id: l.id, kind: l.kind, title: String(l.title ?? '').slice(0, 80), status: l.status };
       });
-      const feedItems = selectIdeaFeedSignals(doc.feedItems).map((i) => {
+      const explicitIntent = trigger === 'manual' && Boolean(intent || seedIdeaId);
+      const feedItems = selectIdeaFeedSignals(doc.feedItems,{instructionVersion,includeDisliked:explicitIntent}).map((i) => {
         allowedRefs[i.id] = { kind: 'feed', id: i.id, version: i.eventVersion ?? 1, observedAt: i.updatedAt ?? null };
         return { id: i.id, title: String(i.title ?? '').slice(0, 90), summary: String(i.summary ?? '').slice(0, 180), verification: i.verification,
+          feedback:activeFeedDislike(i,instructionVersion)?'dislike':i.status?.feedback==='like'?'like':null,
           url:i.source?.url ?? null, eventAt: i.eventAt ?? i.publishedAt ?? null, eventVersion: i.eventVersion ?? 1 };
       });
       const existingIdeas = doc.ideas.slice(0, 16).map((i) => {
@@ -2012,12 +2017,13 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         rejectedTopics: (prefs.rejectedTopics ?? []).filter((t) => t && t.active !== false).map((t) => t.key),
         rejectedIdeas: doc.ideas.filter((i) => i.feedback?.decision === 'rejected').slice(0, 8).map((i) => i.opportunityKey ?? i.title),
         discussed: doc.ideas.filter((i) => i.discussed).slice(0, 5).map((i) => String(i.title ?? '').slice(0, 60)),
+        ...ideaFeedFeedback(doc),
       };
       return {
         kind: 'run', run: copy(run), reservationId: resvId,
         instruction: instructionText, instructionVersion, limitItems, researchBudget: copy(s.budget),
         modelSelection: snapshotSelection, allowedRefs, activeGoals, tasks, feedItems, existingIdeas, feedback,
-        seedIdea, prefsVersion: prefs.version ?? 0,
+        seedIdea, prefsVersion: prefs.version ?? 0, explicitIntent,
         inputFingerprint, triggerReason,
         capabilities: resolvedCapabilities(),
       };
@@ -2145,6 +2151,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         // current owner's rejection, native Work, and duplicate checks.
         for (let pass=0; pass<2; pass++) for (const proposal of pass===0 ? accepted : deferred) {
           if (pass===0 && (perCategory.get(proposal.category) ?? 0) >= 2) { deferred.push(proposal); continue; }
+          if (!pre.explicitIntent && rejectedFeedOnly(doc,proposal.evidenceRefs)) {
+            suppressed += 1;
+            rejectedCounts['rejected-feed-event'] = (rejectedCounts['rejected-feed-event'] ?? 0) + 1;
+            continue;
+          }
           if (hasChangedIdeaEvidence(doc,proposal.evidenceRefs)) {
             suppressed += 1;
             rejectedCounts['evidence-changed'] = (rejectedCounts['evidence-changed'] ?? 0) + 1;

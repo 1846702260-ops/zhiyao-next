@@ -155,6 +155,23 @@ const pollTask = async (api, taskId, stopWhen, timeoutMs = 25000) => {
   }
 };
 
+// Synthetic Feed fixtures only in the freshly created isolated HOME. Owner
+// reactions themselves must enter through the actual hosted HTTP route below.
+if(process.env.MUSE_IDEA_CAPS_TEST==='1' && process.env.MUSE_IDEA_FEEDBACK_TEST==='1'){
+  const {createZyStore}=await import(join(bridgeDir,'lib','zy-life','store.js'));
+  const store=createZyStore({home:dshHome,owner:'owner'});
+  await store.mutate(doc=>{
+    const at=new Date().toISOString();
+    for(const [number,title] of [[1,'A1 synthetic disliked event'],[2,'A1 synthetic liked event']]){
+      const id='feed-'+String(number).padStart(4,'0'),url='https://example.org/a1-fixture/'+number;
+      doc.feedItems.push({id,title,summary:'Synthetic fixture, not a real public event.',source:{url,title,publishedAt:at},canonicalUrl:url,
+        verification:'verified',eventVersion:1,whyCreated:'Isolated fixture',eventAt:at,publishedAt:at,lastMeaningfulChange:at,
+        createdAt:at,updatedAt:at,topic:'fixture-'+number,status:{read:false,feedback:null,discussed:false},
+        evidence:[{ref:url,quote:'Synthetic test only'}],revisions:[],updates:[],linkedGoalIds:[],linkedTaskIds:[]});
+    }
+    doc.counters.feed=2;
+  });
+}
 let host = startHost(0);
 let exitCode = 1;
 const evidence = { workRoot, dshPrefix, startedAt: new Date().toISOString() };
@@ -216,6 +233,14 @@ try {
       check('Ideas starts with real goal', (await api.post(zy+'/goals',{title:'实际文件交付验收',nextStep:'生成并回读验收文件',requestId:'a1-goal'})).status===201);
       await say('A1 隔离验收，请完成当前实际工作。');
       await waitFor(()=>ended(1),'A1 companion current turn',15000);
+      if(process.env.MUSE_IDEA_FEEDBACK_TEST==='1'){
+        for(const [id,action] of [['feed-0001','dislike'],['feed-0002','like']]){
+          const reaction=await api.post(zy+'/feed/items/'+id+'/feedback',{action,eventVersion:1});
+          check('Owner Feed reaction through real HTTP '+action,reaction.status===200&&reaction.body.item.status.feedback===action);
+        }
+        const ledger=(await api.get(zy+'/schedule')).body.schedule.runsToday;
+        check('Owner feedback did not start model work',ledger.modelUnits===0&&ledger.reservedUnits===0);
+      }
       const genRequest={requestId:'a1-native-generation',maxItems:1,budgetUnits:1,...(costClass==='free'?{}:{
         authorizePaidModel:true,authorizeUnknownCost:costClass==='unknown',approvalScope:{...selection,costClass,budgetUnits:1}})};
       const generated=await api.post(zy+'/ideas/generate',genRequest);
@@ -236,6 +261,16 @@ try {
       check('Ideas reads back native terminal outcome',synced.status===200&&synced.body.idea.result?.status==='completed');
       const repeat=await api.post(zy+'/ideas/'+idea.id+'/to-work',{requestId:'a1-native-accept',chatSessionId:sessionId,expectedVersion:idea.proposalVersion});
       check('Same confirmed Work replay is idempotent',repeat.status===200&&repeat.body.work.taskId===taskId&&(await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks.length===1);
+      if(process.env.MUSE_IDEA_FEEDBACK_TEST==='1'){
+        await stopHost(host);
+        host=startHost(0);await waitFor(()=>host.url,'A1 feedback restart',30000);
+        api=client(host.url,await login(host.url));
+        const disliked=(await api.get(zy+'/feed/items/feed-0001')).body.item;
+        const liked=(await api.get(zy+'/feed/items/feed-0002')).body.item;
+        check('Owner reactions survive actual host restart without rewriting history',disliked.status.feedback==='dislike'&&liked.status.feedback==='like');
+        const previous=await api.post(zy+'/ideas/generate',genRequest);
+        check('No model replay after real restart',previous.status===200&&previous.body.run.id===generated.body.run.id&&previous.body.ideas[0].id===idea.id);
+      }
     } else if (process.env.MUSE_UNIFIED_TEST) {
       const {tlsClient} = await import('../../browser/test-tls.mjs');
       await writeFile(join(workRoot,'fixture.txt'),'sample-42');

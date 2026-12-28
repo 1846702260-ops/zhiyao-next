@@ -273,3 +273,87 @@ test('A1 actual Ideas capability registration follows native Work and owner brow
     inputProbe:{memory:{available:false,memories:[],refs:[]}}});
   assert.ok(seen);
 });
+
+test('A1 feedback: Feed likes/dislikes change the actual Ideas signal, but reading does not; latest owner intent wins',async t=>{
+  const f=await fixture(t);
+  f.articles([article('owner-rejected','2026-12-27'),article('owner-liked','2026-12-27'),article('owner-neutral','2026-12-27')]);
+  const seeded=await f.call('POST','/feed/explore',{requestId:'seed-feedback',maxItems:3},201);
+  const ids=Object.fromEntries(seeded.items.map(i=>[i.entity,i.id]));
+  const before=buildIdeaSignalFingerprint(await f.store.read());
+  await f.call('POST',`/feed/items/${ids['owner-neutral']}/feedback`,{action:'read'});
+  assert.equal(buildIdeaSignalFingerprint(await f.store.read()),before);
+  const calls=f.calls;
+  await f.call('POST',`/feed/items/${ids['owner-rejected']}/feedback`,{action:'dislike'});
+  await f.call('POST',`/feed/items/${ids['owner-liked']}/feedback`,{action:'like'});
+  assert.equal(f.calls,calls,'feedback does not directly start a model request');
+  const after=buildIdeaSignalFingerprint(await f.store.read());
+  assert.notEqual(after,before,'owner feedback is a discovery input');
+  f.proposals([
+    idea('unused','被明确拒绝的旧资讯',{evidenceRefs:[{kind:'feed',id:ids['owner-rejected']}],scores:scores(1)}),
+    idea('unused','喜欢资讯的独立工作',{evidenceRefs:[{kind:'feed',id:ids['owner-liked']}],scores:scores(.9)}),
+  ]);
+  await f.due();
+  const result=await f.life.generateIdeas({trigger:'schedule',requestId:'scheduled-after-feedback'});
+  assert.deepEqual(result.ideas.map(i=>i.topic),['喜欢资讯的独立工作']);
+  assert.ok(f.modelInput.feedback.feedLiked.some(row=>row.id===ids['owner-liked']));
+  assert.ok(f.modelInput.feedback.feedDisliked.some(row=>row.id===ids['owner-rejected']));
+  assert.ok(!f.modelInput.feedItems.some(i=>i.id===ids['owner-rejected']));
+  assert.ok(f.modelInput.feedItems.some(i=>i.id===ids['owner-liked']));
+  // A direct new request can revisit an event the owner previously disliked.
+  f.proposals([idea('unused','主人重新指定的资讯研究',{evidenceRefs:[{kind:'feed',id:ids['owner-rejected']}],scores:scores(.9)})]);
+  const named=await f.call('POST','/ideas/generate',{requestId:'owner-now-wants-it',intent:'这次我主动要求研究之前不感兴趣的那条资讯'},201);
+  assert.equal(named.ideas.length,1);
+  assert.equal(f.modelInput.feedItems.find(x=>x.id===ids['owner-rejected']).feedback,'dislike');
+  await f.restart();
+  assert.equal(buildIdeaSignalFingerprint(await f.store.read()),after);
+  assert.equal((await f.life.getFeedItem(ids['owner-rejected'])).status.feedback,'dislike','history remains intact');
+  await f.call('PUT','/feed/instruction',{text:'现在考虑这类资讯',expectedVersion:0});
+  f.proposals([]);
+  await f.call('POST','/ideas/generate',{requestId:'new-instr-no-intent'},201);
+  assert.ok(f.modelInput.feedItems.some(i=>i.id===ids['owner-rejected']),'a newer owner instruction supersedes old rejection');
+  assert.ok(!f.modelInput.feedback.feedDisliked.some(row=>row.id===ids['owner-rejected']));
+  assert.equal((await f.life.getFeedItem(ids['owner-rejected'])).status.feedback,'dislike','latest instruction does not rewrite historic reaction');
+});
+
+test('A1 in-flight Feed rejection disallows that exact event-only proposal, not independent current goal',async t=>{
+  const f=await fixture(t),g=await goal(f,'独立主动目标');
+  f.articles([article('late-rejected','2026-12-27'),article('other-event','2026-12-27')]);
+  const feed=await f.call('POST','/feed/explore',{requestId:'seed-late'},201);
+  const event=feed.items.find(i=>i.entity==='late-rejected');
+  let release;f.pause(new Promise(r=>{release=r;}));
+  f.proposals([
+    idea('unused','旧资讯专门机会',{evidenceRefs:[{kind:'feed',id:event.id}],scores:scores(1)}),
+    idea(g,'独立有效目标',{scores:scores(.8)}),
+  ]);
+  await f.due();
+  const pending=f.life.generateIdeas({trigger:'schedule',requestId:'in-flight-dislike'});
+  try{
+    for(let i=0;i<100&&!f.calls;i++)await new Promise(r=>setTimeout(r,5));
+    assert.equal(f.calls,1);f.advance(1000);
+    await f.call('POST',`/feed/items/${event.id}/feedback`,{action:'dislike'});
+  }finally{release();}
+  const result=await pending;
+  assert.deepEqual(result.ideas.map(i=>i.topic),['独立有效目标']);
+  assert.equal(result.run.filtered['rejected-feed-event'],1);
+  assert.notEqual((await f.store.read()).ideaSignal.fingerprint,buildIdeaSignalFingerprint(await f.store.read()),'late feedback remains a new signal for the next authorized slot');
+  // Owner reverses their reaction. Future discovery is allowed again.
+  await f.call('POST',`/feed/items/${event.id}/feedback`,{action:'dislike'});
+  f.proposals([idea('unused','重新可用机会',{evidenceRefs:[{kind:'feed',id:event.id}]})]);
+  const restored=await f.call('POST','/ideas/generate',{requestId:'feedback-revoked'},201);
+  assert.equal(restored.ideas.length,1);
+});
+
+test('A1 production idea model receives bounded Feed preference signals separately from evidence',async()=>{
+  const {createIdeaEngine}=await import('../bridge/dsh-go-bridge/lib/zy-life/idea-engine.js');
+  const liked=Array.from({length:10},(_,i)=>({id:`l${i}`,title:'喜欢的资讯'}));
+  const disliked=Array.from({length:10},(_,i)=>({id:`d${i}`,title:'不喜欢的资讯',verification:'unverified'}));
+  const engine=createIdeaEngine({callModel:async({system,input,state})=>{
+    assert.match(system,/feedDisliked/);
+    assert.equal(input.feedback.feedLiked.length,6);assert.equal(input.feedback.feedDisliked.length,6);
+    assert.deepEqual(input.verifiedFeedEvents,[],'feedback is not verified factual evidence');
+    state.calls++;return '{"proposals":[]}';
+  }});
+  const result=await engine({modelSelection:{provider:'mock',model:'local'},feedback:{feedLiked:liked,feedDisliked:disliked},
+    inputProbe:{memory:{available:false,memories:[],refs:[]}}});
+  assert.equal(result.budgetUsed,1);
+});
