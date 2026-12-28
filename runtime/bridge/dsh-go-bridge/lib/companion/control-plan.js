@@ -58,7 +58,7 @@ const unsafe=/(?:danger-full-access|sandbox_permissions|绕过审批|跳过审�
 const validText=v=>typeof v==='string' && !!v.trim() && v.length<=220 && !credential.test(v) && !unsafe.test(v);
 const limit=(value,fallback)=>Number.isSafeInteger(value)?Math.max(0,Math.min(64,value)):fallback;
 
-export function validatePlan(args,origin,budget={}) {
+export function validatePlan(args,origin,budget={},browser=null) {
   if(args.steps===undefined) return {reason:'single_dispatch'};
   const max=limit(budget.maxPlanSteps,12);
   if(!Array.isArray(args.steps)||!args.steps.length||args.steps.length>max)
@@ -66,11 +66,20 @@ export function validatePlan(args,origin,budget={}) {
   const steps=[];
   for(const [i,s] of args.steps.entries()){
     const error=message=>({error:'步骤 '+(i+1)+'：'+message});
-    if(!s || Object.keys(s).some(k=>!['goal','expect','proof','dependsOn'].includes(k)))
-      return error('只允许 goal、expect、proof 和 dependsOn。授权及命令不属于计划字段。');
+    if(!s || Object.keys(s).some(k=>!['goal','expect','proof','dependsOn','url'].includes(k)))
+      return error('只允许 goal、expect、proof、dependsOn 和 browser 的 url。授权及命令不属于计划字段。');
     if(!validText(s.goal)||!validText(s.expect)) return error('请提供简短目标和验收标准，勿含凭据或提权要求。');
     const proof=s.proof??'source';
     if(!proofs.includes(proof)) return error('证据类型须为 source、web、browser 或 artifact。');
+    let url;
+    if(s.url!==undefined){
+      if(proof!=='browser') return error('只有 browser 步骤可以指定 url。');
+      if(typeof s.url!=='string' || !URL.canParse(s.url)) return error('browser 步骤的 url 无效。');
+      url=new URL(s.url);
+      if(!['http:','https:'].includes(url.protocol)||url.username||url.password)
+        return error('browser 步骤的 url 不能包含凭据或使用其他协议。');
+      url=s.url;
+    }
     const deps=s.dependsOn??(i?[i]:[]);
     if(!Array.isArray(deps)||deps.length!==new Set(deps).size||
         deps.some(d=>!Number.isInteger(d)||d<1||d>i)) return error('依赖只能引用前面步骤的序号（从 1 开始）。');
@@ -79,12 +88,28 @@ export function validatePlan(args,origin,budget={}) {
     const ownerAll=typeof origin.authText==='string'&&origin.authText?origin.authText:(typeof origin.ownerCorpus==='string'&&origin.ownerCorpus?origin.ownerCorpus:(origin.text??''));
     for(const ref of (s.goal+' '+s.expect).match(/https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+|[\w.+-]+@[\w.-]+\.[a-z]+/gi)??[])
       if(!ownerAll.includes(ref) && !(origin.text??'').includes(ref)) return error('不得新增外部目标。');
-    steps.push({goal:s.goal,expect:s.expect,proof,dependsOn:deps});
+    steps.push({goal:s.goal,expect:s.expect,proof,dependsOn:deps,...(url?{url}:{})});
   }
   // Owner targets resolved from this turn or (for a short continuation) recent owner turns.
-  const urls=Array.isArray(origin.targetUrls)?origin.targetUrls:links(origin.text);
-  if(steps.some(s=>s.proof==='browser') && (!urls.length||steps.some(s=>s.proof!=='browser')))
-    return {error:'浏览器任务需要主人网址，全部步骤使用 browser 证据，不能混入文件工具。'};
+  const ownerUrls=Array.isArray(origin.targetUrls)?origin.targetUrls:links(origin.text);
+  const hasBrowser=steps.some(s=>s.proof==='browser');
+  const stepUrls=steps.filter(s=>s.proof==='browser'&&s.url).map(s=>s.url);
+  const urls=hasBrowser?[...new Set([...ownerUrls,...stepUrls])]:ownerUrls;
+  if(hasBrowser){
+    if(steps.some(s=>s.proof!=='browser'))
+      return {error:'浏览器任务的步骤全部使用 browser 证据，不能混入文件工具。'};
+    if(!urls.length) return {error:'浏览器任务需要可访问的公开网址。'};
+    if(new Set(urls.map(u=>new URL(u).origin)).size!==1)
+      return {error:'浏览器任务只允许同一站点的网址。'};
+    for(const step of steps.filter(s=>s.url)){
+      const ownerScoped=[origin.authText,origin.ownerCorpus,origin.text]
+        .some(text=>typeof text==='string'&&links(text).includes(step.url));
+      // Only the live browser policy (owner-allowed origins or explicit public-web mode)
+      // can authorize a model-selected site. The model never grants itself a destination.
+      if(!ownerScoped && browser?.supports?.(urls)!==true)
+        return {error:'模型选择的站点未获当前浏览器权限允许。'};
+    }
+  }
   if(steps.some(s=>s.proof==='web')&&!urls.length) return {error:'网页核验需要主人提供网址，公开检索请先使用研究能力。'};
   const remaining=limit(budget.maxPlanRounds,16);
   if(!remaining) return {error:'当前计划预算为零，未派活。'};

@@ -344,7 +344,7 @@ test('HTTP 层：非 JSON 415、非法 JSON 400、方法 405、缺 sessionContro
   assert.equal(res.status, 503);
   assert.equal(res.body.error.code, 'muse/unavailable');
 });
-test('controlled worker: strict preset, one admission, durable replay, isolated status',async t=>{
+test('controlled worker: strict preset, independent subtasks, durable replay, isolated status',async t=>{
   const root=await mkdtemp(join(tmpdir(),'zy-controlled-'));
   t.after(async()=> (await import('node:fs/promises')).rm(root,{recursive:true,force:true}));
   const h=harness({root});
@@ -368,8 +368,13 @@ test('controlled worker: strict preset, one admission, durable replay, isolated 
   await new Promise(r=>setTimeout(r,50));
   await h.routes.research({...input,requestId:'test-other'},()=>true);
   await harness({root}).routes.research(input,()=>true);
-  assert.equal(h.calls.prompt.length,1);
-  assert.equal((await h.routes.index.list()).length,1);
+  assert.equal(h.calls.prompt.length,2);
+  assert.equal((await h.routes.index.list()).length,2);
+  const conflictInput={...input,requestId:'test-conflict',requestHash:'hash-a'};
+  await h.routes.research(conflictInput,()=>true);
+  const promptsBefore=h.calls.prompt.length;
+  assert.match(await h.routes.research({...conflictInput,requestHash:'hash-b'},()=>true),/同一子任务标识/);
+  assert.equal(h.calls.prompt.length,promptsBefore);
   assert.match(await h.routes.progress('other'),/没有/);
   assert.match(await h.routes.progress('chat'),/进行/);
 });

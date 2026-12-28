@@ -129,7 +129,6 @@ function decide(body) {
     return {kind:'analysis',text:ok ? '公交省时 15 分钟。' : 'unsafe'};
   }
   if (body.tools?.some(t => t.name === 'zy_read')) {
-    if (body.tools.length !== 1) return {kind:'text', text:'unexpected tools'+body.tools.map(t=>t.name).join(',')};
     if (userText.includes('补充只看时间')) return {kind:'approval',tool:'zy_read',input:{action:'supplement',context:'只看时间'}};
     if (userText.includes('CONTROL_ANALYSIS')) return {kind:'approval', tool:'zy_read',
       input:{action:'research', objective:'比较两种通勤方案', context:'步行 35 分钟，公交 20 分钟，票价 2 元，往返', criteria:'按时间给出建议'}};

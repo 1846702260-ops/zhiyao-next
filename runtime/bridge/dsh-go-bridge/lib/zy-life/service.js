@@ -114,8 +114,78 @@ function page(items, { cursor, limit = 20 } = {}) {
   return { items: slice, nextCursor: nextOffset < items.length ? encodeCursor(nextOffset) : null };
 }
 
+/**
+ * Newest-first keyset page. A front insertion or deletion cannot shift an
+ * existing cursor into repeating or skipping older rows. Legacy offset cursors
+ * remain readable for already-open clients.
+ */
+function keysetPage(items, { cursor, limit = 20, kind, sortKey } = {}) {
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50) invalid('limit 必须是 1..50 的整数');
+  const sorted = [...items].sort((a, b) => {
+    const ka = String(sortKey(a) ?? ''), kb = String(sortKey(b) ?? '');
+    return kb.localeCompare(ka) || String(b?.id ?? '').localeCompare(String(a?.id ?? ''));
+  });
+  let slice;
+  let nextCursor = null;
+  if (cursor === undefined || cursor === null || cursor === '') {
+    slice = sorted.slice(0, limit);
+  } else {
+    let parsed = null;
+    try {
+      const decoded = Buffer.from(String(cursor), 'base64url').toString('utf8');
+      if (decoded.startsWith('o:')) {
+        const offset = decodeCursor(cursor);
+        slice = sorted.slice(offset, offset + limit);
+        const nextOffset = offset + slice.length;
+        if (nextOffset < sorted.length) nextCursor = encodeCursor(nextOffset);
+        return { items: slice, nextCursor };
+      }
+      parsed = JSON.parse(decoded);
+    } catch { /* handled as invalid below */ }
+    if (!parsed || parsed.v !== 1 || parsed.k !== kind || typeof parsed.key !== 'string' || typeof parsed.id !== 'string')
+      invalid('cursor 非法');
+    // Items after the cursor in sort order: smaller key, or same key with smaller id.
+    slice = sorted.filter((item) => {
+      const cmp = String(parsed.key).localeCompare(String(sortKey(item) ?? ''));
+      return cmp > 0 || (cmp === 0 && String(parsed.id).localeCompare(String(item?.id ?? '')) > 0);
+    }).slice(0, limit);
+  }
+  if (slice.length) {
+    const last = slice.at(-1);
+    const remaining = sorted.some((item) => {
+      const cmp = String(sortKey(last) ?? '').localeCompare(String(sortKey(item) ?? ''));
+      return cmp > 0 || (cmp === 0 && String(last?.id ?? '').localeCompare(String(item?.id ?? '')) > 0);
+    });
+    if (remaining) nextCursor = Buffer.from(JSON.stringify({
+      v: 1, k: kind, key: String(sortKey(last) ?? ''), id: String(last?.id ?? ''),
+    })).toString('base64url');
+  }
+  return { items: slice, nextCursor };
+}
+
 const normalizeKey = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 const dedupeKeyOf = (title, url) => createHash('sha256').update(`${normalizeKey(title)}|${url ?? ''}`).digest('hex').slice(0, 24);
+const idemCanonical = (value) => Array.isArray(value) ? value.map(idemCanonical)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, idemCanonical(value[key])]))
+  : value;
+function idemScope(kind, resource, payload) {
+  return { kind, resource: resource ?? null,
+    hash: createHash('sha256').update(JSON.stringify(idemCanonical(payload))).digest('hex') };
+}
+/** One requestId names one operation, entity and payload. Replays reuse it; any other use is a conflict. */
+function idemHit(doc, requestId, scope) {
+  if (!requestId) return null;
+  const seen = doc.idem[requestId];
+  if (!seen) return null;
+  if (seen.kind !== scope.kind ||
+      (seen.resource !== undefined && seen.resource !== scope.resource) ||
+      (seen.hash !== undefined && seen.hash !== scope.hash))
+    conflict('该请求编号已用于其他操作或不同内容，请使用新的请求编号');
+  return seen;
+}
+function idemStore(doc, requestId, scope, record) {
+  if (requestId) doc.idem[requestId] = { ...record, kind: scope.kind, resource: scope.resource, hash: scope.hash };
+}
 
 // Normalized URL for cross-round dedupe: drop tracking params, fragment, trailing slash, www.
 function canonicalUrlOf(rawUrl) {
@@ -1236,7 +1306,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (read === true) items = items.filter((i) => i.status.read);
     if (read === false) items = items.filter((i) => !i.status.read);
     const meaningfulAt = item => item.lastMeaningfulChange ?? item.createdAt;
-    const paged = page([...items].sort((a,b)=>meaningfulAt(b).localeCompare(meaningfulAt(a))), {cursor,limit});
+    const paged = keysetPage(items, {cursor, limit, kind: 'feed', sortKey: meaningfulAt});
     return { items: paged.items.map(itemView), nextCursor: paged.nextCursor };
   }
 
@@ -1314,13 +1384,12 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const kind = source?.kind === 'feed' ? 'feed' : 'manual';
     const resolvedChat = resolveChatRef(optionalChatRef(chatSessionId));
     const chatRef = resolvedChat.chatRef;
+    const scope = idemScope('idea-create', 'ideas', { title: cleanTitle, description: cleanDescription, kind, relatedFeedId: relatedFeedId ?? null, chatRef });
     return store.mutate((doc) => {
-      if (requestId) {
-        const seen = doc.idem[requestId];
-        if (seen && seen.kind === 'idea-create') {
-          const idea = doc.ideas.find((i) => i.id === seen.id);
-          if (idea) return { idea: ideaView(idea), deduplicated: true };
-        }
+      const seen = idemHit(doc, requestId, scope);
+      if (seen) {
+        const idea = doc.ideas.find((i) => i.id === seen.id);
+        if (idea) return { idea: ideaView(idea), deduplicated: true };
       }
       if (relatedFeedId !== undefined && relatedFeedId !== null) {
         const item = doc.feedItems.find((i) => i.id === relatedFeedId);
@@ -1346,7 +1415,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (!idea.chatSessionId && resolvedChat.rejectedReason) idea.chatRefRejected = resolvedChat.rejectedReason;
       doc.ideas.unshift(idea);
       if (relatedItem) { relatedItem.linkedIdeaId = idea.id; relatedItem.updatedAt = at; }
-      if (requestId) doc.idem[requestId] = { kind: 'idea-create', id: idea.id, at };
+      idemStore(doc, requestId, scope, { id: idea.id, at });
       return { idea: ideaView(idea), deduplicated: false };
     });
   }
@@ -1384,7 +1453,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     }
     if (category !== undefined) ideas = ideas.filter((i) => String(i.category ?? '') === String(category));
     if (unread === true) ideas = ideas.filter((i) => i.unreadUpdate === true);
-    const paged = page(ideas, { cursor, limit });
+    const paged = keysetPage(ideas, { cursor, limit, kind: 'ideas', sortKey: item => item.createdAt });
     return { items: paged.items.map(ideaView), nextCursor: paged.nextCursor };
   }
 
@@ -1472,15 +1541,16 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   async function ideaToGoal(ideaId, { requestId, title, important = false, chatSessionId, expectedVersion } = {}) {
     const resolvedChat = resolveChatRef(optionalChatRef(chatSessionId));
     const chatRef = resolvedChat.chatRef;
+    const scope = idemScope('idea-to-goal', `idea:${ideaId}`, {
+      ideaId, title: title ?? null, important: important === true, chatRef, expectedVersion: expectedVersion ?? null,
+    });
     return store.mutate((doc) => {
       const idea = doc.ideas.find((i) => i.id === ideaId);
       if (!idea) notFound('点子不存在');
-      if (requestId) {
-        const seen = doc.idem[requestId];
-        if (seen && seen.kind === 'idea-to-goal') {
-          const goal = doc.goals.find((g) => g.id === seen.id);
-          if (goal) return { goal: goalView(goal), deduplicated: true };
-        }
+      const seen = idemHit(doc, requestId, scope);
+      if (seen) {
+        const goal = doc.goals.find((g) => g.id === seen.id);
+        if (goal) return { goal: goalView(goal), deduplicated: true };
       }
       if (idea.convertedTo?.kind === 'goal') {
         const goal = doc.goals.find((g) => g.id === idea.convertedTo.id);
@@ -1517,7 +1587,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         idea.conversionState = 'converted';
         idea.conversion = { kind: 'goal', goalId: goal.id, adjustment: true, requestId: requestId ?? null, at, proposalVersion: idea.proposalVersion ?? 1 };
         idea.updatedAt = at;
-        if (requestId) doc.idem[requestId] = { kind: 'idea-to-goal', id: goal.id, at, adjusted: true };
+        idemStore(doc, requestId, scope, { id: goal.id, at, adjusted: true });
         return { goal: goalView(goal), deduplicated: false, adjusted: true };
       }
       const relatedItem = idea.relatedFeedId ? doc.feedItems.find((i) => i.id === idea.relatedFeedId) : undefined;
@@ -1565,7 +1635,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       idea.conversion = { kind: 'goal', goalId: goal.id, requestId: requestId ?? null, at, proposalVersion: idea.proposalVersion ?? 1 };
       idea.updatedAt = at;
       if (relatedItem && !relatedItem.linkedGoalIds.includes(goal.id)) { relatedItem.linkedGoalIds.push(goal.id); relatedItem.updatedAt = at; }
-      if (requestId) doc.idem[requestId] = { kind: 'idea-to-goal', id: goal.id, at };
+      idemStore(doc, requestId, scope, { id: goal.id, at });
       return { goal: goalView(goal), deduplicated: false };
     });
   }
@@ -2198,14 +2268,18 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       fail('zy/chat-ref-rejected', 409, '当前聊天会话无法验证为真实 companion Chat，未绑定讨论', { reason: resolvedChat.rejectedReason ?? 'invalid-chat-session' });
     }
     const cleanReason = optionalText(reason, 'reason', 200);
+    const requestScope = idemScope('idea-feedback', `idea:${id}`, {
+      id, action, scope: scope ?? null, reason: cleanReason, expectedVersion: expectedVersion ?? null,
+      chatSessionId: action === 'discuss' ? resolvedChat.chatRef : null,
+    });
     return store.mutate((doc) => {
       const idea = doc.ideas.find((i) => i.id === id);
       if (!idea) notFound('点子不存在');
-      if (requestId) {
-        const seen = doc.idem[requestId];
-        if (seen && seen.kind === 'idea-feedback' && seen.id === id) {
-          return { idea: ideaView(idea), feedback: idea.feedback ? copy(idea.feedback) : null, preferences: ideaPreferencesView(doc), deduplicated: true };
-        }
+      const seen = idemHit(doc, requestId, requestScope);
+      if (seen) {
+        if (seen.id !== undefined && seen.id !== id)
+          conflict('该请求编号已用于其他操作或不同内容，请使用新的请求编号');
+        return { idea: ideaView(idea), feedback: idea.feedback ? copy(idea.feedback) : null, preferences: ideaPreferencesView(doc), deduplicated: true };
       }
       if (expectedVersion !== undefined && Number(expectedVersion) !== Number(idea.proposalVersion ?? 1)) {
         fail('zy/idea-stale', 409, '点子版本已变化，请刷新后再操作', { expectedVersion, actualVersion: idea.proposalVersion ?? 1 });
@@ -2260,7 +2334,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       idea.feedback = nextFeedback;
       idea.updatedAt = at;
       doc.ideaPreferences = prefs;
-      if (requestId) doc.idem[requestId] = { kind: 'idea-feedback', id, action, at };
+      idemStore(doc, requestId, requestScope, { id, action, at });
       return { idea: ideaView(idea), feedback: copy(nextFeedback), preferences: ideaPreferencesView(doc), deduplicated: false };
     });
   }
@@ -2288,13 +2362,15 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const cleanCategory = optionalText(category, 'category', 40) || 'other';
     const resolvedChat = resolveChatRef(optionalChatRef(chatSessionId));
     const chatRef = resolvedChat.chatRef;
+    const requestScope = idemScope('goal-create', 'goals', {
+      title: cleanTitle, description: cleanDescription, category: cleanCategory, nextStep: cleanNextStep,
+      important: important === true, source: source ?? { kind: 'manual' }, chatRef,
+    });
     return store.mutate((doc) => {
-      if (requestId) {
-        const seen = doc.idem[requestId];
-        if (seen && seen.kind === 'goal-create') {
-          const goal = doc.goals.find((g) => g.id === seen.id);
-          if (goal) return { goal: goalView(goal), deduplicated: true };
-        }
+      const seen = idemHit(doc, requestId, requestScope);
+      if (seen) {
+        const goal = doc.goals.find((g) => g.id === seen.id);
+        if (goal) return { goal: goalView(goal), deduplicated: true };
       }
       const at = iso(now());
       const goal = buildGoal(doc, {
@@ -2304,7 +2380,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }, at);
       if (!goal.chatSessionId && resolvedChat.rejectedReason) goal.chatRefRejected = resolvedChat.rejectedReason;
       doc.goals.unshift(goal);
-      if (requestId) doc.idem[requestId] = { kind: 'goal-create', id: goal.id, at };
+      idemStore(doc, requestId, requestScope, { id: goal.id, at });
       return { goal: goalView(goal), deduplicated: false };
     });
   }
@@ -2317,7 +2393,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (!GOAL_PHASES.includes(want)) invalid(`phase 必须是 ${GOAL_PHASES.join('/')}`);
       goals = goals.filter((g) => g.phase === want);
     }
-    const paged = page(goals, { cursor, limit });
+    const paged = keysetPage(goals, { cursor, limit, kind: 'goals', sortKey: item => item.createdAt });
     return { items: paged.items.map(goalView), nextCursor: paged.nextCursor };
   }
 
@@ -2374,21 +2450,20 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const cleanText = requireText(text, 'text', 1000);
     const allowedKinds = ['owner', 'work', 'research', 'review'];
     if (!allowedKinds.includes(kind)) invalid(`kind 必须是 ${allowedKinds.join('/')}`);
+    const requestScope = idemScope('goal-evidence', `goal:${id}`, { id, text: cleanText, kind, source });
     return store.mutate((doc) => {
       const goal = doc.goals.find((g) => g.id === id);
       if (!goal) notFound('目标不存在');
-      if (requestId && doc.idem[requestId]) {
-        const seen = doc.idem[requestId];
-        if (seen.kind === 'goal-evidence') {
-          const stored = goal.evidence.find((e) => e.id === seen.id);
-          if (stored) return { goal: goalView(goal), evidence: copy(stored), deduplicated: true };
-        }
+      const seen = idemHit(doc, requestId, requestScope);
+      if (seen) {
+        const stored = goal.evidence.find((e) => e.id === seen.id);
+        if (stored) return { goal: goalView(goal), evidence: copy(stored), deduplicated: true };
       }
       const duplicate = goal.evidence.find((e) => e.text === cleanText && e.kind === kind);
       if (duplicate) return { goal: goalView(goal), evidence: copy(duplicate), deduplicated: true };
       const at = iso(now());
       const evidence = addEvidenceTo(doc, goal, { text: cleanText, kind, source }, at);
-      if (requestId) doc.idem[requestId] = { kind: 'goal-evidence', id: evidence.id, at };
+      idemStore(doc, requestId, requestScope, { id: evidence.id, at });
       return { goal: goalView(goal), evidence: copy(evidence), deduplicated: false };
     });
   }
@@ -2421,9 +2496,12 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   async function completeGoal(id, { actor = 'owner', note, requestId } = {}) {
     if (!['owner', 'auto'].includes(actor)) invalid('actor 只能是 owner 或 auto');
     const cleanNote = note === undefined ? '' : optionalText(note, 'note', 1000);
+    const requestScope = idemScope('goal-complete', `goal:${id}`, { id, actor, note: cleanNote });
     return store.mutate((doc) => {
       const goal = doc.goals.find((g) => g.id === id);
       if (!goal) notFound('目标不存在');
+      const seen = idemHit(doc, requestId, requestScope);
+      if (seen) return { goal: goalView(goal), deduplicated: true };
       if (goal.phase === 'completed') return { goal: goalView(goal), deduplicated: true };
       if (actor === 'auto') {
         if (goal.requiresOwnerConfirm) conflict('重要目标需主人确认后才能完成', { code: 'zy/owner-confirm-required' });
@@ -2437,7 +2515,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       goal.completedAt = at;
       goal.completedBy = actor;
       goal.updatedAt = at;
-      if (requestId) doc.idem[requestId] = { kind: 'goal-complete', id: goal.id, at };
+      idemStore(doc, requestId, requestScope, { id: goal.id, at });
       return { goal: goalView(goal), deduplicated: false };
     });
   }
@@ -2758,10 +2836,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const rawChat = optionalChatRef(chatSessionId);
     const explicitResolved = resolveChatRef(rawChat);
     const idemKeyName = `${kind}-to-work:${refId}`;
+    const requestScope = idemScope(idemKeyName, `${kind}:${refId}`, {
+      kind, refId, title: title ?? null, description: description ?? null,
+      confirmedTargets: confirmedTargets ?? null, expectedVersion: expectedVersion ?? null,
+    });
     // ---- Atomic preflight: one placeholder per source with a stable native request key.
     const pre = await store.mutate((doc) => {
-      if (requestId && doc.idem[requestId]?.kind === idemKeyName) {
-        const seen = doc.idem[requestId];
+      const seen = idemHit(doc, requestId, requestScope);
+      if (seen) {
         const link = doc.workLinks.find((l) => l.id === seen.id);
         if (link && link.status !== 'failed-retriable' && link.taskId) return { kind: 'existing', link: copy(link), deduplicated: true };
       }
@@ -2961,7 +3043,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         createdAt: at, updatedAt: at, submittedAt: null, boundAt: null, outcome: null,
       };
       doc.workLinks.unshift(link);
-      if (requestId) doc.idem[requestId] = { kind: idemKeyName, id: link.id, at };
+      idemStore(doc, requestId, requestScope, { id: link.id, at });
       return {
         kind: 'dispatch', link: copy(link),
         description: frozenDescription, title: frozenTitle,
@@ -3110,6 +3192,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (!idea) notFound('点子不存在');
     const link = doc.workLinks.find((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === ideaId);
     if (!link) notFound('该点子没有关联这个 Work 任务');
+    // A readback sync may observe newer native state under the same request id;
+    // only the operation and entity identity are part of its idempotency scope.
+    const requestScope = idemScope('work-outcome', `idea:${ideaId}:task:${taskId}`, { ideaId, taskId });
+    const seen = idemHit(doc, requestId, requestScope);
     if (!['completed', 'failed', 'running', 'cancelled'].includes(status)) {
       fail('zy/work-status-invalid', 502, `原生 Work 返回未知状态：${String(status).slice(0, 40)}`);
     }
@@ -3193,7 +3279,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       && (prevOutcome.reviewId ?? null) === nextReviewId
       && (prevOutcome.nativeRevision ?? null) === (nextRev ?? null)
       && (prevOutcome.nativeUpdatedAt ?? null) === (nextUpdatedAt ?? null));
-    const idemHit = Boolean(requestId && doc.idem[requestId]?.kind === 'work-outcome' && doc.idem[requestId].id === taskId);
+    const idemReplay = Boolean(seen);
     let outcomeChanged = false;
     if (!sameOutcome) {
       link.status = effectiveStatus;
@@ -3253,13 +3339,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
     }
     if (outcomeChanged && !deliveryChanged) idea.updatedAt = at;
-    if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
-    return { idea: ideaView(idea), work: copy(link), deduplicated: Boolean(!outcomeChanged && !deliveryChanged) && Boolean(idemHit || sameOutcome) };
+    idemStore(doc, requestId, requestScope, { id: taskId, at });
+    return { idea: ideaView(idea), work: copy(link), deduplicated: Boolean(!outcomeChanged && !deliveryChanged) && Boolean(idemReplay || sameOutcome) };
   }
 
   /** Owner-authored annotation on an idea: logs a note only; never touches real result/delivery. */
   async function noteIdea(ideaId, { taskId, note, requestId } = {}) {
     const clean = requireText(note, 'note', 500);
+    const requestScope = idemScope('idea-owner-note', `idea:${ideaId}`, { ideaId, taskId: taskId ?? null, note: clean });
     return store.mutate((doc) => {
       const idea = doc.ideas.find((i) => i.id === ideaId);
       if (!idea) notFound('点子不存在');
@@ -3267,8 +3354,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         const link = doc.workLinks.find((l) => l.taskId === taskId && l.kind === 'idea' && l.refId === ideaId);
         if (!link) notFound('该点子没有关联这个 Work 任务');
       }
-      if (requestId && doc.idem[requestId]?.kind === 'idea-owner-note' && doc.idem[requestId].ideaId === ideaId) {
-        return { idea: ideaView(idea), note: doc.idem[requestId].note ?? null, deduplicated: true };
+      const seen = idemHit(doc, requestId, requestScope);
+      if (seen) {
+        if (seen.ideaId !== undefined && seen.ideaId !== ideaId)
+          conflict('该请求编号已用于其他操作或不同内容，请使用新的请求编号');
+        return { idea: ideaView(idea), note: seen.note ?? null, deduplicated: true };
       }
       const at = iso(now());
       const entry = {
@@ -3277,7 +3367,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       };
       idea.ownerNotes = [...(idea.ownerNotes ?? []), entry].slice(-20);
       idea.updatedAt = at;
-      if (requestId) doc.idem[requestId] = { kind: 'idea-owner-note', ideaId, id: entry.id, note: entry, at };
+      idemStore(doc, requestId, requestScope, { ideaId, id: entry.id, note: entry, at });
       return { idea: ideaView(idea), note: copy(entry), deduplicated: false };
     });
   }
@@ -3286,7 +3376,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
    * Record the outcome of a linked Work task, then feed it back into the goal and the
    * original feed item (复核 → 目标进展/动态反馈).
    */
-  async function recordWorkOutcome({ goalId, ideaId, taskId, outcome, requestId } = {}) {
+  async function recordWorkOutcome({ goalId, ideaId, taskId, outcome, requestId, readback = false } = {}) {
     if (ideaId) {
       fail('zy/owner-note-only', 400, '外部请求不能写入 Work 真实结果或送达状态；请使用 POST /ideas/:id/work-sync 由原生任务回读，或用 POST /ideas/:id/owner-note 记录主人标注', { ideaId });
     }
@@ -3300,16 +3390,19 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       // Real outcomes come exclusively from the native adapter readback (syncWorkOutcome / work-sync).
       fail('zy/owner-note-only', 400, '外部请求不能写入 Work 真实结果或送达状态；请使用 POST /ideas/:id/work-sync 由原生任务回读，或用 POST /ideas/:id/owner-note 记录主人标注', { ideaId });
     }
+    const requestScope = idemScope('work-outcome', `goal:${goalId}:task:${taskId}`, {
+      goalId, taskId, ...(readback ? {} : { status: outcome.status, summary }),
+    });
     return store.mutate((doc) => {
       const goal = doc.goals.find((g) => g.id === goalId);
       if (!goal) notFound('目标不存在');
       const link = doc.workLinks.find((l) => l.taskId === taskId && l.refId === goalId);
       if (!link) notFound('该目标没有关联这个 Work 任务');
-      if (requestId && doc.idem[requestId]) {
-        const seen = doc.idem[requestId];
-        if (seen.kind === 'work-outcome' && seen.id === taskId) {
-          return { goal: goalView(goal), work: copy(link), deduplicated: true };
-        }
+      const seen = idemHit(doc, requestId, requestScope);
+      if (seen) {
+        if (seen.id !== undefined && seen.id !== taskId)
+          conflict('该请求编号已用于其他操作或不同内容，请使用新的请求编号');
+        return { goal: goalView(goal), work: copy(link), deduplicated: true };
       }
       const at = iso(now());
       const already = link.outcome && link.outcome.status === outcome.status && link.outcome.summary === summary;
@@ -3391,7 +3484,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         }
         goal.updatedAt = at;
       }
-      if (requestId) doc.idem[requestId] = { kind: 'work-outcome', id: taskId, at };
+      idemStore(doc, requestId, requestScope, { id: taskId, at });
       return { goal: goalView(goal), work: copy(link), deduplicated: Boolean(already) };
     });
   }
@@ -3435,7 +3528,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         ...(typeof info.summary === 'string' && info.summary.trim().length > 0 ? { summary: info.summary.trim().slice(0, 900) } : {}),
         ...(review ? { review } : {}),
       };
-      const recorded = await recordWorkOutcome({ goalId: link.refId, taskId, outcome, requestId });
+      const recorded = await recordWorkOutcome({ goalId: link.refId, taskId, outcome, requestId, readback: true });
       return {
         goal: recorded.goal,
         work: { ...copy(info), outcome: recorded.work.outcome },

@@ -641,3 +641,21 @@ test('ambiguous, corrupt and cross-session records never trigger append or a suc
   assert.equal(row.receipt.state,'failed');
   assert.equal(row.receipt.verified,false);
 });
+
+test('simple task with authorized Chat route is reported naturally instead of only a technical receipt', async (t) => {
+  const h = await harness({ summary: '已完成检查，共核对 3 个文件。', chatModel: { provider: 'muse-route', model: 'work-model', reasoningEffort: 'off' } });
+  t.after(() => h.cleanup());
+  const { workerId, completeWorker } = await h.submit();
+  completeWorker();
+  await h.routes.onEnd(workerId);
+  assert.equal(h.state.followups.length, 1, 'one natural report notice is queued for the original Chat');
+  assert.equal(h.state.receipts.length, 0, 'no technical receipt is emitted before the natural report');
+  assert.equal(h.state.budgetReviewCalls.length, 1);
+  assert.equal(h.state.budgetReviewCalls[0].selection.model, 'work-model');
+  const text = h.state.followups[0].content[0].text;
+  assert.match(text, /已完成检查，共核对 3 个文件。/);
+  assert.match(text, /"status":"completed"/);
+  const row = (await h.routes.index.list())[0];
+  assert.equal(row.reviewMode, 'model');
+  assert.equal(row.review, 'queued');
+});

@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {EventEmitter,once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {isAbsolute} from 'node:path';
+import {isIP} from 'node:net';
 import {trustedPath} from './isolation.mjs';
 
 function checkIsolation(config){
@@ -105,18 +106,30 @@ export class Broker extends EventEmitter{
 }
 
 export function manager(config){
-  if(!config.hostId||!config.ownerId||!config.profileId||!isAbsolute(config.root)||!Array.isArray(config.allowedOrigins)||!config.allowedOrigins.length)
+  const allowPublicWeb=config.allowPublicWeb===true;
+  if(!config.hostId||!config.ownerId||!config.profileId||!isAbsolute(config.root)||!Array.isArray(config.allowedOrigins)||
+      (!config.allowedOrigins.length&&!allowPublicWeb))
     throw Error('browser configuration incomplete');
-  config=Object.freeze({...config,allowedOrigins:Object.freeze([...config.allowedOrigins])});
+  config=Object.freeze({...config,allowedOrigins:Object.freeze([...config.allowedOrigins]),allowPublicWeb});
   checkIsolation(config);
   let active;
   return {
     supports(urls){
-      return urls.length>0&&urls.every(value=>{
+      if(!Array.isArray(urls)||!urls.length)return false;
+      let origin;
+      return urls.every(value=>{
         if(!URL.canParse(value))return false;
         const url=new URL(value);
-        return !url.username&&!url.password&&!url.hash&&!url.search&&url.origin===new URL(urls[0]).origin&&
-          config.allowedOrigins.includes(url.origin)&&(url.protocol==='https:'||config.fixture===url.origin);
+        if(url.username||url.password||url.hash)return false;
+        origin??=url.origin;
+        if(url.origin!==origin)return false;
+        if(config.allowedOrigins.includes(url.origin))
+          return !url.search&&(url.protocol==='https:'||config.fixture===url.origin);
+        // Owner-enabled ordinary public browsing. Private/localhost names are
+        // rejected here and the worker re-checks the resolved IPv4 address.
+        return config.allowPublicWeb && url.protocol==='https:' && !url.port &&
+          !isIP(url.hostname) && url.hostname!=='localhost' &&
+          !url.hostname.endsWith('.localhost') && !url.hostname.endsWith('.local');
       });
     },
     get:()=>active,

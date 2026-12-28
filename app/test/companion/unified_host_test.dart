@@ -95,21 +95,14 @@ void main() {
     );
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 150));
-      if (find.byKey(const ValueKey('muse-open-work')).evaluate().length == 2 &&
-          (await SharedPreferences.getInstance()).getString('muse.work.anchors.v1.["local","local"]|$id') != null) {
-        break;
-      }
+      if (find.textContaining('合成验证').evaluate().isNotEmpty) break;
     }
     for (final t in tasks) {
-      expect(find.byKey(ValueKey('T${t.taskId}')), findsOneWidget);
-      expect(find.text(t.receipt!.summary!), findsOneWidget);
+      expect(find.byKey(ValueKey('T${t.taskId}')), findsNothing);
     }
-    expect(find.byKey(const ValueKey('muse-open-work')), findsNWidgets(2));
-    final prefs = await SharedPreferences.getInstance();
-    final anchors = prefs.getString('muse.work.anchors.v1.["local","local"]|$id');
-    for (final t in tasks) {
-      expect(anchors, contains('u:${t.originChatMessageId}'));
-    }
+    expect(find.byType(MuseTaskCard), findsNothing);
+    expect(find.byKey(const ValueKey('muse-open-work')), findsNothing);
+    expect(find.text('等待 DSH 回执'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   }, timeout: const Timeout(Duration(seconds: 90)));
 }

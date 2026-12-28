@@ -49,6 +49,7 @@ for (const layout of ['npm', 'mapped-profile', 'without-registry']) {
     }
 
     const light = rows.find(row => row.config?.id === 'dsh-go-companion');
-    assert(!light.config.plugins.some(row => row.id === 'skill-filesystem' || row.id === 'tool-skill'));
+    assert(light.config.plugins.some(row => row.id === 'skill-filesystem'));
+    assert(light.config.plugins.some(row => row.id === 'tool-skill'));
   });
 }

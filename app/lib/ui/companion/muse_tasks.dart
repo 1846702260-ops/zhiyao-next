@@ -900,6 +900,32 @@ class _LegacyTaskCardState extends ConsumerState<_LegacyTaskCard> with WidgetsBi
   }
 }
 
+Widget museBrowserButton(
+  BuildContext context,
+  WidgetRef ref,
+  MuseTask task, {
+  Key? key,
+}) {
+  final browser = task.browser;
+  if (browser == null) return const SizedBox.shrink();
+  return OutlinedButton.icon(
+    key: key,
+    icon: const Icon(Icons.language),
+    label: Text('${browser.host} · ${browser.label}${browser.active ? " · 打开浏览器" : ""}'),
+    onPressed: !browser.active ? null : () {
+      final client = ref.read(activeConnectionProvider).asData?.value?.client;
+      if (client == null) return;
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => BrowserViewer(
+          connection: _connection(client),
+          initial: browser,
+          latest: () async => (await readMuseTask(client, task.taskId)).browser,
+        ),
+      ));
+    },
+  );
+}
+
 class _ControlTaskCard extends ConsumerWidget {
   const _ControlTaskCard({this.task});
   final MuseTask? task;
@@ -1010,22 +1036,7 @@ class _ControlTaskCard extends ConsumerWidget {
       verifyLine: verifyLine,
       actions: [
         if (task != null && task.browser != null)
-          OutlinedButton.icon(
-            key: const ValueKey('muse-open-browser'),
-            icon: const Icon(Icons.language),
-            label: Text('${task.browser!.host} · ${task.browser!.label}${task.browser!.active ? " · 打开浏览器" : ""}'),
-            onPressed: !task.browser!.active ? null : () {
-              final client = ref.read(activeConnectionProvider).asData?.value?.client;
-              if (client == null) return;
-              Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => BrowserViewer(
-                  connection: _connection(client),
-                  initial: task.browser!,
-                  latest: () async => (await readMuseTask(client, task.taskId)).browser,
-                ),
-              ));
-            },
-          ),
+          museBrowserButton(context, ref, task, key: const ValueKey('muse-open-browser')),
         if (task != null)
           OutlinedButton.icon(
             key: const ValueKey('muse-open-work'),

@@ -1,5 +1,7 @@
 # Chat 主控后端专项 B 增量契约与验证（d/chat-control-native）
 
+> 2026-12-28 B23 D 侧更新：简单/失败回执在当前 Chat 路线获该任务预算许可时改走一次自然模型说明（避免 Chat 只看到技术回执卡）；无可用 Chat 路线时的确定性原生回执 `plugin:dsh-go-bridge/task-receipt` 仍保留为持久证据。zy-control Chat 视图不再渲染任务/回执技术卡，仅保留活跃浏览器查看/接管入口。任务 requestId 增加稳定子任务内容哈希与同键异体冲突校验；Ideas/Goals 写操作统一校验操作+实体+规范参数。以下为原 d/chat-control-native 合同记录，保留作历史依据。
+
 > 基线：`d/zy-ideas-opportunity @ 38c207be983a4e21511d42bfa9cdfaa1b101ee13`（Ideas 二审收尾冻结 SHA；保持冻结未改）。
 > 分支：`d/chat-control-native`（独立工作树 `zy-core-d-01/chat-control`），本文件对应 GPT 首轮联合源码审查（#133 comment 8128399125）后的集中修复。
 > 范围：仅 `runtime/bridge/dsh-go-bridge/lib/companion/*`、`lib/muse-tasks.js`、`lib/zy-life/{service,work-adapter}.js`、`lib/index.js`、测试与本文件。未改 Codex/E/`main`/正式 3081/3080；未打包/部署；**未新增真实模型调用/付费授权**；未启用自动探索。

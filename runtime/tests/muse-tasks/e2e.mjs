@@ -408,7 +408,8 @@ try {
     check('direct chat',(await events()).every(e=>e.type!=='tool/call'));
     check('quick turn disabled reasoning',(await events()).some(e=>e.type==='request/header' && e.data.header.config.reasoningEffort==='off'));
     const chatTools = [...new Set((await events()).filter(e=>e.type==='request/header').flatMap(e=>(e.data.header.tools??[]).map(t=>t.name)))];
-    check('Chat 有 peer CLI 时仍只暴露 zy_read',chatTools.length===1 && chatTools[0]==='zy_read',chatTools);
+    check('Chat exposes native tools alongside compatibility zy_read',
+      chatTools.includes('zy_read') && ['bash','read','write','web_search'].every(t=>chatTools.includes(t)),chatTools);
     await say('CONTROL_CALC');
     await waitFor(()=>ended(2),'calculation',8000);
     check('calculation result',JSON.stringify(await events()).includes('"text":"36"'));

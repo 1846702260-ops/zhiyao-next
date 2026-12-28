@@ -144,6 +144,15 @@ export function idemKey(chat, requestId) {
   return `${chat.scope ?? chat.sessionId}\u0000${requestId}`;
 }
 
+/** Same idempotency key may only replay the same subtask payload. */
+function requestConflict(existing, input) {
+  if (typeof existing.goal === 'string' && typeof input.goal === 'string' && existing.goal !== input.goal)
+    return true;
+  if (typeof input.requestHash !== 'string') return false;
+  if (typeof existing.requestHash === 'string') return existing.requestHash !== input.requestHash;
+  return false;
+}
+
 /** 由幂等键推导稳定 taskId / prompt requestId（同一 key 永远同一个）。 */
 export function deriveIds(key) {
   const digest = createHash('sha256').update(key).digest('base64url').slice(0, 22);
@@ -983,6 +992,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       taskId,
       key,
       requestId: input.requestId,
+      ...(typeof input.requestHash === 'string' ? { requestHash: input.requestHash } : {}),
       chat: input.chat,
       ...(input.research ? {research: true, selection, ...(snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {})} : {}),
       ...(input.standardWork && snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {}),
@@ -1153,7 +1163,15 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
 
   // Only the trusted in-process tool can request a restricted worker. Never
   // deserialize its budget or preset from a client POST.
-  let admitting = false;
+  // Serialize in-process admissions instead of rejecting a second independent
+  // subtask that arrives in the same owner turn. Each queued call still checks
+  // its own idempotency key and budget under its own lock turn.
+  let admissionTail = Promise.resolve();
+  function serialAdmission(run) {
+    const result = admissionTail.then(run, run);
+    admissionTail = result.then(() => {}, () => {});
+    return result;
+  }
   const liveViewCache = new Map();
   async function standardWork(input,reserve,signal) {
     const owner=webCtx.get('agents')?.get(input.chat.sessionId);
@@ -1161,13 +1179,14 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         webCtx.get('agentPresets')?.presetForSession(owner.session)!=='dsh-go-companion' ||
         !webCtx.get('permissionPresets') || !webCtx.get('zyResearchBudget')?.routes)
       return '当前宿主缺少已授权的标准执行能力，未提交。';
-    if (admitting) return '已有任务正在提交。';
-    admitting=true;
-    try {
+    return serialAdmission(async () => {
+      try {
       const key=idemKey(input.chat,input.requestId);
       const rows=await index.list();
       const existing=rows.find(r=>r.key===key);
       if (existing) {
+        if (requestConflict(existing, input))
+          return JSON.stringify({ok:false,code:'muse/request-conflict',kind:'request_conflict',message:'同一子任务标识已用于不同内容，未重复执行。'});
         const state=await liveView(existing);
         return JSON.stringify({
           taskId:existing.taskId, sessionId:existing.work.sessionId, workSessionId:existing.work.sessionId,
@@ -1191,9 +1210,6 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           return JSON.stringify({ ok:false, code:'muse/model-not-authorized', message:summarize(error?.message ?? error) });
         }
       }
-      for (const row of rows.filter(r=>(r.standardWork || r.research) && !['completed','failed'].includes(r.lastStatus))) {
-        if (!['completed','failed','cancelled'].includes((await liveView(row)).status)) return '已有后台任务，请等待完成。';
-      }
       const cwd=owner.session.header?.cwd;
       if (!cwd || webCtx.get('agents')?.get(input.chat.sessionId)!==owner) return '原 Chat 工作区不可用，未提交。';
       if (signal.aborted || await reserve(input.requestId)!==true || signal.aborted)
@@ -1209,18 +1225,17 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         acceptedAt: acceptedRow.acceptedAtMs ? new Date(acceptedRow.acceptedAtMs).toISOString() : null,
         stateSeq: Number.isInteger(acceptedRow.stateSeq) ? acceptedRow.stateSeq : 0,
       });
-    } catch (error) {
-      if (error instanceof MuseTaskError && /^muse\/(model|request-conflict)/.test(error.code))
-        return JSON.stringify({ ok:false, code:error.code, message:error.message });
-      if (error?.code === 'cancelled' || /cancelled/.test(String(error?.message ?? '')))
-        return JSON.stringify({ ok:false, code:'muse/cancelled', message:'已取消，未提交。' });
-      return '未确认标准工作受理，请核对授权、模型预算与原任务状态，勿重复提交。';
-    } finally { admitting=false; }
+      } catch (error) {
+        if (error instanceof MuseTaskError && /^muse\/(model|request-conflict)/.test(error.code))
+          return JSON.stringify({ ok:false, code:error.code, message:error.message });
+        if (error?.code === 'cancelled' || /cancelled/.test(String(error?.message ?? '')))
+          return JSON.stringify({ ok:false, code:'muse/cancelled', message:'已取消，未提交。' });
+        return '未确认标准工作受理，请核对授权、模型预算与原任务状态，勿重复提交。';
+      }
+    });
   }
   async function research(input, reserve) {
-    if (admitting) return '已有任务正在提交。';
-    admitting = true;
-    try {
+    return serialAdmission(async () => {
       const key = idemKey(input.chat, input.requestId);
       if (input.taskModel) {
         // Trusted in-process growth snapshot: reject clearly before any admission reserve or model request.
@@ -1230,11 +1245,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         await assertSnapshotCapacity(snapshotInfo, key);
       }
       const entries = await index.list();
-      if (entries.some(row => row.key === key)) return '已收到该任务，不重复执行。';
-      for (const row of entries.filter(row => (row.research || row.standardWork) && !['completed', 'failed'].includes(row.lastStatus))) {
-        const task = await liveView(row);
-        if (!['completed','failed','cancelled'].includes(task.status) || task.outcome === 'unavailable')
-          return '已有后台任务，请等待完成。';
+      const existing = entries.find(row => row.key === key);
+      if (existing) {
+        if (requestConflict(existing, input))
+          return JSON.stringify({ok:false,code:'muse/request-conflict',kind:'request_conflict',message:'同一子任务标识已用于不同内容，未重复执行。'});
+        return '已收到该任务，不重复执行。';
       }
       const admitted = await reserve(input.requestId);
       if (admitted !== true) {
@@ -1243,7 +1258,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
       await submitNew({...input, work: {}, research: true}, key);
       return '已开始后台分析，可以继续聊天。';
-    } finally { admitting = false; }
+    });
   }
 
   async function supplement(sessionId,note,requestId) {

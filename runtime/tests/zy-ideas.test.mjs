@@ -1339,3 +1339,49 @@ test('same requestId cannot cross Feed/Ideas in flight or overwrite durable repl
   }
   assert.equal(feed.calls+ideas.calls,2);
 });
+
+test('one requestId stays bound to action, entity and canonical parameters across Ideas and Goals', async () => {
+  const adapter = mockAdapter();
+  const { life } = await makeLife({ ideas: null, adapter });
+
+  const ci = await life.createIdea({ title: '同一请求编号', description: '描述甲', requestId: 'x-create-idea' });
+  assert.equal((await life.createIdea({ title: '同一请求编号', description: '描述甲', requestId: 'x-create-idea' })).deduplicated, true);
+  await assert.rejects(() => life.createIdea({ title: '同一请求编号', description: '描述换了', requestId: 'x-create-idea' }), (e) => e.status === 409);
+  await assert.rejects(() => life.createGoal({ title: '串用目标', requestId: 'x-create-idea' }), (e) => e.status === 409);
+  await assert.rejects(() => life.ideaToGoal(ci.idea.id, { requestId: 'x-create-idea' }), (e) => e.status === 409);
+
+  const fb = await life.feedbackIdea(ci.idea.id, { action: 'more', requestId: 'x-feedback', reason: '有用' });
+  assert.equal(fb.deduplicated, false);
+  assert.equal((await life.feedbackIdea(ci.idea.id, { action: 'more', requestId: 'x-feedback', reason: '有用' })).deduplicated, true);
+  await assert.rejects(() => life.feedbackIdea(ci.idea.id, { action: 'save', requestId: 'x-feedback', reason: '有用' }), (e) => e.status === 409);
+  await assert.rejects(() => life.feedbackIdea(ci.idea.id, { action: 'more', requestId: 'x-feedback', reason: '换了理由' }), (e) => e.status === 409);
+
+  const conv = await life.createIdea({ title: '转目标幂等', description: '描述', requestId: 'x-conv-idea' });
+  const g1 = await life.ideaToGoal(conv.idea.id, { requestId: 'x-conv-goal', title: '目标丙' });
+  assert.equal(g1.deduplicated, false);
+  assert.equal((await life.ideaToGoal(conv.idea.id, { requestId: 'x-conv-goal', title: '目标丙' })).deduplicated, true);
+  await assert.rejects(() => life.ideaToGoal(conv.idea.id, { requestId: 'x-conv-goal', title: '目标丁' }), (e) => e.status === 409);
+  await assert.rejects(() => life.createIdea({ title: '目标丙', requestId: 'x-conv-goal' }), (e) => e.status === 409);
+
+  const w1 = await life.createIdea({ title: '派工甲', description: '文件任务', requestId: 'x-work-idea' });
+  const first = await life.ideaToWork(w1.idea.id, { requestId: 'x-to-work' });
+  assert.ok(first.work.taskId);
+  assert.equal((await life.ideaToWork(w1.idea.id, { requestId: 'x-to-work', retry: false })).work.id, first.work.id);
+  await assert.rejects(() => life.ideaToWork(w1.idea.id, { requestId: 'x-to-work', confirmedTargets: ['https://example.org/a'] }), (e) => e.status === 409);
+  await assert.rejects(() => life.ideaToGoal(w1.idea.id, { requestId: 'x-to-work' }), (e) => e.status === 409);
+  const w2 = await life.createIdea({ title: '派工乙', description: '另一个文件任务', requestId: 'x-work-idea-2' });
+  await assert.rejects(() => life.ideaToWork(w2.idea.id, { requestId: 'x-to-work' }), (e) => e.status === 409);
+
+  const g = await life.createGoal({ title: '目标幂等', requestId: 'x-create-goal' });
+  assert.equal((await life.createGoal({ title: '目标幂等', requestId: 'x-create-goal' })).deduplicated, true);
+  await assert.rejects(() => life.createGoal({ title: '目标换内容', requestId: 'x-create-goal' }), (e) => e.status === 409);
+  const ev = await life.addGoalEvidence(g.goal.id, { text: '证据甲', kind: 'owner', requestId: 'x-goal-ev' });
+  assert.equal(ev.deduplicated, false);
+  assert.equal((await life.addGoalEvidence(g.goal.id, { text: '证据甲', kind: 'owner', requestId: 'x-goal-ev' })).deduplicated, true);
+  await assert.rejects(() => life.addGoalEvidence(g.goal.id, { text: '证据乙', kind: 'owner', requestId: 'x-goal-ev' }), (e) => e.status === 409);
+  await assert.rejects(() => life.completeGoal(g.goal.id, { actor: 'owner', requestId: 'x-create-goal' }), (e) => e.status === 409);
+  const done = await life.completeGoal(g.goal.id, { actor: 'owner', note: '完成', requestId: 'x-goal-done' });
+  assert.equal(done.deduplicated, false);
+  assert.equal((await life.completeGoal(g.goal.id, { actor: 'owner', note: '完成', requestId: 'x-goal-done' })).deduplicated, true);
+  await assert.rejects(() => life.completeGoal(g.goal.id, { actor: 'owner', note: '换了', requestId: 'x-goal-done' }), (e) => e.status === 409);
+});

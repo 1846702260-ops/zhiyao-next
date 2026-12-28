@@ -57,9 +57,13 @@ class ZyLifeListState<T> {
 
 abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>> {
   Future<ZyPage<T>> fetchPage(ZyLifeApi api, {String? cursor});
+  String keyOf(T item);
+
+  int _generation = 0;
 
   @override
   Future<ZyLifeListState<T>> build() async {
+    _generation += 1;
     // Availability first: a missing host or an older host surfaces as its
     // own typed error, never as an empty list.
     await ref.watch(zyLifeCatalogProvider.future);
@@ -69,6 +73,7 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
   }
 
   Future<void> refresh() async {
+    _generation += 1;
     ref.invalidateSelf();
     try {
       await future;
@@ -80,15 +85,23 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
   Future<void> loadMore() async {
     final current = state.value;
     if (current == null || current.loadingMore || current.nextCursor == null) return;
+    final generation = _generation;
+    final api = ref.read(zyLifeApiProvider);
+    final cursor = current.nextCursor;
     state = AsyncData(current.copyWith(loadingMore: true, clearLoadMoreError: true));
     try {
-      final page = await fetchPage(ref.read(zyLifeApiProvider), cursor: current.nextCursor);
-      if (!ref.mounted) return;
+      final page = await fetchPage(api, cursor: cursor);
+      if (!ref.mounted || generation != _generation || !identical(ref.read(zyLifeApiProvider), api)) return;
       final latest = state.value;
       if (latest == null) return;
-      state = AsyncData(ZyLifeListState<T>(items: [...latest.items, ...page.items], nextCursor: page.nextCursor));
+      final seen = <String>{};
+      final merged = <T>[];
+      for (final item in [...latest.items, ...page.items]) {
+        if (seen.add(keyOf(item))) merged.add(item);
+      }
+      state = AsyncData(ZyLifeListState<T>(items: merged, nextCursor: page.nextCursor));
     } catch (error) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || generation != _generation || !identical(ref.read(zyLifeApiProvider), api)) return;
       final latest = state.value;
       if (latest == null) return;
       state = AsyncData(latest.copyWith(loadingMore: false, loadMoreError: error));
@@ -99,6 +112,8 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
 class ZyFeedController extends ZyLifeListController<ZyFeedItem> {
   @override
   Future<ZyPage<ZyFeedItem>> fetchPage(ZyLifeApi api, {String? cursor}) => api.listFeed(cursor: cursor);
+  @override
+  String keyOf(ZyFeedItem item) => item.id;
 
   void replaceItem(ZyFeedItem item) {
     final current = state.value;
@@ -114,11 +129,15 @@ class ZyFeedController extends ZyLifeListController<ZyFeedItem> {
 class ZyIdeasController extends ZyLifeListController<ZyIdea> {
   @override
   Future<ZyPage<ZyIdea>> fetchPage(ZyLifeApi api, {String? cursor}) => api.listIdeas(cursor: cursor);
+  @override
+  String keyOf(ZyIdea item) => item.id;
 }
 
 class ZyGoalsController extends ZyLifeListController<ZyGoal> {
   @override
   Future<ZyPage<ZyGoal>> fetchPage(ZyLifeApi api, {String? cursor}) => api.listGoals(cursor: cursor);
+  @override
+  String keyOf(ZyGoal item) => item.id;
 
   void replaceItem(ZyGoal goal) {
     final current = state.value;

@@ -284,7 +284,7 @@ test('owner keywords, nonliteral criteria and native admission do not trigger a 
   assert.doesNotMatch(task.goal,/风筝|原始资料/);
   assert.match(task.goal,/生成报告。汇报结论。/);
   const next=await control.prepare(agent,{kind:'enter',messages:[]});
-  assert.match(next.messages.at(-1).content[0].text,/已接下任务/);
+  assert.ok(!next.messages.some(m=>/已接下任务/.test(JSON.stringify(m))), 'no forced acceptance notice races the eventual receipt');
 });
 
 test('browser owner anchor preserves the actual URL, never a model supplied replacement',()=>{

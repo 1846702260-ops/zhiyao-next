@@ -4,14 +4,11 @@ import {join} from 'node:path';
 export function controlOverlay(shared, bridgeDir) {
   if (shared.split('          - id: persona').length < 2 ||
       !shared.includes('id: dsh-go-companion\n')) throw Error('Missing Chat preset');
-  shared = shared.replace('三页 Chat 的对话：只有知遥人设，没有工具。',
-    '知遥主对话：直接查询、公开研究、授权工作与记忆检索。');
+  // Keep zy_read as the compatibility entry for asynchronous delegation and
+  // slight legacy callers. Native tools remain on the live registry so the
+  // preset does not add a second filter or bypass native policy/approval.
   shared = shared.replace('          - id: persona', `          - id: zy-read
             name: ${join(bridgeDir,'lib','companion','control.js')}
-          - id: restrict-chat
-            name: '@deepseek-ai/dsh-tool-registry-native'
-            config:
-              allow: [zy_read]
           - id: persona`);
   shared += `
     - id: zy-policy

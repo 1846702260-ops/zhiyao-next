@@ -12,6 +12,7 @@ import 'package:dsh_app/pets/pet_overlay_bridge.dart';
 import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/ui/companion/muse_chat.dart';
+import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -458,7 +459,9 @@ void main() {
     expect(find.text('PENDING NOTICE'), findsNothing);
     expect(find.text('CHAT ANSWER'), findsOneWidget);
     expect(find.text('USER LINE'), findsOneWidget);
-    expect(find.byKey(const ValueKey('muse-open-work')), findsOneWidget);
+    expect(find.byType(MuseTaskCard), findsNothing);
+    expect(find.byKey(const ValueKey('muse-open-work')), findsNothing);
+    expect(find.text('等待 DSH 回执'), findsNothing);
 
     // A Chat turn ending refreshes the task list again.
     route.lists.clear();
@@ -490,14 +493,14 @@ void main() {
     await tester.pump(const Duration(milliseconds:300));
     await pumpFrames(tester);
     expect(route.lists,isNotEmpty);
-    expect(find.text('native finding'),findsOneWidget);
+    expect(find.text('native finding'),findsNothing);
     expect(find.textContaining('wrong'),findsNothing);
     sender.events.clear();
     task['stateSeq']=7;
     sender.emit(_chatState());
     await tester.pump(const Duration(milliseconds:300));
     await pumpFrames(tester);
-    expect(find.text('native finding'),findsOneWidget);
+    expect(find.text('native finding'),findsNothing);
     expect(route.posts,isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -572,7 +575,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('control cancel requires the Work turn to still match the original task', (tester) async {
+  testWidgets('control Chat has no task cancel button or receipt card', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey': _chatSession});
     final route = _CoreBRoute()
@@ -584,29 +587,47 @@ void main() {
           nativeRunning: true,
           nativeTurn: 4,
         ),
-      );
-    final chat = FakeChatController(_chatSession, _chatState());
-    final work = FakeChatController(
-      'session-abc',
-      _chatState(running: true, turns: [_turn(5)]),
     );
+    final chat = FakeChatController(_chatSession, _chatState());
     final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
-    await _open(tester, route, chat, action, chats: {_chatSession: chat, 'session-abc': work});
+    await _open(tester, route, chat, action, chats: {_chatSession: chat});
     await _settle(tester);
 
     expect(find.byKey(const ValueKey('muse-task-cancel')), findsNothing);
-    work.emit(_chatState(running: true, turns: [_turn(4)]));
-    await pumpFrames(tester);
-    await tester.pump();
-    expect(find.byKey(const ValueKey('muse-task-cancel')), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('muse-task-cancel')));
-    await pumpFrames(tester);
-    expect(route.cancels, ['session-abc']);
+    expect(find.byType(MuseTaskCard), findsNothing);
+    expect(route.cancels, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('zy-control keeps legacy Work receipts and the Work session picker out of Chat', (tester) async {
+  testWidgets('control Chat exposes a live browser entry without technical receipt cards', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey': _chatSession});
+    final browserTask = _controlTask(status: 'running', summary: null, nativeRunning: true)
+      ..['browser'] = {
+        'taskId': _taskId,
+        'browserId': 'browser-fixture',
+        'origin': 'https://example.org',
+        'seq': 2,
+        'controlEpoch': 0,
+        'state': 'waiting_user',
+      };
+    final route = _CoreBRoute()
+      ..capabilities = const ['muse-tasks', 'zy-control-v1']
+      ..tasks.add(browserTask);
+    final sender = FakeChatController(_chatSession, _chatState());
+    await _open(tester, route, sender, ValueNotifier((CompanionDrawerAction.newChat, 0)));
+    await _settle(tester);
+
+    final entry = find.byKey(const ValueKey('chat-live-browser'));
+    expect(entry, findsOneWidget);
+    expect(tester.widget<OutlinedButton>(entry).onPressed, isNotNull);
+    expect(find.byType(MuseTaskCard), findsNothing);
+    expect(find.byKey(const ValueKey('T$_taskId')), findsNothing);
+    expect(find.text('等待 DSH 回执'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('zy-control keeps task receipt cards and the Work session picker out of Chat', (tester) async {
     usePhoneView(tester);
     final scope = jsonEncode([HostRef.local.kind.name, HostRef.local.id, 'project-A']);
     SharedPreferences.setMockInitialValues({
@@ -621,14 +642,16 @@ void main() {
     await _open(tester, route, sender, action);
     await _settle(tester);
 
-    expect(find.byKey(const ValueKey('T$_taskId')), findsOneWidget);
+    expect(find.byKey(const ValueKey('T$_taskId')), findsNothing);
+    expect(find.byType(MuseTaskCard), findsNothing);
     expect(find.byKey(const ValueKey('Wreq-legacy0001')), findsNothing);
     expect(find.byKey(const ValueKey('PlegacyProject')), findsNothing);
     expect(find.byKey(const ValueKey('muse-session')), findsNothing);
     expect(find.byKey(const ValueKey('muse-progress')), findsNothing);
     expect(find.text('任务进度'), findsNothing);
     expect(find.text('查看上次回执'), findsNothing);
-    expect(find.byKey(const ValueKey('muse-open-work')), findsOneWidget);
+    expect(find.byKey(const ValueKey('muse-open-work')), findsNothing);
+    expect(find.text('等待 DSH 回执'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

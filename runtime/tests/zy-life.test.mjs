@@ -2264,3 +2264,66 @@ test('goal marks respect CST quiet hours, durable daily cap, pause, opt-out and 
   await life.emergencyStop();
   await check(false);
 });
+
+test('Feed/Ideas/Goals pagination is stable across front insertion, deletion and cursor kind', async () => {
+  let t = Date.parse('2026-12-28T02:00:00.000Z');
+  const dir = tmp();
+  const store = createZyStore({ home: dir, owner: 'owner' });
+  let calls = 0;
+  const generator = async () => {
+    calls += 1;
+    if (calls === 1) return { budgetUsed: 0, items: [
+      { title: '动态甲', summary: '这是甲的完整摘要内容', whyCreated: '甲理由', source: { url: 'https://example.org/a', title: 'A' }, verification: 'verified', evidence: [{ ref: 'https://example.org/a', quote: '甲引文内容' }], valueScore: 0.9 },
+      { title: '动态乙', summary: '这是乙的完整摘要内容', whyCreated: '乙理由', source: { url: 'https://example.org/b', title: 'B' }, verification: 'verified', evidence: [{ ref: 'https://example.org/b', quote: '乙引文内容' }], valueScore: 0.8 },
+    ] };
+    return { budgetUsed: 0, items: [
+      { title: '动态丙', summary: '这是丙的完整摘要内容', whyCreated: '丙理由', source: { url: 'https://example.org/c', title: 'C' }, verification: 'verified', evidence: [{ ref: 'https://example.org/c', quote: '丙引文内容' }], valueScore: 0.7 },
+    ] };
+  };
+  const life = createZyLife({ store, generator, now: () => t });
+  await fundManual(life);
+
+  const i1 = await life.createIdea({ title: '想法一' }); t += 1000;
+  const i2 = await life.createIdea({ title: '想法二' }); t += 1000;
+  const i3 = await life.createIdea({ title: '想法三' });
+  const ip1 = await life.listIdeas({ limit: 1 });
+  assert.equal(ip1.items[0].id, i3.idea.id);
+  t += 1000;
+  await life.createIdea({ title: '想法四' });
+  const ip2 = await life.listIdeas({ limit: 1, cursor: ip1.nextCursor });
+  assert.equal(ip2.items[0].id, i2.idea.id, 'new front item is not repeated and older page is not skipped');
+  await store.mutate((doc) => { doc.ideas = doc.ideas.filter((x) => x.id !== i3.idea.id); });
+  const ip2AfterDelete = await life.listIdeas({ limit: 1, cursor: ip1.nextCursor });
+  assert.equal(ip2AfterDelete.items[0].id, i2.idea.id, 'deleting the cursor row does not shift the page');
+  assert.equal(new Set([ip1.items[0].id, ip2.items[0].id]).size, 2);
+
+  const g1 = await life.createGoal({ title: '目标一' }); t += 1000;
+  const g2 = await life.createGoal({ title: '目标二' });
+  const gp1 = await life.listGoals({ limit: 1 });
+  assert.equal(gp1.items[0].id, g2.goal.id);
+  t += 1000;
+  await life.createGoal({ title: '目标三' });
+  const gp2 = await life.listGoals({ limit: 1, cursor: gp1.nextCursor });
+  assert.equal(gp2.items[0].id, g1.goal.id);
+  await assert.rejects(() => life.listGoals({ limit: 1, cursor: ip1.nextCursor }), (e) => e.status === 400);
+  await assert.rejects(() => life.listIdeas({ limit: 1, cursor: gp1.nextCursor }), (e) => e.status === 400);
+
+  await life.explore({ requestId: 'pg-explore-1' });
+  const fp1 = await life.listFeedItems({ limit: 1 });
+  assert.ok(fp1.nextCursor);
+  t += 1000;
+  await life.explore({ requestId: 'pg-explore-2' });
+  const fp2 = await life.listFeedItems({ limit: 1, cursor: fp1.nextCursor });
+  assert.equal(fp2.items.length, 1);
+  assert.notEqual(fp2.items[0].id, fp1.items[0].id, 'front insertion is not repeated');
+  const all = await life.listFeedItems({ limit: 50 });
+  const seen = new Set([fp1.items[0].id, fp2.items[0].id]);
+  assert.equal(seen.size, 2);
+  assert.equal(all.items.length, 3);
+  const fpAfterDelete = await life.listFeedItems({ limit: 50, cursor: fp1.nextCursor });
+  assert.ok(!fpAfterDelete.items.some((item) => item.id === fp1.items[0].id));
+  await store.mutate((doc) => { doc.feedItems = doc.feedItems.filter((x) => x.id !== fp2.items[0].id); });
+  const empty = await life.listFeedItems({ limit: 1, cursor: fp1.nextCursor });
+  assert.deepEqual(empty.items, []);
+  assert.equal(empty.nextCursor, null);
+});

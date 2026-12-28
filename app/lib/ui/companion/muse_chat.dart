@@ -212,11 +212,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   Object? _verifiedModelGeneration;
   String? _verifiedModelSession;
   String? _verifiedModelIdentity;
-  // Only exact, server-provided message ids may anchor a task to a Chat
-  // message; anything else stays in the dedicated live/history region.
+  // Short bounded discovery window for a live browser entry after a send.
   DateTime? _controlDiscoveryUntil;
   DateTime? _controlCatchUpUntil;
-  final _anchors = <String, String>{};
   bool _controlRefreshInFlight = false;
   bool _controlRefreshQueued = false;
   final _pendingSends = <_QueuedSend>[];
@@ -225,7 +223,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   int _sendEpoch = 0;
   bool _scheduled = false;
   DateTime? _chatEventRefreshAt;
-  final _settleDeadlines = <String, DateTime>{};
   // zy-control-v1: Chat is the master controller and never routes a Muse
   // message into a Work dialog or a legacy submit.
   bool _control = false;
@@ -454,9 +451,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   /// Verify the requested task really belongs to both the opened Chat and the
-  /// Work session that requested the return, then make sure its card exists.
-  /// `native.anchorSeq` is a Work event sequence and is deliberately not used
-  /// as a Chat message position; the card is restored, not the old scroll.
+  /// Work session that requested the return. In control mode Chat only tracks
+  /// the task for its live browser entry; it never adds a receipt card.
   Future<void> _ensureReturnedTask(HostConnection connection, MuseChatOpenRequest request) async {
     final generation = connection.client.mux.generation;
     bool owns() => current(connection) && identical(generation, connection.client.mux.generation) &&
@@ -475,31 +471,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
       if (_control) {
         final key = '${widget.hostKey}|${task.chatSessionId}|${task.taskId}';
+        setState(() => _mergeControlTask(link, task));
         if (_controlSeen.add(key)) _markTaskOrigin(task);
-      }
-      if (links.contains(link)) {
-        if (_control) {
-          setState(() {
-            _mergeControlTask(link, task);
-            if (_bindAnchorsFromTasks([task], request.chatSessionId)) {
-              unawaited(_persistAnchors(request.chatSessionId));
-            }
-          });
-        }
         return;
       }
+      if (links.contains(link)) return;
       final prefs = await SharedPreferences.getInstance();
       if (!owns() || !await prefs.setStringList(storageKey, [...links, link])) return;
       if (!owns() || links.contains(link)) return;
       setState(() {
-        if (_control) {
-          _mergeControlTask(link, task);
-          _bindAnchorsFromTasks([task], request.chatSessionId);
-        }
         links.add(link);
-        if (!_control) positions[link] = _displayCount();
+        positions[link] = _displayCount();
       });
-      if (_control) unawaited(_persistAnchors(request.chatSessionId));
     } on Object {
       if (mounted) setState(() => error = context.l10n.museUnknown);
     }
@@ -510,7 +493,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       _saveComposer();
       _retireSends();
       _controlTasks.clear();
-      _anchors.clear();
       links.clear();
       positions.clear();
     }
@@ -551,66 +533,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _dshChat = true;
       });
     }
-    unawaited(_loadAnchors(sessionId));
-  }
-
-  String _anchorStorageKey(String chatId) => 'muse.work.anchors.v1.${widget.hostKey}|$chatId';
-
-  Future<void> _loadAnchors(String chatId) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_anchorStorageKey(chatId));
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (!mounted || _chatSessionId != chatId || decoded is! Map) return;
-      setState(() {
-        for (final entry in decoded.entries) {
-          final key = entry.key;
-          final value = entry.value;
-          if (key is String && key.startsWith('T') && value is String && value.isNotEmpty) {
-            _anchors[key] = value;
-          }
-        }
-      });
-    } on Object {
-      // Anchors are an ordering hint only; tasks still render when absent.
-    }
-  }
-
-  Future<void> _persistAnchors(String chatId) async {
-    try {
-      final payload = jsonEncode(_anchors);
-      final prefs = await SharedPreferences.getInstance();
-      if (mounted && _chatSessionId == chatId) await prefs.setString(_anchorStorageKey(chatId), payload);
-    } on Object {
-      // Best-effort persistence.
-    }
-  }
-
-  /// Bind a task to a Chat message only when a server-provided origin message
-  /// id exactly matches a native message identity in this transcript. Never
-  /// guess from the last bubble, raw array index or Work `anchorSeq`.
-  bool _bindAnchorsFromTasks(Iterable<MuseTask> tasks, String chatId) {
-    final ids = <String>[];
-    _dshDisplay(ref.read(chatProvider(chatId)), ids);
-    final messages = ids.toSet();
-    var changed = false;
-    for (final task in tasks) {
-      final origin = task.originChatMessageId;
-      if (origin == null || origin.isEmpty) continue;
-      final link = 'T${task.taskId}';
-      final candidate = messages.contains('u:$origin')
-          ? 'u:$origin'
-          : messages.contains(origin)
-          ? origin
-          : null;
-      if (candidate == null) continue;
-      if (_anchors[link] != candidate) {
-        _anchors[link] = candidate;
-        changed = true;
-      }
-    }
-    return changed;
   }
 
   Future<void> _connected(HostConnection connection) async {
@@ -694,41 +616,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final next = task.browser;
     if (previous != null && (next == null || next.id != previous.id || next.seq < previous.seq)) return;
     _controlTasks[link] = task;
-    // A terminal task may still be waiting for its deterministic receipt or
-    // model review to land in the original Chat; keep polling for it briefly.
-    if (task.isTerminal && task.receiptEventSeq == null && task.reviewState != 'delivered') {
-      _settleDeadlines.putIfAbsent(link, () => DateTime.now().add(const Duration(seconds: 45)));
-    } else if (task.receiptEventSeq != null || task.reviewState == 'delivered') {
-      _settleDeadlines.remove(link);
-    }
-  }
-
-  /// Native `plugin:dsh-go-bridge/task-receipt` records from the Chat session
-  /// log, keyed by taskId. Merged by taskId/reviewId with the task DTO; same
-  /// task stays one card and an older event never overwrites a newer one.
-  Map<String, MuseTaskReceipt> _receiptEventsForChat(String chatId) {
-    final out = <String, MuseTaskReceipt>{};
-    try {
-      final controller = ref.read(chatProvider(chatId).notifier);
-      for (final event in controller.events) {
-        if (event is! UnknownEvent || event.seq < 0 || event.type != taskReceiptEventType) continue;
-        final raw = event.rawData ?? event.data;
-        final receipt = parseTaskReceiptEvent(raw, eventSeq: event.seq);
-        if (receipt == null || raw is! Map) continue;
-        final taskId = raw['taskId'];
-        if (taskId is! String || taskId.isEmpty || raw['chatSessionId'] != chatId ||
-            raw['reviewId'] != 'rcpt-$taskId' || raw['reviewMode'] != 'receipt' ||
-            (raw['verified'] == true) != (raw['state'] == 'verified')) {
-          continue;
-        }
-        final existing = out[taskId];
-        if (existing != null && (existing.eventSeq ?? -1) >= (receipt.eventSeq ?? -1)) continue;
-        out[taskId] = receipt;
-      }
-    } on Object {
-      // Receipt records are optional; the task DTO fields still render.
-    }
-    return out;
   }
 
   void _pollControl() {
@@ -739,21 +626,19 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     if (connection == null || chat == null) return;
     final now = DateTime.now();
     final running = ref.read(chatProvider(chat)).running;
-    final activeTask = links.any((link) => link.startsWith('T') && _controlTasks[link]?.isTerminal == false);
-    // A task accepted during/after a send may not be linked yet: keep a short
-    // bounded discovery window so the card appears without another message.
+    final activeTask = _controlTasks.values.any((task) => !task.isTerminal || task.browser?.active == true);
+    // A task accepted during/after a send may not be known yet: keep a short
+    // bounded discovery window for its live browser entry.
     final discovering = _controlDiscoveryUntil != null && now.isBefore(_controlDiscoveryUntil!);
     final catchingUp = _controlCatchUpUntil != null && now.isBefore(_controlCatchUpUntil!);
-    final awaitingSettle = _settleDeadlines.values.any((deadline) => now.isBefore(deadline));
-    if (running || activeTask || discovering || catchingUp || awaitingSettle) {
+    if (running || activeTask || discovering || catchingUp) {
       unawaited(_refreshControlTasks(connection));
     }
   }
 
-  /// Refresh the bridge task view for this Chat. Chat renders only the task
-  /// list/read DTO; it never creates an analysis task from here. Entries are
-  /// keyed by host, Chat session and task, because a reused Work session can
-  /// carry tasks from more than one Chat.
+  /// Refresh the bridge task view for this Chat only to track a live browser
+  /// entry and task provenance. Chat never renders technical receipt cards;
+  /// tasks, progress and details live in Work/the task entry.
   Future<void> _refreshControlTasks(HostConnection connection) async {
     final chatId = _chatSessionId;
     if (!ready || !mounted || !_control || chatId == null || chatId.isEmpty) return;
@@ -778,61 +663,20 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         return;
       }
       final updates = <String, MuseTask>{};
-      final added = <String>[];
-      final keys = <String>[];
       final marks = <MuseTask>[];
       for (final task in tasks) {
         if (task.chatSessionId != chatId) continue;
         final link = 'T${task.taskId}';
         updates[link] = task;
-        if (!links.contains(link)) added.add(link);
         final key = '${widget.hostKey}|$chatId|${task.taskId}';
-        if (_controlSeen.contains(key)) continue;
-        keys.add(key);
-        marks.add(task);
+        if (_controlSeen.add(key)) marks.add(task);
       }
-      if (added.isNotEmpty) {
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setStringList(storageKey, [...links, ...added]);
-        } on Object {
-          // Keep the live cards even when local persistence is unavailable.
-        }
-        if (!mounted ||
-            !current(connection) ||
-            !identical(generation, connection.client.mux.generation) ||
-            _chatSessionId != chatId ||
-            !_control) {
-          return;
-        }
-      }
-      final receiptEvents = _receiptEventsForChat(chatId);
-      if (receiptEvents.isNotEmpty) {
-        for (final entry in receiptEvents.entries) {
-          final link = 'T${entry.key}';
-          final current = updates[link] ?? _controlTasks[link];
-          if (current != null) updates[link] = current.withReceiptEvent(entry.value);
-        }
-      }
-      var anchorsChanged = false;
-      if (mounted) {
-        setState(() {
-          updates.forEach(_mergeControlTask);
-          if (_bindAnchorsFromTasks(_controlTasks.values, chatId)) anchorsChanged = true;
-          for (final link in added) {
-            if (links.contains(link)) continue;
-            links.add(link);
-          }
-          _controlSeen.addAll(keys);
-        });
-      }
-      if (anchorsChanged) unawaited(_persistAnchors(chatId));
+      if (mounted) setState(() => updates.forEach(_mergeControlTask));
       for (final task in marks) {
         _markTaskOrigin(task);
       }
     } on Object {
-      // The next foreground/turn-end refresh retries; cards keep their last
-      // live view rather than inventing a status.
+      // The next foreground/turn-end refresh retries; keep the last known live state.
     } finally {
       _controlRefreshInFlight = false;
       if (mounted && _controlRefreshQueued) {
@@ -869,10 +713,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
       if (task.taskId != link.substring(1)) return;
       if (task.chatSessionId != chatId || (task.chatScope != null && task.chatScope != chatId)) return;
-      setState(() {
-        _mergeControlTask('T${task.taskId}', task);
-        if (_bindAnchorsFromTasks([task], chatId)) unawaited(_persistAnchors(chatId));
-      });
+      setState(() => _mergeControlTask('T${task.taskId}', task));
     } on Object {
       // Keep the last live view; the single-task read never invents a result.
     }
@@ -992,7 +833,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     WidgetsBinding.instance.removeObserver(this);
     _restoreTimer?.cancel();
     _restoreTimer = null;
-    _settleDeadlines.clear();
     _controlPoll?.cancel();
     _pendingChatRestore = null;
     _verifiedModelGeneration = null;
@@ -1041,7 +881,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _saveComposer();
         _retireSends();
         _controlTasks.clear();
-        _settleDeadlines.clear();
         _eventTail?.cancel();
         _chatEventRefreshAt = null;
         _chatSub?.close();
@@ -1051,7 +890,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           setState(() {
             _chatSessionId = null;
             _dshChat = false;
-            _anchors.clear();
             messages.clear();
             _reactions.clear();
             links.clear();
@@ -1709,36 +1547,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       );
     }
 
-    // zy-control: legacy Work receipts (W/R/P) are not part of the Chat
-    // transcript; analysis tasks surface only through their T cards.
-    final visibleLinks = _control
-        ? [
-            for (final link in links)
-              if (link.startsWith('T')) link,
-          ]
-        : links;
-    // Control tasks render at their durable message anchor when one exists.
-    // Tasks without a reliable anchor (older history) are collapsed at the top
-    // instead of piling up at the end; live tasks stay pinned at the bottom.
-    final anchoredPositions = <String, int>{};
-    final pinnedLinks = <String>[];
-    final historyLinks = <String>[];
-    if (_control) {
-      for (final link in visibleLinks) {
-        final anchor = _anchors[link];
-        final idx = anchor == null ? -1 : ids.indexOf(anchor);
-        if (idx >= 0) {
-          anchoredPositions[link] = idx + 1;
-        } else if (_controlTasks[link] == null || _controlTasks[link]?.isTerminal == false) {
-          pinnedLinks.add(link);
-        } else {
-          historyLinks.add(link);
-        }
-      }
-    }
-    int? linkPosition(String link) => _control
-        ? (anchoredPositions[link] ?? (pinnedLinks.contains(link) ? display.length : null))
-        : (positions[link] ?? display.length);
+    // zy-control: Chat never renders task/receipt cards. Native tasks, real
+    // progress and details stay in Work; Chat shows only the companion reply
+    // and its live browser entry (when a browser task is active).
+    final visibleLinks = _control ? const <String>[] : links;
+    int? linkPosition(String link) => _control ? null : (positions[link] ?? display.length);
     final running = chatState?.running ?? false;
     final shownError =
         error ??
@@ -1792,9 +1605,23 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         ],
       ),
     );
+    MuseTask? liveBrowser;
+    if (_control) {
+      for (final task in _controlTasks.values) {
+        if (task.chatSessionId == _chatSessionId && task.browser?.active == true) {
+          liveBrowser = task;
+          break;
+        }
+      }
+    }
     final footer = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (liveBrowser != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: museBrowserButton(context, ref, liveBrowser, key: const ValueKey('chat-live-browser')),
+          ),
         if (_savedDrafts.any((d) => d.scope == widget.scope && (d.chatId == null || d.chatId == _chatSessionId)))
           SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
             for (final d in _savedDrafts)
@@ -1949,13 +1776,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                 if (i > 0 && (!media.containsKey(i - 1) || display[i - 1].$2.isNotEmpty))
                                   message(i - 1),
                               ],
-                              if (_control && historyLinks.isNotEmpty)
-                                _TaskHistory(
-                                  key: const ValueKey('muse-task-history'),
-                                  links: historyLinks,
-                                  tasks: _controlTasks,
-                                  session: widget.session ?? _chatSessionId ?? '',
-                                ),
                             ],
                           ),
 
@@ -1983,41 +1803,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Collapsed holder for control task cards that have no durable message
-/// anchor. They stay reachable without pretending a Chat position or piling
-/// completed cards at the end of the conversation.
-class _TaskHistory extends StatelessWidget {
-  const _TaskHistory({super.key, required this.links, required this.tasks, required this.session});
-  final List<String> links;
-  final Map<String, MuseTask> tasks;
-  final String session;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ExpansionTile(
-        key: const ValueKey('muse-task-history-tile'),
-        initiallyExpanded: true,
-        title: Text('任务记录 (${links.length})'),
-        childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        children: [
-          for (final link in links)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: MuseTaskCard(
-                key: ValueKey(link),
-                session: session,
-                taskId: link.substring(1),
-                control: true,
-                task: tasks[link],
-              ),
-            ),
-        ],
       ),
     );
   }

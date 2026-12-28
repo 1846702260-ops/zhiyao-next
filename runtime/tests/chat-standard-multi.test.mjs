@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createMuseTaskRoutes } from '../bridge/dsh-go-bridge/lib/muse-tasks.js';
+
+test('two distinct standard-work subtasks in one owner turn are both admitted', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-standard-multi-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workers = new Map();
+  const created = [];
+  const prompts = [];
+  const owner = { id: 'chat-owner', session: { id: 'chat-owner', header: { cwd: '/owner-ws' } } };
+  const model = { provider: 'route-x', model: 'model-x', reasoningEffort: 'off' };
+  const services = {
+    agents: { get: (id) => (id === owner.id ? owner : workers.get(id)) },
+    agentPresets: { presetForSession: (s) => s === owner.session ? 'dsh-go-companion' : 'standard' },
+    permissionPresets: { current: () => 'workspace-write', resolve: () => ({ sandbox: 'workspace-write', approval: 'ask' }), set: () => {} },
+    zyControlPolicy: { enabled: true },
+    zyResearchBudget: { routes: async () => [{ provider: model.provider, model: model.model, free: true, efforts: ['default'] }] },
+    workspaceRegistry: { list: () => [{ id: 'ws-1', path: '/owner-ws' }] },
+    sessionController: {
+      async create(req) {
+        created.push(req);
+        const id = `worker-${created.length}`;
+        workers.set(id, { id, session: { id, header: { cwd: '/owner-ws' } }, model: { current: () => model } });
+        return { sessionId: id };
+      },
+      async resolveAgent(id) { return { agent: workers.get(id) }; },
+      async prompt(req) { prompts.push(req); return { accepted: true }; },
+      async rename() { return { title: 'work', seq: 0 }; },
+      async state() { return { cursor: 0, active: false, running: false, queue: [], pendingInput: [] }; },
+      async events() { return { cursor: 0, records: [], hasMore: false }; },
+    },
+  };
+  const webCtx = { get: (name) => services[name] };
+  const routes = createMuseTaskRoutes(webCtx, {
+    send: (res, status, body) => { res.status = status; res.body = body; },
+    readBody: async (req) => Buffer.from(JSON.stringify(req.body ?? {})),
+    filePath: join(root, 'muse-tasks.json'),
+  });
+  const base = { chat: { sessionId: 'chat-owner', scope: 'chat-owner' }, operation: 'workspace', goal: '仅测试' };
+  const inputA = { ...base, requestId: 'subtask-a', requestHash: 'hash-a', goal: '整理 alpha 报告' };
+  const inputB = { ...base, requestId: 'subtask-b', requestHash: 'hash-b', goal: '整理 beta 报告' };
+  let grants = 0;
+  const reserve = () => { grants += 1; return true; };
+  const signal = new AbortController().signal;
+  const [a, b] = await Promise.all([
+    routes.standardWork(inputA, reserve, signal),
+    routes.standardWork(inputB, reserve, signal),
+  ]);
+  const outA = JSON.parse(a), outB = JSON.parse(b);
+  assert.equal(outA.status, 'accepted');
+  assert.equal(outB.status, 'accepted');
+  assert.notEqual(outA.taskId, outB.taskId);
+  assert.notEqual(outA.workSessionId, outB.workSessionId);
+  assert.equal(created.length, 2);
+  assert.equal(prompts.length, 2);
+  assert.equal(grants, 2);
+  const rows = await routes.index.list();
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => r.requestHash).sort(), ['hash-a', 'hash-b']);
+  // Same subtask identity replays the same task without a new admission.
+  const replay = JSON.parse(await routes.standardWork(inputA, reserve, signal));
+  assert.equal(replay.taskId, outA.taskId);
+  assert.equal(replay.duplicate, true);
+  assert.equal(created.length, 2);
+  // Same id with different payload conflicts explicitly.
+  const conflict = JSON.parse(await routes.standardWork({ ...inputA, goal: '整理 alpha 报告（已改）' }, reserve, signal));
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.message, /同一子任务标识/);
+  assert.equal(created.length, 2);
+});
