@@ -177,6 +177,55 @@ void main(){
     expect(peer.paths.where((p)=>p.startsWith('POST')).every((p)=>p=='POST $_path'),isTrue);
   });
 
+  testWidgets('automatic work and growth scope explicitly includes natural reports, but fallback and manual Chat/Work remain separate', (tester) async {
+    final peer=_BudgetPeer(),conn=_connection(peer);addTearDown(conn.client.close);
+    await _open(tester,conn,Object());
+    final meter=find.byKey(const ValueKey('owner-budget-meter-scope'));
+    await _reveal(tester,meter);
+    expect(tester.widget<Text>(meter).data,contains('不同档位分别授权、分别计次'));
+    expect(tester.widget<Text>(meter).data,contains('手动 Chat/Work 不计入'));
+    expect(find.textContaining('不是金额硬上限'),findsOneWidget);
+    await _form(tester,check:false);
+    final scope=find.byKey(const ValueKey('owner-budget-confirm-scope'));
+    await _reveal(tester,scope);
+    expect(tester.widget<Text>(scope).data,contains('自动工作执行及原 Chat 自然回报'));
+    await _tap(tester,find.byKey(_cap));
+    await _tap(tester,find.byKey(_save));
+    await _tap(tester,find.byKey(_pick));
+    // The sheet opens with the prior Flash route already selected.
+    await _tap(tester,find.text('高'));
+    await _tap(tester,find.text('保存'));
+    await _reveal(tester,find.byKey(_cap));
+    expect(tester.widget<CheckboxListTile>(find.byKey(_cap)).value,isFalse);
+    await _tap(tester,find.byKey(_cap));
+    await _tap(tester,find.byKey(_save));
+    expect(peer.posts,hasLength(2));
+    expect((peer.posts.first['selection'] as Map)['reasoningEffort'],'low');
+    expect((peer.posts.last['selection'] as Map)['reasoningEffort'],'high');
+    expect(peer.posts.every((p)=>p['purpose']=='work'&&p['maxCallsPerDay']==5),isTrue);
+    final low=find.byKey(const ValueKey('owner-budget-revoke-grant-1'));
+    final high=find.byKey(const ValueKey('owner-budget-revoke-grant-2'));
+    for(final row in [low,high]){
+      await _reveal(tester,row);
+      final tile=tester.widget<ListTile>(find.ancestor(of:row,matching:find.byType(ListTile)).first);
+      expect((tile.subtitle as Text).data,contains('原 Chat 自然回报'));
+      expect((tile.subtitle as Text).data,contains('今日 0/5 次'));
+    }
+    await _tap(tester,find.byKey(const ValueKey('owner-budget-purpose')));
+    await _tap(tester,find.text('自主成长后台').last);
+    await _reveal(tester,scope);
+    expect(tester.widget<Text>(scope).data,contains('后台成长执行及原 Chat 自然回报'));
+    await _tap(tester,find.byKey(_cap));
+    await _tap(tester,find.byKey(const ValueKey('owner-budget-purpose')));
+    await _tap(tester,find.text('工作故障备选').last);
+    await _reveal(tester,scope);
+    expect(tester.widget<Text>(scope).data,contains('仅在工作失败后'));
+    expect(tester.widget<Text>(scope).data,contains('不供原 Chat 回报调用'));
+    await _reveal(tester,find.byKey(_cap));
+    expect(tester.widget<CheckboxListTile>(find.byKey(_cap)).value,isFalse);
+    expect(peer.posts,hasLength(2),reason:'purpose/draft disclosure never authorizes automatically');
+  });
+
   testWidgets('quota fields and purpose changes reset confirmation; invalid calls cannot submit', (tester) async {
     final peer=_BudgetPeer(),conn=_connection(peer);addTearDown(conn.client.close);
     await _open(tester,conn,Object());

@@ -26,6 +26,16 @@ String _purpose(String value) => switch (value) {
   _ => value,
 };
 
+String _purposeScope(String value) => switch (value) {
+  'work' => _s('自动工作执行及原 Chat 自然回报的实际模型调用。',
+      'Actual model calls for automatic Work execution and natural reports in the originating Chat.'),
+  'work-fallback' => _s('仅在工作失败后的备选执行中使用，不供原 Chat 回报调用。',
+      'Fallback execution only after Work fails; not for reports in the originating Chat.'),
+  'growth' => _s('后台成长执行及原 Chat 自然回报的实际模型调用。',
+      'Actual model calls for background growth and natural reports in the originating Chat.'),
+  _ => value,
+};
+
 bool _same(ModelSelection a, ModelSelection b) =>
     a.provider == b.provider && a.model == b.model && a.reasoningEffort == b.reasoningEffort;
 String _route(ModelSelection s) =>
@@ -400,6 +410,10 @@ class _BudgetEditorState extends ConsumerState<_BudgetEditor> {
         const SizedBox(height: 12),
         Text(_s('模型目录可选不代表已授权或免费；服务商真实费用和余额未知。次数及期限是知遥侧限制，不是金额硬上限。',
           'A model in the catalog is not authorized or necessarily free. Provider charges and balance are unknown. Calls and expiry are local limits, not a monetary cap.')),
+        const SizedBox(height: 8),
+        Text(_s('同一模型不同档位分别授权、分别计次，多个授权的次数可累加。手动 Chat/Work 不计入此自动额度。',
+          'Each effort of the same model is authorized and metered separately; allowances may add up across grants. Manual Chat/Work is not counted against this automatic allowance.'),
+          key: const ValueKey('owner-budget-meter-scope')),
         if (_busy) ...[const SizedBox(height: 12), const LinearProgressIndicator()],
         if (_message != null) ...[
           const SizedBox(height: 12),
@@ -454,6 +468,7 @@ class _BudgetEditorState extends ConsumerState<_BudgetEditor> {
             value: _confirmed,
             title: Text(_s('我已在服务商处确认独立额度/限额（包括免费额度），了解实际费用未知。',
               'I have confirmed a separate provider quota or cap (including free quotas) and understand the actual charges are unknown.')),
+            subtitle: Text(_purposeScope(_purposeValue), key: const ValueKey('owner-budget-confirm-scope')),
             onChanged: canGrant ? (value) => setState(() => _confirmed = value == true) : null,
           ),
           FilledButton(
@@ -471,6 +486,7 @@ class _BudgetEditorState extends ConsumerState<_BudgetEditor> {
               title: Text(_route(grant.selection)),
               subtitle: Text([
                 _purpose(grant.purpose),
+                _purposeScope(grant.purpose),
                 switch (grant.status) {
                   'approved' => _s('已授权', 'Approved'),
                   'revoked' => _s('已撤销', 'Revoked'),

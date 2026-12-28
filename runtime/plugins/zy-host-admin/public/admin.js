@@ -385,7 +385,7 @@ function renderBackgroundControls(bg) {
   h('p', { class: 'source' }, '来源：GET /dsh-go/v1/zy/schedule；PUT with growthModelSelection / budget；状态来自宿主原生 growthModelStatus'));
 }
 
-const budgetPurposeLabels = {'work':'首次自主 Work','work-fallback':'Work 失败后的备选','growth':'后台成长'};
+const budgetPurposeLabels = {'work':'自主 Work 与原 Chat 结果回报','work-fallback':'Work 失败后的备选执行','growth':'后台成长与原 Chat 结果回报'};
 const budgetGrantLabels = {approved:'已授权',revoked:'已撤销',expired:'已过期'};
 function runBudgetAction(button,action,payload,options){
   // Retrying an uncertain request in this view reuses the same durable
@@ -483,7 +483,7 @@ function renderOwnerBudget(value){
     const payload={expectedRevision:value.revision,selection,purpose:purpose.value,maxCallsPerDay,expiresInDays,confirmProviderCap:true,confirm:true};
     runBudgetAction(grant,'owner-budget.grant',payload,{
       confirmTitle:'确认有费用的模型授权',
-      confirmText:`授权 ${selection.provider}/${selection.model}${selection.reasoningEffort?'（'+selection.reasoningEffort+'）':''} 用于${budgetPurposeLabels[purpose.value]}，每日最多 ${maxCallsPerDay} 次，有效 ${expiresInDays} 天。你已自行核对服务商侧独立费用上限；知遥未核实服务商余额，此模型不是免费模型。保存不改变手动 Chat/Work、后台成长或 MemOS 的选模。是否确认？`,
+      confirmText:`授权 ${selection.provider}/${selection.model}${selection.reasoningEffort?'（'+selection.reasoningEffort+'）':''} 用于${budgetPurposeLabels[purpose.value]}，本模型、本推理档位及本用途每日最多 ${maxCallsPerDay} 次实际自动模型调用，有效 ${expiresInDays} 天。${purpose.value==='work-fallback'?'仅用于备选执行，不用于 Chat 回报。':'本次数含执行和原 Chat 自然回报。'} 手动 Chat/Work 不计入此自动次数，其他档位独立授权，次数不是供应商金额上限。你已自行核对服务商侧独立费用上限；知遥未核实服务商余额，此模型不是免费模型。保存不改变手动 Chat/Work、后台成长或 MemOS 的选模。是否确认？`,
       confirmLabel:'授权（可能产生费用）',
     });
   });
@@ -491,7 +491,7 @@ function renderOwnerBudget(value){
     const revoke=h('button',{type:'button',class:'btn btn-danger','data-owner-budget-revoke':g.id},'撤销授权');
     revoke.addEventListener('click',()=>runBudgetAction(revoke,'owner-budget.revoke',{
       expectedRevision:value.revision,grantId:g.id,confirm:true},{
-      confirmText:`撤销 ${g.selection.provider}/${g.selection.model} 的${budgetPurposeLabels[g.purpose]}授权？保存后不再允许新的对应自动调用，不会改变你的手动选模或其他用途授权。`,
+      confirmText:`撤销 ${g.selection.provider}/${g.selection.model}（${g.selection.reasoningEffort??'原生默认'}）的${budgetPurposeLabels[g.purpose]}授权？保存后不再允许新的对应自动调用，不撤回已发出的请求，不会改变你的手动选模或其他档位、其他用途授权。`,
       confirmLabel:'撤销授权',danger:true,
     }));
     return h('li',{class:'item'},
@@ -503,7 +503,7 @@ function renderOwnerBudget(value){
       g.status==='approved'?h('div',{class:'row'},revoke):null);
   });
   return card('自主模型费用授权（原生）',{
-    hint:'原生目录可见不等于费用已获批准。各用途独立授权；每日调用计数不是金额或服务商余额。',
+    hint:'原生目录可见不等于费用已获批准。每模型、档位及用途独立授权；自动 Work、后台成长次数含原 Chat 自然回报；备选仅用于失败后执行。每日调用计数不是总金额或服务商余额。',
     badgeNode:badge(value.stopped?'warn':'ok',value.stopped?'原生已停止':'原生授权服务可用'),
   },
     kv([['原生授权版本',value.revision],['现有固定路线',legacy?`${legacy.provider} / ${legacy.model}`:'—'],
