@@ -1,0 +1,59 @@
+{
+  "engine": "DSH rc.4 actual isolated host",
+  "checks": [
+    {
+      "label": "actual admin requires authentication",
+      "ok": true
+    },
+    {
+      "label": "actual rc4 native owner-policy available",
+      "ok": true
+    },
+    {
+      "label": "actual native private rules present in native authenticated owner endpoint",
+      "ok": true
+    },
+    {
+      "label": "admin GET uses actual native revision, actions, mode",
+      "ok": true
+    },
+    {
+      "label": "admin does not disclose native private rules",
+      "ok": true
+    },
+    {
+      "label": "admin POST actual native CAS and verified readback",
+      "ok": true
+    },
+    {
+      "label": "admin response no private rules",
+      "ok": true
+    },
+    {
+      "label": "native readback retains private owner rule and selected switches",
+      "ok": true
+    },
+    {
+      "label": "durable ledger and audit do not retain private rule",
+      "ok": true
+    },
+    {
+      "label": "stale admin expectedRevision rejected by actual owner state",
+      "ok": true
+    },
+    {
+      "label": "actual host restart persisted owner revision and rule",
+      "ok": true
+    },
+    {
+      "label": "actual admin restart idempotency returns safe receipt",
+      "ok": true
+    },
+    {
+      "label": "idempotent replay did not change native revision",
+      "ok": true
+    }
+  ],
+  "production": false,
+  "paidModelCalls": 0
+}
