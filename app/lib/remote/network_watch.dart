@@ -1,34 +1,57 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-/// Moments worth re-checking remote links: the network changed (Wi-Fi ↔
-/// cellular, VPN up/down) or the app came back to the foreground, where
-/// Android may have frozen sockets for a while.
-///
-/// Emits nothing for the initial connectivity state.
-Stream<void> networkKicks() {
+/// The OS may suspend timers. Compare wall time at resume, not timer ticks.
+/// A real route change still wins during a short interruption.
+Stream<void> networkKicks({
+  DateTime Function() now = DateTime.now,
+  Stream<List<ConnectivityResult>>? changes,
+}) {
   late final StreamController<void> controller;
   StreamSubscription<List<ConnectivityResult>>? connectivity;
   AppLifecycleListener? lifecycle;
-  List<ConnectivityResult>? last;
+  Set<ConnectivityResult>? last;
+  DateTime? hidden;
+  DateTime? sent;
+
+  void kick() {
+    final at = now();
+    final gap = sent == null ? null : at.difference(sent!);
+    if (gap != null && !gap.isNegative && gap < const Duration(milliseconds: 600)) return;
+    sent = at;
+    controller.add(null);
+  }
 
   controller = StreamController<void>.broadcast(
     onListen: () {
       try {
-        connectivity = Connectivity().onConnectivityChanged.listen((results) {
+        connectivity = (changes ?? Connectivity().onConnectivityChanged).listen((results) {
           final previous = last;
-          last = results;
-          if (previous == null) return;
-          // Coming back online, or switching networks: either way sockets that
-          // were bound to the old interface are dead.
-          if (!results.contains(ConnectivityResult.none)) controller.add(null);
+          last = results.toSet();
+          if (previous == null || setEquals(previous, last)) return;
+          if (results.contains(ConnectivityResult.none)) {
+            sent = null;
+          } else {
+            kick();
+          }
         }, onError: (_) {});
       } catch (_) {
         // No plugin (tests, desktop without NetworkManager): resume-only.
       }
-      lifecycle = AppLifecycleListener(onResume: () => controller.add(null));
+      lifecycle = AppLifecycleListener(
+        onHide: () => hidden ??= now(),
+        onPause: () => hidden ??= now(),
+        onResume: () {
+          final since = hidden;
+          hidden = null;
+          if (since == null) return;
+          final elapsed = now().difference(since);
+          if (elapsed.isNegative || elapsed >= const Duration(seconds: 15)) kick();
+        },
+      );
     },
     onCancel: () {
       unawaited(connectivity?.cancel());
@@ -36,6 +59,7 @@ Stream<void> networkKicks() {
       connectivity = null;
       lifecycle = null;
       last = null;
+      hidden = sent = null;
     },
   );
   return controller.stream;

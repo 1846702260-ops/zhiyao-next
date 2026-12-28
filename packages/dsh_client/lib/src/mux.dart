@@ -88,6 +88,7 @@ final class MuxEventReceipt {
 
 class MuxOptions {
   const MuxOptions({
+    this.openTimeout = const Duration(seconds: 25),
     this.readyTimeout = const Duration(seconds: 15),
     this.pingInterval = const Duration(seconds: 15),
     this.loopbackPingInterval,
@@ -102,7 +103,10 @@ class MuxOptions {
     this.autoReconnect = true,
   });
 
-  /// Deadline for the `ready` item after the socket opens (Host default 15 s).
+  /// Includes remote credentials and relay negotiation before WS ready.
+  final Duration openTimeout;
+
+  /// Deadline for the first ready item after a successful carrier open.
   final Duration readyTimeout;
 
   /// Client ping cadence on non-loopback or forwarded WebSocket links; a
@@ -148,7 +152,19 @@ class DshMux {
   bool _running = false;
   bool _closed = false;
   bool _everConnected = false;
-  Future<void>? _connecting;
+  int _epoch = 0;
+  Stopwatch? _renewal;
+
+  /// Allows a HostLink to join a foreground renewal initiated by the
+  /// active session during the same resume, without suppressing manual retry.
+  bool get renewalPending => generation == null && (_renewal?.elapsedMilliseconds ?? 1000) < 600;
+
+  Timer? _openTimer;
+  void _retireOpen() {
+    ++_epoch;
+    _openTimer?.cancel();
+    _openTimer = null;
+  }
   Timer? _retryTimer;
   Timer? _readyTimer;
   Object? _lastError;
@@ -241,6 +257,7 @@ class DshMux {
   /// login.
   void reconnect() {
     if (_closed) return;
+    _renewal = Stopwatch()..start();
     _running = true;
     final link = _link;
     if (link != null) {
@@ -248,10 +265,9 @@ class DshMux {
       unawaited(link.close(4000, 'reconnect requested'));
     }
     // The loss above queues a backed-off retry; an explicit reconnect goes now.
-    // An attempt still starting (reconnect() from inside link.start) cannot be
-    // replaced yet, so it keeps that queued retry.
     _attempt = 0;
-    if (_connecting == null) _retryTimer?.cancel();
+    _retryTimer?.cancel();
+    _retireOpen();
     _ensureConnecting();
   }
 
@@ -282,6 +298,7 @@ class DshMux {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _retireOpen();
     _running = false;
     _retryTimer?.cancel();
     _readyTimer?.cancel();
@@ -317,37 +334,41 @@ class DshMux {
   }
 
   void _ensureConnecting() {
-    if (_closed || _connecting != null || _link != null) return;
+    if (_closed || _openTimer != null || _link != null) return;
     if (_retryTimer?.isActive ?? false) return;
-    _connecting = _connectOnce().whenComplete(() => _connecting = null);
+    final epoch = ++_epoch;
+    _openTimer = Timer(options.openTimeout, () {
+      if (epoch != _epoch) return;
+      _retireOpen();
+      _lastError = const DshTransportException('carrier open timeout');
+      _scheduleRetry();
+    });
+    unawaited(_connectOnce(epoch));
   }
 
-  Future<void> _connectOnce() async {
+  Future<void> _connectOnce(int epoch) async {
     _setState(_everConnected ? DshConnectionState.reconnecting : DshConnectionState.connecting);
     final DshMuxLink link;
     try {
       link = await carrier.openLink(options);
-    } on DshHttpException catch (error) {
+    } catch (error) {
+      if (epoch != _epoch) return;
+      _retireOpen();
       _lastError = error;
-      if (error.isUnauthorized || error.isForbidden) {
+      if (error is DshHttpException && (error.isUnauthorized || error.isForbidden)) {
         _refuse(error);
-        return;
+      } else if (error is DshCarrierRefusedException) {
+        _refuse(error);
+      } else {
+        _scheduleRetry();
       }
-      _scheduleRetry();
-      return;
-    } on DshCarrierRefusedException catch (error) {
-      _lastError = error;
-      _refuse(error);
-      return;
-    } on DshException catch (error) {
-      _lastError = error;
-      _scheduleRetry();
       return;
     }
-    if (_closed) {
-      unawaited(link.close(1000, 'client closed'));
+    if (epoch != _epoch) {
+      unawaited(link.close(1000, 'retired attempt').catchError((_) {}));
       return;
     }
+    _retireOpen();
     _link = link;
     link.start(
       onFrame: (frame) => _onFrame(link, frame),
@@ -367,6 +388,7 @@ class DshMux {
       'payload': {'args': <String, Object?>{}},
     });
     link.open(eventsId, hostEventsEndpoint, {'args': <String, Object?>{}});
+    if (_link != link || _generation != null) return;
     _readyTimer?.cancel();
     _readyTimer = Timer(options.readyTimeout, () {
       if (_link == link && _generation == null) {

@@ -213,6 +213,12 @@ void main() {
       expect(link.currentClient, isNull);
     });
 
+    test('explicit retry refreshes a connected but suspect relay', () async {
+      final current = await link.open();
+      link.retry();
+      expect(relay.reconnected, [current]);
+    });
+
     test('a connected kick probes the tunnel', () async {
       await link.open();
       link.kick();

@@ -1,9 +1,30 @@
 // Ordinary outages keep backing off and retrying; a protocol mismatch stops
 // at once and waits for a manual retry (RemoteTunnelCarrier.reconnect).
+import 'dart:async';
+
 import 'package:dsh_remote/dsh_remote.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('manual retry supersedes a stalled relay opener and ignores a late refusal', () async {
+    final stalled = Completer<RemoteHostSession>();
+    var attempts = 0;
+    final carrier = RemoteTunnelCarrier(hostId: 'host', open: (_) async {
+      if (++attempts == 1) return stalled.future;
+      throw const RemoteConnectException(RemoteFailure('CURRENT', 'refused', retryable: false));
+    });
+    final client = DshClient.withCarrier(carrier);
+    carrier.attachMux(client.mux);
+    addTearDown(client.close);
+    final result = expectLater(client.mux.ready(), throwsA(isA<DshCarrierRefusedException>()));
+    carrier.reconnect();
+    await result.timeout(const Duration(seconds: 1));
+    stalled.completeError(const RemoteConnectException(RemoteFailure('OLD', 'expired', retryable: false)));
+    await Future<void>.delayed(Duration.zero);
+    expect(attempts, 2);
+    expect(carrier.lastFailure?.code, 'CURRENT');
+  });
+
   test('a network outage keeps retrying past any small budget', () async {
     var attempts = 0;
     final carrier = RemoteTunnelCarrier(

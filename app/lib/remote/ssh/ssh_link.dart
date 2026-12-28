@@ -4,6 +4,7 @@ import 'package:dsh_client/dsh_client.dart';
 
 import '../../l10n/l10n.dart';
 import '../link_status.dart';
+import '../mux_recovery.dart';
 import 'local_forward.dart';
 import 'remote_bootstrap.dart';
 import 'ssh_host_config.dart';
@@ -97,11 +98,13 @@ class SshHostLink implements HostLink {
   final _clients = StreamController<DshClient>.broadcast();
   final _delay = InterruptibleDelay();
   StreamSubscription<void>? _kickSub;
+  final _muxRecovery = MuxRecovery();
   StreamSubscription<DshConnectionState>? _muxSub;
   HostLinkStatus _status = HostLinkStatus.idle;
 
   SshTransport? _transport;
   SshTransport? _connectingTransport;
+  Completer<void>? _dial;
   Completer<SshTransport> _ready = Completer<SshTransport>();
   LocalForwarder? _forwarder;
   RemoteDshEndpoint? _endpoint;
@@ -143,7 +146,7 @@ class SshHostLink implements HostLink {
   String? get resolvedWorkingDirectory => RemoteDshBootstrap.absolutePath(_config.workingDirectory, _endpoint?.home);
 
   @override
-  HostLinkStatus get status => _status;
+  HostLinkStatus get status => _muxRecovery.display(_status);
 
   @override
   DshClient? get currentClient => _status.isConnected ? _client : null;
@@ -156,8 +159,9 @@ class SshHostLink implements HostLink {
 
   void _emit(HostLinkStatus next) {
     if (_closed && next.phase != HostLinkPhase.idle) return;
+    if (!next.isConnected) _muxRecovery.reset();
     _status = next;
-    _statuses.add(next);
+    _statuses.add(status);
   }
 
   @override
@@ -217,9 +221,10 @@ class SshHostLink implements HostLink {
     }
 
     at(HostLinkStep.connect, detail: _config.address);
-    final secrets = await _loadSecrets();
+    final secrets = await _loadSecrets().timeout(const Duration(seconds: 10));
     _checkOpen();
-    final transport = await _transportFactory(SshConnectParams.of(_config, secrets), (key) async {
+    final dial = _dial = Completer<void>();
+    final transport = await _transportFactory(SshConnectParams.of(_config, secrets, cancelled: dial.future), (key) async {
       if (_closed) return false;
       at(HostLinkStep.verifyHostKey, detail: '${key.shortType} ${key.fingerprint}');
       switch (checkHostKey(_config, key)) {
@@ -246,6 +251,8 @@ class SshHostLink implements HostLink {
           if (_closed) return false;
           return true;
       }
+    }).whenComplete(() {
+      if (identical(_dial, dial)) _dial = null;
     });
     if (_closed) {
       transport.close();
@@ -340,22 +347,29 @@ class SshHostLink implements HostLink {
     if (existing != null && sameServer && !_needsRelogin) {
       // Same process behind the same port: the cookie still works and the mux
       // reconnects through the forwarder by itself. Skip its backoff.
+      if (existing.mux.lastReadyGenerationNumber == 0) return existing;
       existing.mux.reconnect();
-      return existing;
+      try {
+        await existing.mux.ready(timeout: MuxRecovery.deadline);
+        return existing;
+      } on DshException {
+        if (_closed) throw StateError('link closed');
+        _needsRelogin = true;
+      }
     }
     final DshClient client;
     try {
-      client = await _connectClient(
+      client = await boundedLogin(_connectClient(
         baseUri: Uri(scheme: 'http', host: '127.0.0.1', port: _forwarder!.port),
         token: endpoint.token,
         hostHeader: endpoint.authority,
-      );
+      ));
     } on DshHttpException catch (e) {
       throw HostLinkError(
         HostLinkErrorKind.loginFailed,
         e.statusCode == 401 ? appL10n.remoteErrDshTokenRejected : appL10n.remoteErrDshSignIn,
         detail: e.statusCode == 401 ? null : '$e',
-        retryable: _config.dshMode == SshDshMode.managed && e.statusCode != 401,
+        retryable: _config.dshMode == SshDshMode.managed && e.statusCode != 401 && e.statusCode != 403,
       );
     } on DshException catch (e) {
       throw HostLinkError(
@@ -377,13 +391,28 @@ class SshHostLink implements HostLink {
     return client;
   }
 
+  void _checkMux({bool force = false}) {
+    final client = _client;
+    if (_closed || client == null || !_status.isConnected) return;
+    if (client.mux.state == DshConnectionState.unauthorized) {
+      _needsRelogin = true;
+      unawaited(client.close().catchError((_) {}));
+      _lost(HostLinkError(HostLinkErrorKind.loginFailed, appL10n.remoteErrDshSignInExpired, retryable: true));
+      return;
+    }
+    _muxRecovery.check(client, () => _statuses.add(status), () {
+      if (_closed || !identical(client, _client) || !_status.isConnected) return;
+      _needsRelogin = true;
+      unawaited(client.close().catchError((_) {}));
+      _lost(HostLinkError(HostLinkErrorKind.unreachable, appL10n.commonConnectionFailed, retryable: true));
+    }, force: force);
+  }
+
   void _watchMux(DshClient client) {
+    _muxRecovery.reset();
     unawaited(_muxSub?.cancel());
-    _muxSub = client.mux.states.listen((state) {
-      if (state == DshConnectionState.unauthorized && identical(client, _client)) {
-        _needsRelogin = true;
-        _lost(HostLinkError(HostLinkErrorKind.loginFailed, appL10n.remoteErrDshSignInExpired, retryable: true));
-      }
+    _muxSub = client.mux.states.listen((_) {
+      if (identical(client, _client)) _checkMux();
     });
   }
 
@@ -476,10 +505,12 @@ class SshHostLink implements HostLink {
     final transport = _transport;
     if (transport == null || _closed) return false;
     try {
-      await transport.ping(timeout: timeout);
+      await transport.ping(timeout: timeout).timeout(timeout);
+      if (!identical(transport, _transport)) return false;
       _missedPings = 0;
       return true;
     } catch (_) {
+      if (!identical(transport, _transport)) return false;
       _missedPings++;
       if (_missedPings >= 2 && identical(transport, _transport)) {
         _lost(
@@ -582,11 +613,14 @@ class SshHostLink implements HostLink {
     if (_closed) return;
     switch (_status.phase) {
       case HostLinkPhase.connected:
+        _checkMux(force: true);
         // Network changed under us: a quick ping tells whether the socket
         // survived; a dead one triggers reconnect without waiting for the
         // regular keepalive.
         unawaited(() async {
+          final transport = _transport;
           final alive = await _ping(const Duration(seconds: 5));
+          if (!identical(transport, _transport)) return;
           if (!alive) {
             _backoff.reset();
             _lost(
@@ -611,13 +645,16 @@ class SshHostLink implements HostLink {
 
   @override
   void retry() {
-    if (_closed || _status.isBusy && _status.phase != HostLinkPhase.reconnecting) return;
+    if (_closed || _status.phase == HostLinkPhase.connecting) return;
+    if (_status.isConnected) {
+      _checkMux(force: true);
+      return;
+    }
     if (_status.phase == HostLinkPhase.reconnecting) {
       _backoff.reset();
       _delay.skip();
       return;
     }
-    if (_status.phase == HostLinkPhase.connected) unawaited(_probeDsh());
     if (_status.phase == HostLinkPhase.failed || _status.phase == HostLinkPhase.idle) {
       unawaited(open().then((_) {}, onError: (_) {}));
     }
@@ -629,10 +666,13 @@ class SshHostLink implements HostLink {
     _emit(HostLinkStatus.idle);
     _closed = true;
     _delay.cancel();
+    _dial?.complete();
+    _dial = null;
     final connecting = _connectingTransport;
     _connectingTransport = null;
     connecting?.close();
     await _kickSub?.cancel();
+    _muxRecovery.reset();
     await _muxSub?.cancel();
     _teardownTransport();
     await _forwarder?.close();

@@ -87,11 +87,13 @@ class LocalConnectionController extends AsyncNotifier<HostConnection?> {
       final mux = state.value?.client.mux;
       if (state.hasError && !state.isLoading) {
         r.invalidateSelf();
-      } else if (mux?.state == DshConnectionState.reconnecting) {
+      } else if (mux?.state == DshConnectionState.unauthorized) {
+        r.invalidateSelf();
+      } else if (mux != null && (mux.state == DshConnectionState.connecting || mux.state == DshConnectionState.reconnecting)) {
         // Back on screen (after a phone task, say) while the link waits out a
         // backoff of up to 10 s: try now, on the same client, so the chat and
         // her room just catch up instead of sitting on 「重新连接中」.
-        mux!.reconnect();
+        mux.reconnect();
       }
     });
     r.onDispose(() => unawaited(kicks.cancel()));
@@ -187,6 +189,21 @@ final localConnectionProvider = AsyncNotifierProvider<LocalConnectionController,
 /// Network changes and app resumes; remote links re-check on each.
 final networkKicksProvider = Provider<Stream<void>>((ref) => networkKicks());
 
+// Observe exactly once per link, including when the provider is rebuilt.
+// Retire an in-flight handshake on a real route change or long suspension.
+// The replacement still reads the same host key and authorized configuration.
+bool _opening(HostLink link) =>
+    link.status.isBusy && link.status.nextRetryAt == null && link.currentClient == null;
+
+Stream<void> _linkKicks(Ref ref, HostRef host, HostLink Function() current) => ref.read(networkKicksProvider).where((_) {
+  if (!ref.mounted || ref.read(activeHostProvider) != host) return false;
+  if (_opening(current())) {
+    ref.invalidateSelf();
+    return false;
+  }
+  return true;
+});
+
 /// Opens SSH connections (dartssh2); tests swap in a fake server.
 final sshTransportFactoryProvider = Provider<SshTransportFactory>((ref) => DartSshTransport.connect);
 
@@ -197,7 +214,8 @@ typedef SshLinkFactory = SshHostLink Function(Ref ref, SshHostConfig config);
 final sshLinkFactoryProvider = Provider<SshLinkFactory>(
   (ref) => (ref, config) {
     final hosts = ref.read(hostsProvider.notifier);
-    return SshHostLink(
+    late final SshHostLink link;
+    return link = SshHostLink(
       config: config,
       loadSecrets: () => hosts.loadSecrets(config.id),
       pinHostKey: (key) => hosts.pinHostKey(config.id, key),
@@ -205,7 +223,7 @@ final sshLinkFactoryProvider = Provider<SshLinkFactory>(
       // No prompt here: a host becomes active only after its key was
       // confirmed in the UI (test connection / host sheet), so an unknown key
       // at this point fails closed.
-      kicks: ref.read(networkKicksProvider),
+      kicks: _linkKicks(ref, HostRef.ssh(config.id), () => link),
     );
   },
 );
@@ -254,17 +272,19 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
     case HostKind.computer:
       final road = ref.watch(computerRoadProvider(host));
       if (road == null) return null;
-      final link = ComputerLink(
+      late final ComputerLink link;
+      link = ComputerLink(
         road: road,
         name: ref.read(hostNameProvider(host)) ?? '',
-        kicks: ref.read(networkKicksProvider),
+        kicks: _linkKicks(ref, host, () => link),
       );
       _observeRemoteLink(ref, link, host.kind);
       ref.onDispose(() => unawaited(link.close()));
       return link;
     case HostKind.relay:
       final backend = ref.watch(relayBackendProvider);
-      final link = RelayHostLink(
+      late final RelayHostLink link;
+      link = RelayHostLink(
         backend: backend,
         hostId: host.id,
         // Fresh presence straight from the server (the account list on the
@@ -276,7 +296,7 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
           }
           return null;
         },
-        kicks: ref.read(networkKicksProvider),
+        kicks: _linkKicks(ref, host, () => link),
       );
       _observeRemoteLink(ref, link, host.kind);
       final statuses = link.statuses.listen((status) {
@@ -293,10 +313,11 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
       final cloudKey = ref.watch(hostsProvider.select((s) => s.cloudById(host.id)?.connectionKey));
       if (cloudKey == null) return null;
       final cloudConfig = ref.read(hostsProvider).cloudById(host.id)!;
-      final cloudLink = CloudHostLink(
+      late final CloudHostLink cloudLink;
+      cloudLink = CloudHostLink(
         config: cloudConfig,
         loadToken: () => ref.read(hostsProvider.notifier).loadCloudToken(host.id),
-        kicks: ref.read(networkKicksProvider),
+        kicks: _linkKicks(ref, host, () => cloudLink),
       );
       ref.listen(hostsProvider.select((s) => s.cloudById(host.id)), (_, next) {
         if (next != null && next.connectionKey == cloudLink.config.connectionKey) cloudLink.updateConfig(next);
@@ -373,6 +394,8 @@ final hostNameProvider = Provider.autoDispose.family<String?, HostRef>((ref, hos
 class RemoteConnectionController extends AsyncNotifier<HostConnection?> {
   RemoteConnectionController(this.host);
 
+  DateTime? _manual;
+
   final HostRef host;
 
   @override
@@ -414,13 +437,17 @@ class RemoteConnectionController extends AsyncNotifier<HostConnection?> {
         }
       });
     }
-    final clients = link.clients.listen((client) => state = AsyncData(wrap(client)));
+    final owner = ref;
+    final clients = link.clients.listen((client) {
+      if (owner.mounted && identical(client, link.currentClient)) state = AsyncData(wrap(client));
+    });
     // Agents on a computer have a host of their own, as long as this connection is kept.
     if (link is SshHostLink) ref.listen(agentHostProvider(host), (_, _) {});
     // After a failed first open, the link may still come back on its own
     // (network kick, "重试"): pick the client up then.
     final statuses = link.statuses.listen((s) {
-      if (s.isConnected && state.hasError && !state.isLoading) ref.invalidateSelf();
+      if (!owner.mounted) return;
+      if (s.isConnected && state.hasError && !state.isLoading) owner.invalidateSelf();
     });
     ref.onDispose(() {
       unawaited(clients.cancel());
@@ -438,6 +465,13 @@ class RemoteConnectionController extends AsyncNotifier<HostConnection?> {
     }
     final link = ref.read(hostLinkProvider(host));
     if (link == null) return;
+    final now = DateTime.now();
+    if (_manual != null && now.difference(_manual!).abs() < const Duration(milliseconds: 600)) return;
+    _manual = now;
+    if (_opening(link)) {
+      ref.invalidate(hostLinkProvider(host));
+      return;
+    }
     final phase = link.status.phase;
     // A link still retrying on its own just skips its wait.
     if (phase != HostLinkPhase.reconnecting && (phase == HostLinkPhase.failed || state.hasError)) {

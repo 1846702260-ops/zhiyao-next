@@ -5,6 +5,7 @@ import 'package:dsh_remote/dsh_remote.dart' show GatewayException;
 
 import '../../l10n/l10n.dart';
 import '../link_status.dart';
+import '../mux_recovery.dart';
 import 'computer_road.dart';
 
 /// Logs in to a DSH behind a forwarded port.
@@ -53,6 +54,7 @@ class ComputerLink implements HostLink {
   final _clients = StreamController<DshClient>.broadcast();
   final _delay = InterruptibleDelay();
   StreamSubscription<void>? _kickSub;
+  final _muxRecovery = MuxRecovery();
   StreamSubscription<DshConnectionState>? _muxSub;
   HostLinkStatus _status = HostLinkStatus.idle;
 
@@ -81,7 +83,7 @@ class ComputerLink implements HostLink {
       agents ?? (throw const DshTransportException('the computer is not connected'));
 
   @override
-  HostLinkStatus get status => _status;
+  HostLinkStatus get status => _muxRecovery.display(_status);
 
   @override
   DshClient? get currentClient => _status.isConnected ? _client : null;
@@ -94,8 +96,9 @@ class ComputerLink implements HostLink {
 
   void _emit(HostLinkStatus next) {
     if (_closed && next.phase != HostLinkPhase.idle) return;
+    if (!next.isConnected) _muxRecovery.reset();
     _status = next;
-    _statuses.add(next);
+    _statuses.add(status);
   }
 
   void _checkOpen() {
@@ -233,18 +236,25 @@ class ComputerLink implements HostLink {
     final existing = _client;
     if (existing != null && _hasDsh && _clientKey == key && !_needsRelogin) {
       // The same DSH behind the same port: its mux comes back through the same forward by itself.
+      if (existing.mux.lastReadyGenerationNumber == 0) return existing;
       existing.mux.reconnect();
-      return existing;
+      try {
+        await existing.mux.ready(timeout: MuxRecovery.deadline);
+        return existing;
+      } on DshException {
+        if (_closed) throw StateError('link closed');
+        _needsRelogin = true;
+      }
     }
     final DshClient client;
     try {
-      client = await _connectClient(baseUri: base, token: dsh.token!, hostHeader: '127.0.0.1:${dsh.port}');
+      client = await boundedLogin(_connectClient(baseUri: base, token: dsh.token!, hostHeader: '127.0.0.1:${dsh.port}'));
     } on DshHttpException catch (e) {
       throw HostLinkError(
         HostLinkErrorKind.loginFailed,
         e.statusCode == 401 ? appL10n.remoteErrDshTokenRejected : appL10n.remoteErrDshSignIn,
         detail: e.statusCode == 401 ? null : '$e',
-        retryable: e.statusCode != 401,
+        retryable: e.statusCode != 401 && e.statusCode != 403,
       );
     } on DshException catch (e) {
       throw HostLinkError(HostLinkErrorKind.tunnelFailed, appL10n.remoteErrDshTunnel, detail: '$e', retryable: true);
@@ -281,13 +291,28 @@ class ComputerLink implements HostLink {
     }
   }
 
+  void _checkMux({bool force = false}) {
+    final client = _client;
+    if (_closed || client == null || !_status.isConnected) return;
+    if (client.mux.state == DshConnectionState.unauthorized) {
+      _needsRelogin = true;
+      unawaited(client.close().catchError((_) {}));
+      _lost(HostLinkError(HostLinkErrorKind.loginFailed, appL10n.remoteErrDshSignInExpired, retryable: true));
+      return;
+    }
+    _muxRecovery.check(client, () => _statuses.add(status), () {
+      if (_closed || !identical(client, _client) || !_status.isConnected) return;
+      _needsRelogin = true;
+      unawaited(client.close().catchError((_) {}));
+      _lost(HostLinkError(HostLinkErrorKind.unreachable, appL10n.commonConnectionFailed, retryable: true));
+    }, force: force);
+  }
+
   void _watchMux(DshClient client) {
+    _muxRecovery.reset();
     unawaited(_muxSub?.cancel());
-    _muxSub = client.mux.states.listen((state) {
-      if (state == DshConnectionState.unauthorized && identical(client, _client)) {
-        _needsRelogin = true;
-        _lost(HostLinkError(HostLinkErrorKind.loginFailed, appL10n.remoteErrDshSignInExpired, retryable: true));
-      }
+    _muxSub = client.mux.states.listen((_) {
+      if (identical(client, _client)) _checkMux();
     });
   }
 
@@ -417,6 +442,7 @@ class ComputerLink implements HostLink {
     if (_closed) return;
     switch (_status.phase) {
       case HostLinkPhase.connected:
+        _checkMux(force: true);
         // The network may have changed under the gateway: a quick question tells whether it survived.
         unawaited(() async {
           if (!await _ping(const Duration(seconds: 5))) {
@@ -438,7 +464,11 @@ class ComputerLink implements HostLink {
 
   @override
   void retry() {
-    if (_closed || _status.isBusy && _status.phase != HostLinkPhase.reconnecting) return;
+    if (_closed || _status.phase == HostLinkPhase.connecting) return;
+    if (_status.isConnected) {
+      _checkMux(force: true);
+      return;
+    }
     if (_status.phase == HostLinkPhase.reconnecting) {
       _backoff.reset();
       _delay.skip();
@@ -457,6 +487,7 @@ class ComputerLink implements HostLink {
     _delay.cancel();
     _probe?.cancel();
     await _kickSub?.cancel();
+    _muxRecovery.reset();
     await _muxSub?.cancel();
     await _road.close();
     _agents?.close();

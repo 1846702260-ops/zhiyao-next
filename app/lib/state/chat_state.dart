@@ -745,6 +745,7 @@ class ChatController extends Notifier<ChatState> {
   static const quietAfter = Duration(seconds: 30);
   Timer? _awayTimer;
   bool _awayLong = false;
+  DateTime? _hiddenAt;
 
   /// Remote hosts relay every streamed token as a frame of its own. While
   /// the app has been out of sight for [quietAfter], a running conversation
@@ -759,6 +760,7 @@ class ChatController extends Notifier<ChatState> {
     _awayTimer?.cancel();
     _awayLong = false;
     if (!onScreen) {
+      _hiddenAt ??= clock.now();
       _awayTimer = Timer(quietAfter, () {
         _awayLong = true;
         _quietIfRunning();
@@ -766,10 +768,17 @@ class ChatController extends Notifier<ChatState> {
     } else {
       final wasQuiet = _quiet;
       _quiet = false;
+      final hidden = _hiddenAt;
+      _hiddenAt = null;
       if (building) return;
-      // 回到前台不只在 follow 已报错/结束或运行中的 quiet 路径恢复。空闲会话
-      // 的旧 follow 可能仍被当成健康流而永远收不到新快照；回前台时对当前会话
-      // 强制重新建链并重新 follow，拿到真实新快照才结束同步。
+      // A brief interruption with a live, synchronized native follow needs
+      // neither a new generation nor another history read. A connected label
+      // alone (ended follow, missing snapshot or retired epoch) is insufficient.
+      if (resumed && hidden != null && !wasQuiet && !_watchEnded && !state.streamLost &&
+          _snapshotGeneration != null && _canControl) {
+        final gap = clock.now().difference(hidden);
+        if (!gap.isNegative && gap < const Duration(seconds: 15)) return;
+      }
       if (resumed) {
         if (ref.read(currentSessionProvider) == sessionId) {
           unawaited(resync(forceReconnect: true));

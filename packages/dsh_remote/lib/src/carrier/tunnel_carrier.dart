@@ -141,6 +141,9 @@ class RemoteTunnelCarrier extends DshCarrier
 
   RemoteHostSession? _session;
   Future<RemoteHostSession>? _opening;
+  int _openEpoch = 0;
+  int _linkEpoch = 0;
+  bool _linkPending = false;
   Timer? _health;
   Future<bool>? _probing;
   bool _closed = false;
@@ -274,10 +277,15 @@ class RemoteTunnelCarrier extends DshCarrier
     if (_closed) return Future.error(const DshClosedException('remote carrier closed'));
     final current = _session;
     if (current != null && !current.isClosed) return Future.value(current);
-    return _opening ??= _openSession().whenComplete(() => _opening = null);
+    final pending = _opening;
+    if (pending != null) return pending;
+    final epoch = ++_openEpoch;
+    return _opening = _openSession(epoch).whenComplete(() {
+      if (epoch == _openEpoch) _opening = null;
+    });
   }
 
-  Future<RemoteHostSession> _openSession() async {
+  Future<RemoteHostSession> _openSession(int epoch) async {
     // A terminal failure (identity mismatch, replaced by another client,
     // signed out, ...) sticks until [reconnect]: never fight over the
     // connection or retry into a refused identity.
@@ -287,10 +295,10 @@ class RemoteTunnelCarrier extends DshCarrier
     try {
       session = await _open(_lastFailure);
     } on RemoteConnectException catch (error) {
-      _recordFailure(error.failure);
+      if (epoch == _openEpoch && !_closed) _recordFailure(error.failure);
       throw _toDshException(error.failure);
     }
-    if (_closed) {
+    if (_closed || epoch != _openEpoch) {
       unawaited(session.close());
       throw const DshClosedException('remote carrier closed');
     }
@@ -741,8 +749,21 @@ class RemoteTunnelCarrier extends DshCarrier
 
   @override
   Future<DshMuxLink> openLink(MuxOptions options) async {
-    final session = await _ensureSession();
-    return _TunnelLink(this, session);
+    // A new mux attempt supersedes the old session opener. Independent RPCs
+    // still share a single open; no request is moved to a successor session.
+    final epoch = ++_linkEpoch;
+    if (_linkPending) {
+      ++_openEpoch;
+      _opening = null;
+    }
+    _linkPending = true;
+    try {
+      final session = await _ensureSession();
+      if (epoch != _linkEpoch || _closed) throw const DshClosedException('retired tunnel open');
+      return _TunnelLink(this, session);
+    } finally {
+      if (epoch == _linkEpoch) _linkPending = false;
+    }
   }
 
   @override

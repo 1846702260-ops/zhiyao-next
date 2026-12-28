@@ -4,6 +4,8 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:test/test.dart';
 
 class _Carrier extends DshCarrier {
+  Completer<_Link>? stall;
+  int calls = 0;
   Completer<_Link> nextLink = Completer<_Link>();
 
   @override
@@ -14,6 +16,7 @@ class _Carrier extends DshCarrier {
   Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) async => const RpcOk(null);
   @override
   Future<DshMuxLink> openLink(MuxOptions options) async {
+    if (++calls == 1 && stall != null) return stall!.future;
     final link = _Link();
     nextLink.complete(link);
     nextLink = Completer<_Link>();
@@ -48,7 +51,11 @@ class _Link implements DshMuxLink {
   @override
   void cancel(String streamId) {}
   @override
-  Future<void> close(int code, String reason) async {}
+  Future<void> close(int code, String reason) async {
+    closed = true;
+  }
+
+  bool closed = false;
   @override
   void sendItem(String streamId, Object? value) {}
   @override
@@ -58,6 +65,55 @@ class _Link implements DshMuxLink {
 const _options = MuxOptions(retryCaps: [Duration.zero]);
 
 void main() {
+  test('missing ready closes the first socket and ignores its late frame', () async {
+    final carrier = _Carrier();
+    final client = DshClient.withCarrier(
+      carrier,
+      muxOptions: const MuxOptions(readyTimeout: Duration(milliseconds: 40), retryCaps: [Duration.zero]),
+    );
+    addTearDown(client.close);
+    final first = carrier.nextLink.future;
+    final ready = client.mux.ready();
+    final stale = await first;
+    await stale.eventsOpened.future;
+    final next = await carrier.nextLink.future.timeout(const Duration(seconds: 1));
+    await next.eventsOpened.future;
+    expect(stale.closed, isTrue);
+    stale.ready();
+    expect(client.mux.generation, isNull);
+    next.ready();
+    expect((await ready).number, 1);
+    expect(carrier.calls, 2);
+  });
+
+  for (final manual in [true, false]) {
+    test(
+      'frozen open: ${manual ? "manual retry" : "deadline"} supersedes old attempt and closes late socket',
+      () async {
+        final carrier = _Carrier()..stall = Completer<_Link>();
+        final client = DshClient.withCarrier(
+          carrier,
+          muxOptions: const MuxOptions(openTimeout: Duration(milliseconds: 60), retryCaps: [Duration.zero]),
+        );
+        addTearDown(client.close);
+        final next = carrier.nextLink.future;
+        final started = client.mux.ready();
+        unawaited(started.then<void>((_) {}, onError: (_) {}));
+        if (manual) client.mux.reconnect();
+        final replacement = await next.timeout(const Duration(milliseconds: 350));
+        await replacement.eventsOpened.future;
+        replacement.ready();
+        final current = await started;
+        final late = _Link();
+        carrier.stall!.complete(late);
+        await Future<void>.delayed(Duration.zero);
+        expect(late.closed, isTrue);
+        expect(client.mux.generation, same(current));
+        expect(carrier.calls, 2);
+      },
+    );
+  }
+
   for (final (name, stream) in <(String, Stream<Object?> Function(DshMux))>[
     ('receipts', (mux) => mux.hostEventReceipts),
     ('events', (mux) => mux.hostEvents),

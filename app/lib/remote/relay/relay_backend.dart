@@ -449,6 +449,12 @@ class RelayHostLink implements HostLink, NetworkInspectableHostLink {
   /// fresh connect publishes a new client through [clients].
   @override
   void retry() {
+    if (_closed) return;
+    if (_status.isConnected) {
+      final client = _client;
+      if (client != null && !backend.reconnect(client)) kick();
+      return;
+    }
     if (_status.phase == HostLinkPhase.reconnecting) {
       kick();
       return;

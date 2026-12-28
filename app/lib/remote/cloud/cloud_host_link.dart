@@ -10,11 +10,13 @@
 // 断线退避、mux 监听、状态上报与 SshHostLink 同一套模式。
 
 import 'dart:async';
+import 'dart:io' show HandshakeException;
 
 import 'package:dsh_client/dsh_client.dart';
 
 import '../../l10n/l10n.dart';
 import '../link_status.dart';
+import '../mux_recovery.dart';
 import 'cloud_host_config.dart';
 
 /// 登录函数；测试可注入替身（照 SshHostLink 的 DshClientConnector 约定）。
@@ -33,15 +35,13 @@ typedef CloudTokenLoader = Future<String?> Function();
 /// 经 Cloudflare Tunnel 连到自有部署机上的 dsh web。
 class CloudHostLink implements HostLink {
   CloudHostLink({
-    required CloudHostConfig config,
-    required CloudTokenLoader loadToken,
+    required this._config,
+    required this._loadToken,
     CloudClientConnector? connectClient,
     Stream<void>? kicks,
     Backoff? backoff,
     this.retryFirstOpen = true,
-  }) : _config = config,
-       _loadToken = loadToken,
-       _connectClient = connectClient ?? _defaultConnector,
+  }) : _connectClient = connectClient ?? _defaultConnector,
        _backoff = backoff ?? Backoff() {
     _kickSub = kicks?.listen((_) => kick());
   }
@@ -57,6 +57,7 @@ class CloudHostLink implements HostLink {
   final _delay = InterruptibleDelay();
 
   StreamSubscription<void>? _kickSub;
+  final _muxRecovery = MuxRecovery();
   StreamSubscription<DshConnectionState>? _muxSub;
 
   HostLinkStatus _status = HostLinkStatus.idle;
@@ -74,7 +75,7 @@ class CloudHostLink implements HostLink {
   }
 
   @override
-  HostLinkStatus get status => _status;
+  HostLinkStatus get status => _muxRecovery.display(_status);
 
   @override
   DshClient? get currentClient => _status.isConnected ? _client : null;
@@ -87,8 +88,9 @@ class CloudHostLink implements HostLink {
 
   void _emit(HostLinkStatus next) {
     if (_closed && next.phase != HostLinkPhase.idle) return;
+    if (!next.isConnected) _muxRecovery.reset();
     _status = next;
-    _statuses.add(next);
+    _statuses.add(status);
   }
 
   void _fail(HostLinkError error) {
@@ -139,7 +141,7 @@ class CloudHostLink implements HostLink {
     _checkOpen();
     _emit(HostLinkStatus(HostLinkPhase.connecting, step: HostLinkStep.connect, detail: _config.domain));
 
-    final token = (await _loadToken())?.trim() ?? '';
+    final token = (await _loadToken().timeout(const Duration(seconds: 10)))?.trim() ?? '';
     _checkOpen();
     if (token.isEmpty) {
       throw HostLinkError(HostLinkErrorKind.loginFailed, appL10n.cloudErrTokenEmpty, retryable: false);
@@ -148,11 +150,11 @@ class CloudHostLink implements HostLink {
     _emit(HostLinkStatus(HostLinkPhase.connecting, step: HostLinkStep.login));
     final DshClient client;
     try {
-      client = await _connectClient(
+      client = await boundedLogin(_connectClient(
         baseUri: _config.baseUri,
         token: token,
         hostHeader: _config.hostHeader,
-      );
+      ));
     } on DshHttpException catch (e) {
       final status = e.statusCode;
       if (status == 401) {
@@ -195,11 +197,18 @@ class CloudHostLink implements HostLink {
         detail: '$e',
         retryable: false,
       );
+    } on DshTransportException catch (e) {
+      if (e.cause is HandshakeException) {
+        throw HostLinkError(HostLinkErrorKind.authFailed, 'TLS 证书验证或握手失败，请检查主机域名和证书', retryable: false);
+      }
+      throw HostLinkError(HostLinkErrorKind.unreachable, appL10n.cloudErrUnreachable, retryable: true);
     } on DshException catch (e) {
       throw HostLinkError(HostLinkErrorKind.unreachable, appL10n.cloudErrUnreachable, detail: '$e', retryable: true);
     }
-    _checkOpen();
-
+    if (_closed) {
+      unawaited(client.close().catchError((_) {}));
+      throw StateError('link closed');
+    }
     final existing = _client;
     _needsRelogin = false;
     _client = client;
@@ -212,20 +221,36 @@ class CloudHostLink implements HostLink {
     return client;
   }
 
+  void _checkMux({bool force = false}) {
+    final client = _client;
+    if (_closed || client == null || !_status.isConnected) return;
+    if (client.mux.state == DshConnectionState.unauthorized) {
+      _needsRelogin = true;
+      unawaited(client.close().catchError((_) {}));
+      _lost(HostLinkError(HostLinkErrorKind.loginFailed, appL10n.cloudErrSessionExpired, retryable: true));
+      return;
+    }
+    _muxRecovery.check(client, () => _statuses.add(status), () {
+      if (_closed || !identical(client, _client) || !_status.isConnected) return;
+      _needsRelogin = true;
+      unawaited(client.close().catchError((_) {}));
+      _lost(HostLinkError(HostLinkErrorKind.unreachable, appL10n.commonConnectionFailed, retryable: true));
+    }, force: force);
+  }
+
   void _watchMux(DshClient client) {
+    _muxRecovery.reset();
     unawaited(_muxSub?.cancel());
-    _muxSub = client.mux.states.listen((state) {
-      if (state == DshConnectionState.unauthorized && identical(client, _client)) {
-        _needsRelogin = true;
-        _lost(HostLinkError(HostLinkErrorKind.loginFailed, appL10n.cloudErrSessionExpired, retryable: true));
-      }
+    _muxSub = client.mux.states.listen((_) {
+      if (identical(client, _client)) _checkMux();
     });
   }
 
   void _lost(HostLinkError reason) {
     if (_closed || _recovery != null || _status.phase == HostLinkPhase.failed) return;
     if (_status.phase != HostLinkPhase.connected) return;
-    _client = null;
+    // Keep ownership until replacement is published, even after a 401.
+    _needsRelogin = true;
     unawaited(_recover(reason).then((_) {}, onError: (_) {}));
   }
 
@@ -284,7 +309,7 @@ class CloudHostLink implements HostLink {
     if (_closed) return;
     switch (_status.phase) {
       case HostLinkPhase.connected:
-        _client?.mux.reconnect();
+        _checkMux(force: true);
       case HostLinkPhase.reconnecting:
         _backoff.reset();
         _delay.skip();
@@ -297,7 +322,11 @@ class CloudHostLink implements HostLink {
 
   @override
   void retry() {
-    if (_closed || _status.isBusy && _status.phase != HostLinkPhase.reconnecting) return;
+    if (_closed || _status.phase == HostLinkPhase.connecting) return;
+    if (_status.isConnected) {
+      _checkMux(force: true);
+      return;
+    }
     if (_status.phase == HostLinkPhase.reconnecting) {
       _backoff.reset();
       _delay.skip();
@@ -315,6 +344,7 @@ class CloudHostLink implements HostLink {
     _closed = true;
     _delay.cancel();
     await _kickSub?.cancel();
+    _muxRecovery.reset();
     await _muxSub?.cancel();
     final client = _client;
     _client = null;
