@@ -1,5 +1,6 @@
 import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools } from './companion/owner-policy.js';
 import {isPreparationCwd} from './companion/proactive-preparation.js';
+import {parseScheduleDelivery,verifyScheduleDelivery} from './companion/control-schedule.js';
 import {ownerBudgetRoute} from './companion/owner-budget-route.js';
 import {includeVerification} from './companion/control-plan.js';
 // dsh-go-bridge, host half (docs/design/plugin-seams.md §5.2, §9.2).
@@ -31,7 +32,7 @@ import {includeBrowser} from './companion/control-browser.js';
 import { requestAdmission } from "./companion/request-admission.js";
 import { createUsage } from "./usage.js";
 import { createCompanionScreenLines } from "./companion/screen-lines.js";
-import { withRelationship } from './companion/owner-context.js';
+import { mountOwnerContext } from './companion/owner-context.js';
 import { createCompanionPromptContext, CHAT_PRESET, FULL_PRESET, contextId } from './companion/prompt-context.js';
 import { mountCompanionPhoneOwnership } from './companion/phone-ownership.js';
 import { createCompanionStore } from "./companion/store.js";
@@ -48,6 +49,7 @@ import { mountAgentHost } from './agents/remote.js';
 import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
 import { createControl } from './companion/control.js';
+import { createReviewRecovery } from './companion/review-recovery.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
 import { createZyLifeGenerator } from './zy-life/generator.js';
@@ -477,16 +479,43 @@ export function apply(ctx, config) {
   const companionScreenLines = createCompanionScreenLines({ ctx });
   ctx.provide('dshGoCompanionScreenLines', companionScreenLines);
   ctx.effect(() => () => companionScreenLines.dispose(), 'dsh-go-bridge: companion screen lines');
-  ctx.on('agent/pre-step', async ({ agent }, next) => {
+  const ownerContext=mountOwnerContext(ctx,ownerSettings);
+  ctx.on('agent/pre-step', async ({ agent,turn,signal }, next) => {
     let decision = await next();
     const preset = ctx.get('agentPresets')?.presetForSession(agent.session);
     if(!currentTasks&&preparationCwd(agent))return {kind:'reject'};
     if(preset==='dsh-go-companion'&&currentTasks?.preparationReportGate)decision=await currentTasks.preparationReportGate(agent,decision);
-    if (preset==='standard' && currentTasks?.prepareWork)
-      return withRelationship(await currentTasks.prepareWork(agent,decision),preset,ownerSettings,currentTasks.hasPlan?.(agent));
+    const nativeNoticeIds=d=>d?.kind==='enter'?(d.messages??[]).filter(m=>m.source?.kind==='plugin:dsh-go-bridge'&&m.source.plugin==='dsh-go-bridge'&&m.source.form==='notice'&&typeof m.id==='string').map(m=>m.id):[];
+    if (preset==='standard' && currentTasks?.prepareWork){
+      const prepared=await currentTasks.prepareWork(agent,decision);
+      // A1's true managed Work brief is a native plugin notice, not a
+      // human user message. Restore the current relationship/rules only for
+      // its exact durable original prompt anchor, never arbitrary notices.
+      let assigned=currentTasks.hasPlan?.(agent)===true;
+      const promptIds=nativeNoticeIds(prepared);
+      if(!assigned&&promptIds.length){
+        try{assigned=(await currentTasks.index.byNativeWorkPrompts(agent.id,promptIds)).length>0;}catch{}
+      }
+      return ownerContext.prepare(agent,turn,prepared,preset,{assigned,signal});
+    }
     const prepared = preset === 'dsh-go-companion' && ctx.get('zyControlPolicy')?.enabled
       ? await control.prepare(agent,decision) : decision;
-    return withRelationship(prepared,preset,ownerSettings);
+    let assigned=false;
+    if(preset==='dsh-go-companion'&&prepared?.kind==='enter'){
+      const ids=nativeNoticeIds(prepared).filter(id=>id.startsWith('zy-review-'));
+      // Managed natural result review is the exact in-process owner task,
+      // not a new input from the user or an independent permission grant.
+      if(ids.length)try{assigned=(await currentTasks?.index.byBudgetReviews(agent.id,ids)??[]).length>0;}catch{}
+      // Reuse actual owner-authorized native schedule delivery; never infer
+      // ownership from reminder-looking user/web text.
+      if(!assigned&&!prepared.messages.some(m=>m.source?.kind==='user')){
+        const occurrences=prepared.messages.flatMap(parseScheduleDelivery);
+        for(const e of occurrences){
+          try{if((await verifyScheduleDelivery(ctx.get('schedule'),e,agent.id,{signal,waitMs:250})).ok){assigned=true;break;}}catch{}
+        }
+      }
+    }
+    return ownerContext.prepare(agent,turn,prepared,preset,{assigned,signal});
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   let currentTasks;
@@ -524,6 +553,15 @@ export function apply(ctx, config) {
     if (isCompanion(agent)) companionPrompt.claim(agent, message, turn);
   });
   ctx.on('agent/inbox/discarded', ({ agent, message }) => companionPrompt.discard(agent, message));
+  const reviewRecovery = createReviewRecovery({
+    getTasks:()=>currentTasks,
+    isActiveChat:sid=>{
+      const agent=ctx.get('agents')?.get(sid);
+      return Boolean(agent&&ctx.get('agentPresets')?.presetForSession(agent.session)==='dsh-go-companion');
+    },
+    onError:()=>console.warn('zy-control: review unavailable'),
+  });
+  ctx.effect(()=>()=>reviewRecovery.dispose(),'dsh-go-bridge: scoped review recovery');
   const usage = createUsage();
   ctx.on('session/event', (session, event) => {
     usage.observe(event);
@@ -532,39 +570,20 @@ export function apply(ctx, config) {
       currentTasks?.finishPlan?.(session);
       control.end(session);
       companionPrompt.end(session);
-      if (currentTasks) {
-        setImmediate(() => {
-          if (ctx.get('zyControlPolicy')?.enabled)
-            currentTasks.onEnd(session.id).catch(() => console.warn('zy-control: review unavailable'));
-          // Confirm natural-report delivery against native Chat events (notice reviewId + assistant
-          // reply => review="delivered"); queued/unconfirmed rows are never re-queued blindly.
-          if (typeof currentTasks.reconcileChatReviews === 'function')
-            currentTasks.reconcileChatReviews(session.id).catch(() => {});
-          // Recovery path: retry review admission for research rows that never got a review state
-          // (e.g. Work finished while the original Chat agent was inactive); uses the same createReview.
-          if (typeof currentTasks.retryReviews === 'function')
-            currentTasks.retryReviews().catch(() => {});
-        });
-      }
+      const preset=ctx.get('agentPresets')?.presetForSession(session);
+      // Only exact native source sessions can need these reads. A Chat end
+      // reconciles its own notices & pending workers in one scoped pass; a
+      // native Work end reviews only associated tasks, never unrelated Chat.
+      if(preset==='dsh-go-companion')reviewRecovery.chat(session.id);
+      else if((preset==='standard'||preset==='zy-analysis')&&ctx.get('zyControlPolicy')?.enabled)
+        reviewRecovery.work(session.id);
     }
   });
-  // Recover the same native Chat's outstanding Work result when the host
-  // attaches its existing Agent (or it becomes idle). The owner need not send
-  // an extra message just to unstick a persisted review. Never activate a
-  // different session, change models or introduce another scheduler.
-  const reviewRecoveryQueued=new Set();
-  const scheduleReviewRecovery=(sid)=>{
-    if(typeof sid!=='string'||reviewRecoveryQueued.has(sid)||!currentTasks)return;
-    reviewRecoveryQueued.add(sid);
-    setImmediate(()=>{
-      reviewRecoveryQueued.delete(sid);
-      const agent=ctx.get('agents')?.get(sid);
-      if(!agent||ctx.get('agentPresets')?.presetForSession(agent.session)!=='dsh-go-companion')return;
-      currentTasks?.retryReviews?.(sid).catch(()=>{});
-    });
-  };
-  ctx.on('api-session/added',summary=>{if(summary?.agentAvailable)scheduleReviewRecovery(summary.sessionId);});
-  ctx.on('api-session/status',(sid,running)=>{if(running===false)scheduleReviewRecovery(sid);});
+  // The original Chat may attach or become idle after a worker ended while
+  // it was inactive; re-use the same coalesced scoped path. No global scan
+  // on arbitrary turns; the existing startup recovery remains global once.
+  ctx.on('api-session/added',summary=>{if(summary?.agentAvailable)reviewRecovery.chat(summary.sessionId);});
+  ctx.on('api-session/status',(sid,running)=>{if(running===false)reviewRecovery.chat(sid);});
   ctx.on('agent/disposed', ({ agent }) => companionPrompt.retire(agent));
   const companionSignals = createCompanionSignals(ctx);
   ctx.effect(() => () => companionSignals.dispose(), "dsh-go-bridge: companion signals");

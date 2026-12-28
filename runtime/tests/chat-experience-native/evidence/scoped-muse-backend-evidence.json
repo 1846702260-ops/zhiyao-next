@@ -1,0 +1,90 @@
+{
+  "workRoot": "[local evidence path]",
+  "dshPrefix": "[local evidence path]",
+  "startedAt": "2026-12-28T20:45:06.315Z",
+  "host": {
+    "url": "http://127.0.0.1:43895/?token=<redacted>",
+    "port": "43895"
+  },
+  "ok": true,
+  "checks": [
+    {
+      "name": "capabilities 含 muse-tasks",
+      "ok": true,
+      "detail": [
+        "work-model-selection",
+        "host-terminal",
+        "zy-control-v1"
+      ]
+    },
+    {
+      "name": "opt-in control capability",
+      "ok": true
+    },
+    {
+      "name": "unrestricted POST blocked",
+      "ok": true
+    },
+    {
+      "name": "isolated schedule off",
+      "ok": true
+    },
+    {
+      "name": "independent settings",
+      "ok": true
+    },
+    {
+      "name": "single conversion",
+      "ok": true
+    },
+    {
+      "name": "stop",
+      "ok": true
+    },
+    {
+      "name": "two original messages, two Work sessions",
+      "ok": true
+    },
+    {
+      "name": "file readback",
+      "ok": true
+    },
+    {
+      "name": "original native event",
+      "ok": true
+    },
+    {
+      "name": "file readback",
+      "ok": true
+    },
+    {
+      "name": "original native event",
+      "ok": true
+    },
+    {
+      "name": "persisted settings and stop",
+      "ok": true
+    },
+    {
+      "name": "same goal on retry",
+      "ok": true
+    },
+    {
+      "name": "cold native recovery before new prompt",
+      "ok": true
+    },
+    {
+      "name": "no new tasks after restart",
+      "ok": true
+    },
+    {
+      "name": "original cursor and payload",
+      "ok": true
+    },
+    {
+      "name": "original cursor and payload",
+      "ok": true
+    }
+  ],
+  "finishedAt": "2026-12-28T20:45:23.776Z"
+}

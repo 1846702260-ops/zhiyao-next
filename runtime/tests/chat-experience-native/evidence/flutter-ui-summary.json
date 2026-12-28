@@ -1,0 +1,27 @@
+{
+  "base": "b26061e6c00901ea36b7c407d93aba5ad3657c32",
+  "baseline": [
+    "CHAT_EXPERIENCE_METRICS updates=60 history=300 item_reads=19986 event_reads=19800 task_list_calls=18",
+    "CHAT_EXPERIENCE_NATIVE_METRICS chunks=40 durable=300 message_builds=748 old_message_builds=704 task_list_calls=10"
+  ],
+  "final": [
+    "CHAT_EXPERIENCE_METRICS updates=60 history=300 item_reads=18180 event_reads=18000 task_list_calls=12",
+    "CHAT_EXPERIENCE_NATIVE_METRICS chunks=40 durable=300 message_builds=40 old_message_builds=0 task_list_calls=2"
+  ],
+  "finalWidget": [
+    "+62: All tests passed!"
+  ],
+  "dart": "No issues found!",
+  "scope": "Synthetic widget work counts only; native projection is real dsh_client ChatTranscript; not iPhone device FPS or real model latency. Generic event source deliberately retains conservative scanning. No production/paid calls.",
+  "fileSha256": {
+    "app/lib/ui/companion/muse_chat.dart": "e876fe2f0305a5508010b9fd14e6e0efbe0ed2294667ccefc3f4b7ea2fe9a6af",
+    "app/test/companion/chat_experience_performance_test.dart": "4cd09109053e07d95ec618aeffe0844bf89d071e639fe7654c04f42edb1833a5",
+    "app/lib/ui/companion/muse_receipt_projection.dart": "90cb04f1b814050e7c44231fb870374d567863721b982ce6a82858880c0c1384",
+    "app/lib/companion/companion_reply.dart": "34a7c7a686e3a90f4013ca4cf633f9439343e369c91fad30c4a2542fde99556a",
+    "app/test/companion/muse_core_b_dispatch_test.dart": "1e37e780f7638ad661070f418af7291f3638adb8b1f81bbd0cbb1ab92dc303b8",
+    "app/test/companion/muse_receipt_projection_test.dart": "13fd6459f26354c79e4c82c1e2418ee3506b1b345bfd76e6d01660a58810e7a2",
+    "app/test/companion/muse_chat_session_test.dart": "f85c282206b42bbffa94e8113e6a6a6b90dfcf32e62da3ded45d0dad941f05d1",
+    "app/test/companion/companion_reply_test.dart": "75758b0c8399e86536dc63fe2a1e7f5046576eb7bfa1b833c486ad532d38089a",
+    "app/test/companion/muse_test.dart": "eb0e4fa0e11ef9bb25257b8a89df05cbc94888adb530afebbff5b7fee82df798"
+  }
+}
