@@ -16,6 +16,7 @@ const state = {
   memory: { loaded: false, offset: 0, query: '', listData: null, loadingList: false, error: null },
   tasks: { offset: 0, limit: 10 },
   backup: { result: null },
+  ownerBudgetRequests: new Map(),
 };
 
 const modal = document.getElementById('modal');
@@ -161,7 +162,7 @@ async function runAction(button, action, payload = {}, options = {}) {
     if (!ok) return null;
   }
   if (button) { button.dataset.pending = '1'; button.disabled = true; }
-  const requestId = `${action.replace(/[^a-zA-Z0-9]/g, '-')}-${crypto.randomUUID().replace(/-/g, '')}`.slice(0, 120);
+  const requestId = options.requestId ?? `${action.replace(/[^a-zA-Z0-9]/g, '-')}-${crypto.randomUUID().replace(/-/g, '')}`.slice(0, 120);
   try {
     const result = await api('/zy-admin/api/actions', {
       method: 'POST',
@@ -172,6 +173,7 @@ async function runAction(button, action, payload = {}, options = {}) {
     return result;
   } catch (error) {
     toast(`${error.code ? `${error.code}：` : ''}${error.message}`, true);
+    options.onError?.(error);
     return null;
   } finally {
     if (button) { delete button.dataset.pending; button.disabled = false; }
@@ -383,6 +385,147 @@ function renderBackgroundControls(bg) {
   h('p', { class: 'source' }, '来源：GET /dsh-go/v1/zy/schedule；PUT with growthModelSelection / budget；状态来自宿主原生 growthModelStatus'));
 }
 
+const budgetPurposeLabels = {'work':'首次自主 Work','work-fallback':'Work 失败后的备选','growth':'后台成长'};
+const budgetGrantLabels = {approved:'已授权',revoked:'已撤销',expired:'已过期'};
+function runBudgetAction(button,action,payload,options){
+  // Retrying an uncertain request in this view reuses the same durable
+  // idempotency key. Refreshing reads the authoritative revision and grants.
+  const key=JSON.stringify({action,payload});
+  let requestId=state.ownerBudgetRequests.get(key);
+  if(!requestId){
+    if(state.ownerBudgetRequests.size>=50)state.ownerBudgetRequests.clear();
+    requestId=`owner-budget-${crypto.randomUUID().replace(/-/g,'')}`;
+    state.ownerBudgetRequests.set(key,requestId);
+  }
+  return runAction(button,action,payload,{...options,requestId,
+    onSuccess:result=>{
+      state.ownerBudgetRequests.delete(key);
+      toast(action==='owner-budget.revoke'?'原生授权已撤销并回读':'原生授权已保存并回读');
+      loadSection('models',{silent:true});
+    },
+    onError:error=>{
+      if(error.status&&error.status<500&&error.code!=='outcome-unknown'){
+        state.ownerBudgetRequests.delete(key);
+      }
+      if(error.code==='version-conflict')loadSection('models',{silent:true});
+    },
+  });
+}
+
+function renderOwnerBudget(value){
+  if(value?.available!==true)return card('自主模型费用授权',{
+    hint:'原生授权尚未接通；旧宿主可以继续使用现有模型与用量管理。',
+    badgeNode:badge('unknown','不可用'),
+  },emptyBox('宿主未提供此原生授权服务，不显示或保存虚构额度。'));
+  const legacy=value.legacy;
+  const catalog=value.catalog??{};
+  const grantProviders=(catalog.providers??[]).map(p=>({...p,models:p.models.filter(m=>p.provider!==legacy?.provider||m!==legacy?.model)})).filter(p=>p.models.length);
+  const provider=h('select',{'aria-label':'授权模型服务商',id:'owner-budget-provider'},
+    h('option',{value:''},'选择已配置服务商…'),
+    ...grantProviders.map(p=>h('option',{value:p.provider},p.provider)));
+  const model=h('select',{'aria-label':'授权模型',id:'owner-budget-model'},h('option',{value:''},'先选择服务商'));
+  const reasoning=h('select',{'aria-label':'授权推理强度',id:'owner-budget-reasoning'},h('option',{value:''},'先选择模型'));
+  model.disabled=true;reasoning.disabled=true;
+  let details=null,detailSeq=0;
+  const resetDetails=message=>{
+    detailSeq++;details=null;reasoning.disabled=true;
+    reasoning.replaceChildren(h('option',{value:''},message));
+    grant.disabled=true;
+  };
+  provider.addEventListener('change',()=>{
+    resetDetails('先选择模型');
+    const selected=grantProviders.find(p=>p.provider===provider.value);
+    model.replaceChildren(h('option',{value:''},'选择已配置模型…'),
+      ...(selected?.models??[]).map(id=>h('option',{value:id},id)));
+    model.disabled=!selected;
+  });
+  model.addEventListener('change',async()=>{
+    resetDetails('正在核对原生模型…');
+    const seq=detailSeq,p=provider.value,m=model.value;
+    if(!p||!m)return;
+    try{
+      const query=new URLSearchParams({budgetDetails:'1',provider:p,model:m});
+      const result=await api(`/zy-admin/api/models?${query}`);
+      if(seq!==detailSeq||p!==provider.value||m!==model.value||!model.isConnected)return;
+      const got=result?.data?.ownerBudgetModelDetails;
+      if(got?.available!==true||got.provider!==p||got.model!==m||!Array.isArray(got.efforts))throw Error('原生模型详情不可用');
+      details=got;
+      reasoning.replaceChildren(h('option',{value:''},got.efforts.length?'选择实际推理强度…':'原生默认（无可选强度）'),
+        ...got.efforts.map(id=>h('option',{value:id},id)));
+      reasoning.disabled=got.efforts.length===0;
+      grant.disabled=got.efforts.length>0;
+    }catch{
+      if(seq===detailSeq&&model.isConnected)resetDetails('原生模型详情不可用');
+    }
+  });
+  reasoning.addEventListener('change',()=>{grant.disabled=!details||!details.efforts.includes(reasoning.value);});
+  const purpose=h('select',{'aria-label':'授权用途',id:'owner-budget-purpose'},
+    h('option',{value:''},'选择单一用途…'),...Object.entries(budgetPurposeLabels).map(([k,v])=>h('option',{value:k},v)));
+  const calls=h('input',{type:'number',min:'1',max:'100',step:'1','aria-label':'授权每日调用次数',id:'owner-budget-calls'});
+  const days=h('input',{type:'number',min:'1',max:'30',step:'1','aria-label':'授权有效天数',id:'owner-budget-days'});
+  const cap=h('input',{type:'checkbox',id:'owner-budget-provider-cap','aria-label':'我已在服务商侧核对独立费用上限'});
+  const grant=h('button',{type:'button',class:'btn btn-primary',id:'owner-budget-grant'},'确认费用授权');
+  grant.disabled=true;
+  grant.addEventListener('click',()=>{
+    const selection={provider:provider.value,model:model.value,...(reasoning.value?{reasoningEffort:reasoning.value}:{})};
+    const maxCallsPerDay=Number(calls.value),expiresInDays=Number(days.value);
+    if(!grantProviders.some(p=>p.provider===selection.provider&&p.models.includes(selection.model))||
+      !details?.available||details.provider!==selection.provider||details.model!==selection.model||
+      (details.efforts.length>0&&!details.efforts.includes(selection.reasoningEffort))||
+      !Object.hasOwn(budgetPurposeLabels,purpose.value)){
+      toast('请选择原生目录中的服务商、模型和独立用途',true);return;
+    }
+    if(!Number.isInteger(maxCallsPerDay)||maxCallsPerDay<1||maxCallsPerDay>100||
+       !Number.isInteger(expiresInDays)||expiresInDays<1||expiresInDays>30){
+      toast('每日调用次数须为 1–100，有效期须为 1–30 天',true);return;
+    }
+    if(!cap.checked){toast('请先核对服务商侧独立费用上限并明确确认',true);return;}
+    const payload={expectedRevision:value.revision,selection,purpose:purpose.value,maxCallsPerDay,expiresInDays,confirmProviderCap:true,confirm:true};
+    runBudgetAction(grant,'owner-budget.grant',payload,{
+      confirmTitle:'确认有费用的模型授权',
+      confirmText:`授权 ${selection.provider}/${selection.model}${selection.reasoningEffort?'（'+selection.reasoningEffort+'）':''} 用于${budgetPurposeLabels[purpose.value]}，每日最多 ${maxCallsPerDay} 次，有效 ${expiresInDays} 天。你已自行核对服务商侧独立费用上限；知遥未核实服务商余额，此模型不是免费模型。保存不改变手动 Chat/Work、后台成长或 MemOS 的选模。是否确认？`,
+      confirmLabel:'授权（可能产生费用）',
+    });
+  });
+  const cards=(value.grants??[]).map(g=>{
+    const revoke=h('button',{type:'button',class:'btn btn-danger','data-owner-budget-revoke':g.id},'撤销授权');
+    revoke.addEventListener('click',()=>runBudgetAction(revoke,'owner-budget.revoke',{
+      expectedRevision:value.revision,grantId:g.id,confirm:true},{
+      confirmText:`撤销 ${g.selection.provider}/${g.selection.model} 的${budgetPurposeLabels[g.purpose]}授权？保存后不再允许新的对应自动调用，不会改变你的手动选模或其他用途授权。`,
+      confirmLabel:'撤销授权',danger:true,
+    }));
+    return h('li',{class:'item'},
+      h('div',{class:'item-head'},h('h4',{},`${g.selection.provider} / ${g.selection.model}`),
+        badge(g.status==='approved'?'ok':'muted',budgetGrantLabels[g.status]??g.status)),
+      kv([['用途',budgetPurposeLabels[g.purpose]],['推理强度',g.selection.reasoningEffort??'默认'],
+        [`今日原生调用计数${value.dayTimeZone?'（'+value.dayTimeZone+'）':''}`,`${g.callsToday} / ${g.maxCallsPerDay}`],['到期时间',fmtTime(g.expiresAt)],
+        ['费用','主人已批准的计费模型（非免费；服务商余额未核实）']]),
+      g.status==='approved'?h('div',{class:'row'},revoke):null);
+  });
+  return card('自主模型费用授权（原生）',{
+    hint:'原生目录可见不等于费用已获批准。各用途独立授权；每日调用计数不是金额或服务商余额。',
+    badgeNode:badge(value.stopped?'warn':'ok',value.stopped?'原生已停止':'原生授权服务可用'),
+  },
+    kv([['原生授权版本',value.revision],['现有固定路线',legacy?`${legacy.provider} / ${legacy.model}`:'—'],
+      ['固定路线费用分类','历史计费路线（非免费；服务商余额未核实）']]),
+    catalog.available!==true?emptyBox('当前宿主模型目录不可读，不能新建费用授权；已有授权仍可撤销。'):grantProviders.length===0?emptyBox('原生目录没有其他可授权模型。现有固定路线保持不变。'):h('div',{class:'stack'},
+      h('p',{class:'hint'},'可选模型及推理强度仅来自宿主原生已配置目录，未调用模型；按原生实际能力选择。'),
+      catalog.partial?h('p',{class:'hint'},'部分服务商目录暂不可读，仅显示已取得的原生模型。'):null,
+      h('div',{class:'field-row'},
+        h('label',{class:'field'},h('span',{},'服务商（实际已配置）'),provider),
+        h('label',{class:'field'},h('span',{},'模型（尚不表示批准费用）'),model),
+        h('label',{class:'field'},h('span',{},'原生推理强度'),reasoning),
+        h('label',{class:'field'},h('span',{},'授权用途'),purpose)),
+      h('div',{class:'field-row'},
+        h('label',{class:'field'},h('span',{},'每日调用上限（1–100）'),calls),
+        h('label',{class:'field'},h('span',{},'有效天数（1–30）'),days)),
+      h('label',{class:'row'},cap,'我已在服务商侧设置并核对独立费用上限，明确承担该授权可能产生的费用。'),
+      h('div',{class:'row'},grant)),
+    h('h4',{},'当前原生授权记录'),
+    cards.length?h('ul',{class:'list'},...cards):emptyBox('没有自主模型费用授权。目录可见的模型尚未获得费用批准。'),
+    h('p',{class:'source'},'来源：宿主原生 GET/POST /dsh-go/v1/owner-budget；写入使用版本比较及回读。'));
+}
+
 function renderModels(envelope) {
   if (!envelope?.data) return [errorsBox(envelope?.errors), emptyBox('模型与用量数据不可用')];
   const { defaults, usage } = envelope.data;
@@ -402,6 +545,7 @@ function renderModels(envelope) {
         ['状态原因', defaults?.background?.status?.reason ?? null],
         ['调度模式', defaults?.background?.mode ?? '—'],
       ]))));
+  nodes.push(renderOwnerBudget(envelope.data.ownerBudget));
   nodes.push(renderBackgroundControls(defaults?.background ?? {}));
   const work = defaults?.work ?? {};
   nodes.push(card('Work 实际使用模型', { hint: work.scope ?? '' },

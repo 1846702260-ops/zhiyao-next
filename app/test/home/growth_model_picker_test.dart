@@ -7,6 +7,7 @@ import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/read_list_cache.dart';
 import 'package:dsh_app/state/read_list_identity.dart';
 import 'package:dsh_app/ui/home/feed_page.dart';
+import 'package:dsh_app/ui/features/owner_model_budget_page.dart';
 import 'package:dsh_app/ui/home/feed_settings.dart';
 import 'package:dsh_app/ui/home/goals_page.dart';
 import 'package:dsh_app/ui/home/ideas_page.dart';
@@ -95,6 +96,15 @@ Future<void> _capture(WidgetTester tester, String label) async {
 }
 
 Iterable<ZyCall> _puts(FakeZyHost host) => host.calls.where((c) => c.method == 'PUT' && c.path.endsWith('/schedule'));
+class _UnauthorizedGrowthApi extends ZyLifeApi {
+  const _UnauthorizedGrowthApi(super.client);
+  @override
+  Future<Map<String,Object?>> schedule({String? action, Map<String,Object?>? patch}) async {
+    final result=await super.schedule(action:action,patch:patch);
+    return {...result,'growthModelStatus':{...result['growthModelStatus'] as Map,'automationAuthorized':false}};
+  }
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   setUpAll(loadTestFonts);
@@ -151,6 +161,32 @@ void main() {
     await _tapVisible(tester, find.byKey(_saveKey));
     expect(_puts(host).last.body!.containsKey('growthModelSelection'), isTrue);
     expect(host.growthSchedule['growthModelSelection'], isNull);
+  });
+
+  testWidgets('configured but unauthorized growth model offers owner budget link without saving the growth draft', (tester) async {
+    final host=await FakeZyHost.inMemory();addTearDown(host.close);
+    host.growthSchedule['growthModelSelection']=_selected.toJson();
+    usePhoneView(tester);
+    await tester.pumpWidget(testApp(FeedSettings(api:_UnauthorizedGrowthApi(host.client)),overrides:_overrides(host)));
+    await _settle(tester);
+    final link=find.byKey(const ValueKey('growth-model-purpose-authorization'));
+    expect(find.text('后台模型已配置，但未批准后台用途'),findsOneWidget);
+    await _tapVisible(tester,find.text('关闭'));
+    await _tapVisible(tester,find.text('节省').last);
+    await tester.fling(find.byType(Scrollable).first,const Offset(0,1500),2200);
+    await _settle(tester);
+    await _tapVisible(tester,link);
+    expect(find.byType(OwnerModelBudgetPage),findsOneWidget);
+    expect(_puts(host),isEmpty);
+    Navigator.of(tester.element(find.byType(OwnerModelBudgetPage))).pop();
+    await _settle(tester);
+    // The form remained mounted behind the owner budget route. Reveal the
+    // stored draft rather than relying on a lazy ListView row being on screen.
+    await tester.scrollUntilVisible(find.text('节省'),160,scrollable:find.byType(Scrollable).first);
+    expect(find.text('节省'),findsOneWidget);
+    expect(host.growthSchedule['mode'],'off');
+    expect(_puts(host),isEmpty);
+    expect(host.growthSchedule['growthModelSelection'],_selected.toJson());
   });
 
   testWidgets('missing persisted route stays visibly selected but is never replaced by default', (tester) async {

@@ -1,3 +1,4 @@
+import { OWNER_BUDGET_PATH, OWNER_BUDGET_ACTIONS, OWNER_BUDGET_GRANT, OWNER_BUDGET_REVOKE, readOwnerBudget, normalizeOwnerBudgetInput, listedBudgetSelection, ownerBudgetPlan, reconcileOwnerBudget } from './owner-budget.js';
 import { readOwnerPolicy, publicOwnerPolicy, normalizeOwnerPolicyInput, ownerPolicyValue, OWNER_POLICY_PATH } from './owner-policy.js';
 import { LEARNING_ACTION, readMemoryLearning, memoryLearningVersion, memoryLearningPlan, validLearningRequest } from './memory-learning.js';
 import { randomBytes } from 'node:crypto';
@@ -23,6 +24,7 @@ export const ACTIONS = Object.freeze([
   LEARNING_ACTION,
   'settings.update',
   'policy.update',
+  ...OWNER_BUDGET_ACTIONS,
   'backup.create',
   'backup.verify',
   'backup.restore-preflight',
@@ -134,6 +136,8 @@ function safeResult(action, readback = {}) {
     case 'memory.delete': return { id: readback.id, deleted: true, readback: { status: 404 }, verified: readback.verified === true };
     case LEARNING_ACTION: return { version: readback.version, configurationSaved: true, restartRequired: true, verified: readback.verified === true };
     case 'policy.update': return { revision: readback.revision, verified: readback.verified === true };
+    case OWNER_BUDGET_GRANT:
+    case OWNER_BUDGET_REVOKE: return {revision:readback.revision,grantId:readback.grantId,status:readback.status,verified:readback.verified===true};
     case 'settings.update': return { ns: readback.ns, revision: readback.revision, verified: readback.verified === true };
     case 'task.cancel': return { task: readback.task, cancelRequested: true, verified: readback.verified === true };
     default: return { verified: readback?.verified === true };
@@ -154,6 +158,7 @@ function storeFailure(error) {
 export async function runAction(ctx, body) {
   const action = body.action;
   if (typeof action !== 'string' || !ACTIONS.includes(action)) return fail(400, 'unknown-action', '不允许的动作');
+  if (OWNER_BUDGET_ACTIONS.includes(action) && !normalizeOwnerBudgetInput(body)) return fail(400,'invalid-owner-budget','模型授权需要明确确认、有效期、调用上限、批准用途及原生模型；不接受凭据或额外字段');
   if (action===LEARNING_ACTION && !validLearningRequest(body)) return fail(400,'invalid-learning-settings','只允许明确确认的模式、独立模型及安全连接参数；不接收密钥或任意配置字段');
   const requestId = body.requestId ?? ctx.req.headers['idempotency-key'];
   if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) return fail(400, 'invalid-request-id', 'requestId 必填（8–128 位 A-Za-z0-9_-）');
@@ -330,6 +335,10 @@ async function reconcileAction(ctx, action, entry) {
       if(version===plan.targetHash)return {kind:'done',result:{version,configurationSaved:true,restartRequired:true,verified:true}};
       if(version===plan.baseHash)return {kind:'retry'};
       return {kind:'unknown'};
+    }
+    if (OWNER_BUDGET_ACTIONS.includes(action)) {
+      const read=await readOwnerBudget(ctx);
+      return read.ok?reconcileOwnerBudget(plan,read.budget):{kind:'unknown'};
     }
     if (action === 'policy.update') {
       if (!Number.isSafeInteger(plan.expectedRevision) || !plan.targetHash || !plan.baseHash) return { kind: 'unknown' };
@@ -698,6 +707,38 @@ async function executeAction(ctx, action, body, state) {
     const after=await readMemoryLearning(ctx);
     if(!after.ok||memoryLearningVersion(after.setting)!==plan.target)return fail(502,'memory-config-readback-unknown','已请求原生保存，但读回不一致；请核对原生设置');
     return ok({version:plan.target,configurationSaved:true,restartRequired:true,verified:true,value:after.public});
+  }
+
+  if (OWNER_BUDGET_ACTIONS.includes(action)) {
+    const payload=normalizeOwnerBudgetInput(body);
+    if(!payload)return fail(400,'invalid-owner-budget','模型授权输入无效');
+    const before=await readOwnerBudget(ctx);
+    if(!before.ok)return fail(503,'owner-budget-unavailable','宿主尚未提供原生模型费用授权，未修改');
+    if(before.budget.revision!==payload.revision)return fail(409,'version-conflict','模型授权已变化，请刷新');
+    if(payload.action==='grant'){
+      if(payload.selection.provider===before.budget.legacy.provider&&payload.selection.model===before.budget.legacy.model)
+        return fail(400,'legacy-route-unchanged','现有固定计费路线保持不变，不另建同一路线授权');
+      const listed=await listedBudgetSelection(ctx,payload.selection);
+      if(!listed.ok)return listed.unavailable
+        ?fail(503,'model-catalog-unavailable','宿主模型目录不可用，未授权')
+        :fail(400,'model-not-configured','只能授权真实原生目录里的已配置模型及有效推理强度');
+    }else if(!before.budget.grants.some(g=>g.id===payload.grantId&&g.status==='approved')){
+      return fail(400,'grant-not-active','该授权不存在或已撤销/过期，请刷新');
+    }
+    const plan=ownerBudgetPlan(payload,before.budget);
+    await state.setPlan(plan);
+    let response;
+    try{response=await ctx.bridge.post(OWNER_BUDGET_PATH,payload,{timeoutMs:8000});}
+    catch{return fail(502,'owner-budget-result-unknown','原生授权结果未知，请用同一 requestId 核对，勿重复授权');}
+    if(response.status===409)return response.data?.error==='model-unavailable'
+      ?fail(409,'model-unavailable','原生模型当前不能解析为可用配置，未授权')
+      :fail(409,'version-conflict','模型授权已变化，请刷新');
+    if(response.status===400)return fail(400,'owner-budget-rejected','原生授权服务拒绝了该输入');
+    if(response.status!==200)return fail(502,'owner-budget-result-unknown','原生授权结果未知，请刷新并核对');
+    const after=await readOwnerBudget(ctx);
+    const verified=after.ok?reconcileOwnerBudget(plan,after.budget):{kind:'unknown'};
+    if(verified.kind!=='done')return fail(502,'owner-budget-readback-unknown','原生写入后未能确认回读，请用同一请求核对');
+    return ok({...verified.result,value:after.budget});
   }
 
   if (action === 'policy.update') {

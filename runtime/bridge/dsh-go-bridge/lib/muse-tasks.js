@@ -14,7 +14,7 @@ import {reviewReply} from './companion/control-work.js';
 //   POST /dsh-go/v1/muse/tasks            提交（幂等：requestId + chat 作用域）
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
-import {selectAnalysis,applyApprovedSelection} from './companion/control-model.js';
+import {selectAnalysis,applyApprovedSelection,routeAllowsSelection} from './companion/control-model.js';
 import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {bindRecoveryAuthorization,nativeFailureProof,ownerProof,alternativeSelections,recoveryRequestId} from './companion/control-recovery.js';
@@ -423,6 +423,11 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
       const found = doc.tasks.find((task) => task.taskId === taskId);
       return found === undefined ? undefined : structuredClone(found);
     },
+    async byBudgetWorkSession(sessionId) {
+      const doc=await ensure();
+      const found=doc.tasks.find(task=>task.work?.sessionId===sessionId&&task.budgetGrant);
+      return found===undefined?undefined:structuredClone(found);
+    },
     /** 串行化写入：fn 拿到最新文档的可变副本，返回值随之写回。 */
     mutate(fn) {
       const run = chain.then(async () => {
@@ -726,6 +731,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       status: derived.status,
       outcome: derived.outcome,
       detail: derived.detail,
+      ...(derived.budgetDenial?{budgetDenial:derived.budgetDenial}:{}),
       pendingInput: derived.pendingInput,
       native: derived.native,
       receipt: derived.receipt === null ? null : {
@@ -798,6 +804,19 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         liveViewCache.set(entry.taskId, { key: cacheKey, derived });
       }
     }
+    // Explain a native UNKNOWN failure only when the same budget authority
+    // recorded an exact request/session denial before a real provider send.
+    // A later change of a grant alone is not evidence of an earlier failure.
+    if(derived.status==='failed'&&entry.budgetGrant){
+      try{
+        const budget=webCtx.get('zyResearchBudget');
+        const denial=typeof budget?.denial==='function'?await budget.denial(entry.requestId,entry.work.sessionId):null;
+        const reasons={'grant-revoked':'主人已撤回该用途模型授权','grant-expired':'模型授权已过有效期','daily-limit':'已达到该模型该用途每日调用次数','stopped':'紧急停止或预算服务不可用','selection-mismatch':'实际选模与主人批准的模型或档位不一致','binding-unverified':'原生工作授权绑定无法核实'};
+        if(denial&&typeof reasons[denial.code]==='string'&&Number.isFinite(denial.at)&&denial.at>=entry.createdAtMs&&denial.at<=now()){
+          derived={...derived,budgetDenial:{code:denial.code,at:denial.at},detail:reasons[denial.code]+'，该次后续模型请求未发送。此前已开始的调用不会被撤回。'};
+        }
+      }catch{/* native outcome remains the truth if audit unavailable */}
+    }
     // 惰性把最后观察到的状态写回索引（只更新既有行，不改语义）。受控任务的 stateSeq 覆盖
     // 真实 native live 状态/终态迁移（running/completed/failed）；等待写入以返回一致序号。
     if (entry.lastStatus !== derived.status || entry.lastOutcome !== derived.outcome) {
@@ -842,12 +861,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return { snap, maxTasks };
   }
 
-  async function approvedRoutesForTask(requestId) {
+  async function approvedRoutesForTask(requestId,context={purpose:'work'}) {
     const budget = webCtx.get('zyResearchBudget');
     if (typeof budget?.routes !== 'function') {
       throw new MuseTaskError(409, 'muse/model-not-authorized', '宿主未提供已授权模型路线，未发起请求');
     }
-    const routes = await budget.routes(requestId);
+    const routes = await budget.routes(requestId,context);
     if (!Array.isArray(routes) || routes.length === 0) {
       throw new MuseTaskError(409, 'muse/model-not-authorized', '宿主没有已授权的分析模型路线，未发起请求');
     }
@@ -860,7 +879,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if (!route) {
       throw new MuseTaskError(409, 'muse/model-not-authorized', '后台模型不在已授权路线中（或授权已撤销），未发起请求');
     }
-    if (selection.reasoningEffort !== undefined && !route.efforts.includes(selection.reasoningEffort) && !route.efforts.includes('default')) {
+    if(!routeAllowsSelection(route,selection)) {
       throw new MuseTaskError(409, 'muse/model-not-authorized', '所选推理强度未获授权，未发起请求');
     }
     return route;
@@ -966,13 +985,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     let plannedSelection = null;
     if ((input.research || input.standardWork) && snapshotInfo) {
       // Validate the trusted growth snapshot BEFORE creating a Work session or any model request.
-      routes = await approvedRoutesForTask(input.requestId);
+      routes = await approvedRoutesForTask(input.requestId,{purpose:'growth'});
       routeCoversSelection(routes, snapshotInfo.snap.selection);
       await assertSnapshotCapacity(snapshotInfo, key);
       plannedSelection = { ...snapshotInfo.snap.selection };
     }
     if(recovery){
-      routes=await approvedRoutesForTask(input.requestId);
+      routes=await approvedRoutesForTask(input.requestId,{purpose:'work-fallback',parentRequestId:recovery.parentRequestId});
       routeCoversSelection(routes,recovery.selection);
       plannedSelection={...recovery.selection};
     }
@@ -992,7 +1011,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
     } else if (input.research && webCtx.get('zyControlPolicy')?.enabled) {
       const {agent} = await controller().resolveAgent(workSessionId);
-      const budgetRoutes = await webCtx.get('zyResearchBudget').routes(input.requestId);
+      const budgetRoutes = await webCtx.get('zyResearchBudget').routes(input.requestId,{purpose:'work'});
       selection = await selectAnalysis(agent, budgetRoutes, input.depth);
     }
     let permission;
@@ -1012,14 +1031,24 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         }
       } else {
         selection=agent.model.current();
-        const currentRoutes=await webCtx.get('zyResearchBudget').routes(input.requestId);
-        if (!selection || !currentRoutes.some(r=>(r.free===true||r.meteredGrant===true) &&
-          r.provider===selection.provider && r.model===selection.model &&
-          r.efforts?.some(e=>e==='default'||e===selection.reasoningEffort)))
+        const currentRoutes=await webCtx.get('zyResearchBudget').routes(input.requestId,{purpose:'work'});
+        if(!selection||!currentRoutes.some(r=>routeAllowsSelection(r,selection)))
           throw Error('Work model not authorized');
       }
     }
     const recoveryAuth=bindRecoveryAuthorization(input.recoveryAuthorization,intentInfo,input.goal);
+    const taskBudget=webCtx.get('zyResearchBudget');
+    const budgetPurpose=recovery?'work-fallback':snapshotInfo?'growth':'work';
+    const budgetContext={purpose:budgetPurpose,...(recovery?{parentRequestId:recovery.parentRequestId}:{})};
+    // Keep only the approved grant's identity on the existing task row. The
+    // single budget service owns all counters/grants; this association lets
+    // it recognize a resumed controlled worker even if its binding is missing.
+    let budgetGrant=null;
+    if((input.standardWork||input.research)&&selection&&typeof taskBudget?.bindSession==='function'){
+      const current=await taskBudget.routes(input.requestId,budgetContext);
+      const route=current?.find(r=>routeAllowsSelection(r,selection));
+      if(route?.grantId)budgetGrant={id:route.grantId,purpose:budgetPurpose,promptRequestId};
+    }
     const timestamp = now();
     if(input.plan?.steps.some(s=>s.proof==='browser')){
       if(!getBrowser()?.supports(input.plan.urls) ||
@@ -1040,6 +1069,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       ...(input.standardWork && snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {}),
       ...(recoveryAuth&&!recovery?{recoveryAuthorization:recoveryAuth}:{}),
       ...(recovery?{recoveryParentTaskId:recovery.taskId,recoveryInitialFailure:recovery.code}:{}),
+      ...(budgetGrant?{budgetGrant}:{}),
       ...(input.research?{depth:input.depth??'normal'}:{}),
       goal: input.goal,
       title: input.title ?? defaultTitle(input.goal),
@@ -1074,6 +1104,14 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       await index.mutate(doc=>{const t=doc.tasks.find(t=>t.key===key); if(t){t.phase='submit_failed'; bumpStateSeq(t);}});
       if(recovery)throw new MuseTaskError(409,'muse/recovery-cancelled','主人授权或原任务已变，未提交备选。');
       throw Error('cancelled');
+    }
+    if((input.standardWork||input.research)&&typeof taskBudget?.bindSession==='function'){
+      const bound=await taskBudget.bindSession({requestId:input.requestId,sessionId:workSessionId,promptRequestId,selection,purpose:budgetPurpose,
+        ...(recovery?{parentRequestId:recovery.parentRequestId}:{})});
+      if(bound!==true){
+        await index.mutate(doc=>{const t=doc.tasks.find(t=>t.key===key);if(t){t.phase='submit_failed';bumpStateSeq(t);}});
+        throw new MuseTaskError(409,'muse/model-not-authorized','当前模型未获该用途授权或已撤回，未提交工作。');
+      }
     }
     await submitPrompt(entry);
     const updated = await index.get(key);
@@ -1251,7 +1289,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         // Trusted in-process growth snapshot: validate BEFORE busy-check, reserve or task creation.
         try {
           const snapshotInfo = taskModelSnapshotOf(input);
-          const routes = await approvedRoutesForTask(input.requestId);
+          const routes = await approvedRoutesForTask(input.requestId,{purpose:'growth'});
           routeCoversSelection(routes, snapshotInfo.snap.selection);
           await assertSnapshotCapacity(snapshotInfo, key);
         } catch (error) {
@@ -1261,7 +1299,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
       const cwd=owner.session.header?.cwd;
       if (!cwd || webCtx.get('agents')?.get(input.chat.sessionId)!==owner) return '原 Chat 工作区不可用，未提交。';
-      if (signal.aborted || await reserve(input.requestId)!==true || signal.aborted)
+      if (signal.aborted || await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:{})})!==true || signal.aborted)
         return '未获可用预算或已取消，未提交。';
       const {entry}=await submitNew({...input,work:{cwd},standardWork:true,signal,owner},key);
       const acceptedRow = (await index.byId(entry.taskId)) ?? entry;
@@ -1289,7 +1327,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if (input.taskModel) {
         // Trusted in-process growth snapshot: reject clearly before any admission reserve or model request.
         const snapshotInfo = taskModelSnapshotOf(input);
-        const routes = await approvedRoutesForTask(input.requestId);
+        const routes = await approvedRoutesForTask(input.requestId,{purpose:'growth'});
         routeCoversSelection(routes, snapshotInfo.snap.selection);
         await assertSnapshotCapacity(snapshotInfo, key);
       }
@@ -1301,7 +1339,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         return '已收到该任务，不重复执行。';
       }
       if(replayedScheduleDelivery(entries,input))return scheduledReplay();
-      const admitted = await reserve(input.requestId);
+      const admitted = await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:{})});
       if (admitted !== true) {
         return (admitted && typeof admitted === 'object' && typeof admitted.reason === 'string')
           ? admitted.reason : '没有可用额度，未委派。';
@@ -1330,7 +1368,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if(signal?.aborted||chatState?.pendingInput?.length||chatState?.queue?.length)return null;
     const requestId=recoveryRequestId(row,proof),budget=webCtx.get('zyResearchBudget');
     if(typeof budget?.routes!=='function'||typeof budget?.reserve!=='function')return null;
-    const selections=alternativeSelections(row,await budget.routes(row.requestId),await budget.routes(requestId));
+    const selections=alternativeSelections(row,await budget.routes(row.requestId,{purpose:'work-fallback',parentRequestId:row.requestId}),await budget.routes(requestId,{purpose:'work-fallback',parentRequestId:row.requestId}));
     return selections.length?{proof,requestId,selections}:null;
   }
   const recoveryResult=(kind,message,extra={})=>JSON.stringify({ok:false,kind,message,...extra});
@@ -1388,11 +1426,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       };
       try{
         if(!await stillOwner()){await mark('cancelled');return recoveryResult('recovery_cancelled','主人已撤回，未消耗新预算。');}
-        if(await reserve(attempt.requestId)!==true){await mark('budget-denied');return recoveryResult('recovery_budget_denied','没有获准的备选预算，未执行。');}
+        if(await reserve(attempt.requestId,{purpose:'work-fallback',parentRequestId:parent.requestId,selection:requested})!==true){await mark('budget-denied');return recoveryResult('recovery_budget_denied','没有获准的备选预算，未执行。');}
         await mark('reserved');
         if(!await stillOwner()){await mark('cancelled');return recoveryResult('recovery_cancelled','原授权已撤回，未启动新工作。');}
         const budget=webCtx.get('zyResearchBudget');
-        const stillAuthorized=async()=>await stillOwner()&&alternativeSelections(parent,await budget.routes(parent.requestId),await budget.routes(attempt.requestId)).some(isSelection);
+        const stillAuthorized=async()=>await stillOwner()&&alternativeSelections(parent,await budget.routes(parent.requestId,{purpose:'work-fallback',parentRequestId:parent.requestId}),await budget.routes(attempt.requestId,{purpose:'work-fallback',parentRequestId:parent.requestId})).some(isSelection);
         if(!await stillAuthorized()){await mark('route-revoked');return recoveryResult('recovery_route_not_authorized','主人授权、原任务或备选模型路线已改变，未启动新工作。');}
         // Reuse exact original admitted goal, same workspace, native permission
         // and current route checks; no model-authored expansion or new URLs.
@@ -1400,7 +1438,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         const key=idemKey(parent.chat,attempt.requestId);
         const out=await submitNew({chat:parent.chat,requestId:attempt.requestId,requestHash:attempt.requestId,goal:parent.goal,title:('续办 · '+parent.title).slice(0,MAX_TITLE),
           work:parent.standardWork?{cwd:parent.cwd}:{},research:Boolean(parent.research),standardWork:Boolean(parent.standardWork),operation:parent.operation,depth:parent.depth,intent,signal,owner,
-          recoveryParent:{taskId:parent.taskId,selection:requested,permission:parent.permission,code:offer.proof.code,stillAuthorized}},key);
+          recoveryParent:{taskId:parent.taskId,parentRequestId:parent.requestId,selection:requested,permission:parent.permission,code:offer.proof.code,stillAuthorized}},key);
         await mark('accepted',{taskId:out.entry.taskId});
         return JSON.stringify({ok:true,status:'accepted',taskId:out.entry.taskId,workSessionId:out.entry.work.sessionId,recoveryParentTaskId:parent.taskId});
       }catch(error){
@@ -1445,7 +1483,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         try {
           const t=await liveView(row);
           return {taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,
-            review:row.review??null,stateSeq:t.stateSeq??row.stateSeq??0,receipt:t.receipt??null,...recoveryProgress(row),
+            review:row.review??null,stateSeq:t.stateSeq??row.stateSeq??0,receipt:t.receipt??null,...(t.budgetDenial?{budgetDenial:t.budgetDenial,detail:t.detail}:{}),...recoveryProgress(row),
             ...(row.plan?{planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,stopReason:row.plan.stopReason}:{})};
         } catch {return {taskId:row.taskId,title:row.title,status:'unknown',outcome:'state_unavailable',...recoveryProgress(row)};}
       }));
@@ -1454,7 +1492,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const row=rows[0];
     if (!row) return '当前对话没有后台分析。';
     const t = await liveView(row);
-    if(row.recoveryAttempt||row.recoveryParentTaskId)return JSON.stringify({ok:true,tasks:[{taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,review:row.review??null,receipt:t.receipt??null,...recoveryProgress(row)}]});
+    if(row.recoveryAttempt||row.recoveryParentTaskId)return JSON.stringify({ok:true,tasks:[{taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,review:row.review??null,receipt:t.receipt??null,...(t.budgetDenial?{budgetDenial:t.budgetDenial,detail:t.detail}:{}),...recoveryProgress(row)}]});
     if(row.plan) return JSON.stringify({taskId:row.taskId,planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason,status:t.status,review:row.review});
     if (t.status === 'completed') {
       if (row.review === 'queued') return '已提交复核，请结合对话中的最终答复。';

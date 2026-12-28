@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
+import 'owner_model_budget_page.dart';
 
 const _path = '/dsh-go/v1/owner-policy';
 
@@ -15,7 +16,17 @@ class OwnerPolicyPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final client = ref.watch(activeConnectionProvider).asData?.value?.client;
     return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.featuresOwnerTitle)),
+      appBar: AppBar(
+        title: Text(context.l10n.featuresOwnerTitle),
+        actions: [
+          TextButton.icon(
+            key: const ValueKey('owner-model-budget-entry'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const OwnerModelBudgetPage())),
+            icon: const Icon(Icons.manage_accounts_outlined),
+            label: Text(ownerModelBudgetTitle),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: client == null
             ? Center(child: Text(context.l10n.commonNotConnected))

@@ -1,6 +1,16 @@
 import {formulaPrefix} from './control-check.js';
 // Only host-approved free or explicitly metered candidates. Never infer cost
 // from a provider name, and never change either existing Chat or Work.
+/** Legacy host route without a grant id authorized the native implicit
+ * default as well as its explicit effort list. New owner grants are exact:
+ * 'default' cannot authorize a different explicitly chosen effort. */
+export function routeAllowsSelection(route,selection){
+ if(!route||!selection||route.provider!==selection.provider||route.model!==selection.model||
+   !(route.free===true||route.meteredGrant===true)||!Array.isArray(route.efforts))return false;
+ const effort=selection.reasoningEffort;
+ if(effort===undefined||effort===null)return route.efforts.includes('default')||!route.grantId;
+ return route.efforts.includes(effort)||(!route.grantId&&route.efforts.includes('default'));
+}
 export async function selectAnalysis(agent, routes, depth) {
   const llm = (agent.loopCtx ?? agent.ctx).get('llm');
   for (const route of routes) {

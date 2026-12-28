@@ -7,6 +7,7 @@
 // permissions, never writes MemOS facts, and never invents evidence: every
 // returned proposal must cite refs supplied by the service, which validates them
 // deterministically (see validateIdeaProposals).
+import {admitGrowthModelCall} from './model-adapter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { redactSensitive, loadRecentChatContext } from './chat-context.js';
 
@@ -564,9 +565,11 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
       maxTokens: Math.min(8192, maxTokens + headroom),
       ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
     };
-    state.calls += 1;
     const call = await llm.prepareCall(config, signal);
-    const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
+    const callId=randomUUID();
+    await admitGrowthModelCall(webCtx,selection,callId);
+    state.calls += 1;
+    const message = { id: callId, role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
     let text = '';
     for await (const chunk of call.stream({ ...call.config, system: system + (webCtx?.get?.('zyOwnerPolicy')?.context?.() ?? ''), messages: [message] })) {
       signal?.throwIfAborted?.();

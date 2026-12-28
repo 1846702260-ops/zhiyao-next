@@ -64,7 +64,7 @@ export function createHandler(webCtx, config, workspace = {}) {
   async function readApi(ctx, section, url) {
     switch (section) {
       case 'overview': return buildOverview(ctx);
-      case 'models': return buildModels(ctx);
+      case 'models': return buildModels(ctx, url);
       case 'tasks': return buildTasks(ctx, url);
       case 'growth': return buildGrowth(ctx);
       case 'memory': return buildMemory(ctx, url);

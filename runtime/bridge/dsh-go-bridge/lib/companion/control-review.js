@@ -1,4 +1,5 @@
 import {calculationHint} from './control-check.js';
+import {routeAllowsSelection} from './control-model.js';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {isAbsolute} from 'node:path';
@@ -508,9 +509,7 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
       if (selection && fresh.review !== 'blocked' && !fresh.receiptAdmission && receiptState.mode === 'receipt') {
         try {
           const routes = await ctx.get('zyResearchBudget')?.routes(fresh.requestId);
-          canReport = routes?.some(r => r.provider === selection.provider && r.model === selection.model &&
-            (r.free === true || r.meteredGrant === true) &&
-            r.efforts?.some(e => e === 'default' || e === selection.reasoningEffort)) === true;
+          canReport=routes?.some(r=>routeAllowsSelection(r,selection))===true;
         } catch { /* no extra model call when route discovery fails */ }
       }
       // 1) Deterministic receipt when no authorized Chat route can report naturally,
