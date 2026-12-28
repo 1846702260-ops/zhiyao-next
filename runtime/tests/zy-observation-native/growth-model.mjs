@@ -34,7 +34,11 @@ const server=createServer(async(req,res)=>{
     const recent=messages.slice(latest+1), last=messages.at(-1);
     const workOrReview=messages.findLastIndex(m=>m.role==='user'&& !/^<(?:memos_context|system-reminder)>/.test(text(m).trim())&&/请复核原对话中|以下执行资料|【任务目标】|本次唯一执行目标/.test(text(m)));
     const latestUser=workOrReview>latest?text(messages[workOrReview]):'';
-    const result=last?.role==='tool'?text(last):'';
+    // Real native runtime context snapshots may follow tool results. Inspect
+    // the latest actual tool message IN THIS admitted request, not the last
+    // array element or tool content from a previous owner turn.
+    const lastTool=messages.slice(Math.max(latest,workOrReview)+1).findLast(m=>m.role==='tool');
+    const result=lastTool?text(lastTool):'';
     const derive=raw=>{try{return JSON.parse(raw)}catch{const i=raw.indexOf('{'),j=raw.lastIndexOf('}');try{return JSON.parse(raw.slice(i,j+1));}catch{return null;}}};
     const lastResult=derive(result);
     const marker=latest>=0?text(messages[latest]).match(/A1G_[A-Z_]+/)?.[0]:null;
