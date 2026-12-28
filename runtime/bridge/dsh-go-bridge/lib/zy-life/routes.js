@@ -193,6 +193,7 @@ export function createZyLifeRoutes(webCtx, deps) {
         workAdapter, isForegroundBusy, chatValidator, modelInspector: deps.modelInspector ?? null, contextLoader: deps.contextLoader ?? null,
         goalPlanner: deps.goalPlanner ?? null, goalVerifier: deps.goalVerifier ?? null,
         goalPolicy: deps.goalPolicy ?? null, deliverableReader: deps.deliverableReader ?? null,
+        preparationSourceVerifier:deps.preparationSourceVerifier??null, preparationPolicy:deps.preparationPolicy??null, isPreparationBusy:deps.isPreparationBusy??null,
       });
       services.set(ownerKey, svc);
       created.push(svc);
@@ -209,6 +210,16 @@ export function createZyLifeRoutes(webCtx, deps) {
     const raw=await svc.store.load();
     if(!raw||(raw.owner&&raw.owner!==ownerKey))return [];
     return projectGrowthFeedback(raw);
+  }
+
+  // The preparation task is already bound to a genuine owner store. It is
+  // never resolved from an HTTP header or model-chosen owner. Until the native
+  // source verifier and standing owner setting are both available, deny.
+  async function preparationAuthority(scope,phase){
+    if(typeof scope?.owner!=='string'||!scope.owner)return false;
+    const svc=serviceFor(scope.owner);
+    if(svc.store?.owner!==scope.owner)return false;
+    return await svc.preparationAuthority?.(scope,phase)===true;
   }
 
   // In-process native Chat access only. An HTTP/model payload cannot choose
@@ -662,7 +673,7 @@ export function createZyLifeRoutes(webCtx, deps) {
   }
 
   return {
-    handle, services, discussion, ownerGrowthFeedback, ownerGrowthOperation, onSessionTurnEnd, recover,
+    handle, services, discussion, ownerGrowthFeedback, ownerGrowthOperation, preparationAuthority, onSessionTurnEnd, recover,
     dispose() {
       if (timer) clearInterval(timer);
       clearTimeout(recoveryTimer);

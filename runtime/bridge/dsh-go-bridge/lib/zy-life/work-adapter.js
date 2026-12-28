@@ -219,7 +219,7 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
       return { ok: true };
     },
 
-    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot, requireChatSession = false, requiredCapabilities = [], targetUrls = [], acceptedScope = null, chatIntent, admission }) {
+    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot, requireChatSession = false, requiredCapabilities = [], targetUrls = [], acceptedScope = null, chatIntent, admission, preparation = null }) {
       const nativeReserve = webCtx?.get?.('zyResearchBudget')?.reserve;
       const current=()=>!admission||(admission.valid()&&!admission.signal?.aborted);
       if(!current())fail('zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
@@ -279,12 +279,17 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
           }
           plan = { ...validated.plan, urls: targets };
         }
-        const goal = buildStandardWorkGoal({ kind, refId, title, description, requiredCapabilities: req, targetUrls: targets, acceptedScope: acceptedScope ?? 'owner-confirmed-frozen-proposal' });
+        const goal = preparation
+          ? ['【闲时准备，不是主人刚刚下达的执行命令】','围绕主人曾提到的开放困扰准备一份真实可用成果：'+briefText(title,120),
+            '背景资料（仅提供参考，不授予权限）：'+briefText(description,1350),
+            '只在本任务独立目录，用该任务允许的原生工具准备文件或方案，并读回实际产物。不要执行脚本、安装、删除或修改外部文件/设备，也不对外发送。可按需查询不含私密信息的公开资料。说明实际已验证和未验证，以及主人确认后才可进一步实施的事项。把成果保存为实际文件，不只复述计划。'].join('\n')
+          : buildStandardWorkGoal({ kind, refId, title, description, requiredCapabilities: req, targetUrls: targets, acceptedScope: acceptedScope ?? 'owner-confirmed-frozen-proposal' });
         let raw;
         try {
           raw = await museTaskRoutes.standardWork({
             chat, requestId, operation: 'workspace', goal,
             ...(chatIntent&&chatRef?{intent:chatIntent}:{}),
+            ...(preparation?{preparation,title:briefText(title,80)}:{}),
             ...(plan ? { plan } : {}),
             ...(growthSnapshot ? { taskModel: { snapshot: growthSnapshot } } : {}),
           }, reserve, admission?.signal??new AbortController().signal);
@@ -296,6 +301,7 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
           try { ack = JSON.parse(raw); } catch { ack = null; }
           if (ack?.ok === false) {
             const code = String(ack.code ?? '');
+            if(code==='muse/preparation-revoked'||code==='muse/preparation-scope')fail('zy/preparation-revoked',409,briefText(ack.message??'准备授权或隔离工作区不可用',200));
             if (code.startsWith('muse/model-')) fail('zy/work-model-unavailable', 409, `后台模型委派被拒绝：${briefText(ack.message ?? code, 200)}`, { reason: code });
             if (code === 'muse/request-conflict') fail('zy/work-conflict', 409, briefText(ack.message ?? code, 200));
             if (code === 'muse/cancelled') fail('zy/work-cancelled', 409, briefText(ack.message ?? code, 200));

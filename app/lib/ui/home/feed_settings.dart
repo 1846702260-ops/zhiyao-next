@@ -28,6 +28,9 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
   ModelSelection? savedModel;
   ModelSelection? selectedModel;
   bool? goalsEnabled;
+  bool? _preparationEnabled;
+  int? _preparationVersion;
+  bool _preparationUncertain = false;
 
   bool sameModel(ModelSelection? a, ModelSelection? b) =>
       a?.provider == b?.provider && a?.model == b?.model && a?.reasoningEffort == b?.reasoningEffort;
@@ -72,6 +75,7 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
       }
       values.clear();
       data = result;
+      _readPreparation(result);
       mode = result['mode'] as String;
       savedModel = ModelSelection.fromJson(result['growthModelSelection']);
       selectedModel = savedModel;
@@ -95,7 +99,90 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
       revision++;
       if (patch != null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('后台设置已保存')));
     } catch (e) {
+      if (_preparationEnabled != null) _preparationUncertain = true;
       error = e is ZyLifeException ? e.message : '暂时无法读取或更新后台设置，请刷新确认';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  // The host supplies a setting-specific CAS version, not this view's form
+  // rebuild counter. Missing/malformed data cannot authorize a write.
+  ({bool enabled, int version})? _preparationOf(Map<String, Object?> schedule) {
+    final value = schedule['proactivePreparation'];
+    if (value is! Map || value['enabled'] is! bool || value['version'] is! int || (value['version'] as int) < 0) {
+      return null;
+    }
+    return (enabled: value['enabled'] as bool, version: value['version'] as int);
+  }
+
+  void _readPreparation(Map<String, Object?> schedule) {
+    final setting = _preparationOf(schedule);
+    _preparationEnabled = setting?.enabled;
+    _preparationVersion = setting?.version;
+    _preparationUncertain = false;
+  }
+
+  Future<void> _changePreparation(bool enabled) async {
+    final version = _preparationVersion;
+    final scope = _scope;
+    if (busy || !currentScope || _preparationUncertain || version == null ||
+        _preparationEnabled == null || _preparationEnabled == enabled ||
+        (enabled && data?['emergencyStopped'] == true)) {
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    bool owns() => mounted && currentScope && identical(scope, _scope);
+    try {
+      // A switch changes only this setting. In particular it cannot enable
+      // the global scheduler, approve a model, or save another form draft.
+      final admitted = _preparationOf(await widget.api.schedule(
+        patch: {'proactivePreparation': {'enabled': enabled, 'expectedVersion': version}},
+      ));
+      if (!owns()) {
+        if (mounted) {
+          setState(() {
+            _preparationUncertain = true;
+            error = '宿主连接已变化，闲时主动准备未能核实，请刷新确认';
+          });
+        }
+        return;
+      }
+      final readback = await widget.api.schedule();
+      if (!owns()) {
+        if (mounted) {
+          setState(() {
+            _preparationUncertain = true;
+            error = '宿主连接已变化，闲时主动准备未能核实，请刷新确认';
+          });
+        }
+        return;
+      }
+      final actual = _preparationOf(readback);
+      // Display the last independently observed state, never a requested
+      // value. A mismatched/absent reply requires a fresh owner read.
+      if (actual != null) {
+        _readPreparation(readback);
+        data = {...?data, 'proactivePreparation': readback['proactivePreparation']};
+      }
+      if (admitted == null || admitted.version <= version || admitted.enabled != enabled ||
+          actual == null || actual.enabled != enabled || actual.version < admitted.version) {
+        _preparationUncertain = true;
+        error = '闲时主动准备保存结果未确认，请刷新；不会自动重试';
+        return;
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(enabled ? '闲时主动准备已开启并核实' : '闲时主动准备已关闭并核实'),
+      ));
+    } catch (_) {
+      if (mounted) {
+        _preparationUncertain = true;
+        error = '闲时主动准备保存结果未确认，请刷新；不会自动重试';
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -410,6 +497,23 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
                           value: goalsEnabled!,
                           onChanged: stopped ? null : (v) => setState(() => goalsEnabled = v),
                         ),
+                      const SizedBox(height: 12),
+                      SwitchListTile(
+                        key: const ValueKey('settings-proactive-preparation-enabled'),
+                        title: const Text('闲时主动准备'),
+                        subtitle: Text(
+                          _preparationEnabled == null
+                              ? '当前宿主未提供可核实的闲时主动准备设置，暂不可用。'
+                              : '理解你曾提及的未解决困扰，闲时使用已有授权额度研究，在隔离工作区准备方案或文件，验收后回到原 Chat。'
+                                  '不会直接安装或执行方案、清理设备或对外发送。每天最多 1 项，共用原后台额度、时间窗及急停。'
+                                  '关闭后停止新的准备、后续自主步骤与通知。此开关单独即时保存，不改变模型或总调度。'
+                                  '${_preparationUncertain ? "\n上次已核实状态；当前保存结果待确认，请刷新。" : ""}'
+                                  '${d["enabled"] != true || d["mode"] == "off" ? "\n已保存总调度关闭，本开关不会自动开启总调度。" : ""}',
+                        ),
+                        value: _preparationEnabled ?? false,
+                        onChanged: !active || busy || _preparationUncertain || _preparationVersion == null ||
+                            (stopped && _preparationEnabled != true) ? null : _changePreparation,
+                      ),
                       SwitchListTile(
                         title: const Text('标记目标重大更新'),
                         subtitle: const Text('仅在上述时段标记已核实的进展，其他更新保留未读。无系统推送'),

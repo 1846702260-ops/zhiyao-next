@@ -1,4 +1,5 @@
 import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools } from './companion/owner-policy.js';
+import {isPreparationCwd} from './companion/proactive-preparation.js';
 import {ownerBudgetRoute} from './companion/owner-budget-route.js';
 import {includeVerification} from './companion/control-plan.js';
 // dsh-go-bridge, host half (docs/design/plugin-seams.md §5.2, §9.2).
@@ -360,6 +361,8 @@ function packageList(ctx, graph) {
 export function apply(ctx, config) {
   const options = isObject(config) ? config : {};
   const ownerSettings = ownerPolicy();
+  const preparationIndexPath=join(process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),'dsh-go','muse-tasks.json');
+  const preparationCwd=agent=>isPreparationCwd(preparationIndexPath,agent?.session?.header?.cwd);
   ctx.provide('zyOwnerPolicy',ownerSettings);
   // The owner settings are the single live policy for both legacy Chat
   // capabilities and their real native tools. Only companion presets are
@@ -475,8 +478,10 @@ export function apply(ctx, config) {
   ctx.provide('dshGoCompanionScreenLines', companionScreenLines);
   ctx.effect(() => () => companionScreenLines.dispose(), 'dsh-go-bridge: companion screen lines');
   ctx.on('agent/pre-step', async ({ agent }, next) => {
-    const decision = await next();
+    let decision = await next();
     const preset = ctx.get('agentPresets')?.presetForSession(agent.session);
+    if(!currentTasks&&preparationCwd(agent))return {kind:'reject'};
+    if(preset==='dsh-go-companion'&&currentTasks?.preparationReportGate)decision=await currentTasks.preparationReportGate(agent,decision);
     if (preset==='standard' && currentTasks?.prepareWork)
       return withRelationship(await currentTasks.prepareWork(agent,decision),preset,ownerSettings,currentTasks.hasPlan?.(agent));
     const prepared = preset === 'dsh-go-companion' && ctx.get('zyControlPolicy')?.enabled
@@ -506,6 +511,7 @@ export function apply(ctx, config) {
   ctx.inject(['tools'],scope=>includeVerification(scope,()=>currentTasks));
   // Only an in-memory mark on the exact native session can stop a plan.
   // No task-index read, tool allowlist or permission override for manual Work.
+  ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.preparationToolGate?currentTasks.preparationToolGate(exec,next):preparationCwd(exec.agent)?{kind:'deny',reason:'主动准备的原生任务作用域尚未恢复，未执行。'}:next(),{prepend:true});
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
     ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
   const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name) });
@@ -714,12 +720,25 @@ export function apply(ctx, config) {
       modelInspector: createHostModelInspector({ webCtx }),
       goalPlanner: createGoalPlanner({ webCtx }),
       goalVerifier: createGoalPlanner({ webCtx }),
+      // The existing Ideas scheduler makes the value decision. The exact
+      // owner context/source is re-read before each native prepare step.
+      preparationSourceVerifier:async origin=>{
+        const {verifyProactivePreparationSource}=await import('./zy-life/owner-memory.js');
+        if(typeof verifyProactivePreparationSource!=='function')return {ok:false};
+        return verifyProactivePreparationSource({memosUrl:process.env.ZY_LIFE_MEMOS_URL?.trim()||undefined,origin,signal:AbortSignal.timeout(4000)});
+      },
+      preparationPolicy:()=>!ownerSettings.blocked('memory-search')&&!ownerSettings.blocked('standard-work'),
+      isPreparationBusy:()=>{
+        try {const agents=webCtx.get('agents');return typeof agents?.list!=='function'||agents.list().some(a=>a.status==='running');}
+        catch{return true;}
+      },
       goalPolicy: createGoalPolicyAdapter(),
       deliverableReader: createWorkspaceDeliverableReader({ webCtx }),
     });
     museTaskRoutes.feedDiscussion=zyLifeRoutes.discussion;
     museTaskRoutes.ownerGrowthFeedback=zyLifeRoutes.ownerGrowthFeedback;
     museTaskRoutes.ownerGrowthOperation=zyLifeRoutes.ownerGrowthOperation;
+    museTaskRoutes.setPreparationAuthority?.(zyLifeRoutes.preparationAuthority);
     // Startup recovery for review admission (same createReview rules; no new message queue).
     const reviewRetryTimer = setTimeout(() => {
       try { currentTasks?.retryReviews?.().catch(() => {}); } catch { /* ignore */ }

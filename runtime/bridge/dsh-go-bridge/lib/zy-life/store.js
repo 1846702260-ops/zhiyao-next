@@ -63,6 +63,7 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
       // Ideas autonomous discovery is opt-in and off by default (does not inherit feed mode).
       // refreshMinutes is an explicit independent wake condition after unchanged inputs.
       ideas: { enabled: false, refreshMinutes: 360 },
+      proactivePreparation: { enabled: false, version: 0 },
       // Goal autonomy scheduler opt-in (independent of feed/ideas; off by default).
       goals: { enabled: false, lastGoalId: null },
       lastRunKind: null,
@@ -100,6 +101,8 @@ function normalizeDoc(raw, { owner, now }) {
   doc.schedule.approvals = { ...base.schedule.approvals, ...(raw.schedule?.approvals ?? {}) };
   doc.schedule.runsToday = { ...base.schedule.runsToday, ...(raw.schedule?.runsToday ?? {}) };
   doc.schedule.ideas = { enabled: false, refreshMinutes: 360, ...(raw.schedule?.ideas ?? {}) };
+  const prep=raw.schedule?.proactivePreparation;
+  doc.schedule.proactivePreparation={enabled:prep?.enabled===true&&Number.isSafeInteger(prep?.version)&&prep.version>0,version:Number.isSafeInteger(prep?.version)&&prep.version>=0?prep.version:0};
   doc.schedule.goals = { enabled: false, lastGoalId: null, ...(raw.schedule?.goals ?? {}) };
   doc.schedule.kinds = {
     feed: { lastRunAt: null, lastResult: null, ...(raw.schedule?.kinds?.feed ?? {}) },

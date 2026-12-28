@@ -54,6 +54,17 @@ export const MODE_DEFAULTS = Object.freeze({
 const DEFAULT_FEED_INSTRUCTION =
   '依据主人明确偏好、当前目标、近期需求和反馈探索有实质价值的新进展。尊重排除项，偶然提及不代表长期兴趣。核对原文、日期和适用条件，说明与主人的关系。没有值得推荐的新信息时保持空白。';
 
+// This is a continuation of an existing Ideas run, not another scheduler or
+// a blanket authorization to act. User opt-in is a separately versioned scope.
+const PROACTIVE_CAPS=new Set(['work','research','web-read','search','chat','files']);
+const prepOriginKeys=['sessionId','messageId','sourceId','rootSourceId'];
+const validPrepOrigin=o=>o&&prepOriginKeys.every(k=>typeof o[k]==='string'&&o[k].length>0&&o[k].length<=240&&/^[\x21-\x7e]+$/.test(o[k]));
+const samePrepOrigin=(a,b)=>validPrepOrigin(a)&&validPrepOrigin(b)&&prepOriginKeys.every(k=>a[k]===b[k]);
+const prepSetting=s=>({enabled:s?.proactivePreparation?.enabled===true,version:Number.isSafeInteger(s?.proactivePreparation?.version)&&s.proactivePreparation.version>=0?s.proactivePreparation.version:0});
+const prepActive=s=>prepSetting(s).enabled&&s.enabled===true&&s.mode!=='off'&&s.emergencyStopped!==true;
+const prepProposal=p=>p?.proactivePreparation?.state==='suggested'&&validPrepOrigin(p.proactivePreparation.origin)&&
+  Array.isArray(p.requiredCapabilities)&&p.requiredCapabilities.every(c=>PROACTIVE_CAPS.has(c))&&
+  (!p.targetUrls||Array.isArray(p.targetUrls)&&p.targetUrls.length===0);
 const CST_OFFSET_MS = 8 * 60 * 60 * 1000;
 const MAX_INSTRUCTION_CHARS = 2000;
 // Candidates scored below this are treated as low-value noise and dropped.
@@ -403,6 +414,7 @@ function scheduleView(schedule, nowMs = Date.now()) {
     budget: copy(schedule.budget),
     custom: copy(schedule.custom),
     approvals: copy(schedule.approvals),
+    proactivePreparation: prepSetting(schedule),
     ideas: {
       ...copy(schedule.ideas ?? { enabled: false, refreshMinutes: IDEA_SIGNAL_COOLDOWN_MINUTES }),
       lastRunAt: schedule.kinds?.ideas?.lastRunAt ?? null,
@@ -457,7 +469,7 @@ function withInstruction(view, instruction) {
  * @param {object|null} [opts.workAdapter]
  * @param {() => boolean} [opts.isForegroundBusy]
  */
-export function createZyLife({ store, now = Date.now, generator = null, ideaGenerator = null, ideaCapabilities = null, signalProbe = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null, modelInspector = null, chatValidator = null, goalPlanner = null, goalPolicy = null, deliverableReader = null, goalVerifier = null } = {}) {
+export function createZyLife({ store, now = Date.now, generator = null, ideaGenerator = null, ideaCapabilities = null, signalProbe = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null, modelInspector = null, chatValidator = null, goalPlanner = null, goalPolicy = null, deliverableReader = null, goalVerifier = null, preparationSourceVerifier = null, preparationPolicy = null, isPreparationBusy = null } = {}) {
   if (!store) throw new Error('createZyLife requires a store');
   const ideasRefreshMinutes = (schedule) => {
     const n = Number(schedule?.ideas?.refreshMinutes);
@@ -503,6 +515,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     };
   }
   let flight = null;
+  // This transient lock only coalesces concurrent native ticks. Durable identity
+  // remains in the existing Idea and Work link; no additional queue or ledger.
+  let preparationFlight = null;
+  const canPrepare=()=>typeof preparationSourceVerifier==='function'&&typeof preparationPolicy==='function'&&preparationPolicy()===true;
   let goalFlight = false; // single-flight per owner (feed explore & ideas generation share it)
   const resolvedCapabilities = () => {
     if (typeof ideaCapabilities === 'function') {
@@ -1724,7 +1740,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       status: 'open',
       relatedFeedId: feedItem ? feedItem.id : null,
       relatedGoalId,
-      chatSessionId: seedIdea?.chatSessionId ?? null,
+      chatSessionId: proposal.proactivePreparation ? proposal.proactivePreparation.origin.sessionId : (seedIdea?.chatSessionId ?? null),
+      ...(proposal.proactivePreparation?{proactivePreparation:{...copy(proposal.proactivePreparation),policyVersion:prepSetting(doc.schedule).version}}:{}),
       proposalVersion: 1,
       proposalType: proposal.proposalType,
       category: proposal.category,
@@ -1916,8 +1933,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         memoryFingerprint: inputProbe.memoryFingerprint,
       });
       let triggerReason = 'owner-request';
+      const proactivePreparationEnabled=trigger==='schedule'&&prepActive(s)&&canPrepare()&&
+        selectionInspection?.available===true&&selectionInspection?.automationAuthorized===true;
       if (trigger === 'schedule') {
-        if (s.ideas?.enabled !== true) return { kind: 'skipped-no-run', reason: 'ideas-disabled' };
+        if (s.ideas?.enabled !== true&&!proactivePreparationEnabled) return { kind: 'skipped-no-run', reason: 'ideas-disabled' };
         if (!strictModel && ideaGenerator.requiresPaidModel === true && s.approvals?.paidModel !== true) {
           return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: 'paid-model-not-approved', nowMs, runKind: 'ideas', idemKind: 'ideas' });
         }
@@ -2017,7 +2036,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         allowedRefs[i.id] = { kind: 'idea', id: i.id, version: i.proposalVersion ?? 1, observedAt: i.updatedAt ?? null };
         return { id: i.id, title: String(i.title ?? '').slice(0, 90), status: i.status,
           deliverable:String(i.deliverable ?? '').slice(0,100), firstStep:String(i.firstStep ?? '').slice(0,100), feasibility:i.feasibility ?? null,
-          proposalVersion: i.proposalVersion ?? 1, opportunityKey: i.opportunityKey ?? null };
+          proposalVersion: i.proposalVersion ?? 1, opportunityKey: i.opportunityKey ?? null,
+          ...(i.proactivePreparation ? {proactivePreparation:copy(i.proactivePreparation)}:{}) };
       });
       const prefs = doc.ideaPreferences ?? { version: 0, rejectedTopics: [], moreLike: [] };
       const feedback = {
@@ -2033,6 +2053,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         instruction: instructionText, instructionVersion, limitItems, researchBudget: copy(s.budget),
         modelSelection: snapshotSelection, allowedRefs, activeGoals, tasks, feedItems, existingIdeas, feedback,
         seedIdea, prefsVersion: prefs.version ?? 0, explicitIntent,
+        proactivePreparationEnabled, proactiveOnly:trigger==='schedule'&&s.ideas?.enabled!==true,
+        proactivePolicyVersion:prepSetting(s).version,
+        proactiveExistingRoots:[...new Set([...doc.ideas.map(i=>i.proactivePreparation?.origin?.rootSourceId),...doc.workLinks.map(l=>l.preparation?.origin?.rootSourceId)].filter(Boolean))],
         inputFingerprint, triggerReason,
         capabilities: resolvedCapabilities(),
       };
@@ -2076,6 +2099,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         trigger, now: now(), nowIso: iso(now()), signal: controller.signal,
         budgetUnits: pre.run.reservedUnits,
         inputProbe,
+        proactivePreparationEnabled:pre.proactivePreparationEnabled,
+        proactiveOnly:pre.proactiveOnly,
+        proactiveExistingRoots:pre.proactiveExistingRoots,
         ...(pre.run.intent ? { intent: pre.run.intent } : {}),
       });
     } catch (error) { failure = error; }
@@ -2159,6 +2185,25 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         // First offer useful different categories. Fill unused slots only after the
         // current owner's rejection, native Work, and duplicate checks.
         for (let pass=0; pass<2; pass++) for (const proposal of pass===0 ? accepted : deferred) {
+          // Only the native source-validated model result may be an implicit
+          // preparation candidate. A normal Idea remains a suggestion, never an
+          // action authorization, including when it mentions files or commands.
+          if(proposal.proactivePreparation){
+            if(!pre.proactivePreparationEnabled||!prepActive(doc.schedule)||
+              prepSetting(doc.schedule).version!==pre.proactivePolicyVersion||!canPrepare()||
+              !prepProposal(proposal)){
+              suppressed++;rejectedCounts['preparation-not-authorized']=(rejectedCounts['preparation-not-authorized']??0)+1;continue;
+            }
+            const root=proposal.proactivePreparation.origin.rootSourceId;
+            // Search all durable Ideas/Work links, not just the model's recent
+            // projection, across feedback, conversion and historical results.
+            if(doc.ideas.some(i=>i.proactivePreparation?.origin?.rootSourceId===root)||
+              doc.workLinks.some(l=>l.preparation?.origin?.rootSourceId===root)){
+              duplicates++;rejectedCounts['preparation-source-already-seen']=(rejectedCounts['preparation-source-already-seen']??0)+1;continue;
+            }
+          }else if(pre.proactiveOnly){
+            suppressed++;rejectedCounts['preparation-only']=(rejectedCounts['preparation-only']??0)+1;continue;
+          }
           if (pass===0 && (perCategory.get(proposal.category) ?? 0) >= 2) { deferred.push(proposal); continue; }
           if (!pre.explicitIntent && rejectedFeedOnly(doc,proposal.evidenceRefs)) {
             suppressed += 1;
@@ -3016,7 +3061,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return null;
   }
 
-  async function submitWork({ kind, confirmedTargets, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion, autonomyStep = null, requireActive = false, expectedContentHash, chatIntent, admission }) {
+  async function submitWork({ kind, confirmedTargets, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion, autonomyStep = null, requireActive = false, expectedContentHash, chatIntent, admission, preparation = null }) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
     const rawChat = optionalChatRef(chatSessionId);
     const explicitResolved = resolveChatRef(rawChat);
@@ -3024,6 +3069,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const requestScope = idemScope(idemKeyName, `${kind}:${refId}`, {
       kind, refId, chatSessionId: rawChat, title: title ?? null, description: description ?? null,
       confirmedTargets: normalizeIdeaTargetUrls(confirmedTargets ?? []), expectedVersion: expectedVersion ?? null,
+      ...(preparation?{preparation:copy(preparation)}:{}),
       autonomyStep: autonomyStep ? { stepId: autonomyStep.stepId, nativeRequestId: autonomyStep.nativeRequestId,
         generation: autonomyStep.generation ?? null, objective: autonomyStep.objective ?? null, criteria: autonomyStep.criteria ?? null } : null,
     });
@@ -3043,6 +3089,12 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         const inherited = resolveChatRef(entity.chatSessionId ?? null);
         if (inherited.chatRef) chatRef = inherited.chatRef;
         else if (inherited.rejectedReason) rejectedReason = inherited.rejectedReason;
+      }
+      if(preparation){
+        if(kind!=='idea'||!preparationMatches(doc,entity,preparation,{candidate:true})||
+           doc.workLinks.some(l=>l.refId!==refId&&l.preparation?.origin?.rootSourceId===preparation.origin.rootSourceId)||
+           doc.workLinks.some(l=>l.preparation&&localParts(Date.parse(l.createdAt)).date===localParts(now()).date))
+          fail('zy/preparation-revoked',409,'主人未授权、线索已撤回或今日已有主动准备任务');
       }
       if (autonomyStep) {
         // Step-level autonomous dispatch: only the SAME step link is reused; existing manual or
@@ -3164,7 +3216,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (requiresVerifiedChat && !chatRef) {
         fail('zy/chat-ref-required', 409, '后台自动生成的建议/目标新派 Work 必须绑定已验证的真实 companion Chat（保证结果回到原对话），已阻止派发', { kind, refId, reason: rejectedReason ?? 'no-chat-session' });
       }
-      const scope = autonomyStep ? {
+      const scope = preparation ? {frozenScope:true,acceptedScope:'owner-standing-proactive-preparation',proposalVersion:entity.proposalVersion??1,proposalType:entity.proposalType??null,ideaId:entity.id,generationRunId:entity.generationRunId,requiredCapabilities:[...new Set(['work','files',...(entity.requiredCapabilities??[])])],targetUrls:[]} : autonomyStep ? {
         frozenScope: true,
         acceptedScope: autonomyStep.acceptedScope === 'owner-confirmed-frozen-proposal' ? 'owner-confirmed-frozen-proposal' : 'owner-confirmed-autonomy-policy',
         proposalVersion: null,
@@ -3232,7 +3284,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         });
       }
       const frozenTitle = autonomyStep ? (title ?? autonomyStep.objective ?? entity.title ?? '') : (kind === 'idea' ? entity.title : (entity.title ?? title ?? ''));
-      const frozenDescription = autonomyStep ? (description ?? autonomyStep.objective ?? '') : (kind === 'idea' ? (entity.description ?? '') : (entity.description ?? description ?? ''));
+      const frozenDescription = preparation ? [entity.description,entity.deliverable?'拟准备的实际成果：'+entity.deliverable:'',entity.firstStep?'建议验证与准备方式：'+entity.firstStep:''].filter(Boolean).join('\n').slice(0,1400) : autonomyStep ? (description ?? autonomyStep.objective ?? '') : (kind === 'idea' ? (entity.description ?? '') : (entity.description ?? description ?? ''));
       const contentSnapshot = kind === 'idea' ? {
         proposalVersion: entity.proposalVersion ?? 1,
         title: frozenTitle, description: frozenDescription,
@@ -3290,6 +3342,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         } : {}),
         ...(kind === 'idea' && entity.opportunityKey ? { opportunityKey: entity.opportunityKey } : {}),
         ...(growthSnapshot ? { growthSnapshot } : {}),
+        ...(preparation?{preparation:copy(preparation)}:{}),
         ...(chatIntent&&chatRef===rawChat ? { chatIntent: copy(chatIntent) } : {}),
         createdAt: at, updatedAt: at, submittedAt: null, boundAt: null, outcome: null,
       };
@@ -3322,6 +3375,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const latest = await store.read();
       if (latest.schedule.emergencyStopped || flight) conflict('后台已停止或正在运行，未派发');
       if(admission&&(!admission.valid()||admission.signal?.aborted))fail('zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
+      if(preparation&&!(await preparationAuthority(preparation,'admit')))fail('zy/preparation-revoked',409,'主人授权或原始线索已改变，未派发');
       if(kind==='goal'&&requireActive){
         const goal=latest.goals.find(g=>g.id===refId);
         if(goal?.phase!=='active'||goalContentHash(goal)!==expectedContentHash)fail('zy/goal-state-changed',409,'目标在派发前已暂停或更新，未派发');
@@ -3330,6 +3384,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         kind, refId, title: pre.title, description: pre.description,
         ...(chatRef ? { chatSessionId: chatRef } : {}), nativeRequestId,
         ...(pre.link.growthSnapshot ? { growthSnapshot: pre.link.growthSnapshot } : {}),
+        ...(pre.link.preparation?{preparation:pre.link.preparation}:{}),
         ...(pre.link.chatIntent ? { chatIntent: pre.link.chatIntent } : {}),
         ...(admission ? {admission} : {}),
         requireChatSession: pre.link.chatRequirement === 'verified-companion-chat',
@@ -3345,7 +3400,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       dispatchError = error;
       submitted = null;
     }
-    if (dispatchError && ['zy/work-model-unavailable', 'zy/work-model-revoked', 'zy/work-model-cost-changed', 'zy/chat-ref-required', 'zy/chat-ref-rejected', 'zy/work-capability-unavailable', 'zy/goal-policy-revoked'].includes(dispatchError.code)) {
+    if (dispatchError && ['zy/work-model-unavailable', 'zy/work-model-revoked', 'zy/work-model-cost-changed', 'zy/chat-ref-required', 'zy/chat-ref-rejected', 'zy/work-capability-unavailable', 'zy/goal-policy-revoked','zy/preparation-revoked'].includes(dispatchError.code)) {
       // Pre-dispatch gate rejected before any model request: explicit reason, no rescue/retry loop.
       await store.mutate((doc) => {
         const l = doc.workLinks.find((x) => x.id === linkId);
@@ -5147,6 +5202,78 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return { configured: selection != null, selection: selection ?? null, available: true, costClass: 'free', costSource: 'unit-no-inspector', reason: null, checkedAt: iso(now()) };
   }
 
+  /** Trusted in-process source-bound check. The same callback is used by the
+   * original native worker before admission, each step/tool, and reporting.
+   * A proposal is data. It cannot create or extend the standing permission.
+   */
+  function preparationMatches(doc,idea,scope,{candidate=false,report=false}={}){
+    const setting=prepSetting(doc.schedule);
+    const p=idea?.proactivePreparation;
+    if(!prepActive(doc.schedule)||!canPrepare()||scope?.owner!==doc.owner||
+      scope?.ideaId!==idea?.id||!p||p.state!=='suggested'||
+      scope.policyVersion!==setting.version||p.policyVersion!==setting.version||!(/^[a-f0-9]{16}$/u.test(p.sourceVersion??''))||scope.sourceVersion!==p.sourceVersion||
+      !samePrepOrigin(p.origin,scope.origin)||
+      idea.status==='archived'||idea.status==='parked'||idea.feedback?.decision==='rejected'||
+      activeTopicRejection(doc,idea)||!prepProposal(idea))return false;
+    if(candidate)return idea.status==='open'&&!idea.convertedTo&&idea.conversionState==='idle';
+    const link=doc.workLinks.find(l=>l.refId===idea.id&&l.preparation&&
+      l.preparation.owner===scope.owner&&samePrepOrigin(l.preparation.origin,scope.origin)&&
+      l.preparation.policyVersion===scope.policyVersion);
+    return !!link&&!(report?['cancelled','failed-retriable']:['cancelled','failed','failed-retriable','completed']).includes(link.status);
+  }
+  async function preparationAuthority(scope,phase='admit'){
+    try{
+      const doc=await store.read(),idea=doc.ideas.find(i=>i.id===scope?.ideaId);
+      if(!preparationMatches(doc,idea,scope,{candidate:phase==='candidate',report:phase==='report'}))return false;
+      // The grant inspection can suspend. Check it first, then verify the
+      // latest native MemOS source/version as close to authorization as possible.
+      // Never carry a positive source read across a slow async model lookup.
+      const selectionKey=JSON.stringify(doc.schedule.growthModelSelection??null);
+      const st=await growthModelStatus(doc.schedule.growthModelSelection);
+      if(st?.available!==true||st?.automationAuthorized!==true)return false;
+      const latest=await store.read(),current=latest.ideas.find(i=>i.id===scope.ideaId);
+      if(!preparationMatches(latest,current,scope,{candidate:phase==='candidate',report:phase==='report'})||
+        JSON.stringify(latest.schedule.growthModelSelection??null)!==selectionKey)return false;
+      const checked=await preparationSourceVerifier(scope.origin);
+      if(checked?.ok!==true||!samePrepOrigin(checked.origin,scope.origin)||checked.version!==scope.sourceVersion)return false;
+      const last=await store.read();
+      return preparationMatches(last,last.ideas.find(i=>i.id===scope.ideaId),scope,{candidate:phase==='candidate',report:phase==='report'})&&
+        JSON.stringify(last.schedule.growthModelSelection??null)===selectionKey;
+    }catch{return false;}
+  }
+  async function continueProactivePreparation(){
+    if(preparationFlight)return {ran:false,reason:'in-flight'};
+    const run=async()=>{
+      if(flight||inFlightWorkLinks.size||!canPrepare()||typeof isPreparationBusy!=='function'||isPreparationBusy())return {ran:false,reason:'foreground-busy'};
+      const doc=await store.read(),s=doc.schedule,nowMs=now();
+      if(!prepActive(s)||!inWindow(nowMs,s.timeWindow))return {ran:false,reason:'disabled'};
+      if(doc.workLinks.some(l=>l.preparation&&(!['completed','failed','cancelled','failed-retriable'].includes(l.status)||
+        localParts(Date.parse(l.createdAt)).date===localParts(nowMs).date)))return {ran:false,reason:'daily-or-active'};
+      const version=prepSetting(s).version;
+      const candidates=doc.ideas.filter(i=>i.proactivePreparation?.policyVersion===version&&prepProposal(i)&&
+        i.status==='open'&&!i.convertedTo&&i.conversionState==='idle'&&
+        !doc.workLinks.some(l=>l.preparation?.origin?.rootSourceId===i.proactivePreparation.origin.rootSourceId)&&
+        (!i.expiresAt||Date.parse(i.expiresAt)>nowMs));
+      // Ranking is the existing model's proposal/value ranking; no keywords
+      // infer owner authorization or turn every passing comment into a job.
+      candidates.sort((a,b)=>(b.score??0)-(a.score??0)||String(b.createdAt).localeCompare(String(a.createdAt)));
+      for(const idea of candidates.slice(0,5)){
+        const scope={owner:doc.owner,ideaId:idea.id,origin:copy(idea.proactivePreparation.origin),policyVersion:version,sourceVersion:idea.proactivePreparation.sourceVersion};
+        if(!await preparationAuthority(scope,'candidate'))continue;
+        if(flight||isPreparationBusy())return {ran:false,reason:'foreground-busy'};
+        const requestId='zy-prep-'+createHash('sha256').update(JSON.stringify([doc.owner,scope.origin.rootSourceId])).digest('hex').slice(0,40);
+        try{
+          const result=await submitWork({kind:'idea',refId:idea.id,requestId,chatSessionId:scope.origin.sessionId,
+            expectedVersion:idea.proposalVersion??1,preparation:scope});
+          return {ran:!!result.work?.taskId,taskId:result.work?.taskId??null,ideaId:idea.id,status:result.work?.status??null};
+        }catch(error){return {ran:false,reason:error?.code??'preparation-not-admitted'};}
+      }
+      return {ran:false,reason:'no-open-source'};
+    };
+    preparationFlight=run();
+    try{return await preparationFlight;}finally{preparationFlight=null;}
+  }
+
   async function getSchedule() {
     const doc = await store.read();
     const view = withInstruction(scheduleView(doc.schedule, now()), doc.feedInstruction);
@@ -5158,10 +5285,18 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   }
 
   async function updateSchedule(patch = {}) {
-    const allowed = ['mode', 'timeWindow', 'budget', 'custom', 'approvals', 'growthModelSelection', 'ideas', 'goals'];
+    const allowed = ['mode', 'timeWindow', 'budget', 'custom', 'approvals', 'growthModelSelection', 'ideas', 'goals','proactivePreparation'];
     for (const key of Object.keys(patch)) if (!allowed.includes(key)) invalid(`不支持字段 ${key}`);
     const updatedView = await store.mutate((doc) => {
       const s = doc.schedule;
+      if(patch.proactivePreparation!==undefined){
+        const p=patch.proactivePreparation,old=prepSetting(s);
+        if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).some(k=>!['enabled','expectedVersion'].includes(k))||
+           typeof p.enabled!=='boolean'||!Number.isSafeInteger(p.expectedVersion))invalid('主动准备需明确布尔值和当前权限版本');
+        if(p.expectedVersion!==old.version)conflict('主动准备设置已更新，请刷新');
+        if(p.enabled&&s.emergencyStopped)conflict('紧急停止中，请先恢复');
+        s.proactivePreparation={enabled:p.enabled,version:old.version+(old.enabled!==p.enabled?1:0)};
+      }
       if (patch.growthModelSelection !== undefined) {
         let normalized;
         try { normalized = normalizeGrowthSelection(patch.growthModelSelection); }
@@ -5256,7 +5391,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       const nowMs = now();
       const eff = effectiveSchedule(s);
-      if (s.mode === 'off') {
+      const preparationOnly=Object.keys(patch).length===1&&patch.proactivePreparation!==undefined;
+      if(preparationOnly){/* independent owner switch never moves the existing due slot */}
+      else if (s.mode === 'off') {
         s.enabled = false;
         s.nextRunAt = null;
       } else {
@@ -5351,7 +5488,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const s = doc.schedule;
     if (s.emergencyStopped) return { ran: false, reason: 'emergency-stopped', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     if (s.mode === 'off' || !s.enabled) return { ran: false, reason: 'disabled', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
-    const ideasEnabled = s.ideas?.enabled === true;
+    const ideasEnabled = s.ideas?.enabled === true || (prepActive(s)&&canPrepare()&&typeof isPreparationBusy==='function'&&!isPreparationBusy());
     const hasFeed = Boolean(generator);
     const hasIdeas = Boolean(ideaGenerator);
     const goalsAvailable = s.goals?.enabled === true && Boolean(goalPlannerFn());
@@ -5487,6 +5624,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       break;
     }
     if (!explored) return { ran: false, reason: 'unsupported', schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
+    // Continue only from this already admitted scheduler slot; no extra timer,
+    // no replay backlog after downtime. The native Work call owns physical
+    // model authorization and genuine completion/readback.
+    const preparation=prepActive(s)?await continueProactivePreparation():null;
     const schedule = await getSchedule();
     const okRun = explored.run?.result === 'ok' && explored.run?.status === 'done';
     const runKind = useGoals ? 'goals' : useIdeas ? 'ideas' : 'feed';
@@ -5495,6 +5636,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       reason: okRun ? null : (explored.skipped ?? explored.run?.reason ?? explored.reason ?? (runKind === 'ideas' ? 'no-opportunities' : runKind === 'goals' ? 'goal-noop' : 'no-items')),
       run: explored.run,
       runKind,
+      ...(preparation?{preparation}:{}),
       ...(useIdeas ? { ideas: explored.ideas ?? [] } : {}),
       ...(useGoals ? {
         ...(explored.goal ? { goal: explored.goal } : {}),
@@ -5553,7 +5695,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     createGoal, listGoals, getGoal, updateGoal, addGoalEvidence, pauseGoal, resumeGoal, completeGoal, goalToWork, recordWorkOutcome, syncWorkOutcome, autoSyncForSession, recoverPendingWork, listWorkLinks,
     updateGoalAutonomy, runGoalAutonomy, reconcileGoalAutonomySteps,
     // schedule
-    lookupExplore, getSchedule, updateSchedule, emergencyStop, clearEmergencyStop, tick, listRuns,
+    lookupExplore, getSchedule, updateSchedule, emergencyStop, clearEmergencyStop, tick, listRuns, preparationAuthority,
   };
 }
 
