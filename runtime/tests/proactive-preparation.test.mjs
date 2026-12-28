@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,symlink,link,stat,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,symlink,link,stat,rm,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -101,6 +101,14 @@ test('unverified or revoked origin cannot reserve, attach or create Work; stale 
  h.events.set(prep.origin.sessionId,[nativeOwner]);h.revoke();assert.equal(JSON.parse(await h.dispatch({})).code,'muse/preparation-revoked');assert.equal(h.calls.create.length,0);
  const k=deriveIds(idemKey(input.chat,input.requestId)).taskId;
  const dir=await createPreparationWorkspace(h.filePath,k);assert.ok(dir);await assert.rejects(createPreparationWorkspace(h.filePath,k));
+});
+test('group-writable existing private host data parent is rejected, never silently weakened or chmodded',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'zy-preparation-mode-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const home=join(root,'dsh-home');await mkdir(home,{mode:0o700});await chmod(home,0o775);
+ const filePath=join(home,'dsh-go','muse-tasks.json');
+ await assert.rejects(()=>createPreparationWorkspace(filePath,deriveIds(idemKey(input.chat,input.requestId)).taskId),/unsafe preparation directory/);
+ assert.equal((await stat(home)).mode&0o777,0o775);
+ await assert.rejects(()=>stat(join(home,'dsh-go')),e=>e.code==='ENOENT');
 });
 test('real isolated file + committed native-shaped write yields preparation evidence, natural report never claims implementation',async t=>{
  const h=await setup(t,{reportModel:true});const out=JSON.parse(await h.dispatch({})),row=await h.routes.index.byId(out.taskId);
