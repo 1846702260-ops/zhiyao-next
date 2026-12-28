@@ -7,6 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {redactSensitive,verifyCompanionChatSession} from './chat-context.js';
 import { createZyStore } from './store.js';
 import { projectGrowthFeedback } from './chat-feedback-context.js';
+import { runGrowthAction } from './chat-growth-tool.js';
 import { ZyLifeError, invalid, fail } from './errors.js';
 
 export { ROOT };
@@ -208,6 +209,13 @@ export function createZyLifeRoutes(webCtx, deps) {
     const raw=await svc.store.load();
     if(!raw||(raw.owner&&raw.owner!==ownerKey))return [];
     return projectGrowthFeedback(raw);
+  }
+
+  // In-process native Chat access only. An HTTP/model payload cannot choose
+  // another owner, forge a current turn, or bypass the existing service.
+  async function ownerGrowthOperation(args,proof,options){
+    if(!proof?.valid?.()||typeof proof.origin?.owner!=='string')return {ok:false,code:'owner-turn-required'};
+    return runGrowthAction(serviceFor(proof.origin.owner),args,proof,{...options,policy:webCtx.get?.('zyOwnerPolicy')});
   }
 
   async function handle(req, res, path, url, peer) {
@@ -654,7 +662,7 @@ export function createZyLifeRoutes(webCtx, deps) {
   }
 
   return {
-    handle, services, discussion, ownerGrowthFeedback, onSessionTurnEnd, recover,
+    handle, services, discussion, ownerGrowthFeedback, ownerGrowthOperation, onSessionTurnEnd, recover,
     dispose() {
       if (timer) clearInterval(timer);
       clearTimeout(recoveryTimer);

@@ -1662,13 +1662,13 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     });
   }
 
-  async function ideaToWork(ideaId, { confirmedTargets, requestId, chatSessionId, retry = false, expectedVersion } = {}) {
+  async function ideaToWork(ideaId, { confirmedTargets, requestId, chatSessionId, retry = false, expectedVersion, chatIntent, admission } = {}) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') {
       unsupported('未配置 EC0.13 任务适配，无法交 Work');
     }
     // No pre-read outside the mutation: title/description/version/snapshot are fixed atomically
     // inside submitWork's preflight so an approved proposal can never drift to different content.
-    return submitWork({ kind: 'idea', confirmedTargets, refId: ideaId, requestId, chatSessionId, retry, expectedVersion });
+    return submitWork({ kind: 'idea', confirmedTargets, refId: ideaId, requestId, chatSessionId, retry, expectedVersion, chatIntent, admission });
   }
 
   // ------------------------------------------------------------ ideas: opportunity discovery (P1)
@@ -3007,7 +3007,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return null;
   }
 
-  async function submitWork({ kind, confirmedTargets, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion, autonomyStep = null }) {
+  async function submitWork({ kind, confirmedTargets, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion, autonomyStep = null, requireActive = false, expectedUpdatedAt, chatIntent, admission }) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
     const rawChat = optionalChatRef(chatSessionId);
     const explicitResolved = resolveChatRef(rawChat);
@@ -3020,6 +3020,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     });
     // ---- Atomic preflight: one placeholder per source with a stable native request key.
     const pre = await store.mutate((doc) => {
+      if(admission&&(!admission.valid()||admission.signal?.aborted))fail('zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
       const seen = idemHit(doc, requestId, requestScope);
       if (seen) {
         const link = doc.workLinks.find((l) => l.id === seen.id);
@@ -3027,6 +3028,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       const entity = kind === 'idea' ? doc.ideas.find((i) => i.id === refId) : doc.goals.find((g) => g.id === refId);
       if (!entity) notFound(kind === 'idea' ? '点子不存在' : '目标不存在');
+      if(kind==='goal'&&requireActive&&(entity.phase!=='active'||entity.updatedAt!==expectedUpdatedAt))
+        fail('zy/goal-state-changed',409,'目标已暂停或更新，请刷新后确认本轮实际目标');
       let chatRef = explicitResolved.chatRef;
       let rejectedReason = explicitResolved.rejectedReason;
       if (!chatRef && !rawChat) {
@@ -3275,6 +3278,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         } : {}),
         ...(kind === 'idea' && entity.opportunityKey ? { opportunityKey: entity.opportunityKey } : {}),
         ...(growthSnapshot ? { growthSnapshot } : {}),
+        ...(chatIntent&&chatRef===rawChat ? { chatIntent: copy(chatIntent) } : {}),
         createdAt: at, updatedAt: at, submittedAt: null, boundAt: null, outcome: null,
       };
       doc.workLinks.unshift(link);
@@ -3305,10 +3309,17 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       await validateGrowthSnapshotForDispatch(pre.link);
       const latest = await store.read();
       if (latest.schedule.emergencyStopped || flight) conflict('后台已停止或正在运行，未派发');
+      if(admission&&(!admission.valid()||admission.signal?.aborted))fail('zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
+      if(kind==='goal'&&requireActive){
+        const goal=latest.goals.find(g=>g.id===refId);
+        if(goal?.phase!=='active'||goal.updatedAt!==expectedUpdatedAt)fail('zy/goal-state-changed',409,'目标在派发前已暂停或更新，未派发');
+      }
       submitted = await workAdapter.createWork({
         kind, refId, title: pre.title, description: pre.description,
         ...(chatRef ? { chatSessionId: chatRef } : {}), nativeRequestId,
         ...(pre.link.growthSnapshot ? { growthSnapshot: pre.link.growthSnapshot } : {}),
+        ...(pre.link.chatIntent ? { chatIntent: pre.link.chatIntent } : {}),
+        ...(admission ? {admission} : {}),
         requireChatSession: pre.link.chatRequirement === 'verified-companion-chat',
         ...(Array.isArray(pre.link.requiredCapabilities) ? { requiredCapabilities: pre.link.requiredCapabilities } : {}),
         ...(Array.isArray(pre.link.targetUrls) ? { targetUrls: pre.link.targetUrls } : {}),
@@ -3409,9 +3420,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return summary;
   }
 
-  async function goalToWork(goalId, { confirmedTargets, expectedVersion, requestId, chatSessionId, retry = false } = {}) {
+  async function goalToWork(goalId, { confirmedTargets, expectedVersion, requestId, chatSessionId, retry = false, requireActive = false, expectedUpdatedAt, chatIntent, admission } = {}) {
     const goal = await getGoal(goalId);
-    return submitWork({ kind: 'goal', confirmedTargets, expectedVersion, refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId, retry });
+    return submitWork({ kind: 'goal', confirmedTargets, expectedVersion, refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId, retry, requireActive, expectedUpdatedAt, chatIntent, admission });
   }
 
   // ------------------------------------------------------------ goal autonomy (long-term progress)

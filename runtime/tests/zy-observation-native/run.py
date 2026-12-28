@@ -6,6 +6,7 @@ p=argparse.ArgumentParser()
 for flag in ('repo','node','dsh','plugin','dependency-root','model-cache','output','lab-parent'): p.add_argument('--'+flag,type=Path,required=True)
 p.add_argument('--keep-lab',action='store_true')
 p.add_argument('--chat-feedback',action='store_true',help='also verify native Chat projection of real existing owner button feedback')
+p.add_argument('--growth-control',action='store_true',help='verify real native Chat five-page control and actual Work/result chain')
 a=p.parse_args()
 repo=a.repo.resolve(); fixtures=repo/'runtime/tests/memos-audit'; bridge=repo/'runtime/bridge/dsh-go-bridge'
 root=Path(tempfile.mkdtemp(prefix='a1-observation-' ,dir=a.lab_parent)); root.chmod(0o700)
@@ -181,8 +182,19 @@ logging:
     text=overlay.read_text().replace('        appExecHosts: true','        appExecHosts: true\n        legacyCompanionMemory: false')
     shared=(bridge/'cordis.patch.yml').read_text().split('    # --- shared rows ---\n')[1]
     shared=shared.replace('name: dsh-go-bridge/companion/full-context',f'name: {bridge}/lib/companion/full-context.js')
+    # The combined fixture also enables the exact native control overlay and a
+    # strictly loopback-only approved synthetic model route; no real API calls.
+    if a.growth_control:
+        env['A1_GROWTH_TEST_ENDPOINT']=f'http://127.0.0.1:{mport}/v1'
+        env['A1_GROWTH_BUDGET_LOG']=str(root/'growth-budget.jsonl')
+        write('workspace/A1_GROWTH_WORK_FIXTURE.txt','A1_GROWTH_ACTUAL_FILE_73: 合成赤红纸鸢材料：纸、竹条、棉线。')
+        overlay_bits=root/'shared.yml';overlay_bits.write_text(shared)
+        script="import fs from 'node:fs'; import {pathToFileURL} from 'node:url'; const [p,b]=process.argv.slice(1); const {controlOverlay}=await import(pathToFileURL(b+'/lib/companion/control-overlay.js').href); process.stdout.write(controlOverlay(fs.readFileSync(p,'utf8'),b));"
+        shared=subprocess.check_output([str(a.node),'--input-type=module','-e',script,str(overlay_bits),str(bridge)],env=env,text=True)
+        shared+='\n    - id: a1-growth-budget\n      name: '+str(Path(__file__).parent/'growth-budget.mjs')+'\n'
     overlay.write_text(text+shared)
-    main=launch([a.node,Path(__file__).parent/'growth-model.mjs',f'--port={mport}',f'--out={root}/main.jsonl','--watch-tokens=青蓝色,赤红色'],'mock-main.log')
+    extra=[f'--growth-control=1',f'--fixture-file={root}/workspace/A1_GROWTH_WORK_FIXTURE.txt'] if a.growth_control else []
+    main=launch([a.node,Path(__file__).parent/'growth-model.mjs',f'--port={mport}',f'--out={root}/main.jsonl','--watch-tokens=青蓝色,赤红色',*extra],'mock-main.log')
     aux=launch([a.node,fixtures/'fullmode-mock-llm.mjs',f'--port={aport}',f'--out={root}/aux.jsonl','--expected-key=synthetic-aux-fixture'],'mock-aux.log')
     wait(lambda:connect(mport) and connect(aport));start()
     health=request(viewer+'/api/v1/health')[1]
@@ -239,6 +251,86 @@ logging:
     status,stored=request(root_url+'/ideas');check('native restart reads the same persisted idea',status==200 and any(x.get('id')==ideas[0]['id'] for x in stored.get('items',[])) if ideas else False,{'status':status})
     status,replay=request(root_url+'/ideas/generate',body)
     check('idempotent replay after real host restart no new model call',status==200 and replay.get('deduplicated') is True and len([q for q in lines('main.jsonl') if q.get('kind')=='idea'])==len(recs))
+    if a.growth_control:
+        # A genuine owner Chat model tool call reads and converts the actual
+        # correction-aware proposal. No direct service call fakes conversion.
+        def native_turn(prompt,sid=None):
+            before=len(lines('main.jsonl'))
+            url=base+('/memos-audit/prompt' if sid else '/memos-audit/session')
+            payload={'prompt':prompt,'timeoutMs':11000,**({'sessionId':sid} if sid else {'preset':'dsh-go-companion','cwd':str(root/'workspace')})}
+            status,result=request(url,payload)
+            records=lines('main.jsonl')[before:]
+            return status,result,records
+        def current_events(result):
+            events=result.get('events',[])
+            boundary=next((i for i in range(len(events)-1,-1,-1) if events[i].get('type')=='user/message' and events[i].get('source')=='user' and events[i].get('text','').startswith('A1G_')),0)
+            return events[boundary:]
+        def tool_outputs(result):
+            return [event.get('text','') for event in current_events(result) if event.get('type')=='tool/result']
+        def real_call(result,action):
+            return any(event.get('type')=='tool/call' and event.get('toolName')=='zy_growth' and ('"action":"'+action+'"') in event.get('text','') for event in current_events(result))
+        iid=ideas[0]['id']
+        status,result,rows=native_turn('A1G_LIST 最近有哪些纸鸢点子？')
+        sid=result.get('sessionId')
+        check('actual native Chat reads persisted correction-generated Idea',status==200 and real_call(result,'list') and any(iid in x and '赤红色' in x for x in tool_outputs(result)),{'status':status,'calls':[r.get('action') for r in rows if r.get('invoked')]})
+        status,before=request(root_url+'/goals');before_count=len(before.get('items',[]))
+        status,result,rows=native_turn('A1G_DENY 这个目标怎么创建？不要真的创建目标。',sid)
+        check('native model cannot turn an inquiry/negative into a goal',status==200 and real_call(result,'create-goal') and any('owner-confirmation-required' in x for x in tool_outputs(result)))
+        check('denied native write produces no goal state',len(request(root_url+'/goals')[1].get('items',[]))==before_count)
+        status,result,rows=native_turn(f'A1G_CONVERT 请把点子 {iid} 转为目标',sid)
+        status_goals,goals=request(root_url+'/goals')
+        goal=next((g for g in goals.get('items',[]) if g.get('source',{}).get('ideaId')==iid),{})
+        gid=goal.get('id')
+        check('native Chat converts exact real Idea into persisted planned Goal without autonomous execution',status==200 and real_call(result,'idea-to-goal') and bool(gid) and goal.get('stage')=='planned' and goal.get('chatSessionId')==sid and not (goal.get('autonomy') or {}).get('enabled'),{'goal':gid,'status':status})
+        if not gid: raise RuntimeError('native goal fixture did not convert')
+        status,result,_=native_turn(f'A1G_PAUSE 不要使用以前的偏好，暂停目标 {gid}',sid)
+        check('native owner pause still works when memory personalization explicitly off',status==200 and real_call(result,'pause-goal') and request(root_url+'/goals/'+gid)[1].get('goal',{}).get('phase')=='paused')
+        before_budget=len(lines('growth-budget.jsonl'))
+        status,result,_=native_turn(f'A1G_DISPATCH 请将目标 {gid} 交给 Work 核验任务',sid)
+        check('paused goal cannot create native Work or consume budget',status==200 and any('goal-not-active' in x for x in tool_outputs(result)) and len(lines('growth-budget.jsonl'))==before_budget)
+        status,result,_=native_turn(f'A1G_RESUME 请恢复目标 {gid}',sid)
+        check('owner resumes exact goal through same native state',status==200 and request(root_url+'/goals/'+gid)[1].get('goal',{}).get('phase')=='active')
+        # Cost classification for this test route is unknown by default; the
+        # explicit synthetic owner approves the real existing schedule before
+        # dispatch. First prove the revoked/absent grant is enforced.
+        status,result,_=native_turn(f'A1G_DISPATCH 请将目标 {gid} 交给 Work 核验任务',sid)
+        check('generation route without durable cost approval is refused before any Work reservation',status==200 and any('zy/work-model-revoked' in x for x in tool_outputs(result)) and len(lines('growth-budget.jsonl'))==before_budget)
+        status,approved=request(root_url+'/schedule',{'approvals':{'paidModel':True,'unknownCost':True,'unattendedRun':True}},method='PUT')
+        check('synthetic owner grants existing growth model policy for verified dispatch',status==200)
+        status,result,rows=native_turn(f'A1G_REPLAY 请将目标 {gid} 交给 Work 核验任务',sid)
+        call_events=[e for e in result.get('events',[]) if e.get('type')=='tool/call' and e.get('toolName')=='zy_growth']
+        check('native Chat requests actual Work and same-turn replay through same service',status==200 and real_call(result,'goal-to-work') and any('"taskId":' in x and '"ok":true' in x for x in tool_outputs(result)))
+        def current_links():
+            return request(root_url+'/work-links?goalId='+gid)[1].get('items',[])
+        def linked():
+            links=current_links()
+            return next((x for x in links if x.get('taskId')),None)
+        link=wait(linked,timeout=20);tid=link['taskId']
+        check('only one genuine native task and budget reservation after replay',len(current_links())==1 and len(lines('growth-budget.jsonl'))==before_budget+1 and link.get('chatSessionId')==sid,{'taskId':tid,'workSessionId':link.get('workSessionId')})
+        def native_row():
+            idxpath=root/'home/dsh-go/muse-tasks.json'
+            if not idxpath.exists():return None
+            rows=json.loads(idxpath.read_text()).get('tasks',[])
+            return next((r for r in rows if r.get('taskId')==tid),None)
+        def received():
+            r=native_row()
+            return r if r and r.get('review')=='delivered' else None
+        native=wait(received,timeout=40)
+        status,ws=request(base+'/memos-audit/session?sessionId='+link['workSessionId'])
+        check('actual separate native standard Work reads the synthetic file, not a fabricated report',status==200 and native.get('standardWork') is True and any(e.get('type')=='tool/call' and e.get('toolName')=='read' for e in ws.get('events',[])) and any(e.get('type')=='tool/result' and 'A1_GROWTH_ACTUAL_FILE_73' in e.get('text','') for e in ws.get('events',[])))
+        status,origin_chat=request(base+'/memos-audit/session?sessionId='+sid)
+        check('same original native Chat receives real natural Work result anchored to owner event',status==200 and native.get('originChatMessageId') is not None and native.get('chat',{}).get('sessionId')==sid and any(e.get('type')=='assistant/message' and 'A1_GROWTH_ACTUAL_FILE_73' in e.get('text','') for e in origin_chat.get('events',[])),{'review':native.get('review'),'reviewMode':native.get('reviewMode')})
+        stop(host);start()
+        check('same persisted goal/work task survives actual isolated host restart without re-dispatch',request(root_url+'/goals/'+gid)[1].get('goal',{}).get('id')==gid and len(current_links())==1 and current_links()[0].get('taskId')==tid and len(lines('growth-budget.jsonl'))==before_budget+1)
+        status,result,_=native_turn(f'A1G_REPLAY 请将目标 {gid} 交给 Work 核验任务',sid)
+        check('owner repeat after restart returns same task and never consumes another reservation',status==200 and len(current_links())==1 and len(lines('growth-budget.jsonl'))==before_budget+1)
+        status,enabled=request(root_url+'/goals/'+gid+'/autonomy',{'action':'enable'})
+        check('existing authenticated owner may independently enable a goal policy',status==200 and enabled.get('autonomy',{}).get('enabled') is True)
+        status,result,_=native_turn(f'A1G_REVOKE 请撤回目标 {gid} 的自主推进',sid)
+        changed=request(root_url+'/goals/'+gid)[1].get('goal',{}).get('autonomy',{})
+        check('native Chat revokes the real owner goal policy, no new task',status==200 and real_call(result,'revoke-goal-autonomy') and changed.get('state')=='revoked' and changed.get('enabled') is False and len(current_links())==1)
+        request(root_url+'/schedule/tick',{})
+        check('existing background scheduler honors revocation without extra reservation',len(current_links())==1 and len(lines('growth-budget.jsonl'))==before_budget+1)
     before_delete=helper('probe')['memoryFingerprint']
     # A native deletion (only the synthetic correction trace(s)) is visible in the next probe.
     for r in corrected:

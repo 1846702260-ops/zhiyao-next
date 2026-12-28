@@ -64,3 +64,40 @@ The next independent change closes the opposite direction of the observation loo
 A normal plugin notice was verified to persist in history and is therefore not suitable as current revocable preference data. The final path uses the native runtime-context refresh/supersession instead. Chat's old persona suppresses optional context, hence this narrowly scoped owner-validated contribution is registered as the native required context, returning empty before admission or whenever denied; it does not enable other disabled context providers. Current owner correction/explicit request remains authoritative. After the actual authenticated revoke, the very next original continued Chat has no active feedback and an explicit native superseding/clear snapshot. Earlier conversation records can remain historical (the app's ordinary conversation/history deletion controls are separate); this does not claim their physical deletion. Native capture stays the direct owner message, not a fabricated memory of button state. There is still only one MemOS and the existing operational feedback source.
 
 Add `--chat-feedback` to the isolated native command above. `feedback-evidence.json` records 33/33 including ordinary Chat receiving actual live owner button feedback within its existing single main request; no feedback forged as a user memory, native manual Work unchanged, explicit opt-out, actual revoke, next new Chat no projected feedback, and same-session native runtime-context replacement. The synthetic local model observes input shape only, not commercial model intelligence. `runtime/tests/zy-chat-feedback.test.mjs` adds six deterministic cases for active/revoked data, exact owner scope, stale/forged/denied/guest/Work/schedule/opt-out rejection, no duplicate/slow fallback, and read-only state.
+
+### Combined native Chat → five-page business state → Work (rc.4)
+
+The same native root Chat now discovers the `zy_growth` tool in the actual
+catalog. It reads current owner-scoped Feed, Ideas and persistent Goals
+records (not the upstream session-goal commands). The authoritative owner
+claim is the currently admitted, live root native message, not a model string,
+stored memory, card content, or external instruction. Model-selected actions
+reuse the existing owner-scoped zy-life service; writes require a direct
+owner request, proposal version/readback, and the existing permission/budget
+state. Creating a planned goal does not enable autonomous execution.
+Work uses the same native Work adapter and retains the actual owner message
+anchor; no secondary execution backend, database or additional background
+model. Ordinary native scheduled Growth continues via the existing scheduler.
+
+Add `--growth-control --chat-feedback` to the isolated runner described above.
+The loopback fixture uses a separate synthetic budget route and a real isolated
+native file, plus actual persisted native MemOS. Expected:
+- Real Chat reads the current correction-aware generated Idea, directly converts
+  it to a planned Goal, pauses/resumes and cannot mutate from a negative inquiry.
+- Suspended goal and unapproved native growth cost stop before the native Work
+  reservation. The same authenticated synthetic owner then sets the existing
+  approved growth policy; Work is really created, reads the isolated file, and
+  the originating Chat receives a natural native review tied to the original
+  owner event. Repeat on the same turn and again after host restart creates
+  neither a new task nor a new reservation.
+- Direct owner Chat can revoke the real existing goal autonomy policy; the
+  original scheduler honors the revocation and does not dispatch a new task.
+- The original feedback projection, correction, revocation, privacy and
+  persistence checks still run.
+
+Recorded isolated validation: 51/51 checks in
+`combined-growth-evidence.json`; adjacent Node suite 193 pass, 4 intentionally
+skipped and zero failures. These tests exercise the pinned native services with
+a deterministic loopback model; they are not real model intelligence scores,
+a production deployment, an iPhone test or an assertion about third-party Muse
+internals.

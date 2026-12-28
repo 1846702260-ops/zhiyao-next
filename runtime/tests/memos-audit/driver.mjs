@@ -35,7 +35,7 @@ function textOf(event) {
     push(data.name);
     try { push(typeof data.arguments === 'string' ? data.arguments : JSON.stringify(data.arguments ?? {})); } catch { /* ignore */ }
   } else if (event?.type === 'tool/result') {
-    const content = data.content ?? data.output ?? data.result;
+    const content = data.message?.content ?? data.content ?? data.output ?? data.result;
     if (typeof content === 'string') push(content);
     else if (Array.isArray(content)) for (const block of content) push(typeof block === 'string' ? block : block?.text);
     else { try { push(JSON.stringify(content ?? {})); } catch { /* ignore */ } }
@@ -52,9 +52,9 @@ function summarizeEvent(record) {
     type: event?.type ?? 'unknown',
     time: event?.time ?? event?.timestamp ?? null,
     source,
-    toolCallId: data?.callId ?? data?.toolCallId ?? null,
+    toolCallId: data?.callId ?? data?.toolCallId ?? data?.message?.toolCallId ?? null,
     toolName: event?.type === 'tool/call' ? data?.name ?? null : null,
-    isError: data?.isError ?? data?.error ?? null,
+    isError: data?.message?.isError ?? data?.isError ?? data?.error ?? null,
     text: textOf(event),
   };
 }

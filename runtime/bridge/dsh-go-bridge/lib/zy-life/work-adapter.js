@@ -219,8 +219,15 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
       return { ok: true };
     },
 
-    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot, requireChatSession = false, requiredCapabilities = [], targetUrls = [], acceptedScope = null }) {
-      const reserve = webCtx?.get?.('zyResearchBudget')?.reserve;
+    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot, requireChatSession = false, requiredCapabilities = [], targetUrls = [], acceptedScope = null, chatIntent, admission }) {
+      const nativeReserve = webCtx?.get?.('zyResearchBudget')?.reserve;
+      const current=()=>!admission||(admission.valid()&&!admission.signal?.aborted);
+      if(!current())fail('zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
+      const reserve=typeof nativeReserve==='function'&&admission?async id=>{
+        if(!current())return false;
+        const accepted=await nativeReserve(id);
+        return current()?accepted:false;
+      }:nativeReserve;
       if (typeof reserve !== 'function') {
         unsupported('宿主未配置委派授权预算（zyResearchBudget.reserve），无法提交真实 Work');
       }
@@ -275,9 +282,10 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
         try {
           raw = await museTaskRoutes.standardWork({
             chat, requestId, operation: 'workspace', goal,
+            ...(chatIntent&&chatRef?{intent:chatIntent}:{}),
             ...(plan ? { plan } : {}),
             ...(growthSnapshot ? { taskModel: { snapshot: growthSnapshot } } : {}),
-          }, reserve, new AbortController().signal);
+          }, reserve, admission?.signal??new AbortController().signal);
         } catch (error) {
           fail('zy/work-unconfirmed', 502, `EC0.13 standard 任务委派结果未确认：${briefText(error?.message ?? error, 200)}`);
         }
@@ -318,6 +326,7 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
         // selection as this Work session's own model config (never a generic HTTP model choice).
         message = await museTaskRoutes.research({
           chat, requestId, goal, depth: 'normal',
+          ...(chatIntent&&chatRef?{intent:chatIntent}:{}),
           ...(growthSnapshot ? { taskModel: { snapshot: growthSnapshot } } : {}),
         }, reserve);
       } catch (error) {
