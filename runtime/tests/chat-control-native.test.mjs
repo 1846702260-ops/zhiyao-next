@@ -253,7 +253,8 @@ test('native Work bridge exposes additive control contract fields and monotonic 
   const root = await mkdtemp(join(tmpdir(), 'muse-native-'));
   t.after(async () => rm(root, { recursive: true, force: true }));
   const owner = { id: 'owner', session: { header: { cwd: '/owner-ws' } } };
-  const worker = { id: 'worker-1', session: { header: { cwd: '/owner-ws' } }, model: { current: () => ({ provider: 'test', model: 'local' }) } };
+  const worker = { id: 'worker-1', session: { header: { cwd: '/owner-ws' } }, model: { current: () => ({ provider: 'test', model: 'local' }) },
+    followup(message) { assert.equal(message.source.kind,'plugin:dsh-go-bridge'); assert.match(message.id,/^muse-.*-p$/); } };
   let events = [];
   const services = {
     agents: { get: (id) => (id === 'owner' ? owner : undefined) },
@@ -310,7 +311,7 @@ test('native Work bridge exposes additive control contract fields and monotonic 
 
   // Native turn completed -> completed with resultRef; review is independent delivery state.
   events = [
-    { seq: 1, type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind: 'user', rpcId: row.work.promptRequestId }, content: [] }] } },
+    { seq: 1, type: 'agent/inbox/spliced', data: { inserted: [{ id: row.work.promptRequestId, source: { kind: 'plugin:dsh-go-bridge' }, content: [] }] } },
     { seq: 2, type: 'turn/start', data: { turn: 1 } },
     { seq: 3, type: 'assistant/message', time: 1700000000000, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '已完成检查。' }] } } },
     { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
