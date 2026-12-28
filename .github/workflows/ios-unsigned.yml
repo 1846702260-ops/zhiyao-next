@@ -22,6 +22,11 @@ on:
         description: '要构建的 40 位 commit SHA（D/E 唯一集成 HEAD；不接受分支名，避免漂移）'
         required: true
         type: string
+      probe_only:
+        description: '仅探测 runner 工具链（不构建、不上传产物）'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,8 +36,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  probe:
+    name: toolchain-probe
+    if: ${{ inputs.probe_only }}
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - name: Probe host toolchains
+        run: |
+          set -uo pipefail
+          uname -sm; sw_vers
+          xcodebuild -version
+          echo '--- command -v ---'
+          for c in clang clang++ ld.lld ld64.lld lld cmake ninja python3 cargo rustc rust-lld; do printf '%s: ' "$c"; command -v "$c" || true; done
+          echo '--- xcrun ---'
+          for c in clang clang++ ld ld.lld; do printf 'xcrun %s: ' "$c"; xcrun --find "$c" 2>&1 || true; done
+          echo '--- homebrew prefixes ---'
+          ls -ld /usr/local/opt/llvm* /usr/local/opt/lld* 2>/dev/null || true
+          for d in /usr/local/opt/llvm /usr/local/opt/llvm@20 /usr/local/opt/lld; do
+            if [ -d "$d" ]; then echo "== $d"; ls "$d/bin" 2>/dev/null | head -30; "$d/bin/ld.lld" --version 2>&1 | head -2 || true; "$d/bin/clang" --version 2>&1 | head -2 || true; fi
+          done
+          echo '--- find lld in likely roots ---'
+          find /usr/local /Applications/Xcode_26.6.app /Library/Developer "$HOME/.rustup" -maxdepth 8 \( -name 'ld.lld' -o -name 'ld64.lld' -o -name 'rust-lld' -o -name 'ld.lld*' \) 2>/dev/null | head -40
+          echo '--- Cellar top ---'
+          ls /usr/local/Cellar 2>/dev/null | head -50 || true
+          echo '--- brew list llvm-related ---'
+          brew list --versions 2>/dev/null | grep -Ei 'llvm|lld|cmake|ninja' || true
+          echo '--- brew formula llvm@20 ---'
+          HOMEBREW_NO_AUTO_UPDATE=1 brew info --json=v2 llvm@20 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); f=d["formulae"][0]; print(f["name"], f["versions"]["stable"], list(f["bottle"]["stable"]["files"].keys()))' 2>/dev/null || true
   archive:
     name: archive
+    if: ${{ !inputs.probe_only }}
     runs-on: macos-26-intel
     timeout-minutes: 60
     env:
