@@ -195,7 +195,7 @@ jobs:
           inside="$(shasum -a 256 "$embedded" | awk '{print $1}')"
           echo "runtime.zip local=$prepared_sha embedded=$inside"
           test "$prepared_sha" = "$inside" || { echo "::error title=ipa runtime::embedded runtime.zip differs from local prepare-engine output"; exit 1; }
-          unzip -p "$embedded" manifest.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("dshVersion")=="0.3.0-rc.4"; assert d.get("nodeVersion")=="24.22.1"; print("runtime manifest ok",d.get("runtimeVersion"),d.get("files"))'
+          unzip -p "$embedded" manifest.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("dshVersion")=="0.3.0-rc.4"; assert d.get("nodeVersion")=="24.22.1"; print("runtime manifest ok",d.get("runtimeVersion"),len(d.get("files", [])))'
           echo "IPA architecture + runtime validation passed"
 
       - name: Record Intel toolchain identity
