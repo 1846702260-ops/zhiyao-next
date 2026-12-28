@@ -30,6 +30,12 @@ test('same owner turn can admit distinct standard-work subtasks; retries keep st
   assert.equal(r.standard[0].requestId, r.standard[2].requestId);
   assert.equal(r.standard[0].requestHash, r.standard[2].requestHash);
   assert.notEqual(r.standard[0].requestHash, r.standard[1].requestHash);
+  const scope = x=>x.goal.split('本次唯一执行目标：')[1].split('\n主人授权原话')[0];
+  assert.equal(scope(r.standard[0]),a.objective);
+  assert.equal(scope(r.standard[1]),b.objective);
+  assert.doesNotMatch(scope(r.standard[0]),/beta/);
+  assert.doesNotMatch(scope(r.standard[1]),/alpha/);
+  for(const x of r.standard)assert.match(x.goal,/其它并列任务不属于本次执行范围/);
 });
 
 test('same owner turn can admit distinct research subtasks; retries keep stable identity', async () => {
@@ -44,4 +50,19 @@ test('same owner turn can admit distinct research subtasks; retries keep stable 
   assert.notEqual(r.research[0].requestId, r.research[1].requestId);
   assert.equal(r.research[0].requestId, r.research[2].requestId);
   assert.equal(r.research[0].requestHash, r.research[2].requestHash);
+});
+
+test('independent local subtask does not inherit sibling browser requirement, but browser task cannot bypass plan', async()=> {
+  const r=rig();
+  r.claim('请用浏览器打开 https://example.org/，展示浏览器实时画面；另外读取本地 alpha.txt 并写摘要。不要修改原文件。');
+  const base={action:'standard-work',operation:'workspace',criteria:'给出结果'};
+  const browser=JSON.parse(await r.run({...base,objective:'请用浏览器打开 https://example.org/'}));
+  assert.equal(browser.kind,'browser_plan_required');
+  const other=JSON.parse(await r.run({...base,objective:'读取本地 alpha.txt 并写摘要'}));
+  assert.equal(other.status,'accepted');
+  assert.equal(r.standard.length,1);
+  assert.match(r.standard[0].goal,/本次唯一执行目标：读取本地 alpha.txt 并写摘要/);
+  assert.match(r.standard[0].goal,/不要修改原文件/);
+  const again=JSON.parse(await r.run({...base,objective:'请用浏览器打开 https://example.org/'}));
+  assert.equal(again.kind,'browser_plan_required');
 });

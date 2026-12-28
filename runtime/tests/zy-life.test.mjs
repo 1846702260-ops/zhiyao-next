@@ -2064,8 +2064,8 @@ test('review delivery confirmation & active-Chat admission: native notice+assist
     if (name === 'agentPresets') return { presetForSession: (s) => (String(s?.id ?? '').startsWith('ws') ? 'zy-analysis' : 'dsh-go-companion') };
     if (name === 'zyResearchBudget') return { review: async (taskId) => { budgetReviewCalls.push(taskId); return true; } };
     if (name === 'sessionController') return {
-      events: async ({ address }) => ({ records: (String(address.sessionId).startsWith('ws') ? workEvents(`prompt-${address.sessionId.replace('ws-', 'task-')}`) : (eventsByChat[address.sessionId] ?? [])).map((e) => ({ event: e })) }),
-      state: async () => ({ cursor: 4, running: false, active: false, queue: [], pendingInput: [] }),
+      events: async ({ address }) => { const events=String(address.sessionId).startsWith('ws') ? workEvents(`prompt-${address.sessionId.replace('ws-', 'task-')}`) : (eventsByChat[address.sessionId] ?? []);return {cursor:events.at(-1)?.seq??-1,records:events.map(event=>({event})),hasMore:false}; },
+      state: async ({sessionId}) => ({ cursor:String(sessionId).startsWith('ws')?4:(eventsByChat[sessionId]?.at(-1)?.seq??-1), running:false, active:activeChats.has(sessionId), queue:activeChats.has(sessionId)?followups.filter(f=>f.sid===sessionId&&!(eventsByChat[sessionId]??[]).some(e=>e.type==='user/message'&&e.data?.id===f.msg.id)).map(f=>({id:f.msg.id,placement:'queued',content:f.msg.content})):null, pendingInput:[] }),
     };
     if (name === 'zyControlPolicy') return { enabled: true };
     return undefined;

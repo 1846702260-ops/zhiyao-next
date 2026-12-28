@@ -70,3 +70,23 @@ test('without browser policy permission a model-selected URL never dispatches', 
   assert.equal(called, false);
   assert.match(output, /未获当前浏览器权限允许|未启用此站点/);
 });
+
+test('definite denial keeps explicit owner URL available for a later continuation',async()=>{
+  const ownerText='请用浏览器打开 https://example.org/ 并展示实时画面';
+  let n=0;
+  const control=createControl(()=>({standardWork:async()=>++n===1
+    ? '未获可用预算或已取消，未提交。'
+    : JSON.stringify({taskId:'accepted-after-denial',status:'accepted'}),
+    browser:{supports:()=>true}}));
+  const agent={id:'chat-browser-denial',session:{}};
+  const claim=(text,id)=>control.claim(agent,{source:{kind:'user',rpcId:id},content:[{type:'text',text}]},1);
+  const run=args=>control.run(args,{agent,signal:AbortSignal.timeout(3000)},()=>true,null,{},null);
+  const args={action:'standard-work',operation:'workspace',objective:ownerText,criteria:'展示画面',url:'https://example.org/',
+    steps:[{goal:'打开网站',expect:'显示网页',proof:'browser'}]};
+  claim(ownerText,'owner-1');
+  assert.match(await run(args),/未提交/);
+  control.end(agent.session);
+  claim('打开','owner-2');
+  assert.match(await run(args),/accepted-after-denial/);
+  assert.equal(n,2);
+});

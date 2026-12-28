@@ -71,4 +71,16 @@ test('two distinct standard-work subtasks in one owner turn are both admitted', 
   assert.equal(conflict.ok, false);
   assert.match(conflict.message, /同一子任务标识/);
   assert.equal(created.length, 2);
+  const all=JSON.parse(await routes.progress(owner.id));
+  assert.equal(all.ok,true);
+  assert.deepEqual(new Set(all.tasks.map(t=>t.taskId)), new Set([outA.taskId,outB.taskId]));
+  const exact=JSON.parse(await routes.progress(owner.id,outA.taskId));
+  assert.deepEqual(exact.tasks.map(t=>t.taskId),[outA.taskId]);
+  assert.deepEqual(JSON.parse(await routes.progress('foreign',outA.taskId)),{ok:false,kind:'task_not_found'});
+  assert.match(await routes.supplement(owner.id,'ambiguous','sup-A'),/多条任务/);
+  assert.match(await routes.supplement('foreign','unauthorized','sup-A',outA.taskId),/未写入/);
+  assert.match(await routes.supplement(owner.id,'only alpha','sup-A',outA.taskId),/补充已写入/);
+  const after=await routes.index.list();
+  assert.equal(after.find(r=>r.taskId===outA.taskId).supplement,'only alpha');
+  assert.equal(after.find(r=>r.taskId===outB.taskId).supplement,undefined);
 });

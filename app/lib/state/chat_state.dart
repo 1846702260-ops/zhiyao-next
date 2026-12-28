@@ -504,7 +504,7 @@ class ChatController extends Notifier<ChatState> {
   ChatController(this.sessionId);
 
   final String sessionId;
-  final ChatTranscript _transcript = ChatTranscript();
+  ChatTranscript _transcript = ChatTranscript();
   Map<String, ApprovalRequest>? _approvalsMap;
   List<ApprovalRequest> _approvalsList = const [];
   Map<String, UserQuestionRequest>? _questionsMap;
@@ -590,6 +590,7 @@ class ChatController extends Notifier<ChatState> {
       identical(_client, operation.client) &&
       identical(operation.generation, operation.client.mux.generation) &&
       identical(operation.syncScope, _syncScope) &&
+      identical(operation.hostScope, _approvalScope) &&
       _canControl &&
       (operation.stopAttempt == null || operation.stopAttempt == _stopAttempt);
 
@@ -627,15 +628,34 @@ class ChatController extends Notifier<ChatState> {
 
   @override
   ChatState build() {
-    // Session ids and consent belong to one selected Host. A dependency
+    // Session ids, transcript, pending input and consent belong to one selected Host. A dependency
     // rebuild may reuse this Notifier for an identically named session there.
-    // Reconnecting to the same Host keeps the existing conversation consent.
+    // Reconnecting to the same Host keeps its existing conversation and consent.
     final host = ref.watch(activeHostProvider);
     if (_approvalHost != host) {
-      // These requests belong to the previous Host, even if the new Host has
-      // the same session id. A new watch replays its own mux's pending requests.
-      // Retire only the local cards; do not answer or cancel the old Host's work.
-      _retireHostRequests();
+      // The family key is only sessionId. A different Host may legitimately
+      // use that same id, so retaining or merging its predecessor's log
+      // would expose private content before the first new snapshot. Drop
+      // only device-local projections; do not cancel work on either Host.
+      _transcript = ChatTranscript();
+      _approvalsMap = null;
+      _approvalsList = const [];
+      _questionsMap = null;
+      _questionsList = const [];
+      _pending = const [];
+      _inboxSeen.clear();
+      _withdrawn.clear();
+      _claimedAt.clear();
+      _retryingFailed.clear();
+      _unsettled = null;
+      _model = null;
+      _commands.removeWhere((_, _) => true);
+      _localCommands = 0;
+      _skew = null;
+      _dirty = false;
+      _followSnapshot = null;
+      _snapshotGeneration = null;
+      _continuing = null;
       _approvalHost = host;
       _defaultModelSaveFailed = false;
       _approvalScope = Object();
@@ -1493,7 +1513,7 @@ class ChatController extends Notifier<ChatState> {
     final body = verbatim ? text : trimmed;
     if (!_canControl && (mode == SendMode.interrupt || !await waitForSync())) return false;
     if (!ref.mounted || !identical(client, _client) || !_canControl) return false;
-    final operation = _ChatOperation(ref, client, _syncScope);
+    final operation = _ChatOperation(ref, client, _syncScope, _approvalScope);
     final content = _contentKey(body, attachments);
     final retrying = originalRequestId != null || _unsettled?.content == content;
     final requestId = originalRequestId ?? (retrying ? _unsettled!.requestId : _requestId());
@@ -1501,6 +1521,7 @@ class ChatController extends Notifier<ChatState> {
     // Retired on the same Host: the text comes back. A send that may have landed (or a retry of
     // one) keeps its request id for the next try, so the Host takes it once.
     bool retire({bool uncertain = false}) {
+      if (!identical(operation.hostScope, _approvalScope)) return false;
       if ((uncertain || retrying) && ref.mounted && identical(_client, operation.client)) {
         _unsettled = (content: content, requestId: requestId);
       }
@@ -1589,6 +1610,7 @@ class ChatController extends Notifier<ChatState> {
         mode: promptMode,
         deliveryAllowed: deliveryAllowed,
       );
+      if (!identical(operation.hostScope, _approvalScope)) return true;
       _sent();
       if (ref.exists(chatAlertsProvider)) {
         ref.read(chatAlertsProvider.notifier).markPromptActivity(ref.read(activeHostProvider), sessionId);
@@ -1601,6 +1623,7 @@ class ChatController extends Notifier<ChatState> {
       // The echo or durable inbox/claim/end feedback proves acceptance (also when a preparation
       // failure never writes a user/message echo, and across a reconnect of the same Host).
       if (ref.mounted &&
+          identical(operation.hostScope, _approvalScope) &&
           identical(_client, operation.client) &&
           (!_pending.any((p) => p.requestId == requestId) ||
               _pending.any((p) => p.requestId == requestId && p.failed) ||
@@ -1632,7 +1655,7 @@ class ChatController extends Notifier<ChatState> {
       }
       return false;
     } finally {
-      _delivering.remove(requestId);
+      if (identical(operation.hostScope, _approvalScope)) _delivering.remove(requestId);
     }
   }
 
@@ -1642,22 +1665,23 @@ class ChatController extends Notifier<ChatState> {
   /// while the first is on its way does nothing.
   Future<bool> continueFailedTurn() async {
     final client = _client;
-    if (client == null || state.conversationContinuation == null || _continuing) return false;
-    _continuing = true;
+    if (client == null || state.conversationContinuation == null || _continuing != null) return false;
+    final operation = _ChatOperation(ref, client, _syncScope, _approvalScope);
+    _continuing = operation;
     try {
       await client.continueConversation(sessionId);
       return true;
     } catch (e) {
-      if (ref.mounted && identical(client, _client)) {
+      if (_currentOperation(operation)) {
         _showError(chatError(e, action: appL10n.stateSendFailed));
       }
       return false;
     } finally {
-      _continuing = false;
+      if (identical(_continuing, operation)) _continuing = null;
     }
   }
 
-  bool _continuing = false;
+  _ChatOperation? _continuing;
 
   /// Explicit recovery for an older Host that lost a claimed input. It never
   /// writes into the composer, and rechecks identity after the editor/sync wait.
@@ -1666,7 +1690,7 @@ class ChatController extends Notifier<ChatState> {
     try {
       final client = _client;
       if (client == null) return false;
-      final operation = _ChatOperation(ref, client, _syncScope);
+      final operation = _ChatOperation(ref, client, _syncScope, _approvalScope);
       if (!await waitForSync() || !_currentOperation(operation)) return false;
       final current = _pending.where((p) => p.requestId == prompt.requestId).firstOrNull;
       if (current == null ||
@@ -1711,8 +1735,8 @@ class ChatController extends Notifier<ChatState> {
   /// Prompts taken out of the inbox will not be put back (this app stopped
   /// owning that conversation first): their bubbles go, and the screen puts
   /// their text back, instead of leaving them waiting forever.
-  List<PendingPrompt> _retireTaken(List<PendingPrompt> prompts) {
-    if (prompts.isEmpty || !ref.mounted) return const [];
+  List<PendingPrompt> _retireTaken(_ChatOperation operation, List<PendingPrompt> prompts) {
+    if (prompts.isEmpty || !ref.mounted || !identical(operation.hostScope, _approvalScope)) return const [];
     final gone = {for (final prompt in prompts) prompt.requestId};
     _pending = List.unmodifiable(_pending.where((p) => !gone.contains(p.requestId)));
     state = state.copyWith(pending: _placePending());
@@ -2079,7 +2103,7 @@ class ChatController extends Notifier<ChatState> {
             .firstOrNull;
         if (turn == null) return;
         if (turn.running && state.runningTurn?.turn == turn.turn && !state.stopping) {
-          unawaited(_stop(_ChatOperation(owner, client, _syncScope), failure: appL10n.stateChatStopFailed));
+          unawaited(_stop(_ChatOperation(owner, client, _syncScope, _approvalScope), failure: appL10n.stateChatStopFailed));
         }
         close();
         return;
@@ -2124,13 +2148,13 @@ class ChatController extends Notifier<ChatState> {
   Future<List<PendingPrompt>> cancel() async {
     final client = _client;
     if (client == null || !_canControl || !state.running || state.stopping) return const [];
-    final operation = _ChatOperation(ref, client, _syncScope);
+    final operation = _ChatOperation(ref, client, _syncScope, _approvalScope);
     if (!await _stop(operation, failure: appL10n.stateChatStopFailed) || !_currentOperation(operation)) {
       return const [];
     }
     final last = _waiting().lastOrNull;
     if (last == null || !last.resendable || !await _takeOut(operation, last)) return const [];
-    if (!_currentOperation(operation)) return _retireTaken([last]);
+    if (!_currentOperation(operation)) return _retireTaken(operation, [last]);
     return _putBack(operation, [last]);
   }
 
@@ -2147,14 +2171,14 @@ class ChatController extends Notifier<ChatState> {
     if (client == null || !_canControl || prompt.isAutomatic || prompt.inboxId == null || !prompt.resendable) {
       return const [];
     }
-    final operation = _ChatOperation(ref, client, _syncScope);
+    final operation = _ChatOperation(ref, client, _syncScope, _approvalScope);
     final hostScope = _approvalScope;
     final behind = [
       for (final p in _waiting().skipWhile((p) => p.requestId != prompt.requestId).skip(1))
         if (p.slot == InboxSlot.nextTurn && p.resendable) p,
     ];
     if (!await _takeOut(operation, prompt)) return const [];
-    if (!_currentOperation(operation)) return _retireTaken([prompt]);
+    if (!_currentOperation(operation)) return _retireTaken(operation, [prompt]);
     if (_transcript.running) {
       final accepted = await _stop(operation);
       final idle = accepted && await _waitForIdleAfterStop(operation);
@@ -2180,10 +2204,10 @@ class ChatController extends Notifier<ChatState> {
     }
     final moved = [prompt];
     for (final p in behind) {
-      if (!_currentOperation(operation)) return _retireTaken(moved);
+      if (!_currentOperation(operation)) return _retireTaken(operation, moved);
       if (await _takeOut(operation, p)) moved.add(p);
     }
-    if (!_currentOperation(operation)) return _retireTaken(moved);
+    if (!_currentOperation(operation)) return _retireTaken(operation, moved);
     return _putBack(operation, moved);
   }
 
@@ -2235,7 +2259,7 @@ class ChatController extends Notifier<ChatState> {
     final lost = <PendingPrompt>[];
     Object? failure;
     for (final taken in prompts) {
-      if (!_currentOperation(operation)) return _retireTaken([...lost, taken]);
+      if (!_currentOperation(operation)) return _retireTaken(operation, [...lost, taken]);
       // A retry after an unclear answer keeps this id ([_unsettled]).
       final prompt = _reissue(taken);
       try {
@@ -2287,7 +2311,7 @@ class ChatController extends Notifier<ChatState> {
     final id = prompt.inboxId;
     final client = _client;
     if (prompt.isAutomatic || id == null || client == null || !_canControl) return false;
-    final operation = _ChatOperation(ref, client, _syncScope);
+    final operation = _ChatOperation(ref, client, _syncScope, _approvalScope);
     try {
       await client.updateQueue(sessionId, id, steer: true);
       return _currentOperation(operation);
@@ -2312,7 +2336,7 @@ class ChatController extends Notifier<ChatState> {
     final id = prompt.inboxId;
     final client = _client;
     if (prompt.isAutomatic || id == null || client == null || !_canControl) return false;
-    final operation = _ChatOperation(ref, client, _syncScope);
+    final operation = _ChatOperation(ref, client, _syncScope, _approvalScope);
     try {
       await client.updateQueue(sessionId, id, remove: true);
     } on DshRemoteException catch (e) {
@@ -2586,7 +2610,7 @@ class ChatController extends Notifier<ChatState> {
   Future<ForkOutcome?> forkBeforePrompt(UserChatItem item, {String? action}) async {
     final client = _client;
     if (client == null) return null;
-    final operation = _ChatOperation(ref, client, _syncScope);
+    final operation = _ChatOperation(ref, client, _syncScope, _approvalScope);
     if (!_currentOperation(operation)) return null;
     var cut = forkPointBeforePrompt(_transcript.events, item.seq);
     if (cut == null && item.seq > 0) {
@@ -2611,7 +2635,7 @@ class ChatController extends Notifier<ChatState> {
   Future<ForkOutcome?> _forkAt(int cut, {String? action, _ChatOperation? operation, bool bumpTitle = true}) async {
     final client = operation?.client ?? _client;
     if (client == null) return null;
-    final owner = operation ?? _ChatOperation(ref, client, _syncScope);
+    final owner = operation ?? _ChatOperation(ref, client, _syncScope, _approvalScope);
     if (!_currentOperation(owner)) return null;
     try {
       final outcome = await client.forkAt(sessionId, cut, sourceTitle: state.title, bumpTitle: bumpTitle);
@@ -2697,12 +2721,13 @@ class CommandLog {
 /// Ownership of one asynchronous send/stop/fork transaction. A superseded stop
 /// cannot remove or replay an inbox belonging to its successor.
 class _ChatOperation {
-  _ChatOperation(this.ref, this.client, this.syncScope) : generation = client.mux.generation;
+  _ChatOperation(this.ref, this.client, this.syncScope, this.hostScope) : generation = client.mux.generation;
 
   final Ref ref;
   final DshClient client;
   final MuxGeneration? generation;
   final Object syncScope;
+  final Object hostScope;
   int? stopAttempt;
 }
 

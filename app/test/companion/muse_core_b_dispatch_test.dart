@@ -505,6 +505,50 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('committed unreviewed Work result remains visible in Chat without a receipt card', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route = _CoreBRoute()..capabilities = const ['muse-tasks','zy-control-v1'];
+    final sender = _ReceiptSender();
+    SessionLogEvent event(int seq, String chat, String summary, {String state = 'unverified', bool verified = false}) =>
+      SessionLogEvent.fromJson({
+        'seq': seq, 'time': 1000, 'type': 'plugin:dsh-go-bridge/task-receipt',
+        'data': {'v': 1, 'kind':'task-receipt', 'reviewId':'rcpt-$_taskId', 'taskId':_taskId,
+          'chatSessionId':chat, 'reviewMode':'receipt','state':state,'verified':verified,'summary':summary,
+          'resultRef':{'workSessionId':'session-abc','link':'dsh-work://session/session-abc'}}
+      });
+    sender.events.addAll([
+      event(17, _chatSession, 'native finding'),
+      event(16, _chatSession, 'stale result'),
+      event(19, 'elsewhere', 'wrong owner'),
+    ]);
+    await _open(tester, route, sender, ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    expect(find.textContaining('native finding'), findsOneWidget);
+    expect(find.textContaining('尚未核实'), findsOneWidget);
+    expect(find.byKey(const ValueKey('muse-fallback-work-$_taskId')), findsOneWidget);
+    expect(find.byType(MuseTaskCard), findsNothing);
+    expect(find.textContaining('stale result'), findsNothing);
+    expect(find.textContaining('wrong owner'), findsNothing);
+    // A confirmed model report wins over an old native receipt on refresh.
+    final modelTask = _controlTask(review:'delivered')
+      ..['reviewState']='delivered'
+      ..['reviewMode']='model'
+      ..['deliveredMessageId']='real-model-message'
+      ..['stateSeq']=20;
+    (modelTask['control'] as Map)['mode'] = 'standard-work';
+    route.tasks.add(modelTask);
+    sender.emit(_chatState(items: [
+      const AssistantChatItem(id:'a20', seq:20, text:'真实模型报告', reasoning:''),
+    ]));
+    await _settle(tester);
+    expect(find.text('真实模型报告'), findsOneWidget);
+    expect(find.textContaining('native finding'), findsNothing);
+    expect(find.byKey(const ValueKey('muse-fallback-work-$_taskId')), findsNothing);
+    expect(route.posts,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('an existing Chat session follows the Host gaining zy-control-v1', (tester) async {
     usePhoneView(tester);
     final scope = jsonEncode([HostRef.local.kind.name, HostRef.local.id, 'project-A']);

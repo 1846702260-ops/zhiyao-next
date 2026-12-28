@@ -50,13 +50,13 @@ class MuseTaskControl {
   final String? reviewId;
 }
 
-const _reviews = {'waiting', 'pending', 'queued', 'blocked', 'unconfirmed', 'failed'};
+const _reviews = {'waiting', 'pending', 'queued', 'blocked', 'unconfirmed', 'failed', 'delivered'};
 
 MuseTaskControl _control(Object? raw) {
   if (raw is! Map) throw const FormatException('invalid control');
   final mode = raw['mode'];
   final source = raw['source'];
-  if (mode != 'analysis' || source != 'zhiyao') {
+  if ((mode != 'analysis' && mode != 'standard-work') || source != 'zhiyao') {
     throw const FormatException('invalid control');
   }
   String? provider, model, reasoningEffort;
@@ -219,7 +219,7 @@ class MuseTask {
   /// approves; E must point the user back to the Work session to decide.
   final bool pendingApproval;
 
-  /// Present only on Chat-created analysis tasks. Its absence is the legacy
+  /// Present only on Chat-created controlled tasks. Its absence is the legacy
   /// Work task contract; its presence requires a created Work session.
   final MuseTaskControl? control;
   final int? nativeTurn;

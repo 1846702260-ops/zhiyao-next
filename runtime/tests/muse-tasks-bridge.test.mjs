@@ -376,7 +376,7 @@ test('controlled worker: strict preset, independent subtasks, durable replay, is
   assert.match(await h.routes.research({...conflictInput,requestHash:'hash-b'},()=>true),/同一子任务标识/);
   assert.equal(h.calls.prompt.length,promptsBefore);
   assert.match(await h.routes.progress('other'),/没有/);
-  assert.match(await h.routes.progress('chat'),/进行/);
+  assert.deepEqual(JSON.parse(await h.routes.progress('chat')).tasks.map(t=>t.status),['pending','pending','pending']);
 });
 
 test('preset mismatch never prompts a standard agent',async()=>{

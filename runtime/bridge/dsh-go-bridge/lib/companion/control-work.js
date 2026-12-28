@@ -123,13 +123,22 @@ export async function applications() {
 
 // The review notice is inserted AFTER turn/start. Never mistake an unrelated
 // later response or an intermediate tool call for the final report.
-export function reviewReply(events,i) {
+export function reviewReply(events,i,knownReviewIds = new Set()) {
   const start=events.slice(0,i).findLast(e=>e.type==='turn/start'||e.type==='turn/end');
   if (start?.type!=='turn/start' || !Number.isInteger(start.data?.turn)) return;
   const turn=start.data.turn;
   let last;
   for (const e of events.slice(i+1)) {
-    if (e.type==='turn/start'||e.type==='user/message') return;
+    if (e.type==='turn/start') return;
+    if (e.type==='user/message') {
+      // Multiple native Work results can enter the same Chat turn. Only
+      // notices matched to this Chat's own known review IDs may be combined.
+      // A real owner message or a different plugin remains a hard boundary.
+      if (e.data?.source?.kind!=='plugin:dsh-go-bridge' ||
+          e.data?.source?.form!=='notice' || !knownReviewIds.has(e.data?.id)) return;
+      last=undefined;
+      continue;
+    }
     if (e.type==='assistant/message') last=e;
     if (e.type==='turn/end') {
       const content=last?.data?.message?.content;

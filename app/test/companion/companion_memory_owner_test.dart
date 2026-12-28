@@ -269,14 +269,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the page offers only edit and forget, no mechanism controls', (tester) async {
+  testWidgets('the page offers explicit shared-copy, edit and forget, no automatic mechanism controls', (tester) async {
     final phone = _Phone();
     phone.automatic('我的咖啡甜度是无糖');
     await tester.pumpWidget(phone.app());
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('这件事的选项').first);
     await tester.pumpAndSettle();
-    expect(find.byType(PopupMenuItem<String>), findsNWidgets(2));
+    // The existing private-cloud copy is an explicit navigation to a draft;
+    // it has been part of the app since EC0.9. It is not an automatic upload
+    // or a memory mechanism setting. Verify the actual owner choices.
+    final actions = tester.widgetList<PopupMenuItem<String>>(find.byType(PopupMenuItem<String>)).map((x) => x.value).toSet();
+    expect(actions, equals({'share', 'edit', 'forget'}));
     expect(find.byTooltip('模型用量'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

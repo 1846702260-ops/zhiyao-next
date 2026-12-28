@@ -390,6 +390,7 @@ export function apply(ctx, config) {
       name: persona.name,
       identity: persona.identity,
       chatPrefix: persona.chatPrefix,
+      nativeChatPrefix: persona.nativeChatPrefix,
       responsibilities: persona.responsibilities,
     }));
     // Work is the DSH standard agent in this profile. The Chat preset keeps
@@ -411,7 +412,8 @@ export function apply(ctx, config) {
           text: ({ agent } = {}) => {
             if (!agent) return "";
             const preset = ctx.get("agentPresets")?.presetForSession?.(agent.session);
-            return typeof preset === "string" && identityPresets.has(preset) ? persona.identity : "";
+            if (typeof preset !== "string" || !identityPresets.has(preset)) return "";
+            return preset === "standard" ? persona.nativeWorkIdentity : persona.identity;
           },
         }), "dsh-go-bridge: shared identity");
       });
@@ -518,6 +520,23 @@ export function apply(ctx, config) {
       }
     }
   });
+  // Recover the same native Chat's outstanding Work result when the host
+  // attaches its existing Agent (or it becomes idle). The owner need not send
+  // an extra message just to unstick a persisted review. Never activate a
+  // different session, change models or introduce another scheduler.
+  const reviewRecoveryQueued=new Set();
+  const scheduleReviewRecovery=(sid)=>{
+    if(typeof sid!=='string'||reviewRecoveryQueued.has(sid)||!currentTasks)return;
+    reviewRecoveryQueued.add(sid);
+    setImmediate(()=>{
+      reviewRecoveryQueued.delete(sid);
+      const agent=ctx.get('agents')?.get(sid);
+      if(!agent||ctx.get('agentPresets')?.presetForSession(agent.session)!=='dsh-go-companion')return;
+      currentTasks?.retryReviews?.(sid).catch(()=>{});
+    });
+  };
+  ctx.on('api-session/added',summary=>{if(summary?.agentAvailable)scheduleReviewRecovery(summary.sessionId);});
+  ctx.on('api-session/status',(sid,running)=>{if(running===false)scheduleReviewRecovery(sid);});
   ctx.on('agent/disposed', ({ agent }) => companionPrompt.retire(agent));
   const companionSignals = createCompanionSignals(ctx);
   ctx.effect(() => () => companionSignals.dispose(), "dsh-go-bridge: companion signals");
@@ -681,6 +700,7 @@ export function apply(ctx, config) {
       try { currentTasks?.retryReviews?.().catch(() => {}); } catch { /* ignore */ }
     }, 5_500);
     reviewRetryTimer.unref?.();
+    webCtx.effect(() => () => clearTimeout(reviewRetryTimer), 'dsh-go-bridge: review startup recovery');
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
     const agentRoutes = createAgentRoutes({ send, getHub: agentHost.getHub });

@@ -660,3 +660,73 @@ test('simple task with authorized Chat route is reported naturally once, not onl
   assert.equal(row.reviewMode, 'model');
   assert.equal(row.review, 'queued');
 });
+
+// Crash-window recovery: an admission may have crashed before/after enqueue. A
+// stable native event cut plus live empty queue is required to fall back; never
+// spend another model call for a pending/queued review. Positive native reply
+// always wins, and independent results may share one completed Chat turn.
+const nativeReviewNotice=(seq,id)=>({seq,type:'user/message',data:{id,source:{kind:'plugin:dsh-go-bridge',form:'notice'}}});
+const nativeReviewStart=(seq,turn=7)=>({seq,type:'turn/start',data:{turn}});
+const nativeReviewEnd=(seq,turn=7,kind='completed')=>({seq,type:'turn/end',data:{turn,reason:{kind}}});
+const nativeReviewAnswer=(seq,id,turn=7)=>({seq,type:'assistant/message',data:{turn,message:{id,role:'assistant',content:[{type:'text',text:'两个执行结果分别核对。'}]}}});
+function ownerIdle(h,cursor,extra={}) {
+  const state=h.services.sessionController.state;
+  h.services.sessionController.state=async(req)=>req?.sessionId==='owner'?{active:true,running:false,queue:[],pendingInput:[],cursor,...extra}:state(req);
+}
+async function seededReview(t,{state='pending',id='lost-review-id',...opts}={}){
+  const h=await harness({summary:'复杂结果：'+ '各项合成证据。'.repeat(130),...opts});t.after(()=>h.cleanup());
+  const s=await h.submit();s.completeWorker();
+  await h.routes.index.mutate(d=>{Object.assign(d.tasks[0],{review:state,reviewId:id,reviewMode:'model',reviewAnchorSeq:-1});return true;});
+  return h;
+}
+test('crashed pending model review recovers a native receipt exactly once with no second budget request',async t=>{
+  const h=await seededReview(t);ownerIdle(h,0);
+  await h.routes.retryReviews();
+  let row=(await h.routes.index.list())[0];
+  assert.equal(row.review,'delivered');assert.equal(row.reviewMode,'receipt');assert.equal(row.reviewBlockedReason,'review_interrupted');
+  assert.equal(h.state.receipts.length,1);assert.equal(h.state.receipts[0].data.verified,false);
+  assert.equal(h.state.followups.length,0);assert.equal(h.state.budgetReviewCalls.length,0);
+  await h.routes.retryReviews();assert.equal(h.state.receipts.length,1);
+});
+test('pending native queue, running agent or changing event cut never authorizes replay or fallback; actual terminal reply wins',async t=>{
+  const h=await seededReview(t);
+  for(const extra of [{queue:[{id:'lost-review-id',placement:'queued',content:[]}]},{running:true},{pendingInput:['approval']},{cursor:99}]){
+    ownerIdle(h,0,extra);await h.routes.retryReviews();assert.equal((await h.routes.index.list())[0].review,'pending');assert.equal(h.state.receipts.length,0);
+  }
+  h.state.chatEvents=[nativeReviewStart(1),nativeReviewNotice(2,'lost-review-id'),nativeReviewAnswer(3,'actual-answer'),nativeReviewEnd(4)];ownerIdle(h,4);
+  await h.routes.retryReviews();const row=(await h.routes.index.list())[0];assert.equal(row.review,'delivered');assert.equal(row.deliveredMessageId,'actual-answer');assert.equal(h.state.receipts.length,0);assert.equal(h.state.followups.length,0);
+});
+test('queued notice that ended without a final reply recovers original Work receipt instead of hanging or inventing success',async t=>{
+  const h=await seededReview(t,{state:'queued'});h.state.chatEvents=[nativeReviewStart(1),nativeReviewNotice(2,'lost-review-id'),nativeReviewEnd(3,7,'error')];ownerIdle(h,3);
+  await h.routes.retryReviews();const row=(await h.routes.index.list())[0];assert.equal(row.review,'delivered');assert.equal(row.reviewBlockedReason,'review_interrupted');assert.equal(h.state.receipts.length,1);assert.equal(h.state.budgetReviewCalls.length,0);
+});
+test('long history recovery pins native cursor and pages back to exact review anchor; incomplete scan cannot prove absence',async t=>{
+  const h=await seededReview(t);await h.routes.index.mutate(d=>{d.tasks[0].reviewAnchorSeq=70;return true;});
+  const original=h.services.sessionController.events;
+  const requests=[];let incomplete=true;
+  const all=Array.from({length:141},(_,seq)=>({seq,type:'other',data:{}}));
+  h.services.sessionController.events=async(req)=>{
+    if(req.address?.sessionId!=='owner')return original(req);
+    requests.push(req);if(incomplete&&req.beforeSeq!=null)throw Error('native history temporarily unreadable');
+    const end=req.beforeSeq??141;const first=Math.max(0,end-60);
+    return {cursor:140,records:all.slice(first,end).map(event=>({event})),hasMore:first>0};
+  };
+  ownerIdle(h,140);await h.routes.retryReviews();assert.equal((await h.routes.index.list())[0].review,'pending');assert.equal(h.state.receipts.length,0);
+  incomplete=false;await h.routes.retryReviews();assert.equal((await h.routes.index.list())[0].review,'delivered');assert.equal(h.state.receipts.length,1);
+  assert.ok(requests.some(r=>r.beforeSeq===81&&r.throughSeq===140));assert.equal(h.state.budgetReviewCalls.length,0);
+});
+test('coalesced native review notices use one real chat answer only when both belong to this Chat',async t=>{
+  const h=await seededReview(t,{state:'queued',id:'review-a'});
+  await h.routes.index.mutate(d=>{d.tasks.push({...structuredClone(d.tasks[0]),key:'fixture-second',taskId:'fixture-b',review:'pending',reviewId:'review-b'});return true;});
+  h.state.chatEvents=[nativeReviewStart(1),nativeReviewNotice(2,'review-a'),nativeReviewNotice(3,'review-b'),nativeReviewAnswer(4,'combined-answer'),nativeReviewEnd(5)];ownerIdle(h,5);
+  const out=await h.routes.reconcileChatReviews('owner');assert.equal(out.delivered,2);
+  const rows=await h.routes.index.list();assert.ok(rows.every(r=>r.review==='delivered'&&r.deliveredMessageId==='combined-answer'));assert.equal(h.state.receipts.length,0);
+});
+test('concurrent retry cannot mistake in-flight budget admission for crashed pending review',async t=>{
+  let release;let entered;const waiting=new Promise(r=>{release=r;});const started=new Promise(r=>{entered=r;});
+  const h=await harness({summary:'详细合成结论：'+ '原始依据。'.repeat(150),budgetReview:()=>{entered();return waiting;}});t.after(()=>h.cleanup());
+  const s=await h.submit();s.completeWorker();ownerIdle(h,0);
+  const admission=h.routes.onEnd(s.workerId);await started;
+  assert.equal((await h.routes.index.list())[0].review,'pending');await h.routes.retryReviews();assert.equal((await h.routes.index.list())[0].review,'pending');assert.equal(h.state.receipts.length,0);
+  release(true);await admission;assert.equal((await h.routes.index.list())[0].review,'queued');assert.equal(h.state.followups.length,1);assert.equal(h.state.budgetReviewCalls.length,1);
+});

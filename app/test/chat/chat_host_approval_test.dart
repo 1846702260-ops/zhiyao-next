@@ -30,6 +30,10 @@ class _Peer {
   final ReplyHold hold;
   final answers = <Map<String, Object?>>[];
   int follows = 0;
+  bool holdSnapshot = false;
+  void Function()? releaseSnapshot;
+  FakeMuxSocket? followSocket;
+  String? followId;
 
   static Future<_Peer> start(String label) async {
     final host = await FakeDsh.start();
@@ -48,14 +52,26 @@ class _Peer {
       if (endpoint != 'session/follow') throw StateError(endpoint);
       peer.follows++;
       final snapshot = syncSnapshot(1);
-      socket.item(id, {
+      peer.followSocket = socket;
+      peer.followId = id;
+      void sendSnapshot() => socket.item(id, {
         ...snapshot,
         'header': {...snapshot['header']! as Map, 'cwd': '/peer-$label'},
       });
+      if (peer.holdSnapshot) {
+        peer.releaseSnapshot = sendSnapshot;
+      } else {
+        sendSnapshot();
+      }
     };
     await client.mux.ready();
     return peer;
   }
+
+  void log(String type, int seq, Map<String, Object?> data) => followSocket!.item(followId!, {
+    'type': 'event',
+    'event': {'type': type, 'seq': seq, 'time': 1792700000000 + seq, 'data': data},
+  });
 
   void ask(String id) => host.sockets.last.event({
     'type': 'waterfall',
@@ -228,6 +244,52 @@ void main() {
     expect(h.a.answers, isEmpty);
     expect(h.b.answers, isEmpty);
   }));
+
+  test(
+    'same session id cannot retain another Host transcript before a new snapshot',
+    () => scenario((h) async {
+      const receiptType = 'plugin:dsh-go-bridge/task-receipt';
+      h.a.log('user/message', 1, syncItem('only-A'));
+      h.a.log(receiptType, 2, {'taskId': 'muse-shared', 'chatSessionId': 'S', 'summary': 'private-A'});
+      h.a.ask('only-A-approval');
+      await waitSync(
+        () => h.chat.events.any((e) => e.type == receiptType) && h.state.openApproval?.eventId == 'only-A-approval',
+        'A log and approval',
+      );
+      expect(h.state.items.whereType<UserChatItem>().map((i) => i.text), contains('only-A'));
+      expect(h.state.pending, isNotEmpty, reason: 'A has native inbox content');
+      // A same-id session on B cannot observe any A values, even while B has
+      // not received its first baseline. This also covers a pending receipt.
+      h.b.holdSnapshot = true;
+      h.container.read(activeHostProvider.notifier).select(_remote);
+      h.container.read(currentSessionProvider.notifier).select('S');
+      await h.container.pump();
+      await waitSync(() => h.b.releaseSnapshot != null, 'B follow waiting for snapshot');
+      expect(h.chat.events, isEmpty);
+      expect(h.chat.header, isNull);
+      expect(h.state.items, isEmpty);
+      expect(h.state.pending, isEmpty);
+      expect(h.state.approvals, isEmpty);
+      expect(h.state.controlReady, isFalse);
+      expect(h.a.answers, isEmpty);
+      h.b.holdSnapshot = false;
+      h.b.releaseSnapshot!();
+      await h.ready(h.b);
+      h.b.log(receiptType, 1, {'taskId': 'muse-shared', 'chatSessionId': 'S', 'summary': 'private-B'});
+      await waitSync(() => h.chat.events.any((e) => e.data['summary'] == 'private-B'), 'B receipt');
+      expect(h.chat.events.where((e) => e.type == receiptType).map((e) => e.data['summary']), ['private-B']);
+      // A same-host reconnect retains its historical display while waiting;
+      // do not clear it merely because a model/connection has changed.
+      h.b.holdSnapshot = true;
+      h.b.releaseSnapshot = null;
+      final resync = h.chat.resync();
+      await waitSync(() => h.b.releaseSnapshot != null, 'B same-host follow');
+      expect(h.chat.events.where((e) => e.type == receiptType).map((e) => e.data['summary']), ['private-B']);
+      h.b.holdSnapshot = false;
+      h.b.releaseSnapshot!();
+      expect(await resync, isTrue);
+    }),
+  );
 
   test('same host follow replacement keeps unanswered requests', () => scenario((h) async {
     h.a.ask('pending-same-host');

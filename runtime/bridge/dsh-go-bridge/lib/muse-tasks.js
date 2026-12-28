@@ -15,7 +15,7 @@ import {reviewReply} from './companion/control-work.js';
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
 import {selectAnalysis,applyApprovedSelection} from './companion/control-model.js';
-import {createReview,notice,pendingReviewWorkSessions} from './companion/control-review.js';
+import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -1269,10 +1269,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     });
   }
 
-  async function supplement(sessionId,note,requestId) {
+  async function supplement(sessionId,note,requestId,taskId) {
     return index.mutate(doc=>{
-      const row = doc.tasks.filter(r=>(r.research || r.standardWork) && r.chat.sessionId===sessionId)
-        .sort((a,b)=>b.createdAtMs-a.createdAtMs)[0];
+      const rows = doc.tasks.filter(r=>(r.research || r.standardWork) && r.chat.sessionId===sessionId);
+      const row = taskId !== undefined ? rows.find(r=>r.taskId===taskId)
+        : rows.length===1 ? rows[0] : undefined;
+      if(taskId === undefined && rows.length>1)
+        return '补充未写入任务：当前对话有多条任务，请先用 status 确认对应 taskId 后再定向补充。';
       const accepted = '补充已写入，最终复核会考虑这项条件。';
       if (requestId && row?.supplementId === requestId && row.supplement === note) return accepted;
       if (!row || row.review || row.supplement || row.phase!=='submitted')
@@ -1284,9 +1287,23 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     });
   }
 
-  async function progress(sessionId) {
-    const row = (await index.list()).filter(r => (r.research || r.standardWork) && r.chat.sessionId === sessionId)
-      .sort((a,b) => b.createdAtMs - a.createdAtMs)[0];
+  async function progress(sessionId,taskId) {
+    const rows = (await index.list()).filter(r => (r.research || r.standardWork) && r.chat.sessionId === sessionId)
+      .sort((a,b) => b.createdAtMs - a.createdAtMs);
+    if(taskId !== undefined || rows.length>1){
+      const selected=taskId===undefined?rows:rows.filter(r=>r.taskId===taskId);
+      if(!selected.length)return JSON.stringify({ok:false,kind:'task_not_found'});
+      const tasks=await Promise.all(selected.map(async row=>{
+        try {
+          const t=await liveView(row);
+          return {taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,
+            review:row.review??null,stateSeq:t.stateSeq??row.stateSeq??0,receipt:t.receipt??null,
+            ...(row.plan?{planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,stopReason:row.plan.stopReason}:{})};
+        } catch {return {taskId:row.taskId,title:row.title,status:'unknown',outcome:'state_unavailable'};}
+      }));
+      return JSON.stringify({ok:true,tasks});
+    }
+    const row=rows[0];
     if (!row) return '当前对话没有后台分析。';
     const t = await liveView(row);
     if(row.plan) return JSON.stringify({taskId:row.taskId,planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason,status:t.status,review:row.review});
@@ -1301,54 +1318,108 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
 
   const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents);
 
-  /**
-   * Reconcile review rows of one Chat against native session events:
-   *   - notice (reviewId) present in Chat events + a later assistant text reply => review="delivered"
-   *     (records deliveredAt/deliveredMessageId; proves the natural report actually reached Chat)
-   *   - queued/unconfirmed rows are checked in native events FIRST: a notice already present is never
-   *     re-queued; only an "unconfirmed" row whose notice is confirmed absent in readable events may be
-   *     re-admitted once through the same createReview gate (bounded by reviewReattempted).
-   */
+  // Read contiguous backwards native pages at one pinned log cut. A new
+  // review carries its pre-admission cursor, so long history before the task
+  // does not prevent proving absence. Never treat a partial page as absence.
+  async function readReviewEvents(sessionId, rows) {
+    const ids=rows.filter(r=>r.review!=='delivered');
+    const anchors=ids.map(r=>r.reviewAnchorSeq);
+    const anchor=anchors.length&&anchors.every(a=>Number.isSafeInteger(a)&&a>=-1)?Math.min(...anchors):null;
+    const events=new Map(); let cursor=null,beforeSeq=null,complete=false,earliest=null;
+    const address={kind:'session',sessionId};
+    for(let pageNo=0;pageNo<6;pageNo++){
+      const page=await controller().events({address,maxMessages:MAX_EVENTS,
+        ...(beforeSeq!==null?{beforeSeq,throughSeq:cursor}:{})},new AbortController().signal);
+      if(!Array.isArray(page?.records))break;
+      if(pageNo===0)cursor=Number.isSafeInteger(page.cursor)?page.cursor:null;
+      if(pageNo>0&&page.cursor!==cursor)break;
+      const batch=page.records.map(r=>r?.event).filter(e=>e&&Number.isSafeInteger(e.seq));
+      const first=batch.length?Math.min(...batch.map(e=>e.seq)):null;
+      if(beforeSeq!==null&&(first===null||first>=beforeSeq))break;
+      for(const e of batch)events.set(e.seq,e);
+      if(first!==null)earliest=earliest===null?first:Math.min(earliest,first);
+      if(page.hasMore===false){complete=true;break;}
+      if(anchor!==null&&earliest!==null&&earliest<=anchor)break;
+      if(first===null||cursor===null)break;
+      beforeSeq=first;
+    }
+    return {events:[...events.values()].sort((a,b)=>a.seq-b.seq),cursor,earliest,complete};
+  }
+  function reviewTurnEnded(events,i) {
+    const start=events.slice(0,i).findLast(e=>e.type==='turn/start'||e.type==='turn/end');
+    if(start?.type!=='turn/start'||!Number.isInteger(start.data?.turn))return false;
+    for(const e of events.slice(i+1)){
+      if(e.type==='turn/start')return false;
+      if(e.type==='turn/end')return e.data?.turn===start.data.turn;
+    }
+    return false;
+  }
+
+  /** Reconcile positive native proof before considering retries. A model
+   * admission persists pending before followup; after a crash it may have been
+   * queued, recorded, delivered, or lost. Never blindly spend another model
+   * call. If native history and an idle live queue prove no pending delivery,
+   * recover the exact Work receipt through the existing durable receipt path. */
   async function reconcileChatReviews(chatSessionId) {
-    const rows = (await index.list()).filter((r) => r && (r.research || r.standardWork) && r.chat?.sessionId === chatSessionId && ['queued', 'unconfirmed', 'delivered'].includes(r.review));
-    if (rows.length === 0) return { checked: 0, delivered: 0, readmitted: 0 };
-    let events = [];
-    let eventsReadable = false;
-    try { const coverage={}; events = await readEvents(chatSessionId,coverage); eventsReadable = coverage.complete; } catch { eventsReadable = false; }
-    const summary = { checked: rows.length, delivered: 0, readmitted: 0 };
-    for (const row of rows) {
-      const noticeIdx = events.findIndex((ev) => ev.type === 'user/message' && ev.data?.source?.kind==='plugin:dsh-go-bridge' && ev.data.id && ev.data.id === row.reviewId);
-      const assistantAfter = noticeIdx >= 0 ? reviewReply(events,noticeIdx) : null;
-      if (noticeIdx >= 0) {
-        if (row.review === 'delivered') continue;
-        if (assistantAfter) {
-          await index.mutate((doc) => {
-            const t = doc.tasks.find((r) => r.key === row.key);
-            if (t && t.reviewId===row.reviewId && t.review !== 'delivered') {
-              t.review = 'delivered';
-              t.deliveredAt = now();
-              t.deliveredMessageId = assistantAfter.data?.message?.id ?? null;
-              bumpStateSeq(t);
-            }
-          });
-          summary.delivered += 1;
-        }
-        // notice present but no assistant reply yet: stays queued (already in Chat inbox), never re-queued.
+    const rows=(await index.list()).filter(r=>r&&(r.research||r.standardWork)&&r.chat?.sessionId===chatSessionId&&['pending','queued','unconfirmed','delivered'].includes(r.review));
+    // The common Chat path has no outstanding review: avoid history I/O at
+    // every new turn merely because older delivered rows are retained.
+    if(!rows.some(r=>r.review!=='delivered'))return {checked:0,delivered:0,readmitted:0};
+    let proof={events:[],cursor:null,earliest:null,complete:false};
+    try {proof=await readReviewEvents(chatSessionId,rows);}catch{/* positive/absence evidence unavailable */}
+    const {events}=proof;
+    const reviewIds=new Set(rows.filter(r=>typeof r.reviewId==='string'&&r.reviewMode!=='receipt').map(r=>r.reviewId));
+    const summary={checked:rows.length,delivered:0,readmitted:0};
+    let state; let stateRead=false;
+    const readChatState=async()=>{
+      if(!stateRead){stateRead=true;try{state=await readState(chatSessionId);}catch{/* no readable queue */}}
+      return state;
+    };
+    for(const row of rows){
+      if(row.review==='delivered'||reviewEnd.isInflight(row.key))continue;
+      const noticeIdx=events.findIndex(ev=>ev.type==='user/message'&&ev.data?.source?.kind==='plugin:dsh-go-bridge'&&ev.data.id&&ev.data.id===row.reviewId);
+      const assistantAfter=noticeIdx>=0?reviewReply(events,noticeIdx,reviewIds):null;
+      if(assistantAfter){
+        const changed=await index.mutate(doc=>{
+          const t=doc.tasks.find(r=>r.key===row.key);
+          if(!t||t.reviewId!==row.reviewId||t.review==='delivered')return false;
+          t.review='delivered';t.deliveredAt=now();t.deliveredMessageId=assistantAfter.data.message.id;bumpStateSeq(t);return true;
+        });
+        if(changed)summary.delivered++;
         continue;
       }
-      if (row.review === 'unconfirmed' && eventsReadable && !row.reviewReattempted) {
-        // Notice confirmed absent in native Chat events: allow exactly one re-admission via createReview.
-        await index.mutate((doc) => {
-          const t = doc.tasks.find((r) => r.key === row.key);
-          if (t && t.review === 'unconfirmed' && !t.reviewReattempted) {
-            t.review = null;
-            t.reviewId = null;
-            t.reviewReattempted = true;
-            bumpStateSeq(t);
-          }
+      // Only the native turn's terminal proof can retire a notice already
+      // present, never an unrelated later message or an in-progress turn.
+      const ended=noticeIdx>=0&&reviewTurnEnded(events,noticeIdx);
+      if(noticeIdx>=0&&!ended)continue;
+      const scopedComplete=proof.complete||(Number.isSafeInteger(row.reviewAnchorSeq)&&Number.isSafeInteger(proof.earliest)&&Number.isSafeInteger(proof.cursor)&&proof.earliest<=row.reviewAnchorSeq&&row.reviewAnchorSeq<=proof.cursor);
+      if(!scopedComplete&&!ended)continue;
+      const live=await readChatState();
+      // The cut must still match state; a newly appended notice between reads
+      // invalidates absence. Native state exposes the queue only on active Agent.
+      const sameCut=Number.isSafeInteger(proof.cursor)&&live?.cursor===proof.cursor;
+      if(!sameCut)continue;
+      const idle=live?.active===true&&live.running===false&&Array.isArray(live.queue)&&live.queue.length===0&&Array.isArray(live.pendingInput)&&live.pendingInput.length===0;
+      if(row.review==='unconfirmed'&&noticeIdx<0&&!row.reviewReattempted&&(idle||(live?.active===false&&live.running===false&&Array.isArray(live.pendingInput)&&!live.pendingInput.length))){
+        // Preserve the existing one bounded retry for an explicit failed
+        // followup, but only after native absence + no live pending delivery.
+        const changed=await index.mutate(doc=>{
+          const t=doc.tasks.find(r=>r.key===row.key);
+          if(!t||t.review!=='unconfirmed'||t.reviewId!==row.reviewId||t.reviewReattempted||reviewEnd.isInflight(row.key))return false;
+          t.review=null;t.reviewId=null;t.reviewAnchorSeq=null;t.reviewReattempted=true;bumpStateSeq(t);return true;
         });
-        summary.readmitted += 1;
+        if(changed)summary.readmitted++;
+        continue;
       }
+      if(!idle)continue;
+      // In particular pending (crashed before/after followup) and queued
+      // (process-local queue lost) must not stay stuck or re-spend model budget.
+      await index.mutate(doc=>{
+        const t=doc.tasks.find(r=>r.key===row.key);
+        if(!t||t.review!==row.review||t.reviewId!==row.reviewId||reviewEnd.isInflight(row.key))return false;
+        t.review='blocked';t.reviewBlockedReason='review_interrupted';
+        t.reviewBlockedMessage=REVIEW_BLOCKED_REASONS.review_interrupted;bumpStateSeq(t);return true;
+      });
     }
     return summary;
   }
@@ -1359,19 +1430,20 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
    * (budget.review gate, one review per row). queued/unconfirmed rows are reconciled against
    * native events first and are NOT re-queued blindly.
    */
-  async function retryReviews() {
+  async function retryReviews(chatSessionId = null) {
     let retried = 0;
     const reconciled = { checked: 0, delivered: 0, readmitted: 0 };
     try {
-      const rows = await index.list();
-      const chatIds = [...new Set(rows.filter((r) => r && (r.research || r.standardWork) && ['queued', 'unconfirmed'].includes(r.review)).map((r) => r.chat?.sessionId).filter(Boolean))];
+      const matches = r => !chatSessionId || r.chat?.sessionId===chatSessionId;
+      const rows = (await index.list()).filter(matches);
+      const chatIds = [...new Set(rows.filter((r) => r && (r.research || r.standardWork) && ['pending', 'queued', 'unconfirmed'].includes(r.review)).map((r) => r.chat?.sessionId).filter(Boolean))];
       for (const cid of chatIds) {
         try {
           const r = await reconcileChatReviews(cid);
           reconciled.checked += r.checked; reconciled.delivered += r.delivered; reconciled.readmitted += r.readmitted;
         } catch { /* next retry */ }
       }
-        const freshRows = await index.list();
+        const freshRows = (await index.list()).filter(matches);
       for (const workSessionId of pendingReviewWorkSessions(freshRows)) {
         retried += 1;
         try { await reviewEnd(workSessionId); } catch { /* retry next startup/turn */ }

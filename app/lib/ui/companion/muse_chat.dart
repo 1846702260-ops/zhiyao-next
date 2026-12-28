@@ -43,6 +43,7 @@ import 'muse_work_card.dart';
 import 'muse_models.dart';
 import 'muse_progress.dart';
 import 'muse_tasks.dart';
+import 'muse_receipt_projection.dart';
 import 'muse_chat_session.dart';
 import 'muse_model_route.dart';
 import 'muse_intent.dart';
@@ -757,9 +758,29 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   /// The Chat transcript as plain text bubbles. Persona stage marks
   /// (`[表情:…]`/`[动作:…]`) are removed here: the three-page Chat tab has no
   /// stage, and the raw marks must not leak into the conversation.
-  List<(bool, String)> _dshDisplay(ChatState state, [List<String>? ids, Map<int, Widget>? media]) {
+  List<(bool, String)> _dshDisplay(ChatState state, [List<String>? ids, Map<int, Widget>? media, Map<int, MuseReceiptFallback>? receipts]) {
     final out = <(bool, String)>[];
+    final fallbacks = _control && _chatSessionId != null
+        ? projectMuseReceipts(
+            chatSessionId: _chatSessionId!,
+            events: ref.read(chatProvider(_chatSessionId!).notifier).events,
+            tasks: _controlTasks.values,
+            hasMoreHistory: state.hasMoreHistory,
+          )
+        : const <MuseReceiptFallback>[];
+    var cursor = 0;
+    void insertReceiptsBefore(int? seq) {
+      while (cursor < fallbacks.length && (seq == null || fallbacks[cursor].seq < seq)) {
+        final fallback = fallbacks[cursor++];
+        ids?.add('receipt:${fallback.taskId}');
+        receipts?[out.length] = fallback;
+        out.add((false, fallback.text(english: AppLocale.isEnglish)));
+      }
+    }
     for (final item in state.items) {
+      if (item is UserChatItem || item is AssistantChatItem) {
+        insertReceiptsBefore(item is UserChatItem ? item.seq : (item as AssistantChatItem).seq);
+      }
       if (item is UserChatItem && item.sourceKind == 'user') {
         ids?.add('u:${item.messageId ?? item.requestId ?? item.seq}');
         if (media != null && (item.images.isNotEmpty || item.files.isNotEmpty)) {
@@ -778,6 +799,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         }
       }
     }
+    insertReceiptsBefore(null);
     for (final pending in state.pending) {
       if (pending.sourceKind == 'plugin:dsh-go-bridge') continue;
       ids?.add('u:${pending.requestId}');
@@ -1592,10 +1614,31 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final chatState = _dshChat && _chatSessionId != null ? ref.watch(chatProvider(_chatSessionId!)) : null;
     final ids = <String>[];
     final media = <int, Widget>{};
-    final display = chatState == null ? messages : _dshDisplay(chatState, ids, media);
+    final receipts = <int, MuseReceiptFallback>{};
+    final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts);
     Widget message(int index) {
       final (mine, text) = display[index];
       final id = (_chatSessionId, chatState == null ? 'local:$index' : ids[index]);
+      if (receipts[index] case final fallback?) {
+        return Align(
+          key: ValueKey(id),
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(text),
+                TextButton(
+                  key: ValueKey('muse-fallback-work-${fallback.taskId}'),
+                  onPressed: () => openMuseWork(ref, fallback.workSessionId),
+                  child: Text(l.navChat),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
       return MuseMessage(
         key: ValueKey(id),
         text: text,
@@ -1621,8 +1664,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     }
 
     // zy-control: Chat never renders task/receipt cards. Native tasks, real
-    // progress and details stay in Work; Chat shows only the companion reply
-    // and its live browser entry (when a browser task is active).
+    // progress and details stay in Work; Chat shows the companion reply,
+    // or a plain, explicitly unreviewed native result when no reply arrived.
     final visibleLinks = _control ? const <String>[] : links;
     int? linkPosition(String link) => _control ? null : (positions[link] ?? display.length);
     final running = chatState?.running ?? false;
