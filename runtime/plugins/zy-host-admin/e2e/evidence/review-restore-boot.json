@@ -1,0 +1,101 @@
+{
+  "step": "restore-boot",
+  "runTag": "my7b34b4",
+  "startedAt": "2026-12-28T13:21:34.096Z",
+  "base": "http://127.0.0.1:3098",
+  "memosUrl": "http://127.0.0.1:18998",
+  "metrics": {
+    "restoredSession": {
+      "status": 200,
+      "envelope": "ok",
+      "state": {
+        "cursor": 19,
+        "active": false,
+        "running": false,
+        "queue": null,
+        "pendingInput": []
+      },
+      "events": 20,
+      "eventTypes": [
+        "permission/preset",
+        "sandbox/mode",
+        "approval/policy",
+        "session/title",
+        "agent/inbox/spliced",
+        "turn/start",
+        "step/start",
+        "system/message",
+        "user/message",
+        "request/header",
+        "request/context",
+        "assistant/attempt",
+        "step/end",
+        "turn/end"
+      ]
+    },
+    "restoredMemory": {
+      "import": {
+        "imported": 8,
+        "skipped": 0,
+        "duplicates": 0,
+        "invalid": 0,
+        "failed": 0,
+        "visible": 8,
+        "hidden": 0,
+        "dryRun": false,
+        "issues": []
+      },
+      "ids": [
+        "tr_7spmzk1qfxr7",
+        "tr_lab_001",
+        "tr_lab_002",
+        "tr_lab_005",
+        "tr_m5w4e2gf44pm",
+        "tr_review_delete_my7b27pp",
+        "tr_review_own_my7b1bff",
+        "tr_review_own_my7b27pp"
+      ]
+    }
+  },
+  "checks": [
+    {
+      "name": "restore directory from main step exists",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "restored host reads non-empty zy-life data",
+      "ok": true,
+      "detail": "{\"feedIds\":[\"feed-0001\",\"feed-0002\"],\"ideaIds\":[\"idea-0001\"],\"goalIds\":[\"goal-0001\"],\"runIds\":[\"run-0001\",\"run-0002\",\"run-0003\"]}"
+    },
+    {
+      "name": "restored zy-life ids match the backed-up original",
+      "ok": true,
+      "detail": "expected={\"feedIds\":[\"feed-0001\",\"feed-0002\"],\"ideaIds\":[\"idea-0001\"],\"goalIds\":[\"goal-0001\"],\"runIds\":[\"run-0001\",\"run-0002\",\"run-0003\"]}"
+    },
+    {
+      "name": "restored host reads the cancelled work session via native sessionController",
+      "ok": true,
+      "detail": "status=200 events=20 state={\"cursor\":19,\"active\":false,\"running\":false,\"queue\":null,\"pendingInput\":[]}"
+    },
+    {
+      "name": "fresh restored MemOS starts empty before native import",
+      "ok": true,
+      "detail": "entries=0"
+    },
+    {
+      "name": "native MemOS import accepts the restore memory export",
+      "ok": true,
+      "detail": "{\"imported\":8,\"skipped\":0,\"duplicates\":0,\"invalid\":0,\"failed\":0,\"visible\":8,\"hidden\":0,\"dryRun\":false,\"issues\":[]}"
+    },
+    {
+      "name": "restored host reads back the same non-empty memory ids and summaries after native import",
+      "ok": true,
+      "detail": "actual=[{\"id\":\"tr_7spmzk1qfxr7\",\"summary\":\"合成慢任务：验证原生取消终态（test-only mock 模型）\"},{\"id\":\"tr_lab_001\",\"summary\":\"客户偏好：喜欢简洁的周报，周一上午发送。\"},{\"id\":\"tr_lab_002\",\"summary\":\"测试项目代号青禾，目标是十一月完成首版。\"},{\"id\":\"tr_lab_005\",\"su expected=[{\"id\":\"tr_7spmzk1qfxr7\",\"summary\":\"合成慢任务：验证原生取消终态（test-only mock 模型）\"},{\"id\":\"tr_lab_001\",\"summary\":\"客户偏好：喜欢简洁的周报，周一上午发送。\"},{\"id\":\"tr_lab_002\",\"summary\":\"测试项目代号青禾，目标是十一月完成首版。\"},{\"id\":\"tr_lab_005\",\"su"
+    }
+  ],
+  "finishedAt": "2026-12-28T13:21:39.239Z",
+  "total": 7,
+  "failed": 0,
+  "passed": 7
+}

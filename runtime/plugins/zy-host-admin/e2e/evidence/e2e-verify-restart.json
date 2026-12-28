@@ -1,0 +1,50 @@
+{
+  "step": "verify-restart",
+  "base": "http://127.0.0.1:3098",
+  "startedAt": "2026-12-28T13:20:09.043Z",
+  "durationMs": 901,
+  "checks": [
+    {
+      "name": "re-login after host restart succeeds",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "permission defaultPreset survived host restart (read-only)",
+      "ok": true,
+      "detail": "value=read-only revision=0"
+    },
+    {
+      "name": "memory edit made in browser survived restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "memory deletions survived restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "schedule returned to off and not emergency-stopped after restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "recent backups are still listed after restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "backup verification still passes after restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "permission defaultPreset restored to workspace-write via native API",
+      "ok": true,
+      "detail": "status=200 \"\""
+    }
+  ],
+  "pass": true,
+  "failed": []
+}
