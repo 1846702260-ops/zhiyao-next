@@ -20,6 +20,7 @@ import '../../state/connection_state.dart';
 import '../../state/home_tabs_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
+import '../../state/notify_state.dart' show nativeChatSurfaceProvider, NativeChatSurfaceController;
 import '../../state/settings_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../chat/composer.dart';
@@ -28,6 +29,7 @@ import '../theme/app_icons.dart';
 import '../common/header_action.dart';
 import '../common/progressive_blur.dart';
 import '../shell/home_header.dart';
+import '../features/schedules_page.dart';
 import '../pets/pet_stage.dart';
 import '../../state/attachments.dart';
 import '../chat/widgets/attachments.dart';
@@ -201,6 +203,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   String? pendingGoal;
   // The Chat tab's own DSH session (no tools) and its live state.
   String? _chatSessionId;
+  final Object _nativeChatSurfaceOwner = Object();
+  late final NativeChatSurfaceController _nativeChatSurface;
+
+  void _publishNativeChatSurface() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final host = ref.read(activeHostProvider);
+      if (workSessionHostKey(host) != widget.hostKey) return;
+      _nativeChatSurface.attach(_nativeChatSurfaceOwner, host, _dshChat ? _chatSessionId : null);
+    });
+  }
+
   ({String session, String key})? _feedDraft;
   static const _feedLabel = '讨论动态 · ';
   bool _dshChat = false;
@@ -247,6 +261,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   @override
   void initState() {
     super.initState();
+    _nativeChatSurface = ref.read(nativeChatSurfaceProvider.notifier);
+    _publishNativeChatSurface();
     _savedDrafts = ref.read(_savedDraftsProvider);
     input.addListener(() {
       if (!input.text.startsWith(_feedLabel)) _feedDraft = null;
@@ -555,6 +571,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _chatSessionId = sessionId;
         _dshChat = true;
       });
+      _publishNativeChatSurface();
     }
   }
 
@@ -879,6 +896,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   @override
   void dispose() {
+    // Detach after the widget tree update; a newer mounted surface owns its
+    // own token and cannot be cleared by this one.
+    final surface = _nativeChatSurface;
+    final owner = _nativeChatSurfaceOwner;
+    scheduleMicrotask(() => surface.detach(owner));
     _retireSends();
     WidgetsBinding.instance.removeObserver(this);
     _restoreTimer?.cancel();
@@ -902,7 +924,26 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   void drawer() async {
-    if (busy || ref.read(homeTabProvider) != HomeTab.companion) return;
+    if (ref.read(homeTabProvider) != HomeTab.companion) return;
+    if (widget.parent.drawerAction.value.$1 == CompanionDrawerAction.openSchedules) {
+      final host = ref.read(activeHostProvider);
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => SchedulesPage(
+          boundHost: host,
+          chatSessionId: _chatSessionId,
+          resolveCreateSession: () async {
+            if (!mounted || ref.read(activeHostProvider) != host) return null;
+            final connection = ref.read(activeConnectionProvider).asData?.value;
+            if (connection == null || !current(connection)) return null;
+            final id = await _chatReference(connection);
+            if (!current(connection) || !_dshChat || id != _chatSessionId) return null;
+            return id; // never use the legacy selected Work conversation
+          },
+        ),
+      ));
+      return;
+    }
+    if (busy) return;
     if (widget.parent.drawerAction.value.$1 == CompanionDrawerAction.openRoom) {
       await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CompanionPage(sections: true)));
     } else if (ready) {
@@ -949,6 +990,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             _drafts = const [];
             input.clear();
           });
+          _publishNativeChatSurface();
         }
       } on Object {
         if (mounted) setState(() => error = context.l10n.museUnknown);

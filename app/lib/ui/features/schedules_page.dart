@@ -17,6 +17,9 @@ import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
 import '../../state/features_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/home_tabs_state.dart';
+import '../../state/work_session_source_state.dart';
+import '../companion/muse_chat_session.dart' show museChatPresetId;
 import '../../state/schedule_editor_state.dart';
 import '../../state/sessions_state.dart';
 import '../common/app_dialog.dart';
@@ -39,7 +42,11 @@ import '../common/brief_notice.dart';
 enum ScheduleFilter { all, active, ended }
 
 class SchedulesPage extends ConsumerStatefulWidget {
-  const SchedulesPage({super.key, this.now});
+  const SchedulesPage({super.key, this.now, this.boundHost, this.chatSessionId, this.resolveCreateSession});
+
+  final HostRef? boundHost;
+  final String? chatSessionId;
+  final Future<String?> Function()? resolveCreateSession;
 
   /// Clock override (tests).
   final DateTime? now;
@@ -52,6 +59,8 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
   ScheduleFilter _filter = ScheduleFilter.all;
   final _search = TextEditingController();
   String _query = '';
+  String? _resolvedChatSession;
+  bool _resolvingChat = false;
 
   @override
   void dispose() {
@@ -68,15 +77,39 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
         scheduleRule(t).toLowerCase().contains(q);
   }
 
-  Future<void> _open(ScheduleTask task) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => ScheduleDetailPage(task: task, now: widget.now),
-    ),
-  );
+  bool get _hostMatches => widget.boundHost == null || ref.read(activeHostProvider) == widget.boundHost;
+
+  Future<void> _open(ScheduleTask task) async {
+    if (!_hostMatches) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => ScheduleDetailPage(task: task, now: widget.now, boundHost: widget.boundHost, chatSessionId: _resolvedChatSession ?? widget.chatSessionId),
+    ));
+  }
 
   Future<void> _create() async {
-    final created = await Navigator.of(context)
-        .push<ScheduleTask>(MaterialPageRoute(builder: (_) => ScheduleEditorPage(now: widget.now)));
+    if (!_hostMatches || _resolvingChat) return;
+    String? sessionId;
+    if (widget.resolveCreateSession case final resolve?) {
+      _resolvingChat = true;
+      try {
+        sessionId = await resolve();
+      } on Object {
+        // A failed native Chat lookup is not permission to create in Work.
+      } finally {
+        _resolvingChat = false;
+      }
+      if (!mounted || !_hostMatches) return;
+      if (sessionId == null) {
+        showBriefNotice(context, context.l10n.commonEngineUnreachable);
+        return;
+      }
+    }
+    _resolvedChatSession = sessionId;
+    final created = await Navigator.of(context).push<ScheduleTask>(
+      MaterialPageRoute(builder: (_) => ScheduleEditorPage(
+        now: widget.now, initialSessionId: sessionId, boundHost: widget.boundHost,
+      )),
+    );
     if (created == null || !mounted) return;
     showBriefNotice(context, context.l10n.featuresScheduleCreated);
     unawaited(_open(created));
@@ -85,7 +118,8 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final tasks = ref.watch(schedulesProvider);
+    final sameHost = widget.boundHost == null || ref.watch(activeHostProvider) == widget.boundHost;
+    final tasks = sameHost ? ref.watch(schedulesProvider) : const AsyncData<List<ScheduleTask>?>(null);
     final list = tasks.value;
     final shown = [
       for (final t in list ?? const <ScheduleTask>[])
@@ -98,7 +132,7 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
           t,
     ];
     final Widget body;
-    if (ref.watch(activeConnectionProvider).value == null) {
+    if (!sameHost || ref.watch(activeConnectionProvider).value == null) {
       body = const FeatureOffline();
     } else if (list == null && tasks.hasError) {
       body = FeatureMessage.error(
@@ -140,7 +174,7 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
         GlassIconButton(
           icon: AppIcons.add,
           tooltip: l10n.featuresNew,
-          onPressed: ref.watch(activeConnectionProvider).value == null ? null : () => unawaited(_create()),
+          onPressed: !sameHost || ref.watch(activeConnectionProvider).value == null ? null : () => unawaited(_create()),
         ),
       ],
       children: [
@@ -224,7 +258,10 @@ class _TaskRow extends StatelessWidget {
 
 /// One task: rule, prompt, run history, related conversation, delete.
 class ScheduleDetailPage extends ConsumerStatefulWidget {
-  const ScheduleDetailPage({super.key, required this.task, this.now});
+  const ScheduleDetailPage({super.key, required this.task, this.now, this.boundHost, this.chatSessionId});
+
+  final HostRef? boundHost;
+  final String? chatSessionId;
 
   final ScheduleTask task;
   final DateTime? now;
@@ -245,10 +282,47 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     return live ?? _task;
   }
 
+  bool get _hostMatches => widget.boundHost == null || ref.read(activeHostProvider) == widget.boundHost;
+
+  Future<void> _viewConversation(ScheduleTask task) async {
+    if (!_hostMatches) return;
+    if (widget.boundHost case final host?) {
+      final client = ref.read(activeConnectionProvider).value?.client;
+      final target = task.sessionId;
+      if (client == null || target == null || target.isEmpty) return;
+      final generation = client.mux.generation;
+      final SessionProjections? projection;
+      try {
+        projection = await client.projections(target);
+      } on Object {
+        if (mounted) _toast(context.l10n.commonEngineUnreachable);
+        return;
+      }
+      if (!mounted || !_hostMatches || generation != client.mux.generation ||
+          !identical(ref.read(activeConnectionProvider).value?.client, client)) {
+        return;
+      }
+      if (projection == null) return _toast(context.l10n.featuresScheduleChatDeleted);
+      if (projection.agentPreset == museChatPresetId) {
+        // Reopen the native Chat, including a previous Chat whose later
+        // recurrence completed while the owner was in a newer conversation.
+        ref.read(homeTabProvider.notifier).select(HomeTab.companion);
+        ref.read(museChatOpenProvider.notifier).open(MuseChatOpenRequest(
+          hostKey: workSessionHostKey(host), chatSessionId: target,
+        ));
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        return;
+      }
+      ref.read(homeTabProvider.notifier).select(HomeTab.chat);
+    }
+    openSessionInChat(context, ref, task.sessionId);
+  }
+
   Future<void> _openEditor() async {
+    if (!_hostMatches) return;
     final saved = await Navigator.of(context).push<ScheduleTask>(
       MaterialPageRoute(
-        builder: (_) => ScheduleEditorPage(task: _current(), now: widget.now),
+        builder: (_) => ScheduleEditorPage(task: _current(), now: widget.now, boundHost: widget.boundHost),
       ),
     );
     if (saved == null || !mounted) return;
@@ -257,6 +331,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   }
 
   Future<void> _runNow() async {
+    if (!_hostMatches) return;
     final client = ref.read(activeConnectionProvider).value?.client;
     if (client == null) return _toast(context.l10n.commonEngineUnreachable);
     final task = _current();
@@ -270,7 +345,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
           persist: false,
           action: SnackBarAction(
             label: context.l10n.featuresView,
-            onPressed: () => openSessionInChat(context, ref, task.sessionId),
+            onPressed: () => unawaited(_viewConversation(task)),
           ),
         ),
       );
@@ -303,6 +378,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
       ),
     );
     if (ok != true || !mounted) return;
+    if (!_hostMatches) return;
     final client = ref.read(activeConnectionProvider).value?.client;
     if (client == null) return _toast(context.l10n.commonEngineUnreachable);
     Feel.thud();
@@ -336,6 +412,9 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    if (widget.boundHost != null && ref.watch(activeHostProvider) != widget.boundHost) {
+      return AppPage.list(title: l10n.featuresSchedules, children: const [FeatureOffline()]);
+    }
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final task = ref.watch(schedulesProvider).value?.where((t) => t.id == _task.id).firstOrNull ?? _task;
@@ -393,14 +472,16 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
                 ListPageRow(
                   icon: AppIcons.chat,
                   title: l10n.featuresScheduleLinkedChat,
-                  subtitle: sessions == null
+                  subtitle: task.sessionId == widget.chatSessionId && widget.chatSessionId != null
+                      ? l10n.navCompanion
+                      : sessions == null
                       ? null
                       : session == null
-                      ? l10n.featuresScheduleChatDeleted
+                      ? (widget.boundHost != null ? l10n.featuresView : l10n.featuresScheduleChatDeleted)
                       : sessionTitle == null || sessionTitle.isEmpty
                       ? l10n.commonUntitledChat
                       : sessionTitle,
-                  onTap: session == null ? null : () => openSessionInChat(context, ref, task.sessionId),
+                  onTap: session == null && widget.boundHost == null ? null : () => unawaited(_viewConversation(task)),
                 ),
               ],
             ),

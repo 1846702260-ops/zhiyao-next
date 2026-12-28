@@ -17,6 +17,7 @@ import 'package:dsh_app/ui/home/feed_page.dart';
 import 'package:dsh_app/ui/home/goals_page.dart';
 import 'package:dsh_app/ui/home/ideas_page.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_app/ui/features/schedules_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -186,6 +187,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(key('companion-right-drawer').hitTestable(), findsOneWidget);
     expect(key('quick-panel-plugins').hitTestable(), findsNothing);
+  });
+
+  testWidgets('Chat drawer opens the existing native scheduled-task catalog without navigating to Work', (tester) async {
+    await _pumpShell(tester);
+    await tester.tap(find.byKey(const ValueKey('companion-panel-open')));
+    await tester.pumpAndSettle();
+    final entry = find.byKey(const ValueKey('muse-upcoming'));
+    expect(entry.hitTestable(), findsOneWidget);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(SchedulesPage), findsOneWidget);
+    final scope = ProviderScope.containerOf(tester.element(find.byType(SchedulesPage)));
+    expect(scope.read(homeTabProvider), HomeTab.companion);
+    expect(tester.widget<SchedulesPage>(find.byType(SchedulesPage)).resolveCreateSession, isNotNull);
   });
 
   testWidgets('聊天与工作各自右抽屉，切页保留聊天草稿和独立入口', (tester) async {

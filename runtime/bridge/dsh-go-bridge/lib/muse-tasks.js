@@ -72,10 +72,17 @@ function sanitizeIntent(intent) {
   const ownerEventRef = typeof intent.ownerEventRef === 'string' && /^[a-f0-9]{16,64}$/.test(intent.ownerEventRef) ? intent.ownerEventRef : null;
   const targetRefs = Array.isArray(intent.targetRefs)
     ? intent.targetRefs.slice(0, 6).filter((t) => t && t.kind === 'url' && typeof t.url === 'string' && /^https?:\/\//i.test(t.url))
-      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : 'current-owner-message' }))
+      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : t.source==='scheduled-owner-task'?'scheduled-owner-task':'current-owner-message' }))
     : [];
   if (!currentEventId && ownerEventIds.length === 0 && intentRevision === null && targetRefs.length === 0 && !ownerEventRef) return null;
-  return { currentEventId, ownerEventIds, ownerEventRef, intentRevision, targetRefs };
+  // Native scheduler origin is not a freshly spoken user message. This
+  // metadata is accepted only on the already trusted in-process intent path;
+  // HTTP parseSubmitRequest cannot supply intent.
+  const sd=intent.scheduleDelivery;
+  const scheduleDelivery=sd&&typeof sd.scheduleId==='string'&&/^schedule-[a-f0-9-]{36}$/i.test(sd.scheduleId)&&
+    typeof sd.occurrenceAt==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(sd.occurrenceAt)&&Number.isFinite(Date.parse(sd.occurrenceAt))&&idOk(sd.messageId)
+    ?{scheduleId:sd.scheduleId,occurrenceAt:sd.occurrenceAt,messageId:sd.messageId}:null;
+  return { currentEventId, ownerEventIds, ownerEventRef, intentRevision, targetRefs, ...(scheduleDelivery?{scheduleDelivery}:{}) };
 }
 
 /** 校验并规范化 POST /muse/tasks 请求体。返回 {ok, value} 或 {ok:false, error}。 */
@@ -145,6 +152,18 @@ export function idemKey(chat, requestId) {
 }
 
 /** Same idempotency key may only replay the same subtask payload. */
+// The native scheduler documents that a crash can repeat a delivery. When
+// this same logical occurrence reappears with another native MessageId or
+// target session, retain the first actual Work admission from the same task
+// index; do not open a second execution or reveal another Chat's details.
+function replayedScheduleDelivery(rows,input){
+  const scheduled=sanitizeIntent(input.intent)?.scheduleDelivery;
+  return Boolean(scheduled&&rows.some(r=>r.scheduleDelivery?.scheduleId===scheduled.scheduleId&&
+    r.scheduleDelivery.occurrenceAt===scheduled.occurrenceAt&&
+    (r.scheduleDelivery.messageId!==scheduled.messageId||r.chat?.sessionId!==input.chat?.sessionId)));
+}
+const scheduledReplay=()=>JSON.stringify({ok:false,kind:'schedule_occurrence_already_admitted',message:'同一原生定时任务发生已受理，保留原执行结果，不重复派活。'});
+
 function requestConflict(existing, input) {
   if (typeof existing.goal === 'string' && typeof input.goal === 'string' && existing.goal !== input.goal)
     return true;
@@ -866,6 +885,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       originChatMessageId: entry.originChatMessageId ?? null,
       ownerEventIds: Array.isArray(entry.ownerEventIds) ? entry.ownerEventIds.slice(-8) : [],
       originEventRef: entry.ownerEventRef ?? null,
+      ...(entry.scheduleDelivery?{scheduleOrigin:{scheduleId:entry.scheduleDelivery.scheduleId,occurrenceAt:entry.scheduleDelivery.occurrenceAt}}:{}),
       intentRevision: Number.isInteger(entry.intentRevision) ? entry.intentRevision : null,
       createdAtMs: Number.isFinite(entry.createdAtMs) ? entry.createdAtMs : null,
       acceptedAt: entry.acceptedAtMs ? new Date(entry.acceptedAtMs).toISOString() : null,
@@ -1014,6 +1034,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           ownerEventRef: intentInfo.ownerEventRef,
           intentRevision: intentInfo.intentRevision,
           intentTargets: intentInfo.targetRefs,
+          ...(intentInfo.scheduleDelivery?{scheduleDelivery:intentInfo.scheduleDelivery}:{}),
         } : {}),
         acceptedAtMs: null,
         stateSeq: 0,
@@ -1206,6 +1227,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           stateSeq: Number.isInteger(existing.stateSeq) ? existing.stateSeq : 0,
         });
       }
+      if(replayedScheduleDelivery(rows,input))return scheduledReplay();
       if (input.taskModel) {
         // Trusted in-process growth snapshot: validate BEFORE busy-check, reserve or task creation.
         try {
@@ -1259,6 +1281,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           return JSON.stringify({ok:false,code:'muse/request-conflict',kind:'request_conflict',message:'同一子任务标识已用于不同内容，未重复执行。'});
         return '已收到该任务，不重复执行。';
       }
+      if(replayedScheduleDelivery(entries,input))return scheduledReplay();
       const admitted = await reserve(input.requestId);
       if (admitted !== true) {
         return (admitted && typeof admitted === 'object' && typeof admitted.reason === 'string')

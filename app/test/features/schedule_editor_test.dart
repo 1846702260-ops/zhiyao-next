@@ -675,6 +675,29 @@ void main() {
       expect(carrier.argsOf('session/prompt'), hasLength(2));
     });
 
+    testWidgets('Chat catalog resolves actual native Chat only on create and never uses a Work session', (tester) async {
+      carrier.handlers['schedule/catalog'] = (_) => <Object?>[];
+      carrier.handlers['session/prompt'] = (_) => throw const DshRemoteException('gateway/bad-request', 'fixture stop');
+      int resolves = 0;
+      await pump(tester, SchedulesPage(
+        now: _now, boundHost: HostRef.local,
+        resolveCreateSession: () async { resolves++; return 'native-chat-session'; },
+      ));
+      expect(resolves, 0);
+      await tester.tap(find.byTooltip('新建'));
+      await tester.pumpAndSettle();
+      expect(resolves, 1);
+      expect(tester.widget<ScheduleEditorPage>(find.byType(ScheduleEditorPage)).initialSessionId, 'native-chat-session');
+      await tester.enterText(find.widgetWithText(TextField, '比如：每日站会提醒'), '日报');
+      await tester.enterText(find.byType(TextField).at(1), '写日报');
+      await reveal(tester, find.text('对话'));
+      expect(find.text('模型'), findsNothing);
+      await tester.tap(find.text('创建'));
+      await tester.pumpAndSettle();
+      expect(sessions.creates, 0);
+      expect((carrier.argsOf('session/prompt').single['request']! as Map)['sessionId'], 'native-chat-session');
+    });
+
     testWidgets('an existing conversation gets the request; a turn without a task fails softly', (tester) async {
       carrier.handlers['schedule/catalog'] = (_) => <Object?>[];
       carrier.handlers['session/prompt'] = (_) => {'accepted': true};

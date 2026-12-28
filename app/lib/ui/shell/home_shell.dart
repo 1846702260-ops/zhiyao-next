@@ -746,6 +746,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                                       _closeQuickPanel();
                                       _runCompanionAction(CompanionDrawerAction.openRoom);
                                     },
+                                    onSchedules: () {
+                                      _closeQuickPanel();
+                                      _runCompanionAction(CompanionDrawerAction.openSchedules);
+                                    },
                                   )
                                 : ValueListenableBuilder<bool>(
                                     valueListenable: _quickPanelOpen,
@@ -862,10 +866,10 @@ class _SideParallax extends StatelessWidget {
 
 /// A conversation pane never instantiates work sessions or work shortcuts.
 class _CompanionDrawer extends ConsumerWidget {
-  const _CompanionDrawer({required this.onClose, this.onRoom});
+  const _CompanionDrawer({required this.onClose, this.onRoom, this.onSchedules});
 
   final VoidCallback onClose;
-  final VoidCallback? onRoom;
+  final VoidCallback? onRoom, onSchedules;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -894,6 +898,13 @@ class _CompanionDrawer extends ConsumerWidget {
                 subtitle: Text(l.museHint),
               ),
               const MuseModelTile(),
+              ListTile(
+                key: const ValueKey('muse-upcoming'),
+                leading: const Icon(Icons.schedule_outlined),
+                title: Text(l.featuresSchedules),
+                subtitle: Text(l.featuresSchedulesSubtitle),
+                onTap: onSchedules,
+              ),
               ListTile(leading: const Icon(Icons.home_outlined), title: Text(l.companionTitle), onTap: onRoom),
               ListTile(
                 leading: const Icon(Icons.pets_outlined),

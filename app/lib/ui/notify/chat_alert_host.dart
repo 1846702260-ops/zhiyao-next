@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
+import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/notify_state.dart';
@@ -92,11 +93,17 @@ class _ChatAlertHostState extends ConsumerState<ChatAlertHost> {
   Future<void> _onTap(NotifyTap tap) async {
     if (tap.kind == 'test') return;
     if (!mounted || !await DiscardGuard.confirmLeave(context) || !mounted) return;
-    widget.onReveal?.call(false);
     // A Bot or group chat notification opens that chat.
-    if (openDsBotTap(context, tap)) return;
+    if (openDsBotTap(context, tap)) {
+      widget.onReveal?.call(false);
+      return;
+    }
+    if (!await ref.read(chatAlertsProvider.notifier).open(tap.host, tap.sessionId) || !mounted) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.l10n.commonEngineUnreachable)));
+      return;
+    }
+    widget.onReveal?.call(false);
     Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
-    ref.read(chatAlertsProvider.notifier).open(tap.host, tap.sessionId);
   }
 
   @override
@@ -159,10 +166,10 @@ class _AlertBannerLayerState extends ConsumerState<AlertBannerLayer> {
     if (!await DiscardGuard.confirmLeave(context) || !mounted) return;
     Feel.tick();
     final alerts = ref.read(chatAlertsProvider.notifier);
+    if (!await alerts.open(alert.host, alert.sessionId) || !mounted) return;
     alerts.dismissBanner(alert);
     Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
     widget.onOpened?.call();
-    alerts.open(alert.host, alert.sessionId);
   }
 
   @override

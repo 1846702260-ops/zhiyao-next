@@ -84,3 +84,28 @@ test('two distinct standard-work subtasks in one owner turn are both admitted', 
   assert.equal(after.find(r=>r.taskId===outA.taskId).supplement,'only alpha');
   assert.equal(after.find(r=>r.taskId===outB.taskId).supplement,undefined);
 });
+
+test('native scheduled occurrence cannot create another Work from repeated delivery or redirected Chat; first actual scope remains intact', async t => {
+  const root=await mkdtemp(join(tmpdir(),'muse-scheduled-replay-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const chats=new Map(['chat-1','chat-2'].map(id=>[id,{id,session:{id,header:{cwd:'/owner-ws'}}}]));
+  const workers=new Map(),created=[];let admissions=0;const model={provider:'route-x',model:'model-x',reasoningEffort:'off'};
+  const services={agents:{get:id=>chats.get(id)??workers.get(id)},agentPresets:{presetForSession:s=>chats.has(s.id)?'dsh-go-companion':'standard'},
+    permissionPresets:{current:()=> 'workspace-write',resolve:()=>({sandbox:'workspace-write',approval:'ask'}),set(){}},
+    zyControlPolicy:{enabled:true},zyResearchBudget:{routes:async()=>[{provider:model.provider,model:model.model,free:true,efforts:['default']}]},
+    workspaceRegistry:{list:()=>[{id:'ws',path:'/owner-ws'}]},sessionController:{async create(req){created.push(req);const id='worker-'+created.length;workers.set(id,{id,session:{id,header:{cwd:'/owner-ws'}},model:{current:()=>model}});return {sessionId:id};},
+      async resolveAgent(id){return {agent:workers.get(id)};},async prompt(){return {accepted:true};},async rename(){return {title:'work',seq:0};},
+      async state(){return {cursor:0,active:false,running:false,queue:[],pendingInput:[]};},async events(){return {cursor:0,records:[],hasMore:false};}}};
+  const routes=createMuseTaskRoutes({get:n=>services[n]},{send:()=>{},readBody:async()=>Buffer.from('{}'),filePath:join(root,'muse-tasks.json')});
+  const sd={scheduleId:'schedule-11111111-1111-4111-8111-111111111111',occurrenceAt:'2026-12-29T05:00:00.000Z',messageId:'native-schedule-message-1'};
+  const input={chat:{sessionId:'chat-1'},requestId:'stable-occurrence-subtask-1',requestHash:'scope-a',goal:'整理本轮合成文件',operation:'workspace',intent:{ownerEventRef:'1234567890123456',intentRevision:0,scheduleDelivery:sd}};
+  const reserve=()=>{admissions++;return true;};const sig=new AbortController().signal;
+  const original=JSON.parse(await routes.standardWork(input,reserve,sig));assert.equal(original.status,'accepted');
+  const repeat=JSON.parse(await routes.standardWork({...input,intent:{...input.intent,scheduleDelivery:{...sd,messageId:'native-schedule-message-2'}}},reserve,sig));assert.equal(repeat.taskId,original.taskId);assert.equal(repeat.duplicate,true);
+  // Restored duplicate may paraphrase its objective or create a second Chat
+  // for a native `new` target after a process crash. Neither may start Work.
+  const different={...input,requestId:'paraphrased-occurrence-subtask',requestHash:'scope-b',goal:'重新整理相同合成文件',intent:{...input.intent,scheduleDelivery:{...sd,messageId:'native-schedule-message-2'}}};
+  assert.equal(JSON.parse(await routes.standardWork(different,reserve,sig)).kind,'schedule_occurrence_already_admitted');
+  const foreign=JSON.parse(await routes.standardWork({...different,chat:{sessionId:'chat-2'}},reserve,sig));assert.equal(foreign.kind,'schedule_occurrence_already_admitted');assert.equal(foreign.workSessionId,undefined);
+  assert.equal(JSON.parse(await routes.research({...different,chat:{sessionId:'chat-2'}},reserve)).kind,'schedule_occurrence_already_admitted');
+  const row=(await routes.index.list())[0];assert.deepEqual(row.scheduleDelivery,sd);assert.equal(admissions,1);assert.equal(created.length,1);
+});

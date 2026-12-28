@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/notify_state.dart' show nativeChatSurfaceProvider, viewedChatProvider;
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/work_session_source_state.dart';
@@ -228,6 +229,25 @@ TurnTrace _turn(int turn) => TurnTrace(
 );
 
 void main() {
+  testWidgets('native Muse registers restored Chat for notifications and never borrows Work id', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route=_CoreBRoute();
+    final sender=FakeChatController(_chatSession,_chatState());
+    final action=ValueNotifier((CompanionDrawerAction.newChat,0));
+    await _open(tester,route,sender,action);
+    await _settle(tester);
+    final c=ProviderScope.containerOf(tester.element(find.byType(MuseChat)));
+    expect(c.read(currentSessionProvider),'project-A');
+    expect(c.read(nativeChatSurfaceProvider)?.sessionId,_chatSession);
+    expect(c.read(viewedChatProvider),(host:HostRef.local,sessionId:_chatSession));
+    action.value=(CompanionDrawerAction.newChat,1);
+    await _settle(tester);
+    expect(c.read(nativeChatSurfaceProvider)?.sessionId,isNull);
+    expect(c.read(viewedChatProvider),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('natural-language Work offer confirms and submits to the DSH task bridge', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({});

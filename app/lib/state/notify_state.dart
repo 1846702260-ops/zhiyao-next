@@ -19,6 +19,8 @@ import 'bots_state.dart';
 import 'chat_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'home_tabs_state.dart';
+import 'work_session_source_state.dart';
 import 'pet_inbox.dart';
 import 'phone_turn_end.dart';
 import 'phone_state.dart' show phoneChannelProvider;
@@ -199,15 +201,52 @@ class CallChat extends Notifier<ChatTarget?> {
   void set(ChatTarget? target) => state = target;
 }
 
+/// The actual mounted native Chat surface. Unlike currentSessionProvider,
+/// this records Chat (not Work), including the intentionally empty state
+/// before a saved native session is attached. The ownership token prevents a
+/// retiring/replaced widget from clearing a newer surface.
+typedef NativeChatSurface = ({Object owner, HostRef host, String? sessionId});
+
+class NativeChatSurfaceController extends Notifier<NativeChatSurface?> {
+  @override
+  NativeChatSurface? build() => null;
+
+  void attach(Object owner, HostRef host, String? sessionId) {
+    if (!ref.mounted) return;
+    final next = (owner: owner, host: host, sessionId: sessionId);
+    if (state != next) state = next;
+  }
+
+  void detach(Object owner) {
+    if (ref.mounted && identical(state?.owner, owner)) state = null;
+  }
+}
+
+final nativeChatSurfaceProvider = NotifierProvider<NativeChatSurfaceController, NativeChatSurface?>(
+  NativeChatSurfaceController.new,
+);
+
 /// The conversation the person is looking at right now, or null. On a call,
 /// the call's: they hear it and speak to it, though the chat is under the call.
 final viewedChatProvider = Provider<ChatTarget?>((ref) {
   if (!ref.watch(appForegroundProvider)) return null;
   if (ref.watch(callChatProvider) case final call?) return call;
   if (!ref.watch(chatOnScreenProvider)) return null;
+  final host = ref.watch(activeHostProvider);
+  if (ref.watch(nativeChatSurfaceProvider) case final surface?) {
+    switch (ref.watch(homeTabProvider)) {
+      case HomeTab.companion:
+        final sessionId = surface.sessionId;
+        return surface.host == host && sessionId != null ? (host: host, sessionId: sessionId) : null;
+      case HomeTab.chat:
+        break;
+      default:
+        return null;
+    }
+  }
   final session = ref.watch(currentSessionProvider);
   if (session == null) return null;
-  return (host: ref.watch(activeHostProvider), sessionId: session);
+  return (host: host, sessionId: session);
 });
 
 // ── Delivery ─────────────────────────────────────────────────────────────────
@@ -318,6 +357,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
   Object _lifetime = Object();
   _PhoneAlertPrompt? _phonePrompt;
   bool _iosPromptChecked = false;
+  int _navigationRevision = 0;
 
   /// False while [build] runs (listeners fire immediately, before there is a
   /// state to read or replace).
@@ -1011,9 +1051,89 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
   }
 
   /// Opens [sessionId] on [host] (a tapped notification or banner).
-  void open(HostRef host, String sessionId) {
-    // Always select: it also stops a still-pending restore of the last host
-    // from switching away again on a cold start.
+  Future<bool> open(HostRef host, String sessionId) async {
+    final revision = ++_navigationRevision;
+    if (sessionId.isEmpty) return false;
+    var surface = ref.read(nativeChatSurfaceProvider);
+    final nativeHint = _trackers[host]?.$2.nativeChatHint(sessionId) ?? false;
+    // A notification can arrive before cold-start host restoration. Wait for
+    // that restoration, but never select a different host for a native Chat.
+    if (surface != null || nativeHint) {
+      try {
+        await ref.read(activeHostProvider.notifier).ready.timeout(const Duration(seconds: 3));
+      } on Object {
+        return false;
+      }
+      if (!ref.mounted || revision != _navigationRevision) return false;
+      surface = ref.read(nativeChatSurfaceProvider);
+    }
+    final selectedHost = ref.read(activeHostProvider);
+    final sameHost = host == selectedHost;
+    final attached = _trackers[host];
+    var connection = sameHost ? ref.read(activeConnectionProvider).value : attached?.$1;
+    if (sameHost && (surface != null || nativeHint)) {
+      // A suspended phone may not have reconnected yet. Keep this specific
+      // tap for a bounded interval; no session is created by the wait.
+      final until = DateTime.now().add(const Duration(seconds: 5));
+      while (connection?.client.mux.generation == null && DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (!ref.mounted || revision != _navigationRevision || ref.read(activeHostProvider) != selectedHost) return false;
+        connection = ref.read(activeConnectionProvider).value;
+      }
+    }
+    final client = connection?.client;
+
+    // Legacy layouts do not mount a native Chat surface. Keep their existing
+    // Work/session selection behaviour when no native routing is available.
+    // A current native surface must never route an unverified id as Work.
+    if (surface == null && client?.mux.generation == null &&
+        attached?.$2.nativeChatHint(sessionId) != true) {
+      _openWork(host, sessionId);
+      return true;
+    }
+    if (connection == null || client == null || sessionId.isEmpty ||
+        (connection.isLocal ? HostRef.local : _remoteRef(connection)) != host) {
+      return false;
+    }
+    final generation = client.mux.generation;
+    if (generation == null) return false;
+    final SessionProjections? projection;
+    try {
+      projection = await client.projections(sessionId).timeout(const Duration(seconds: 5));
+    } on Object {
+      return false;
+    }
+    // A later tap, host change, or replaced socket retires the old navigation.
+    if (!ref.mounted || revision != _navigationRevision ||
+        ref.read(activeHostProvider) != selectedHost ||
+        !identical(client.mux.generation, generation) ||
+        !identical(sameHost ? ref.read(activeConnectionProvider).value?.client : _trackers[host]?.$1.client, client) ||
+        projection == null) {
+      return false;
+    }
+    if (projection.agentPreset == 'dsh-go-companion') {
+      // Native Chat is not Work, even when the notification names a previous
+      // Chat session. An unrelated host cannot be silently adopted.
+      if (!sameHost) return false;
+      ref.read(homeTabProvider.notifier).select(HomeTab.companion);
+      ref.read(museChatOpenProvider.notifier).open(MuseChatOpenRequest(
+        hostKey: workSessionHostKey(host), chatSessionId: sessionId,
+      ));
+      return true;
+    }
+    // An untyped pinned Chat is not proof of Work; older hosts may omit the
+    // preset field. Avoid the compatibility route rather than create new Chat.
+    if (projection.agentPreset == null &&
+        (attached?.$2.nativeChatHint(sessionId) == true || surface?.sessionId == sessionId && surface?.host == host)) {
+      return false;
+    }
+    if (surface != null) ref.read(homeTabProvider.notifier).select(HomeTab.chat);
+    _openWork(host, sessionId);
+    return true;
+  }
+
+  void _openWork(HostRef host, String sessionId) {
+    // The established explicit Work-notification tap can select its own host.
     ref.read(activeHostProvider.notifier).select(host);
     ref.read(currentSessionProvider.notifier).select(sessionId);
   }

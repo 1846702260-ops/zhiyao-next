@@ -63,7 +63,7 @@ final companionChatArchiveProvider = Provider<Future<CompanionChatArchive> Funct
   },
 );
 
-enum CompanionDrawerAction { newChat, openRoom }
+enum CompanionDrawerAction { newChat, openRoom, openSchedules }
 
 class CompanionHomePage extends ConsumerWidget {
   const CompanionHomePage({super.key, this.onOpenLeft, this.onOpenRight, this.drawerAction});
@@ -171,6 +171,7 @@ class _CompanionHomeState extends ConsumerState<_ChatSurface> implements Compani
         _startNewChat();
       case CompanionDrawerAction.openRoom:
         if (widget.hermes == null) unawaited(_openRoom());
+      case CompanionDrawerAction.openSchedules:
       case null:
         break;
     }

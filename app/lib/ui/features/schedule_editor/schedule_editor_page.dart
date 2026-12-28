@@ -45,7 +45,10 @@ const maxScheduleTitle = 120;
 
 /// Pops with the created or saved task.
 class ScheduleEditorPage extends ConsumerStatefulWidget {
-  const ScheduleEditorPage({super.key, this.task, this.now});
+  const ScheduleEditorPage({super.key, this.task, this.now, this.initialSessionId, this.boundHost});
+
+  final String? initialSessionId;
+  final HostRef? boundHost;
 
   /// Null for a new task.
   final ScheduleTask? task;
@@ -109,6 +112,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   @override
   void initState() {
     super.initState();
+    _sessionId = widget.initialSessionId;
     _clean = _signature();
   }
 
@@ -264,7 +268,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     _showErrors(errors);
     if (errors.isNotEmpty) return;
     final conn = ref.read(activeConnectionProvider).value;
-    if (conn == null) return setState(() => _formError = context.l10n.commonEngineUnreachable);
+    if ((widget.boundHost != null && ref.read(activeHostProvider) != widget.boundHost) || conn == null) return setState(() => _formError = context.l10n.commonEngineUnreachable);
     final authorization = ScheduleAuthorization(
       conn.client,
       sessionId: widget.task?.sessionId ?? _sessionId,
@@ -424,7 +428,8 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
-    final connected = ref.watch(activeConnectionProvider).value != null;
+    final connected = ref.watch(activeConnectionProvider).value != null &&
+        (widget.boundHost == null || ref.watch(activeHostProvider) == widget.boundHost);
     final device = ref.watch(deviceTimeZoneProvider).value;
     if (_draft == null && device != null) _start(device);
     final draft = _draft;
@@ -512,7 +517,13 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
                       if (_failedSession case final id?)
                         FormSmallButton(
                           label: l10n.featuresScheduleOpenChat,
-                          onPressed: () => openSessionInChat(context, ref, id),
+                          onPressed: () {
+                            if (widget.initialSessionId == id) {
+                              Navigator.of(context).popUntil((route) => route.isFirst);
+                            } else {
+                              openSessionInChat(context, ref, id);
+                            }
+                          },
                         ),
                     ],
                   ),
@@ -693,7 +704,9 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
         SettingsTile(
           title: context.l10n.featuresChat,
           value: Text(
-            existing != null
+            widget.initialSessionId != null
+                ? context.l10n.navCompanion
+                : existing != null
                 ? _sessionTitle(existing)
                 : _sessionId == null
                 ? context.l10n.commonNewChat
@@ -701,7 +714,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          onTap: enabled ? () => _pickConversation(sessions) : null,
+          onTap: enabled && widget.initialSessionId == null ? () => _pickConversation(sessions) : null,
         ),
         if (_sessionId == null) ...[
           if (workspaces.isNotEmpty)

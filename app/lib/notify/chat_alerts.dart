@@ -487,10 +487,11 @@ class _RequestScope {
 }
 
 // Alert display and lineage do not need the raw row or its inbox projections.
-typedef _AlertSession = ({String? title, bool isSubagent, String? parentSessionId});
+typedef _AlertSession = ({String? title, bool isSubagent, String? parentSessionId, String? agentPreset});
 
 _AlertSession _alertSession(SessionSummary session) =>
-    (title: session.title, isSubagent: session.isSubagent, parentSessionId: session.parentSessionId);
+    (title: session.title, isSubagent: session.isSubagent, parentSessionId: session.parentSessionId,
+     agentPreset: session.projections.agentPreset);
 
 class HostAlertTracker {
   HostAlertTracker({
@@ -562,6 +563,15 @@ class HostAlertTracker {
   bool _disposed = false;
 
   final Map<String, _AlertSession> _sessions = {};
+
+  /// A cached hint is only used to prevent legacy fallback for native Chat;
+  /// the actual tap always validates the current host/session projection.
+  bool nativeChatHint(String sessionId) {
+    final info = _sessions[sessionId];
+    return info?.agentPreset == 'dsh-go-companion' ||
+        (info?.agentPreset == null && (info?.title?.startsWith('Chat · ') ?? false));
+  }
+
   final Map<String, bool> _running = {};
   final Map<String, DateTime> _lastUpdatedAt = {};
   bool _seeded = false;
