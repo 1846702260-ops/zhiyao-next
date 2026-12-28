@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {createZyStore} from '../bridge/dsh-go-bridge/lib/zy-life/store.js';
 import {createZyLife} from '../bridge/dsh-go-bridge/lib/zy-life/service.js';
 import {runGrowthAction,hasGrowthWriteIntent} from '../bridge/dsh-go-bridge/lib/zy-life/chat-growth-tool.js';
+import {createMuseWorkAdapter} from '../bridge/dsh-go-bridge/lib/zy-life/work-adapter.js';
 import {mountGrowthFeedbackContext} from '../bridge/dsh-go-bridge/lib/zy-life/chat-feedback-context.js';
 
 function lab(t,options={}){
@@ -104,4 +105,23 @@ test('existing owner pause and global work permission prevent dispatch; no extra
   const paused=await runGrowthAction(service,{action:'goal-to-work',id:goal.id,ownerIntent:p.origin.text},p);
   assert.equal(paused.code,'goal-not-active');
   assert.equal(submits,0);assert.equal((await store.read()).workLinks.length,0);
+});
+
+test('native guard forwards exact growth-purpose reservation and native owner event',async()=>{
+  let received=null, passed=null;
+  const selection={provider:'synthetic',model:'approved-model'};
+  const proof={currentEventId:'native-owner-event',ownerEventIds:['native-owner-event'],ownerEventRef:'a'.repeat(64)};
+  const budget={reserve:async (...args)=>{received=args;return true;}};
+  const routes={handle:async()=>true,index:{get:async()=>null},
+    standardWork:async(input,reserve,signal)=>{
+      passed=input;assert(!signal.aborted);
+      assert.equal(await reserve(input.requestId,{purpose:'growth',selection}),true);
+      return JSON.stringify({taskId:'existing-test-task',sessionId:'synthetic-worker'});
+    }};
+  const adapter=createMuseWorkAdapter({webCtx:{get:()=>budget},museTaskRoutes:routes});
+  const value=await adapter.createWork({kind:'goal',refId:'goal-0001',title:'synthetic',description:'fixture',
+    chatSessionId:'session-fixture',nativeRequestId:'fixture-stable-key',growthSnapshot:{selection},requiredCapabilities:['files'],chatIntent:proof,
+    admission:{valid:()=>true,signal:new AbortController().signal}});
+  assert.equal(value.taskId,'existing-test-task');
+  assert.deepEqual(received,['fixture-stable-key',{purpose:'growth',selection}]);assert.deepEqual(passed.intent,proof);
 });

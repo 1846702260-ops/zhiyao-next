@@ -255,16 +255,18 @@ try {
   const stdToolsRun = await ask('standard', 'PARITY_TOOLS');
   const chatTools = canonical(chatToolsRun.requests[0]?.tools ?? []);
   const stdTools = canonical(stdToolsRun.requests[0]?.tools ?? []);
-  const chatNative = chatTools.filter(t => t.name !== 'zy_read');
+  const chatOnly = new Set(['zy_read','zy_growth']);
+  const chatNative = chatTools.filter(t => !chatOnly.has(t.name));
   evidence.schema.chat = { count: chatTools.length, names: chatTools.map(t => t.name), sha256: sha(JSON.stringify(chatTools)) };
   evidence.schema.standard = { count: stdTools.length, names: stdTools.map(t => t.name), sha256: sha(JSON.stringify(stdTools)) };
   evidence.schema.nativeEqual = JSON.stringify(chatNative) === JSON.stringify(stdTools);
   evidence.schema.missingFromChat = stdTools.filter(t => !chatNative.some(x => x.name === t.name)).map(t => t.name);
   evidence.schema.extraInChat = chatNative.filter(t => !stdTools.some(x => x.name === t.name)).map(t => t.name);
   evidence.schema.zyReadPresent = chatTools.some(t => t.name === 'zy_read');
+  evidence.schema.growthOnlyInChat = chatTools.some(t=>t.name==='zy_growth')&&!stdTools.some(t=>t.name==='zy_growth');
   evidence.schema.models = { chat: chatToolsRun.requests[0]?.model, standard: stdToolsRun.requests[0]?.model };
   evidence.schema.systemPrompt = { chatHead: chatToolsRun.requests[0]?.systemHead, standardHead: stdToolsRun.requests[0]?.systemHead, chat: chatToolsRun.requests[0]?.prompt, standard: stdToolsRun.requests[0]?.prompt };
-  evidence.schema.nativeTools = chatTools.filter(t => t.name !== 'zy_read');
+  evidence.schema.nativeTools = chatNative;
   evidence.schema.chatFullTools = chatTools;
   evidence.schema.standardFullTools = stdTools;
 
@@ -272,6 +274,7 @@ try {
   check('same model envelope for both tool schemas', evidence.schema.models.chat && evidence.schema.models.chat === evidence.schema.models.standard, evidence.schema.models);
   check('Chat native tool schema equals standard', evidence.schema.nativeEqual, { missing: evidence.schema.missingFromChat, extra: evidence.schema.extraInChat });
   check('Chat keeps zy_read compatibility tool', evidence.schema.zyReadPresent);
+  check('only main Chat has the documented five-page growth control tool', evidence.schema.growthOnlyInChat);
   check('Chat keeps Chen Zhiyao persona', /陈知遥/.test(chatToolsRun.requests[0]?.systemHead ?? '') || /陈知遥/.test(textOf(chatToolsRun.requests[0]?.system ?? '')), evidence.schema.systemPrompt);
   const cp = evidence.schema.systemPrompt.chat;
   const wp = evidence.schema.systemPrompt.standard;

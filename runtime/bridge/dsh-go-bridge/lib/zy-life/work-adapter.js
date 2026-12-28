@@ -223,9 +223,11 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
       const nativeReserve = webCtx?.get?.('zyResearchBudget')?.reserve;
       const current=()=>!admission||(admission.valid()&&!admission.signal?.aborted);
       if(!current())fail('zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
-      const reserve=typeof nativeReserve==='function'&&admission?async id=>{
+      const reserve=typeof nativeReserve==='function'&&admission?async (...args)=>{
         if(!current())return false;
-        const accepted=await nativeReserve(id);
+        // Preserve the single native budget's exact purpose/selection as well
+        // as its stable request key. A guard must not downgrade growth to Work.
+        const accepted=await nativeReserve(...args);
         return current()?accepted:false;
       }:nativeReserve;
       if (typeof reserve !== 'function') {

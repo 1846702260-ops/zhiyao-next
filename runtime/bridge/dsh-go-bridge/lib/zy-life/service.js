@@ -3016,7 +3016,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return null;
   }
 
-  async function submitWork({ kind, confirmedTargets, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion, autonomyStep = null, requireActive = false, expectedUpdatedAt, chatIntent, admission }) {
+  async function submitWork({ kind, confirmedTargets, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion, autonomyStep = null, requireActive = false, expectedContentHash, chatIntent, admission }) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
     const rawChat = optionalChatRef(chatSessionId);
     const explicitResolved = resolveChatRef(rawChat);
@@ -3037,8 +3037,6 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       const entity = kind === 'idea' ? doc.ideas.find((i) => i.id === refId) : doc.goals.find((g) => g.id === refId);
       if (!entity) notFound(kind === 'idea' ? '点子不存在' : '目标不存在');
-      if(kind==='goal'&&requireActive&&(entity.phase!=='active'||entity.updatedAt!==expectedUpdatedAt))
-        fail('zy/goal-state-changed',409,'目标已暂停或更新，请刷新后确认本轮实际目标');
       let chatRef = explicitResolved.chatRef;
       let rejectedReason = explicitResolved.rejectedReason;
       if (!chatRef && !rawChat) {
@@ -3065,6 +3063,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         && (autonomyStep ? l.goalStepId === autonomyStep.stepId : kind === 'goal' ? !l.goalStepId : true)
         && !['failed', 'cancelled'].includes(l.status));
       const nowAt = iso(now());
+      // Result/status/evidence writeback updates updatedAt, not the approved
+      // objective. Replaying a bound task is a readback, never another launch.
+      if(kind==='goal'&&requireActive&&!existing?.taskId&&
+          (entity.phase!=='active'||goalContentHash(entity)!==expectedContentHash))
+        fail('zy/goal-state-changed',409,'目标已暂停或实际目标范围更新，请刷新后确认');
       // Read-only recovery remains available while stopped.
       if ((!existing || (!existing.taskId && (retry || existing.status === 'failed-retriable'))) &&
           (doc.schedule.emergencyStopped || flight || inFlightWorkLinks.size)) {
@@ -3321,7 +3324,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if(admission&&(!admission.valid()||admission.signal?.aborted))fail('zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
       if(kind==='goal'&&requireActive){
         const goal=latest.goals.find(g=>g.id===refId);
-        if(goal?.phase!=='active'||goal.updatedAt!==expectedUpdatedAt)fail('zy/goal-state-changed',409,'目标在派发前已暂停或更新，未派发');
+        if(goal?.phase!=='active'||goalContentHash(goal)!==expectedContentHash)fail('zy/goal-state-changed',409,'目标在派发前已暂停或更新，未派发');
       }
       submitted = await workAdapter.createWork({
         kind, refId, title: pre.title, description: pre.description,
@@ -3429,9 +3432,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return summary;
   }
 
-  async function goalToWork(goalId, { confirmedTargets, expectedVersion, requestId, chatSessionId, retry = false, requireActive = false, expectedUpdatedAt, chatIntent, admission } = {}) {
+  async function goalToWork(goalId, { confirmedTargets, expectedVersion, requestId, chatSessionId, retry = false, requireActive = false, expectedContentHash, chatIntent, admission } = {}) {
     const goal = await getGoal(goalId);
-    return submitWork({ kind: 'goal', confirmedTargets, expectedVersion, refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId, retry, requireActive, expectedUpdatedAt, chatIntent, admission });
+    return submitWork({ kind: 'goal', confirmedTargets, expectedVersion, refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId, retry, requireActive, expectedContentHash, chatIntent, admission });
   }
 
   // ------------------------------------------------------------ goal autonomy (long-term progress)
