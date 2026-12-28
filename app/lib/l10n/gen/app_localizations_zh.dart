@@ -13349,6 +13349,75 @@ class L10nZh extends L10n {
   String get featuresPermissionResetDefault => '恢复默认';
 
   @override
+  String get featuresOwnerTitle => '主人设置';
+
+  @override
+  String get featuresOwnerScope => '只影响当前主机的所有会话。关闭会限制聊天直接调用，原生工作权限和后台计划仍由各自设置管理。';
+
+  @override
+  String get featuresOwnerBrowser => '受控浏览器';
+
+  @override
+  String get featuresOwnerUnavailable => '当前主机未配置浏览器服务';
+
+  @override
+  String get featuresOwnerOff => '关闭';
+
+  @override
+  String get featuresOwnerConfigured => '宿主预设站点';
+
+  @override
+  String get featuresOwnerCustom => '自定义站点';
+
+  @override
+  String get featuresOwnerPublic => '普通公网浏览';
+
+  @override
+  String get featuresOwnerDomains => '每行一个 HTTPS 站点，例如 https://example.org';
+
+  @override
+  String get featuresOwnerHint => '保存会关闭当前浏览器连接。公网浏览仅限公开 HTTPS，登录和提交需要手动接管。';
+
+  @override
+  String get featuresOwnerRules => '我的规则';
+
+  @override
+  String get featuresOwnerPrivacy => '规则会随请求提供给当前模型。请勿填写密钥和隐私信息。清空并保存即可撤回。';
+
+  @override
+  String get featuresOwnerConflict => '设置已在其他会话更新，请重新打开后再修改。';
+
+  @override
+  String get featuresOwnerSearch => '公开搜索';
+
+  @override
+  String get featuresOwnerRead => '网页正文';
+
+  @override
+  String get featuresOwnerWeather => '天气查询';
+
+  @override
+  String get featuresOwnerApps => '进程列表';
+
+  @override
+  String get featuresOwnerEnv => '主机状态';
+
+  @override
+  String get featuresOwnerMemory => '记忆查询';
+
+  @override
+  String get featuresOwnerResearch => '只读研究';
+
+  @override
+  String get featuresOwnerWork => '派给工作页';
+
+  @override
+  String get featuresOwnerAccess => '聊天工具';
+
+  @override
+  String get featuresOwnerFailure => '请检查站点格式和连接，或升级当前主机。';
+
+  @override
   String get feelSection => '声音与触感';
 
   @override

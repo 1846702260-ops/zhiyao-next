@@ -466,7 +466,7 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
     const call = await llm.prepareCall(config, signal);
     const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
     let text = '';
-    for await (const chunk of call.stream({ ...call.config, system, messages: [message] })) {
+    for await (const chunk of call.stream({ ...call.config, system: system + (webCtx?.get?.('zyOwnerPolicy')?.context?.() ?? ''), messages: [message] })) {
       signal?.throwIfAborted?.();
       if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
       else if (chunk.type === 'usage' && chunk.usage) {

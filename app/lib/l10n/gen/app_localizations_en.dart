@@ -13999,6 +13999,78 @@ class L10nEn extends L10n {
   String get featuresPermissionResetDefault => 'Restore default';
 
   @override
+  String get featuresOwnerTitle => 'Owner settings';
+
+  @override
+  String get featuresOwnerScope =>
+      'Applies to all chats on this host. These restrictions apply to direct Chat tools. Work permissions and background schedules have separate controls.';
+
+  @override
+  String get featuresOwnerBrowser => 'Controlled browser';
+
+  @override
+  String get featuresOwnerUnavailable => 'Browser service is unavailable on this host';
+
+  @override
+  String get featuresOwnerOff => 'Off';
+
+  @override
+  String get featuresOwnerConfigured => 'Host-approved sites';
+
+  @override
+  String get featuresOwnerCustom => 'Custom sites';
+
+  @override
+  String get featuresOwnerPublic => 'Public web';
+
+  @override
+  String get featuresOwnerDomains => 'One HTTPS origin per line, e.g. https://example.org';
+
+  @override
+  String get featuresOwnerHint =>
+      'Saving closes active browser connections. Public browsing requires HTTPS. Take over to sign in or submit.';
+
+  @override
+  String get featuresOwnerRules => 'My rules';
+
+  @override
+  String get featuresOwnerPrivacy =>
+      'Rules are sent to the selected model. Keep secrets and personal information out. Clear and save to revoke.';
+
+  @override
+  String get featuresOwnerConflict => 'Settings changed in another session. Reopen before editing.';
+
+  @override
+  String get featuresOwnerSearch => 'Public search';
+
+  @override
+  String get featuresOwnerRead => 'Read web pages';
+
+  @override
+  String get featuresOwnerWeather => 'Weather lookup';
+
+  @override
+  String get featuresOwnerApps => 'Processes';
+
+  @override
+  String get featuresOwnerEnv => 'Host status';
+
+  @override
+  String get featuresOwnerMemory => 'Memory lookup';
+
+  @override
+  String get featuresOwnerResearch => 'Read-only research';
+
+  @override
+  String get featuresOwnerWork => 'Delegate to Work';
+
+  @override
+  String get featuresOwnerAccess => 'Chat tools';
+
+  @override
+  String get featuresOwnerFailure => 'Check site format and connection, or update this host.';
+
+  @override
   String get feelSection => 'Sounds & haptics';
 
   @override

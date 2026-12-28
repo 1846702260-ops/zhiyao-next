@@ -1,3 +1,4 @@
+import {publicTarget} from './network.mjs';
 import {fork} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {EventEmitter,once} from 'node:events';
@@ -111,13 +112,25 @@ export function manager(config){
   config=Object.freeze({...config,allowedOrigins:Object.freeze([...config.allowedOrigins])});
   checkIsolation(config);
   let active;
+  let policy={mode:'configured',sites:[],revision:0};
   return {
+    get enabled(){return policy.mode!=='off';},
+    get revision(){return policy.revision;},
+    setPolicy(next){
+      if(next.revision<=policy.revision)return;
+      policy={mode:next.mode,sites:[...next.sites],revision:next.revision};
+      // end() publishes a terminal epoch synchronously, invalidating tickets and leases.
+      if(active)void this.close(active.scope.taskId,'stopped');
+    },
     supports(urls){
-      return urls.length>0&&urls.every(value=>{
+      return this.enabled&&urls.length>0&&urls.every(value=>{
         if(!URL.canParse(value))return false;
         const url=new URL(value);
         return !url.username&&!url.password&&!url.hash&&!url.search&&url.origin===new URL(urls[0]).origin&&
-          config.allowedOrigins.includes(url.origin)&&(url.protocol==='https:'||config.fixture===url.origin);
+          (policy.mode==='configured' || config.fixture
+            ? config.allowedOrigins.includes(url.origin)&&(url.protocol==='https:'||config.fixture===url.origin)
+            : publicTarget(url)&&
+              (policy.mode==='public'||policy.sites.includes(url.origin)));
       });
     },
     get:()=>active,
@@ -131,8 +144,8 @@ export function manager(config){
     },
     async open(row,publish){
       if(active?.viewTimer || ended(active?.view.state))await this.close(active.scope.taskId,'completed');
-      if(active||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
-      active=new Broker(config,row,publish);
+      if((row.plan.browserRevision??0)!==policy.revision || active||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
+      active=new Broker({...config,publicRead:!config.fixture&&policy.mode==='public'},row,publish);
       try{await active.start();return active;}
       catch{await this.close(row.taskId,'failed');throw Error('browser_unavailable');}
     },

@@ -979,7 +979,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const timestamp = now();
     if(input.plan?.steps.some(s=>s.proof==='browser')){
-      if(!getBrowser()?.supports(input.plan.urls))throw Error('browser_unavailable');
+      if(!getBrowser()?.supports(input.plan.urls) ||
+          (input.plan.browserRevision??0)!==(getBrowser().revision??0))throw Error('browser_unavailable');
       input.plan.browserId=randomUUID();
     }
     const entry = {

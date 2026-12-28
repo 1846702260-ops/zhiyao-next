@@ -30,6 +30,7 @@ import '../common/risk_notice.dart';
 import '../phone/phone_control_screen.dart' show PhoneConfirmModeText;
 import '../settings/index/settings_pages.dart' show openSpot;
 import '../settings/index/spots.dart';
+import 'owner_policy_page.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -219,6 +220,13 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
       subtitle: Text(l10n.featuresPermissionsSubtitle),
       actions: const [AskAiButton(AskAiTopic.fullAccess)],
       children: [
+        if (connected)
+          ListTile(
+            leading: const Icon(Icons.tune),
+            title: Text(l10n.featuresOwnerTitle),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const OwnerPolicyPage())),
+          ),
         if (!connected)
           const FeatureOffline()
         else if (value == null && state.hasError)

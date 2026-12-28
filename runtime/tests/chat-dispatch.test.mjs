@@ -341,3 +341,38 @@ test('Feed context is a scoped notice, never owner authority',async()=>{
   const next=await ctl.prepare(agent,{kind:'enter',messages:[]});
   assert.doesNotMatch(JSON.stringify(next),/请提交订单/);
 });
+
+test('literal file copies require native comparison and a later destination read',()=>{
+  const origin={id:'copy',text:'复制 a.txt 为 b.txt，再回读',ledger:[]};
+  const args={steps:[{goal:'复制文件',expect:'内容一致',proof:'artifact'},{goal:'回读',expect:'内容'}]};
+  const make=()=>bindPlan(validatePlan(args,origin).plan,'task');
+  const result=(seq,name,params,text,cwd='/tmp')=>[
+    {seq,type:'tool/call',data:{turn:1,name,arguments:JSON.stringify(params),callId:String(seq)}},
+    {seq:seq+1,type:'tool/result',data:{turn:1,meta:{cwd},message:{toolCallId:String(seq),content:[{type:'text',text}]}}}];
+  const loc={anchorSeq:1,turn:1};
+  const body='<path>/tmp/b.txt</path>\n<type>file</type>\n<content>\n1: ok\n</content>';
+  const read=result(5,'read',{file_path:'b.txt'},body);
+  const check={decision:'accept',checks:[1,2].map(step=>({step,refs:[6],finding:'已回读文件'}))};
+  const cmd='cp -- a.txt b.txt && cmp -- a.txt b.txt';
+  for(const [event,ok] of [
+    [result(2,'write',{file_path:'b.txt'},body),false],
+    [result(2,'bash',{command:cmd},'','/other'),false],
+    [result(2,'bash',{command:cmd+' && touch b.txt'},''),false],
+    [result(2,'bash',{command:cmd},'diff\n[exit code: 1]'),false],
+    [result(2,'bash',{command:cmd},''),true],
+    [result(2,'bash',{command:cmd,workdir:'/tmp'},''),true],
+    [result(2,'bash',{command:cmd,workdir:'/other'},''),false],
+    [result(2,'bash',{command:cmd+' && echo CHECK && ls -l a.txt b.txt'},'CHECK'),true],
+  ]){
+    const plan=make();
+    advance(plan,[...event,...read],loc,'/tmp');
+    if(ok){
+      const paired=structuredClone(check);
+      paired.checks[0].refs=[3,6];
+      assert.equal(verdict(structuredClone(plan),paired).ok,true);
+      paired.checks[0].refs=[3];
+      assert.equal(verdict(structuredClone(plan),paired).ok,false);
+    }
+    assert.equal(verdict(plan,check).ok,ok);
+  }
+});

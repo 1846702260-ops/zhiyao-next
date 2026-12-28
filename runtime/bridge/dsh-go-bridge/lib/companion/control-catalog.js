@@ -18,14 +18,14 @@ function entry(id, description, route, {
   };
 }
 
-export function buildCapabilityCatalog({ origin = null, routes = {}, web = null, tools = null, budget = null, reserve = null, exec = null, inventory = null } = {}) {
+export function buildCapabilityCatalog({ enabled = () => true, origin = null, routes = {}, web = null, tools = null, budget = null, reserve = null, exec = null, inventory = null } = {}) {
   const hasRoute = (name) => { try { return Boolean(routes?.[name]); } catch { return false; } };
   const toolGet = (name) => { try { return tools?.get?.(name) ?? null; } catch { return null; } };
   const httpProvider = (() => { try { return web?.fetchProviders?.get?.('http')?.id ?? null; } catch { return null; } })();
   const hasBudgetReserve = typeof reserve === 'function';
   const researchRoute = hasRoute('research');
   const standardWorkRoute = hasRoute('standardWork');
-  const browserRoute = Boolean(routes?.browser);
+  const browserRoute = Boolean(routes?.browser && routes.browser.enabled!==false);
   const taskRoute = hasRoute('progress') || hasRoute('research') || hasRoute('standardWork');
   const caps = [
     entry('direct-answer', '闲聊、常识与已有上下文可直接回答；不调用工具、不产生模型外费用', 'direct', { costClass: 'free' }),
@@ -79,6 +79,12 @@ export function buildCapabilityCatalog({ origin = null, routes = {}, web = null,
     ? inventory.tools : { registry: 'unavailable', items: [] };
   const skillInventory = inventory?.skills && typeof inventory.skills === 'object'
     ? inventory.skills : { registry: 'unavailable', items: [] };
+  for(const cap of caps){
+    if(!enabled(cap.id==='browser-work'?'standard-work':cap.id)){
+      cap.availability={available:false,state:'unavailable',reason:'owner-disabled'};
+      cap.grantState='unavailable';
+    }
+  }
   const version = createHash('sha256')
     .update(JSON.stringify([
       caps.map((c) => [c.id, c.route, c.availability.available, c.availability.state, c.grantState, c.version]),

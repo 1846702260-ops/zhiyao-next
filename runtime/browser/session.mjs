@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {rm} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {display,capacity} from './display.mjs';
-import {network} from './network.mjs';
+import {network,publicTarget} from './network.mjs';
 
 const sensitive='input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"],input[type=file]';
 const danger=/password|otp|secret|token|credit card|login|sign in|purchase|submit|send|delete|支付|购买|提交|删除|密码|验证码|登录|发送|转账|上传|授权/i;
@@ -39,7 +39,7 @@ export class Session{
   async start(){
     this.runtime=await display(this.config,profile(this.config,this.scope));
     const {context}=this.runtime;
-    await network(context,this.scope.origin,()=>this.state==='human',this.config.fixture);
+    await network(context,this.scope.origin,()=>this.state==='human',this.config.fixture,this.config.publicRead);
     this.page=await context.newPage();
     for(const p of context.pages())if(p!==this.page)await p.close();
     context.on('close',()=>{if(!terminal.has(this.state))this.stop('failed');});
@@ -111,7 +111,7 @@ export class Session{
     const page=this.page;
     this.invalidate();
     const url=new URL(page.url());
-    if(url.origin!==this.scope.origin || await this.gated())return this.pause();
+    if((url.origin!==this.scope.origin && !(this.config.publicRead && publicTarget(url))) || await this.gated())return this.pause();
     if(this.state!=='agent')throw Error('paused');
     const tree=await page.ariaSnapshot({mode:'ai',timeout:3000});
     if(this.state!=='agent'||await this.gated()||page.url()!==url.href)return {status:'changed'};
@@ -164,7 +164,7 @@ export class Session{
           this.page=next;await next.bringToFront();
         }else if(args.action==='tabs'){
           return {tabs:this.runtime.context.pages().map((p,index)=>({index,origin:new URL(p.url()).origin}))};
-        }else if(new URL(page.url()).origin!==scope.origin||await this.gated())return this.pause();
+        }else if((new URL(page.url()).origin!==scope.origin && !(this.config.publicRead&&publicTarget(new URL(page.url()))))||await this.gated())return this.pause();
         else if(this.epoch!==epoch)throw Error('paused');
         else if(args.action==='wait')await sleep(500);
         else if(args.action==='scroll')await page.mouse.wheel(0,args.up?-520:520);

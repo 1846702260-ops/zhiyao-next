@@ -168,6 +168,23 @@ try {
     check('opt-in control capability',caps.body.capabilities.includes('zy-control-v1'));
     check('unrestricted POST blocked',(await api.post(TASKS,{v:1,requestId:'manual-1234',
       chat:{sessionId:'chat'},goal:'test'})).status===403);
+    if(process.env.MUSE_POLICY_TEST){
+      const path='/dsh-go/v1/owner-policy';
+      const initial=await api.get(path);
+      check('policy default',initial.status===200 && initial.body.revision===0 && initial.body.mode==='configured' && initial.body.browserAvailable);
+      const saved=await api.post(path,{...initial.body,disabled:['env'],rules:'合成偏好',mode:'off'});
+      check('policy owner update',saved.status===200 && saved.body.revision===1);
+      check('policy stale blocked',(await api.post(path,initial.body)).status===409);
+      check('anonymous policy denied',!(await fetch(host.url+path)).ok);
+      await stopHost(host);
+      host=startHost(0);
+      await waitFor(()=>host.url,'restart policy',25000);
+      cookie=await login(host.url);
+      api=client(host.url,cookie);
+      const current=(await api.get(path)).body;
+      check('profile policy restored',current.rules==='合成偏好' && current.disabled.includes('env') && current.mode==='off');
+      check('owner revocation',(await api.post(path,{...initial.body,revision:current.revision})).body.rules==='');
+    }
     const chat = await api.rpc('session/create', {request:{agentPreset:'dsh-go-companion',cwd:workRoot}});
     const sessionId = chat.sessionId;
     const say = text => api.rpc('session/prompt',{request:{sessionId,requestId:crypto.randomUUID(),
