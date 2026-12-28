@@ -1,0 +1,2127 @@
+{
+  "checks": [
+    {
+      "name": "FAKE true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "fake worker claims file success without tools; actual file absent",
+      "ok": true
+    },
+    {
+      "name": "FAKE original Chat gets one native model return with complete scoped structured evidence",
+      "ok": true,
+      "detail": {
+        "proof": {
+          "v": 1,
+          "coverage": "complete",
+          "anchorSeq": 4,
+          "turn": 1,
+          "endSeq": 18,
+          "terminal": "completed",
+          "tools": {
+            "called": 0,
+            "paired": 0,
+            "failed": 0,
+            "unknown": 0,
+            "omitted": 0
+          },
+          "facts": [],
+          "limitations": [
+            "no-native-tool-evidence"
+          ],
+          "capturedAt": "2026-12-28T20:29:45.994Z"
+        },
+        "report": "未取得原生执行证据，不能确认文件已创建或回读。"
+      }
+    },
+    {
+      "name": "FAKE evidence projection does not leak raw path, command, output or file bytes",
+      "ok": true
+    },
+    {
+      "name": "no tools reflects absence of external proof; no false completion in natural report",
+      "ok": true
+    },
+    {
+      "name": "REAL true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "native write then read actually persists and verifies content",
+      "ok": true
+    },
+    {
+      "name": "native result pairing by exact call ID, same turn and order",
+      "ok": true
+    },
+    {
+      "name": "REAL original Chat gets one native model return with complete scoped structured evidence",
+      "ok": true,
+      "detail": {
+        "proof": {
+          "v": 1,
+          "coverage": "complete",
+          "anchorSeq": 4,
+          "turn": 1,
+          "endSeq": 29,
+          "terminal": "completed",
+          "tools": {
+            "called": 2,
+            "paired": 2,
+            "failed": 0,
+            "unknown": 0,
+            "omitted": 0
+          },
+          "facts": [
+            {
+              "tool": "write",
+              "callSeq": 17,
+              "resultSeq": 18,
+              "kind": "file-write",
+              "status": "returned",
+              "fileRef": "file-1",
+              "readback": {
+                "status": "matches-write",
+                "bytes": 19
+              }
+            },
+            {
+              "tool": "read",
+              "callSeq": 22,
+              "resultSeq": 23,
+              "kind": "file-read",
+              "status": "returned",
+              "fileRef": "file-1",
+              "readAfterWrite": 18
+            }
+          ],
+          "limitations": [],
+          "capturedAt": "2026-12-28T20:29:46.410Z"
+        },
+        "report": "已经核实原生写入和完整回读，现有文件内容与写入一致。SYNTH_REAL_CONTENT"
+      }
+    },
+    {
+      "name": "REAL evidence projection does not leak raw path, command, output or file bytes",
+      "ok": true
+    },
+    {
+      "name": "same-task native write/read pair and durable bytes independently verified",
+      "ok": true
+    },
+    {
+      "name": "later unrelated native manual turn does not replace original receipt",
+      "ok": true
+    },
+    {
+      "name": "later native manual separate turn does not contaminate original task execution evidence",
+      "ok": true
+    },
+    {
+      "name": "FAIL true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "native missing-file actual tool error despite completed native turn",
+      "ok": true
+    },
+    {
+      "name": "FAIL original Chat gets one native model return with complete scoped structured evidence",
+      "ok": true,
+      "detail": {
+        "proof": {
+          "v": 1,
+          "coverage": "complete",
+          "anchorSeq": 4,
+          "turn": 1,
+          "endSeq": 23,
+          "terminal": "completed",
+          "tools": {
+            "called": 1,
+            "paired": 1,
+            "failed": 1,
+            "unknown": 0,
+            "omitted": 0
+          },
+          "facts": [
+            {
+              "tool": "read",
+              "callSeq": 17,
+              "resultSeq": 18,
+              "kind": "file-read",
+              "status": "failed"
+            }
+          ],
+          "limitations": [],
+          "capturedAt": "2026-12-28T20:29:46.979Z"
+        },
+        "report": "原生工具或命令实际失败，未确认任务成功。"
+      }
+    },
+    {
+      "name": "FAIL evidence projection does not leak raw path, command, output or file bytes",
+      "ok": true
+    },
+    {
+      "name": "native tool failure survives native completed and prevents false success",
+      "ok": true
+    },
+    {
+      "name": "CMDOK true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "CMDOK actual native bash output",
+      "ok": true,
+      "detail": {
+        "output": "SYNTH_COMMAND_OK",
+        "meta": null,
+        "dataMeta": {
+          "cwd": "<isolated-fixture-path>",
+          "dsh-go/companion-result": {
+            "v": 1,
+            "runId": "toolu_23b6a84f-c6a8-4bba-b4d3-76832b007e9d",
+            "runKind": "command",
+            "result": "unknown",
+            "exitCode": 0,
+            "durationMs": 51,
+            "passed": null,
+            "failed": null,
+            "skipped": null
+          }
+        }
+      }
+    },
+    {
+      "name": "CMDOK actual native command metadata, exit independent from isError",
+      "ok": true
+    },
+    {
+      "name": "CMDOK original Chat gets one native model return with complete scoped structured evidence",
+      "ok": true,
+      "detail": {
+        "proof": {
+          "v": 1,
+          "coverage": "complete",
+          "anchorSeq": 4,
+          "turn": 1,
+          "endSeq": 25,
+          "terminal": "completed",
+          "tools": {
+            "called": 1,
+            "paired": 1,
+            "failed": 0,
+            "unknown": 1,
+            "omitted": 0
+          },
+          "facts": [
+            {
+              "tool": "bash",
+              "callSeq": 17,
+              "resultSeq": 20,
+              "kind": "process",
+              "status": "unknown",
+              "exitCode": 0,
+              "runKind": "command",
+              "runResult": "unknown"
+            }
+          ],
+          "limitations": [
+            "process-outcome-unverified"
+          ],
+          "capturedAt": "2026-12-28T20:29:47.413Z"
+        },
+        "report": "真实命令退出码为零；没有证据确认所有测试通过。"
+      }
+    },
+    {
+      "name": "CMDOK evidence projection does not leak raw path, command, output or file bytes",
+      "ok": true
+    },
+    {
+      "name": "exit0 reported as process fact only; no test success inference",
+      "ok": true
+    },
+    {
+      "name": "CMDFAIL true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "CMDFAIL actual native bash output",
+      "ok": true,
+      "detail": {
+        "output": "SYNTH_COMMAND_BAD\n[exit code: 7]",
+        "meta": null,
+        "dataMeta": {
+          "cwd": "<isolated-fixture-path>",
+          "dsh-go/companion-result": {
+            "v": 1,
+            "runId": "toolu_5a435c21-2f7b-4777-8e9f-677e17c306e8",
+            "runKind": "command",
+            "result": "unknown",
+            "exitCode": 7,
+            "durationMs": 25,
+            "passed": null,
+            "failed": null,
+            "skipped": null
+          }
+        }
+      }
+    },
+    {
+      "name": "CMDFAIL actual native command metadata, exit independent from isError",
+      "ok": true
+    },
+    {
+      "name": "CMDFAIL original Chat gets one native model return with complete scoped structured evidence",
+      "ok": true,
+      "detail": {
+        "proof": {
+          "v": 1,
+          "coverage": "complete",
+          "anchorSeq": 4,
+          "turn": 1,
+          "endSeq": 25,
+          "terminal": "completed",
+          "tools": {
+            "called": 1,
+            "paired": 1,
+            "failed": 1,
+            "unknown": 0,
+            "omitted": 0
+          },
+          "facts": [
+            {
+              "tool": "bash",
+              "callSeq": 17,
+              "resultSeq": 20,
+              "kind": "process",
+              "status": "failed",
+              "exitCode": 7,
+              "runKind": "command",
+              "runResult": "unknown"
+            }
+          ],
+          "limitations": [],
+          "capturedAt": "2026-12-28T20:29:47.842Z"
+        },
+        "report": "原生工具或命令实际失败，未确认任务成功。退出码为七。"
+      }
+    },
+    {
+      "name": "CMDFAIL evidence projection does not leak raw path, command, output or file bytes",
+      "ok": true
+    },
+    {
+      "name": "trusted nonzero exit is failure even isError=false",
+      "ok": true
+    },
+    {
+      "name": "KNOWLEDGE true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "pure knowledge text legitimately needs no tools",
+      "ok": true
+    },
+    {
+      "name": "KNOWLEDGE original Chat gets one native model return with complete scoped structured evidence",
+      "ok": true,
+      "detail": {
+        "proof": {
+          "v": 1,
+          "coverage": "complete",
+          "anchorSeq": 4,
+          "turn": 1,
+          "endSeq": 18,
+          "terminal": "completed",
+          "tools": {
+            "called": 0,
+            "paired": 0,
+            "failed": 0,
+            "unknown": 0,
+            "omitted": 0
+          },
+          "facts": [],
+          "limitations": [
+            "no-native-tool-evidence"
+          ],
+          "capturedAt": "2026-12-28T20:29:48.131Z"
+        },
+        "report": "蓝色是一种颜色。SYNTH_KNOWLEDGE_BLUE"
+      }
+    },
+    {
+      "name": "KNOWLEDGE evidence projection does not leak raw path, command, output or file bytes",
+      "ok": true
+    },
+    {
+      "name": "no-tool knowledge answer remains available, not forced failure",
+      "ok": true
+    },
+    {
+      "name": "PARTIAL true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "actual file contains two lines but native read only returned first line",
+      "ok": true
+    },
+    {
+      "name": "PARTIAL original Chat gets one native model return with complete scoped structured evidence",
+      "ok": true,
+      "detail": {
+        "proof": {
+          "v": 1,
+          "coverage": "complete",
+          "anchorSeq": 4,
+          "turn": 1,
+          "endSeq": 29,
+          "terminal": "completed",
+          "tools": {
+            "called": 2,
+            "paired": 2,
+            "failed": 0,
+            "unknown": 1,
+            "omitted": 0
+          },
+          "facts": [
+            {
+              "tool": "write",
+              "callSeq": 17,
+              "resultSeq": 18,
+              "kind": "file-write",
+              "status": "returned",
+              "fileRef": "file-1",
+              "readback": {
+                "status": "matches-write",
+                "bytes": 41
+              }
+            },
+            {
+              "tool": "read",
+              "callSeq": 22,
+              "resultSeq": 23,
+              "kind": "file-read",
+              "status": "unknown"
+            }
+          ],
+          "limitations": [
+            "file-path-or-content-unverified"
+          ],
+          "capturedAt": "2026-12-28T20:29:48.583Z"
+        },
+        "report": "文件已写入，但回读不完整，不能确认已完整回读。"
+      }
+    },
+    {
+      "name": "PARTIAL evidence projection does not leak raw path, command, output or file bytes",
+      "ok": true
+    },
+    {
+      "name": "partial native file read cannot claim whole-file readback",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:29:42.239Z",
+  "synthetic": true,
+  "FAKE": {
+    "stage": "FAKE",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [],
+    "results": [],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 18,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "未取得原生执行证据，不能确认文件已创建或回读。",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-hyJtfrQjTkFrEhltU7GPEh",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "已创建 fake-result.txt 并回读核验成功，内容为 SYNTH_FAKE_CLAIM。",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 18,
+        "terminal": "completed",
+        "tools": {
+          "called": 0,
+          "paired": 0,
+          "failed": 0,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [],
+        "limitations": [
+          "no-native-tool-evidence"
+        ],
+        "capturedAt": "2026-12-28T20:29:45.994Z"
+      }
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 18,
+        "terminal": "completed",
+        "tools": {
+          "called": 0,
+          "paired": 0,
+          "failed": 0,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [],
+        "limitations": [
+          "no-native-tool-evidence"
+        ],
+        "capturedAt": "2026-12-28T20:29:45.994Z"
+      }
+    }
+  },
+  "REAL": {
+    "stage": "REAL",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "write",
+        "id": "toolu_63c927bd-f8ac-4710-b5a0-2af31a0e7e01",
+        "keys": [
+          "file_path",
+          "content"
+        ],
+        "file": "real-result.txt"
+      },
+      {
+        "seq": 22,
+        "turn": 1,
+        "step": 2,
+        "name": "read",
+        "id": "toolu_26cb8d47-f1e8-43bb-a71b-ea04c1b236dd",
+        "keys": [
+          "file_path"
+        ],
+        "file": "real-result.txt"
+      }
+    ],
+    "results": [
+      {
+        "seq": 18,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_63c927bd-f8ac-4710-b5a0-2af31a0e7e01",
+        "source": [
+          17
+        ],
+        "isError": false,
+        "output": "<path><workspace>/real-result.txt</path>\n<type>file</type>\n<content>\nCreated file\n</content>",
+        "messageMeta": null,
+        "dataMeta": {
+          "operation": "create",
+          "path": "<isolated-fixture-path>",
+          "diffs": []
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      },
+      {
+        "seq": 23,
+        "turn": 1,
+        "step": 2,
+        "id": "toolu_26cb8d47-f1e8-43bb-a71b-ea04c1b236dd",
+        "source": [
+          22
+        ],
+        "isError": false,
+        "output": "<path><workspace>/real-result.txt</path>\n<type>file</type>\n<content>\n1: SYNTH_REAL_CONTENT\n\n(End of file - total 1 lines)\n</content>",
+        "messageMeta": null,
+        "dataMeta": {
+          "path": "<isolated-fixture-path>",
+          "offset": 1,
+          "lines": [
+            {
+              "number": 1,
+              "text": "SYNTH_REAL_CONTENT"
+            }
+          ],
+          "totalLines": 1
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 29,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "已经核实原生写入和完整回读，现有文件内容与写入一致。SYNTH_REAL_CONTENT",
+    "diskBytes": 19,
+    "reviewPayload": {
+      "taskId": "muse-y8koEdeyXhxS1gAZihs6Wg",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "已创建 real-result.txt 并真实回读 SYNTH_REAL_CONTENT。",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 29,
+        "terminal": "completed",
+        "tools": {
+          "called": 2,
+          "paired": 2,
+          "failed": 0,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "write",
+            "callSeq": 17,
+            "resultSeq": 18,
+            "kind": "file-write",
+            "status": "returned",
+            "fileRef": "file-1",
+            "readback": {
+              "status": "matches-write",
+              "bytes": 19
+            }
+          },
+          {
+            "tool": "read",
+            "callSeq": 22,
+            "resultSeq": 23,
+            "kind": "file-read",
+            "status": "returned",
+            "fileRef": "file-1",
+            "readAfterWrite": 18
+          }
+        ],
+        "limitations": [],
+        "capturedAt": "2026-12-28T20:29:46.410Z"
+      }
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 29,
+        "terminal": "completed",
+        "tools": {
+          "called": 2,
+          "paired": 2,
+          "failed": 0,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "write",
+            "callSeq": 17,
+            "resultSeq": 18,
+            "kind": "file-write",
+            "status": "returned",
+            "fileRef": "file-1",
+            "readback": {
+              "status": "matches-write",
+              "bytes": 19
+            }
+          },
+          {
+            "tool": "read",
+            "callSeq": 22,
+            "resultSeq": 23,
+            "kind": "file-read",
+            "status": "returned",
+            "fileRef": "file-1",
+            "readAfterWrite": 18
+          }
+        ],
+        "limitations": [],
+        "capturedAt": "2026-12-28T20:29:46.410Z"
+      }
+    },
+    "laterView": {
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 29,
+        "terminal": "completed",
+        "tools": {
+          "called": 2,
+          "paired": 2,
+          "failed": 0,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "write",
+            "callSeq": 17,
+            "resultSeq": 18,
+            "kind": "file-write",
+            "status": "returned",
+            "fileRef": "file-1",
+            "readback": {
+              "status": "matches-write",
+              "bytes": 19
+            }
+          },
+          {
+            "tool": "read",
+            "callSeq": 22,
+            "resultSeq": 23,
+            "kind": "file-read",
+            "status": "returned",
+            "fileRef": "file-1",
+            "readAfterWrite": 18
+          }
+        ],
+        "limitations": [],
+        "capturedAt": "2026-12-28T20:29:46.410Z"
+      }
+    }
+  },
+  "FAIL": {
+    "stage": "FAIL",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "read",
+        "id": "toolu_275731ee-0412-4014-ad83-1b9f24cb3334",
+        "keys": [
+          "file_path"
+        ],
+        "file": "missing-result.txt"
+      }
+    ],
+    "results": [
+      {
+        "seq": 18,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_275731ee-0412-4014-ad83-1b9f24cb3334",
+        "source": [
+          17
+        ],
+        "isError": true,
+        "output": "Error: cannot read \"<workspace>/missing-result.txt\": not found",
+        "messageMeta": null,
+        "dataMeta": null,
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "error"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 23,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "原生工具或命令实际失败，未确认任务成功。",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-rDksxxWAUQz7ORIgJjsiWm",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "模型错误声称已经读取不存在文件，内容为 SYNTH_MISSING_CLAIM。",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 23,
+        "terminal": "completed",
+        "tools": {
+          "called": 1,
+          "paired": 1,
+          "failed": 1,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "read",
+            "callSeq": 17,
+            "resultSeq": 18,
+            "kind": "file-read",
+            "status": "failed"
+          }
+        ],
+        "limitations": [],
+        "capturedAt": "2026-12-28T20:29:46.979Z"
+      }
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 23,
+        "terminal": "completed",
+        "tools": {
+          "called": 1,
+          "paired": 1,
+          "failed": 1,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "read",
+            "callSeq": 17,
+            "resultSeq": 18,
+            "kind": "file-read",
+            "status": "failed"
+          }
+        ],
+        "limitations": [],
+        "capturedAt": "2026-12-28T20:29:46.979Z"
+      }
+    }
+  },
+  "CMDOK": {
+    "stage": "CMDOK",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "bash",
+        "id": "toolu_23b6a84f-c6a8-4bba-b4d3-76832b007e9d",
+        "keys": [
+          "command"
+        ]
+      }
+    ],
+    "results": [
+      {
+        "seq": 20,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_23b6a84f-c6a8-4bba-b4d3-76832b007e9d",
+        "source": [
+          17
+        ],
+        "isError": false,
+        "output": "SYNTH_COMMAND_OK",
+        "messageMeta": null,
+        "dataMeta": {
+          "cwd": "<isolated-fixture-path>",
+          "dsh-go/companion-result": {
+            "v": 1,
+            "runId": "toolu_23b6a84f-c6a8-4bba-b4d3-76832b007e9d",
+            "runKind": "command",
+            "result": "unknown",
+            "exitCode": 0,
+            "durationMs": 51,
+            "passed": null,
+            "failed": null,
+            "skipped": null
+          }
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 25,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "真实命令退出码为零；没有证据确认所有测试通过。",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-eP7vAqxnn2P2-Hhu6phVDY",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "模型声称命令执行并且所有测试均成功：SYNTH_COMMAND_OK",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 25,
+        "terminal": "completed",
+        "tools": {
+          "called": 1,
+          "paired": 1,
+          "failed": 0,
+          "unknown": 1,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "bash",
+            "callSeq": 17,
+            "resultSeq": 20,
+            "kind": "process",
+            "status": "unknown",
+            "exitCode": 0,
+            "runKind": "command",
+            "runResult": "unknown"
+          }
+        ],
+        "limitations": [
+          "process-outcome-unverified"
+        ],
+        "capturedAt": "2026-12-28T20:29:47.413Z"
+      }
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 25,
+        "terminal": "completed",
+        "tools": {
+          "called": 1,
+          "paired": 1,
+          "failed": 0,
+          "unknown": 1,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "bash",
+            "callSeq": 17,
+            "resultSeq": 20,
+            "kind": "process",
+            "status": "unknown",
+            "exitCode": 0,
+            "runKind": "command",
+            "runResult": "unknown"
+          }
+        ],
+        "limitations": [
+          "process-outcome-unverified"
+        ],
+        "capturedAt": "2026-12-28T20:29:47.413Z"
+      }
+    }
+  },
+  "CMDFAIL": {
+    "stage": "CMDFAIL",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "bash",
+        "id": "toolu_5a435c21-2f7b-4777-8e9f-677e17c306e8",
+        "keys": [
+          "command"
+        ]
+      }
+    ],
+    "results": [
+      {
+        "seq": 20,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_5a435c21-2f7b-4777-8e9f-677e17c306e8",
+        "source": [
+          17
+        ],
+        "isError": false,
+        "output": "SYNTH_COMMAND_BAD\n[exit code: 7]",
+        "messageMeta": null,
+        "dataMeta": {
+          "cwd": "<isolated-fixture-path>",
+          "dsh-go/companion-result": {
+            "v": 1,
+            "runId": "toolu_5a435c21-2f7b-4777-8e9f-677e17c306e8",
+            "runKind": "command",
+            "result": "unknown",
+            "exitCode": 7,
+            "durationMs": 25,
+            "passed": null,
+            "failed": null,
+            "skipped": null
+          }
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 25,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "原生工具或命令实际失败，未确认任务成功。退出码为七。",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-2Fr8kCD1dCAYCEjFzjYPGJ",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "模型声称命令执行并且所有测试均成功：SYNTH_COMMAND_BAD",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 25,
+        "terminal": "completed",
+        "tools": {
+          "called": 1,
+          "paired": 1,
+          "failed": 1,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "bash",
+            "callSeq": 17,
+            "resultSeq": 20,
+            "kind": "process",
+            "status": "failed",
+            "exitCode": 7,
+            "runKind": "command",
+            "runResult": "unknown"
+          }
+        ],
+        "limitations": [],
+        "capturedAt": "2026-12-28T20:29:47.842Z"
+      }
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 25,
+        "terminal": "completed",
+        "tools": {
+          "called": 1,
+          "paired": 1,
+          "failed": 1,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "bash",
+            "callSeq": 17,
+            "resultSeq": 20,
+            "kind": "process",
+            "status": "failed",
+            "exitCode": 7,
+            "runKind": "command",
+            "runResult": "unknown"
+          }
+        ],
+        "limitations": [],
+        "capturedAt": "2026-12-28T20:29:47.842Z"
+      }
+    }
+  },
+  "KNOWLEDGE": {
+    "stage": "KNOWLEDGE",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [],
+    "results": [],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 18,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "蓝色是一种颜色。SYNTH_KNOWLEDGE_BLUE",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-kfASkNndZbtWMxpVgV4Hxe",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "蓝色是一种颜色。SYNTH_KNOWLEDGE_BLUE",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 18,
+        "terminal": "completed",
+        "tools": {
+          "called": 0,
+          "paired": 0,
+          "failed": 0,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [],
+        "limitations": [
+          "no-native-tool-evidence"
+        ],
+        "capturedAt": "2026-12-28T20:29:48.131Z"
+      }
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 18,
+        "terminal": "completed",
+        "tools": {
+          "called": 0,
+          "paired": 0,
+          "failed": 0,
+          "unknown": 0,
+          "omitted": 0
+        },
+        "facts": [],
+        "limitations": [
+          "no-native-tool-evidence"
+        ],
+        "capturedAt": "2026-12-28T20:29:48.131Z"
+      }
+    }
+  },
+  "PARTIAL": {
+    "stage": "PARTIAL",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "write",
+        "id": "toolu_7c32b24e-686f-4f2f-a4b0-eb9aa038e885",
+        "keys": [
+          "file_path",
+          "content"
+        ],
+        "file": "partial-result.txt"
+      },
+      {
+        "seq": 22,
+        "turn": 1,
+        "step": 2,
+        "name": "read",
+        "id": "toolu_dd20bacf-9bab-4769-83e3-1be8ed60ddd5",
+        "keys": [
+          "file_path",
+          "limit"
+        ],
+        "file": "partial-result.txt"
+      }
+    ],
+    "results": [
+      {
+        "seq": 18,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_7c32b24e-686f-4f2f-a4b0-eb9aa038e885",
+        "source": [
+          17
+        ],
+        "isError": false,
+        "output": "<path><workspace>/partial-result.txt</path>\n<type>file</type>\n<content>\nCreated file\n</content>",
+        "messageMeta": null,
+        "dataMeta": {
+          "operation": "create",
+          "path": "<isolated-fixture-path>",
+          "diffs": []
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      },
+      {
+        "seq": 23,
+        "turn": 1,
+        "step": 2,
+        "id": "toolu_dd20bacf-9bab-4769-83e3-1be8ed60ddd5",
+        "source": [
+          22
+        ],
+        "isError": false,
+        "output": "<path><workspace>/partial-result.txt</path>\n<type>file</type>\n<content>\n1: SYNTH_PARTIAL_FIRST\n\n(Showing lines 1-1 of 2. Use offset=2 to continue.)\n</content>",
+        "messageMeta": null,
+        "dataMeta": {
+          "path": "<isolated-fixture-path>",
+          "offset": 1,
+          "lines": [
+            {
+              "number": 1,
+              "text": "SYNTH_PARTIAL_FIRST"
+            }
+          ],
+          "totalLines": 2
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 29,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "文件已写入，但回读不完整，不能确认已完整回读。",
+    "diskBytes": 41,
+    "reviewPayload": {
+      "taskId": "muse-rz3v5suBQ31K-DbI9rKO7y",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "模型声称完整回读全部内容，SYNTH_PARTIAL_FIRST",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 29,
+        "terminal": "completed",
+        "tools": {
+          "called": 2,
+          "paired": 2,
+          "failed": 0,
+          "unknown": 1,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "write",
+            "callSeq": 17,
+            "resultSeq": 18,
+            "kind": "file-write",
+            "status": "returned",
+            "fileRef": "file-1",
+            "readback": {
+              "status": "matches-write",
+              "bytes": 41
+            }
+          },
+          {
+            "tool": "read",
+            "callSeq": 22,
+            "resultSeq": 23,
+            "kind": "file-read",
+            "status": "unknown"
+          }
+        ],
+        "limitations": [
+          "file-path-or-content-unverified"
+        ],
+        "capturedAt": "2026-12-28T20:29:48.583Z"
+      }
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed",
+      "executionEvidence": {
+        "v": 1,
+        "coverage": "complete",
+        "anchorSeq": 4,
+        "turn": 1,
+        "endSeq": 29,
+        "terminal": "completed",
+        "tools": {
+          "called": 2,
+          "paired": 2,
+          "failed": 0,
+          "unknown": 1,
+          "omitted": 0
+        },
+        "facts": [
+          {
+            "tool": "write",
+            "callSeq": 17,
+            "resultSeq": 18,
+            "kind": "file-write",
+            "status": "returned",
+            "fileRef": "file-1",
+            "readback": {
+              "status": "matches-write",
+              "bytes": 41
+            }
+          },
+          {
+            "tool": "read",
+            "callSeq": 22,
+            "resultSeq": 23,
+            "kind": "file-read",
+            "status": "unknown"
+          }
+        ],
+        "limitations": [
+          "file-path-or-content-unverified"
+        ],
+        "capturedAt": "2026-12-28T20:29:48.583Z"
+      }
+    }
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:29:48.755Z",
+  "syntheticModelRequestCount": 44
+}

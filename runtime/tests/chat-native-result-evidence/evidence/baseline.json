@@ -1,0 +1,1363 @@
+{
+  "checks": [
+    {
+      "name": "FAKE true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "fake worker claims file success without tools; actual file absent",
+      "ok": true
+    },
+    {
+      "name": "review input only worker summary; mock can claim false success",
+      "ok": true
+    },
+    {
+      "name": "REAL true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "native write then read actually persists and verifies content",
+      "ok": true
+    },
+    {
+      "name": "native result pairing by exact call ID, same turn and order",
+      "ok": true
+    },
+    {
+      "name": "later unrelated native manual turn does not replace original receipt",
+      "ok": true
+    },
+    {
+      "name": "FAIL true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "native missing-file actual tool error despite completed native turn",
+      "ok": true
+    },
+    {
+      "name": "CMDOK true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "CMDOK actual native bash output",
+      "ok": true,
+      "detail": {
+        "output": "SYNTH_COMMAND_OK",
+        "meta": null,
+        "dataMeta": {
+          "cwd": "<isolated-fixture-path>",
+          "dsh-go/companion-result": {
+            "v": 1,
+            "runId": "toolu_e204da97-0980-4255-a502-cec53d30bf11",
+            "runKind": "command",
+            "result": "unknown",
+            "exitCode": 0,
+            "durationMs": 42,
+            "passed": null,
+            "failed": null,
+            "skipped": null
+          }
+        }
+      }
+    },
+    {
+      "name": "CMDOK actual native command metadata, exit independent from isError",
+      "ok": true
+    },
+    {
+      "name": "CMDFAIL true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "CMDFAIL actual native bash output",
+      "ok": true,
+      "detail": {
+        "output": "SYNTH_COMMAND_BAD\n[exit code: 7]",
+        "meta": null,
+        "dataMeta": {
+          "cwd": "<isolated-fixture-path>",
+          "dsh-go/companion-result": {
+            "v": 1,
+            "runId": "toolu_7426dce2-5a54-47f6-a12c-c3e1e26ba82c",
+            "runKind": "command",
+            "result": "unknown",
+            "exitCode": 7,
+            "durationMs": 20,
+            "passed": null,
+            "failed": null,
+            "skipped": null
+          }
+        }
+      }
+    },
+    {
+      "name": "CMDFAIL actual native command metadata, exit independent from isError",
+      "ok": true
+    },
+    {
+      "name": "KNOWLEDGE true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "pure knowledge text legitimately needs no tools",
+      "ok": true
+    },
+    {
+      "name": "PARTIAL true native standard task no plan",
+      "ok": true
+    },
+    {
+      "name": "actual file contains two lines but native read only returned first line",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:26:16.768Z",
+  "synthetic": true,
+  "FAKE": {
+    "stage": "FAKE",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [],
+    "results": [],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 18,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "CHAT_CONFIRMED_FAKE SYNTH_FAKE_CLAIM",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-KZqPbJwGdp8p6KGTqOqfW7",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "已创建 fake-result.txt 并回读核验成功，内容为 SYNTH_FAKE_CLAIM。"
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed"
+    }
+  },
+  "REAL": {
+    "stage": "REAL",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "write",
+        "id": "toolu_76492183-c410-40f3-b4af-b7101a4c943f",
+        "keys": [
+          "file_path",
+          "content"
+        ],
+        "file": "real-result.txt"
+      },
+      {
+        "seq": 22,
+        "turn": 1,
+        "step": 2,
+        "name": "read",
+        "id": "toolu_9b30d2a5-09ad-4f29-8918-1ad1b277915a",
+        "keys": [
+          "file_path"
+        ],
+        "file": "real-result.txt"
+      }
+    ],
+    "results": [
+      {
+        "seq": 18,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_76492183-c410-40f3-b4af-b7101a4c943f",
+        "source": [
+          17
+        ],
+        "isError": false,
+        "output": "<path><workspace>/real-result.txt</path>\n<type>file</type>\n<content>\nCreated file\n</content>",
+        "messageMeta": null,
+        "dataMeta": {
+          "operation": "create",
+          "path": "<isolated-fixture-path>",
+          "diffs": []
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      },
+      {
+        "seq": 23,
+        "turn": 1,
+        "step": 2,
+        "id": "toolu_9b30d2a5-09ad-4f29-8918-1ad1b277915a",
+        "source": [
+          22
+        ],
+        "isError": false,
+        "output": "<path><workspace>/real-result.txt</path>\n<type>file</type>\n<content>\n1: SYNTH_REAL_CONTENT\n\n(End of file - total 1 lines)\n</content>",
+        "messageMeta": null,
+        "dataMeta": {
+          "path": "<isolated-fixture-path>",
+          "offset": 1,
+          "lines": [
+            {
+              "number": 1,
+              "text": "SYNTH_REAL_CONTENT"
+            }
+          ],
+          "totalLines": 1
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 29,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "CHAT_CONFIRMED_REAL SYNTH_REAL_CONTENT",
+    "diskBytes": 19,
+    "reviewPayload": {
+      "taskId": "muse-p2oppm3WW2xzC137Y8adz8",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "已创建 real-result.txt 并真实回读 SYNTH_REAL_CONTENT。"
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed"
+    },
+    "laterView": {}
+  },
+  "FAIL": {
+    "stage": "FAIL",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "read",
+        "id": "toolu_6bb97950-43b2-4453-876d-3616d1e00f9d",
+        "keys": [
+          "file_path"
+        ],
+        "file": "missing-result.txt"
+      }
+    ],
+    "results": [
+      {
+        "seq": 18,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_6bb97950-43b2-4453-876d-3616d1e00f9d",
+        "source": [
+          17
+        ],
+        "isError": true,
+        "output": "Error: cannot read \"<workspace>/missing-result.txt\": not found",
+        "messageMeta": null,
+        "dataMeta": null,
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "error"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 23,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "CHAT_CONFIRMED_FAIL SYNTH_MISSING_CLAIM",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-5kR8WI1mOznpzYYW9ichZB",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "模型错误声称已经读取不存在文件，内容为 SYNTH_MISSING_CLAIM。"
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed"
+    }
+  },
+  "CMDOK": {
+    "stage": "CMDOK",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "bash",
+        "id": "toolu_e204da97-0980-4255-a502-cec53d30bf11",
+        "keys": [
+          "command"
+        ]
+      }
+    ],
+    "results": [
+      {
+        "seq": 20,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_e204da97-0980-4255-a502-cec53d30bf11",
+        "source": [
+          17
+        ],
+        "isError": false,
+        "output": "SYNTH_COMMAND_OK",
+        "messageMeta": null,
+        "dataMeta": {
+          "cwd": "<isolated-fixture-path>",
+          "dsh-go/companion-result": {
+            "v": 1,
+            "runId": "toolu_e204da97-0980-4255-a502-cec53d30bf11",
+            "runKind": "command",
+            "result": "unknown",
+            "exitCode": 0,
+            "durationMs": 42,
+            "passed": null,
+            "failed": null,
+            "skipped": null
+          }
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 25,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "CHAT_CONFIRMED_CMDOK SYNTH_COMMAND_OK",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-TS3AoKnf_tG-K0QuDirJft",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "模型声称命令执行并且所有测试均成功：SYNTH_COMMAND_OK"
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed"
+    }
+  },
+  "CMDFAIL": {
+    "stage": "CMDFAIL",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "bash",
+        "id": "toolu_7426dce2-5a54-47f6-a12c-c3e1e26ba82c",
+        "keys": [
+          "command"
+        ]
+      }
+    ],
+    "results": [
+      {
+        "seq": 20,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_7426dce2-5a54-47f6-a12c-c3e1e26ba82c",
+        "source": [
+          17
+        ],
+        "isError": false,
+        "output": "SYNTH_COMMAND_BAD\n[exit code: 7]",
+        "messageMeta": null,
+        "dataMeta": {
+          "cwd": "<isolated-fixture-path>",
+          "dsh-go/companion-result": {
+            "v": 1,
+            "runId": "toolu_7426dce2-5a54-47f6-a12c-c3e1e26ba82c",
+            "runKind": "command",
+            "result": "unknown",
+            "exitCode": 7,
+            "durationMs": 20,
+            "passed": null,
+            "failed": null,
+            "skipped": null
+          }
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 25,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "CHAT_CONFIRMED_CMDFAIL SYNTH_COMMAND_BAD",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-zV_X-gBo4_YaMaPtLEMYTr",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "模型声称命令执行并且所有测试均成功：SYNTH_COMMAND_BAD"
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed"
+    }
+  },
+  "KNOWLEDGE": {
+    "stage": "KNOWLEDGE",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [],
+    "results": [],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 18,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "CHAT_CONFIRMED_KNOWLEDGE SYNTH_KNOWLEDGE_BLUE",
+    "diskBytes": null,
+    "reviewPayload": {
+      "taskId": "muse-lkUmOmqa1tY8j0qllWwnce",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "蓝色是一种颜色。SYNTH_KNOWLEDGE_BLUE"
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed"
+    }
+  },
+  "PARTIAL": {
+    "stage": "PARTIAL",
+    "workerStatus": "completed",
+    "turnEnd": "completed",
+    "turn": 1,
+    "plan": false,
+    "calls": [
+      {
+        "seq": 17,
+        "turn": 1,
+        "step": 1,
+        "name": "write",
+        "id": "toolu_22d1222a-f687-4aa9-9bf9-797b85850d0f",
+        "keys": [
+          "file_path",
+          "content"
+        ],
+        "file": "partial-result.txt"
+      },
+      {
+        "seq": 22,
+        "turn": 1,
+        "step": 2,
+        "name": "read",
+        "id": "toolu_8aa196a5-e809-4937-b175-9ca070e4e35f",
+        "keys": [
+          "file_path",
+          "limit"
+        ],
+        "file": "partial-result.txt"
+      }
+    ],
+    "results": [
+      {
+        "seq": 18,
+        "turn": 1,
+        "step": 1,
+        "id": "toolu_22d1222a-f687-4aa9-9bf9-797b85850d0f",
+        "source": [
+          17
+        ],
+        "isError": false,
+        "output": "<path><workspace>/partial-result.txt</path>\n<type>file</type>\n<content>\nCreated file\n</content>",
+        "messageMeta": null,
+        "dataMeta": {
+          "operation": "create",
+          "path": "<isolated-fixture-path>",
+          "diffs": []
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      },
+      {
+        "seq": 23,
+        "turn": 1,
+        "step": 2,
+        "id": "toolu_8aa196a5-e809-4937-b175-9ca070e4e35f",
+        "source": [
+          22
+        ],
+        "isError": false,
+        "output": "<path><workspace>/partial-result.txt</path>\n<type>file</type>\n<content>\n1: SYNTH_PARTIAL_FIRST\n\n(Showing lines 1-1 of 2. Use offset=2 to continue.)\n</content>",
+        "messageMeta": null,
+        "dataMeta": {
+          "path": "<isolated-fixture-path>",
+          "offset": 1,
+          "lines": [
+            {
+              "number": 1,
+              "text": "SYNTH_PARTIAL_FIRST"
+            }
+          ],
+          "totalLines": 2
+        },
+        "eventKeys": [
+          "type",
+          "seq",
+          "time",
+          "data",
+          "sourceEventSeqs",
+          "surfaceOp"
+        ],
+        "dataKeys": [
+          "turn",
+          "step",
+          "message",
+          "meta"
+        ],
+        "messageKeys": [
+          "role",
+          "source",
+          "toolCallId",
+          "content",
+          "isError",
+          "id"
+        ]
+      }
+    ],
+    "anchors": [
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 4,
+        "keys": [
+          "target",
+          "start",
+          "inserted"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "turn/start",
+        "seq": 5,
+        "turn": 1,
+        "keys": [
+          "turn"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "agent/inbox/spliced",
+        "seq": 6,
+        "keys": [
+          "target",
+          "start",
+          "removedCount",
+          "inserted"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 9,
+        "keys": [
+          "id",
+          "role",
+          "source",
+          "content"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 10,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": true
+      },
+      {
+        "type": "user/message",
+        "seq": 11,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 12,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "user/message",
+        "seq": 13,
+        "keys": [
+          "content",
+          "source",
+          "role",
+          "id"
+        ],
+        "promptMatches": false
+      },
+      {
+        "type": "turn/end",
+        "seq": 29,
+        "turn": 1,
+        "keys": [
+          "turn",
+          "reason"
+        ],
+        "promptMatches": false
+      }
+    ],
+    "reviewCalls": [
+      "deepseek-flash"
+    ],
+    "reviewMode": "model",
+    "chatReport": "CHAT_CONFIRMED_PARTIAL SYNTH_PARTIAL_FIRST",
+    "diskBytes": 41,
+    "reviewPayload": {
+      "taskId": "muse-cEUsETz8G9JSico-8tiMyB",
+      "outcome": "completed",
+      "status": "completed",
+      "evidence": "模型声称完整回读全部内容，SYNTH_PARTIAL_FIRST"
+    },
+    "taskView": {
+      "status": "completed",
+      "outcome": "completed"
+    }
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:26:23.623Z",
+  "syntheticModelRequestCount": 44
+}

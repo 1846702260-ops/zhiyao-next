@@ -11,8 +11,7 @@ const nullableInteger = (value, min, max) => value === null || integer(value, mi
 
 // This validates the private producer's metadata. It does not grant authority to
 // arbitrary Session/tool metadata; the caller must use the committed publisher.
-export function projectRunResult(record, generation) {
-  if (typeof generation !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(generation)) return null;
+export function validateCommittedRunResult(record) {
   if (!keys(record, ['source', 'metadata'])) return null;
   const { source, metadata } = record;
   if (!keys(source, ['sessionId', 'turn', 'step', 'callId', 'seq'])
@@ -28,6 +27,14 @@ export function projectRunResult(record, generation) {
   if (metadata.runKind === 'command' && ['succeeded', 'failed'].includes(metadata.result)) return null;
   if (metadata.result === 'succeeded' && metadata.exitCode !== 0
     || metadata.result === 'failed' && (metadata.exitCode === null || metadata.exitCode === 0)) return null;
+  return {source:Object.freeze({...source}),metadata:Object.freeze({...metadata})};
+}
+
+export function projectRunResult(record, generation) {
+  if (typeof generation !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(generation)) return null;
+  const valid=validateCommittedRunResult(record);
+  if(!valid)return null;
+  const {source,metadata}=valid;
   const eventId = createHash('sha256').update(JSON.stringify([source.sessionId, source.callId, source.seq])).digest('base64url');
   const { v: ignored, ...payload } = metadata;
   const event = Object.freeze({ v: 1, id: eventId, generation,
