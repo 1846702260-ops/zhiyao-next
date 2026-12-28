@@ -144,11 +144,11 @@ jobs:
           test -x "$LLVM_PREFIX/bin/clang" || { echo "::error title=ish toolchain::missing preinstalled $LLVM_PREFIX/bin/clang"; exit 1; }
           test -x "$LLD_BIN" || { echo "::error title=ish toolchain::missing Rust bundled $LLD_BIN"; exit 1; }
           "$LLVM_PREFIX/bin/clang" --version | head -1
-          "$LLD_BIN" --version | head -1
-          python3 -m venv "$RUNNER_TEMP/ish-tools"
-          "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
           mkdir -p "$RUNNER_TEMP/ish-llvm-bin"
           ln -sf "$LLD_BIN" "$RUNNER_TEMP/ish-llvm-bin/ld.lld"
+          "$RUNNER_TEMP/ish-llvm-bin/ld.lld" --version | head -1
+          python3 -m venv "$RUNNER_TEMP/ish-tools"
+          "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
           echo "$RUNNER_TEMP/ish-tools/bin" >> "$GITHUB_PATH"
           echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/ish-llvm-bin" >> "$GITHUB_PATH"
@@ -260,7 +260,7 @@ jobs:
             echo "flutter_archive: $FLUTTER_ARCHIVE"
             echo "flutter_sha256: $FLUTTER_SHA256"
             echo "ish_clang: $($LLVM_PREFIX/bin/clang --version | head -1)"
-            echo "ish_lld: $($LLD_BIN --version | head -1)"
+            echo "ish_lld: $(ld.lld --version | head -1)"
             echo "expected_sha: $EXPECTED_SHA"
             echo "actual_sha: $(git rev-parse HEAD)"
           } | tee build/zhiyao/intel-toolchain.txt
