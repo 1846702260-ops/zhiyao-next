@@ -266,6 +266,10 @@ class RelayHostLink implements HostLink, NetworkInspectableHostLink {
   @override
   DshClient? get currentClient => _status.isConnected ? _client : null;
 
+  /// During backoff the mux still owns the session, but is not ready for use.
+  bool get hasReconnectingClient =>
+      _status.phase == HostLinkPhase.reconnecting && _client != null && _opening == null;
+
   void _emit(HostLinkStatus next) {
     if (_closed) return;
     _status = next;

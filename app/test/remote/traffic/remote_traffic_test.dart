@@ -269,6 +269,8 @@ void main() {
     app.kicks.add(null); // the person comes back to the app
     await app.wait(const Duration(seconds: 15));
     app.report('host back online');
+    expect(app.backend.clients, hasLength(1), reason: 'retained Relay mux handles the kick');
+    expect(app.meter.count('rest hosts'), 0, reason: 'no replacement link during mux backoff');
     expect(app.meter.count(r'open $events'), 1);
     await app.close();
   });

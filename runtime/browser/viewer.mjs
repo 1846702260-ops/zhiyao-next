@@ -72,7 +72,11 @@ export function viewer(service,cancel){
         b.lease=await b.request('take',null,q.epoch);
         return {lease:b.lease,state:b.view};
       }
-      if(q.action==='recover'&&b.view.state==='human'&&!clients.size){
+      if(q.action==='recover'&&b.view.state==='human'){
+        // The peer may already have received our close frame while TCP teardown
+        // is pending. Retire that input path before rotating its lease.
+        for(const client of clients)if(client.closing())client.close();
+        if(clients.size)throw Error('control_busy');
         revoke();
         b.lease=await b.request('recover',null,q.epoch);
         return {lease:b.lease,state:b.view};
@@ -114,10 +118,10 @@ export function viewer(service,cancel){
           rfb?.destroy();return ws.terminate();
         }
         const filter=new ClientFilter(grant.input);
-        const client={close(){
+        const client={closing:()=>ws.readyState!==ws.OPEN,close(){
+          if(!clients.delete(client))return;
           b.off('change',check);
           peer.signal.removeEventListener('abort',client.close);
-          clients.delete(client);
           rfb.destroy();ws.terminate();
         }};
         function check(){

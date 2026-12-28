@@ -193,7 +193,10 @@ final networkKicksProvider = Provider<Stream<void>>((ref) => networkKicks());
 // Retire an in-flight handshake on a real route change or long suspension.
 // The replacement still reads the same host key and authorized configuration.
 bool _opening(HostLink link) =>
-    link.status.isBusy && link.status.nextRetryAt == null && link.currentClient == null;
+    link.status.isBusy &&
+    link.status.nextRetryAt == null &&
+    link.currentClient == null &&
+    !(link is RelayHostLink && link.hasReconnectingClient);
 
 Stream<void> _linkKicks(Ref ref, HostRef host, HostLink Function() current) => ref.read(networkKicksProvider).where((_) {
   if (!ref.mounted || ref.read(activeHostProvider) != host) return false;
