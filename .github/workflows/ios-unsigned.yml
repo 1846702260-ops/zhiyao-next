@@ -27,20 +27,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: zhiyao-ios-unsigned
+  group: zhiyao-ios-unsigned-intel
   cancel-in-progress: false
 
 jobs:
   archive:
     name: archive
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      XCODE_BUILD: 17F113
+      EXPECTED_SHA: 55cac616c379c04b71fe6d34d2b5db141449fe21
       FLUTTER_VERSION: 3.47.7
-      # Flutter 官方 releases_macos.json 里 3.47.7 的 framework revision。
-      # 不是归档文件的 sha256 —— 拿它校验解压后 SDK 的真实身份。
+      # Flutter 官方 releases_macos.json 里 3.47.7 (x64) 的 revision / 归档 SHA-256。
       FLUTTER_REVISION: abaf9c523780a608bd46686fd5e53740a07077f8
+      FLUTTER_ARCHIVE: flutter_macos_3.47.7-stable.zip
+      FLUTTER_SHA256: 17d39b000a5d0681e3f7b61a105a36f6f31dd41ab9073f625fd466f38035f901
     steps:
       # ref 必须是完整 40 位 SHA：分支名会在排队期间漂移，产物就不可复现。
       - name: Validate ref is a full commit SHA
@@ -50,6 +53,10 @@ jobs:
           set -euo pipefail
           if ! printf '%s' "$REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error title=bad ref::ref 必须是 40 位小写十六进制 commit SHA，收到：$REF"
+            exit 1
+          fi
+          if [ "$REF" != "$EXPECTED_SHA" ]; then
+            echo "::error title=bad ref::此备选只允许固定业务 SHA $EXPECTED_SHA，收到：$REF"
             exit 1
           fi
           echo "ref ok: $REF"
@@ -77,7 +84,10 @@ jobs:
         run: |
           set -euo pipefail
           sw_vers
+          test "$(uname -m)" = "x86_64" || { echo "::error title=runner arch::expected macos-26-intel x86_64, got $(uname -m)"; exit 1; }
           xcodebuild -version
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 26.6" || { echo "::error title=xcode version::expected Xcode 26.6"; exit 1; }
+          test "$(xcodebuild -version | sed -n '2p')" = "Build version $XCODE_BUILD" || { echo "::error title=xcode build::expected Build version $XCODE_BUILD"; exit 1; }
           xcrun --sdk iphoneos --show-sdk-version
 
       # iSH guest 用的工具链：Xcode 不带 ld.lld，也不带 meson/ninja。
@@ -85,12 +95,20 @@ jobs:
       - name: Install the iSH build tools
         run: |
           set -euo pipefail
-          brew install llvm lld
+          # Homebrew has no x86_64 macOS bottles for LLVM 23. Use conda-forge prebuilt binaries pinned to the exact
+          # LLVM 23.1.7 clang + lld used by the verified ARM build, plus the same pinned meson/ninja versions.
+          LLVM_DIR="$RUNNER_TEMP/ish-llvm23"
+          curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          "$RUNNER_TEMP/bin/micromamba" create -y -p "$LLVM_DIR" -c conda-forge clang=23.1.7 lld=23.1.7
+          if [ ! -e "$LLVM_DIR/bin/ld.lld" ] && [ -e "$LLVM_DIR/bin/lld" ]; then ln -s lld "$LLVM_DIR/bin/ld.lld"; fi
+          "$LLVM_DIR/bin/clang" --version | head -1
+          "$LLVM_DIR/bin/ld.lld" --version | head -1
+          "$LLVM_DIR/bin/clang" --version | grep -q 'clang version 23.1.7' || { echo "::error title=ish clang::expected clang 23.1.7"; exit 1; }
+          "$LLVM_DIR/bin/ld.lld" --version | head -1 | grep -q 'LLD 23.1.7' || { echo "::error title=ish lld::expected LLD 23.1.7"; exit 1; }
           python3 -m venv "$RUNNER_TEMP/ish-tools"
           "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
           echo "$RUNNER_TEMP/ish-tools/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          echo "$LLVM_DIR/bin" >> "$GITHUB_PATH"
 
       - name: Restore Flutter SDK
         id: flutter-sdk
@@ -103,9 +121,15 @@ jobs:
         if: steps.flutter-sdk.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          archive="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+          archive="$FLUTTER_ARCHIVE"
           curl -fsSL -o "$RUNNER_TEMP/$archive" \
             "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
+          got="$(shasum -a 256 "$RUNNER_TEMP/$archive" | awk '{print $1}')"
+          if [ "$got" != "$FLUTTER_SHA256" ]; then
+            echo "::error title=flutter archive checksum::expected $FLUTTER_SHA256, got $got"
+            exit 1
+          fi
+          echo "Flutter archive checksum ok: $got"
           mkdir -p ~/flutter-ios-sdk
           unzip -q "$RUNNER_TEMP/$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d ~/flutter-ios-sdk
 
@@ -120,6 +144,7 @@ jobs:
             echo "::error title=flutter identity::期望 $FLUTTER_REVISION，实际 $got"
             exit 1
           fi
+          file "$sdk/bin/cache/dart-sdk/bin/dart" | grep -q 'x86_64' || { echo "::error title=flutter arch::downloaded Dart SDK is not x86_64"; exit 1; }
           "$sdk/bin/flutter" --version
 
       - name: Save Flutter SDK
@@ -146,6 +171,56 @@ jobs:
             tail -n 20 "$log" | cut -c1-600 | sed -e 's/%/%25/g' -e 's/^/::error title=zhiyao-build::/'
             exit 1
           fi
+
+      - name: Verify final IPA architecture and embedded runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          count="$(find build/zhiyao -maxdepth 1 -name '*.ipa' | wc -l | tr -d ' ')"
+          test "$count" = "1" || { echo "::error title=ipa count::expected exactly one IPA, got $count"; exit 1; }
+          ipa="$(find build/zhiyao -maxdepth 1 -name '*.ipa' | head -1)"
+          chk="$(mktemp -d)"
+          trap 'rm -rf "$chk"' EXIT
+          unzip -q "$ipa" -d "$chk"
+          app="$chk/Payload/Runner.app"
+          test -d "$app" || { echo "::error title=ipa payload::missing Payload/Runner.app"; exit 1; }
+          check_arm64() {
+            p="$1"
+            archs="$(lipo -archs "$p")"
+            echo "$p: $archs"
+            case " $archs " in *" arm64 "*|*" arm64e "*) ;; *) echo "::error title=ipa arch::missing arm64 in $p ($archs)"; exit 1 ;; esac
+            case " $archs " in *" x86_64 "*|*" i386 "*) echo "::error title=ipa arch::simulator slice in $p ($archs)"; exit 1 ;; esac
+          }
+          check_arm64 "$app/Runner"
+          check_arm64 "$app/Frameworks/App.framework/App"
+          check_arm64 "$app/Frameworks/NodeMobile.framework/NodeMobile"
+          while IFS= read -r f; do
+            if file "$f" | grep -q 'Mach-O'; then check_arm64 "$f"; fi
+          done < <(find "$app/Frameworks" "$app/PlugIns" -type f)
+          embedded="$app/dsh-runtime/runtime.zip"
+          test -f "$embedded" || { echo "::error title=ipa runtime::missing embedded runtime.zip"; exit 1; }
+          prepared_sha="$(shasum -a 256 app/ios/Engine/runtime.zip | awk '{print $1}')"
+          inside="$(shasum -a 256 "$embedded" | awk '{print $1}')"
+          echo "runtime.zip local=$prepared_sha embedded=$inside"
+          test "$prepared_sha" = "$inside" || { echo "::error title=ipa runtime::embedded runtime.zip differs from local prepare-engine output"; exit 1; }
+          unzip -p "$embedded" manifest.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("dshVersion")=="0.3.0-rc.4"; assert d.get("nodeVersion")=="24.22.1"; print("runtime manifest ok", d.get("runtimeVersion"), len(d.get("files", [])))'
+          echo "IPA architecture + runtime validation passed"
+
+      - name: Record Intel toolchain identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "runner: $(uname -sm)"
+            echo "xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "flutter: $(flutter --version | head -1)"
+            echo "flutter_archive: $FLUTTER_ARCHIVE"
+            echo "flutter_sha256: $FLUTTER_SHA256"
+            echo "ish_clang: $(clang --version | head -1)"
+            echo "ish_lld: $(ld.lld --version | head -1)"
+            echo "expected_sha: $EXPECTED_SHA"
+            echo "actual_sha: $(git rev-parse HEAD)"
+          } | tee build/zhiyao/intel-toolchain.txt
 
       # 上传前先把目录打出来：artifact 里少了什么，日志能直接看见。
       - name: List the build output
