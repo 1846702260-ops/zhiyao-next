@@ -52,6 +52,26 @@
     {
       "label": "idempotent replay did not change native revision",
       "ok": true
+    },
+    {
+      "label": "real admin browser shows current switches and browser mode",
+      "ok": true
+    },
+    {
+      "label": "real admin browser DOM contains no private rule",
+      "ok": true
+    },
+    {
+      "label": "real browser cancel leaves native revision unchanged",
+      "ok": true
+    },
+    {
+      "label": "real browser save changes actual native state only once",
+      "ok": true
+    },
+    {
+      "label": "real narrow browser page has no horizontal overflow",
+      "ok": true
     }
   ],
   "production": false,

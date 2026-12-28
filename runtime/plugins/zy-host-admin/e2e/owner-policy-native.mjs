@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile, rm, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 
 const repo = resolve(process.argv[2]);
 const bin = resolve(process.argv[3]);
@@ -103,6 +104,37 @@ try {
   check('actual admin restart idempotency returns safe receipt',replay.status===200&&replay.data.idempotent===true&&replay.data.readback.revision===originalRevision+1&&!JSON.stringify(replay).includes(privateRule));
   n=await c.api(nativePath);
   check('idempotent replay did not change native revision',n.data.revision===originalRevision+1);
+  // Real headless browser on the same isolated owner interface; no external site opens.
+  if(process.argv[5]&&process.argv[6]) {
+    const require=createRequire(import.meta.url);
+    const {chromium}=require(process.argv[5]);
+    const browser=await chromium.launch({headless:true,executablePath:process.argv[6],args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
+    try {
+      const page=await browser.newPage({ viewport:{width:390,height:844} });
+      await page.goto(host.url,{waitUntil:'domcontentloaded'});
+      await page.goto(c.base+'/zy-admin/#permissions',{waitUntil:'domcontentloaded'});
+      const save=page.getByRole('button',{name:'保存主人策略',exact:true});
+      await save.waitFor();
+      const mode=page.getByRole('combobox',{name:'浏览器策略'});
+      const search=page.getByRole('checkbox',{name:'搜索',exact:true});
+      check('real admin browser shows current switches and browser mode',await mode.inputValue()==='custom'&&!(await search.isChecked()));
+      check('real admin browser DOM contains no private rule',!(await page.locator('body').innerText()).includes(privateRule));
+      await search.check();
+      await mode.selectOption('off');
+      await save.click();
+      await page.getByRole('button',{name:'取消',exact:true}).click();
+      n=await c.api(nativePath);
+      check('real browser cancel leaves native revision unchanged',n.data.revision===originalRevision+1);
+      await save.click();
+      await page.getByRole('button',{name:'确认',exact:true}).click();
+      const end=Date.now()+7000;
+      do { await sleep(100);n=await c.api(nativePath); } while(n.data.revision===originalRevision+1&&Date.now()<end);
+      check('real browser save changes actual native state only once',n.data.revision===originalRevision+2&&n.data.mode==='off'&&!n.data.disabled.includes('search')&&n.data.rules===privateRule);
+      const group=page.locator('article').filter({hasText:'统一主人开关与全局策略'});
+      const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth);
+      check('real narrow browser page has no horizontal overflow',!overflow);
+    } finally { await browser.close(); }
+  }
   console.log('ALL PASS',results.length);
   await writeFile(process.argv[4],JSON.stringify({engine:'DSH rc.4 actual isolated host',checks:results,production:false,paidModelCalls:0},null,2)+'\n');
 } finally {await stop();await rm(root,{recursive:true,force:true});}
