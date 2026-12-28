@@ -198,6 +198,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 插件配置的准入失败由 WebServer 原生鉴权决定。仅当 `/dsh-go/v1/plugin-config` 或其子路径被原生鉴权拒绝为 503 时，响应提供 `host-unavailable` 业务错误，让客户端与 App 保持“主机暂不可用”的分类；HEAD 保留响应头而不发送正文。`x-dsh-go-guard: reject` 仅兼容现有诊断探针，不参与准入。401/403、其他路径、业务 handler 自己返回的 503 及 upgrade 响应保持各自语义；服务恢复后由下一请求重新执行原生鉴权。
 
 ## 3. 按功能找文件 & 改法速查矩阵
+新宿主验收以 `runtime/locks/dsh-0.3.0-rc.4` 为准。公共链与平台链按 `runtime/patches/series` 顺序，完整暂存前缀由 `runtime/lib/verify_candidate.py` 核对候选 SHA、依赖及补丁终态，见 [引擎验收](rc4-review.md)。
 
 | 功能垂线 | UI 入口 | State / 核心逻辑 | Client / Bridge / 原生 / 云端 | 关键契约 / 生成脚本 | 最小验证命令 |
 |---|---|---|---|---|---|

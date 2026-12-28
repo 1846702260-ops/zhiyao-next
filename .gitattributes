@@ -1,3 +1,7 @@
 # Nested patches are applied to upstream sources byte for byte; never convert their line endings.
 tooling/ios/phone-self-runner/*.patch -text
 runtime/tawcroot/*.diff -text
+
+# Nested unified diff context starts with one space before the original indentation.
+runtime/patches/**.diff -text whitespace=-space-before-tab
+runtime/patches/**/*.diff -text whitespace=-space-before-tab

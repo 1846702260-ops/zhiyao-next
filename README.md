@@ -82,7 +82,7 @@ AGPL-3.0 版权声明与第三方许可全部保留：见 App 内「关于 → �
 
 iOS（未签名，需 macOS + Xcode；先切到对应发行的源码分支，例如 `git checkout release/ec0.5`）：
 
-默认 Android 运行时使用 DSH `0.3.0-rc.2` 和 Node.js `24.22.3`。版本入口在 `runtime/build-runtime.sh`，npm 依赖固定在 `runtime/locks/`。
+默认 Android 运行时使用 DSH `0.3.0-rc.4` 和 Node.js `24.22.3`。版本入口在 `runtime/build-runtime.sh`，npm 依赖固定在 `runtime/locks/`。
 
 ```bash
 # 本地：先装 Flutter 3.x，再

@@ -247,7 +247,7 @@ The following workflow targets **Linux x86_64**. The toolchain script currently 
 
 Start with the complete source tree and project assets. Fonts, images and other files declared in `app/pubspec.yaml` are build inputs. The following script generates the runtime bundle.
 
-The default Android runtime uses DSH `0.3.0-rc.2` and Node.js `24.22.3`. Versions are set in `runtime/build-runtime.sh`, with npm dependencies pinned in `runtime/locks/`.
+The default Android runtime uses DSH `0.3.0-rc.4` and Node.js `24.22.3`. Versions are set in `runtime/build-runtime.sh`, with npm dependencies pinned in `runtime/locks/`.
 
 ```bash
 git clone https://github.com/ccch1mneyyy/dsh-go.git

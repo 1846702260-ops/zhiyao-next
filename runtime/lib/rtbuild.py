@@ -431,6 +431,11 @@ def cmd_patch_dsh(args):
     original must match `before` and the result `after`; files are replaced (write + rename), so a
     hard-linked tree is never modified in place. --record applies the hunks strictly and writes the
     observed hashes for this DSH version (use after reviewing the upstream file and the patch)."""
+    # Shipped patch sets must match the installed engine before the first write.
+    if os.path.realpath(args.patches) == os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "patches")):
+        manifest = os.path.join(args.prefix, "node_modules", "@deepseek-ai", "dsh", "package.json")
+        if not os.path.isfile(manifest) or json.load(open(manifest)).get("version") != args.dsh_version:
+            sys.exit("installed DSH version does not match --dsh-version")
     pins_path = os.path.join(args.patches, "pins.json")
     pins = json.load(open(pins_path)) if os.path.isfile(pins_path) else {}
     names, all_names = select_dsh_patches(pins, args.patches, args.target)

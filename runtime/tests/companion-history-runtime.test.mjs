@@ -21,10 +21,10 @@ async function fixture(t) {
   const pins = JSON.parse(await fs.readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   for (const name of ['dsh-llm', 'dsh-session', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-subagent']) {
     const manifest = JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8'));
-    assert.equal(manifest.version, '0.3.0-rc.2');
+    assert.equal(manifest.version, '0.3.0-rc.4');
     const bytes = await fs.readFile(join(base, name, 'lib/index.js'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'),
-      pins.patches[`companion/${name}.diff`]['0.3.0-rc.2'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
+      pins.patches[`companion/${name}.diff`]['0.3.0-rc.4'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
   }
   const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')).href);
   const [cordis, llm, sessionTypes, store, data, projections, agents, subagent] = await Promise.all([
@@ -104,16 +104,20 @@ integration('0.3 Session replay quarantines restored recall history before Store
   detach();
 });
 
-integration('0.3 batch publication cannot miss a recall event type accepted by the append API', async t => {
+integration('0.3 core batch rejects plugin records atomically and plugin publication sets history before observers', async t => {
   const f = await fixture(t), session = await f.create();
   const detach = f.sessions.enter(session); t.after(detach);
   f.sessions.announce(session);
   const flags = [];
   f.ctx.on('session/event', owner => { if (owner === session) flags.push(owner.dshGoRecallHistory); });
-  // The public JS append overload accepts these log-only event payloads. The
-  // history gate remains conservative even for a caller bypassing the dedicated
-  // plugin-record constructor; this is not a persistence-format compatibility claim.
-  session.append([[recordType, { v: 1 }], ['session/end-seed', {}]]);
+  const before = session.log.length;
+  assert.throws(() => session.append([['session/end-seed', {}], [recordType, { v: 1 }]]),
+    /appendPluginRecord/);
+  assert.equal(session.log.length, before);
+  assert.deepEqual(flags, []);
+  assert.equal(session.dshGoRecallHistory, false);
+  f.store.appendPluginRecord(session, recordType, { v: 1 });
+  session.append('session/end-seed', {});
   assert.equal(session.dshGoRecallHistory, true);
   assert.deepEqual(flags, [true, true]);
 });

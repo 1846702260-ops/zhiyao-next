@@ -41,8 +41,8 @@ LOCKS="$HERE/locks"
 PY=(python3 -I "$HERE/lib/rtbuild.py")
 
 # ---- pinned inputs (override via environment; pinned hashes then must be updated too) ----
-RUNTIME_REVISION="${RUNTIME_REVISION:-r17}"  # DSH 0.3.0-rc.2 and Node 24.22.3
-DSH_VERSION="${DSH_VERSION:-0.3.0-rc.2}"
+RUNTIME_REVISION="${RUNTIME_REVISION:-r17}"  # DSH 0.3.0-rc.4 and Node 24.22.3
+DSH_VERSION="${DSH_VERSION:-0.3.0-rc.4}"
 NODE_VERSION="${NODE_VERSION:-24.22.3}"
 # pnpm runs DSH's plugin installs (pluginManager / `dsh plugin`); the version the DSH repo pins.
 PNPM_VERSION="${PNPM_VERSION:-11.28.5}"
@@ -299,6 +299,7 @@ warm_npm_cache() {  # $1 = host npm bin dir, $2 = pinned lock; updates caller's 
 
 install_dsh() {  # $1 = npm cpu, $2 = prefix dir
   local cpu="$1" prefix="$2" bin; bin="$(host_npm)"
+  [[ "$DSH_VERSION" == "0.3.0-rc.4" ]] || die "unsupported DSH release: $DSH_VERSION"
   local lockdir="$LOCKS/dsh-$DSH_VERSION"
   rm -rf "$prefix"; mkdir -p "$prefix"
   local -a npm_flags=(); npm_prefix_flags "$cpu" "$prefix"
@@ -308,20 +309,7 @@ install_dsh() {  # $1 = npm cpu, $2 = prefix dir
     warm_npm_cache "$bin" "$lockdir/package-lock.json"
     PATH="$bin:$PATH" npm ci "${npm_flags[@]}"
   else
-    log "npm install @deepseek-ai/dsh@$DSH_VERSION (cpu=$cpu) — first run, will pin the lock"
-    PATH="$bin:$PATH" npm install "${npm_flags[@]}" --save-exact "@deepseek-ai/dsh@$DSH_VERSION"
-    # npm nests an exact-pinned dependency in every dependent when another version wins the top
-    # level (0.2.1-rc.2: 50 copies of zod 4.4.3, ~26k files). Pin those as direct dependencies so
-    # one copy is hoisted, then reinstall.
-    local -a hoist=(); mapfile -t hoist < <("${PY[@]}" hoist-candidates "$prefix/package-lock.json")
-    if [[ ${#hoist[@]} -gt 0 ]]; then
-      log "hoisting duplicated exact dependencies: ${hoist[*]}"
-      PATH="$bin:$PATH" npm install "${npm_flags[@]}" --save-exact "@deepseek-ai/dsh@$DSH_VERSION" "${hoist[@]}"
-    fi
-    mkdir -p "$lockdir"
-    cp "$prefix/package.json" "$lockdir/"
-    cp "$prefix/package-lock.json" "$lockdir/package-lock.json.tmp"
-    mv "$lockdir/package-lock.json.tmp" "$lockdir/package-lock.json"
+    die "missing audited lock for DSH $DSH_VERSION"
   fi
   local got; got="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' \
     "$prefix/node_modules/@deepseek-ai/dsh/package.json")"

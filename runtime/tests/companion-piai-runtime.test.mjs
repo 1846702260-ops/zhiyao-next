@@ -1,4 +1,4 @@
-// Actual 0.3 Cordis/Loader/LlmRuntime/PiAiAdapter + pi-ai 1.9.1 + loopback HTTP.
+// Actual 0.3 Cordis/Loader/LlmRuntime/PiAiAdapter + pi-ai 1.10.0 + loopback HTTP.
 // Configured models, credentials, provider responses and explicit gates are fixtures.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -62,13 +62,13 @@ async function fixture(t, api = 'anthropic-messages', options = {}) {
     ['companion/dsh-llm.diff', 'node_modules/@deepseek-ai/dsh-llm/lib/index.js'],
     ['companion/dsh-llm-pi-ai.diff', 'node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js'],
   ]) assert.equal(createHash('sha256').update(await readFile(join(prefix, relative))).digest('hex'),
-    pins.patches[patch]['0.3.0-rc.2'][relative].after, relative);
+    pins.patches[patch]['0.3.0-rc.4'][relative].after, relative);
   for (const [relative, expected] of Object.entries(piAiCoreSourcePins)) {
     assert.equal(createHash('sha256').update(await readFile(join(prefix, 'node_modules/@earendil-works/pi-ai', relative))).digest('hex'),
       expected, 'fixed core SDK ' + relative);
   }
-  assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@deepseek-ai/dsh-llm-pi-ai/package.json'), 'utf8')).version, '0.3.0-rc.2');
-  assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@earendil-works/pi-ai/package.json'), 'utf8')).version, '1.9.1');
+  assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@deepseek-ai/dsh-llm-pi-ai/package.json'), 'utf8')).version, '0.3.0-rc.4');
+  assert.equal(JSON.parse(await readFile(join(prefix, 'node_modules/@earendil-works/pi-ai/package.json'), 'utf8')).version, '1.10.0');
   const { Context } = await load('cordis'), ctx = new Context();
   const directory = await mkdtemp(join(tmpdir(), 'dsh-piai-runtime-'));
   const requests = [], fetches = [], receipts = [], credentialReads = [];
@@ -639,7 +639,7 @@ integration('0.3 ordinary Anthropic calls retain one federation token exchange a
   assert.equal(result.nonLoopbackAttempts, 0);
   const pins = JSON.parse(await readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   const adapter = 'node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js';
-  assert.equal(result.sourceHashes[adapter], pins.patches['companion/dsh-llm-pi-ai.diff']['0.3.0-rc.2'][adapter].after);
+  assert.equal(result.sourceHashes[adapter], pins.patches['companion/dsh-llm-pi-ai.diff']['0.3.0-rc.4'][adapter].after);
   assert.equal(result.sourceHashes['node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js'],
     piAiCoreSourcePins['dist/api/anthropic-messages.js']);
 });
