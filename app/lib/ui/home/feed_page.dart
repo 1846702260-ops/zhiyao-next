@@ -228,6 +228,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       onOpenLeft: widget.onOpenLeft,
       busy: feedAsync.isLoading && feedAsync.hasValue,
       onRefresh: _refresh,
+      onOpenSettings: () => openGrowthSettings(context, ref.read(zyLifeApiProvider)),
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
@@ -300,14 +301,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                     label: Text(_exploring ? l.zyFeedExploring : l.zyFeedExplore),
                   ),
                   const Spacer(),
-                  IconButton(
-                    tooltip: '动态探索设置',
-                    icon: const Icon(Icons.tune),
-                    onPressed: () {
-                      final api = ref.read(zyLifeApiProvider);
-                      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FeedSettings(api: api)));
-                    },
-                  ),
                 ],
               ),
               const SizedBox(height: 14),

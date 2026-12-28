@@ -1,0 +1,267 @@
+{
+  "engine": "0.3.0-rc.4",
+  "package": "2.0.16-beta.1",
+  "syntheticLoopbackOnly": true,
+  "production": false,
+  "checks": [
+    {
+      "name": "actual MemOS isolated owner namespace",
+      "ok": true
+    },
+    {
+      "name": "native Work captured prior preference",
+      "ok": true
+    },
+    {
+      "name": "first native memory fingerprint available",
+      "ok": true
+    },
+    {
+      "name": "unchanged probe 1 stable",
+      "ok": true
+    },
+    {
+      "name": "unchanged probe 2 stable",
+      "ok": true
+    },
+    {
+      "name": "unchanged probe 3 stable",
+      "ok": true
+    },
+    {
+      "name": "metadata probe never invokes separate learning model",
+      "ok": true
+    },
+    {
+      "name": "actual semantic recall returns positively owned native source ID",
+      "ok": true,
+      "detail": {
+        "available": true,
+        "count": 1,
+        "idCount": 1,
+        "hasOld": true,
+        "hasNew": false,
+        "hasForeign": false,
+        "reason": null
+      }
+    },
+    {
+      "name": "native Chat captures actual owner correction",
+      "ok": true
+    },
+    {
+      "name": "native capture changed revision fingerprint",
+      "ok": true
+    },
+    {
+      "name": "actual native semantic recall contains correction with stable native ID",
+      "ok": true,
+      "detail": {
+        "available": true,
+        "count": 2,
+        "idCount": 2,
+        "hasOld": true,
+        "hasNew": true,
+        "hasForeign": false,
+        "reason": null
+      }
+    },
+    {
+      "name": "native import has independent foreign profile fixture",
+      "ok": true
+    },
+    {
+      "name": "foreign native record does not alter owner probe",
+      "ok": true
+    },
+    {
+      "name": "foreign native record never becomes owner evidence",
+      "ok": true,
+      "detail": {
+        "available": true,
+        "count": 0,
+        "idCount": 0,
+        "hasOld": false,
+        "hasNew": false,
+        "hasForeign": false,
+        "reason": null
+      }
+    },
+    {
+      "name": "authenticated actual schedule has independent synthetic route",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "name": "unapproved synthetic route never generates",
+      "ok": true,
+      "detail": {
+        "status": 409
+      }
+    },
+    {
+      "name": "actual authenticated growth request uses native correction and owner evidence",
+      "ok": true,
+      "detail": {
+        "status": 201,
+        "ideas": 1,
+        "receipt": {
+          "kind": "idea",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasNew": true,
+          "hasOld": true,
+          "hasForeign": false,
+          "memoryRefCount": 2
+        }
+      }
+    },
+    {
+      "name": "actual host publishes correction-aware proposal with native reference",
+      "ok": true,
+      "detail": {
+        "published": 1
+      }
+    },
+    {
+      "name": "same request replays without growth model call",
+      "ok": true
+    },
+    {
+      "name": "native restart recalls owner correction still",
+      "ok": true,
+      "detail": {
+        "available": true,
+        "count": 2,
+        "idCount": 2,
+        "hasOld": true,
+        "hasNew": true,
+        "hasForeign": false,
+        "reason": null
+      }
+    },
+    {
+      "name": "native restart reads the same persisted idea",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "name": "idempotent replay after real host restart no new model call",
+      "ok": true
+    },
+    {
+      "name": "native delete invalidates prior memory fingerprint",
+      "ok": true
+    },
+    {
+      "name": "actual owner creates feedback fixture",
+      "ok": true
+    },
+    {
+      "name": "authenticated native more-like operation stored",
+      "ok": true
+    },
+    {
+      "name": "real native ordinary Chat sees current button feedback, same existing model call",
+      "ok": true,
+      "detail": [
+        {
+          "kind": "chat",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasGrowthFeedback": true,
+          "hasFeedbackMarker": true,
+          "currentGrowthFeedback": true,
+          "currentFeedbackMarker": true,
+          "supersedes": false
+        }
+      ]
+    },
+    {
+      "name": "native memory capture remains direct owner user text; no feedback notice forged as user",
+      "ok": true
+    },
+    {
+      "name": "manual native Work does not inject Chat-only feedback",
+      "ok": true,
+      "detail": [
+        {
+          "kind": "chat",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasGrowthFeedback": false,
+          "hasFeedbackMarker": false,
+          "currentGrowthFeedback": false,
+          "currentFeedbackMarker": false,
+          "supersedes": false
+        }
+      ]
+    },
+    {
+      "name": "owner explicit opt-out skips projection on actual native turn",
+      "ok": true,
+      "detail": [
+        {
+          "kind": "chat",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasGrowthFeedback": false,
+          "hasFeedbackMarker": false,
+          "currentGrowthFeedback": false,
+          "currentFeedbackMarker": false,
+          "supersedes": false
+        }
+      ]
+    },
+    {
+      "name": "actual owner revoke removes positive business-state preference",
+      "ok": true
+    },
+    {
+      "name": "next real Chat does not silently remember revoked button as current preference",
+      "ok": true,
+      "detail": [
+        {
+          "kind": "chat",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasGrowthFeedback": false,
+          "hasFeedbackMarker": false,
+          "currentGrowthFeedback": false,
+          "currentFeedbackMarker": false,
+          "supersedes": false
+        }
+      ]
+    },
+    {
+      "name": "same continued native Chat has replaced/cleared old feedback snapshot after revoke",
+      "ok": true,
+      "detail": [
+        {
+          "kind": "chat",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasGrowthFeedback": true,
+          "hasFeedbackMarker": true,
+          "currentGrowthFeedback": false,
+          "currentFeedbackMarker": false,
+          "supersedes": true
+        }
+      ]
+    },
+    {
+      "name": "only loopback synthetic model route used",
+      "ok": true
+    }
+  ],
+  "details": {
+    "ideaRequests": [
+      {
+        "kind": "idea",
+        "model": "deepseek-v4.1-flash-plain",
+        "hasNew": true,
+        "hasOld": true,
+        "hasForeign": false,
+        "memoryRefCount": 2
+      }
+    ]
+  }
+}
