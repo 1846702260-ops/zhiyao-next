@@ -1,0 +1,70 @@
+{
+  "base": "6f8371353028ad991e62b8a9d9152ad77afdf4f3",
+  "verifiedAgainstHead": "197182ce4b05b8dcbd73c64d34d476191f082f67",
+  "scope": "Flutter 3.47.7 isolated offline fake host, no real API or Apple device; two lint-only braces corrected, no behavioral change",
+  "files": {
+    "app/lib/state/notify_state.dart": {
+      "sha256": "a9f71a847520a913dd1f29026258c429c3c56e5f8b66eb59fc6622054ac88006",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/lib/notify/chat_alerts.dart": {
+      "sha256": "2d651429fecdca48e21fa68949648e5ddf1cd55ebe0530c7e84400cf073eb57b",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/lib/ui/notify/chat_alert_host.dart": {
+      "sha256": "74a4ffae7f6f2eedff5e44ead797d1eef484585e47f07f8530d8d22db29f87ec",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/lib/ui/companion/muse_chat.dart": {
+      "sha256": "1f94b5107e4f95060d86f0a8e2d3f70cc719ea4807a608daee0a09e4777710a3",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/lib/ui/companion/companion_home_page.dart": {
+      "sha256": "4eb682e25ce60be2199366a77abf2eb86de136a324d7ed0094426221ec80e769",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/lib/ui/shell/home_shell.dart": {
+      "sha256": "de36d283523452f3ee4607f2c8b8c42b59a8ad5a9c4aa97d47ed8c95e128fe71",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/lib/ui/features/schedules_page.dart": {
+      "sha256": "39337b48c5b2a03522f7f06b0e29620122336772af9a7e94b18cd7fac5439433",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/lib/ui/features/schedule_editor/schedule_editor_page.dart": {
+      "sha256": "2c5465f62227eedc95dec0fed63078b5dae8c484c267431e30e464d77f494962",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/test/features/schedule_editor_test.dart": {
+      "sha256": "e762ffd8d9e2714eb1b729d18321b023a77b8078c28737a2b4a0b187dbf96571",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/test/shell/home_tabs_test.dart": {
+      "sha256": "5fa10a396429769055a0dc799dabc7c69766b0cb7861d9a2a067e9a6dd79f7b9",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/test/notify/native_chat_alert_route_test.dart": {
+      "sha256": "0002716e68f8595792827af5591cb099e90ac054bdb9cd1af08e9a7ce4c49358",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    },
+    "app/test/companion/muse_core_b_dispatch_test.dart": {
+      "sha256": "1e37e780f7638ad661070f418af7291f3638adb8b1f81bbd0cbb1ab92dc303b8",
+      "workingTreeMatch": true,
+      "committedHeadMatch": true
+    }
+  },
+  "dartAnalyze": "Analyzing notify_state.dart, chat_alerts.dart, chat_alert_host.dart, muse_chat.dart, companion_home_page.dart, home_shell.dart, schedules_page.dart, schedule_editor_page.dart, schedule_editor_test.dart, home_tabs_test.dart, native_chat_alert_route_test.dart, muse_core_b_dispatch_test.dart...\nNo issues found!\n",
+  "scheduleEditorAndHomeTabs": "00:00 +0: loading <isolated>/app/test/features/schedule_editor_test.dart\n00:00 +0: <isolated>/app/test/features/schedule_editor_test.dart: (setUpAll)\n00:00 +0: <isolated>/app/test/features/schedule_editor_test.dart: authorization complete Host task is readable and can be explicitly authorized from the editor\n00:02 +1: <isolated>/app/test/features/schedule_editor_test.dart: create another workspace: the conversation is created in it; a retry reuses it\n00:03 +2: <isolated>/app/test/features/schedule_editor_test.dart: create Chat catalog resolves actual native Chat only on create and never uses a Work session\n00:03 +3: <isolated>/app/test/features/schedule_editor_test.dart: create an existing conversation gets the request; a turn without a task fails softly\n00:04 +4: <isolated>/app/test/features/schedule_editor_test.dart: detail 立即运行 sends the instruction into its conversation\n00:04 +5: <isolated>/app/test/features/schedule_editor_test.dart: (tearDownAll)\n00:04 +5: loading <isolated>/app/test/shell/home_tabs_test.dart\n00:07 +5: <isolated>/app/test/shell/home_tabs_test.dart: Chat drawer opens the existing native scheduled-task catalog without navigating to Work\n00:11 +6: <isolated>/app/test/shell/home_tabs_test.dart: 聊天与工作各自右抽屉，切页保留聊天草稿和独立入口\n00:12 +7: <isolated>/app/test/shell/home_tabs_test.dart: 320pt large text drawer filters and panel barrier\n00:13 +8: All tests passed!\n",
+  "nativeNotifications": "00:00 +0: loading <isolated>/app/test/notify/native_chat_alert_route_test.dart\n00:00 +0: native scheduled completion tap returns original Chat and preserves Work\n00:00 +1: visible native Chat uses real attached id; Work and other pages remain distinct\n00:00 +2: native result tap cannot silently change hosts or activate unknown sessions; Work remains usable\n00:00 +3: a cold-start tap waits for same-host connection without creating or changing Work\n00:00 +4: stale same-host generation cannot consume a notification tap\n00:00 +5: All tests passed!\n"
+}

@@ -1,0 +1,134 @@
+{
+  "checks": [
+    {
+      "name": "native schedule consent FIXTURE_CREATE_REJECT 请建立一个定时任务",
+      "ok": true
+    },
+    {
+      "name": "rejected creation never saved",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_CREATE_DELETE 请建立一个两分钟后的定时任务",
+      "ok": true
+    },
+    {
+      "name": "native Chat creates schedule with same-session target",
+      "ok": true
+    },
+    {
+      "name": "native Chat lists exact task",
+      "ok": true
+    },
+    {
+      "name": "native Chat views exact task",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_PAUSE 暂停指定定时任务",
+      "ok": true
+    },
+    {
+      "name": "native Chat pauses task",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_RESUME 恢复指定定时任务",
+      "ok": true
+    },
+    {
+      "name": "native Chat resumes task",
+      "ok": true
+    },
+    {
+      "name": "native Chat deletes task",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_CREATE_LIVE 请十几秒后计算2+3并告诉我",
+      "ok": true
+    },
+    {
+      "name": "appClosed wall-clock due in original native Chat",
+      "ok": true,
+      "detail": {
+        "status": "ended",
+        "count": 1,
+        "lateMs": 31
+      }
+    },
+    {
+      "name": "appClosed actual compatibility tool tried",
+      "ok": true
+    },
+    {
+      "name": "appClosed receipt matches exact native scheduled message",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_CREATE_RESTART 请二十秒后计算2+3并告诉我",
+      "ok": true
+    },
+    {
+      "name": "hostRestart wall-clock due in original native Chat",
+      "ok": true,
+      "detail": {
+        "status": "ended",
+        "count": 2,
+        "lateMs": 5250
+      }
+    },
+    {
+      "name": "hostRestart actual compatibility tool tried",
+      "ok": true
+    },
+    {
+      "name": "hostRestart receipt matches exact native scheduled message",
+      "ok": true
+    },
+    {
+      "name": "no duplicate due messages after cold readback",
+      "ok": true
+    },
+    {
+      "name": "appClosed native result and natural reply agree",
+      "ok": true
+    },
+    {
+      "name": "appClosed scheduled work authorization preserved",
+      "ok": true
+    },
+    {
+      "name": "hostRestart native result and natural reply agree",
+      "ok": true
+    },
+    {
+      "name": "hostRestart scheduled work authorization preserved",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T19:21:01.648Z",
+  "synthetic": true,
+  "realClock": true,
+  "appClosed": {
+    "nativeScheduleDelivery": true,
+    "compatibilityToolAuthorized": true,
+    "truthfulRefusal": false,
+    "dueResult": "5",
+    "naturalReport": true,
+    "nativeReceipt": true,
+    "nativeMessageBound": true
+  },
+  "hostRestart": {
+    "nativeScheduleDelivery": true,
+    "compatibilityToolAuthorized": true,
+    "truthfulRefusal": false,
+    "dueResult": "5",
+    "naturalReport": true,
+    "nativeReceipt": true,
+    "nativeMessageBound": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T19:21:53.796Z",
+  "syntheticModelRequestCount": 23
+}

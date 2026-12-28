@@ -1,0 +1,26 @@
+{
+  "head": "6f8371353028ad991e62b8a9d9152ad77afdf4f3",
+  "sourceSha256": {
+    "app/lib/ui/companion/companion_home_page.dart": "4eb682e25ce60be2199366a77abf2eb86de136a324d7ed0094426221ec80e769",
+    "app/lib/ui/companion/muse_chat.dart": "038e875c278804b497ee74c60f834bd389054b1d66edf2a3db2005817f0ba753",
+    "app/lib/ui/features/schedule_editor/schedule_editor_page.dart": "2c5465f62227eedc95dec0fed63078b5dae8c484c267431e30e464d77f494962",
+    "app/lib/ui/features/schedules_page.dart": "58fe17e0d645d48047e8dde454d438a77b9f8197aaf6d0b2add799a703d6d292",
+    "app/lib/ui/shell/home_shell.dart": "de36d283523452f3ee4607f2c8b8c42b59a8ad5a9c4aa97d47ed8c95e128fe71",
+    "app/test/features/schedule_editor_test.dart": "e762ffd8d9e2714eb1b729d18321b023a77b8078c28737a2b4a0b187dbf96571",
+    "app/test/shell/home_tabs_test.dart": "5fa10a396429769055a0dc799dabc7c69766b0cb7861d9a2a067e9a6dd79f7b9"
+  },
+  "sameTestedSource": {
+    "app/lib/ui/companion/companion_home_page.dart": true,
+    "app/lib/ui/companion/muse_chat.dart": true,
+    "app/lib/ui/features/schedule_editor/schedule_editor_page.dart": true,
+    "app/lib/ui/features/schedules_page.dart": true,
+    "app/lib/ui/shell/home_shell.dart": true,
+    "app/test/features/schedule_editor_test.dart": true,
+    "app/test/shell/home_tabs_test.dart": true
+  },
+  "test": "Flutter 3.47.7 native widget harness / fake authorized host only",
+  "newLog": "00:00 +0: loading <isolated>/app/test/features/schedule_editor_test.dart\n00:00 +0: <isolated>/app/test/features/schedule_editor_test.dart: (setUpAll)\n00:00 +0: <isolated>/app/test/features/schedule_editor_test.dart: create Chat catalog resolves actual native Chat only on create and never uses a Work session\n00:02 +1: <isolated>/app/test/features/schedule_editor_test.dart: (tearDownAll)\n00:02 +1: loading <isolated>/app/test/shell/home_tabs_test.dart\n00:05 +1: <isolated>/app/test/shell/home_tabs_test.dart: Chat drawer opens the existing native scheduled-task catalog without navigating to Work\n00:09 +2: All tests passed!\n",
+  "regressionLog": "00:00 +0: loading <isolated>/app/test/features/schedule_editor_test.dart\n00:00 +0: <isolated>/app/test/features/schedule_editor_test.dart: (setUpAll)\n00:00 +0: <isolated>/app/test/features/schedule_editor_test.dart: authorization complete Host task is readable and can be explicitly authorized from the editor\n00:02 +1: <isolated>/app/test/features/schedule_editor_test.dart: create another workspace: the conversation is created in it; a retry reuses it\n00:02 +2: <isolated>/app/test/features/schedule_editor_test.dart: create Chat catalog resolves actual native Chat only on create and never uses a Work session\n00:03 +3: <isolated>/app/test/features/schedule_editor_test.dart: create an existing conversation gets the request; a turn without a task fails softly\n00:03 +4: <isolated>/app/test/features/schedule_editor_test.dart: detail 立即运行 sends the instruction into its conversation\n00:03 +5: <isolated>/app/test/features/schedule_editor_test.dart: (tearDownAll)\n00:04 +5: loading <isolated>/app/test/shell/home_tabs_test.dart\n00:06 +5: <isolated>/app/test/shell/home_tabs_test.dart: Chat drawer opens the existing native scheduled-task catalog without navigating to Work\n00:09 +6: <isolated>/app/test/shell/home_tabs_test.dart: 聊天与工作各自右抽屉，切页保留聊天草稿和独立入口\n00:10 +7: <isolated>/app/test/shell/home_tabs_test.dart: 320pt large text drawer filters and panel barrier\n00:11 +8: All tests passed!\n",
+  "production": false,
+  "cost": 0
+}

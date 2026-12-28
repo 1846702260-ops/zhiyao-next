@@ -1,0 +1,117 @@
+{
+  "checks": [
+    {
+      "name": "native schedule consent FIXTURE_CREATE_REJECT 请建立一个定时任务",
+      "ok": true
+    },
+    {
+      "name": "rejected creation never saved",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_CREATE_DELETE 请建立一个两分钟后的定时任务",
+      "ok": true
+    },
+    {
+      "name": "native Chat creates schedule with same-session target",
+      "ok": true
+    },
+    {
+      "name": "native Chat lists exact task",
+      "ok": true
+    },
+    {
+      "name": "native Chat views exact task",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_PAUSE 暂停指定定时任务",
+      "ok": true
+    },
+    {
+      "name": "native Chat pauses task",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_RESUME 恢复指定定时任务",
+      "ok": true
+    },
+    {
+      "name": "native Chat resumes task",
+      "ok": true
+    },
+    {
+      "name": "native Chat deletes task",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_CREATE_LIVE 请十几秒后计算2+3并告诉我",
+      "ok": true
+    },
+    {
+      "name": "appClosed wall-clock due in original native Chat",
+      "ok": true,
+      "detail": {
+        "status": "ended",
+        "count": 1,
+        "lateMs": 73
+      }
+    },
+    {
+      "name": "appClosed actual compatibility tool tried",
+      "ok": true
+    },
+    {
+      "name": "native schedule consent FIXTURE_CREATE_RESTART 请二十秒后计算2+3并告诉我",
+      "ok": true
+    },
+    {
+      "name": "hostRestart wall-clock due in original native Chat",
+      "ok": true,
+      "detail": {
+        "status": "ended",
+        "count": 2,
+        "lateMs": 9656
+      }
+    },
+    {
+      "name": "hostRestart actual compatibility tool tried",
+      "ok": true
+    },
+    {
+      "name": "no duplicate due messages after cold readback",
+      "ok": true
+    },
+    {
+      "name": "appClosed native result and natural reply agree",
+      "ok": true
+    },
+    {
+      "name": "hostRestart native result and natural reply agree",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T19:15:12.405Z",
+  "synthetic": true,
+  "realClock": true,
+  "appClosed": {
+    "nativeScheduleDelivery": true,
+    "compatibilityToolAuthorized": false,
+    "truthfulRefusal": true,
+    "dueResult": "unauthorized",
+    "naturalReport": false,
+    "nativeReceipt": true
+  },
+  "hostRestart": {
+    "nativeScheduleDelivery": true,
+    "compatibilityToolAuthorized": false,
+    "truthfulRefusal": true,
+    "dueResult": "unauthorized",
+    "naturalReport": false,
+    "nativeReceipt": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T19:16:11.843Z",
+  "syntheticModelRequestCount": 23,
+  "successSemantics": "baseline diagnostic assertions only; both scheduled executions were unauthorized, feature did not pass"
+}
