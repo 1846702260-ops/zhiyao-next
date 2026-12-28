@@ -1,3 +1,4 @@
+import { readOwnerPolicy, publicOwnerPolicy, OWNER_POLICY_MODES } from './owner-policy.js';
 import { readFileSync, statfsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -618,12 +619,13 @@ export async function buildGrowth(ctx) {
 
 export async function buildPermissions(ctx) {
   const errors = [];
-  const [caps, catalog, schedule, described, browserProbe] = await Promise.all([
+  const [caps, catalog, schedule, described, browserProbe, ownerPolicy] = await Promise.all([
     bridgeGet(ctx.bridge, '/v1/capabilities', 4000),
     bridgeGet(ctx.bridge, '/v1/zy/catalog', 4000),
     bridgeGet(ctx.bridge, '/v1/zy/schedule', 4000),
     Promise.resolve(selectedSettings(ctx.webCtx, ctx.config.settingsNamespaces)),
     ctx.bridge.get('/v1/browser/screen', { probe: true, timeoutMs: 2000 }).catch((error) => ({ status: 0, error })),
+    readOwnerPolicy(ctx),
   ]);
   if (!caps.ok) errors.push({ source: 'bridge', message: caps.error });
   if (!catalog.ok) errors.push({ source: 'zy-catalog', message: catalog.error });
@@ -672,10 +674,14 @@ export async function buildPermissions(ctx) {
     {
       id: 'unified-policy',
       title: '统一主人开关与全局策略',
-      source: '外部依赖：C 的统一接口（尚未合并）',
-      editable: false,
-      available: false,
-      note: '本插件不新建政策数据库、不写死权限，也不绕过敏感确认；等 C 的接口接入后在同一处配置。',
+      source: 'GET/POST /dsh-go/v1/owner-policy（同一原生主人策略）',
+      editable: ownerPolicy.ok,
+      available: ownerPolicy.ok,
+      action: ownerPolicy.ok ? 'policy.update' : null,
+      value: ownerPolicy.ok ? { ...publicOwnerPolicy(ownerPolicy.policy), modes: [...OWNER_POLICY_MODES] } : null,
+      note: ownerPolicy.ok
+        ? '修改 Chat 能力与浏览器策略，使用原生 revision 写入、回读；私有主人规则保留于原生设置，不下发本后台。标准 Work 的原生权限不受此处开关影响。'
+        : '当前宿主的原生主人策略不可用；不显示或保存虚假开关。',
     },
   ];
   return {

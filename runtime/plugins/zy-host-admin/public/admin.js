@@ -849,6 +849,37 @@ function renderPermissions(envelope) {
         kv([['模式', value.mode], ['启用', String(value.enabled)], ['紧急停止', String(value.emergencyStopped)], ['后台模型', value.growthModelSelection ? `${value.growthModelSelection.provider}/${value.growthModelSelection.model}` : '未配置']]),
         h('div', { class: 'badge-list' }, ...list),
         h('div', { class: 'row end' }, saveBtn)));
+    } else if (group.id === 'unified-policy') {
+      const value = group.value;
+      if (!group.available || !group.editable || !value) {
+        nodes.push(card(group.title, { hint: group.note, source: group.source, badgeNode: badge('unavailable') }, emptyBox('宿主原生主人策略不可用')));
+        continue;
+      }
+      const labels = { search: '搜索', read: '网页读取', weather: '天气', applications: '应用信息', env: '宿主环境', 'memory-search': '记忆查询', research: '调研', 'standard-work': '原生 Work 调度' };
+      const switches = new Map();
+      const checks = value.actions.map((action) => {
+        const input = h('input', { type: 'checkbox', checked: !value.disabled.includes(action) });
+        switches.set(action, input);
+        return h('label', { class: 'check' }, input, h('span', {}, labels[action] ?? action));
+      });
+      const modeNames = { off: '关闭', configured: '宿主预设', custom: '自定义站点', public: '普通公网 HTTPS' };
+      const mode = h('select', { 'aria-label': '浏览器策略' }, ...(value.modes ?? []).map((id) => h('option', { value: id, selected: id === value.mode }, modeNames[id] ?? id)));
+      const sites = h('textarea', { 'aria-label': '自定义 HTTPS 站点', rows: 3, maxlength: 8256, value: value.sites.join('\n'), placeholder: '每行一个 HTTPS origin' });
+      const saveBtn = h('button', { type: 'button', class: 'btn btn-primary' }, '保存主人策略');
+      saveBtn.addEventListener('click', () => {
+        const disabled = [...switches].filter(([, input]) => !input.checked).map(([action]) => action);
+        const origins = [...new Set(sites.value.split(/\r?\n/).map((site) => site.trim()).filter(Boolean))];
+        runAction(saveBtn, 'policy.update', { expectedRevision: value.revision, mode: mode.value, disabled, sites: origins, confirm: true }, {
+          confirmText: '将保存主人能力开关、浏览器范围和自定义 HTTPS 站点。原生宿主会校验、更新并回读实际策略；私有规则保持原样，敏感操作仍需原生授权。',
+          onSuccess: () => loadSection('permissions', { silent: true }),
+        });
+      });
+      nodes.push(card(group.title, { hint: group.note, source: group.source, badgeNode: badge('ok', `rev ${value.revision}`) },
+        h('div', { class: 'badge-list' }, ...checks),
+        h('label', { class: 'stack' }, '浏览器策略', mode),
+        h('label', { class: 'stack' }, '自定义 HTTPS 站点（每行一个 origin）', sites),
+        h('p', { class: 'hint' }, value.browserAvailable ? '宿主浏览器接线可用；保存策略不会立即打开网页。' : '当前宿主浏览器接线不可用；保存策略不代表浏览器已就绪。'),
+        h('div', { class: 'row end' }, saveBtn)));
     } else if (group.id === 'capabilities') {
       const caps = group.value ?? {};
       nodes.push(card(group.title, { hint: '只读；来自桥接与 zy-life 的实际能力报告', badgeNode: badge('ok') },

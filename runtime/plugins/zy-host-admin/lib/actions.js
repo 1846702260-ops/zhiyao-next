@@ -1,3 +1,4 @@
+import { readOwnerPolicy, publicOwnerPolicy, normalizeOwnerPolicyInput, ownerPolicyValue, OWNER_POLICY_PATH } from './owner-policy.js';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import {
@@ -19,6 +20,7 @@ export const ACTIONS = Object.freeze([
   'memory.update',
   'memory.delete',
   'settings.update',
+  'policy.update',
   'backup.create',
   'backup.verify',
   'backup.restore-preflight',
@@ -116,6 +118,7 @@ function safeResult(action, readback = {}) {
     case 'backup.restore-isolated': return { restore: readback.restore };
     case 'memory.update': return { id: readback.entry?.id, verified: readback.verified === true };
     case 'memory.delete': return { id: readback.id, deleted: true, readback: { status: 404 }, verified: readback.verified === true };
+    case 'policy.update': return { revision: readback.revision, verified: readback.verified === true };
     case 'settings.update': return { ns: readback.ns, revision: readback.revision, verified: readback.verified === true };
     case 'task.cancel': return { task: readback.task, cancelRequested: true, verified: readback.verified === true };
     default: return { verified: readback?.verified === true };
@@ -300,6 +303,17 @@ async function reconcileAction(ctx, action, entry) {
       const got = await getScopedTrace(ctx.memos, subject, plan.id);
       if (got.kind === 'not-found') return { kind: 'done', result: { id: plan.id, deleted: true, readback: { status: 404 }, verified: true } };
       if (got.ok && traceVersion(got.trace) === plan.expectedVersion) return { kind: 'retry' };
+      return { kind: 'unknown' };
+    }
+    if (action === 'policy.update') {
+      if (!Number.isSafeInteger(plan.expectedRevision) || !plan.targetHash || !plan.baseHash) return { kind: 'unknown' };
+      const read = await readOwnerPolicy(ctx);
+      if (!read.ok) return { kind: 'unknown' };
+      const hash = valueHash(ownerPolicyValue(read.policy));
+      if (read.policy.revision === plan.expectedRevision + 1 && hash === plan.targetHash) {
+        return { kind: 'done', result: { revision: read.policy.revision, verified: true } };
+      }
+      if (read.policy.revision === plan.expectedRevision && hash === plan.baseHash) return { kind: 'retry' };
       return { kind: 'unknown' };
     }
     if (action === 'settings.update') {
@@ -626,6 +640,35 @@ async function executeAction(ctx, action, body, state) {
       if (valueHash(memoryField(key, readback.trace[key])) !== targetHashes[key]) return fail(502, 'readback-mismatch', `字段 ${key} 回读不一致`);
     }
     return ok({ entry: publicTrace(readback.trace), verified: true });
+  }
+
+  if (action === 'policy.update') {
+    if (body.confirm !== true) return fail(400, 'confirmation-required', '修改主人策略需要明确确认');
+    if (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0) return fail(400, 'invalid-revision', 'expectedRevision 必填');
+    const before = await readOwnerPolicy(ctx);
+    if (!before.ok) return fail(503, 'owner-policy-unavailable', '宿主原生主人策略不可用');
+    if (before.policy.revision !== body.expectedRevision) return fail(409, 'version-conflict', '主人策略已变化，请刷新');
+    let payload;
+    try { payload = normalizeOwnerPolicyInput(body, before.policy); }
+    catch { return fail(400, 'invalid-policy', '主人策略输入无效；仅支持现有能力、浏览器模式和 HTTPS 站点'); }
+    const baseHash = valueHash(ownerPolicyValue(before.policy));
+    const targetHash = valueHash(ownerPolicyValue(payload));
+    if (baseHash === targetHash) return ok({ revision: before.policy.revision, value: publicOwnerPolicy(before.policy), verified: true });
+    await state.setPlan({ expectedRevision: body.expectedRevision, baseHash, targetHash });
+    let nativeResult;
+    try { nativeResult = await ctx.bridge.post(OWNER_POLICY_PATH, payload, { timeoutMs: 8000 }); }
+    catch { return fail(502, 'owner-policy-result-unknown', '原生写入结果未知，请用同一 requestId 核对'); }
+    const readback = await readOwnerPolicy(ctx);
+    if (!readback.ok) return fail(502, 'readback-failed', '主人策略写入后无法回读');
+    const hash = valueHash(ownerPolicyValue(readback.policy));
+    if (nativeResult.status === 200 && readback.policy.revision === body.expectedRevision + 1 && hash === targetHash) {
+      return ok({ revision: readback.policy.revision, value: publicOwnerPolicy(readback.policy), verified: true });
+    }
+    if (nativeResult.status === 409) return fail(409, 'version-conflict', '主人策略已变化，请刷新');
+    if (nativeResult.status === 400 && readback.policy.revision === body.expectedRevision && hash === baseHash) {
+      return fail(400, 'owner-policy-rejected', '原生主人策略拒绝了输入');
+    }
+    return fail(502, 'readback-mismatch', '主人策略实际版本或字段未能确认，请核对原生状态');
   }
 
   if (action === 'settings.update') {

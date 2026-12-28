@@ -63,13 +63,14 @@ DSH Web 同源插件，固定在 B23 `0.3.0-rc.4` 的独立包，入口是 `http
   - `growth`：schedule + feed/ideas/goals/work-links/runs + idea preferences，各列表最近条数有上限。
   - `memory`：默认只回状态/计数；`?list=1&limit&offset&q` 才分页读取，按可信主体 `ownerAgentKind/ownerProfileId` 过滤；`?detail=<id>` 读取单条，外主体/不存在统一 404；元数据带乐观并发 `version`。全局计数来自 `/overview` 并在响应标明口径。
   - `models`：Chat 默认模型、Work 实际模型、后台成长模型/状态/预算/授权、用量与账本。
-  - `permissions`：`schemaVersion:1`；`settings` 分组只发 allowlist 命名空间的脱敏值和解码后的可编辑字段；`background` 展示/修改 approvals；`capabilities` 只读；`unified-policy` 明确标注待 C 接入。
+  - `permissions`：`schemaVersion:1`；`settings` 分组只发 allowlist 命名空间的脱敏值和解码后的可编辑字段；`background` 展示/修改 approvals；`capabilities` 只读；`unified-policy` 展示原生主人策略版本与真实能力开关/浏览器模式（原生接口缺失时诚实显示不可用）。
   - `backup`：类别摘要、最近备份、最近审计与说明；记忆类别只展示当前可信主体状态。
 - `POST /zy-admin/api/actions`：`{action, requestId, ...}`；动作 allowlist：
   - `growth.set-mode`、`growth.set-approvals`、`growth.set-model`、`growth.set-budget`、`growth.emergency-stop`、`growth.resume`（均走原生 `/dsh-go/v1/zy/schedule` + 回读；模型切换沿用原生清除付费/未知费用授权的语义）
   - `task.cancel`（原生 `sessionController.cancel`，轮询原生任务至终态；未到终态返回 502 并保留可核对记录）
   - `memory.update`、`memory.delete`（先按可信主体读取并校验版本，再写/删和读回；外主体/无主体拒绝）
   - `settings.update`（原生 `settings.update` + revision + 回读，仅 allowlist ns）
+  - `policy.update`（同一原生主人策略 `GET/POST /dsh-go/v1/owner-policy`、expectedRevision CAS、明确确认 + 原生回读；仅编辑能力开关、浏览器模式和 HTTPS origin，私有规则在宿主保留，不下发管理后台或写入审计账本）
   - `backup.create`、`backup.verify`、`backup.restore-preflight`、`backup.restore-isolated`
 - `GET /zy-admin/api/backups/<id>/download`：流式 tar.gz 下载（先流式校验；仅 owner 显式点击）。
 - `GET /zy-admin/api/audit`：最近 30 条操作审计（只有 actor/action/time/result/code，无正文/凭据）。
@@ -105,7 +106,7 @@ DSH Web 同源插件，固定在 B23 `0.3.0-rc.4` 的独立包，入口是 `http
 ```bash
 cd runtime/plugins/zy-host-admin
 for f in lib/*.js public/admin.js e2e/acceptance.mjs e2e/review-checks.mjs e2e/fixtures/*.mjs; do node --check "$f" || exit 1; done
-node --test test/*.test.mjs        # 20/20
+node --test test/*.test.mjs        # 包含原20项及统一主人策略新增回归
 ```
 
 真实浏览器验收（隔离 rc.4 宿主，不碰 3081/3080）：
@@ -163,7 +164,7 @@ Chromium 需要可写 `HOME`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME`（脚本在临�
 
 ## C / D 后续接口整合
 
-- 权限组 schema 已留 `unified-policy` 分组（当前 `available:false` + 说明），C 提供统一主人开关/策略版本后，在 `sections.js#buildPermissions` 填入该组 `value` 与一个 allowlist 动作（同 `settings.update`：expected revision + 原生调用 + 回读）；不新建政策库、不在前端写死权限。
+- 统合集成后，权限组 `unified-policy` 复用 C/D 的真实原生 owner-policy API；关闭、宿主预设、自定义 HTTPS 站点、普通公网 mode 及原生返回的 Chat 能力开关都经 `policy.update` 的明确确认、expected revision、原生调用和回读。现有持久账本仅保存摘要和安全回执；不读写第二政策库、不在前端写死权限、不展示或修改私有主人规则。原生规则通过实际已有主人设置管理。
 - 后台模型与预算已直接接 `PUT /dsh-go/v1/zy/schedule`（原生校验/状态回读，不新增授权机制）；D 的自主步骤接口如进入 bridge capabilities，会在能力区动态展示；未合并时不显示假开关。新动作接入 `lib/actions.js` 的 `ACTIONS` allowlist + 校验/幂等/回读即可。
 - 本包不修改共享 `runtime/bridge` 逻辑；若后续需要额外 host adapter，独立文件 + 最后接线单独提交。
 
