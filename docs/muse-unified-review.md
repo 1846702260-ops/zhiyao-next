@@ -1,5 +1,6 @@
 # EC0.15 后续统一开发候选 · 2026-12-28
 
+> 本文保留首次整合的回归记录。发行版本与补丁以 [rc.4 补充验收](rc4-review.md) 为准。
 [任务 8134051370](https://github.com/1846702260-ops/zhiyao-workspace/issues/133#issuecomment-8134051370) · zhiyao-next 的 codex/muse-unified-review。独立 worktree，代码检查点 f66e6089ed27801c67fae31f3eeab2bc9508279f。最终含报告的 SHA 和远端核验随 #133 回执提供。尚未发行。
 
 ## 可回退的合并路径
