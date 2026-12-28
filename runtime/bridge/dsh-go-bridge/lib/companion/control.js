@@ -82,6 +82,16 @@ export function weatherAnswer({city,celsius,wmo}) {
   return city+'目前'+conditions.get(wmo)+'，气温 '+celsius+'℃。'+(wmo>=51?'出门建议带伞。':'');
 }
 
+export function searchDestination(origin,value) {
+  if (typeof value!=='string' || !origin.urls.has(value) || origin.targetUrls?.length ||
+      origin.revokedReference || origin.expiredReference || origin.consumedReference ||
+      origin.ambiguousTargets?.length || origin.ledger.some(item=>item.visibility!=='public') ||
+      credential.test(value) || !URL.canParse(value)) return;
+  const url=new URL(value);
+  if (url.protocol==='https:' && !url.username && !url.password && !url.port &&
+      !url.search && !url.hash && !value.includes('?') && !value.includes('#')) return value;
+}
+
 export function brief(args,owner='') {
   const fields = [['目标', args.objective], ['必要背景', args.context ?? ''], ['交付要求', args.criteria]];
   for (const [label, value] of fields) {
@@ -421,15 +431,16 @@ export function createControl(getRoutes, controlOptions = {}) {
         if (!reserve) return JSON.stringify({ok:false, kind:'unauthorized', message:'宿主未配置委派授权服务（未接通），未提交委派（非额度耗尽）。'});
         if (args.action==='standard-work') {
           const usingBrowser=Array.isArray(args.steps)&&args.steps.some(s=>s?.proof==='browser');
-          if(usingBrowser)origin.requiresBrowser=true;
-          if(origin.requiresBrowser&&!usingBrowser)return '浏览器操作必须保留受控计划。';
+          // A delegated live browser interaction needs a viewer-capable route.
+          // Do not treat mentions in ordinary coding/discussion tasks as an interaction.
+          const liveView=/(?:使用|用|通过|在|启动|打开)(?:真实|可视化|受控)?浏览器(?:中|里)?(?:打开|访问|查看|浏览|登录|操作|展示)|(?:展示|给我看|让我看)(?:一下)?(?:实时|真实)?浏览器画面|(?:open|visit|navigate).{0,64}in (?:a |the )?(?:live )?browser/iu;
+          const requested=text=>String(text??'').split(/[，。；,;\n]/u).some(part=>
+            !/(?:不用|不要|不必|禁止|无需|别)(?:再)?(?:使用|用|打开)?浏览器/u.test(part) && liveView.test(part));
+          if(usingBrowser || requested(origin.text) || requested(args.criteria))origin.requiresBrowser=true;
+          if(origin.requiresBrowser&&!usingBrowser)return JSON.stringify({ok:false,kind:'browser_plan_required',
+            message:'尚未派活。实时浏览必须使用 standard-work 并提供 steps，每步 proof=browser。没有网址时先 search，选本轮 HTTPS 原文链接填入 url，目标保留主人原话。不可改用普通 Work。'});
           // A search result is a read-only destination, not additional authority.
-          let selected;
-          if(usingBrowser && !origin.targetUrls?.length && args.url && origin.urls.has(args.url) &&
-              !origin.ledger.some(item=>item.visibility!=='public') && !credential.test(args.url) && URL.canParse(args.url)){
-            const u=new URL(args.url);
-            if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash)selected=args.url;
-          }
+          const selected=usingBrowser && enabled('search') && searchDestination(origin,args.url);
           const intentArgs={...args};
           if(selected)delete intentArgs.url;
           const denied=workIntent(intentArgs,origin);
@@ -437,8 +448,12 @@ export function createControl(getRoutes, controlOptions = {}) {
           const requestId=createHash('sha256').update(origin.id+':standard-work').digest('hex');
           const {plan,error}=validatePlan(args,selected?{...origin,targetUrls:[selected]}:origin,budget);
           if(error) return JSON.stringify({ok:false,kind:'invalid_plan',message:error});
-          if(plan?.steps.some(s=>s.proof==='browser')&&!routes.browser?.supports(plan.urls))
-            return JSON.stringify({ok:false,kind:'browser_unavailable',message:'宿主未启用此站点，不能改用普通 Work 绕过。'});
+          if(usingBrowser && plan && !routes.browser?.supports(plan.urls)){
+            const reason=!routes.browser?'当前宿主未配置受控浏览器服务':
+              routes.browser.enabled===false?'主人已关闭受控浏览器':'当前浏览器策略未允许此站点';
+            return JSON.stringify({ok:false,kind:'browser_unavailable',
+              message:reason+'，无法展示实时画面。不能改用普通 Work 绕过。若任务还需要公开资料且已授权，可继续用 read 核实并注明来源。'});
+          }
           if(usingBrowser && plan)plan.browserRevision=routes.browser?.revision??0;
           // Delegate a complete sentence only when earlier questions were handled here. For a
           // short continuation ("打开"), the bounded owner context that grounds the objective is

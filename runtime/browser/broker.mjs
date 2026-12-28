@@ -120,7 +120,7 @@ export function manager(config){
       if(next.revision<=policy.revision)return;
       policy={mode:next.mode,sites:[...next.sites],revision:next.revision};
       // end() publishes a terminal epoch synchronously, invalidating tickets and leases.
-      if(active)void this.close(active.scope.taskId,'stopped');
+      if(active)void this.close(active.scope.taskId,active.viewTimer?'completed':'stopped');
     },
     supports(urls){
       return this.enabled&&urls.length>0&&urls.every(value=>{

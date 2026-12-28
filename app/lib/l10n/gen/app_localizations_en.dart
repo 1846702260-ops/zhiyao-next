@@ -14071,6 +14071,21 @@ class L10nEn extends L10n {
   String get featuresOwnerFailure => 'Check site format and connection, or update this host.';
 
   @override
+  String get featuresPetInbox => 'Inbox';
+
+  @override
+  String get featuresPetReadAll => 'Mark all as read';
+
+  @override
+  String get featuresPetEmpty => 'Work messages from the last 7 days appear here';
+
+  @override
+  String get featuresPetRead => 'No unread messages';
+
+  @override
+  String get featuresPetOpen => 'Open conversation';
+
+  @override
   String get feelSection => 'Sounds & haptics';
 
   @override

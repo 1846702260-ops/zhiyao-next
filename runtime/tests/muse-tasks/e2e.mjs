@@ -57,7 +57,9 @@ if(process.env.MUSE_BROWSER_TEST==='1'){
   const {createServer}=await import('node:http');
   fixture=createServer((req,res)=>{
     res.setHeader('content-type','text/html;charset=UTF-8');
-    if(process.env.MUSE_VIEWER_TEST&&req.url==='/')return res.end(`<input autofocus type=password onkeydown="if(event.key==='Enter' && this.value==='abc')location.href='/ready'">`);
+    if(process.env.MUSE_VIEWER_TEST&&req.url==='/')return res.end(`<meta charset="utf-8"><title>星河 · 隔离测试</title>
+      <style>body{font:28px sans-serif;background:#edf2fa;color:#182743;margin:8%}main{background:white;border-radius:30px;padding:6%}input{display:block;font:inherit;border-radius:10px;margin-top:24px}</style>
+      <main>星河 · 隔离测试<h1>查看用量</h1>请接管浏览器并输入测试口令<input autofocus type=password onkeydown="if(event.key==='Enter' && this.value==='abc')location.href='/ready'"></main>`);
     res.end(`<button onclick="this.outerHTML='用量 37GB，更新于 10:15'">查看用量</button>`);
   });
   await new Promise(ok=>fixture.listen(0,'127.0.0.1',ok));
@@ -293,7 +295,12 @@ try {
             epoch:held.browser.controlEpoch,browserId:held.browser.browserId});
           check('viewer remains available after receipt',held.browser.state==='agent'&&(await command('ticket')).body.input===false);
           check('completed Work grants no input',(await command('take')).status===409);
-          check('close without cancelling Work',(await command('stop')).body.state.state==='completed');
+          if(process.env.MUSE_POLICY_TEST){
+            const route='/dsh-go/v1/owner-policy';
+            const settings=(await api.get(route)).body;
+            check('revoke held browser via owner settings',(await api.post(route,{...settings,mode:'off'})).status===200);
+            check('closed browser rejects previous epoch',(await command('ticket')).status!==200);
+          }else check('close without cancelling Work',(await command('stop')).body.state.state==='completed');
           await waitFor(async()=> (await rows())[0].browser.state==='completed','release',4000);
         }
         const [task]=await rows();

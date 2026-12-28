@@ -923,5 +923,10 @@
   "featuresOwnerResearch": "只读研究",
   "featuresOwnerWork": "派给工作页",
   "featuresOwnerAccess": "聊天工具",
-  "featuresOwnerFailure": "请检查站点格式和连接，或升级当前主机。"
+  "featuresOwnerFailure": "请检查站点格式和连接，或升级当前主机。",
+  "featuresPetInbox": "收件箱",
+  "featuresPetReadAll": "全部已读",
+  "featuresPetEmpty": "最近 7 天的工作消息会显示在这里",
+  "featuresPetRead": "没有未读消息",
+  "featuresPetOpen": "打开会话"
 }

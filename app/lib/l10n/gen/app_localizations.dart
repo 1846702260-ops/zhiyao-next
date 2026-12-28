@@ -24702,6 +24702,36 @@ abstract class L10n {
   /// **'请检查站点格式和连接，或升级当前主机。'**
   String get featuresOwnerFailure;
 
+  /// No description provided for @featuresPetInbox.
+  ///
+  /// In zh, this message translates to:
+  /// **'收件箱'**
+  String get featuresPetInbox;
+
+  /// No description provided for @featuresPetReadAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部已读'**
+  String get featuresPetReadAll;
+
+  /// No description provided for @featuresPetEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近 7 天的工作消息会显示在这里'**
+  String get featuresPetEmpty;
+
+  /// No description provided for @featuresPetRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有未读消息'**
+  String get featuresPetRead;
+
+  /// No description provided for @featuresPetOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开会话'**
+  String get featuresPetOpen;
+
   /// No description provided for @feelSection.
   ///
   /// In zh, this message translates to:

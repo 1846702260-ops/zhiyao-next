@@ -201,7 +201,12 @@ export function authorize(origin,args) {
     // Only authorization-scoped owner text (current + explicitly continued owner context).
     const corpus=typeof origin.authText==='string' && origin.authText ? origin.authText
       : (typeof origin.ownerCorpus==='string' && origin.ownerCorpus ? origin.ownerCorpus : owner);
-    const grounded = owner.includes(query)||owner.replace(/的/g,'').includes(query)||
+    // Public search phrases may omit punctuation and connective verbs. Do not
+    // join arbitrary spans, separate messages or private tool results.
+    const compact=s=>s.replace(/[ \t]+/g,'').replace(/[，,](?:请)?(?:查看|查询|打开|浏览|查阅|阅读)/gu,'');
+    const publicPhrase=!restricted && !credential.test(owner) && typeof query==='string' &&
+      compact(owner).includes(query.replace(/[ \t]+/g,''));
+    const grounded = publicPhrase || owner.includes(query)||owner.replace(/的/g,'').includes(query)||
       corpus.includes(query)||corpus.replace(/的/g,'').includes(query);
     if (!query || credential.test(query) || !grounded ||
         (restricted && !purpose(origin,args) && !origin.hot)) return denied('private_context');

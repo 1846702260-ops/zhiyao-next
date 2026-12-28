@@ -397,5 +397,10 @@
   "featuresOwnerResearch": "Read-only research",
   "featuresOwnerWork": "Delegate to Work",
   "featuresOwnerAccess": "Chat tools",
-  "featuresOwnerFailure": "Check site format and connection, or update this host."
+  "featuresOwnerFailure": "Check site format and connection, or update this host.",
+  "featuresPetInbox": "Inbox",
+  "featuresPetReadAll": "Mark all as read",
+  "featuresPetEmpty": "Work messages from the last 7 days appear here",
+  "featuresPetRead": "No unread messages",
+  "featuresPetOpen": "Open conversation"
 }

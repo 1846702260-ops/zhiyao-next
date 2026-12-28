@@ -7,7 +7,8 @@ import '../../pets/pet_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/drawer_view_state.dart';
 import '../../state/work_session_source_state.dart';
-import '../companion/companion_notices_page.dart';
+import '../../state/pet_inbox.dart';
+import 'pet_inbox_page.dart';
 import '../companion/companion_persona_page.dart';
 import '../companion/companion_tasks_page.dart';
 import '../companion/muse_tasks.dart';
@@ -37,7 +38,7 @@ class _PetHubState extends ConsumerState<PetHub> {
       l.companionTasksTitle,
       l.hubTabFiles,
       l.companionMenuPersona,
-      l.companionNotices,
+      l.featuresPetInbox,
     ];
     const icons = [
       Icons.format_list_bulleted,
@@ -85,7 +86,14 @@ class _PetHubState extends ConsumerState<PetHub> {
                           isSelected: tab == i,
                           style: IconButton.styleFrom(backgroundColor: tab == i ? colors.secondaryContainer : null),
                           onPressed: () => setState(() => tab = i),
-                          icon: Icon(icons[i], size: 21),
+                          icon: i == 4
+                              ? Badge(
+                                  isLabelVisible: ref.watch(
+                                    hostInboxProvider.select((items) => items.any((e) => e.unread)),
+                                  ),
+                                  child: Icon(icons[i], size: 21),
+                                )
+                              : Icon(icons[i], size: 21),
                         ),
                       ),
                   ],
@@ -112,7 +120,7 @@ class _PetHubState extends ConsumerState<PetHub> {
                       ),
                   ],
                 ),
-                4 => const CompanionNoticesPage(),
+                4 => const PetInboxPage(),
                 _ => AssignedSessions(key: ValueKey(tab), files: tab == 2),
               },
             ),

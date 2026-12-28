@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createControl,brief} from '../bridge/dsh-go-bridge/lib/companion/control.js';
+import {createControl,brief,searchDestination} from '../bridge/dsh-go-bridge/lib/companion/control.js';
 import {readPublic,lookup} from '../bridge/dsh-go-bridge/lib/companion/control-web.js';
 import {reviewReply,workIntent} from '../bridge/dsh-go-bridge/lib/companion/control-work.js';
 
@@ -374,5 +374,54 @@ test('literal file copies require native comparison and a later destination read
       assert.equal(verdict(structuredClone(plan),paired).ok,false);
     }
     assert.equal(verdict(plan,check).ok,ok);
+  }
+});
+
+test('browser discovery retains only this turn’s public results and cannot revive old targets',()=>{
+  const url='https://docs.example.org/manual/';
+  const origin={urls:new Set([url]),ledger:[{visibility:'public'}]};
+  assert.equal(searchDestination(origin,url),url);
+  for(const change of [{targetUrls:['https://example.org/']},{revokedReference:true},
+    {expiredReference:true},{consumedReference:true},{ambiguousTargets:[url]},
+    {ledger:[{visibility:'private-memory'}]},{ledger:[{visibility:'local-read'}]}])
+    assert.equal(searchDestination({...origin,...change},url),undefined);
+  assert.equal(searchDestination(origin,url+'other'),undefined);
+  for(const value of [url+'?private',url+'#id','https://someone@docs.example.org/','http://docs.example.org/']){
+    assert.equal(searchDestination({...origin,urls:new Set([value])},value),undefined);
+  }
+});
+
+test('live browser cannot silently fall back to an ordinary Work session',async()=>{
+  let sent=0;
+  const c=client({standardWork:async()=>{sent++;return 'ok'}});
+  const objective='请用浏览器打开官方产品文档，展示实时浏览器画面';
+  c.claim(objective);
+  const work={action:'standard-work',operation:'workspace',objective,criteria:'查看版本与标题'};
+  assert.equal(JSON.parse(await c.run(work)).kind,'browser_plan_required');
+  assert.equal(sent,0);
+  c.claim('请修改浏览器组件的布局');
+  assert.equal(await c.run({...work,objective:'请修改浏览器组件的布局',criteria:'核对组件宽度'}),'ok');
+  assert.equal(sent,1);
+});
+
+test('public search can drop a connective without joining private or unrelated spans',async()=>{
+  const c=client();
+  c.claim('打开语言规范，查看中文版首页');
+  const search=async query=>JSON.parse(await c.run({action:'search',query}));
+  assert.equal((await search('语言规范 中文版')).kind,'unauthorized'); // reached disabled provider
+  assert.equal((await search('语言规范 外部')).kind,'private_context');
+  c.claim('打开语言规范，我的私人笔记，查看中文版首页');
+  assert.equal((await search('语言规范 中文版')).kind,'private_context');
+});
+
+test('missing service, disabled browser and denied site are separate failures',async()=>{
+  for(const [browser,why] of [[undefined,/未配置/],[{enabled:false,supports:()=>false},/已关闭/],[{supports:()=>false},/未允许/]]){
+    const c=client({browser,standardWork:()=>assert.fail('no Work fallback')});
+    const objective='用浏览器打开 https://example.org/ 查看页面';
+    c.claim(objective);
+    const r=JSON.parse(await c.run({action:'standard-work',operation:'workspace',objective,criteria:'查看标题',
+      steps:[{goal:'查看页面',expect:'标题',proof:'browser'}]}));
+    assert.equal(r.kind,'browser_unavailable');
+    assert.match(r.message,why);
   }
 });

@@ -13418,6 +13418,21 @@ class L10nZh extends L10n {
   String get featuresOwnerFailure => '请检查站点格式和连接，或升级当前主机。';
 
   @override
+  String get featuresPetInbox => '收件箱';
+
+  @override
+  String get featuresPetReadAll => '全部已读';
+
+  @override
+  String get featuresPetEmpty => '最近 7 天的工作消息会显示在这里';
+
+  @override
+  String get featuresPetRead => '没有未读消息';
+
+  @override
+  String get featuresPetOpen => '打开会话';
+
+  @override
   String get feelSection => '声音与触感';
 
   @override
