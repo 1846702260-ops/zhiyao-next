@@ -63,10 +63,13 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
       // Ideas autonomous discovery is opt-in and off by default (does not inherit feed mode).
       // refreshMinutes is an explicit independent wake condition after unchanged inputs.
       ideas: { enabled: false, refreshMinutes: 360 },
+      // Goal autonomy scheduler opt-in (independent of feed/ideas; off by default).
+      goals: { enabled: false, lastGoalId: null },
       lastRunKind: null,
       kinds: {
         feed: { lastRunAt: null, lastResult: null },
         ideas: { lastRunAt: null, lastResult: null },
+        goals: { lastRunAt: null, lastResult: null },
       },
       nextRunAt: null,
       lastRunAt: null,
@@ -97,9 +100,11 @@ function normalizeDoc(raw, { owner, now }) {
   doc.schedule.approvals = { ...base.schedule.approvals, ...(raw.schedule?.approvals ?? {}) };
   doc.schedule.runsToday = { ...base.schedule.runsToday, ...(raw.schedule?.runsToday ?? {}) };
   doc.schedule.ideas = { enabled: false, refreshMinutes: 360, ...(raw.schedule?.ideas ?? {}) };
+  doc.schedule.goals = { enabled: false, lastGoalId: null, ...(raw.schedule?.goals ?? {}) };
   doc.schedule.kinds = {
     feed: { lastRunAt: null, lastResult: null, ...(raw.schedule?.kinds?.feed ?? {}) },
     ideas: { lastRunAt: null, lastResult: null, ...(raw.schedule?.kinds?.ideas ?? {}) },
+    goals: { lastRunAt: null, lastResult: null, ...(raw.schedule?.kinds?.goals ?? {}) },
   };
   doc.schedule.lastRunKind = raw.schedule?.lastRunKind ?? null;
   doc.ideaPreferences = { ...base.ideaPreferences, ...(raw.ideaPreferences ?? {}) };

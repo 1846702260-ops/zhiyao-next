@@ -74,6 +74,7 @@ Map<String, dynamic> sampleGoal({
   int evidenceCount = 1,
   String? latestEvidence = '已完成第一次 5 公里',
   String? workTaskId,
+  Map<String, dynamic>? autonomy,
 }) => {
   'id': id,
   'title': title,
@@ -84,6 +85,7 @@ Map<String, dynamic> sampleGoal({
   'nextStep': nextStep,
   'important': important,
   'source': {'kind': sourceKind},
+  'autonomy': ?autonomy,
   'evidence': [
     if (latestEvidence != null)
       {'id': 'ev-1', 'kind': 'owner', 'text': latestEvidence, 'at': '2026-12-26T01:10:00.000Z'},
@@ -258,6 +260,7 @@ class FakeZyHost {
           'goals',
           'goals-evidence',
           'goals-to-work',
+          'goals-autonomy',
           'schedule',
         ],
         'media': {'supported': false},
@@ -539,6 +542,73 @@ class FakeZyHost {
       );
       goals.insert(0, goal);
       return _json(request, 201, {'v': 1, 'goal': goal, 'deduplicated': false});
+    }
+    final autonomyMatch = RegExp(r'^/goals/([^/]+)/autonomy$').firstMatch(sub);
+    if (autonomyMatch != null && method == 'POST') {
+      final id = Uri.decodeComponent(autonomyMatch.group(1)!);
+      final index = goals.indexWhere((goal) => goal['id'] == id);
+      if (index < 0) {
+        return _json(request, 404, {
+          'v': 1,
+          'error': {'code': 'zy/not-found', 'message': '目标不存在'},
+        });
+      }
+      final goal = goals[index];
+      final current = Map<String, dynamic>.from(
+        goal['autonomy'] is Map ? goal['autonomy'] as Map : const <String, dynamic>{},
+      );
+      final version = current['policyVersion'] is int ? current['policyVersion'] as int : 0;
+      final expected = body?['expectedPolicyVersion'];
+      if (expected is int && expected != version) {
+        return _json(request, 409, {
+          'v': 1,
+          'error': {'code': 'zy/goal-policy-stale', 'message': '目标自主策略版本已变化，请刷新后再操作'},
+        });
+      }
+      final action = '${body?['action'] ?? ''}';
+      final autonomy = <String, dynamic>{
+        ...current,
+        'protocol': 'zy-goal-autonomy/1',
+        'enabled': current['enabled'] == true,
+        'autoComplete': current['autoComplete'] == true,
+        'policyVersion': version + 1,
+        'steps': current['steps'] is List ? current['steps'] : <dynamic>[],
+      };
+      switch (action) {
+        case 'enable':
+          autonomy['enabled'] = true;
+          autonomy['autoComplete'] = body?['autoComplete'] == true;
+          autonomy['state'] = 'idle';
+          autonomy['blockedReason'] = null;
+        case 'pause':
+          autonomy['state'] = 'paused';
+          autonomy['blockedReason'] = 'owner-paused';
+        case 'resume':
+          autonomy['state'] = 'idle';
+          autonomy['blockedReason'] = null;
+        case 'disable':
+          autonomy['enabled'] = false;
+          autonomy['autoComplete'] = false;
+          autonomy['state'] = 'disabled';
+          autonomy['blockedReason'] = 'owner-disabled';
+        case 'revoke':
+          autonomy['enabled'] = false;
+          autonomy['autoComplete'] = false;
+          autonomy['state'] = 'revoked';
+          autonomy['blockedReason'] = 'owner-revoked';
+        default:
+          return _json(request, 400, {
+            'v': 1,
+            'error': {'code': 'zy/invalid', 'message': 'action 必须是 enable/disable/pause/resume/revoke'},
+          });
+      }
+      goal['autonomy'] = autonomy;
+      return _json(request, 200, {
+        'v': 1,
+        'goal': goal,
+        'autonomy': autonomy,
+        'cancellations': <dynamic>[],
+      });
     }
     final goalMatch = RegExp(r'^/goals/([^/]+)/(pause|resume|complete)$').firstMatch(sub);
     if (goalMatch != null && method == 'POST') {

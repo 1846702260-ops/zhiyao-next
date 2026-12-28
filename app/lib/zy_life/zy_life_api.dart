@@ -417,6 +417,11 @@ class ZyGoal {
     this.workTaskId,
     this.workStatus,
     this.completedAt,
+    this.autonomyEnabled = false,
+    this.autonomyState = 'disabled',
+    this.autoComplete = false,
+    this.autonomyPolicyVersion = 0,
+    this.autonomyBlockedReason,
   });
 
   final List<String> targetUrls;
@@ -441,6 +446,17 @@ class ZyGoal {
   final String? workTaskId;
   final String? workStatus;
   final DateTime? completedAt;
+
+  /// 自主推进授权是否开启（宿主 `goal.autonomy.enabled`）。
+  final bool autonomyEnabled;
+
+  /// disabled | idle | planning | running | waiting | blocked | paused | needs_owner | revoked | completed
+  final String autonomyState;
+
+  /// 主人是否允许“全部步骤原生核验后自动完成普通目标”（重要目标始终等主人确认）。
+  final bool autoComplete;
+  final int autonomyPolicyVersion;
+  final String? autonomyBlockedReason;
 
   static ZyGoal? tryParse(Object? raw) {
     final m = _map(raw);
@@ -469,6 +485,8 @@ class ZyGoal {
     final binding = _map(m['proposalBinding']);
     final targets = binding?['targetUrls'];
     final version = binding?['proposalVersion'];
+    final autonomy = _map(m['autonomy']);
+    final policyVersion = autonomy?['policyVersion'];
     return ZyGoal(
       targetUrls: targets is List ? targets.whereType<String>().toList() : const [],
       proposalVersion: version is int ? version : null,
@@ -486,6 +504,11 @@ class ZyGoal {
       workTaskId: workTaskId,
       workStatus: workStatus,
       completedAt: _time(m['completedAt']),
+      autonomyEnabled: autonomy?['enabled'] == true,
+      autonomyState: _textOrNull(autonomy?['state']) ?? 'disabled',
+      autoComplete: autonomy?['autoComplete'] == true,
+      autonomyPolicyVersion: policyVersion is num ? policyVersion.round() : 0,
+      autonomyBlockedReason: _textOrNull(autonomy?['blockedReason']),
     );
   }
 }
@@ -960,6 +983,27 @@ class ZyLifeApi {
   Future<ZyGoal> goalAction(String goalId, String action) async {
     final payload = action == 'complete' ? const {'actor': 'owner'} : const <String, Object?>{};
     final data = await _request('POST', '/goals/${Uri.encodeComponent(goalId)}/$action', body: payload);
+    final goal = ZyGoal.tryParse(data['goal']);
+    if (goal == null) throw const FormatException('zy-life: bad goal');
+    return goal;
+  }
+
+  /// 主人对目标自主推进策略的操作：enable | pause | resume | disable | revoke。
+  Future<ZyGoal> updateGoalAutonomy(
+    String goalId, {
+    required String action,
+    bool? autoComplete,
+    int? expectedPolicyVersion,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/goals/${Uri.encodeComponent(goalId)}/autonomy',
+      body: {
+        'action': action,
+        'autoComplete': ?autoComplete,
+        'expectedPolicyVersion': ?expectedPolicyVersion,
+      },
+    );
     final goal = ZyGoal.tryParse(data['goal']);
     if (goal == null) throw const FormatException('zy-life: bad goal');
     return goal;

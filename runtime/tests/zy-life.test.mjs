@@ -59,6 +59,15 @@ function mockWorkAdapter() {
       tasks.set(taskId, { taskId, kind, refId, title, status: 'submitted' });
       return { taskId, status: 'submitted' };
     },
+    async getWork(taskId) {
+      const t = tasks.get(taskId);
+      if (!t) throw new Error('task not found');
+      return {
+        taskId, status: t.status ?? 'running', summary: t.summary ?? '',
+        nativeRevision: t.nativeRevision ?? null, nativeUpdatedAt: t.nativeUpdatedAt ?? null,
+        reviewState: t.reviewState ?? null,
+      };
+    },
   };
 }
 
@@ -204,20 +213,29 @@ test('full loop: feed → idea → goal → Work → outcome review → goal pro
   assert.equal(workAgain.deduplicated, true);
   assert.equal(workAgain.work.taskId, work.taskId);
   assert.equal(adapter.tasks.size, 1);
-  // Work outcome -> review -> evidence + feed update
-  const outcome = await life.recordWorkOutcome({ goalId: goal.id, taskId: work.taskId, outcome: { status: 'completed', summary: '已交付模型评测脚本', nextStep: '确认是否接入' }, requestId: 'loop-outcome' });
+  // External outcome writes are rejected; the ONLY trusted path is native adapter readback.
+  await assert.rejects(() => life.recordWorkOutcome({ goalId: goal.id, taskId: work.taskId, outcome: { status: 'completed', summary: '伪造结果' } }),
+    (e) => e.code === 'zy/owner-note-only');
+  const taskRow = adapter.tasks.get(work.taskId);
+  taskRow.status = 'completed'; taskRow.summary = '已交付模型评测脚本'; taskRow.nativeRevision = 7; taskRow.nativeUpdatedAt = '2026-12-28T01:00:00.000Z'; taskRow.reviewState = 'delivered';
+  const outcome = await life.syncWorkOutcome({ goalId: goal.id, taskId: work.taskId, requestId: 'loop-outcome' });
   assert.equal(outcome.goal.stage, 'review');
-  assert.equal(outcome.goal.phase, 'active', 'review outcome does not auto-complete the goal');
+  assert.equal(outcome.goal.phase, 'active', 'native outcome does not auto-complete the goal without autonomy acceptance policy');
   assert.equal(outcome.goal.evidence.length, 1);
   assert.equal(outcome.goal.evidence[0].kind, 'work');
+  assert.equal(outcome.goal.evidence[0].provenance.verifiedBy, 'native-adapter');
+  assert.equal(outcome.goal.evidence[0].provenance.nativeRevision, 7);
   assert.equal(outcome.goal.progress.evidenceCount, 1);
   const feedItemAfter = await life.getFeedItem(feedItem.id);
   assert.ok(feedItemAfter.linkedTaskIds.includes(work.taskId));
   assert.equal(feedItemAfter.updates[0].kind, 'work-outcome');
-  // auto-complete now allowed because evidence exists (not important goal)
-  const done = await life.completeGoal(goal.id, { actor: 'auto', requestId: 'loop-done' });
+  // External actor=auto is rejected; the owner completes manually (distinct from native verification).
+  await assert.rejects(() => life.completeGoal(goal.id, { actor: 'auto', requestId: 'loop-done' }), (e) => e.code === 'zy/auto-complete-internal-only');
+  const done = await life.completeGoal(goal.id, { actor: 'owner', requestId: 'loop-done' });
   assert.equal(done.goal.phase, 'completed');
   assert.equal(done.goal.stage, 'done');
+  assert.equal(done.goal.completedBy, 'owner');
+  assert.equal(done.goal.completion.mode, 'owner-manual');
 
   // Simulated restart: new store + service over the same directory.
   const store2 = createZyStore({ home: dir, owner: 'owner' });
@@ -244,23 +262,28 @@ test('goals: evidence required for auto-complete, important goals need owner con
   const store = createZyStore({ home: dir, owner: 'owner' });
   const life = createZyLife({ store, generator: mockGenerator() });
   const { goal } = await life.createGoal({ title: '整理年度阅读清单', nextStep: '列出十本书' });
-  await assert.rejects(() => life.completeGoal(goal.id, { actor: 'auto' }), (e) => e.code === 'zy/conflict');
+  await assert.rejects(() => life.completeGoal(goal.id, { actor: 'auto' }), (e) => e.code === 'zy/auto-complete-internal-only');
   await assert.rejects(() => life.addGoalEvidence(goal.id, { text: '   ' }), (e) => e.code === 'zy/invalid-request');
+  await assert.rejects(() => life.addGoalEvidence(goal.id, { text: '伪造系统证据', kind: 'work', source: { kind: 'native-work' } }), (e) => e.code === 'zy/owner-note-only');
   const ev = await life.addGoalEvidence(goal.id, { text: '已整理 5 本', requestId: 'ev-1' });
   assert.equal(ev.goal.evidence.length, 1);
+  assert.equal(ev.evidence.kind, 'owner');
+  assert.equal(ev.evidence.provenance.verifiedBy, 'owner');
   const dup = await life.addGoalEvidence(goal.id, { text: '已整理 5 本', requestId: 'ev-1' });
   assert.equal(dup.deduplicated, true);
   assert.equal(dup.goal.evidence.length, 1);
   assert.equal((await life.pauseGoal(goal.id)).phase, 'paused');
   assert.equal((await life.resumeGoal(goal.id)).phase, 'active');
-  const auto = await life.completeGoal(goal.id, { actor: 'auto' });
+  const auto = await life.completeGoal(goal.id, { actor: 'owner' });
   assert.equal(auto.goal.phase, 'completed');
+  assert.equal(auto.goal.completion.mode, 'owner-manual');
 
   const important = await life.createGoal({ title: '换工作', important: true });
   await life.addGoalEvidence(important.goal.id, { text: '已投递 2 家' });
-  await assert.rejects(() => life.completeGoal(important.goal.id, { actor: 'auto' }), (e) => /主人确认/.test(e.message));
+  await assert.rejects(() => life.completeGoal(important.goal.id, { actor: 'auto' }), (e) => e.code === 'zy/auto-complete-internal-only');
   const ownerDone = await life.completeGoal(important.goal.id, { actor: 'owner', note: '主人确认完成' });
   assert.equal(ownerDone.goal.phase, 'completed');
+  assert.equal(ownerDone.goal.completedBy, 'owner');
   // idempotent createGoal with same requestId
   const c1 = await life.createGoal({ title: '目标幂等', requestId: 'goal-idem' });
   const c2 = await life.createGoal({ title: '目标幂等', requestId: 'goal-idem' });

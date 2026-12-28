@@ -14504,6 +14504,84 @@ class L10nEn extends L10n {
   String get zyGoalImportant => 'Important';
 
   @override
+  String get zyGoalAutonomyEnable => 'Enable autonomy';
+
+  @override
+  String get zyGoalAutonomyPause => 'Pause autonomy';
+
+  @override
+  String get zyGoalAutonomyResume => 'Resume autonomy';
+
+  @override
+  String get zyGoalAutonomyRevoke => 'Revoke';
+
+  @override
+  String get zyGoalAutonomyTagRunning => 'Autonomy running';
+
+  @override
+  String get zyGoalAutonomyTagWaiting => 'Autonomy waiting';
+
+  @override
+  String get zyGoalAutonomyTagNeedsConfirm => 'Needs your confirmation';
+
+  @override
+  String get zyGoalAutonomyTagNeedsOwner => 'Needs your attention';
+
+  @override
+  String get zyGoalAutonomyTagBlocked => 'Autonomy blocked';
+
+  @override
+  String get zyGoalAutonomyTagPaused => 'Autonomy paused';
+
+  @override
+  String get zyGoalAutonomyTagRevoked => 'Autonomy revoked';
+
+  @override
+  String get zyGoalAutonomyEnableTitle => 'Enable goal autonomy?';
+
+  @override
+  String get zyGoalAutonomyEnableBody =>
+      'When enabled, Zhiyao advances this goal step by step through native Work within the authorized scope and consumes your authorized model/task quota. Sending, purchases, account changes or deletions still require your confirmation.';
+
+  @override
+  String get zyGoalAutonomyAutoComplete => 'Allow automatic completion of ordinary goals';
+
+  @override
+  String get zyGoalAutonomyAutoCompleteHint =>
+      'Only when every step passes native result and deliverable verification with recorded acceptance criteria; important goals always wait for your confirmation';
+
+  @override
+  String get zyGoalAutonomyRevokeTitle => 'Revoke autonomy authorization?';
+
+  @override
+  String get zyGoalAutonomyRevokeBody =>
+      'Autonomy stops and in-flight native tasks are asked to cancel. No new work is dispatched automatically; real results already produced are still recorded truthfully.';
+
+  @override
+  String get zyGoalAutonomyEnabled => 'Autonomy enabled';
+
+  @override
+  String get zyGoalAutonomyPaused => 'Autonomy paused';
+
+  @override
+  String get zyGoalAutonomyResumed => 'Autonomy resumed';
+
+  @override
+  String get zyGoalAutonomyRevoked => 'Autonomy revoked; in-flight tasks asked to cancel';
+
+  @override
+  String get zyGoalAutonomyUpdated => 'Autonomy updated';
+
+  @override
+  String get zyGoalAutonomyCancel => 'Cancel';
+
+  @override
+  String get zyGoalAutonomyEnableConfirm => 'Enable autonomy';
+
+  @override
+  String get zyGoalAutonomyRevokeConfirm => 'Revoke';
+
+  @override
   String get harmonyUnknownResults =>
       'Some tool calls were interrupted with unknown outcomes (they may have run). Review them before using tools again.';
 
