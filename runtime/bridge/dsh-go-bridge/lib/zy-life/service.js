@@ -17,7 +17,7 @@ import {
   IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS,
   opportunityKeyOf, buildIdeaSignalFingerprint, validateIdeaProposals, defaultIdeaCapabilities,
   findEquivalentIdea, matchesTopicRejection, topicAliasesOf, fingerprintChatContext, normalizeIdeaTargetUrls,
-  selectIdeaFeedSignals, hasChangedIdeaEvidence, mergeIdeaEvidence, activeFeedDislike, ideaFeedFeedback, rejectedFeedOnly,
+  selectIdeaFeedSignals, hasChangedIdeaEvidence, mergeIdeaEvidence, activeFeedDislike, ideaFeedFeedback, rejectedFeedOnly, activeMoreLike,
 } from './idea-engine.js';
 import {
   GOAL_AUTONOMY_PROTOCOL, GOAL_AUTONOMY_CAPABILITIES, GOAL_AUTONOMY_MAX_STEPS,
@@ -1678,7 +1678,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return {
       version: prefs.version ?? 0,
       rejectedTopics: (prefs.rejectedTopics ?? []).filter((t) => t && t.active !== false).map(copy),
-      moreLike: (prefs.moreLike ?? []).slice(0, 20).map(copy),
+      moreLike: activeMoreLike(doc).slice(0, 20).map(copy),
     };
   }
 
@@ -2013,8 +2013,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       });
       const prefs = doc.ideaPreferences ?? { version: 0, rejectedTopics: [], moreLike: [] };
       const feedback = {
-        moreLike: (prefs.moreLike ?? []).slice(0, 5).map((x) => String(x.title ?? '').slice(0, 60)),
-        liked: (prefs.moreLike ?? []).slice(0, 5).map((x) => String(x.title ?? '').slice(0, 60)),
+        moreLike: activeMoreLike(doc).slice(0, 5).map((x) => String(x.title ?? '').slice(0, 60)),
+        liked: activeMoreLike(doc).slice(0, 5).map((x) => String(x.title ?? '').slice(0, 60)),
         rejectedTopics: (prefs.rejectedTopics ?? []).filter((t) => t && t.active !== false).map((t) => t.key),
         rejectedIdeas: doc.ideas.filter((i) => i.feedback?.decision === 'rejected').slice(0, 8).map((i) => i.opportunityKey ?? i.title),
         discussed: doc.ideas.filter((i) => i.discussed).slice(0, 5).map((i) => String(i.title ?? '').slice(0, 60)),
@@ -2380,10 +2380,21 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const prev = idea.feedback && typeof idea.feedback === 'object' ? idea.feedback : {};
       const nextFeedback = { ...prev, version: (prev.version ?? 0) + 1, action, at };
       if (cleanReason) nextFeedback.reason = cleanReason;
+      const matchesMoreLike=x=>x&&(x.ideaId===idea.id||x.key===idea.id||x.key===(idea.opportunityKey??idea.id));
+      if (['more','not-interested','revoke'].includes(action)) {
+        nextFeedback.decisionAt=at;
+        if(action!=='more') {
+          const before=prefs.moreLike??[];
+          const after=before.filter(x=>!matchesMoreLike(x));
+          if(after.length!==before.length){prefs.moreLike=after;prefs.version=(prefs.version??0)+1;}
+        }
+      }
       if (action === 'more') {
         nextFeedback.decision = 'more';
-        const entry = { key: idea.opportunityKey ?? idea.id, title: String(idea.title ?? '').slice(0, 80), topicKey, at };
-        prefs.moreLike = [entry, ...(prefs.moreLike ?? []).filter((x) => x && x.key !== entry.key)].slice(0, 20);
+        delete nextFeedback.revokedAt;
+        delete nextFeedback.scope;
+        const entry = { key: idea.opportunityKey ?? idea.id, ideaId:idea.id, title: String(idea.title ?? '').slice(0, 80), topicKey, at };
+        prefs.moreLike = [entry, ...(prefs.moreLike ?? []).filter(x=>x&&!matchesMoreLike(x))].slice(0, 20);
         prefs.version = (prefs.version ?? 0) + 1;
       } else if (action === 'not-interested') {
         nextFeedback.decision = 'rejected';

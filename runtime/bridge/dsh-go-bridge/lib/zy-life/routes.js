@@ -6,6 +6,7 @@ import { createZyLife, ROOT, CONTRACT, SCHEDULE_MODES, IDEA_STATUSES, IDEA_PROPO
 import {randomUUID} from 'node:crypto';
 import {redactSensitive,verifyCompanionChatSession} from './chat-context.js';
 import { createZyStore } from './store.js';
+import { projectGrowthFeedback } from './chat-feedback-context.js';
 import { ZyLifeError, invalid, fail } from './errors.js';
 
 export { ROOT };
@@ -196,6 +197,17 @@ export function createZyLifeRoutes(webCtx, deps) {
       created.push(svc);
     }
     return svc;
+  }
+
+  // Internal-only read used by the native owner Chat lifecycle. No arbitrary
+  // owner selection via an app/model tool, and never fall back to another store.
+  async function ownerGrowthFeedback(ownerKey){
+    if(typeof ownerKey!=='string'||!ownerKey)return [];
+    const svc=serviceFor(ownerKey);
+    if(svc.store?.owner!==ownerKey||typeof svc.store.load!=='function')return [];
+    const raw=await svc.store.load();
+    if(!raw||(raw.owner&&raw.owner!==ownerKey))return [];
+    return projectGrowthFeedback(raw);
   }
 
   async function handle(req, res, path, url, peer) {
@@ -642,7 +654,7 @@ export function createZyLifeRoutes(webCtx, deps) {
   }
 
   return {
-    handle, services, discussion, onSessionTurnEnd, recover,
+    handle, services, discussion, ownerGrowthFeedback, onSessionTurnEnd, recover,
     dispose() {
       if (timer) clearInterval(timer);
       clearTimeout(recoveryTimer);

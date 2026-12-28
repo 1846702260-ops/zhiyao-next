@@ -49,6 +49,7 @@ import { createControl } from './companion/control.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
 import { createZyLifeGenerator } from './zy-life/generator.js';
+import { mountGrowthFeedbackContext } from './zy-life/chat-feedback-context.js';
 import { createIdeaEngine, defaultIdeaCapabilities, createIdeaSignalProbe } from './zy-life/idea-engine.js';
 import { createGoalPlanner } from './zy-life/goal-engine.js';
 import { createGoalPolicyAdapter } from './zy-life/goal-policy.js';
@@ -487,6 +488,7 @@ export function apply(ctx, config) {
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
     ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
   const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name) });
+  mountGrowthFeedbackContext(ctx,()=>currentTasks?.ownerGrowthFeedback);
   ctx.provide('zyControl', control);
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (ctx.get('agentPresets')?.presetForSession(agent.session) === 'dsh-go-companion')
@@ -677,6 +679,7 @@ export function apply(ctx, config) {
       deliverableReader: createWorkspaceDeliverableReader({ webCtx }),
     });
     museTaskRoutes.feedDiscussion=zyLifeRoutes.discussion;
+    museTaskRoutes.ownerGrowthFeedback=zyLifeRoutes.ownerGrowthFeedback;
     // Startup recovery for review admission (same createReview rules; no new message queue).
     const reviewRetryTimer = setTimeout(() => {
       try { currentTasks?.retryReviews?.().catch(() => {}); } catch { /* ignore */ }

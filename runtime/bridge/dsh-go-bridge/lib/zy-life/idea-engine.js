@@ -158,6 +158,22 @@ export function fingerprintChatContext(items = []) {
   return sha16(JSON.stringify(list));
 }
 
+/** Durable existing point feedback: a later explicit revoke/reject supersedes
+ * an old more-like row, including pre-fix state. Read/save/discuss alone do not. */
+export function activeMoreLike(doc={}) {
+  const ideas=Array.isArray(doc.ideas)?doc.ideas:[];
+  const rows=Array.isArray(doc.ideaPreferences?.moreLike)?doc.ideaPreferences.moreLike:[];
+  return rows.filter(entry=>{
+    if(!entry||typeof entry.key!=='string')return false;
+    const item=ideas.find(i=>i.id===entry.ideaId||i.id===entry.key||i.opportunityKey===entry.key);
+    if(!item)return true;
+    const f=item.feedback??{};
+    if(f.revokedAt&&String(f.revokedAt)>=String(entry.at??''))return false;
+    if(f.decision==='rejected'&&String(f.decisionAt??f.at??'')>=String(entry.at??''))return false;
+    return true;
+  });
+}
+
 /** A Feed rejection is scoped to the owner's instruction version, as in Feed itself. */
 export function activeFeedDislike(item, instructionVersion = 0) {
   return item.status?.feedback === 'dislike' && (item.feedbackVersion ?? 0) >= instructionVersion;

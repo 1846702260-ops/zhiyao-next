@@ -5,6 +5,7 @@ from pathlib import Path
 p=argparse.ArgumentParser()
 for flag in ('repo','node','dsh','plugin','dependency-root','model-cache','output','lab-parent'): p.add_argument('--'+flag,type=Path,required=True)
 p.add_argument('--keep-lab',action='store_true')
+p.add_argument('--chat-feedback',action='store_true',help='also verify native Chat projection of real existing owner button feedback')
 a=p.parse_args()
 repo=a.repo.resolve(); fixtures=repo/'runtime/tests/memos-audit'; bridge=repo/'runtime/bridge/dsh-go-bridge'
 root=Path(tempfile.mkdtemp(prefix='a1-observation-' ,dir=a.lab_parent)); root.chmod(0o700)
@@ -243,6 +244,36 @@ logging:
     for r in corrected:
         request(viewer+'/api/v1/traces/'+r['id'],method='DELETE')
     last=helper('probe');check('native delete invalidates prior memory fingerprint',last['available'] and last['memoryFingerprint']!=before_delete)
+    if a.chat_feedback:
+        marker='A1_SYNTHETIC_FEEDBACK_WIDGET'
+        status,manual=request(root_url+'/ideas',{'title':marker+' 评估正式版','description':'主人真实点选偏好的合成任务','requestId':'feedback-meta-seed'})
+        check('actual owner creates feedback fixture',status==201 and bool(manual.get('idea',{}).get('id')))
+        iid=manual.get('idea',{}).get('id')
+        assert iid
+        status,feedback=request(root_url+'/ideas/'+iid+'/feedback',{'action':'more','requestId':'actual-more-button'})
+        check('authenticated native more-like operation stored',status in (200,201) and any(p.get('ideaId')==iid for p in feedback.get('preferences',{}).get('moreLike',[])))
+        def chat_feedback_turn(preset,prompt,session=None):
+            before=len(lines('main.jsonl'))
+            target=base+'/memos-audit/prompt' if session else base+'/memos-audit/session'
+            payload={'sessionId':session,'prompt':prompt,'timeoutMs':12000} if session else {'preset':preset,'cwd':str(root/'workspace'),'prompt':prompt,'timeoutMs':12000}
+            status,data=request(target,payload)
+            assert status==200 and data.get('ok'),status
+            sid=data['sessionId'];rows=wait(lambda:traces_for(sid),timeout=15)
+            return rows,[r for r in lines('main.jsonl')[before:] if r.get('kind')=='chat'],sid
+        rows,mains,feedback_session=chat_feedback_turn('dsh-go-companion','我最近想做点有意思的项目，你怎么看？')
+        check('real native ordinary Chat sees current button feedback, same existing model call',len(mains)==1 and mains[0].get('currentGrowthFeedback') and mains[0].get('currentFeedbackMarker'),mains)
+        check('native memory capture remains direct owner user text; no feedback notice forged as user',not any(marker in (r.get('userText') or '') for r in rows))
+        _,mains,_=chat_feedback_turn('standard','这是一项合成的普通手动工作。')
+        check('manual native Work does not inject Chat-only feedback',len(mains)==1 and not mains[0].get('hasGrowthFeedback'),mains)
+        _,mains,_=chat_feedback_turn('dsh-go-companion','不要使用历史偏好，直接讲讲今天。')
+        check('owner explicit opt-out skips projection on actual native turn',len(mains)==1 and not mains[0].get('hasGrowthFeedback'),mains)
+        status,feedback=request(root_url+'/ideas/'+iid+'/feedback',{'action':'revoke','requestId':'actual-revoke-button'})
+        check('actual owner revoke removes positive business-state preference',status in (200,201) and not any(p.get('ideaId')==iid for p in feedback.get('preferences',{}).get('moreLike',[])))
+        status,_=request(root_url+'/ideas/'+iid+'/feedback',{'action':'read','requestId':'actual-read-after-revoke'})
+        _,mains,_=chat_feedback_turn('dsh-go-companion','你最近有哪些建议？')
+        check('next real Chat does not silently remember revoked button as current preference',len(mains)==1 and not mains[0].get('hasFeedbackMarker') and not mains[0].get('hasGrowthFeedback'),mains)
+        _,mains,_=chat_feedback_turn('dsh-go-companion','继续刚才的话题，现在再给建议。',feedback_session)
+        check('same continued native Chat has replaced/cleared old feedback snapshot after revoke',len(mains)==1 and not mains[0].get('currentGrowthFeedback') and not mains[0].get('currentFeedbackMarker') and (not mains[0].get('hasFeedbackMarker') or mains[0].get('supersedes')),mains)
     check('only loopback synthetic model route used',all(q.get('model')=='synthetic-independent' and q.get('authOk') for q in lines('aux.jsonl')))
 
 finally:
