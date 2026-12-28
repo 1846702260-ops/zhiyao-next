@@ -1,0 +1,59 @@
+{
+  "step": "verify-restart",
+  "runTag": "my7a5qr4",
+  "startedAt": "2026-12-28T12:55:36.880Z",
+  "base": "http://127.0.0.1:3098",
+  "memosUrl": "http://127.0.0.1:18998",
+  "metrics": {
+    "restartReplay": {
+      "backupStatus": 200,
+      "backupIdempotent": true,
+      "deleteStatus": 200,
+      "deleteIdempotent": true,
+      "conflictStatus": 409,
+      "auditBefore": 266,
+      "auditAfter": 266
+    }
+  },
+  "checks": [
+    {
+      "name": "owner login after host restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "backup.create replayed after restart returns idempotent receipt with same backup id",
+      "ok": true,
+      "detail": "status=200 idem=true"
+    },
+    {
+      "name": "restart replay created no new backup directory",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "memory.delete replayed after restart returns idempotent receipt without error",
+      "ok": true,
+      "detail": "status=200 idem=true"
+    },
+    {
+      "name": "deleted memory still absent after replay",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "same requestId with different body is rejected with 409",
+      "ok": true,
+      "detail": "status=409 code=idempotency-key-reused"
+    },
+    {
+      "name": "restart replays appended no duplicate audit records",
+      "ok": true,
+      "detail": "audit=266->266"
+    }
+  ],
+  "finishedAt": "2026-12-28T12:55:37.142Z",
+  "total": 7,
+  "failed": 0,
+  "passed": 7
+}

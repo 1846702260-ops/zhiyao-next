@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { backupArchive, backupSummary, readAudit } from './backup.js';
+import { backupArchiveStream, backupSummary, readAudit } from './backup.js';
 import { runAction } from './actions.js';
+import { createIdempotencyStore } from './idempotency.js';
 import { buildGrowth, buildMemory, buildModels, buildOverview, buildPermissions, buildTasks } from './sections.js';
 import { createBridge, createMemos } from './transport.js';
 import { isOwner, iso, json, postOriginProblem, readJson, text } from './util.js';
@@ -33,6 +35,8 @@ export function resolveConfig(raw = {}) {
     bridgePrefix: typeof raw.bridgePrefix === 'string' && raw.bridgePrefix.startsWith('/') ? raw.bridgePrefix : '/dsh-go',
     settingsNamespaces,
     dshHome: process.env.DSH_HOME || path.join(os.homedir(), '.dsh'),
+    backupMinFreeMemoryBytes: Number.isInteger(raw.backupMinFreeMemoryBytes) && raw.backupMinFreeMemoryBytes >= 0 ? raw.backupMinFreeMemoryBytes : undefined,
+    backupMinFreeDiskBytes: Number.isInteger(raw.backupMinFreeDiskBytes) && raw.backupMinFreeDiskBytes >= 0 ? raw.backupMinFreeDiskBytes : undefined,
   };
 }
 
@@ -40,8 +44,10 @@ function forbidden(res, message = '需要主人身份') {
   json(res, 403, { v: 1, error: { code: 'forbidden', message } });
 }
 
-export function createHandler(webCtx, config, actionCache = new Map()) {
-  const contextFor = (req, peer) => ({
+export function createHandler(webCtx, config, workspace = {}) {
+  const idempotency = workspace.idempotency ?? createIdempotencyStore({ file: path.join(config.dshHome, 'zy-host-admin', 'idempotency.json') });
+  const inflight = workspace.inflight ?? new Map();
+  const contextFor = (req, peer, extra = {}) => ({
     webCtx,
     req,
     peer,
@@ -50,7 +56,9 @@ export function createHandler(webCtx, config, actionCache = new Map()) {
     dshHome: config.dshHome,
     bridge: createBridge(webCtx, req, { prefix: config.bridgePrefix }),
     memos: createMemos(config.memosUrl),
-    actionCache,
+    idempotency,
+    inflight,
+    signal: extra.signal,
   });
 
   async function readApi(ctx, section, url) {
@@ -102,8 +110,15 @@ export function createHandler(webCtx, config, actionCache = new Map()) {
         try { body = await readJson(req, 64 * 1024); } catch (error) {
           return json(res, error?.code === 'too-large' ? 413 : 400, { v: 1, error: { code: error?.code ?? 'invalid-json', message: error?.message ?? '请求无效' } });
         }
-        const result = await runAction(contextFor(req, peer), body);
-        return json(res, result.status, result.body);
+        const controller = new AbortController();
+        const onClose = () => { if (!res.writableEnded) controller.abort(); };
+        res.on('close', onClose);
+        try {
+          const result = await runAction(contextFor(req, peer, { signal: controller.signal }), body);
+          return json(res, result.status, result.body);
+        } finally {
+          res.off('close', onClose);
+        }
       }
 
       const downloadMatch = /^\/zy-admin\/api\/backups\/([^/]+)\/download$/.exec(pathname);
@@ -111,15 +126,30 @@ export function createHandler(webCtx, config, actionCache = new Map()) {
         if (!isRead) return json(res, 405, { v: 1, error: { code: 'method-not-allowed', message: 'method not allowed' } }, { Allow: 'GET, HEAD' });
         let id;
         try { id = decodeURIComponent(downloadMatch[1]); } catch { return json(res, 400, { v: 1, error: { code: 'invalid-backup-id', message: '备份 ID 无效' } }); }
-        const archive = backupArchive(contextFor(req, peer), id);
-        res.writeHead(200, {
-          'Content-Type': 'application/gzip',
-          'Content-Disposition': `attachment; filename="${archive.filename}"`,
-          'Content-Length': String(archive.data.length),
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-        });
-        return res.end(method === 'HEAD' ? undefined : archive.data);
+        try {
+          const archive = await backupArchiveStream(contextFor(req, peer), id);
+          res.writeHead(200, {
+            'Content-Type': 'application/gzip',
+            'Content-Disposition': `attachment; filename="${archive.filename}"`,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Zy-Backup-Id': id,
+          });
+          if (method === 'HEAD') {
+            archive.stream.destroy();
+            return res.end();
+          }
+          const onClose = () => { archive.stream.destroy(); };
+          res.on('close', onClose);
+          try { await pipeline(archive.stream, res); } finally { res.off('close', onClose); }
+          return undefined;
+        } catch (error) {
+          if (res.headersSent) { res.destroy(); return undefined; }
+          if (error?.name === 'BackupError' || typeof error?.code === 'string') {
+            return json(res, Number.isInteger(error.status) ? error.status : 500, { v: 1, error: { code: error.code ?? 'download-failed', message: error.message ?? '下载失败' } });
+          }
+          throw error;
+        }
       }
 
       if (pathname === `${PREFIX}/api/audit`) {
@@ -135,6 +165,11 @@ export function createHandler(webCtx, config, actionCache = new Map()) {
           return res.end();
         }
         const result = await readApi(contextFor(req, peer), sectionMatch[1], url);
+        if (result && typeof result.httpStatus === 'number') {
+          const status = result.httpStatus;
+          delete result.httpStatus;
+          return json(res, status, result);
+        }
         return json(res, 200, result);
       }
 
@@ -152,9 +187,12 @@ export function createHandler(webCtx, config, actionCache = new Map()) {
 
 export function apply(ctx, rawConfig = {}) {
   const config = resolveConfig(rawConfig ?? {});
-  const actionCache = new Map();
+  const workspace = {
+    idempotency: createIdempotencyStore({ file: path.join(config.dshHome, 'zy-host-admin', 'idempotency.json') }),
+    inflight: new Map(),
+  };
   ctx.inject(['webServer'], (webCtx) => {
-    const handler = createHandler(webCtx, config, actionCache);
+    const handler = createHandler(webCtx, config, workspace);
     webCtx.effect(() => webCtx.webServer.register({ kind: 'prefix', path: PREFIX, handler }), 'zy-host-admin: /zy-admin routes');
   });
 }

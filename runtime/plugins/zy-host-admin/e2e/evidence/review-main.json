@@ -1,0 +1,343 @@
+{
+  "step": "main",
+  "runTag": "my7a4zf3",
+  "startedAt": "2026-12-28T12:55:01.455Z",
+  "base": "http://127.0.0.1:3098",
+  "memosUrl": "http://127.0.0.1:18998",
+  "metrics": {
+    "largeBackup": {
+      "requestedBytes": 100663296,
+      "backupId": "bk-20261228-125503-b5ff7a",
+      "durationMs": null,
+      "concurrentRequests": {
+        "schedule": 25,
+        "tasks": 25,
+        "overview": 25
+      },
+      "latencyMs": {
+        "schedule": {
+          "count": 25,
+          "p50": 9,
+          "p95": 26,
+          "max": 57
+        },
+        "tasks": {
+          "count": 25,
+          "p50": 8.2,
+          "p95": 23.2,
+          "max": 29.7
+        },
+        "overview": {
+          "count": 25,
+          "p50": 31.9,
+          "p95": 140.1,
+          "max": 160.6
+        }
+      },
+      "samples": 26,
+      "rssBeforeBytes": 514662400,
+      "rssMaxLiveBytes": 564731904,
+      "maxRssBytes": 564731904,
+      "maxRssDeltaBytes": 49938432
+    },
+    "abort": {
+      "abortedAtMs": 35,
+      "leftoverTmpDirs": [],
+      "newFinalBackupDirs": [],
+      "backupDirs": 19
+    },
+    "concurrentBackup": {
+      "statuses": [
+        200,
+        200,
+        200
+      ],
+      "backupIds": [
+        "bk-20261228-125509-dcd8a7",
+        "bk-20261228-125509-dcd8a7",
+        "bk-20261228-125509-dcd8a7"
+      ],
+      "dirsBefore": 18,
+      "dirsAfter": 19
+    },
+    "memosPassword": {
+      "lockedStatus": "degraded",
+      "lockedList": "degraded",
+      "lockedDetail": 503,
+      "lockedUpdate": 503,
+      "lockedBackup": 503
+    }
+  },
+  "stateFile": "<workspace>/zy-host-admin-e2e/run/evidence/review/review-state.json",
+  "checks": [
+    {
+      "name": "owner login via launch token",
+      "ok": true,
+      "detail": "status=303"
+    },
+    {
+      "name": "MemOS health exposes trusted namespace",
+      "ok": true,
+      "detail": "{\"agentKind\":\"deepseek-harness\",\"profileId\":\"zyadmin-lab\",\"profileLabel\":\"zyadmin-lab\"}"
+    },
+    {
+      "name": "synthetic owned/foreign traces imported into real MemOS",
+      "ok": true,
+      "detail": "{\"imported\":4,\"skipped\":0,\"duplicates\":0,\"invalid\":0,\"failed\":0,\"visible\":2,\"hidden\":2,\"dryRun\":false,\"issues\":[]}"
+    },
+    {
+      "name": "real MemOS preserves foreign owner namespaces on import",
+      "ok": true,
+      "detail": "{\"profile\":\"other-lab-profile\",\"agent\":\"other-agent-kind\"}"
+    },
+    {
+      "name": "admin memory list contains owned trace",
+      "ok": true,
+      "detail": "status=200 ids=12"
+    },
+    {
+      "name": "admin memory list hides foreign profile/agent traces",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "direct ID detail succeeds for owned trace",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "direct ID detail rejects foreign trace (other profile)",
+      "ok": true,
+      "detail": "status=404 code=undefined"
+    },
+    {
+      "name": "direct ID detail rejects foreign trace (other agent)",
+      "ok": true,
+      "detail": "status=404 code=undefined"
+    },
+    {
+      "name": "memory.update rejects foreign trace by ID (profile)",
+      "ok": true,
+      "detail": "status=404 code=memory-not-found"
+    },
+    {
+      "name": "memory.delete rejects foreign trace by ID (profile)",
+      "ok": true,
+      "detail": "status=404 code=memory-not-found"
+    },
+    {
+      "name": "memory.update rejects foreign trace by ID (agent)",
+      "ok": true,
+      "detail": "status=404 code=memory-not-found"
+    },
+    {
+      "name": "memory.delete rejects foreign trace by ID (agent)",
+      "ok": true,
+      "detail": "status=404 code=memory-not-found"
+    },
+    {
+      "name": "foreign trace content unchanged after rejected update/delete",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "native muse task submitted with test-only mock LLM",
+      "ok": true,
+      "detail": "status=201"
+    },
+    {
+      "name": "task observed running with native.active true before cancel",
+      "ok": true,
+      "detail": "status=running"
+    },
+    {
+      "name": "task.cancel returns owner-verified terminal readback",
+      "ok": true,
+      "detail": "status=200 task=failed/aborted"
+    },
+    {
+      "name": "cancelled task reached real terminal state",
+      "ok": true,
+      "detail": "terminal=failed"
+    },
+    {
+      "name": "native task detail shows no longer running",
+      "ok": true,
+      "detail": "native={\"active\":true,\"running\":false,\"queued\":false,\"cursor\":19,\"turn\":1}"
+    },
+    {
+      "name": "task.cancel replay after restart-free replay is idempotent and does not re-audit",
+      "ok": true,
+      "detail": "status=200 idem=true audit=254->254"
+    },
+    {
+      "name": "original zy-life data non-empty before backup",
+      "ok": true,
+      "detail": "{\"feedIds\":[\"feed-0001\",\"feed-0002\"],\"ideaIds\":[\"idea-0001\"],\"goalIds\":[\"goal-0001\"],\"runIds\":[\"run-0001\",\"run-0002\",\"run-0003\"]}"
+    },
+    {
+      "name": "scoped backup created",
+      "ok": true,
+      "detail": "status=200 id=bk-20261228-125503-84fbf9"
+    },
+    {
+      "name": "manifest scope is the trusted subject",
+      "ok": true,
+      "detail": "{\"agentKind\":\"deepseek-harness\",\"profileId\":\"zyadmin-lab\"}"
+    },
+    {
+      "name": "session locks and other-owner memory are not in backup",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "synthetic secrets redacted in backup copy",
+      "ok": true,
+      "detail": "GITHUB_TOKEN=<redacted>] | password: <redacted> | apiKey: \"<redacted>\" | keep: visible-review-marker | "
+    },
+    {
+      "name": "memory export contains owned trace and no foreign traces",
+      "ok": true,
+      "detail": "exported=13"
+    },
+    {
+      "name": "memory export scope matches trusted subject",
+      "ok": true,
+      "detail": "{\"agentKind\":\"deepseek-harness\",\"profileId\":\"zyadmin-lab\"}"
+    },
+    {
+      "name": "backup verify passes",
+      "ok": true,
+      "detail": "checked=12"
+    },
+    {
+      "name": "preflight reports memory live count without writing",
+      "ok": true,
+      "detail": "backupTraces=13"
+    },
+    {
+      "name": "isolated restore completes with receipt",
+      "ok": true,
+      "detail": "dir=<workspace>/zy-host-admin-e2e/run/dsh-home/zy-host-admin/restore/bk-20261228-125503-84fbf9-269bac89"
+    },
+    {
+      "name": "restore directory contains isolated sessions/zy-life/memory",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "restore receipt lists verified files and no mismatches",
+      "ok": true,
+      "detail": "files=12"
+    },
+    {
+      "name": "large backup succeeded via streaming",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "native schedule/tasks/admin requests stayed responsive during backup",
+      "ok": true,
+      "detail": "{\"schedule\":{\"count\":25,\"p50\":9,\"p95\":26,\"max\":57},\"tasks\":{\"count\":25,\"p50\":8.2,\"p95\":23.2,\"max\":29.7},\"overview\":{\"count\":25,\"p50\":31.9,\"p95\":140.1,\"max\":160.6}}"
+    },
+    {
+      "name": "host RSS increase stayed far below the 96MiB file (streaming, not buffering)",
+      "ok": true,
+      "detail": "delta=47.6MiB rssMax=538.6MiB samples=26"
+    },
+    {
+      "name": "backup list grew by exactly one",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "aborted large backup left no staging temp dirs",
+      "ok": true,
+      "detail": "tmp=[]"
+    },
+    {
+      "name": "aborted large backup committed no final backup",
+      "ok": true,
+      "detail": "newFinals=[]"
+    },
+    {
+      "name": "same requestId can be retried after cancellation",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "concurrent same-request backup.create all return 200",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "concurrent same-request backup.create produced exactly one backup",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "at least one concurrent waiter is marked idempotent",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "owned memory delete succeeds with version check",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "memory delete audit recorded once",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "deleted memory is absent in real MemOS",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "MemOS password enabled on isolated instance",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "admin memory status reports degraded/authRequired when MemOS requires password",
+      "ok": true,
+      "detail": "status=degraded state=degraded"
+    },
+    {
+      "name": "admin memory list reports auth error and does not pretend empty",
+      "ok": true,
+      "detail": "status=degraded errors=[\"memory-auth-required\"]"
+    },
+    {
+      "name": "admin memory detail is refused while MemOS requires password",
+      "ok": true,
+      "detail": "status=503"
+    },
+    {
+      "name": "memory.update/delete refused while MemOS requires password",
+      "ok": true,
+      "detail": "update=503/memory-auth-required delete=503/memory-auth-required"
+    },
+    {
+      "name": "backup.create with memory fails honestly while MemOS requires password and creates no backup",
+      "ok": true,
+      "detail": "status=503 code=memory-auth-required"
+    },
+    {
+      "name": "removing isolated .auth.json restores MemOS access honestly",
+      "ok": true,
+      "detail": "state=healthy"
+    },
+    {
+      "name": "owned trace content unchanged after password-mode refusal tests",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "finishedAt": "2026-12-28T12:55:09.739Z",
+  "total": 53,
+  "failed": 0,
+  "passed": 53
+}

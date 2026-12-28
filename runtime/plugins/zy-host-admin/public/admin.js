@@ -302,6 +302,87 @@ function renderOverview(envelope) {
   return nodes;
 }
 
+function renderBackgroundControls(bg) {
+  const currentSelection = bg?.selection ?? null;
+  const status = bg?.status ?? null;
+  const providerInput = h('input', { type: 'text', value: currentSelection?.provider ?? '', placeholder: 'provider，如 lab', 'aria-label': '后台模型 provider' });
+  const modelInput = h('input', { type: 'text', value: currentSelection?.model ?? '', placeholder: 'model，如 synthetic-slow', 'aria-label': '后台模型 model' });
+  const effortInput = h('input', { type: 'text', value: currentSelection?.reasoningEffort ?? '', placeholder: '可选，如 off', 'aria-label': '后台模型推理强度' });
+  providerInput.value = currentSelection?.provider ?? '';
+  modelInput.value = currentSelection?.model ?? '';
+  effortInput.value = currentSelection?.reasoningEffort ?? '';
+  const saveModelBtn = h('button', { type: 'button', class: 'btn btn-primary' }, '保存后台模型');
+  saveModelBtn.addEventListener('click', () => {
+    const provider = providerInput.value.trim();
+    const model = modelInput.value.trim();
+    const effort = effortInput.value.trim();
+    if (!provider || !model) { toast('provider 和 model 不能为空', true); return; }
+    const selection = { provider, model, ...(effort ? { reasoningEffort: effort } : {}) };
+    if (JSON.stringify(selection) === JSON.stringify(currentSelection ?? {}) && !(currentSelection?.reasoningEffort && !effort)) { toast('后台模型未变化'); return; }
+    runAction(saveModelBtn, 'growth.set-model', { selection, expectedSelection: currentSelection }, {
+      confirmText: `将后台成长模型设为 ${provider}/${model}${effort ? `（${effort}）` : ''}。写入走 zy-life 原生 schedule 并回读；模型可用性与费用分类由宿主原生 inspectors 判定；变更模型会按原生语义清除付费/未知费用授权。`,
+      onSuccess: () => { toast('后台模型已保存并回读'); loadSection('models', { silent: true }); },
+    });
+  });
+  const clearModelBtn = h('button', { type: 'button', class: 'btn' }, '清空后台模型');
+  clearModelBtn.addEventListener('click', () => {
+    if (!currentSelection) { toast('当前未配置后台模型'); return; }
+    runAction(clearModelBtn, 'growth.set-model', { selection: null, expectedSelection: currentSelection }, {
+      confirmText: '清空后台成长模型选择？不会回退到 Chat/Work 默认模型；清空后后台运行会按原生规则跳过。',
+      onSuccess: () => { toast('后台模型已清空'); loadSection('models', { silent: true }); },
+    });
+  });
+  const budget = bg?.budget ?? {};
+  const budgetFields = [
+    ['maxModelUnitsPerDay', '每日模型单位', 0], ['maxRunsPerDay', '每日运行次数', 1], ['maxItemsPerRun', '每次条数', 1],
+    ['maxReads', '每次阅读上限', 1], ['maxQueries', '每次查询上限', 1], ['maxRemindersPerDay', '每日提醒上限', 0],
+  ];
+  const budgetInputs = {};
+  const budgetNodes = budgetFields.map(([key, label, min]) => {
+    const input = h('input', { type: 'number', min: String(min), 'aria-label': label });
+    input.value = budget[key] ?? '';
+    budgetInputs[key] = input;
+    return h('label', { class: 'field' }, h('span', {}, `${label}（${key}）`), input);
+  });
+  const saveBudgetBtn = h('button', { type: 'button', class: 'btn btn-primary' }, '保存预算');
+  saveBudgetBtn.addEventListener('click', () => {
+    const patch = {};
+    for (const [key] of budgetFields) {
+      const raw = budgetInputs[key].value.trim();
+      const value = Number(raw);
+      if (raw === '' || !Number.isInteger(value)) { toast(`${key} 必须是整数`, true); return; }
+      if (value !== budget[key]) patch[key] = value;
+    }
+    if (Object.keys(patch).length === 0) { toast('预算未变化'); return; }
+    const expectedBudget = Object.fromEntries(budgetFields.map(([key]) => [key, budget[key] ?? 0]));
+    runAction(saveBudgetBtn, 'growth.set-budget', { budget: patch, expectedBudget }, {
+      confirmText: `将修改后台预算：${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(' · ')}。写入走 zy-life 原生 schedule 并回读；不会立即触发模型调用。`,
+      onSuccess: () => { toast('预算已保存并回读'); loadSection('models', { silent: true }); },
+    });
+  });
+  return card('后台模型与预算（原生控制）', {
+    hint: '走 zy-life 原生 PUT /zy/schedule + 回读；不新建授权机制，不自动降级或回退模型',
+    badgeNode: badge(status?.available === true ? 'ok' : (status ? 'unknown' : 'muted'), status ? (status.available === true ? `可用 · ${status.costClass ?? '—'}` : '不可用') : '未知'),
+  },
+  kv([
+    ['当前选择', currentSelection ? `${currentSelection.provider} / ${currentSelection.model}${currentSelection.reasoningEffort ? `（${currentSelection.reasoningEffort}）` : ''}` : '未配置'],
+    ['可用性', status ? String(status.available) : '—'],
+    ['费用分类', status?.costClass ?? '—'],
+    ['费用来源', status?.costSource ?? '—'],
+    ['状态原因', status?.reason ?? null],
+    ['检查时间', status?.checkedAt ? fmtTime(status.checkedAt) : '—'],
+  ]),
+  h('div', { class: 'stack' },
+    h('div', { class: 'field-row' },
+      h('label', { class: 'field' }, h('span', {}, 'Provider'), providerInput),
+      h('label', { class: 'field' }, h('span', {}, 'Model'), modelInput),
+      h('label', { class: 'field' }, h('span', {}, 'Reasoning effort（可选）'), effortInput)),
+    h('div', { class: 'row' }, saveModelBtn, clearModelBtn)),
+  h('div', { class: 'field-row' }, ...budgetNodes),
+  h('div', { class: 'row' }, saveBudgetBtn),
+  h('p', { class: 'source' }, '来源：GET /dsh-go/v1/zy/schedule；PUT with growthModelSelection / budget；状态来自宿主原生 growthModelStatus'));
+}
+
 function renderModels(envelope) {
   if (!envelope?.data) return [errorsBox(envelope?.errors), emptyBox('模型与用量数据不可用')];
   const { defaults, usage } = envelope.data;
@@ -321,6 +402,7 @@ function renderModels(envelope) {
         ['状态原因', defaults?.background?.status?.reason ?? null],
         ['调度模式', defaults?.background?.mode ?? '—'],
       ]))));
+  nodes.push(renderBackgroundControls(defaults?.background ?? {}));
   const work = defaults?.work ?? {};
   nodes.push(card('Work 实际使用模型', { hint: work.scope ?? '' },
     (work.observedModels ?? []).length
@@ -615,10 +697,15 @@ function renderMemory(envelope) {
   } else if (!state.memory.loaded) {
     nodes.push(emptyBox('尚未加载词条。点击“加载记忆”从 MemOS 读取。'));
   } else {
-    const list = state.memory.listData?.data;
+    const listEnvelope = state.memory.listData;
+    const list = listEnvelope?.data;
     const entries = list?.entries ?? [];
+    const listProblem = listEnvelope && (listEnvelope.status !== 'ok' || (listEnvelope.errors ?? []).length > 0);
+    if (listProblem) {
+      nodes.push(errorsBox(listEnvelope.errors) ?? h('div', { class: 'error-box' }, `记忆列表状态：${listEnvelope.status ?? 'unknown'}`));
+    }
     if (!entries.length) {
-      nodes.push(emptyBox(state.memory.query ? `没有匹配“${state.memory.query}”的记忆` : '这个主体的 MemOS 中暂无记忆词条'));
+      if (!listProblem) nodes.push(emptyBox(state.memory.query ? `没有匹配“${state.memory.query}”的记忆` : '这个主体的 MemOS 中暂无记忆词条'));
     } else {
       const listNode = h('ul', { class: 'list' }, ...entries.map((entry) => {
         const editBtn = h('button', { type: 'button', class: 'btn btn-sm' }, '编辑');

@@ -2,6 +2,7 @@ import { readFileSync, statfsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { clampInt, iso, parseLimit, truncate } from './util.js';
+import { getScopedTrace, resolveMemosSubject, subjectQuery } from './subject.js';
 
 const PLUGIN_VERSION = (() => {
   try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; } catch { return 'unknown'; }
@@ -214,6 +215,8 @@ export async function buildOverview(ctx) {
       startedAt: iso(now - Math.round(process.uptime() * 1000)),
       platform: `${process.platform} ${process.arch}`,
       dshHome: ctx.dshHome,
+      rssBytes: mem.rss,
+      maxRssBytes: process.resourceUsage().maxRSS * 1024,
     },
     system: {
       now: iso(now),
@@ -327,6 +330,7 @@ export async function buildModels(ctx) {
         selection: s.growthModelSelection ?? null,
         status: s.growthModelStatus ?? null,
         mode: s.mode,
+        budget: s.budget ?? null,
         approvals: s.approvals ?? null,
         source: 'GET /dsh-go/v1/zy/schedule',
       } : { selection: null, status: null, source: 'zy-life schedule 不可用' },
@@ -442,6 +446,37 @@ async function readSessionLog(webCtx, sessionId) {
 }
 
 export async function buildTasks(ctx, url) {
+  const sessionId = url.searchParams.get('session');
+  if (sessionId) {
+    if (!/^[A-Za-z0-9_.:-]{6,200}$/.test(sessionId)) {
+      return { v: 1, section: 'tasks', generatedAt: iso(), status: 'invalid', httpStatus: 400, data: { session: null }, errors: [{ source: 'session', code: 'invalid-session-id', message: '会话 ID 无效' }] };
+    }
+    const controller = (() => { try { return ctx.webCtx.get?.('sessionController'); } catch { return null; } })();
+    if (!controller || typeof controller.state !== 'function' || typeof controller.events !== 'function') {
+      return { v: 1, section: 'tasks', generatedAt: iso(), status: 'unavailable', httpStatus: 503, data: { session: null }, errors: [{ source: 'session', code: 'native-session-unavailable', message: '宿主 sessionController 不可用' }] };
+    }
+    let state = null;
+    let stateError = null;
+    try {
+      state = await controller.state({ sessionId }, new AbortController().signal);
+    } catch (error) {
+      stateError = error;
+    }
+    const log = stateError ? { available: false, reason: `读取会话状态失败：${stateError?.code ?? stateError?.message ?? 'unknown'}`, events: [] } : await readSessionLog(ctx.webCtx, sessionId);
+    if (stateError) {
+      const notFound = stateError?.code === 'session/not-found' || /not found/i.test(String(stateError?.message ?? ''));
+      return {
+        v: 1, section: 'tasks', generatedAt: iso(), status: notFound ? 'not-found' : 'unavailable', httpStatus: notFound ? 404 : 502,
+        source: 'sessionController.state + events', data: { session: { sessionId, state: null, log } },
+        errors: [{ source: 'session', code: stateError?.code ?? 'session-state-failed', message: String(stateError?.message ?? '读取会话失败') }],
+      };
+    }
+    return {
+      v: 1, section: 'tasks', generatedAt: iso(), status: 'ok', source: 'sessionController.state + events',
+      data: { session: { sessionId, state, log } },
+      errors: log.available ? [] : [{ source: 'session-log', message: log.reason }],
+    };
+  }
   const detailId = url.searchParams.get('detail');
   if (detailId) {
     const encoded = encodeURIComponent(detailId);
@@ -662,52 +697,96 @@ export function publicTrace(trace) {
 
 export async function buildMemory(ctx, url) {
   const errors = [];
-  const health = await ctx.memos.get('/api/v1/health', { timeoutMs: 3000 });
-  let overview = null;
-  if (health.ok) {
-    const r = await ctx.memos.get('/api/v1/overview', { timeoutMs: 3000 });
-    if (r.ok) overview = r.data;
-  }
-  const status = {
-    state: health.ok ? 'healthy' : (health.status === 401 || health.status === 403 ? 'degraded' : 'unavailable'),
-    reason: health.ok ? null : (health.error ?? health.code ?? 'unreachable'),
-    version: health.ok ? health.data?.version ?? null : null,
-    namespace: health.ok ? health.data?.namespace ?? null : null,
-    counts: overview ? {
-      traces: overview.traces ?? null,
-      episodes: overview.episodes ?? null,
-      skills: overview.skills?.total ?? null,
-      policies: overview.policies?.total ?? null,
-      worldModels: overview.worldModels ?? null,
-    } : null,
-    countsScope: 'MemOS /api/v1/overview 全局计数；词条列表按当前主体过滤',
-    source: 'MemOS viewer REST（宿主侧代理，不下发任何 MemOS 凭据）',
-  };
-  if (!health.ok) errors.push({ source: 'memos', message: status.reason });
-
+  const source = 'MemOS viewer REST（宿主侧代理，不下发任何 MemOS 凭据）';
+  const countsScope = 'MemOS /api/v1/overview 全局计数；词条与操作按当前可信宿主主体过滤';
+  const subject = await resolveMemosSubject(ctx.memos, 3000);
+  const detailId = url.searchParams.get('detail');
   const listMode = url.searchParams.get('list') === '1';
+
+  if (!subject.ok) {
+    const auth = subject.kind === 'auth-required';
+    const status = {
+      state: auth ? 'degraded' : 'unavailable', reason: subject.error, version: null, namespace: null,
+      counts: null, authRequired: auth, countsScope, source,
+    };
+    errors.push({ source: 'memos', code: subject.kind, message: subject.error });
+    const envelope = {
+      v: 1, section: 'memory', generatedAt: iso(), status: status.state, source,
+      data: { status, listLoaded: false, entries: [], entry: detailId ? null : undefined, total: null, nextCursor: null },
+      errors,
+    };
+    if (detailId) envelope.httpStatus = subject.kind === 'subject-unknown' ? 409 : 503;
+    return envelope;
+  }
+
+  const namespace = { agentKind: subject.agentKind, profileId: subject.profileId, profileLabel: subject.health?.namespace?.profileLabel ?? subject.profileId };
+  const overview = await ctx.memos.get('/api/v1/overview', { timeoutMs: 3000 });
+  const authRequired = overview.status === 401 || overview.status === 403;
+  if (authRequired) errors.push({ source: 'memos', code: 'memory-auth-required', message: 'MemOS 已启用认证，宿主侧没有会话；不读取也不修改词条' });
+  else if (!overview.ok) errors.push({ source: 'memos', message: overview.error ?? overview.code ?? 'MemOS overview 不可用' });
+
+  const status = {
+    state: authRequired ? 'degraded' : 'healthy',
+    reason: authRequired ? 'MemOS 已启用认证，宿主侧没有会话；不读取也不修改词条' : null,
+    version: subject.health?.version ?? null,
+    namespace,
+    counts: overview.ok ? {
+      traces: overview.data?.traces ?? null,
+      episodes: overview.data?.episodes ?? null,
+      skills: overview.data?.skills?.total ?? null,
+      policies: overview.data?.policies?.total ?? null,
+      worldModels: overview.data?.worldModels ?? null,
+    } : null,
+    authRequired,
+    countsScope,
+    source,
+  };
+
+  if (detailId) {
+    if (typeof detailId !== 'string' || !/^[A-Za-z0-9_-]{6,80}$/.test(detailId)) {
+      return { v: 1, section: 'memory', generatedAt: iso(), status: 'invalid', httpStatus: 400, source, data: { status, entries: [], entry: null }, errors: [{ source: 'request', code: 'invalid-memory-id', message: '记忆 ID 无效' }] };
+    }
+    const got = await getScopedTrace(ctx.memos, subject, detailId);
+    if (!got.ok) {
+      const notFound = got.kind === 'not-found';
+      return {
+        v: 1, section: 'memory', generatedAt: iso(), status: notFound ? 'not-found' : 'unavailable',
+        httpStatus: notFound ? 404 : (got.kind === 'auth-required' ? 503 : 502), source,
+        data: { status, entries: [], entry: null },
+        errors: [{ source: 'memos', code: notFound ? 'memory-not-found' : (got.kind === 'auth-required' ? 'memory-auth-required' : 'memory-unavailable'), message: notFound ? '记忆不存在或不属于当前主体' : got.error }],
+      };
+    }
+    const entry = publicTrace(got.trace);
+    return { v: 1, section: 'memory', generatedAt: iso(), status: 'ok', source, data: { status, listLoaded: false, entry, entries: [entry], total: null, nextCursor: null }, errors };
+  }
+
   if (!listMode) {
-    return { v: 1, section: 'memory', generatedAt: iso(), status: health.ok ? 'ok' : 'unavailable', source: status.source, data: { status, listLoaded: false, entries: [], total: null, nextCursor: null }, errors };
+    return { v: 1, section: 'memory', generatedAt: iso(), status: authRequired ? 'degraded' : 'ok', source, data: { status, listLoaded: false, entries: [], total: null, nextCursor: null }, errors };
   }
-  if (!health.ok) {
-    return { v: 1, section: 'memory', generatedAt: iso(), status: 'unavailable', source: status.source, data: { status, listLoaded: true, entries: [], total: null, nextCursor: null }, errors };
+  if (authRequired) {
+    return { v: 1, section: 'memory', generatedAt: iso(), status: 'degraded', source, data: { status, listLoaded: false, entries: [], total: null, nextCursor: null }, errors };
   }
+
   const limit = parseLimit(url.searchParams.get('limit'), 10, 30);
   const offset = clampInt(url.searchParams.get('offset'), 0, 100000, 0);
   const q = (url.searchParams.get('q') ?? '').trim().slice(0, 200);
-  const namespace = health.data?.namespace ?? {};
-  const params = new URLSearchParams({ limit: String(limit), offset: String(offset), includeTotal: 'true', ownerAgentKind: namespace.agentKind ?? 'deepseek-harness' });
-  if (namespace.profileId) params.set('ownerProfileId', namespace.profileId);
-  if (q) params.set('q', q);
-  const traces = await ctx.memos.get(`/api/v1/traces?${params.toString()}`, { timeoutMs: 6000 });
+  const query = subjectQuery(subject, { limit: String(limit), offset: String(offset), includeTotal: 'true', ...(q ? { q } : {}) });
+  const traces = await ctx.memos.get(`/api/v1/traces?${query}`, { timeoutMs: 6000 });
+  if (traces.status === 401 || traces.status === 403) {
+    errors.push({ source: 'memos', code: 'memory-auth-required', message: 'MemOS 已启用认证，宿主侧没有会话' });
+    status.state = 'degraded';
+    status.authRequired = true;
+    status.reason = 'MemOS 已启用认证，宿主侧没有会话';
+    return { v: 1, section: 'memory', generatedAt: iso(), status: 'degraded', source, data: { status, listLoaded: false, entries: [], total: null, nextCursor: null }, errors };
+  }
   if (!traces.ok) {
     errors.push({ source: 'traces', message: traces.error ?? traces.code });
-    return { v: 1, section: 'memory', generatedAt: iso(), status: 'degraded', source: status.source, data: { status, listLoaded: true, entries: [], total: null, nextCursor: null, query: q }, errors };
+    return { v: 1, section: 'memory', generatedAt: iso(), status: 'degraded', source, data: { status, listLoaded: true, entries: [], total: null, nextCursor: null, query: q }, errors };
   }
   const rows = Array.isArray(traces.data?.traces) ? traces.data.traces : [];
   const nextOffset = traces.data?.nextOffset ?? (rows.length === limit ? offset + limit : null);
   return {
-    v: 1, section: 'memory', generatedAt: iso(), status: 'ok', source: `${status.source} · GET /api/v1/traces`,
+    v: 1, section: 'memory', generatedAt: iso(), status: 'ok', source: `${source} · GET /api/v1/traces`,
     data: {
       status,
       listLoaded: true,
