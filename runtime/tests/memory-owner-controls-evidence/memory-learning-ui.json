@@ -1,0 +1,244 @@
+{
+  "candidateAdminJs": "9860fa3b75cb4177feb2b01e56ce335b3755b607d65d9f6a6303e42fcb4884ca",
+  "viewport": [
+    390,
+    844
+  ],
+  "startedAt": "2026-12-28T18:44:17.280Z",
+  "checks": [
+    {
+      "name": "unverified host bridge displayed, full unavailable and mode/model disabled",
+      "pass": true
+    },
+    {
+      "name": "unknown provider quota is stated, not verified",
+      "pass": true
+    },
+    {
+      "name": "initial memory card read does not mutate",
+      "pass": true
+    },
+    {
+      "name": "saved mode/independent provider/model/origin/host bridge displayed",
+      "pass": true
+    },
+    {
+      "name": "existing endpoint cannot be changed through UI and no credential field",
+      "pass": true
+    },
+    {
+      "name": "unchanged form save disabled",
+      "pass": true
+    },
+    {
+      "name": "narrow layout has no horizontal page overflow",
+      "pass": true
+    },
+    {
+      "name": "full mode requires explicit quota acknowledgment",
+      "pass": true
+    },
+    {
+      "name": "confirmation copy is save-only, no auto restart",
+      "pass": true
+    },
+    {
+      "name": "cancel confirmation no native mutation",
+      "pass": true
+    },
+    {
+      "name": "confirmed full emits only safe CAS model-quota fields",
+      "pass": true,
+      "detail": {
+        "keys": [
+          "action",
+          "confirm",
+          "expectedVersion",
+          "mode",
+          "quotaConfirmed",
+          "requestId"
+        ],
+        "mode": "full",
+        "quota": true
+      }
+    },
+    {
+      "name": "full saved status does not claim runtime applied",
+      "pass": true
+    },
+    {
+      "name": "pause to light requires no recap of quota and no endpoint",
+      "pass": true,
+      "detail": {
+        "keys": [
+          "action",
+          "confirm",
+          "expectedVersion",
+          "mode",
+          "quotaConfirmed",
+          "requestId"
+        ],
+        "mode": "lightweight",
+        "quota": false
+      }
+    },
+    {
+      "name": "change model same configured endpoint with quota and confirmation",
+      "pass": true,
+      "detail": {
+        "keys": [
+          "action",
+          "confirm",
+          "expectedVersion",
+          "mode",
+          "model",
+          "quotaConfirmed",
+          "requestId"
+        ],
+        "mode": "lightweight",
+        "quota": true
+      }
+    },
+    {
+      "name": "same-endpoint model change did not transmit endpoint or credentials",
+      "pass": true
+    },
+    {
+      "name": "first safe route form only when empty credential and bridge off",
+      "pass": true
+    },
+    {
+      "name": "reject unsafe first endpoint locally (no POST)",
+      "pass": true
+    },
+    {
+      "name": "unsafe first endpoint cannot reach native config",
+      "pass": true
+    },
+    {
+      "name": "locally rejects unsafe URL variant 0",
+      "pass": true
+    },
+    {
+      "name": "locally rejects unsafe URL variant 1",
+      "pass": true
+    },
+    {
+      "name": "locally rejects unsafe URL variant 2",
+      "pass": true
+    },
+    {
+      "name": "locally rejects unsafe URL variant 3",
+      "pass": true
+    },
+    {
+      "name": "locally rejects unsafe URL variant 4",
+      "pass": true
+    },
+    {
+      "name": "locally rejects key-shaped model before POST",
+      "pass": true
+    },
+    {
+      "name": "first HTTPS endpoint only saved with model, explicit quota and lightweight mode",
+      "pass": true,
+      "detail": {
+        "keys": [
+          "action",
+          "confirm",
+          "expectedVersion",
+          "mode",
+          "model",
+          "newEndpoint",
+          "quotaConfirmed",
+          "requestId"
+        ],
+        "mode": "lightweight",
+        "quota": true
+      }
+    },
+    {
+      "name": "new endpoint has no credentials/bridge fallback, still not ready for full",
+      "pass": true
+    },
+    {
+      "name": "only expected actions were POSTed, no restart/other endpoint",
+      "pass": true
+    },
+    {
+      "name": "no page JS errors",
+      "pass": true
+    }
+  ],
+  "errors": [],
+  "requests": [
+    {
+      "keys": [
+        "action",
+        "confirm",
+        "expectedVersion",
+        "mode",
+        "quotaConfirmed",
+        "requestId"
+      ],
+      "mode": "full",
+      "quotaConfirmed": true,
+      "hasNewEndpoint": false,
+      "hasModel": false
+    },
+    {
+      "keys": [
+        "action",
+        "confirm",
+        "expectedVersion",
+        "mode",
+        "quotaConfirmed",
+        "requestId"
+      ],
+      "mode": "lightweight",
+      "quotaConfirmed": false,
+      "hasNewEndpoint": false,
+      "hasModel": false
+    },
+    {
+      "keys": [
+        "action",
+        "confirm",
+        "expectedVersion",
+        "mode",
+        "model",
+        "quotaConfirmed",
+        "requestId"
+      ],
+      "mode": "lightweight",
+      "quotaConfirmed": true,
+      "hasNewEndpoint": false,
+      "hasModel": true
+    },
+    {
+      "keys": [
+        "action",
+        "confirm",
+        "expectedVersion",
+        "mode",
+        "model",
+        "newEndpoint",
+        "quotaConfirmed",
+        "requestId"
+      ],
+      "mode": "lightweight",
+      "quotaConfirmed": true,
+      "hasNewEndpoint": true,
+      "hasModel": true
+    }
+  ],
+  "screenshots": [
+    "ready-full-390.png",
+    "first-route-390.png"
+  ],
+  "nativeMutations": 4,
+  "finishedAt": "2026-12-28T18:44:20.288Z",
+  "pass": 28,
+  "total": 28,
+  "ok": true
+}

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "testedCodeSha": "df10f3fc2557283610094a8c5d0fc8dcc5fd5571",
+  "base": "ddf17f29f4f229f6fe24070715bff442f410e1d8",
+  "engine": "0.3.0-rc.4",
+  "memoryPackage": "2.0.16-beta.1",
+  "relatedNodeTests": {
+    "total": 345,
+    "passed": 341,
+    "skipped": 4,
+    "failed": 0,
+    "skippedReason": "conditional live public network/long-running cases not invoked in this loopback-only change"
+  },
+  "nativeOwnerRouteAndChromium": {
+    "passed": 22,
+    "total": 22
+  },
+  "nativePrepareOnly": {
+    "passed": 12,
+    "total": 12
+  },
+  "chromiumFrontendFixture": {
+    "passed": 28,
+    "total": 28
+  },
+  "nativePeerCalls": "2 independent synthetic model and 2 separate host model; no real provider calls",
+  "sourceHashes": {
+    "runtime/bridge/dsh-go-bridge/lib/config-source.js": "5acdbed419725b16ff6a9e99667dc7a50b367affebb0495db405cf1330a9f06f",
+    "runtime/plugins/zy-host-admin/lib/memory-learning.js": "19e48832226f0befa0a33f57d674d196d51db3c0a67cc5f18a28bcdc48142ee5",
+    "runtime/plugins/zy-host-admin/lib/actions.js": "289d1e5678b5b661f4608d2e0339080758729191638909ab07286efc5ed26ad4",
+    "runtime/plugins/zy-host-admin/lib/sections.js": "0171b594d48b7d8f7b14ab28e7603ecd118c214f7e0325fa5a4a268ab317eae0",
+    "runtime/plugins/zy-host-admin/public/admin.js": "9860fa3b75cb4177feb2b01e56ce335b3755b607d65d9f6a6303e42fcb4884ca",
+    "runtime/plugins/zy-host-admin/public/admin.css": "20ac9726fa00b192bbce0a7231a3665a32d6466dcb71993318cbf3b16ebc6a04"
+  },
+  "evidenceHashes": {
+    "browser-memory-owner-check.mjs": "7e6c24b25a33dcb922d88c5250ffbd610fd8b18612d9d92e7c227ec403ce2f31",
+    "first-route-390.png": "a4ae7fe26594c3f9148625383b86d484fbb1d3274ec662c223da3a5ab5a802bb",
+    "memory-learning-ui.json": "6f31c89e0ead4caf3b9818d31cf7f82a57ab40fa25eb34a9bf0d22196893aa4d",
+    "native-memory-admin-e2e.py": "a6824c307d5041b7aee6ff3c4111f84401e4863b7ae662be6f9cec04692b5803",
+    "owner-learning-native-evidence.json": "b8cb34c3fda04ce57a161bda08f38924be5a6ed698dab4e6be255644539f61ef",
+    "provider-prepare-native-evidence.json": "1c8ea95385a2703117d48aec877a0ae83966a64bd68b42c60bebb05bad668160",
+    "ready-full-390.png": "98d7d69a86f55e5fcc828ad9b9ad11f8a1f1dc31f42fb237729963ef7eb5a886",
+    "regression-summary.json": "7ce4752c3206bb3e3f822ed902360e015c495ef4fe85f902b182a5feecdbbc60",
+    "test-memory-learning-ui.mjs": "182912d5a0d3aa3d81af6cacfd266d24f7b245247ae9e47ea5b0cdc55817f5e9"
+  },
+  "productionChanged": false,
+  "releaseTriggered": false,
+  "realProviderValidated": false
+}

@@ -1,0 +1,210 @@
+{
+  "engine": "0.3.0-rc.4",
+  "package": "2.0.16-beta.1",
+  "syntheticLoopbackOnly": true,
+  "production": false,
+  "checks": [
+    {
+      "name": "actual native namespace equals isolated profile",
+      "ok": true
+    },
+    {
+      "name": "canonical installed bundle ownership",
+      "ok": true,
+      "detail": {
+        "entryId": "memos-local-memory",
+        "package": "@memtensor/memos-local-plugin",
+        "bundle": "@memtensor/memos-local-plugin",
+        "source": "installed-bundle",
+        "state": "active",
+        "configurable": true,
+        "writable": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "native effective plugin config is false hostLlmEnabled for same namespace",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "source": "installed-bundle",
+        "bundle": "@memtensor/memos-local-plugin",
+        "profileId": "astra-memory-owner-audit",
+        "hostLlmEnabled": false,
+        "writable": true
+      }
+    },
+    {
+      "name": "unauthenticated admin owner page denied",
+      "ok": true
+    },
+    {
+      "name": "owner memory learning projection available and route properly verified",
+      "ok": true,
+      "detail": {
+        "available": true,
+        "mode": "lightweight",
+        "provider": "openai_compatible",
+        "model": "synthetic-independent",
+        "credential": "configured-or-referenced",
+        "hostLlmEnabled": false,
+        "pluginConfigAvailable": true,
+        "pluginConfigWritable": true,
+        "independentConfigured": true,
+        "reasons": []
+      }
+    },
+    {
+      "name": "admin config excludes raw credentials or secret placeholders",
+      "ok": true
+    },
+    {
+      "name": "full and model change require quota confirmation",
+      "ok": true
+    },
+    {
+      "name": "admin native config PATCH saves full independent model with readback",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "error": null,
+        "configurationSaved": true,
+        "restartRequired": true
+      }
+    },
+    {
+      "name": "native GET config confirms full saved and no fallback",
+      "ok": true
+    },
+    {
+      "name": "save does not restart or call model automatically",
+      "ok": true
+    },
+    {
+      "name": "stale learning version refused",
+      "ok": true
+    },
+    {
+      "name": "admin rejects raw native credential parameter",
+      "ok": true
+    },
+    {
+      "name": "explicit isolated restart retained native settings",
+      "ok": true,
+      "detail": {
+        "available": true,
+        "mode": "full",
+        "provider": "openai_compatible",
+        "model": "synthetic-next",
+        "independentConfigured": true,
+        "hostLlmEnabled": false,
+        "runtimeApplied": "not-proven-by-config-or-health"
+      }
+    },
+    {
+      "name": "actual post-restart MemOS learning requests go to independent mock model",
+      "ok": true,
+      "detail": {
+        "independentCalls": 2,
+        "hostFixtureCalls": 2,
+        "independentModels": [
+          "synthetic-next"
+        ],
+        "taskOK": true
+      }
+    },
+    {
+      "name": "actual browser reads mode and selected independent model",
+      "ok": true
+    },
+    {
+      "name": "real page does not contain raw native secret",
+      "ok": true
+    },
+    {
+      "name": "real memory UI narrow viewport no horizontal overflow",
+      "ok": true
+    },
+    {
+      "name": "real UI confirmation cancel keeps native full mode",
+      "ok": true
+    },
+    {
+      "name": "real UI POST response verified actual native saved settings",
+      "ok": true
+    },
+    {
+      "name": "real UI confirmed save reads back native lightweight mode",
+      "ok": true
+    },
+    {
+      "name": "fallback-enabled route cannot enable full learning",
+      "ok": true,
+      "detail": {
+        "nativePatchStatus": 200,
+        "fallback": true,
+        "independent": false,
+        "actionStatus": 400,
+        "error": "independent-route-unverified",
+        "mode": "lightweight"
+      }
+    },
+    {
+      "name": "isolated no real provider calls",
+      "ok": true,
+      "detail": {
+        "allConfiguredFixtureEndpointsLoopback": true,
+        "testHostCount": 2
+      }
+    }
+  ],
+  "details": {
+    "pluginRow": {
+      "entryId": "memos-local-memory",
+      "package": "@memtensor/memos-local-plugin",
+      "bundle": "@memtensor/memos-local-plugin",
+      "source": "installed-bundle",
+      "state": "active",
+      "configurable": true,
+      "writable": true,
+      "reason": null
+    },
+    "nativeAdapter": {
+      "status": 200,
+      "source": "installed-bundle",
+      "bundle": "@memtensor/memos-local-plugin",
+      "profileId": "astra-memory-owner-audit",
+      "hostLlmEnabled": false,
+      "writable": true
+    },
+    "initial": {
+      "available": true,
+      "mode": "lightweight",
+      "provider": "openai_compatible",
+      "model": "synthetic-independent",
+      "credential": "configured-or-referenced",
+      "hostLlmEnabled": false,
+      "pluginConfigAvailable": true,
+      "pluginConfigWritable": true,
+      "independentConfigured": true,
+      "reasons": []
+    },
+    "fullSave": {
+      "status": 200,
+      "error": null,
+      "configurationSaved": true,
+      "restartRequired": true
+    },
+    "restart": {
+      "available": true,
+      "mode": "full",
+      "provider": "openai_compatible",
+      "model": "synthetic-next",
+      "independentConfigured": true,
+      "hostLlmEnabled": false,
+      "runtimeApplied": "not-proven-by-config-or-health"
+    }
+  },
+  "providerPrepareOnly": false,
+  "nonLoopbackConfigOnly": false
+}

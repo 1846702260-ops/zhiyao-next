@@ -1,0 +1,130 @@
+{
+  "engine": "0.3.0-rc.4",
+  "package": "2.0.16-beta.1",
+  "syntheticLoopbackOnly": true,
+  "production": false,
+  "checks": [
+    {
+      "name": "actual native namespace equals isolated profile",
+      "ok": true
+    },
+    {
+      "name": "canonical installed bundle ownership",
+      "ok": true,
+      "detail": {
+        "entryId": "memos-local-memory",
+        "package": "@memtensor/memos-local-plugin",
+        "bundle": "@memtensor/memos-local-plugin",
+        "source": "installed-bundle",
+        "state": "active",
+        "configurable": true,
+        "writable": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "native effective plugin config is false hostLlmEnabled for same namespace",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "source": "installed-bundle",
+        "bundle": "@memtensor/memos-local-plugin",
+        "profileId": "astra-memory-owner-audit",
+        "hostLlmEnabled": false,
+        "writable": true
+      }
+    },
+    {
+      "name": "unauthenticated admin owner page denied",
+      "ok": true
+    },
+    {
+      "name": "owner memory learning projection available and route properly verified",
+      "ok": true,
+      "detail": {
+        "available": true,
+        "mode": "lightweight",
+        "provider": "local_only",
+        "model": "synthetic-independent",
+        "credential": "absent",
+        "hostLlmEnabled": false,
+        "pluginConfigAvailable": true,
+        "pluginConfigWritable": true,
+        "independentConfigured": false,
+        "reasons": [
+          "independent-route-unconfigured",
+          "credential-unverified"
+        ]
+      }
+    },
+    {
+      "name": "admin config excludes raw credentials or secret placeholders",
+      "ok": true
+    },
+    {
+      "name": "fresh no-credential native route allows safe endpoint preparation",
+      "ok": true
+    },
+    {
+      "name": "new provider endpoint requires quota confirmation",
+      "ok": true
+    },
+    {
+      "name": "new independent provider and model save via actual native PATCH",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "error": null
+      }
+    },
+    {
+      "name": "native GET reads prepared independent endpoint/provider and no fallback",
+      "ok": true
+    },
+    {
+      "name": "new endpoint without credential still cannot enable full",
+      "ok": true
+    },
+    {
+      "name": "save-only prepare made no model calls and did not restart",
+      "ok": true
+    }
+  ],
+  "details": {
+    "pluginRow": {
+      "entryId": "memos-local-memory",
+      "package": "@memtensor/memos-local-plugin",
+      "bundle": "@memtensor/memos-local-plugin",
+      "source": "installed-bundle",
+      "state": "active",
+      "configurable": true,
+      "writable": true,
+      "reason": null
+    },
+    "nativeAdapter": {
+      "status": 200,
+      "source": "installed-bundle",
+      "bundle": "@memtensor/memos-local-plugin",
+      "profileId": "astra-memory-owner-audit",
+      "hostLlmEnabled": false,
+      "writable": true
+    },
+    "initial": {
+      "available": true,
+      "mode": "lightweight",
+      "provider": "local_only",
+      "model": "synthetic-independent",
+      "credential": "absent",
+      "hostLlmEnabled": false,
+      "pluginConfigAvailable": true,
+      "pluginConfigWritable": true,
+      "independentConfigured": false,
+      "reasons": [
+        "independent-route-unconfigured",
+        "credential-unverified"
+      ]
+    }
+  },
+  "providerPrepareOnly": true,
+  "nonLoopbackConfigOnly": true
+}

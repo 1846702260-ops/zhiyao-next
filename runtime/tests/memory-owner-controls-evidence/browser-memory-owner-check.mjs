@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const require=createRequire(import.meta.url);
+const [base,viewer,playwright,executable]=process.argv.slice(2);
+const {chromium}=require(playwright);
+const browser=await chromium.launch({headless:true,executablePath:executable,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
+const checks=[];
+const check=(name,ok)=>{checks.push({name,ok:!!ok});assert(ok,name);};
+const config=async()=>await (await fetch(viewer+'/api/v1/config')).json();
+try{
+ const page=await browser.newPage({viewport:{width:390,height:844}});
+ await page.goto(base+'/?token='+process.env.SYNTHETIC_LOGIN_TOKEN,{waitUntil:'domcontentloaded'});
+ await page.goto(base+'/zy-admin/#memory',{waitUntil:'domcontentloaded'});
+ const save=page.getByRole('button',{name:'保存记忆学习设置',exact:true});
+ await save.waitFor({timeout:20000});
+ const mode=page.getByRole('combobox',{name:'记忆学习模式'});
+ const model=page.getByRole('textbox',{name:'独立学习模型',exact:true});
+ check('actual browser reads mode and selected independent model',await mode.inputValue()==='full'&&await model.inputValue()==='synthetic-next');
+ check('real page does not contain raw native secret',!(await page.locator('body').innerText()).includes('synthetic-aux-fixture')&&!(await page.locator('body').innerText()).includes('__memos_secret__'));
+ check('real memory UI narrow viewport no horizontal overflow',await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+ await mode.selectOption('lightweight');
+ await save.click();
+ await page.getByRole('button',{name:'取消',exact:true}).click();
+ check('real UI confirmation cancel keeps native full mode',(await config()).algorithm.lightweightMemory.enabled===false);
+ await save.click();
+ const actionResponse=page.waitForResponse(response=>response.url().endsWith('/zy-admin/api/actions')&&response.request().method()==='POST',{timeout:12000});
+ await page.getByRole('button',{name:'确认',exact:true}).click();
+ const response=await actionResponse;const result=await response.json();
+ check('real UI POST response verified actual native saved settings',response.status()===200&&result.readback?.verified&&result.readback?.restartRequired&&result.readback?.value?.mode==='lightweight');
+ const end=Date.now()+5000;let nativeReady=false;do{nativeReady=(await config()).algorithm.lightweightMemory.enabled===true;if(!nativeReady)await new Promise(r=>setTimeout(r,100));}while(!nativeReady&&Date.now()<end);
+ check('real UI confirmed save reads back native lightweight mode',nativeReady);
+ await page.waitForFunction(()=>document.body.innerText.includes('已保存轻量模式'),null,{timeout:12000});
+ console.log(JSON.stringify(checks));
+}finally{await browser.close();}

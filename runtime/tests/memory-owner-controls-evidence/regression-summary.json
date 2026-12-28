@@ -1,0 +1,20 @@
+{
+  "preValidator": {
+    "adminJsSHA256": "5650d67a3136555d83426e61c77a88d2a042db94ee6f3063bda393fde8f87b5d",
+    "passed": 21,
+    "total": 22,
+    "failed": [
+      "reject unsafe first endpoint locally (no POST)"
+    ],
+    "nativeMutationRejected": true
+  },
+  "postValidator": {
+    "adminJsSHA256": "7be39cec3e5a7beaaf5230089001f00b64a40a96eed548f280a7c5dff27a82ba",
+    "passed": 28,
+    "total": 28,
+    "safePosts": 4,
+    "fixtureMutations": 4,
+    "pageErrors": []
+  },
+  "boundary": "Actual Chromium frontend against synthetic local settings fixture applying real memoryLearningPlan; not the deployed host or remote model provider."
+}
