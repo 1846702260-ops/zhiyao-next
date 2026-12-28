@@ -1,4 +1,4 @@
-// Loaded only in a temporary DSH_HOME with the local synthetic provider.
+// Loaded only in a temporary DSH_HOME with the local synthetic provider or opt-in bounded Go relay.
 export function apply(ctx) {
   if (!/^http:\/\/127\.0\.0\.1:\d+/.test(process.env.DEEPSEEK_BASE_URL)) throw Error('fixture only');
   if(process.env.MUSE_PUBLIC_TEST==='1') {
@@ -16,9 +16,12 @@ export function apply(ctx) {
   }
   // The unified restart scenario specifically exercises native receipt recovery without review credit.
   let remaining = process.env.MUSE_DISPATCH_TEST==='1' || process.env.MUSE_UNIFIED_TEST ? 2 : 1, reviews = process.env.MUSE_UNIFIED_TEST ? 0 : remaining;
+  const route=process.env.ZY_ISOLATED_ACCESS && process.env.ZY_PUBLIC_VIEW==='1'
+    ? {provider:'custom-go',model:'deepseek-v4.1-flash'}
+    : {provider:'deepseek-official',model:'deepseek-flash'};
   ctx.provide('zyResearchBudget', {reserve: () => remaining-- > 0, review: () => reviews-- > 0,
     searchProvider:'bing-rss',search:(_,id)=>process.env.MUSE_PUBLIC_TEST==='1' && id==='bing-rss',
-    chatRoutes:[{provider:'deepseek-official',model:'deepseek-flash',free:true,efforts:['off','high']}],
+    chatRoutes:[{...route,free:true,efforts:['off','high']}],
     allowChat:()=>true,
-    routes: () => [{provider:'deepseek-official', model:'deepseek-flash', free:true, efforts:['default']}]});
+    routes: () => [{...route,free:true, efforts:['default']}]});
 }

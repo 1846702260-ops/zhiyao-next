@@ -39,10 +39,21 @@ void main() {
     await conn.login(env['ZY_TEST_LOGIN']!);
     final client = DshClient(conn);
     try {
-      final task = (await listMuseTasks(client, chatSessionId: env['ZY_TEST_CHAT']!)).single;
+      final live = env['ZY_PUBLIC_VIEW'] == '1';
+      Future<MuseTask> latest() async {
+        final deadline = DateTime.now().add(const Duration(seconds: 110));
+        while (true) {
+          final tasks = await listMuseTasks(client, chatSessionId: env['ZY_TEST_CHAT']!);
+          if (!live || tasks.any((t) => t.browser?.readOnly == true)) return tasks.single;
+          if (DateTime.now().isAfter(deadline)) throw StateError('no held browser');
+          await tester.pump(const Duration(milliseconds: 600));
+        }
+      }
+
+      final task = await latest();
       expect(task.control?.mode, 'analysis');
       final b = task.browser!;
-      expect(b.state, 'waiting_user');
+      expect(b.state, live ? 'agent' : 'waiting_user');
       if (env['ZY_GTK_CAPTURE'] != null) {
         await tester.binding.setSurfaceSize(const Size(390, 844));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -83,6 +94,9 @@ void main() {
             await tester.pump(const Duration(milliseconds: 100));
           }
           expect(surface.pixels.value, isNotNull);
+          if (live) {
+            debugPrint('Flutter WebKit first pixels ${DateTime.now().millisecondsSinceEpoch} ${task.taskId} ${b.id}');
+          }
           await tester.pump(const Duration(milliseconds: 950));
           await tester.pump();
           expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -91,6 +105,13 @@ void main() {
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
           await File(path).writeAsBytes(bytes!.buffer.asUint8List());
           image.dispose();
+          if (live) {
+            await tester.tap(find.byIcon(Icons.close));
+            await tester.pumpAndSettle();
+            expect(find.byKey(const ValueKey('muse-open-browser')), findsOneWidget);
+            debugPrint('Flutter viewer closed ${DateTime.now().millisecondsSinceEpoch}');
+            return;
+          }
         } finally {
           await tester.pumpWidget(const SizedBox.shrink());
           process.kill();

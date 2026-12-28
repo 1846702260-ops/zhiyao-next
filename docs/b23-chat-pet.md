@@ -99,3 +99,53 @@ MUSE_POLICY_TEST=1 MUSE_HOLD_TEST=1 node runtime/tests/muse-tasks/e2e.mjs
 信封页使用既有工作事件，支持未读筛选、单条查看、全部已读、打开原会话、左滑移除、撤回与会话删除。主机分开显示。默认索引共 100 条，重启恢复最近七天的终态索引，使用当前会话标题与通用状态重新显示。普通存储不写消息正文、审批和回复动作，待处理事项由宿主重新提供。旧版忽略 pet.inbox.index.v1，回退不影响原生会话。未接入其他应用的系统通知。
 
 通知、收件箱、抽屉与页面重建定向 93 项通过，后端选址、权限与浏览器定向 93 项通过。抽屉呼吸灯一直在运行，两处动画测试改为按动画时长推进，保留导航断言。无可用的 iPhone 或 iOS 模拟器，未测相册首开耗时、设置滚动掉帧和 4G 网络体验，不能从重建测试推断真机帧率。
+
+## C 最终浏览器联调（取代前文分段验证结论）
+
+基于 9f1bf6fd6，独立临时 DSH_HOME，Go V4.1 Flash，浏览器策略选公网。没有写入正式 3081。Linux 用户服务运行临时宿主，现有 /usr/local/libexec/zy-browser-launch 自检 uid 997、gid 975，专用 zybrowser 账户，随机隔离 profile。安装的启动器固定使用 /opt/zy-browser-b22/browser 工作进程，本次验证的是公网同源官网，不证明新版跨域逻辑已安装。
+
+实际仅发一条普通 Chat 文本“请用浏览器打开 Python 官方文档，把实时画面给我看，再告诉我版本选择框当前选中的是哪个版本。”模型选择搜索词“Python 官方文档”，选取 https://docs.python.org/zh-cn/3/ ，提出两步 browser 计划。原生 Work 使用 zy_browser.open 和 zy_verify，页面选中 3.15.3。原 Chat 最终答出选中版本，说明未确认手机端是否看见。模型请求共 8 次（含并行请求）。首次尝试选到非官网，另一次多次滚动未核验，均不计成功。改进了搜索和页面核验提示，仍存在模型和实时搜索波动。
+
+[本次 Flutter 竖屏截图](assets/b23-public-browser.png)。隔离 Flutter 绑定点击真实任务卡，WebKitGTK 运行 noVNC，WSS 连接同一浏览器，图像由 Flutter 渲染树捕获。此次走已完成任务的只读保留窗口，点左上关闭回到任务卡。没有把先前的手动接管测试算进本次。非 iPhone 实机或原生 WKWebView。
+
+|事件|相对提交时间|
+|---|---:|
+|提交时间戳 1798474129955 ms|0|
+|创建任务|11.814 秒|
+|取得页面结构证据|19.049 秒|
+|Work 结束|26.279 秒|
+|Flutter 首次观察到 WebKit 像素缓冲（含采样延迟）|29.883 秒|
+|原 Chat 模型结果送达|31.376 秒|
+|关闭查看页|31.540 秒|
+
+- Chat session-4b46f9cc-b2ca-44ac-b092-5dc2ece58205
+- Work session-9773cf5e-35ef-4436-acb7-4d4434ecbe38
+- taskId muse-4OfORDdvg24rb6OvIM19PO
+- browserId 4aa44e05-688e-43a8-bf42-fe5cb53cda1c
+- deliveredMessageId ab633ec5-f640-492c-a2d9-7b816d46baf8
+
+### 复跑与接口
+
+保留上述 GTK 依赖及已配置的 DSH_PREFIX。先确认现有订阅包含调用，专用账户及启动器配置与本机一致。以下入口从标准输入的私有管道读取 Go 凭据，不把凭据放进命令、子进程环境或仓库。GO_SECRET_READER 指本机已授权的只输出该订阅凭据的读取程序。测试路由使用随机回环鉴权，一次最多 18 个模型请求。测试归档时仅保留公开页面截图和脱敏时间线。成功跑使用临时适配脚本，随后整理为仓库复跑入口，未另行重复消耗订阅配额。
+
+~~~bash
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+systemd-run --user --quiet --wait --pipe --collect /usr/local/libexec/zy-browser-launch --selftest
+"$GO_SECRET_READER" | systemd-run --user --quiet --wait --pipe --collect \
+  --working-directory="$PWD" --setenv=PATH --setenv=DSH_PREFIX --setenv=DISPLAY \
+  --setenv=XAUTHORITY --setenv=DSH_TEST_FONT_DIR --setenv=ZY_GO_INCLUDED=1 \
+  --setenv=MUSE_PUBLIC_TEST=1 --setenv=MUSE_CONTROL_TEST=1 --setenv=ZY_PUBLIC_VIEW=1 \
+  --setenv=ZY_GTK_CAPTURE="$PWD/public-view.png" timeout 200 node runtime/tests/muse-tasks/e2e.mjs
+~~~
+
+D 合并时保留 companion/control.js 中的搜索来源约束、browser_plan_required 和无网址搜索说明；companion/control-plan.js 中保留 browser 证据复用与画面入口提示。standard-work 的 url 单独传入，steps 的 proof 均为 browser。沿用 taskId、browserId、controlEpoch、readOnly、原 Chat 的 deliveredMessageId，未新增协议或第二套权限。其他变更仅在隔离测试、截图与文档。回退本次提交不需迁移正式服务。
+
+### GPT 接手后的独立闭环复核（2026-12-29）
+
+主人指定 GPT 接手 C 未提交的浏览器工作；基于同一 `9f1bf6fd6` 在独立分支保存六处修改与两个新增文件，原 C 工作区完全保留。本次实际回读 C 成功运行的原生会话归档和任务记录，而不仅是文字报告；通过与同一 task/browserId、两个已验收步骤、原 Chat 唯一 `deliveredMessageId`、真实返回版本 3.15.3 及手机画面不确定性的自然答复、公开页面截图 SHA-256 的对应关系确认。证据仅摘取隔离公开样本的结果和状态，不归档模型内部推理、秘密、会话认证或真实个人资料：[机器可核证据](assets/b23-public-browser-evidence.json)。失败的另两次真实请求不计成功；没有再消耗真实模型配额。
+
+复跑入口加强了同一原 Chat 的任务匹配、真实终态、全部步骤通过、browserId 一致、真实官方来源、截图存在且本次生成的断言；隔离测试等待任务记录尚未创建时允许空列表，不掩盖其他读盘异常。通过 opt-in gate 的无凭据调用拒绝测试，没有请求真实模型。注意：新 checkout 必须先在 `runtime/browser` 按锁安装依赖并运行 `node build.mjs` 生成忽略的 `screen.html`，Flutter 依赖应先准备；否则浏览器插件无法加载。或者使用已有相同版本依赖缓存。回放真实 Go 入口仍只允许已授权、确认包含额度的订阅，不能假设免费或在未授权时重跑。
+
+本次真实 rc.4 临时宿主、合成模型、有实际浏览器和 WSS 的独立复核：41/41 定向 Node（Chat dispatch/review、owner-policy、viewer）、21/21 控制 E2E、22/22 浏览器接管/断开/恢复/交还/旧票拒绝与原Chat唯一回报、8/8 快任务只读保留/关闭不取消 Work。源码语法与 docs hygiene 通过。独立候选没有改变正式3081、没有部署、打包或整合上游；运行时授权仍由 D 的统一候选合并验证。原生 iOS WKWebView、4G/真实域名和主人实际交互仍由主人真机验收；本次真实公网保留窗口路径与独立实际接管/交还测试是不同运行，不把二者合称为同一次人工交接。
+
+**补充独立 Flutter 复跑：** 最终以真实 GTK WebKit/noVNC、临时 rc.4 宿主、实际 TLS/WSS、合成模型和公开隔离本地测试页跑过 `browser_host_test.dart`（1/1），随后真实接管交还链22/22。该次生成独立画面（摘要SHA见机器证据），不是另一次公网/付费模型调用。干净工作树曾遇到缺少生成的 screen.html、SQLite缓存首次联网等待、代理误拦127.0.0.1与实际字体目录不匹配；通过重新生成 viewer HTML、复用同 SHA 的已装版本 SQLite 编译缓存、仅在临时回环测试进程禁用代理/设置 NO_PROXY、指定 DSH_TEST_FONT_DIR 后全部解决。未修改主机全局代理、字体或正式服务。D 合并后按真实授权统一做现有能力回归；不再请求 C 返工。
