@@ -2,12 +2,24 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
+import 'package:dsh_app/state/connection_state.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../chat/support/harness.dart';
+
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _BrowserBinding extends LiveTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
 void main() {
   final env = Platform.environment;
-  test('owner Chat reads live browser task and opens authenticated WSS', () async {
+  if (env['ZY_TEST_TLS'] != null) _BrowserBinding();
+  testWidgets('owner Chat reads live browser task and opens authenticated WSS', (tester) async {
     final base = Uri.parse(env['ZY_TEST_TLS']!);
     SecurityContext.defaultContext.setTrustedCertificatesBytes(File(env['ZY_TEST_CERT']!).readAsBytesSync());
     final context = SecurityContext()..setTrustedCertificatesBytes(File(env['ZY_TEST_CERT']!).readAsBytesSync());
@@ -23,6 +35,21 @@ void main() {
       expect(task.control?.mode, 'analysis');
       final b = task.browser!;
       expect(b.state, 'waiting_user');
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: MuseTaskCard(taskId: task.taskId, session: task.workSessionId!, control: true, task: task),
+          ),
+          overrides: [
+            activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(find.textContaining(b.label), findsOneWidget);
+      final viewer = tester.widget<OutlinedButton>(find.byKey(const ValueKey('muse-open-browser')));
+      expect(viewer.onPressed, isNotNull);
+      await tester.pumpWidget(const SizedBox.shrink());
       final page = await conn.getBounded('/dsh-go/v1/browser/screen', maxBytes: 400000);
       expect(page.statusCode, 200);
       final result = await conn.postJson('/dsh-go/v1/browser/control', {
@@ -41,5 +68,5 @@ void main() {
     } finally {
       await client.close();
     }
-  }, skip: env['ZY_TEST_TLS'] == null ? 'isolated browser Host only' : false);
+  }, skip: env['ZY_TEST_TLS'] == null);
 }

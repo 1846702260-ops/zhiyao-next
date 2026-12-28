@@ -228,7 +228,7 @@ class _RemoteScreenState extends ConsumerState<RemoteScreen> {
             SettingsTile(
               icon: AppIcons.add,
               tinted: false,
-              title: l10n.remoteAddCloudHost,
+              spot: Spots.cloudHost,
               subtitle: cloud.isEmpty ? l10n.remoteCloudHostIntro : null,
               onTap: () => unawaited(_addCloud()),
             ),

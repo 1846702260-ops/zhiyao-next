@@ -75,7 +75,11 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('交给 Work 研究？'),
-            content: Text('${goal.title}\n将使用已授权的模型和额度，结果回到聊天和目标。涉及发送、购买或账户操作仍需另行确认。'),
+            content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('${goal.title}\n将使用已授权的模型和额度，结果回到聊天和目标。涉及发送、购买或账户操作仍需另行确认。'),
+              if (goal.targetUrls.isNotEmpty) const Text('允许浏览器访问以下网址'),
+              for (final target in goal.targetUrls) SelectableText(target),
+            ])),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
               FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认交办')),
@@ -85,7 +89,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
         if (!mounted || ok != true || !identical(api, ref.read(zyLifeApiProvider))) return;
         final chat = await growthChat(ref);
         if (!mounted || !chat.current()) return;
-        await api.goalToWork(goal.id, chat.chatId);
+        await api.goalToWork(goal.id, chat.chatId, confirmedTargets: goal.targetUrls, expectedVersion: goal.proposalVersion);
         if (!mounted || !chat.current()) return;
         ref.invalidate(zyGoalsProvider);
         ref.invalidate(zyFeedProvider);

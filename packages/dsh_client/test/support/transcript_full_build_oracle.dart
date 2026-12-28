@@ -29,6 +29,7 @@ final class UserChatItem extends ChatItem {
     required this.images,
     required this.files,
     this.requestId,
+    this.messageId,
     this.sourceKind = 'user',
   });
 
@@ -40,6 +41,7 @@ final class UserChatItem extends ChatItem {
 
   /// Matches the `requestId` returned by `DshClient.prompt` (optimistic echo).
   final String? requestId;
+  final String? messageId;
   final String sourceKind;
 
   @override
@@ -419,6 +421,7 @@ class ChatTranscript {
               images: message.parts.whereType<ImagePart>().map((p) => p.attachment).toList(),
               files: message.parts.whereType<FilePart>().map((p) => p.attachment).toList(),
               requestId: event.requestId,
+              messageId: message.id.isEmpty ? null : message.id,
               sourceKind: message.source.kind,
             ),
           );

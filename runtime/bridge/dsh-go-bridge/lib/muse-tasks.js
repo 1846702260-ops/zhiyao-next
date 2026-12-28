@@ -1276,7 +1276,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return '分析还在进行中。';
   }
 
-  const reviewEnd = createReview(webCtx, index, liveView,observe);
+  const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents);
 
   /**
    * Reconcile review rows of one Chat against native session events:

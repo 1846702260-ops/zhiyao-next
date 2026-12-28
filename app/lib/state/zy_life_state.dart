@@ -492,13 +492,14 @@ class ZyLifeActions {
     );
   }
 
-  Future<String> ideaToWork(String ideaId, {String? chatId, int? expectedVersion, bool retry = false}) async {
+  Future<String> ideaToWork(String ideaId, {List<String> confirmedTargets = const [], String? chatId, int? expectedVersion, bool retry = false}) async {
     return _persistentConversion<String>(
       ideaId: ideaId,
       kind: 'work',
       expectedVersion: expectedVersion,
       call: (requestId, version) => _api.ideaToWork(
         ideaId,
+        confirmedTargets: confirmedTargets,
         requestId: requestId,
         chatSessionId: chatId,
         expectedVersion: version,

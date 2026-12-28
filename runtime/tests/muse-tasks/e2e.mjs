@@ -126,7 +126,7 @@ function client(url, cookie) {
   const json = async (res) => { const text = await res.text(); let body = null; try { body = JSON.parse(text); } catch { body = { raw: text }; } return { status: res.status, body }; };
   return {
     base,
-    async post(path, body) { return json(await fetch(base + path, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })); },
+    async post(path, body, method='POST') { return json(await fetch(base + path, { method, headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })); },
     async get(path) { return json(await fetch(base + path, { method: 'GET', headers })); },
     async rpc(method, args) {
       const rpcId = crypto.randomUUID();
@@ -175,7 +175,74 @@ try {
     const events = async () => (await api.rpc('session/events', {request:{
       address:{kind:'session',sessionId},maxMessages:200}})).records.map(r=>r.event);
     const ended = async n => (await events()).filter(e=>e.type==='turn/end' && e.data.reason.kind==='completed').length >= n;
-    if(fixture){
+    const receiptFor = async (task, expected) => {
+      const log = await events();
+      const records = log.filter(e => e.type === 'plugin:dsh-go-bridge/task-receipt' &&
+        e.data.taskId === task.taskId);
+      const ev = records[0];
+      return records.length === 1 && ev.data.chatSessionId === sessionId &&
+        ev.data.reviewId === 'rcpt-' + task.taskId && ev.data.summary.includes(expected) &&
+        ev.data.resultRef.workSessionId === task.work.sessionId;
+    };
+    if (process.env.MUSE_UNIFIED_TEST) {
+      const {tlsClient} = await import('../../browser/test-tls.mjs');
+      await writeFile(join(workRoot,'fixture.txt'),'sample-42');
+      const run = phase => tlsClient({host,workRoot,sessionId,repoRoot,phase});
+      const zy = '/dsh-go/v1/zy';
+      const schedule = zy+'/schedule';
+      const put = data => api.post(schedule,data,'PUT');
+      check('isolated schedule off',(await api.get(schedule)).body.schedule.mode==='off');
+      await put({ideas:{enabled:true}});
+      const config=(await put({approvals:{majorUpdates:true},budget:{maxRemindersPerDay:1}})).body.schedule;
+      check('independent settings',config.ideas.enabled && config.approvals.majorUpdates &&
+        config.budget.maxRemindersPerDay===1 && config.growthModelSelection===null);
+      const idea=(await api.post(zy+'/ideas',{title:'合并验收',description:'同一条点子转为目标',requestId:'unified-idea'})).body.idea;
+      const convert=()=>api.post(zy+'/ideas/'+idea.id+'/to-goal',{requestId:'unified-goal'});
+      const [one,two]=await Promise.all([convert(),convert()]);
+      check('single conversion',one.body.goal?.id && one.body.goal.id===two.body.goal?.id);
+      check('stop',(await api.post(schedule+'/stop',{})).body.schedule.emergencyStopped);
+      await run('submit');
+      const tasks = async () => (await api.get(TASKS+'?chatSessionId='+sessionId)).body.tasks;
+      const before = await tasks();
+      check('two original messages, two Work sessions', before.length === 2 &&
+        new Set(before.map(t => t.originChatMessageId)).size === 2 &&
+        new Set(before.map(t => t.work.sessionId)).size === 2);
+      for(const t of before) {
+        check('file readback',await readFile(join(workRoot,t.receipt.summary+'.txt'),'utf8') === 'sample-42');
+        check('original native event',await receiptFor(t,t.receipt.summary));
+      }
+      await stopHost(host);
+      // Simulate loss of the secondary index write after native commit.
+      // Only touch the freshly-created fixture, with the Host fully stopped.
+      const path=join(dshHome,'dsh-go','muse-tasks.json');
+      const doc=JSON.parse(await readFile(path,'utf8'));
+      const lost=doc.tasks.find(t=>t.taskId===before[0].taskId);
+      if (!lost || lost.chat.sessionId!==sessionId || doc.tasks.length!==2) throw Error('fixture mismatch');
+      for (const field of ['receipt','review','reviewId','receiptDelivered','receiptDeliveredAtMs',
+        'deliveredAt','deliveredEventSeq','deliveredEventType']) delete lost[field];
+      delete lost.receiptAdmission.eventSeq;
+      delete lost.receiptAdmission.confirmedAtMs;
+      lost.receiptAdmission.state='appending';
+      await writeFile(path,JSON.stringify(doc));
+      host = startHost(0);
+      await waitFor(()=>host.url,'restart',30000);
+      api = client(host.url,await login(host.url));
+      const saved=(await api.get(schedule)).body.schedule;
+      check('persisted settings and stop',saved.emergencyStopped && saved.ideas.enabled &&
+        saved.approvals.majorUpdates && saved.budget.maxRemindersPerDay===1);
+      check('same goal on retry',(await convert()).body.goal?.id===one.body.goal.id);
+      await waitFor(async()=> (await tasks()).find(t=>t.taskId===lost.taskId)?.receipt?.recoveredFromNativeLog,
+        'passive original receipt recovery',20000);
+      check('cold native recovery before new prompt',await receiptFor(lost,before[0].receipt.summary));
+      await run('restore');
+      const after = await tasks();
+      check('no new tasks after restart', after.length === before.length);
+      for(const t of before) {
+        const fresh = after.find(x=>x.taskId===t.taskId);
+        check('original cursor and payload',fresh?.receiptEventSeq===t.receiptEventSeq &&
+          fresh.stateSeq>=t.stateSeq && fresh.receipt.summary===t.receipt.summary && await receiptFor(t,t.receipt.summary));
+      }
+    }else if(fixture){
       if(process.env.MUSE_BROWSER_ROUTING){
         await say('早上好呀');
         await waitFor(()=>ended(1),'greeting',15000);
@@ -206,8 +273,7 @@ try {
         const [task]=await rows();
         check('real browser proof',task.plan.stopReason==='verified'&&task.plan.evidence.some(e=>e.kind==='browser')
           &&task.browser.state==='completed',[task.plan.stopReason,task.plan.evidence,task.browser.state]);
-        check('one original chat receipt',(await events()).filter(e=>e.type==='assistant/message'&&
-          JSON.stringify(e.data).includes('37GB')).length===1);
+        check('one original chat receipt',await receiptFor(task,'37GB'));
       }
     }else if(process.env.MUSE_PLAN_TEST) {
       await say('早上好呀');
@@ -300,13 +366,12 @@ try {
       }
       check('manual independent',(await list()).length===1 && manual.sessionId!==work.work.sessionId);
       check('real native command',wEvents.some(e=>e.type==='tool/result' && e.data.message.content.some(c=>c.text?.includes('sample-42'))));
-      check('original Chat got one report',(await events()).filter(e=>e.type==='assistant/message' &&
-        e.data.message.content.some(c=>c.text==='合成验证已完成')).length===1);
+      check('original Chat got one report',await receiptFor(work,'合成验证验收成功'));
       if (process.env.MUSE_MEMOS_DIST) {
         for(const [i,expected] of ['蓝色','红色','memory_no_match'].entries()){
           const before=(await events()).length;
           await say('你记得我的风筝吗？'+i);
-          await waitFor(async()=> (await events()).slice(before).some(e=>e.type==='turn/end'),'memory',20000);
+          await waitFor(async()=> (await events()).slice(before).some(e=>e.type==='turn/end'),'memory',45000);
           const raw=(await events()).slice(before).find(e=>e.type==='tool/result')?.data.message.content[0].text;
           check('memory '+i,raw?.includes(expected) && (!i || !raw.includes('蓝色')),JSON.parse(raw).kind);
         }

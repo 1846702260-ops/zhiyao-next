@@ -33,6 +33,18 @@ function decide(body) {
   if (/create a concise title|generate a (concise )?title|会话标题/i.test(system + '\n' + userText) && !/审批探针|MUSE_TASK/.test(userText)) {
     return { kind: 'title', text: '隔离验收任务' };
   }
+  if (process.env.MUSE_UNIFIED_TEST) {
+    const all = JSON.stringify(messages);
+    const label = all.includes('unifiedB') ? 'unifiedB' : 'unifiedA';
+    if (body.tools?.some(t => t.name === 'zy_read')) {
+      if (lastUser?.content?.some?.(c=>c.type==='tool_result')) return {kind:'text',text:'收到'};
+      return {kind:'approval',tool:'zy_read',input:{action:'standard-work',operation:'workspace',
+        target:'current',objective:'合成验证 '+label,criteria:'复制并回读文件'}};
+    }
+    if (lastUser?.content?.some?.(c=>c.type==='tool_result'))
+      return {kind:'text',text:all.includes('sample-42') ? label : 'missing'};
+    return {kind:'approval',tool:'bash',input:{description:'隔离文件回读',command:'cat fixture.txt > '+label+'.txt && cat '+label+'.txt'}};
+  }
   if(process.env.MUSE_BROWSER_TEST && JSON.stringify(messages).includes('星河')){
     const all=messages.map(m=>textOf(m.content)).join('\n');
     const call=(tool,input)=>({kind:'approval',tool,input});

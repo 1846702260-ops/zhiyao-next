@@ -213,6 +213,7 @@ class ZyIdea {
     this.firstStep,
     this.constraints = const [],
     this.requiredCapabilities = const [],
+    this.targetUrls = const [],
     this.capabilityGaps = const [],
     this.evidenceRefs = const [],
     this.feasibility,
@@ -258,6 +259,7 @@ class ZyIdea {
   final String? firstStep;
   final List<String> constraints;
   final List<String> requiredCapabilities;
+  final List<String> targetUrls;
   final List<String> capabilityGaps;
   final List<ZyIdeaEvidenceRef> evidenceRefs;
 
@@ -321,6 +323,7 @@ class ZyIdea {
       firstStep: _textOrNull(m['firstStep']),
       constraints: strings(m['constraints']),
       requiredCapabilities: strings(m['requiredCapabilities']),
+      targetUrls: strings(m['targetUrls']),
       capabilityGaps: gapIds,
       evidenceRefs: refs is List ? [for (final r in refs) ?ZyIdeaEvidenceRef.tryParse(r)] : const [],
       feasibility: _textOrNull(m['feasibility']),
@@ -398,6 +401,8 @@ class ZyIdeaDiscussion {
 
 class ZyGoal {
   const ZyGoal({
+    this.targetUrls = const [],
+    this.proposalVersion,
     required this.id,
     required this.title,
     required this.description,
@@ -414,6 +419,8 @@ class ZyGoal {
     this.completedAt,
   });
 
+  final List<String> targetUrls;
+  final int? proposalVersion;
   final String id;
   final String title;
   final String description;
@@ -459,7 +466,12 @@ class ZyGoal {
     }
     final source = _map(m['source']);
     final count = progress?['evidenceCount'];
+    final binding = _map(m['proposalBinding']);
+    final targets = binding?['targetUrls'];
+    final version = binding?['proposalVersion'];
     return ZyGoal(
+      targetUrls: targets is List ? targets.whereType<String>().toList() : const [],
+      proposalVersion: version is int ? version : null,
       id: id,
       title: _text(m['title']),
       description: _text(m['description']),
@@ -730,11 +742,11 @@ class ZyLifeApi {
     );
   }
 
-  Future<String> goalToWork(String goalId, String chatId) async {
+  Future<String> goalToWork(String goalId, String chatId, {List<String> confirmedTargets = const [], int? expectedVersion}) async {
     final data = await _request(
       'POST',
       '/goals/${Uri.encodeComponent(goalId)}/to-work',
-      body: {'chatSessionId': chatId, 'requestId': 'goal-work-$goalId'},
+      body: {'confirmedTargets': confirmedTargets, 'expectedVersion': ?expectedVersion, 'chatSessionId': chatId, 'requestId': 'goal-work-$goalId'},
     );
     return _textOrNull(_map(data['work'])?['taskId']) ??
         (throw const ZyLifeException('zy/work-unconfirmed', '任务受理状态待确认'));
@@ -871,6 +883,7 @@ class ZyLifeApi {
 
   Future<String> ideaToWork(
     String ideaId, {
+    List<String> confirmedTargets = const [],
     required String requestId,
     String? chatSessionId,
     int? expectedVersion,
@@ -882,6 +895,7 @@ class ZyLifeApi {
       body: {
         'requestId': requestId,
         if (chatSessionId != null && chatSessionId.isNotEmpty) 'chatSessionId': chatSessionId,
+        'confirmedTargets': confirmedTargets,
         'expectedVersion': ?expectedVersion,
         if (retry) 'retry': true,
       },

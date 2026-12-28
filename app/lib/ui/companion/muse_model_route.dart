@@ -10,11 +10,14 @@ Future<bool> reconcileMuseChatModel(
   DshClient client,
   String sessionId,
   ModelSelection? explicit, {
+  ModelCatalog? catalog,
+  bool Function()? currentChat,
   Future<bool> Function(String sessionId, ModelSelection model)? selectModel,
 }) async {
   final select = selectModel ?? client.selectChatSessionModel;
   if (explicit != null) {
     if (!await select(sessionId, explicit)) {
+      if (currentChat?.call() == false) return false;
       await client.setModel(
         sessionId,
         provider: explicit.provider,
@@ -25,9 +28,9 @@ Future<bool> reconcileMuseChatModel(
     return true;
   }
   try {
-    final catalog = await client.listModels();
-    final fallback = catalog.defaultSelection;
+    final fallback = (catalog ?? await client.listModels()).defaultSelection;
     final projection = await client.projections(sessionId);
+    if (currentChat?.call() == false) return false;
     final current = projection?.nextModel;
     if (fallback != null &&
         current != null &&
@@ -35,6 +38,7 @@ Future<bool> reconcileMuseChatModel(
             current.model != fallback.model ||
             current.reasoningEffort != fallback.reasoningEffort)) {
       if (!await select(sessionId, fallback)) {
+        if (currentChat?.call() == false) return false;
         await client.setModel(
           sessionId,
           provider: fallback.provider,

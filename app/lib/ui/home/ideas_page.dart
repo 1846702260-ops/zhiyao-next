@@ -326,6 +326,10 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(idea.title, style: Theme.of(ctx).textTheme.titleSmall),
+              if (knowsChat && idea.targetUrls.isNotEmpty) ...[
+                Text(_t(context, '允许浏览器访问以下网址', 'Allow browser access to these URLs')),
+                for (final target in idea.targetUrls) SelectableText(target),
+              ],
               if ((idea.deliverable ?? '').isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text('${_t(context, '交付物：', 'Deliverable: ')}${idea.deliverable}'),
@@ -362,7 +366,7 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
       final actions = ref.read(zyLifeActionsProvider);
       if (knowsChat) {
         // Chat binding was verified before confirmation; never dispatch unbound or claim a return.
-        await actions.ideaToWork(idea.id, chatId: verifiedChatId, expectedVersion: idea.proposalVersion);
+        await actions.ideaToWork(idea.id, confirmedTargets: idea.targetUrls, chatId: verifiedChatId, expectedVersion: idea.proposalVersion);
         if (!mounted) return;
         showZySnack(context, _t(context, '已提交给 Work，完成后回原会话', 'Sent to Work; the result returns to the original chat'));
       } else {
@@ -404,6 +408,7 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
           try {
             await ref.read(zyLifeActionsProvider).ideaToWork(
                   idea.id,
+                  confirmedTargets: idea.targetUrls,
                   chatId: verifiedChatId,
                   expectedVersion: idea.proposalVersion,
                   retry: true,

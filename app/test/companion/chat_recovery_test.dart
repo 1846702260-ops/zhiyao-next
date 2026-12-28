@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/work_session_source_state.dart';
+import 'package:dsh_app/state/read_list_identity.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -19,6 +22,58 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import '../support/companion_notes_peer.dart';
+import '../remote/support/ready_mux.dart';
+
+class _HostSwitch extends ActiveHostController {
+  @override
+  HostRef build() => HostRef.local;
+  void switchTo(HostRef next) => state = next;
+}
+
+class _Generation extends ReadyMux {
+  @override
+  MuxGeneration generation = const MuxGeneration(1, 'fixture', '/tmp');
+}
+
+class _ChangingHost extends _FlakyHost {
+  final _generation = _Generation();
+  @override
+  _Generation get mux => _generation;
+
+  int catalogs = 0;
+  ModelSelection fallback = _ModelHost.fallback;
+  final pins = <String>[];
+  @override
+  Future<ModelCatalog> listModels() async {
+    catalogs++;
+    return ModelCatalog(
+      defaultSelection: fallback,
+      routableProviders: [fallback.provider],
+      groups: const [],
+      failures: const [],
+    );
+  }
+
+  void route(ModelSelection selection) {
+    projectionsById['persisted-chat'] = SessionProjections(0, {
+      'agentPreset': museChatPresetId,
+      'modelSelection': {'lastUsed': selection.toJson(), 'next': selection.toJson()},
+    });
+  }
+
+  @override
+  Future<ModelSelection> setModel(
+    String sessionId, {
+    required String provider,
+    required String model,
+    String? reasoningEffort,
+  }) async {
+    pins.add('$sessionId/$model');
+    final selection = ModelSelection(provider: provider, model: model, reasoningEffort: reasoningEffort);
+    route(selection);
+    return selection;
+  }
+}
 
 class _FlakyHost extends DshClient {
   _FlakyHost() : super(hostModelConnection(_HostRoute()));
@@ -56,11 +111,10 @@ class _FlakyHost extends DshClient {
 
 class _HostRoute extends HostModelRoute {
   @override
-  ({int status, String contentType, Stream<List<int>> body}) answerUri(
-    String method,
-    Uri uri,
-    MemoryRow? body,
-  ) {
+  ({int status, String contentType, Stream<List<int>> body}) answerUri(String method, Uri uri, MemoryRow? body) {
+    if (uri.path == '/dsh-go/v1/chat/model') {
+      return (status: 404, contentType: 'application/json', body: Stream.value(utf8.encode('{}')));
+    }
     if (method == 'POST' && uri.path == '/api/agentPresets/list') {
       final rpcId = body?['rpcId'] as String?;
       final value = {
@@ -75,11 +129,7 @@ class _HostRoute extends HostModelRoute {
           },
         },
       };
-      return (
-        status: 200,
-        contentType: 'application/json',
-        body: Stream.value(utf8.encode(jsonEncode(value))),
-      );
+      return (status: 200, contentType: 'application/json', body: Stream.value(utf8.encode(jsonEncode(value))));
     }
     return super.answerUri(method, uri, body);
   }
@@ -98,13 +148,25 @@ class _ModelHost extends DshClient {
   @override
   Future<ModelCatalog> listModels() async {
     if (failMetadata) throw StateError('metadata unavailable');
-    return const ModelCatalog(defaultSelection: fallback, routableProviders: ['deepseek-official'], groups: [], failures: []);
+    return const ModelCatalog(
+      defaultSelection: fallback,
+      routableProviders: ['deepseek-official'],
+      groups: [],
+      failures: [],
+    );
   }
 
   @override
   Future<SessionProjections?> projections(String sessionId) async {
     if (failMetadata) throw StateError('metadata unavailable');
-    return SessionProjections(0, nextModel == null ? {} : {'modelSelection': {'lastUsed': nextModel!.toJson(), 'next': nextModel!.toJson()}});
+    return SessionProjections(
+      0,
+      nextModel == null
+          ? {}
+          : {
+              'modelSelection': {'lastUsed': nextModel!.toJson(), 'next': nextModel!.toJson()},
+            },
+    );
   }
 
   Future<bool> select(String sessionId, ModelSelection model) async {
@@ -114,7 +176,12 @@ class _ModelHost extends DshClient {
   }
 
   @override
-  Future<ModelSelection> setModel(String sessionId, {required String provider, required String model, String? reasoningEffort}) async {
+  Future<ModelSelection> setModel(
+    String sessionId, {
+    required String provider,
+    required String model,
+    String? reasoningEffort,
+  }) async {
     final selection = ModelSelection(provider: provider, model: model, reasoningEffort: reasoningEffort);
     selected.add(selection);
     nextModel = selection;
@@ -138,10 +205,7 @@ void main() {
 
     // A failed projection read must not fall through to creating a new Chat.
     host.failProjections = 1;
-    await expectLater(
-      ensureMuseChatSession(host, storageKey: _chatKey),
-      throwsA(isA<StateError>()),
-    );
+    await expectLater(ensureMuseChatSession(host, storageKey: _chatKey), throwsA(isA<StateError>()));
     expect(host.created, isEmpty);
     expect((await SharedPreferences.getInstance()).getString(_chatKey), 'persisted-chat');
 
@@ -177,7 +241,9 @@ void main() {
     final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
     await tester.pumpWidget(
       testApp(
-        Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+        Scaffold(
+          body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action),
+        ),
         overrides: [
           settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
           activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
@@ -201,9 +267,7 @@ void main() {
     sender.emit(
       ChatState(
         loading: false,
-        items: [
-          UserChatItem(seq: 1, time: DateTime(2026), text: 'RESTORED LINE', images: const [], files: const []),
-        ],
+        items: [UserChatItem(seq: 1, time: DateTime(2026), text: 'RESTORED LINE', images: const [], files: const [])],
       ),
     );
     await pumpFrames(tester);
@@ -225,7 +289,9 @@ void main() {
     final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
     await tester.pumpWidget(
       testApp(
-        Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+        Scaffold(
+          body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action),
+        ),
         overrides: [
           settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
           activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
@@ -297,7 +363,9 @@ void main() {
     final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
     await tester.pumpWidget(
       testApp(
-        Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+        Scaffold(
+          body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action),
+        ),
         overrides: [
           settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
           activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
@@ -322,14 +390,102 @@ void main() {
     await pumpFrames(tester);
     expect(sender.sent, ['同一句话']);
 
+    await tester.enterText(find.byType(TextField), '第三句');
+    tester.widget<Composer>(composer).onSend();
+    await tester.enterText(find.byType(TextField), '未发送草稿');
     gate.complete(true);
     await pumpFrames(tester);
     await tester.pump(const Duration(milliseconds: 400));
     await pumpFrames(tester);
-    expect(sender.sent, ['同一句话', '同一句话']);
+    expect(sender.sent, ['同一句话', '同一句话', '第三句']);
+    expect(find.text('未发送草稿'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await host.close();
   });
+
+  for (final scenario in ['default', 'reconnect', 'unknown', 'cancel', 'host', 'chat']) {
+    testWidgets('Chat real send entry $scenario', (tester) async {
+      usePhoneView(tester);
+      SharedPreferences.setMockInitialValues({_chatKey: 'persisted-chat'});
+      final hosts = _HostSwitch();
+      final host = _ChangingHost()..route(_ModelHost.fallback);
+      final sender = FakeChatController(
+        'persisted-chat',
+        const ChatState(loading: false, connection: DshConnectionState.connected),
+      );
+      final gate = Completer<bool>();
+      sender.sendResult = gate.future;
+      final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action),
+          ),
+          overrides: [
+            activeHostProvider.overrideWith(() => hosts),
+            readListLiveConnectionProvider.overrideWithValue(null),
+            settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
+            activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: host, isLocal: true))),
+            currentSessionProvider.overrideWith(() => FixedSession('project-A')),
+            chatProvider.overrideWith2(
+              (id) => id == 'persisted-chat' ? sender : FakeChatController(id, const ChatState(loading: false)),
+            ),
+          ],
+        ),
+      );
+      await pumpFrames(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      await pumpFrames(tester);
+
+      final composer = find.byType(Composer);
+      await tester.enterText(find.byType(TextField), '同一句话');
+      tester.widget<Composer>(composer).onSend();
+      await pumpFrames(tester);
+      expect(sender.sent, ['同一句话']);
+
+      await tester.enterText(find.byType(TextField), '第二次');
+      tester.widget<Composer>(composer).onSend();
+      await pumpFrames(tester);
+      final scope = ProviderScope.containerOf(tester.element(composer));
+      void open(String id) =>
+          scope.read(museChatOpenProvider.notifier).open(MuseChatOpenRequest(hostKey: _hostKey, chatSessionId: id));
+      if (scenario == 'host') hosts.switchTo(const HostRef.relay('other'));
+      if (scenario == 'chat') {
+        host.projectionsById['other-chat'] = SessionProjections(0, {'agentPreset': museChatPresetId});
+        open('other-chat');
+      }
+      await pumpFrames(tester, 12);
+      if (scenario == 'reconnect') host.mux.generation = const MuxGeneration(2, 'next', '/tmp');
+      if (scenario == 'default') host.fallback = _ModelHost.explicit;
+      if (scenario == 'cancel') {
+        sender.emit(const ChatState(loading: false, connection: DshConnectionState.connected, running: true));
+        await pumpFrames(tester);
+        tester.widget<Composer>(composer).onStop();
+      }
+      gate.complete(scenario != 'unknown');
+      await pumpFrames(tester, 20);
+      if (scenario == 'host' || scenario == 'chat') {
+        expect(find.textContaining('草稿 · 第二次'), findsNothing);
+        if (scenario == 'host') hosts.switchTo(HostRef.local);
+        if (scenario == 'chat') open('persisted-chat');
+        await pumpFrames(tester, 20);
+      }
+      if (scenario == 'default') {
+        expect(sender.sent, ['同一句话', '第二次']);
+        await tester.enterText(find.byType(TextField), '第三次');
+        tester.widget<Composer>(composer).onSend();
+        await pumpFrames(tester, 20);
+        expect(host.catalogs, 3);
+        expect(host.pins, ['persisted-chat/${_ModelHost.explicit.model}']);
+        expect(sender.sent.length, 3);
+      } else {
+        expect(sender.sent, ['同一句话']);
+        expect(find.textContaining('草稿 · 第二次'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await host.close();
+    });
+  }
 
   test('task receipt events parse, stay idempotent and never regress a newer seq', () {
     final event = parseTaskReceiptEvent({
@@ -366,7 +522,13 @@ void main() {
       'verification': {'level': 'plan-verified', 'planVerified': true, 'needsConclusion': true},
       'plan': {
         'steps': [
-          {'proof': 'artifact', 'expect': '确认报告文件写入', 'status': 'verified', 'refs': [2], 'finding': '已写入但无结论'},
+          {
+            'proof': 'artifact',
+            'expect': '确认报告文件写入',
+            'status': 'verified',
+            'refs': [2],
+            'finding': '已写入但无结论',
+          },
         ],
       },
       'resultRef': {'kind': 'plan', 'workSessionId': 'ws-synthetic', 'link': 'dsh-work://session/ws-synthetic'},
@@ -449,7 +611,11 @@ void main() {
     );
     await tester.pumpWidget(
       testApp(
-        const Scaffold(body: SingleChildScrollView(child: MuseTaskCard(taskId: 'muse-abc', session: 'work-1', control: true, task: task))),
+        const Scaffold(
+          body: SingleChildScrollView(
+            child: MuseTaskCard(taskId: 'muse-abc', session: 'work-1', control: true, task: task),
+          ),
+        ),
         overrides: [settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true)))],
       ),
     );
@@ -477,7 +643,9 @@ void main() {
         verificationLevel: 'plan-verified',
         planVerified: true,
         needsConclusion: true,
-        planSteps: [MuseReceiptStep(expect: '确认报告文件写入', status: 'verified', finding: '已写入但无结论', refs: [2])],
+        planSteps: [
+          MuseReceiptStep(expect: '确认报告文件写入', status: 'verified', finding: '已写入但无结论', refs: [2]),
+        ],
         resultRefLink: 'dsh-work://session/ws-synthetic',
         resultRefWorkSessionId: 'ws-synthetic',
         reviewMode: 'receipt',
@@ -486,7 +654,11 @@ void main() {
     );
     await tester.pumpWidget(
       testApp(
-        const Scaffold(body: SingleChildScrollView(child: MuseTaskCard(taskId: 'muse-pending', session: 'ws-synthetic', control: true, task: pendingTask))),
+        const Scaffold(
+          body: SingleChildScrollView(
+            child: MuseTaskCard(taskId: 'muse-pending', session: 'ws-synthetic', control: true, task: pendingTask),
+          ),
+        ),
         overrides: [settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true)))],
       ),
     );
@@ -506,7 +678,11 @@ void main() {
     );
     await tester.pumpWidget(
       testApp(
-        const Scaffold(body: SingleChildScrollView(child: MuseTaskCard(taskId: 'muse-def', session: 'work-1', control: true, task: failed))),
+        const Scaffold(
+          body: SingleChildScrollView(
+            child: MuseTaskCard(taskId: 'muse-def', session: 'work-1', control: true, task: failed),
+          ),
+        ),
         overrides: [settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true)))],
       ),
     );

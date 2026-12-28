@@ -7,6 +7,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fake_zy_host.dart';
 
 void main() {
+  test('browser confirmation only displays explicit frozen targets',(){
+    final data={'id':'test-item','title':'test','description':'https://not-approved.invalid',
+      'targetUrls':['https://example.org/public'],'proposalVersion':4};
+    final idea=ZyIdea.tryParse(data)!;
+    final goal=ZyGoal.tryParse({...data,'proposalBinding':data})!;
+    expect(idea.targetUrls,['https://example.org/public']);
+    expect(goal.targetUrls,idea.targetUrls);
+    expect(goal.proposalVersion,4);
+    expect(ZyGoal.tryParse(data)!.targetUrls,isEmpty);
+  });
+
   test('assistant idea parses opportunity fields and stays compatible with legacy ideas', () {
     final legacy = ZyIdea.tryParse({'id': 'idea-0001', 'title': '手写点子', 'status': 'open', 'source': {'kind': 'manual'}})!;
     expect(legacy.proposalVersion, 1);

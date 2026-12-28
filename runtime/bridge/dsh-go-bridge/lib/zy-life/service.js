@@ -805,15 +805,19 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       invalid('requestId 必须是 1..120 字符的字符串');
     }
     if (!['manual', 'schedule'].includes(trigger)) invalid('trigger 必须是 manual/schedule');
+    if (inFlightWorkLinks.size) {
+      if (trigger === 'schedule') return {ran:false, reason:'in-flight', items:[]};
+      conflict('正在派发 Work，请稍后再试');
+    }
     if (flight) {
-      if (requestId && flight.requestId === requestId) return flight.promise;
+      if (requestId && flight.kind === 'explore' && flight.requestId === requestId) return flight.promise;
       if (trigger === 'schedule') {
         return { ran: false, reason: 'in-flight', running: true, runId: flight.runId ?? null, requestId: flight.requestId ?? null, items: [] };
       }
       conflict('已有探索正在运行，请等待完成或先急停', { runId: flight.runId ?? null, status: flight.status ?? 'starting', requestId: flight.requestId ?? null });
     }
     const token = {};
-    flight = { token, requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
+    flight = { token, kind: 'explore', requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
     const runPromise = exploreInner({ requestId, trigger, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token });
     const wrapped = runPromise.then(
       (value) => { if (flight && flight.token === token) flight = null; return value; },
@@ -843,6 +847,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const strictModel = Boolean(modelInspector);
     const pre = await store.mutate((doc) => {
       reconcileRunsInDoc(doc, startedAtMs);
+      if (requestId && doc.idem[requestId] && doc.idem[requestId].kind !== 'explore') {
+        conflict('该请求编号已用于其他操作，请使用新的请求编号');
+      }
       if (requestId && doc.idem[requestId]?.kind === 'explore') {
         const seen = doc.idem[requestId];
         const run = doc.runs.find((r) => r.id === seen.id);
@@ -1563,13 +1570,13 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     });
   }
 
-  async function ideaToWork(ideaId, { requestId, chatSessionId, retry = false, expectedVersion } = {}) {
+  async function ideaToWork(ideaId, { confirmedTargets, requestId, chatSessionId, retry = false, expectedVersion } = {}) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') {
       unsupported('未配置 EC0.13 任务适配，无法交 Work');
     }
     // No pre-read outside the mutation: title/description/version/snapshot are fixed atomically
     // inside submitWork's preflight so an approved proposal can never drift to different content.
-    return submitWork({ kind: 'idea', refId: ideaId, requestId, chatSessionId, retry, expectedVersion });
+    return submitWork({ kind: 'idea', confirmedTargets, refId: ideaId, requestId, chatSessionId, retry, expectedVersion });
   }
 
   // ------------------------------------------------------------ ideas: opportunity discovery (P1)
@@ -1694,8 +1701,12 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (!['manual', 'schedule'].includes(trigger)) invalid('trigger 必须是 manual/schedule');
     const cleanIntent = optionalText(intent, 'intent', 400);
     if (seedIdeaId !== undefined && seedIdeaId !== null && (typeof seedIdeaId !== 'string' || seedIdeaId.length === 0 || seedIdeaId.length > 80)) invalid('seedIdeaId 非法');
+    if (inFlightWorkLinks.size) {
+      if (trigger === 'schedule') return {ran:false, reason:'in-flight', ideas:[]};
+      conflict('正在派发 Work，请稍后再试');
+    }
     if (flight) {
-      if (requestId && flight.requestId === requestId) return flight.promise;
+      if (requestId && flight.kind === 'ideas' && flight.requestId === requestId) return flight.promise;
       if (trigger === 'schedule') {
         return { ran: false, reason: 'in-flight', running: true, runId: flight.runId ?? null, requestId: flight.requestId ?? null, ideas: [] };
       }
@@ -1740,6 +1751,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const strictModel = Boolean(modelInspector);
     const pre = await store.mutate((doc) => {
       reconcileRunsInDoc(doc, startedAtMs);
+      if (requestId && doc.idem[requestId] && doc.idem[requestId].kind !== 'ideas') {
+        conflict('该请求编号已用于其他操作，请使用新的请求编号');
+      }
       if (requestId && doc.idem[requestId]?.kind === 'ideas') {
         const seen = doc.idem[requestId];
         const run = doc.runs.find((r) => r.id === seen.id);
@@ -2739,7 +2753,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return null;
   }
 
-  async function submitWork({ kind, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion }) {
+  async function submitWork({ kind, confirmedTargets, refId, title, description, requestId, chatSessionId, retry = false, expectedVersion }) {
     if (!workAdapter || typeof workAdapter.createWork !== 'function') unsupported('未配置 EC0.13 任务适配，无法交 Work');
     const rawChat = optionalChatRef(chatSessionId);
     const explicitResolved = resolveChatRef(rawChat);
@@ -2762,6 +2776,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       const existing = doc.workLinks.find((l) => l.kind === kind && l.refId === refId && !['failed', 'cancelled'].includes(l.status));
       const nowAt = iso(now());
+      // Read-only recovery remains available while stopped.
+      if ((!existing || (!existing.taskId && (retry || existing.status === 'failed-retriable'))) &&
+          (doc.schedule.emergencyStopped || flight || inFlightWorkLinks.size)) {
+        conflict('后台已停止或正在运行，请恢复或稍后再派发');
+      }
       if (kind === 'idea') {
         // Atomic conversion-state machine: archived/expired/rejected/stale/competing conversions
         // are rejected here, inside the same store mutation that reserves the placeholder.
@@ -2771,6 +2790,18 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       if (existing) {
         if (existing.taskId) return { kind: 'existing', link: copy(existing), deduplicated: true };
+        if (existing.status === 'failed-retriable' || (existing.status === 'unconfirmed' && retry === true)) {
+          const current = workScopeForEntity(doc, kind, entity);
+          if (existing.requiredCapabilities?.includes('browser') || current.requiredCapabilities.includes('browser')) {
+            if (!current.targetUrls.length || expectedVersion !== current.proposalVersion ||
+                expectedVersion !== existing.proposalVersion ||
+                JSON.stringify(confirmedTargets) !== JSON.stringify(current.targetUrls) ||
+                JSON.stringify(existing.targetUrls) !== JSON.stringify(current.targetUrls) ||
+                JSON.stringify(existing.requiredCapabilities) !== JSON.stringify(current.requiredCapabilities)) {
+              fail('zy/owner-scope-required', 409, '请重新核对原浏览器授权范围和版本');
+            }
+          }
+        }
         if (existing.status === 'failed-retriable') {
           if (existing.growthSnapshot) {
             const policy = growthSnapshotPolicy(existing.growthSnapshot, doc.schedule);
@@ -2864,6 +2895,12 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         }
       }
       const at = iso(now());
+      if (requiredCapabilities.includes('browser') &&
+          (!targetUrls.length || !Array.isArray(confirmedTargets) ||
+           JSON.stringify(confirmedTargets) !== JSON.stringify(targetUrls) ||
+           expectedVersion !== scope.proposalVersion)) {
+        fail('zy/owner-scope-required', 409, '请刷新并确认当前版本的浏览器目标网址');
+      }
       doc.counters.work += 1;
       const nativeRequestId = nativeWorkRequestId({ kind, refId, chatSessionId: chatRef });
       // Resolve model provenance (background idea → idea-created goal → legacy feed/manual goal).
@@ -2949,6 +2986,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     let dispatchError = null;
     try {
       await validateGrowthSnapshotForDispatch(pre.link);
+      const latest = await store.read();
+      if (latest.schedule.emergencyStopped || flight) conflict('后台已停止或正在运行，未派发');
       submitted = await workAdapter.createWork({
         kind, refId, title: pre.title, description: pre.description,
         ...(chatRef ? { chatSessionId: chatRef } : {}), nativeRequestId,
@@ -3053,9 +3092,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return summary;
   }
 
-  async function goalToWork(goalId, { requestId, chatSessionId, retry = false } = {}) {
+  async function goalToWork(goalId, { confirmedTargets, expectedVersion, requestId, chatSessionId, retry = false } = {}) {
     const goal = await getGoal(goalId);
-    return submitWork({ kind: 'goal', refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId, retry });
+    return submitWork({ kind: 'goal', confirmedTargets, expectedVersion, refId: goal.id, title: goal.title, description: goal.description, requestId, chatSessionId, retry });
   }
 
   const NATIVE_REVIEW_STATES = ['waiting', 'queued', 'unconfirmed', 'delivered', 'failed'];

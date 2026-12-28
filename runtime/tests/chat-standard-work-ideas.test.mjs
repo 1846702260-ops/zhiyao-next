@@ -189,7 +189,13 @@ test('service preflight: unsupported capability cards fail before placeholder; c
   const generated2 = await life.generateIdeas({ requestId: 'std-g2', intent: '换个授权站点' });
   const idea2 = generated2.ideas[0];
   assert.ok(idea2, 'allowed browser card generated');
-  const work = await life.ideaToWork(idea2.id, { requestId: 'std-w2', chatSessionId: 'session-aaaa1111-0000-4000-8000-000000000001' });
+  const approval = {expectedVersion:idea2.proposalVersion,confirmedTargets:idea2.targetUrls};
+  for (const confirmedTargets of [undefined, ['https://evil.example.net/']]) {
+    await assert.rejects(life.ideaToWork(idea2.id,{...approval,confirmedTargets,chatSessionId:'session-aaaa1111-0000-4000-8000-000000000001'}),
+      e=>e.code==='zy/owner-scope-required');
+  }
+  assert.equal(rig.calls.standard.length,0);
+  const work = await life.ideaToWork(idea2.id, { ...approval, requestId: 'std-w2', chatSessionId: 'session-aaaa1111-0000-4000-8000-000000000001' });
   assert.ok(work.work.taskId);
   assert.equal(rig.calls.standard.length, 1);
   assert.equal(rig.calls.research.length, 0);
@@ -367,7 +373,19 @@ test('Goal→standard from frozen idea: files/browser inherit capability, target
   // --- browser: Goal inherits frozen explicit target + plan via broker allowlist + snapshot.
   const { goal: browserGoal } = await life.ideaToGoal(browserIdea.id, { requestId: 'gz-g2' });
   assert.deepEqual(browserGoal.proposalBinding.targetUrls, ['https://httpbin.org/links/5/0']);
-  const browserWork = await life.goalToWork(browserGoal.id, { requestId: 'gz-w2', chatSessionId: CHAT });
+  await assert.rejects(life.goalToWork(browserGoal.id,{chatSessionId:CHAT}),e=>e.code==='zy/owner-scope-required');
+  for (const status of ['failed-retriable', 'unconfirmed']) {
+    await store.mutate(doc => {
+      doc.workLinks.push({ ...browserGoal.proposalBinding, id: 'pending-browser', kind: 'goal',
+        refId: browserGoal.id, taskId: null, status, chatSessionId: CHAT });
+    });
+    await assert.rejects(life.goalToWork(browserGoal.id, { chatSessionId: CHAT, retry: true }),
+      e => e.code === 'zy/owner-scope-required');
+    assert.equal(rig.calls.standard.length, 1);
+    await store.mutate(doc => { doc.workLinks = doc.workLinks.filter(l => l.id !== 'pending-browser'); });
+  }
+  const browserWork = await life.goalToWork(browserGoal.id, { confirmedTargets:browserGoal.proposalBinding.targetUrls,
+    expectedVersion:browserGoal.proposalBinding.proposalVersion, requestId: 'gz-w2', chatSessionId: CHAT });
   assert.equal(rig.calls.standard.length, 2);
   assert.equal(rig.calls.research.length, 0);
   assert.deepEqual(rig.calls.standard[1].plan.urls, ['https://httpbin.org/links/5/0']);

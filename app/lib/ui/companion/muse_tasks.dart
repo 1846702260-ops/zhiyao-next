@@ -169,6 +169,7 @@ class MuseTask {
     required this.taskId,
     required this.requestId,
     required this.chatSessionId,
+    this.chatScope,
     required this.goal,
     required this.status,
     this.outcome,
@@ -200,6 +201,7 @@ class MuseTask {
   final String taskId;
   final String requestId;
   final String chatSessionId;
+  final String? chatScope;
   final String goal;
   final MuseTaskStatus status;
   final String? outcome;
@@ -243,12 +245,18 @@ class MuseTask {
   /// newer receipt sequence.
   MuseTask withReceiptEvent(MuseTaskReceipt event) {
     final existing = receipt;
+    if (event.reviewId != 'rcpt-$taskId' || event.reviewMode == 'model' ||
+        (event.resultRefWorkSessionId != null && event.resultRefWorkSessionId != workSessionId) ||
+        (event.resultRefLink != null && event.resultRefLink != 'dsh-work://session/$workSessionId') ||
+        (control?.reviewId != null && control!.reviewId != event.reviewId)) {
+      return this;
+    }
     // A delivered model review is already the final Chat answer; a later or
     // re-read deterministic receipt must never overwrite or hide it.
     if (reviewState == 'delivered' && reviewMode == 'model' && event.reviewMode != 'model') {
       return this;
     }
-    if (existing?.eventSeq != null && event.eventSeq != null && event.eventSeq! < existing!.eventSeq!) {
+    if (existing?.eventSeq != null && event.eventSeq != null && event.eventSeq! <= existing!.eventSeq!) {
       return this;
     }
     if (existing?.eventSeq != null && event.eventSeq == null) return this;
@@ -261,6 +269,7 @@ class MuseTask {
       taskId: taskId,
       requestId: requestId,
       chatSessionId: chatSessionId,
+      chatScope: chatScope,
       goal: goal,
       status: status,
       outcome: outcome,
@@ -278,8 +287,7 @@ class MuseTask {
       originChatMessageId: originChatMessageId,
       stateSeq: stateSeq,
       controlState: controlState,
-      reviewState: reviewState ??
-          (event.eventSeq != null
+      reviewState: (event.eventSeq != null
               ? 'delivered'
               : event.state == 'failed'
               ? 'failed'
@@ -287,7 +295,7 @@ class MuseTask {
       deliveredMessageId: deliveredMessageId,
       reviewBlockedReason: reviewBlockedReason ?? event.reviewBlockedReason,
       reviewBlockedMessage: reviewBlockedMessage ?? event.reviewBlockedMessage,
-      reviewMode: reviewMode ?? event.reviewMode,
+      reviewMode: event.reviewMode ?? reviewMode,
       receipt: event,
       receiptEventSeq: event.eventSeq ?? receiptEventSeq,
       createdAtMs: createdAtMs,
@@ -557,7 +565,7 @@ MuseTask _task(Map<String, dynamic> map) {
       reviewMode: reviewMode,
       reviewBlockedReason: reviewBlockedReason,
       reviewBlockedMessage: reviewBlockedMessage,
-      reviewId: _boundedText(map['reviewId'] ?? receipt['reviewId'], max: 120),
+      reviewId: _boundedText(map['reviewId'] ?? rawControlMap?['reviewId'] ?? receipt['reviewId'], max: 120),
       eventSeq: receiptEventSeq,
       verificationRaw: receipt['verification'] ?? map['verification'],
       planRaw: receipt['plan'] ?? map['plan'],
@@ -568,6 +576,7 @@ MuseTask _task(Map<String, dynamic> map) {
     taskId: taskId,
     requestId: requestId,
     chatSessionId: chatSessionId,
+    chatScope: chat is Map ? chat['scope'] as String? : null,
     goal: goal,
     status: status,
     outcome: map['outcome'] as String?,
@@ -695,10 +704,17 @@ Future<List<MuseTask>> listMuseTasks(
   if (response.statusCode != 200) throw StateError('list failed: ${response.statusCode}');
   final data = _jsonBody(response.body) as Map<String, dynamic>;
   if (data['v'] != 1 || data['tasks'] is! List) throw const FormatException('bad list body');
-  return [
-    for (final item in data['tasks'] as List)
-      if (item is Map) _task(Map<String, dynamic>.from(item)),
-  ];
+  final tasks = <MuseTask>[];
+  for (final item in data['tasks'] as List) {
+    if (item is! Map) throw const FormatException('bad task');
+    final task = _task(Map<String,dynamic>.from(item));
+    if (task.chatSessionId != chatSessionId ||
+        (scope != null && task.chatScope != null && task.chatScope != scope)) {
+      throw const FormatException('unrelated task');
+    }
+    tasks.add(task);
+  }
+  return tasks;
 }
 
 /// Build the idempotency key for one confirmed Chat work offer. The caller
@@ -896,8 +912,6 @@ class _ControlTaskCard extends ConsumerWidget {
       if (selection?.provider != null && selection?.model != null)
         '${l.activityModel} · ${selection!.provider}/${selection.model}'
             '${selection.reasoningEffort == null ? '' : ' · ${selection.reasoningEffort}'}',
-      if (task != null) 'Task · ${task.taskId}',
-      if (task?.workSessionId != null) 'Work · ${task!.workSessionId}',
       if (task?.stateSeq != null) 'stateSeq · ${task!.stateSeq}',
       if (task?.reviewState != null) 'reviewState · ${task!.reviewState}',
       if (task?.reviewMode != null) 'reviewMode · ${task!.reviewMode}',

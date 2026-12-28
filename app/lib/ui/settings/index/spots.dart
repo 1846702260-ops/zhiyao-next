@@ -705,6 +705,42 @@ abstract final class Spots {
     freq: Freq.medium,
     link: 'chat-text-size',
   );
+  static final privateCloud = SettingSpot(
+    'private-cloud',
+    page: SettingsPageId.hub,
+    title: (l) => l.privateCloudTitle,
+    keywords: (l) => l.searchKwAccount,
+  );
+  static final skinGlass = SettingSpot(
+    'skin-glass',
+    page: SettingsPageId.appearance,
+    title: (l) => l.skinGlassTitle,
+    keywords: (l) => l.searchKwBlur,
+  );
+  static final headerBlur = SettingSpot(
+    'header-blur',
+    page: SettingsPageId.appearance,
+    title: (l) => l.navHeaderBlur,
+    keywords: (l) => l.searchKwBlur,
+  );
+  static final cloudHost = SettingSpot(
+    'cloud-host',
+    page: SettingsPageId.remote,
+    title: (l) => l.remoteAddCloudHost,
+    keywords: (l) => l.searchKwRemote,
+  );
+  static final chatPet = SettingSpot(
+    'chat-pet',
+    page: SettingsPageId.pets,
+    title: (l) => l.navCompanion,
+    keywords: (l) => l.searchKwPets,
+  );
+  static final workPet = SettingSpot(
+    'work-pet',
+    page: SettingsPageId.pets,
+    title: (l) => l.modeWork,
+    keywords: (l) => l.searchKwPets,
+  );
   static final foldTurns = SettingSpot(
     'fold-turns',
     page: SettingsPageId.hub,
@@ -1375,6 +1411,12 @@ abstract final class Spots {
 
 final _rows = <SettingSpot>[
   Spots.chatTextSize,
+  Spots.privateCloud,
+  Spots.skinGlass,
+  Spots.headerBlur,
+  Spots.cloudHost,
+  Spots.chatPet,
+  Spots.workPet,
   Spots.foldTurns,
   Spots.language,
   Spots.askAi,

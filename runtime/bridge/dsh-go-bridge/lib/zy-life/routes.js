@@ -403,6 +403,7 @@ export function createZyLifeRoutes(webCtx, deps) {
           return true;
         }
         const out = await svc.ideaToWork(id, {
+          confirmedTargets: body.confirmedTargets,
           requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId,
           retry: body.retry === true, expectedVersion: body.expectedVersion,
         });
@@ -473,7 +474,7 @@ export function createZyLifeRoutes(webCtx, deps) {
           send(res, 200, { v: 1, goal: out.goal, deduplicated: out.deduplicated });
           return true;
         }
-        const out = await svc.goalToWork(id, { requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId, retry: body.retry === true });
+        const out = await svc.goalToWork(id, { confirmedTargets: body.confirmedTargets, expectedVersion: body.expectedVersion, requestId: requestIdOf(req, body), chatSessionId: body.chatSessionId, retry: body.retry === true });
         send(res, out.deduplicated ? 200 : 201, { v: 1, work: out.work, deduplicated: out.deduplicated });
         // Reliable immediate writeback attempt: if the task is already terminal (or the
         // session turn ended before we observed it), settle it idempotently once.

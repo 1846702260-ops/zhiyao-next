@@ -489,7 +489,7 @@ test('receipt durability: durable admission before append, native log is authori
     const rowBefore = (await h.routes.index.list())[0];
     assert.equal(rowBefore.review, undefined);
     // Native record exists in the session log without any local projection (simulated crash window).
-    h.state.receipts.push({ session: h.owner.session, type: RECEIPT_EVENT_TYPE, data: { v: 1, kind: 'task-receipt', reviewId: ns(s.taskId), taskId: s.taskId, chatSessionId: 'owner', state: 'completed', summary: '已完成检查，共核对 2 个文件。' }, seq: 42, time: 1700000001234 });
+    h.state.receipts.push({ session: h.owner.session, type: RECEIPT_EVENT_TYPE, data: { v: 1, kind: 'task-receipt', reviewId: ns(s.taskId), taskId: s.taskId, chatSessionId: 'owner', state: 'unverified', verified: false, summary: '原始待核', plan: { steps: [{ finding: '旧证据' }] }, resultRef: { workSessionId: s.workerId, receiptSeq: 8 } }, seq: 42, time: 1700000001234 });
     await h.routes.onEnd(s.workerId);
     assert.equal(h.state.receipts.length, 1, 'existing native record is restored, never re-appended');
     const row = (await h.routes.index.list())[0];
@@ -500,6 +500,11 @@ test('receipt durability: durable admission before append, native log is authori
     assert.equal(row.receiptDeliveredAtMs, 1700000001234, 'delivery time comes from the native record');
     assert.equal(row.receiptAdmission.state, 'confirmed');
     assert.equal(row.receiptAdmission.eventSeq, 42);
+    assert.equal(row.receipt.summary, '原始待核');
+    assert.equal(row.receipt.state, 'unverified');
+    assert.equal(row.receipt.verified, false);
+    assert.equal(row.receipt.plan.steps[0].finding, '旧证据');
+    assert.equal(row.receipt.resultRef.receiptSeq, 8);
     const view = await s.get();
     assert.equal(view.reviewState, 'delivered');
     assert.equal(view.receiptEventSeq, 42);
@@ -612,4 +617,27 @@ test('receipt durability: durable admission before append, native log is authori
     assert.equal(row.receiptAdmission.state, 'confirmed');
     assert.equal(row.receiptUnconfirmed, false);
   }
+});
+
+test('ambiguous, corrupt and cross-session records never trigger append or a successful projection', async t => {
+  const h = await harness({summary:'完成'});
+  t.after(()=>h.cleanup());
+  const s = await h.submit({requestId:'corrupt-event'});
+  h.completeWorker('完成');
+  const data = {v:1,kind:'task-receipt',reviewId:'rcpt-'+s.taskId, taskId:s.taskId,
+    chatSessionId:'owner',state:'failed',verified:false,summary:'原事件失败'};
+  for (const out of [undefined, 42, {seq:42,data:{...data,chatSessionId:'other'}},
+    {seq:42,data:{...data,verified:true}},{seq:42,data:{...data,resultRef:{workSessionId:'other'}}}]) {
+    h.services.zyTaskReceiptLookup=async()=>out;
+    await h.routes.onEnd(s.workerId);
+    await h.routes.retryReviews();
+    assert.equal(h.state.receipts.length,0);
+    assert.notEqual((await h.routes.index.list())[0].review,'delivered');
+  }
+  h.services.zyTaskReceiptLookup=async()=>({seq:42,data});
+  await h.routes.retryReviews();
+  const row=(await h.routes.index.list())[0];
+  assert.equal(row.review,'delivered');
+  assert.equal(row.receipt.state,'failed');
+  assert.equal(row.receipt.verified,false);
 });

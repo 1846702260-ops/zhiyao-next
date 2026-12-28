@@ -58,7 +58,13 @@ class _QueuedSend {
     required this.chatId,
     required this.generation,
     required this.scope,
+    required this.connection,
+    this.feed,
   });
+  final HostConnection? connection;
+  _QueuedSend asDraft() => _QueuedSend(raw: raw, drafts: drafts, hostKey: hostKey,
+    chatId: chatId, generation: null, scope: scope, connection: null, feed: feed);
+  final ({String session, String key})? feed;
   final String raw;
   final List<DraftAttachment> drafts;
   final String hostKey;
@@ -66,6 +72,9 @@ class _QueuedSend {
   final Object? generation;
   final String scope;
 }
+
+// In-memory only. Retired sends can be edited, never replayed automatically.
+final _savedDraftsProvider = Provider((ref) => <_QueuedSend>[]);
 
 class MuseChat extends ConsumerWidget {
   const MuseChat({super.key, required this.onOpenLeft, required this.onOpenRight, required this.drawerAction});
@@ -106,7 +115,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   Future<void> _choose(MuseAction action, [AssetEntity? photo]) async {
-    if (_picking || busy || _probing) return;
+    if (_picking || (action == MuseAction.call && (busy || _probing))) return;
     final session = _chatSessionId;
     bool owns() => mounted && session == _chatSessionId && ref.read(homeTabProvider) == HomeTab.companion;
     final l = context.l10n;
@@ -210,7 +219,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   final _anchors = <String, String>{};
   bool _controlRefreshInFlight = false;
   bool _controlRefreshQueued = false;
-  _QueuedSend? _sendQueued;
+  final _pendingSends = <_QueuedSend>[];
+  late final List<_QueuedSend> _savedDrafts;
+  Timer? _eventTail;
+  int _sendEpoch = 0;
+  bool _scheduled = false;
   DateTime? _chatEventRefreshAt;
   final _settleDeadlines = <String, DateTime>{};
   // zy-control-v1: Chat is the master controller and never routes a Muse
@@ -227,6 +240,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   @override
   void initState() {
     super.initState();
+    _savedDrafts = ref.read(_savedDraftsProvider);
     input.addListener(() {
       if (!input.text.startsWith(_feedLabel)) _feedDraft = null;
     });
@@ -382,6 +396,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     if (!mounted || request.hostKey != widget.hostKey) return;
     final connection = ref.read(activeConnectionProvider).asData?.value;
     if (connection == null) return;
+    final generation = connection.client.mux.generation;
     try {
       final projections = await connection.client.projections(request.chatSessionId);
       if (projections?.agentPreset != museChatPresetId) return;
@@ -390,6 +405,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     }
     if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
     final prefs = await SharedPreferences.getInstance();
+    if (!current(connection) || !identical(generation, connection.client.mux.generation) ||
+        !identical(ref.read(museChatOpenProvider), request)) {
+      return;
+    }
     final discussion = request.discussionKey;
     final browser = request.browserSource;
     if (discussion != null || browser != null) {
@@ -439,13 +458,17 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   /// `native.anchorSeq` is a Work event sequence and is deliberately not used
   /// as a Chat message position; the card is restored, not the old scroll.
   Future<void> _ensureReturnedTask(HostConnection connection, MuseChatOpenRequest request) async {
+    final generation = connection.client.mux.generation;
+    bool owns() => current(connection) && identical(generation, connection.client.mux.generation) &&
+        _chatSessionId == request.chatSessionId;
     final taskId = request.taskId;
     if (taskId == null || taskId.isEmpty) return;
     final link = 'T$taskId';
     try {
       final task = await readMuseTask(connection.client, taskId);
       if (!mounted || !identical(ref.read(activeConnectionProvider).asData?.value, connection)) return;
-      if (task.chatSessionId != request.chatSessionId ||
+      if (!owns()) return;
+      if ((task.chatScope != null && task.chatScope != request.chatSessionId) || task.chatSessionId != request.chatSessionId ||
           (request.workSessionId != null && task.workSessionId != request.workSessionId)) {
         setState(() => error = context.l10n.museUnknown);
         return;
@@ -466,8 +489,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         return;
       }
       final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setStringList(storageKey, [...links, link])) return;
-      if (!mounted || links.contains(link)) return;
+      if (!owns() || !await prefs.setStringList(storageKey, [...links, link])) return;
+      if (!owns() || links.contains(link)) return;
       setState(() {
         if (_control) {
           _mergeControlTask(link, task);
@@ -483,11 +506,21 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   void _attachChatSession(String sessionId) {
+    if (_chatSessionId != null && _chatSessionId != sessionId) {
+      _saveComposer();
+      _retireSends();
+      _controlTasks.clear();
+      _anchors.clear();
+      links.clear();
+      positions.clear();
+    }
     _verifiedGeneration = null;
     _verifiedModelGeneration = null;
     _verifiedModelSession = null;
     _verifiedModelIdentity = null;
     _controlCatchUpUntil = DateTime.now().add(const Duration(seconds: 20));
+    _eventTail?.cancel();
+    _chatEventRefreshAt = null;
     _chatSub?.close();
     _chatSub = ref.listenManual(chatProvider(sessionId), (previous, next) {
       if (!mounted || !_control || _chatSessionId != sessionId) return;
@@ -497,11 +530,19 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       // ChatState; refresh the task view promptly instead of waiting for a
       // discovery/settle window or the next user message.
       final now = DateTime.now();
-      if (_chatEventRefreshAt != null && now.difference(_chatEventRefreshAt!) < const Duration(milliseconds: 250)) {
-        return;
+      final elapsed = now.difference(_chatEventRefreshAt ?? DateTime(1970));
+      _eventTail?.cancel();
+      void refresh() {
+        if (!mounted || !_control || _chatSessionId != sessionId || !current(connection)) return;
+        _chatEventRefreshAt = DateTime.now();
+        unawaited(_refreshControlTasks(connection));
       }
-      _chatEventRefreshAt = now;
-      unawaited(_refreshControlTasks(connection));
+      const interval = Duration(milliseconds: 250);
+      if (elapsed < interval) {
+        _eventTail = Timer(interval - elapsed, refresh);
+      } else {
+        refresh();
+      }
     }, fireImmediately: true);
     if (mounted) {
       setState(() {
@@ -538,8 +579,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   Future<void> _persistAnchors(String chatId) async {
     try {
+      final payload = jsonEncode(_anchors);
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_anchorStorageKey(chatId), jsonEncode(_anchors));
+      if (mounted && _chatSessionId == chatId) await prefs.setString(_anchorStorageKey(chatId), payload);
     } on Object {
       // Best-effort persistence.
     }
@@ -622,22 +664,31 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   void _mergeControlTask(String link, MuseTask task) {
     final previousTask = _controlTasks[link];
-    if (previousTask?.receipt != null && task.receipt == null) {
+    if (previousTask?.receiptEventSeq != null && task.receiptEventSeq != null &&
+        task.receiptEventSeq! < previousTask!.receiptEventSeq! && task.reviewMode != 'model') {
+      return;
+    }
+    if (previousTask?.receipt?.eventSeq != null &&
+        (task.receiptEventSeq ?? -1) <= previousTask!.receipt!.eventSeq! &&
+        task.reviewMode != 'model') {
       // A DTO read that predates the receipt event must not erase a receipt
       // that was already observed and merged from the native session log.
-      task = task.withReceiptEvent(previousTask!.receipt!);
+      task = task.withReceiptEvent(previousTask.receipt!);
     }
     if (previousTask != null) {
       // Monotonic guards: an older read must never regress a terminal task,
       // a delivered review, or the server's stateSeq (which covers native
       // live state, terminal state and delivery, not only browser frames).
       if (previousTask.isTerminal && !task.isTerminal) return;
-      if (previousTask.stateSeq != null && task.stateSeq != null && task.stateSeq! < previousTask.stateSeq!) {
+      if (previousTask.stateSeq != null && (task.stateSeq ?? -1) < previousTask.stateSeq!) {
         return;
       }
       final review = previousTask.reviewState ?? previousTask.control?.review;
       final nextReview = task.reviewState ?? task.control?.review;
-      if (review == 'delivered' && nextReview != null && nextReview != 'delivered') return;
+      if (review == 'delivered' && (nextReview != 'delivered' ||
+          (previousTask.reviewMode == 'model' && task.reviewMode != 'model'))) {
+        return;
+      }
     }
     final previous = previousTask?.browser;
     final next = task.browser;
@@ -660,14 +711,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     try {
       final controller = ref.read(chatProvider(chatId).notifier);
       for (final event in controller.events) {
-        if (event is! UnknownEvent || event.type != taskReceiptEventType) continue;
+        if (event is! UnknownEvent || event.seq < 0 || event.type != taskReceiptEventType) continue;
         final raw = event.rawData ?? event.data;
         final receipt = parseTaskReceiptEvent(raw, eventSeq: event.seq);
         if (receipt == null || raw is! Map) continue;
         final taskId = raw['taskId'];
-        if (taskId is! String || taskId.isEmpty) continue;
+        if (taskId is! String || taskId.isEmpty || raw['chatSessionId'] != chatId ||
+            raw['reviewId'] != 'rcpt-$taskId' || raw['reviewMode'] != 'receipt' ||
+            (raw['verified'] == true) != (raw['state'] == 'verified')) {
+          continue;
+        }
         final existing = out[taskId];
-        if (existing != null && (existing.eventSeq ?? -1) > (receipt.eventSeq ?? -1)) continue;
+        if (existing != null && (existing.eventSeq ?? -1) >= (receipt.eventSeq ?? -1)) continue;
         out[taskId] = receipt;
       }
     } on Object {
@@ -712,7 +767,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       final tasks = await listMuseTasks(
         connection.client,
         chatSessionId: chatId,
-        scope: _dshChat ? null : widget.scope,
+        scope: _dshChat ? chatId : widget.scope,
         limit: 50,
       );
       if (!mounted ||
@@ -763,7 +818,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       if (mounted) {
         setState(() {
           updates.forEach(_mergeControlTask);
-          if (_bindAnchorsFromTasks(updates.values, chatId)) anchorsChanged = true;
+          if (_bindAnchorsFromTasks(_controlTasks.values, chatId)) anchorsChanged = true;
           for (final link in added) {
             if (links.contains(link)) continue;
             links.add(link);
@@ -780,7 +835,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       // live view rather than inventing a status.
     } finally {
       _controlRefreshInFlight = false;
-      if (_controlRefreshQueued) {
+      if (mounted && _controlRefreshQueued) {
         _controlRefreshQueued = false;
         final latest = ref.read(activeConnectionProvider).asData?.value;
         if (mounted && latest != null && _control) unawaited(_refreshControlTasks(latest));
@@ -813,7 +868,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         return;
       }
       if (task.taskId != link.substring(1)) return;
-      if (task.chatSessionId != chatId) return;
+      if (task.chatSessionId != chatId || (task.chatScope != null && task.chatScope != chatId)) return;
       setState(() {
         _mergeControlTask('T${task.taskId}', task);
         if (_bindAnchorsFromTasks([task], chatId)) unawaited(_persistAnchors(chatId));
@@ -837,7 +892,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final out = <(bool, String)>[];
     for (final item in state.items) {
       if (item is UserChatItem && item.sourceKind == 'user') {
-        ids?.add('u:${item.requestId ?? item.seq}');
+        ids?.add('u:${item.messageId ?? item.requestId ?? item.seq}');
         if (media != null && (item.images.isNotEmpty || item.files.isNotEmpty)) {
           media[out.length] = SentAttachments.echoed(
             sessionId: _chatSessionId!,
@@ -898,7 +953,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       final tasks = await listMuseTasks(
         connection.client,
         chatSessionId: chatRef,
-        scope: _dshChat ? null : widget.scope,
+        scope: _dshChat ? chatRef : widget.scope,
         limit: 50,
       );
       _recovered.add(chatRef);
@@ -933,6 +988,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   @override
   void dispose() {
+    _retireSends();
     WidgetsBinding.instance.removeObserver(this);
     _restoreTimer?.cancel();
     _restoreTimer = null;
@@ -945,6 +1001,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     widget.parent.drawerAction.removeListener(drawer);
     _verifiedGeneration = null;
     _openSub?.close();
+    _eventTail?.cancel();
+    _chatEventRefreshAt = null;
     _chatSub?.close();
     abort.abort();
     input.dispose();
@@ -980,8 +1038,12 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _restoreMissing = false;
         _controlDiscoveryUntil = null;
         _controlCatchUpUntil = null;
-        _sendQueued = null;
+        _saveComposer();
+        _retireSends();
+        _controlTasks.clear();
         _settleDeadlines.clear();
+        _eventTail?.cancel();
+        _chatEventRefreshAt = null;
         _chatSub?.close();
         _chatSub = null;
         _recovered.clear();
@@ -1078,51 +1140,56 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     _flushQueuedSend();
   }
 
+  void _saveComposer() {
+    if (input.text.trim().isEmpty && _drafts.isEmpty) return;
+    _savedDrafts.add(_QueuedSend(raw:input.text, drafts:_drafts, hostKey:widget.hostKey, chatId:_chatSessionId,
+      connection: null, generation:null, scope:widget.scope, feed:_feedDraft));
+    _drafts=const [];
+    input.clear();
+  }
+
+  void _retireSends() {
+    _sendEpoch++;
+    _savedDrafts.addAll(_pendingSends.map((d) => d.asDraft()));
+    _pendingSends.clear();
+  }
+
   void _flushQueuedSend() {
-    final queued = _sendQueued;
-    if (!mounted || queued == null || busy || _probing) return;
-    _sendQueued = null;
-    // Never carry a queued draft across Host/Chat scopes, or auto-send it on a
-    // new connection generation (the person may have switched or gone offline).
-    if (queued.scope != widget.scope) return;
-    final connection = ref.read(activeConnectionProvider).asData?.value;
-    if (connection == null) return;
-    if (!identical(queued.generation, connection.client.mux.generation)) return;
-    if (queued.chatId != null && _chatSessionId != null && queued.chatId != _chatSessionId) return;
-    // Never drop a follow-up typed/tapped while the prior send was in flight;
-    // replay exactly the captured draft snapshot through the same send path.
-    Future<void>.microtask(() {
-      if (!mounted || busy || _probing) return;
-      if (queued.scope != widget.scope) return;
-      if (_sendQueued == null && queued.chatId != null && _chatSessionId != null && queued.chatId != _chatSessionId) {
+    if (!mounted || busy || _probing || _scheduled || _pendingSends.isEmpty) return;
+    _scheduled = true;
+    scheduleMicrotask(() {
+      _scheduled = false;
+      if (!mounted || busy || _probing || _pendingSends.isEmpty) return;
+      final next = _pendingSends.first;
+      final connection = ref.read(activeConnectionProvider).asData?.value;
+      if (!ready || connection == null || !current(connection) || !identical(connection, next.connection) ||
+          next.hostKey != widget.hostKey || next.scope != widget.scope ||
+          (next.chatId != null && next.chatId != _chatSessionId) ||
+          !identical(next.generation, connection.client.mux.generation)) {
+        setState(_retireSends);
         return;
       }
-      if (input.text.trim() != queued.raw) input.text = queued.raw;
-      if (queued.drafts.isNotEmpty) {
-        setState(() => _drafts = queued.drafts);
-      }
-      send();
+      _pendingSends.removeAt(0);
+      unawaited(send(snapshot: next));
     });
   }
 
-  Future<void> send({bool query = false}) async {
-    final raw = input.text.trim();
-    if (busy || _probing) {
-      if (!query && (raw.isNotEmpty || _drafts.isNotEmpty)) {
+  Future<void> send({bool query = false, _QueuedSend? snapshot}) async {
+    final raw = snapshot?.raw ?? input.text.trim();
+    final attachments = snapshot?.drafts ?? _drafts;
+    if (busy || _probing || (snapshot == null && _pendingSends.isNotEmpty)) {
+      if (!query && (raw.isNotEmpty || attachments.isNotEmpty)) {
         final connection = ref.read(activeConnectionProvider).asData?.value;
-        _sendQueued = _QueuedSend(
-          raw: raw,
-          drafts: List.of(_drafts),
-          hostKey: widget.hostKey,
-          chatId: _chatSessionId,
-          generation: connection?.client.mux.generation,
-          scope: widget.scope,
-        );
+        if (connection == null || !current(connection) || _picking) return;
+        _pendingSends.add(_QueuedSend(raw: raw, drafts: List.of(attachments),
+          hostKey: widget.hostKey, chatId: _chatSessionId, connection: connection, feed: _feedDraft,
+          generation: connection.client.mux.generation, scope: widget.scope));
+        input.clear();
+        setState(() => _drafts = const []);
       }
       return;
     }
-    if (!ready ||
-        (!query && raw.isEmpty && _drafts.isEmpty) ||
+    if (!ready || (!query && raw.isEmpty && attachments.isEmpty) ||
         ref.read(homeTabProvider) != HomeTab.companion) {
       return;
     }
@@ -1130,20 +1197,40 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final connection = ref.read(activeConnectionProvider).asData?.value;
     final host = ref.read(activeHostProvider);
     if (connection == null || connection.kind != host.kind || (!host.isLocal && connection.hostId != host.id)) {
+      if (snapshot != null) _savedDrafts.add(snapshot.asDraft());
       setState(() => error = l.museOffline);
       return;
     }
-    if (!query && _drafts.isNotEmpty) {
-      if (_picking) return;
+    final original = snapshot ?? _QueuedSend(raw: raw, drafts: attachments,
+      hostKey: widget.hostKey, chatId: _chatSessionId, connection: connection, feed: _feedDraft,
+      generation: connection.client.mux.generation, scope: widget.scope);
+    final epoch = _sendEpoch;
+    final generationAtTap = connection.client.mux.generation;
+    bool valid() => epoch == _sendEpoch && current(connection) &&
+        identical(generationAtTap, connection.client.mux.generation);
+    void uncertain() {
+      if (!query && (snapshot != null || !mounted || input.text.trim() != raw ||
+          (attachments.isNotEmpty && !identical(_drafts, attachments)))) {
+        _savedDrafts.add(original.asDraft());
+      }
+      _retireSends();
+      if (mounted) setState(() => error = '发送结果未确认，请先查看原对话');
+    }
+    if (!query && attachments.isNotEmpty) {
+      if (_picking && snapshot == null) return;
+      if (snapshot == null) {
+        _drafts = const [];
+        input.clear();
+      }
       setState(() {
         busy = true;
         error = null;
         _plus = false;
       });
       try {
-        await _sendToChat(raw, connection, host, attachments: _drafts);
+        await _sendToChat(raw, connection, host, attachments: attachments, snapshot: snapshot);
       } on Object {
-        if (current(connection)) setState(() => error = '附件发送失败，请检查聊天连接后重试');
+        uncertain();
       } finally {
         _finishSend();
       }
@@ -1156,8 +1243,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     } finally {
       _probing = false;
     }
-    if (!mounted || !current(connection)) {
-      _flushQueuedSend();
+    if (!valid()) {
+      uncertain();
       return;
     }
     if (support == MuseControlSupport.available) {
@@ -1173,10 +1260,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         // zy-control-v1: every Chat input stays on the original Chat
         // session/prompt. The bridge creates the analysis task from that
         // prompt; E must not open a Work dialog or POST muse/tasks itself.
-        await _sendToChat(raw, connection, host);
-        if (mounted && current(connection)) await _refreshControlTasks(connection);
+        await _sendToChat(raw, connection, host, snapshot: snapshot);
+        if (valid()) unawaited(_refreshControlTasks(connection));
       } on Object {
-        if (mounted) setState(() => error = l.museError);
+        uncertain();
       } finally {
         _finishSend();
       }
@@ -1267,7 +1354,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         if (!mounted || !current(connection)) return;
         if (choice == 'chat') {
           // A natural-language offer the person kept in Chat is ordinary chat.
-          await _sendToChat(raw, connection, host);
+          await _sendToChat(raw, connection, host, snapshot: snapshot);
           return;
         }
         if (choice != 'work') return;
@@ -1405,9 +1492,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         return;
       }
 
-      await _sendToChat(raw, connection, host);
+      await _sendToChat(raw, connection, host, snapshot: snapshot);
     } on Object {
-      if (mounted) setState(() => error = work || statusQuestion ? l.museUnknown : l.museError);
+      if (snapshot != null || _pendingSends.isNotEmpty) {
+        uncertain();
+      } else if (mounted) {
+        setState(() => error = work || statusQuestion ? l.museUnknown : l.museError);
+      }
     } finally {
       if (mounted) _finishSend();
     }
@@ -1441,11 +1532,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     String raw,
     HostConnection connection,
     HostRef host, {
+    _QueuedSend? snapshot,
     List<DraftAttachment> attachments = const [],
   }) async {
     final client = connection.client;
     final generation = client.mux.generation;
-    bool currentChat() => current(connection) && identical(client.mux.generation, generation);
+    final epoch = _sendEpoch;
+    bool currentChat() => epoch == _sendEpoch && current(connection) && identical(client.mux.generation, generation);
     final reuse = generation != null && identical(_verifiedGeneration, generation) && _chatSessionId != null && _dshChat;
     final support = reuse ? MuseChatSupport.available : await museDshChatSupport(client);
     if (support == MuseChatSupport.unknown) throw StateError('chat preset probe failed');
@@ -1453,7 +1546,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       throw StateError('control chat preset unavailable');
     }
     if (support == MuseChatSupport.available) {
-      if (!currentChat()) return;
+      if (!currentChat()) throw StateError('retired Chat');
       // Within one verified connection generation the Chat session id and its
       // Chat preset were already confirmed; only re-probe after a new session,
       // reconnect, or lost verification. Authorization is never cached.
@@ -1466,28 +1559,38 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
               preserveSaved: true,
               knownSupport: MuseChatSupport.available,
             );
-      if (!currentChat() || !mounted) return;
+      if (!currentChat()) throw StateError('retired Chat');
       if (_chatSessionId != sessionId || !_dshChat) _attachChatSession(sessionId);
       if (!_control) unawaited(_recoverTasks(connection));
       final explicit = await ref.read(museModelPreferenceProvider(museModelHostKey(host)).future);
-      if (!currentChat()) return;
-      final identity = explicit == null
-          ? 'default'
-          : '${explicit.provider}|${explicit.model}|${explicit.reasoningEffort ?? ''}';
-      final modelVerified = generation != null &&
+      if (!currentChat()) throw StateError('retired Chat');
+      // The default can change without a reconnect. Sample its identity, but
+      // avoid replaying projections and selection when the route is unchanged.
+      ModelCatalog? catalog;
+      if (explicit == null) {
+        try {
+          catalog = await client.listModels();
+        } on Object {
+          // Older hosts can still receive a prompt with their current route.
+        }
+        if (!currentChat()) throw StateError('retired Chat');
+      }
+      final route = explicit ?? catalog?.defaultSelection;
+      final identity = route == null ? null : jsonEncode([explicit != null, route.toJson()]);
+      final modelVerified = identity != null && generation != null &&
           identical(_verifiedModelGeneration, generation) &&
           _verifiedModelSession == sessionId &&
           _verifiedModelIdentity == identity;
-      if (!modelVerified) {
-        final modelChecked = await reconcileMuseChatModel(client, sessionId, explicit);
-        if (!currentChat()) return;
+      if (!modelVerified && route != null) {
+        final modelChecked = await reconcileMuseChatModel(client, sessionId, explicit, catalog: catalog, currentChat: currentChat);
+        if (!currentChat()) throw StateError('retired Chat');
         if (modelChecked) {
           _verifiedModelGeneration = generation;
           _verifiedModelSession = sessionId;
           _verifiedModelIdentity = identity;
         }
       }
-      final feed = _feedDraft;
+      final feed = snapshot == null ? _feedDraft : snapshot.feed;
       if (feed != null && feed.session != sessionId) throw StateError('动态讨论会话已切换');
       final message = feed == null ? raw : '【动态讨论 ${feed.key}】${raw.substring(_feedLabel.trimRight().length).trim()}';
       final ok = await ref
@@ -1501,16 +1604,17 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _controlDiscoveryUntil = DateTime.now().add(const Duration(seconds: 20));
         _controlCatchUpUntil = _controlDiscoveryUntil;
       }
-      if (mounted && identical(attachments, _drafts) && _sendQueued == null) {
+      if (!currentChat()) return;
+      if (mounted && identical(attachments, _drafts) && snapshot == null) {
         setState(() => _drafts = const []);
       }
-      if (mounted && input.text.trim() == raw && _sendQueued == null) input.clear();
+      if (mounted && attachments.isEmpty && input.text.trim() == raw && snapshot == null) input.clear();
       return;
     }
 
     // Fallback: the existing auxiliary companion channel on older Hosts.
     final explicit = await ref.read(museModelPreferenceProvider(museModelHostKey(host)).future);
-    if (!currentChat()) return;
+    if (!currentChat()) throw StateError('retired Chat');
     final cap = await museChatCapability(
       client: client,
       companion: ref.read(companionSessionsProvider.notifier),
@@ -1518,7 +1622,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       explicit: explicit,
       current: currentChat,
     );
-    if (!currentChat()) return;
+    if (!currentChat()) throw StateError('retired Chat');
     if (cap == null || !cap.agentSupported) {
       setState(() => error = context.l10n.museChatUnavailable);
       return;
@@ -1542,7 +1646,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       onUsage: (_) {},
       onText: (_) {},
     );
-    if (!currentChat()) return;
+    if (!currentChat()) throw StateError('retired Chat');
     final message = result.message;
     if (!result.complete || message == null || message['stopReason'] != 'end_turn') throw StateError('incomplete');
     final reply = [
@@ -1552,11 +1656,12 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     if (reply.trim().isEmpty) throw StateError('empty');
     setState(() {
       messages.addAll([(true, raw), (false, reply)]);
-      if (input.text.trim() == raw && _sendQueued == null) input.clear();
+      if (input.text.trim() == raw && snapshot == null) input.clear();
     });
   }
 
   Future<void> _stopChat() async {
+    setState(_retireSends);
     final connection = ref.read(activeConnectionProvider).asData?.value;
     final id = _chatSessionId;
     if (connection == null || id == null) return;
@@ -1690,6 +1795,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final footer = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (_savedDrafts.any((d) => d.scope == widget.scope && (d.chatId == null || d.chatId == _chatSessionId)))
+          SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+            for (final d in _savedDrafts)
+              if (d.scope == widget.scope && (d.chatId == null || d.chatId == _chatSessionId))
+                ActionChip(label: Text('草稿 · ${d.raw.isEmpty ? "附件" : d.raw}', maxLines: 1),
+                  onPressed: () => setState(() {
+                    input.text = [input.text, d.raw].where((v) => v.isNotEmpty).join('\n');
+                    _drafts = [..._drafts, ...d.drafts];
+                    if (d.feed != null) _feedDraft = d.feed;
+                    _savedDrafts.remove(d);
+                  })),
+          ])),
         if (_drafts.isNotEmpty)
           ComposerTray(
             items: _drafts,
@@ -1739,7 +1856,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                     focusNode: focus,
                     connected: true,
                     running: running,
-                    busy: busy,
+                    busy: busy && !_control && !_dshChat,
                     sessionReady: ready,
                     leading: AttachButton(
                       key: const ValueKey('muse-plus'),

@@ -76,8 +76,8 @@ class PetSettingsPage extends ConsumerWidget {
         SettingsSection(
           title: l10n.botsPets,
           children: [
-            _PagePetTile(page: petPageChat, label: l10n.navCompanion, prefs: prefs),
-            _PagePetTile(page: petPageWork, label: l10n.modeWork, prefs: prefs),
+            _PagePetTile(page: petPageChat, prefs: prefs),
+            _PagePetTile(page: petPageWork, prefs: prefs),
           ],
         ),
         SettingsSection(
@@ -181,10 +181,9 @@ class PetSettingsPage extends ConsumerWidget {
 
 /// Both pages reuse the normal picker without changing the global pick.
 class _PagePetTile extends ConsumerWidget {
-  const _PagePetTile({required this.page, required this.label, required this.prefs});
+  const _PagePetTile({required this.page, required this.prefs});
 
   final String page;
-  final String label;
   final PetPrefs prefs;
 
   @override
@@ -200,7 +199,7 @@ class _PagePetTile extends ConsumerWidget {
     return SettingsTile(
       key: ValueKey('pet-setting-$page'),
       icon: AppIcons.pet,
-      title: label,
+      spot: page == petPageChat ? Spots.chatPet : Spots.workPet,
       value: Text(override == null ? '$name · $reset' : name),
       onTap: () => showModalBottomSheet<void>(
         context: context,

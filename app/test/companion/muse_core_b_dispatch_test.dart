@@ -73,6 +73,20 @@ Map<String, dynamic> _controlTask({
   },
 };
 
+class _ReceiptSender extends FakeChatController {
+  _ReceiptSender():super(_chatSession,_chatState());
+  @override
+  final List<SessionLogEvent> events = <SessionLogEvent>[];
+  void receipt(int seq,String chat,String review,String text) {
+    events.add(SessionLogEvent.fromJson({
+      'seq':seq,'time':1000,'type':'plugin:dsh-go-bridge/task-receipt',
+      'data':{'v':1,'kind':'task-receipt','reviewId':review,'taskId':_taskId,'chatSessionId':chat,
+        'reviewMode':'receipt','state':'completed','verified':false,'summary':text}
+    }));
+    emit(_chatState());
+  }
+}
+
 class _CoreBRoute extends HostModelRoute {
   final posts = <Map<String, dynamic>>[];
   final gets = <String>[];
@@ -454,6 +468,37 @@ void main() {
     await _settle(tester);
     expect(route.lists, isNotEmpty);
     expect(route.posts, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('trailing receipt refresh rejects wrong Chat, review and stale DTOs', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final task = _controlTask()..['stateSeq']=8;
+    (task['control'] as Map).remove('reviewId');
+    final route=_CoreBRoute()..capabilities=const ['muse-tasks','zy-control-v1']..tasks.add(task);
+    final sender=_ReceiptSender();
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    sender.emit(_chatState());
+    await tester.pump();
+    route.lists.clear();
+    sender.receipt(19,'elsewhere','rcpt-$_taskId','wrong owner');
+    sender.receipt(18,_chatSession,'rcpt-other','wrong review');
+    sender.receipt(17,_chatSession,'rcpt-$_taskId','native finding');
+    sender.receipt(17,_chatSession,'rcpt-$_taskId','conflict');
+    await tester.pump(const Duration(milliseconds:300));
+    await pumpFrames(tester);
+    expect(route.lists,isNotEmpty);
+    expect(find.text('native finding'),findsOneWidget);
+    expect(find.textContaining('wrong'),findsNothing);
+    sender.events.clear();
+    task['stateSeq']=7;
+    sender.emit(_chatState());
+    await tester.pump(const Duration(milliseconds:300));
+    await pumpFrames(tester);
+    expect(find.text('native finding'),findsOneWidget);
+    expect(route.posts,isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

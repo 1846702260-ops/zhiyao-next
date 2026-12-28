@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -192,6 +193,42 @@ void main() {
     expect(host.created, ['chat-0']);
     expect(sender.sentAttachments.single, [file]);
     expect(find.byType(ComposerTray), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await host.close();
+  });
+
+  testWidgets('an interrupted follow-up attachment stays editable without automatic retry', (tester) async {
+    usePhoneView(tester);
+    final host = _PresetHost();
+    final gate = Completer<bool>();
+    final sender = FakeChatController('chat-0',
+      const ChatState(loading:false,connection:DshConnectionState.connected))..sendResult=gate.future;
+    final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
+    final file = DraftAttachment(name:'draft.txt',bytes:Uint8List.fromList([65]));
+    final picker = FakePicker()..files=[file];
+    await tester.pumpWidget(_chatApp(host,sender,action,picker:picker));
+    await pumpFrames(tester);
+    await tester.enterText(find.byType(TextField),'first');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await pumpFrames(tester,12);
+    await tester.tap(find.byKey(const ValueKey('muse-plus')));
+    await pumpFrames(tester);
+    await tester.tap(find.text('文件'));
+    await pumpFrames(tester);
+    await tester.enterText(find.byType(TextField),'second');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    gate.complete(false);
+    await pumpFrames(tester,15);
+    expect(sender.sent,['first']);
+    await tester.tap(find.text('草稿 · second'));
+    await pumpFrames(tester);
+    expect(find.byType(ComposerTray), findsOneWidget);
+    expect(find.text('second'), findsOneWidget);
+    sender.sendResult=Future.value(true);
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await pumpFrames(tester,15);
+    expect(sender.sent,['first','second']);
+    expect(sender.sentAttachments.last,[file]);
     await tester.pumpWidget(const SizedBox.shrink());
     await host.close();
   });

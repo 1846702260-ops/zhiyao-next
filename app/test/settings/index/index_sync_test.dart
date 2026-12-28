@@ -206,8 +206,30 @@ List<Override> _running() => [
   settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
 ];
 
+class _MeasuredSettings extends SettingsScreen {
+  const _MeasuredSettings();
+  static int builds=0;
+  @override
+  Widget build(BuildContext context, WidgetRef ref){
+    builds++;
+    return super.build(context,ref);
+  }
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('settings rebuild count for unrelated updates',(tester) async {
+    await _app(tester,const _MeasuredSettings(),_running());
+    final element=tester.element(find.byType(_MeasuredSettings));
+    final settings=ProviderScope.containerOf(element).read(settingsProvider.notifier);
+    final before=_MeasuredSettings.builds;
+    for(var i=0;i<10;i++){
+      await settings.setAutoStartLocal(i.isEven);
+      await tester.pump();
+    }
+    expect(_MeasuredSettings.builds-before,0);
+  });
 
   testWidgets('设置', (tester) async {
     await _check(

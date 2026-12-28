@@ -101,7 +101,7 @@ class AppearancePage extends ConsumerWidget {
           children: [
             SettingsSwitchTile(
               key: const ValueKey('shell-skin-switch'),
-              title: l10n.skinGlassTitle,
+              spot: Spots.skinGlass,
               subtitle: l10n.skinGlassSubtitle,
               value: ref.watch(glassSkinProvider),
               onChanged: (value) => unawaited(
@@ -115,7 +115,7 @@ class AppearancePage extends ConsumerWidget {
           children: [
             SettingsSwitchTile(
               key: const ValueKey('header-blur-switch'),
-              title: l10n.navHeaderBlur,
+              spot: Spots.headerBlur,
               value: ref.watch(settingsProvider.select((s) => s.headerBlur)),
               onChanged: (value) => unawaited(ref.read(settingsProvider.notifier).setHeaderBlur(value)),
             ),

@@ -171,7 +171,7 @@ class SettingsScreen extends ConsumerWidget {
             SettingsTile(
               icon: AppIcons.bookmark,
               tint: SettingsHues.ai,
-              title: l10n.privateCloudTitle,
+              spot: Spots.privateCloud,
               onTap: () => _push(context, const PrivateMemoryPage()),
             ),
             SettingsTile(

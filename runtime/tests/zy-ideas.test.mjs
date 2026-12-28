@@ -1315,3 +1315,27 @@ test('research-only delegated work: capability catalog declares mode; inconsiste
   assert.equal(read.reviewState, 'delivered');
   assert.equal(read.deliveredMessageId, 'msg-9');
 });
+
+test('same requestId cannot cross Feed/Ideas in flight or overwrite durable replay', async () => {
+  const ideas = mockIdeaGenerator({ proposals: [proposal()] });
+  const feed = mockFeedGenerator();
+  const {life, store} = await makeLife({ideas, feed});
+  await seedContext(store);
+  for (const kind of ['explore', 'generateIdeas']) {
+    const other = kind === 'explore' ? 'generateIdeas' : 'explore';
+    const args = {requestId:'joint-'+kind};
+    const pending = life[kind](args);
+    await assert.rejects(life[other](args), e => e.status === 409);
+    const original = await pending;
+    await assert.rejects(life[other](args), e => e.status === 409);
+    const replay = await life[kind](args);
+    assert.equal(replay.run.id, original.run.id);
+  }
+  assert.equal(feed.calls,1);
+  assert.equal(ideas.calls,1);
+  await life.emergencyStop();
+  for(const op of ['explore','generateIdeas']){
+    assert.equal((await life[op]({trigger:'schedule'})).skipped,'emergency-stopped');
+  }
+  assert.equal(feed.calls+ideas.calls,2);
+});
