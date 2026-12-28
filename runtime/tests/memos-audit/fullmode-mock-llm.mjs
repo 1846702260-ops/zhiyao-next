@@ -65,6 +65,9 @@ function responseFor(op, system, user) {
             let prior=[];try{prior=JSON.parse(priorRaw)}catch{}
             const sourceFor=term=>prior.find(n=>n.evidence.includes(term))?.sourceId??'';
             const output=(state,evidence=direct,relatedSourceId='')=>({summary:direct||'fixture',owner_scope:'task',owner_evidence:'',owner_need:{state,evidence,relatedSourceId}});
+            if(direct==='这些项目的旧截图越来越多，每次我想找一张图都得翻半天。')return output('open');
+            if(direct==='旧截图我已经自己整理好了，不用再准备。')return output('resolved',direct,sourceFor('旧截图越来越多'));
+            if(direct==='我的资料阅读记录有时找不到，这个小问题以后慢慢解决。')return output('open');
             if(direct==='这几天备份目录散得很乱，找文件总要翻半天。')return output('open');
             if(direct==='每天读外文资料时来回切翻译很不方便。')return output('open');
             if(direct==='备份文件还是难找，昨天又找了好久。')return output('open',direct,sourceFor('备份目录'));

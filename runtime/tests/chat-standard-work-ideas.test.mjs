@@ -226,10 +226,11 @@ test('native standardWork applies a trusted taskModel snapshot on its own sessio
     workspaceRegistry: { list: () => [{ id: 'ws-1', path: '/owner-ws' }] },
   };
   let grants = 0, prompts = 0, creates = 0, currentRoutes = services.zyResearchBudget.routes;
+  worker.followup=message=>{assert.equal(message.source.kind,'plugin:dsh-go-bridge');prompts+=1;};
   const ctl = {
     async create() { creates += 1; return { sessionId: worker.id }; },
     async resolveAgent() { return { agent: worker }; },
-    async prompt() { prompts += 1; return { accepted: true }; },
+    async prompt() { assert.fail('derived Work uses native plugin source'); },
     async rename() { return { title: 't', seq: 0 }; },
     async state() { return { cursor: 1, active: true, running: false, queue: [], pendingInput: [] }; },
     async events() { return { cursor: 1, records: [], hasMore: false }; },
@@ -469,6 +470,7 @@ test('real muse-tasks standardWork route through the adapter: files single dispa
       ctx: { get: (n) => (n === 'llm' ? { resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'low' }, { id: 'off' }] } }), resolveCallConfig: async () => {} } : (n === 'tools' ? { restrict: () => () => {} } : undefined)) },
     };
     const state = { grants: 0, prompts: 0 };
+    worker.followup=message=>{assert.equal(message.source.kind,'plugin:dsh-go-bridge');state.prompts+=1;};
     const services = {
       agents: { get: (id) => (id === 'owner' ? owner : undefined) },
       agentPresets: { presetForSession: (s) => (s === owner.session ? 'dsh-go-companion' : 'standard') },
@@ -484,7 +486,7 @@ test('real muse-tasks standardWork route through the adapter: files single dispa
     const ctl = {
       async create() { return { sessionId: worker.id }; },
       async resolveAgent() { return { agent: worker }; },
-      async prompt() { state.prompts += 1; return { accepted: true }; },
+      async prompt() { assert.fail('derived Work uses native plugin source'); },
       async rename() { return { title: 't', seq: 0 }; },
       async state() { return { cursor: 1, active: true, running: false, queue: [], pendingInput: [] }; },
       async events() { return { cursor: 1, records: [], hasMore: false }; },

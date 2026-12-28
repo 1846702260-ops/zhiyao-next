@@ -5,6 +5,7 @@ from pathlib import Path
 p=argparse.ArgumentParser()
 for flag in ('repo','node','dsh','plugin','dependency-root','model-cache','output','lab-parent'): p.add_argument('--'+flag,type=Path,required=True)
 p.add_argument('--keep-lab',action='store_true')
+p.add_argument('--proactive-full',action='store_true',help='actual scheduled owner-preparation native Work and original Chat review; requires complete A+A1 candidate')
 p.add_argument('--owner-needs',action='store_true',help='stage final native owner-need capture and verify actual semantic source contract')
 p.add_argument('--memory-provenance',action='store_true',help='stage the combined native MemOS provenance patch')
 p.add_argument('--chat-feedback',action='store_true',help='also verify native Chat projection of real existing owner button feedback')
@@ -14,6 +15,7 @@ a=p.parse_args()
 if a.owner_budget and not a.growth_control:p.error('--owner-budget requires --growth-control')
 if a.memory_provenance and not a.growth_control:p.error('--memory-provenance requires --growth-control')
 if a.owner_needs and not a.memory_provenance:p.error('--owner-needs requires --memory-provenance')
+if a.proactive_full and not (a.owner_needs and a.owner_budget and a.chat_feedback):p.error('--proactive-full requires --owner-needs --owner-budget --chat-feedback')
 repo=a.repo.resolve(); fixtures=repo/'runtime/tests/memos-audit'; bridge=repo/'runtime/bridge/dsh-go-bridge'
 root=Path(tempfile.mkdtemp(prefix='a1-observation-' ,dir=a.lab_parent)); root.chmod(0o700)
 procs=[]; host=None; idx=0; op=None; checks=[]; details={}
@@ -206,6 +208,7 @@ logging:
         shared+='\n    - id: a1-growth-budget\n      name: '+str(budget_plugin)+'\n'
     overlay.write_text(text+shared)
     extra=[f'--growth-control=1',f'--fixture-file={root}/workspace/A1_GROWTH_WORK_FIXTURE.txt'] if a.growth_control else []
+    if a.proactive_full:extra.append('--proactive-full=1')
     main=launch([a.node,Path(__file__).parent/'growth-model.mjs',f'--port={mport}',f'--out={root}/main.jsonl','--watch-tokens=青蓝色,赤红色',*extra],'mock-main.log')
     aux=launch([a.node,fixtures/'fullmode-mock-llm.mjs',f'--port={aport}',f'--out={root}/aux.jsonl','--expected-key=synthetic-aux-fixture'],'mock-aux.log')
     wait(lambda:connect(mport) and connect(aport));start()
@@ -552,6 +555,98 @@ logging:
         request(viewer+'/api/v1/traces/'+mixedview['sourceId'],method='DELETE')
         check('actual native deletion removes the exact remaining active preparation source',not need_probe('verify',mixedview['origin'])['ok'] and need_probe()['open']==[])
         check('no unresolved need gives zero model calls in proactive-only engine',need_probe('empty-engine')['ok'])
+    if a.proactive_full:
+        # Real natural Chat first: no "run task" instruction and no approval
+        # inferred from the statement. The owner later explicitly enables
+        # the standing limited preparation setting on the actual host.
+        import hashlib
+        src_prompt='这些项目的旧截图越来越多，每次我想找一张图都得翻半天。'
+        sid_prepare,source_rows,source_event,_=need_round(src_prompt)
+        source=next(n for n in need_probe()['open'] if n['evidence']==src_prompt)
+        origin=source['origin']
+        def preparations():
+            p=root/'home/dsh-go/muse-tasks.json'
+            return [r for r in json.loads(p.read_text()).get('tasks',[]) if r.get('preparation')] if p.exists() else []
+        ordinary=root/'workspace'
+        def workspace_snapshot():
+            return {str(p.relative_to(ordinary)):hashlib.sha256(p.read_bytes()).hexdigest() for p in ordinary.rglob('*') if p.is_file()}
+        original_workspace=workspace_snapshot()
+        initial_prep_count=len(preparations())
+        check('natural complaint on real Chat does not automatically create Work before owner opt-in',initial_prep_count==0 and request(root_url+'/schedule')[1]['schedule']['proactivePreparation']['enabled'] is False)
+        # Actual authenticated owner grants existing growth purpose; previous
+        # scenario's grant was revoked. No separate provider is introduced.
+        status,_=request(budget_url,{'revision':budget_state()['revision'],'action':'grant','selection':route_selection,'purpose':'growth','maxCallsPerDay':30,'expiresInDays':2,'confirmProviderCap':True})
+        assert status==200,status
+        active_growth=next((g for g in budget_state()['grants'] if g['purpose']=='growth' and g['status']=='approved'),None)
+        assert active_growth, 'authorized growth grant missing'
+        before_growth_physical=active_growth['callsToday']
+        before_main=len(lines('main.jsonl'))
+        status,setting=request(root_url+'/schedule',{'mode':'custom','timeWindow':{'startHour':0,'endHour':24},
+          'custom':{'intervalMinutes':5,'maxRunsPerDay':12,'maxItemsPerRun':3},
+          'budget':{'maxModelUnitsPerDay':30,'maxRunsPerDay':12},
+          'ideas':{'enabled':False,'refreshMinutes':30},'goals':{'enabled':False},
+          'proactivePreparation':{'enabled':True,'expectedVersion':0},
+          'growthModelSelection':route_selection,'approvals':{'paidModel':True,'unknownCost':True,'unattendedRun':True}},method='PUT')
+        assert status==200,(status,setting.get('error'))
+        sl=setting['schedule']
+        check('actual owner enables independent limited preparation without enabling ordinary Ideas',sl['proactivePreparation']=={'enabled':True,'version':1} and sl['ideas']['enabled'] is False and sl['growthModelStatus']['automationAuthorized'] is True)
+        def accelerate_existing_slot(refresh=False):
+            # Only disposable host stopped clock/round-robin cursor. No test
+            # inserted Idea, task, source, permission, result or model charge.
+            stop(host)
+            files=list((root/'home/zy-life').glob('*/state.json'))
+            assert len(files)==1, 'expected one existing native owner store'
+            p=files[0];doc=json.loads(p.read_text())
+            doc['schedule']['nextRunAt']='2020-01-01T00:00:00.000Z'
+            doc['schedule']['lastRunKind']='feed'
+            if refresh and doc.get('ideaSignal'):
+                doc['ideaSignal']['lastRunAt']='2020-01-01T00:00:00.000Z'
+            p.write_text(json.dumps(doc))
+            start()
+        accelerate_existing_slot()
+        status,actual_tick=request(root_url+'/schedule/tick',{})
+        assert status==200,(status,actual_tick.get('error'))
+        def source_prep():
+            return next((r for r in preparations() if r.get('preparation',{}).get('origin',{}).get('sourceId')==origin['sourceId']),None)
+        prep=wait(source_prep,timeout=35)
+        check('native existing due slot actually creates one source-bound autonomous Work, not a fabricated task',prep and len(preparations())==1 and prep['chat']['sessionId']==sid_prepare and prep['preparation']['origin']==origin and prep['preparation']['policyVersion']==1)
+        def prepared_report():
+            row=source_prep()
+            return row if row and row.get('review')=='delivered' else None
+        prep=wait(prepared_report,timeout=55)
+        workpath=Path(prep['cwd']);file=workpath/'review-plan.md'
+        check('actual prepared artifact exists only in isolated native Work workspace',root in workpath.parents and workpath!=ordinary and file.is_file() and 'A1_NATIVE_PREPARATION_DRAFT' in file.read_text() and workspace_snapshot()==original_workspace,{'preparedFile':'review-plan.md','size':file.stat().st_size if file.exists() else 0})
+        status,workstate=request(base+'/memos-audit/session?sessionId='+prep['work']['sessionId'])
+        actual_events=workstate.get('events',[])
+        check('native preparation used real write and readback, no command/device implementation',status==200 and any(e.get('type')=='tool/call' and e.get('toolName')=='write' for e in actual_events) and any(e.get('type')=='tool/call' and e.get('toolName')=='read' for e in actual_events) and any(e.get('type')=='tool/result' and 'A1_NATIVE_PREPARATION_DRAFT' in e.get('text','') for e in actual_events) and all(e.get('toolName') not in ('bash','terminal','exec') for e in actual_events if e.get('type')=='tool/call'))
+        actual_evidence=prep.get('executionEvidence',{})
+        check('real native result evidence retained for verified prepared artifact',actual_evidence.get('coverage')=='complete' and any(f.get('readback',{}).get('sha256')==hashlib.sha256(file.read_bytes()).hexdigest() for f in actual_evidence.get('facts',[])))
+        status,chatstate=request(base+'/memos-audit/session?sessionId='+sid_prepare)
+        original_events=chatstate.get('events',[])
+        check('actual original Chat natural reply reports verified draft, explicitly not implemented, asks owner choice',status==200 and prep.get('reviewMode')=='model' and any(e.get('type')=='assistant/message' and 'review-plan.md' in e.get('text','') and '没有改动' in e.get('text','') and '要我下一步' in e.get('text','') for e in original_events),{'mode':prep.get('reviewMode'),'review':prep.get('review')})
+        physical=next(g for g in budget_state()['grants'] if g['id']==active_growth['id'])['callsToday']-before_growth_physical
+        recs=[r for r in lines('main.jsonl')[before_main:] if r.get('kind') in ('proactiveIdea','proactiveWork','proactiveReview')]
+        check("actual physical preparation requests use exact owner's existing independent growth grant, not another provider or duplicate",physical==len(recs)==5 and len([r for r in recs if r['kind']=='proactiveIdea'])==1 and len([r for r in recs if r['kind']=='proactiveWork'])==3 and len([r for r in recs if r['kind']=='proactiveReview'])==1 and all(r.get('model')==route_selection['model'] for r in recs),{'chargedSyntheticCalls':physical,'requests':[r['kind'] for r in recs]})
+        # Restart and revisit the same scheduled wake. No duplicate source Work,
+        # no extra provider request; ordinary Ideas remains off.
+        before_replay_main=len([r for r in lines('main.jsonl') if r.get('kind') in ('proactiveIdea','proactiveWork','proactiveReview')])
+        accelerate_existing_slot(refresh=True)
+        status,_=request(root_url+'/schedule/tick',{})
+        time.sleep(.4)
+        check('host restart and due recheck never repeat the handled need or consume preparation calls',status==200 and len(preparations())==1 and source_prep()['taskId']==prep['taskId'] and len([r for r in lines('main.jsonl') if r.get('kind') in ('proactiveIdea','proactiveWork','proactiveReview')])==before_replay_main and next(g for g in budget_state()['grants'] if g['id']==active_growth['id'])['callsToday']-before_growth_physical==physical)
+        # Actual owner chooses implementation in the SAME original Chat. A
+        # native direct permitted write is distinct from autonomous preparation.
+        manual_text='我确认现在开始实施测试，请在当前测试工作区创建 manual-confirmed.md 作为我的明确同意记录。不要运行脚本。'
+        _,_,manual_result=scoped_turn('dsh-go-companion',manual_text,sid_prepare)
+        manual=ordinary/'manual-confirmed.md'
+        check('owner explicit new original Chat turn can use real native Work-equivalent tool; preparation never pre-authorized it',manual.is_file() and 'OWNER_EXPLICIT_MANUAL_IMPLEMENTATION_FIXTURE' in manual.read_text() and 'manual-confirmed.md' not in original_workspace and any(e.get('type')=='tool/call' and e.get('toolName')=='write' for e in manual_result.get('events',[])))
+        # Source owner now resolves the concern; no stale preparation authority.
+        need_round('旧截图我已经自己整理好了，不用再准备。')
+        check('actual owner natural resolution removes exact preparation source permission',not need_probe('verify',origin)['ok'])
+        status,off=request(root_url+'/schedule',{'proactivePreparation':{'enabled':False,'expectedVersion':1}},method='PUT')
+        check('actual owner disables standing preparation; old policy version cannot renew by restarting',status==200 and off['schedule']['proactivePreparation']=={'enabled':False,'version':2})
+        stop(host);start()
+        check('native persisted disabled policy and one isolated result survive host restart, ordinary manual file remains',request(root_url+'/schedule')[1]['schedule']['proactivePreparation']['enabled'] is False and len(preparations())==1 and manual.is_file() and file.is_file())
     check('only loopback synthetic model route used',all(q.get('model')=='synthetic-independent' and q.get('authOk') for q in lines('aux.jsonl')))
 
 finally:
