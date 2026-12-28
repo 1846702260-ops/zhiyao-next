@@ -102,8 +102,10 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final foldTurns = ref.watch(settingsProvider.select((s) => s.foldCompletedTurns));
-    final runtime = ref.watch(localRuntimeProvider);
-    final engine = EngineStatusView.of(runtime);
+    final engine = ref.watch(localRuntimeProvider.select((runtime) {
+      final view = EngineStatusView.of(runtime);
+      return (tone: view.tone, label: view.label);
+    }));
     final colors = DshColors.of(context);
     final notifier = ref.read(settingsProvider.notifier);
     final desktop = isDesktop;
@@ -121,14 +123,12 @@ class SettingsScreen extends ConsumerWidget {
         ? (replyPrefsSummary(ref) == null ? l10n.commonNotSet : l10n.hubValueSet)
         : null;
     // 能力.
-    final phone = android || ios ? ref.watch(phoneProvider) : null;
-    final phoneValue = phone == null || !phone.loaded || !phone.status.ready
-        ? null
-        : !phone.status.enabled
-        ? l10n.hubValueOff
-        : (ios ? phone.status.bridgeListening : phone.status.a11y.ok)
-        ? l10n.pluginsTurnedOn
-        : l10n.hubValueOneStep;
+    final phoneValue = android || ios ? ref.watch(phoneProvider.select((phone) {
+      if (!phone.loaded || !phone.status.ready) return null;
+      if (!phone.status.enabled) return l10n.hubValueOff;
+      return (ios ? phone.status.bridgeListening : phone.status.a11y.ok)
+          ? l10n.pluginsTurnedOn : l10n.hubValueOneStep;
+    })) : null;
     final plugins = ref.watch(installedPluginsProvider.select((s) => s.value?.length));
     // Read only once the host's settings are at hand: the hub asks for nothing.
     final search = ref.exists(engineSettingsProvider) ? ref.watch(engineSettingsProvider).value : null;
@@ -148,6 +148,7 @@ class SettingsScreen extends ConsumerWidget {
 
     final page = AppPage.list(
       title: l10n.commonSettings,
+      solidBar: desktop,
       children: [
         Padding(
           padding: EdgeInsets.fromLTRB(16, desktop ? 4 : 0, 16, desktop ? 20 : 16),
@@ -463,11 +464,13 @@ class _SettingsOverviewState extends ConsumerState<SettingsOverview> {
     final (hasApiKey, apiKey) = ref.watch(settingsProvider.select((s) => (s.hasApiKey, s.apiKey)));
     final balance = ref.watch(balanceProvider);
     final wallets = ref.watch(accountWalletBalanceProvider);
-    final runtime = ref.watch(localRuntimeProvider);
-    final engine = EngineStatusView.of(runtime);
+    final engine = ref.watch(localRuntimeProvider.select((runtime) {
+      final view = EngineStatusView.of(runtime);
+      return (tone: view.tone, label: view.label);
+    }));
     final colors = DshColors.of(context);
     final active = ref.watch(activeHostProvider);
-    final remoteOnly = runtime.status.runtimeMissing && !active.isLocal;
+    final remoteOnly = ref.watch(localRuntimeProvider.select((r) => r.status.runtimeMissing)) && !active.isLocal;
 
     // The account's wallets when signed in; otherwise the key's balance.
     final money = account.signedIn && wallets != null ? balanceFromAccount(wallets) : balance.balance;
@@ -521,7 +524,7 @@ class _SettingsOverviewState extends ConsumerState<SettingsOverview> {
         title = l10n.hubSettingsSignInAccount;
         subtitle = l10n.hubSettingsOrApiKey;
     }
-    final dsh = runtime.status.dshVersion;
+    final dsh = ref.watch(localRuntimeProvider.select((r) => r.status.dshVersion));
     // The card is 账号's way in (its title is whoever is signed in).
     return SpotAnchor(
       spot: SettingsIndex.entry(SettingsPageId.account),

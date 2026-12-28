@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
+import '../common/header_action.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
 import '../shell/home_header.dart';
+import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
 /// Title/hint/icon for the three distinct non-ready service states.
@@ -240,10 +242,10 @@ class ZyRefreshButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      onPressed: busy ? null : onPressed,
+    return HeaderAction(
+      onTap: busy ? null : onPressed,
       tooltip: context.l10n.zyRefresh,
-      icon: const Icon(Icons.refresh, size: 20),
+      icon: Icons.refresh,
     );
   }
 }
@@ -285,12 +287,13 @@ class GrowthFrame extends StatelessWidget {
             child: Row(
               children: [
                 if (onOpenLeft != null)
-                  IconButton(
+                  HeaderAction(
                     key: ValueKey('home-$tab-menu'),
-                    onPressed: onOpenLeft,
-                    icon: const Icon(Icons.menu),
+                    onTap: onOpenLeft,
+                    icon: AppIcons.menu,
                     tooltip: MaterialLocalizations.of(context).openAppDrawerTooltip,
                   ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,

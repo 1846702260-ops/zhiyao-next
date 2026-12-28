@@ -626,6 +626,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
             // 首页 / 对话 and the drawer: the custom wallpaper when one is in use.
             child: WallpaperBackdrop(
               child: _DrawerNoticeTheme(
+                barHeight: barHeight,
                 drawer: _drawer,
                 identityBar: _identityBar,
                 width: width,
@@ -779,7 +780,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
 /// between they follow the drawer. Only SnackBars depend on this, so the
 /// chat underneath still never rebuilds while the drawer moves.
 class _DrawerNoticeTheme extends StatelessWidget {
-  const _DrawerNoticeTheme({required this.drawer, required this.identityBar, required this.width, required this.child});
+  final double barHeight;
+  const _DrawerNoticeTheme({required this.barHeight, required this.drawer, required this.identityBar, required this.width, required this.child});
 
   final Animation<double> drawer;
   final ValueListenable<double> identityBar;
@@ -791,7 +793,8 @@ class _DrawerNoticeTheme extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final base = SnackBarTheme.of(context);
-    final closed = base.insetPadding;
+    final original = base.insetPadding ?? const EdgeInsets.all(12);
+    final closed = original.copyWith(bottom: math.max(original.bottom, barHeight - MediaQuery.paddingOf(context).bottom + 10));
     final screen = MediaQuery.sizeOf(context).width;
     final padding = MediaQuery.paddingOf(context);
     return AnimatedBuilder(
@@ -799,8 +802,8 @@ class _DrawerNoticeTheme extends StatelessWidget {
       child: child,
       builder: (context, child) {
         final progress = drawer.value;
-        var data = base;
-        if (closed != null && progress > 0 && identityBar.value > 0) {
+        var data = base.copyWith(insetPadding: closed);
+        if (progress > 0 && identityBar.value > 0) {
           // A floating SnackBar's margin lies inside the side insets (its
           // SafeArea) and stands on the bottom one, as the drawer's content does.
           final open = EdgeInsets.fromLTRB(
