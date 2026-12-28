@@ -1,0 +1,135 @@
+{
+  "engine": "0.3.0-rc.4",
+  "package": "2.0.16-beta.1",
+  "syntheticLoopbackOnly": true,
+  "providerPrepareOnly": false,
+  "nonLoopbackConfigOnly": false,
+  "production": false,
+  "checks": [
+    {
+      "name": "actual MemOS namespace is isolated profile",
+      "ok": true
+    },
+    {
+      "name": "native Work captures synthetic preference",
+      "ok": true
+    },
+    {
+      "name": "native Chat automatically retrieves Work preference from shared MemOS",
+      "ok": true,
+      "detail": {
+        "preset": "dsh-go-companion",
+        "nativeCaptureCount": 1,
+        "namespaceCorrect": true,
+        "main": [
+          {
+            "mode": "main",
+            "model": "deepseek-v4.1-flash-plain",
+            "hasMemosContext": true,
+            "watchedTokens": [
+              "青蓝色"
+            ],
+            "toolsCount": 38
+          }
+        ]
+      }
+    },
+    {
+      "name": "native Chat captures owner correction in same namespace",
+      "ok": true
+    },
+    {
+      "name": "native Work request contains new Chat correction from same MemOS",
+      "ok": true,
+      "detail": {
+        "preset": "standard",
+        "nativeCaptureCount": 1,
+        "namespaceCorrect": true,
+        "main": [
+          {
+            "mode": "main",
+            "model": "deepseek-v4.1-flash-plain",
+            "hasMemosContext": true,
+            "watchedTokens": [
+              "青蓝色",
+              "赤红色"
+            ],
+            "toolsCount": 38
+          }
+        ]
+      }
+    },
+    {
+      "name": "independent provider isolated",
+      "ok": true
+    }
+  ],
+  "details": {
+    "oldPreference": {
+      "preset": "standard",
+      "nativeCaptureCount": 1,
+      "namespaceCorrect": true,
+      "main": [
+        {
+          "mode": "main",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasMemosContext": true,
+          "watchedTokens": [
+            "青蓝色"
+          ],
+          "toolsCount": 38
+        }
+      ]
+    },
+    "chatRecall": {
+      "preset": "dsh-go-companion",
+      "nativeCaptureCount": 1,
+      "namespaceCorrect": true,
+      "main": [
+        {
+          "mode": "main",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasMemosContext": true,
+          "watchedTokens": [
+            "青蓝色"
+          ],
+          "toolsCount": 38
+        }
+      ]
+    },
+    "chatCorrection": {
+      "preset": "dsh-go-companion",
+      "nativeCaptureCount": 1,
+      "namespaceCorrect": true,
+      "main": [
+        {
+          "mode": "main",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasMemosContext": true,
+          "watchedTokens": [
+            "青蓝色",
+            "赤红色"
+          ],
+          "toolsCount": 38
+        }
+      ]
+    },
+    "workRecallAfterCorrection": {
+      "preset": "standard",
+      "nativeCaptureCount": 1,
+      "namespaceCorrect": true,
+      "main": [
+        {
+          "mode": "main",
+          "model": "deepseek-v4.1-flash-plain",
+          "hasMemosContext": true,
+          "watchedTokens": [
+            "青蓝色",
+            "赤红色"
+          ],
+          "toolsCount": 38
+        }
+      ]
+    }
+  }
+}

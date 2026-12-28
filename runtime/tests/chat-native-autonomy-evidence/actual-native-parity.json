@@ -1,0 +1,240 @@
+{
+  "engine": "0.3.0-rc.4",
+  "fixture": "isolated native DSH localhost synthetic model; actual native tools, sessions, events, process restart and native receipt",
+  "checks": [
+    {
+      "name": "both sessions resolved with same cwd/preset",
+      "ok": true
+    },
+    {
+      "name": "same model envelope for both tool schemas",
+      "ok": true
+    },
+    {
+      "name": "Chat native tool schema equals standard",
+      "ok": true
+    },
+    {
+      "name": "Chat keeps zy_read compatibility tool",
+      "ok": true
+    },
+    {
+      "name": "Chat keeps Chen Zhiyao persona",
+      "ok": true
+    },
+    {
+      "name": "actual model system envelope removes legacy no-tools sentence only from native Chat composition",
+      "ok": true
+    },
+    {
+      "name": "actual native Chat model request keeps host approval and memory correction boundaries",
+      "ok": true
+    },
+    {
+      "name": "actual Chat and Work system requests share latest owner correction, historical authorization and conflict verification rules",
+      "ok": true
+    },
+    {
+      "name": "native web/fs/bash/skill tools present in Chat",
+      "ok": true
+    },
+    {
+      "name": "synthetic MemOS six tools discovered in Chat and Work",
+      "ok": true
+    },
+    {
+      "name": "chat native skill tool invoked",
+      "ok": true
+    },
+    {
+      "name": "chat native memos_search invoked",
+      "ok": true
+    },
+    {
+      "name": "chat native read readback",
+      "ok": true
+    },
+    {
+      "name": "chat native pre-execute deny applies",
+      "ok": true
+    },
+    {
+      "name": "standard native skill tool invoked",
+      "ok": true
+    },
+    {
+      "name": "standard native memos_search invoked",
+      "ok": true
+    },
+    {
+      "name": "standard native read readback",
+      "ok": true
+    },
+    {
+      "name": "standard native pre-execute deny applies",
+      "ok": true
+    },
+    {
+      "name": "dynamic tool appears live in both presets",
+      "ok": true
+    },
+    {
+      "name": "dynamic tool disappears live in both presets",
+      "ok": true
+    },
+    {
+      "name": "two distinct standard-work subtasks in one turn are both admitted once",
+      "ok": true
+    },
+    {
+      "name": "both subtasks returned accepted results to the Chat turn",
+      "ok": true
+    },
+    {
+      "name": "two native workers execute only their unique owner-grounded scopes",
+      "ok": true
+    },
+    {
+      "name": "both native worker results reach original Chat natural replies with exact native evidence",
+      "ok": true
+    },
+    {
+      "name": "owner policy endpoint readable",
+      "ok": true
+    },
+    {
+      "name": "owner policy CAS update enables native-tool restrictions",
+      "ok": true
+    },
+    {
+      "name": "stale owner policy save refused",
+      "ok": true
+    },
+    {
+      "name": "Chat native memos tool denied by owner memory switch",
+      "ok": true
+    },
+    {
+      "name": "Chat native web_search denied by owner search switch",
+      "ok": true
+    },
+    {
+      "name": "Work native memos tool is not downgraded by Chat owner switch",
+      "ok": true
+    },
+    {
+      "name": "owner policy revocation restores native Chat tools",
+      "ok": true
+    },
+    {
+      "name": "Chat native memos tool works after owner revocation",
+      "ok": true
+    },
+    {
+      "name": "owner rules CAS update saved",
+      "ok": true
+    },
+    {
+      "name": "real pending review crash window has no followup notice yet",
+      "ok": true
+    },
+    {
+      "name": "real host crash and same Chat attachment recover exactly one native Work result without user-message/model replay",
+      "ok": true
+    },
+    {
+      "name": "owner rules survive restart in a fresh Chat session",
+      "ok": true
+    },
+    {
+      "name": "owner rules survive restart in a fresh standard Work session",
+      "ok": true
+    },
+    {
+      "name": "owner rules clear CAS update saved",
+      "ok": true
+    },
+    {
+      "name": "cleared owner rules are absent in new Chat and Work sessions",
+      "ok": true
+    }
+  ],
+  "schema": {
+    "chatCount": 40,
+    "workCount": 39,
+    "nativeEqual": true,
+    "chatOnlyCompatibilityTool": true,
+    "systemPromptFlags": {
+      "chat": {
+        "sha256": "32793c99366287f215763bb5aad2f4a203cda25c3f30dee7bd24837cb350e6ec",
+        "identity": true,
+        "legacyNoTools": false,
+        "nativeAutonomy": true,
+        "nativeDelegation": true,
+        "permissionBoundary": true,
+        "memoryBoundary": true,
+        "ownerRelation": true
+      },
+      "standard": {
+        "sha256": "e99ffa5debc925f8214c302e3eddca319ca80f0b01059dbe25d4910cde74f577",
+        "identity": true,
+        "legacyNoTools": false,
+        "nativeAutonomy": false,
+        "nativeDelegation": false,
+        "permissionBoundary": false,
+        "memoryBoundary": true,
+        "ownerRelation": true
+      }
+    }
+  },
+  "workerScope": [
+    {
+      "scopeValid": true,
+      "own": "alpha",
+      "calls": [
+        "read"
+      ],
+      "nativeReadOwn": true,
+      "nativeReadOther": false,
+      "reportOwn": true,
+      "reportOther": false,
+      "terminal": true
+    },
+    {
+      "scopeValid": true,
+      "own": "beta",
+      "calls": [
+        "read"
+      ],
+      "nativeReadOwn": true,
+      "nativeReadOther": false,
+      "reportOwn": true,
+      "reportOther": false,
+      "terminal": true
+    }
+  ],
+  "chatDeliveries": [
+    {
+      "review": "delivered",
+      "hasNativeAssistant": true,
+      "containsOwnResult": true
+    },
+    {
+      "review": "delivered",
+      "hasNativeAssistant": true,
+      "containsOwnResult": true
+    }
+  ],
+  "reviewRecovery": {
+    "sameTask": true,
+    "sameWork": true,
+    "mode": "receipt",
+    "reason": "review_interrupted",
+    "nativeReceiptCount": 1,
+    "receiptHasOwn": true,
+    "noNewUserMessage": true,
+    "noModelReplay": true
+  },
+  "productionChanged": false,
+  "actualProviderCalled": false
+}
