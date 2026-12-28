@@ -18,7 +18,7 @@ function entry(id, description, route, {
   };
 }
 
-export function buildCapabilityCatalog({ enabled = () => true, origin = null, routes = {}, web = null, tools = null, budget = null, reserve = null, exec = null, inventory = null } = {}) {
+export function buildCapabilityCatalog({ enabled = () => true, origin = null, routes = {}, web = null, tools = null, budget = null, reserve = null, exec = null, inventory = null, workModels = null } = {}) {
   const hasRoute = (name) => { try { return Boolean(routes?.[name]); } catch { return false; } };
   const toolGet = (name) => { try { return tools?.get?.(name) ?? null; } catch { return null; } };
   const httpProvider = (() => { try { return web?.fetchProviders?.get?.('http')?.id ?? null; } catch { return null; } })();
@@ -90,6 +90,7 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
       caps.map((c) => [c.id, c.route, c.availability.available, c.availability.state, c.grantState, c.version]),
       toolInventory.registry === 'available' ? toolInventory.items.map((i) => [i.name, i.availability?.available, i.availability?.state]) : null,
       skillInventory.registry === 'available' ? skillInventory.items.map((i) => i.name) : null,
+      workModels ?? null,
     ]))
     .digest('hex').slice(0, 12);
   const available = (route) => caps.filter((c) => c.route === route && c.availability.available).map((c) => c.id);
@@ -108,6 +109,7 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
     capabilities: caps,
     gaps: caps.filter((c) => !c.availability.available).map((c) => ({ id: c.id, reason: c.availability.reason })),
     model: (() => { try { return exec?.agent?.model?.current?.() ?? null; } catch { return null; } })(),
+    ...(workModels ? {workModels} : {}),
     // Live native registries (names/descriptions only; tool schemas and skill bodies load on demand).
     tools: toolInventory,
     skills: skillInventory,
@@ -120,6 +122,7 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
 export function catalogDetail(catalog, id) {
   const key = String(id ?? '').trim().toLowerCase();
   if (!key) return { found: false, reason: 'empty-query' };
+  if (key === 'work-models') return catalog?.workModels ? {found:true,workModels:catalog.workModels} : {found:false,reason:'native-model-directory-unavailable'};
   const capability = (catalog?.capabilities ?? []).find((c) => c.id === key || c.id.includes(key));
   if (capability) return { found: true, capability };
   const gap = (catalog?.gaps ?? []).find((g) => g.id === key);

@@ -74,10 +74,18 @@ export function alternativeSelections(parent,fromRoutes,toRoutes){
  const out=[];
  for(const r of toRoutes.filter(allowed)){
    if(r.provider===parent.selection.provider&&r.model===parent.selection.model)continue;
-   const same=fromRoutes.find(x=>allowed(x)&&x.provider===r.provider&&x.model===r.model);if(!same)continue;
-   const efforts=r.efforts.filter(e=>typeof e==='string'&&same.efforts.includes(e));if(!efforts.length)continue;
-   if(out.some(x=>x.provider===r.provider&&x.model===r.model))continue;
-   out.push({provider:r.provider,model:r.model,efforts,free:r.free===true&&same.free===true});
+   const matches=fromRoutes.filter(x=>allowed(x)&&x.provider===r.provider&&x.model===r.model);
+   for(const previous of matches){
+     const efforts=r.efforts.filter(e=>typeof e==='string'&&previous.efforts.includes(e));
+     // The explicit native default on one side is also covered by an old
+     // route's implicit default authorization. Never substitute another tier.
+     if((r.efforts.includes('default')&&!previous.grantId||previous.efforts.includes('default')&&!r.grantId)&&!efforts.includes('default'))efforts.push('default');
+     if(!efforts.length)continue;
+     const free=r.free===true&&previous.free===true;
+     const existing=out.find(x=>x.provider===r.provider&&x.model===r.model);
+     if(existing){existing.efforts=[...new Set([...existing.efforts,...efforts])];existing.free=existing.free&&free;}
+     else out.push({provider:r.provider,model:r.model,efforts:[...new Set(efforts)],free});
+   }
  }
  return out.sort((a,b)=>Number(b.free)-Number(a.free));
 }

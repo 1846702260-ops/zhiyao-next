@@ -10,9 +10,10 @@
 
 ## 主人授权与实际请求
 
-- `snapshot()` 安全投影授权、状态、UTC 当日已准入调用数、总计数；未知账本状态不得显示为已核实的零账单。`update(input,validateSelection)` 只允许显式 owner 已确认的 provider hard cap/额度、原生真实模型、用途及期限。调用方必须先通过原 owner 认证/明确确认，并提供原生模型选择验证回调（不传密钥、不传原始 adapter config）。异步验证后再次做 revision CAS。`grant` 设定 1..100 次/UTC日、1..30 日期限；`revoke` 即撤销新准入，不声称中断已发出的请求。相同模型/用途仅一条有效档位授权；同一授权续期不清当日次数。未核供应商真实余额，所有新授权均标记 `owner-approved-metered` / `verifiedProviderBalance:false`，请求次数非金额或Token预算。
+- `snapshot()` 安全投影授权、状态、UTC 当日已准入调用数、总计数；未知账本状态不得显示为已核实的零账单。`update(input,validateSelection)` 只允许显式 owner 已确认的 provider hard cap/额度、原生真实模型、用途及期限。调用方必须先通过原 owner 认证/明确确认，并提供原生模型选择验证回调（不传密钥、不传原始 adapter config）。异步验证后再次做 revision CAS。`grant` 设定 1..100 次/UTC日、1..30 日期限；`revoke` 即撤销新准入，不声称中断已发出的请求。相同模型/用途可有多条独立档位授权，每档由主人单独明确批准、独立计数和撤销；同一授权续期不清当日次数。未核供应商真实余额，所有新授权均标记 `owner-approved-metered` / `verifiedProviderBalance:false`，请求次数非金额或Token预算。
 - `routes(requestId,{purpose:'work'|'work-fallback'|'growth',parentRequestId?})` 默认保留 legacy 路线，新增路线仅在明确用途且未过期、未撤销、当日有余量时出现。显式配额与原生选模可用性仍须调用者复核。`costClass/isAuthorized` 不将备用 grant 当 Chat/growth 通用授权。未显式指定档位的 grant 只允许 native default（若实际 adapter 会物化其他显式档位，调用方需先明确展示并让主人授权该档位；不放宽成任意档位）。
 - `reserve(requestId,{purpose,selection?})` 同一原生请求、同用途、同选择只计一次；同ID异参拒绝。新 grant 默认必须在 reserve 时指定精确选择；仅标准 Work 的首次无选择准入允许读回真实新原生会话模型后迟绑定一次有效 work grant，原选择及原生会话身份原子固定，同请求重放不增加计数，异参/其他会话拒绝，growth 与 work-fallback 不放宽。已走 legacy 的无选择请求不能再迟绑定。 `bindSession` 再核本地准入与当下批准。`bindSession({requestId,sessionId,promptRequestId,selection,purpose})` 仅绑定自动新 grant Work。旧 legacy 不新增绑定限制。原生 claimed prompt/turn 证明与 `llm/stream` hook 保留真实选模，并在即将发出的新 grant 模型调用前持久计数，撤销、过期、STOP、档位变化和达到上限均拒绝。`releaseSession` 在原生对应 turn/end 后解除。不同真实主人手工 turn 不受陈旧绑定限制。若绑定丢失，宿主可通过 `zyResearchBudgetSessionLookup` 读取已有任务索引的精确自动 Work 记录（非新存储）；已确认后续手工 owner turn 可继续。非受控手工工作和其他 preset 无全局模型过滤。
+- `nativeReviewBudget:true` 表示桥接方可使用 `review(taskId,selection,{purpose,requestId,reviewId,sessionId})`。原任务用途仅 `work` / `growth`，不能借用 `work-fallback` 授权；精确回报 ID 必须是原生桥生成的 `zy-review-<UUID>`。同 state.json 的有界 `reviewAdmissions` 保存预准入身份散列，同 ID 同参数重放不重复增加 reviewsTotal，预准入不扣模型调用次数。只有原生 `agent/inbox/claimed` 中可信 bridge notice、同一会话的 `zyResearchBudgetReviewLookup(sessionId, reviewIds)` 对全部 ID 逐项精确核对、选模与授权在实际 `llm/stream` 调用前仍有效，才可外发。新 grant 精确档位；原 legacy 允许原计算复核流程在同 provider/model 的既有批准档位间调整。合并多条回报的一次物理调用计一次；不同用途均须当前有效，并稳定按字典序首个 notice 的用途计一次。原生真实主人手动消息合入同 turn 时继续原普通 Chat 调用，不另扣自动回报额度或额外外发；撤销、过期、STOP、未知/丢失/异参身份不得自动外发。旧两个参数的 `review` 仍只支持 legacy。
 - `authorizeCall({selection,purpose,callId?})` 对调用者明确接入的独立后台请求也可使用：成功结果表示**本次请求准入次数**，绝非供应商扣费或余额。重复的显式调用 ID 拒绝第二次外发，不另计。UTC 时钟回退保守拒绝，跨日不清旧调用 ID。持久记录有界；容量满停止新准入，不默默丢弃可能未确认的记录。
 
 ## 旧账迁移和恢复（E 后续获授权实施）
@@ -23,7 +24,7 @@
 
 ## 隔离验证
 
-`node --test runtime/plugins/zy-research-budget/test/budget.test.mjs` 使用合成模型名和临时目录，覆盖原计数/旧窗口迁移、CAS/明确授权、用途、持久准入/异参拒绝、STOP、损坏、授权撤销/过期/每日上限/回退时钟、绑定、native hook 形状、真实手工 turn 和不明写入。主控集成的真实 rc.4 原生宿主、请求路由和 owner UI 仍由统一候选联合验收，不能以本文件的合成测试替代真实宿主/供应商额度/真机验收。
+`node --test runtime/plugins/zy-research-budget/test/budget.test.mjs` 使用合成模型名和临时目录，覆盖原计数/旧窗口迁移、CAS/明确授权、用途、持久准入/异参拒绝、STOP、损坏、授权撤销/过期/每日上限/回退时钟、绑定、native hook 形状、真实手工 turn、不明写入、独立多档授予及真实 native review hook 准入/合并/撤销/记账。主控集成的真实 rc.4 原生宿主、请求路由和 owner UI 仍由统一候选联合验收，不能以本文件的合成测试替代真实宿主/供应商额度/真机验收。
 
 ### E 的静态接线示例（非自动执行）
 

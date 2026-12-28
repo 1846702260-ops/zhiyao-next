@@ -13,6 +13,8 @@ const OPAQUE = /^[\x21-\x7e]{1,256}$/;
 const HASH = /^[a-f0-9]{64}$/;
 // muse-tasks.js::deriveIds uses sha256(base64url).slice(0,22) + '-p'.
 const CONTROLLED_PROMPT = /^muse-[A-Za-z0-9_-]{22}-p$/;
+const REVIEW_NOTICE = /^zy-review-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const REVIEW_PURPOSES = new Set(['work', 'growth']);
 const DAY = 86_400_000;
 const CAPACITY = 50_000;
 const MAX_GRANTS = 256;
@@ -55,7 +57,7 @@ function checkedTime(now) {
 }
 function fresh() {
   return { schemaVersion: 2, revision: 0, searchesTotal: 0, tasksTotal: 0, reviewsTotal: 0,
-    grants: [], reservations: {}, bindings: [], searchTimes: [], taskTimes: [], lastSearchAt: 0,
+    grants: [], reservations: {}, bindings: [], reviewAdmissions: {}, searchTimes: [], taskTimes: [], lastSearchAt: 0,
     legacySearchGuardUntil: 0, legacyTaskGuardUntil: 0, updatedAt: null };
 }
 function safeArray(value, capacity) { return Array.isArray(value) && value.length <= capacity; }
@@ -76,6 +78,12 @@ function validateState(raw, now, limits) {
       !safeArray(raw.searchTimes, CAPACITY) || !safeArray(raw.taskTimes, CAPACITY) ||
       !raw.searchTimes.every(counter) || !raw.taskTimes.every(counter) || !counter(raw.lastSearchAt) ||
       !counter(raw.legacySearchGuardUntil) || !counter(raw.legacyTaskGuardUntil)) throw fail('unavailable', '预算账本格式损坏');
+  // Existing schema-v2 ledgers predate native review admission.
+  if (raw.reviewAdmissions === undefined) raw.reviewAdmissions = {};
+  if (!obj(raw.reviewAdmissions) || Object.keys(raw.reviewAdmissions).length > CAPACITY ||
+      !Object.entries(raw.reviewAdmissions).every(([id, proof]) => HASH.test(id) && typeof proof === 'string' && HASH.test(proof))) {
+    throw fail('unavailable', '预算复核准入记录损坏');
+  }
   const ids = new Set(), admittedCalls = new Set();
   for (const grant of raw.grants) {
     if (!obj(grant) || !HASH.test(grant.id) || ids.has(grant.id) || !PURPOSES.has(grant.purpose) ||
@@ -199,7 +207,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
       totals: { searchesTotal: available ? state.searchesTotal : null, tasksTotal: available ? state.tasksTotal : null, reviewsTotal: available ? state.reviewsTotal : null },
       health: { state: available ? 'ready' : 'unavailable', reason: available ? null : 'ledger-unavailable' },
       capacity: { grantsUsed: available ? state.grants.length : null, maxGrants: MAX_GRANTS, reservationsUsed: available ? Object.keys(state.reservations).length : null, maxReservations: CAPACITY,
-        bindingsUsed: available ? state.bindings.length : null, maxBindings: MAX_BINDINGS, callAdmissionsUsed: available ? state.grants.reduce((n,g)=>n+g.callIds.length,0) : null, maxCallAdmissions: CAPACITY } };
+        bindingsUsed: available ? state.bindings.length : null, maxBindings: MAX_BINDINGS, reviewAdmissionsUsed: available ? Object.keys(state.reviewAdmissions).length : null, maxReviewAdmissions: CAPACITY, callAdmissionsUsed: available ? state.grants.reduce((n,g)=>n+g.callIds.length,0) : null, maxCallAdmissions: CAPACITY } };
   }
   async function update(input, validateSelection) {
     if (!available) throw fail('unavailable', '预算账本不可用');
@@ -234,11 +242,9 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     const stamp = checkedTime(now);
     const id = routeKey(selection, input.purpose);
     const next = structuredClone(state);
-    // Native callers select the FIRST matching provider/model route. Keep one
-    // active exact effort per model/purpose rather than exposing ambiguous grants.
-    if (next.grants.some(g => g.id !== id && g.purpose === input.purpose && sameModel(g.selection, selection) && grantStatus(g, stamp) === 'approved')) {
-      throw fail('invalid', '同一用途已有该模型的其他档位授权，请先撤回');
-    }
+    // Each exact effort is its own independently confirmed, metered grant.
+    // The bridge intersects exact route selections rather than taking the
+    // first matching provider/model; no shared quota across efforts.
     let grant = next.grants.find(g => g.id === id);
     if (!grant) {
       if (next.grants.length >= MAX_GRANTS) throw fail('capacity', '授权目录已满');
@@ -304,11 +310,36 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     try { commit(next); audit('reserve', { ok: true, requestHash: key, purpose, grantId: grant?.id ?? null }); return true; }
     catch { return reject('unavailable', '准入状态未确认，不重复委派'); }
   }
-  function review(taskId, input) {
+  function reviewIdentity(taskId, input, options) {
+    if (!exactKeys(options, ['purpose','requestId','reviewId','sessionId']) ||
+        !REVIEW_PURPOSES.has(options.purpose) || typeof options.reviewId !== 'string' || !REVIEW_NOTICE.test(options.reviewId) ||
+        ![taskId, options.requestId, options.sessionId].every(x => typeof x === 'string' && OPAQUE.test(x))) throw fail('invalid','复核身份或用途无效');
+    const selection = normalizeSelection(input);
+    return { key:sha(options.reviewId), proof:sha(JSON.stringify([taskId,options.requestId,options.sessionId,
+      selection.provider,selection.model,selection.reasoningEffort ?? null,options.purpose])) };
+  }
+  function reviewAuthorized(taskId, input, options) {
+    try {
+      const { key, proof } = reviewIdentity(taskId, input, options);
+      return isAuthorized(input, {purpose:options.purpose}) && state.reviewAdmissions[key] === proof;
+    } catch { return false; }
+  }
+  function review(taskId, input, options) {
     let selection; try { selection = normalizeSelection(input); } catch { return false; }
-    // Ordinary Chat review stays on the already authorized legacy route.
-    if (stopped() || !isLegacy(selection)) { audit('review', { ok: false, why: stopped() ? 'emergency_stop' : 'unauthorized_model' }); return false; }
+    if (stopped()) { audit('review',{ok:false,why:'emergency_stop'}); return false; }
+    // Old bridge: retain compatibility for legacy only, without a new grant.
+    let identity;
+    if (options === undefined) {
+      if (!isLegacy(selection)) return false;
+    } else {
+      try { identity = reviewIdentity(taskId,selection,options); } catch { return false; }
+      if (!isAuthorized(selection,{purpose:options.purpose})) return false;
+      const existing=state.reviewAdmissions[identity.key];
+      if (existing !== undefined) return existing === identity.proof;
+      if (Object.keys(state.reviewAdmissions).length >= CAPACITY) return false;
+    }
     const next = structuredClone(state); next.reviewsTotal++;
+    if (identity) next.reviewAdmissions[identity.key]=identity.proof;
     try { commit(next); audit('review', { ok: true, taskHash: typeof taskId === 'string' ? sha(taskId) : null }); return true; } catch { return false; }
   }
   function search(_requestId, searchProvider) {
@@ -421,9 +452,9 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     catch { return false; }
   }
   if (available) audit('registered-v3', { provider, model, maxSearchesPerWindow: limits.searches, maxTasksPerWindow: limits.tasks });
-  return { autoModel: false, searchProvider: 'bing-rss', chatRoutes: Object.freeze([legacy]),
+  return { nativeReviewBudget:true, autoModel: false, searchProvider: 'bing-rss', chatRoutes: Object.freeze([legacy]),
     allowChat(_key, input) { let ok = false; try { ok = available && isLegacy(normalizeSelection(input)); } catch {} audit('allowChat', { ok }); return ok; },
-    snapshot, update, routes, costClass, isAuthorized, reserve, review, search, bindSession, releaseSession, binding, claimSession, authorizeCall, denial, denialCode, recordDenial,
+    snapshot, update, routes, costClass, isAuthorized, reserve, review, reviewAuthorized, search, bindSession, releaseSession, binding, claimSession, authorizeCall, denial, denialCode, recordDenial,
     // Public snapshot contains no raw ledger, credential or local path.
     get available() { return available; } };
 }
@@ -452,10 +483,19 @@ export function apply(ctx, options = {}) {
     let row = claimedTurns.get(id);
     if (!row || row.turn !== turn) {
       if (claimedTurns.size >= MAX_BINDINGS) claimedTurns.delete(claimedTurns.keys().next().value);
-      row = { turn, ownerRpcIds: [], bridgeIds: [], complete: true }; claimedTurns.set(id, row);
+      row = { turn, ownerRpcIds: [], bridgeIds: [], reviewIds: [], reviewComplete:true, invalidReview:false, complete: true }; claimedTurns.set(id, row);
     }
     if (manualOwner(message)) { if (row.ownerRpcIds.length < 32) row.ownerRpcIds.push(message.source.rpcId); else row.complete = false; }
     if (message?.source?.kind === 'plugin:dsh-go-bridge' && message.source.plugin === 'dsh-go-bridge' && typeof message.id === 'string') { if (row.bridgeIds.length < 32) row.bridgeIds.push(message.id); else row.complete = false; }
+    if (typeof message?.id === 'string' && message.id.startsWith('zy-review-')) {
+      if (message.source?.kind !== 'plugin:dsh-go-bridge' || message.source.plugin !== 'dsh-go-bridge' ||
+          message.source.form !== 'notice' || !REVIEW_NOTICE.test(message.id)) {
+        row.invalidReview=true; return;
+      }
+      if (!row.reviewIds.includes(message.id)) {
+        if (row.reviewIds.length < 32) row.reviewIds.push(message.id); else row.reviewComplete = false;
+      }
+    }
   };
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     const sessionId = agent?.session?.id ?? agent?.id;
@@ -488,6 +528,43 @@ export function apply(ctx, options = {}) {
     if (!binding) {
       const claimed = claimedTurns.get(sessionId);
       const controlledClaim = !!claimed && [...claimed.ownerRpcIds, ...claimed.bridgeIds].some(id => CONTROLLED_PROMPT.test(id));
+      if (claimed?.reviewIds.length || claimed?.invalidReview) {
+        return (async function* () {
+          const deny = () => fail('model-budget-denied', '自动任务回报授权或次数不可核对，未发起模型请求');
+          const genuineManual = row => row?.ownerRpcIds.some(id=>!CONTROLLED_PROMPT.test(id));
+          // Real owner input shares the ordinary Chat turn. Do not create a
+          // second automatic call or block the owner's request on stale review.
+          if (claimedTurns.get(sessionId)!==claimed || options.signal?.aborted) throw deny();
+          if (genuineManual(claimed)) { yield* next(); return; }
+          if (!claimed.reviewComplete || claimed.invalidReview) throw deny();
+          const lookup = ctx.get?.('zyResearchBudgetReviewLookup');
+          if (typeof lookup !== 'function') throw deny();
+          const ids = [...claimed.reviewIds].sort();
+          let reviews;
+          try { reviews = await lookup(sessionId, ids); } catch { throw deny(); }
+          const current=claimedTurns.get(sessionId);
+          if (current !== claimed || options.signal?.aborted) throw deny();
+          if (genuineManual(current)) { yield* next(); return; }
+          if (!current.reviewComplete || current.invalidReview || JSON.stringify([...current.reviewIds].sort()) !== JSON.stringify(ids)) throw deny();
+          const selection = {provider:options.provider,model:options.model,...(options.reasoningEffort===undefined?{}:{reasoningEffort:options.reasoningEffort})};
+          const legacy=budget.snapshot().legacy;
+          const isLegacySelection=sel=>sameModel(sel,legacy) && (sel?.reasoningEffort===undefined || legacy.efforts.includes(sel.reasoningEffort));
+          // The trusted index must return exactly every claimed notice.
+          if (!Array.isArray(reviews) || reviews.length!==ids.length || options.signal?.aborted) throw deny();
+          const byId=new Map();
+          for (const row of reviews) {
+            if (!exactKeys(row,['reviewId','requestId','taskId','selection','purpose']) || !ids.includes(row.reviewId) || byId.has(row.reviewId) ||
+                !(sameSelection(row.selection,selection) || isLegacySelection(row.selection) && isLegacySelection(selection)) || !budget.reviewAuthorized(row.taskId,row.selection,
+                {purpose:row.purpose,requestId:row.requestId,reviewId:row.reviewId,sessionId})) throw deny();
+            byId.set(row.reviewId,row);
+          }
+          // One physical stream, even for several coalesced native notices.
+          // Every purpose must still be approved; debit the lexically first
+          // notice's purpose once. Different purposes never borrow authority.
+          if (!budget.authorizeCall({selection,purpose:byId.get(ids[0]).purpose,callId:randomUUID()})) throw deny();
+          yield* next();
+        })();
+      }
       // Manual Chat and unrelated Agent presets have no new-grant Work
       // binding. Avoid reading the task index on their first model call.
       let preset;
