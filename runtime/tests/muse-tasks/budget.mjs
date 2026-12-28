@@ -14,7 +14,8 @@ export function apply(ctx) {
       });
     });
   }
-  let remaining = process.env.MUSE_DISPATCH_TEST==='1' || process.env.MUSE_UNIFIED_TEST ? 2 : 1, reviews = remaining;
+  // The unified restart scenario specifically exercises native receipt recovery without review credit.
+  let remaining = process.env.MUSE_DISPATCH_TEST==='1' || process.env.MUSE_UNIFIED_TEST ? 2 : 1, reviews = process.env.MUSE_UNIFIED_TEST ? 0 : remaining;
   ctx.provide('zyResearchBudget', {reserve: () => remaining-- > 0, review: () => reviews-- > 0,
     searchProvider:'bing-rss',search:(_,id)=>process.env.MUSE_PUBLIC_TEST==='1' && id==='bing-rss',
     chatRoutes:[{provider:'deepseek-official',model:'deepseek-flash',free:true,efforts:['off','high']}],

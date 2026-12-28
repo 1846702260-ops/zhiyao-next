@@ -1424,10 +1424,6 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const doc = await store.read();
     const item = doc.feedItems.find((i) => i.id === itemId);
     if (!item) notFound('动态不存在');
-    if (item.linkedIdeaId) {
-      const existing = doc.ideas.find((i) => i.id === item.linkedIdeaId);
-      if (existing) return { idea: ideaView(existing), deduplicated: true };
-    }
     return createIdea({
       title: item.title,
       description: item.verification === 'verified' && item.source?.url
@@ -1776,14 +1772,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       conflict('正在派发 Work，请稍后再试');
     }
     if (flight) {
-      if (requestId && flight.kind === 'ideas' && flight.requestId === requestId) return flight.promise;
+      if (requestId && flight.kind === 'ideas' && flight.requestId === requestId && flight.seed === (seedIdeaId ?? null)) return flight.promise;
       if (trigger === 'schedule') {
         return { ran: false, reason: 'in-flight', running: true, runId: flight.runId ?? null, requestId: flight.requestId ?? null, ideas: [] };
       }
       conflict('已有成长运行正在进行，请等待完成或先急停', { runId: flight.runId ?? null, status: flight.status ?? 'starting', requestId: flight.requestId ?? null });
     }
     const token = {};
-    flight = { token, kind: 'ideas', requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
+    flight = { token, kind: 'ideas', seed: seedIdeaId ?? null, requestId: requestId ?? null, runId: null, status: 'starting', promise: null, controller: null, cancelRequested: false };
     const runPromise = generateIdeasInner({ requestId, trigger, intent: cleanIntent, seedIdeaId: seedIdeaId ?? null, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token });
     const wrapped = runPromise.then(
       (value) => { if (flight && flight.token === token) flight = null; return value; },

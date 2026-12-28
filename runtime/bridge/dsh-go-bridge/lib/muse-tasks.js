@@ -573,7 +573,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
 
   function finishPlan(session) {
     const row=planned.get(session);
-    if(row?.plan.browserId)observe(row).then(p=>getBrowser().close(row.taskId,p?.stopReason==='verified'?'completed':'failed'))
+    if(row?.plan.browserId)observe(row).then(p=>{
+      const service=getBrowser();
+      const verified=p?.stopReason==='verified';
+      if(verified && /实时画面|让我看|给我看|接管|展示画面|显示画面|共享屏幕|live view/i.test(row.goal)
+          && service.holdForView?.(row.taskId))return;
+      return service.close(row.taskId,verified?'completed':'failed');
+    })
       .catch(()=>getBrowser().close(row.taskId,'failed'));
     stopped.delete(session);
     failedOperation.delete(session);
@@ -662,9 +668,10 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   function baseView(entry) {
+    const live=entry.browser && getBrowser()?.get();
     return {
       taskId: entry.taskId,
-      ...(entry.browser?{browser:getBrowser()?.get()?.scope.taskId===entry.taskId ||
+      ...(entry.browser?{browser:live?.scope.taskId===entry.taskId ? {...entry.browser,readOnly:!!live.viewTimer} :
         ['stopped','completed','failed'].includes(entry.browser.state)?entry.browser:{...entry.browser,state:'failed'}}:{}),
       requestId: entry.requestId,
       chat: entry.chat,
@@ -981,7 +988,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const timestamp = now();
     if(input.plan?.steps.some(s=>s.proof==='browser')){
-      if(!getBrowser()?.supports(input.plan.urls))throw Error('browser_unavailable');
+      if(!getBrowser()?.supports(input.plan.urls) ||
+          (input.plan.browserRevision??0)!==(getBrowser().revision??0))throw Error('browser_unavailable');
       input.plan.browserId=randomUUID();
     }
     const entry = {

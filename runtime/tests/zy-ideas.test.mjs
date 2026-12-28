@@ -1384,4 +1384,47 @@ test('one requestId stays bound to action, entity and canonical parameters acros
   assert.equal(done.deduplicated, false);
   assert.equal((await life.completeGoal(g.goal.id, { actor: 'owner', note: '完成', requestId: 'x-goal-done' })).deduplicated, true);
   await assert.rejects(() => life.completeGoal(g.goal.id, { actor: 'owner', note: '换了', requestId: 'x-goal-done' }), (e) => e.status === 409);
+ });
+
+test('shared request ledger binds action, target and Work across restart without spending twice', async () => {
+  const adapter = mockAdapter();
+  const feed = mockFeedGenerator();
+  const {life,store} = await makeLife({adapter,feed});
+  const a = (await life.createIdea({title:'整理付款凭据',description:'按项目归类'})).idea.id;
+  const b = (await life.createIdea({title:'整理会议纪要',description:'按日期归类'})).idea.id;
+  const collision = promise => assert.rejects(promise,e=>e.status===409);
+  const key = {requestId:'shared-1'};
+  await life.feedbackIdea(a,{...key,action:'more'});
+  await collision(life.feedbackIdea(a,{...key,action:'save'}));
+  await collision(life.feedbackIdea(b,{...key,action:'more'}));
+  await collision(life.createGoal({...key,title:'其他目标'}));
+  await collision(life.ideaToWork(b,key));
+  await collision(life.explore(key));
+  assert.equal(feed.calls,0);
+  assert.equal(adapter.calls.length,0);
+  const convert = {requestId:'convert-1'};
+  const goal = (await life.ideaToGoal(a,convert)).goal;
+  await collision(life.ideaToGoal(b,convert));
+  const evidence = {requestId:'evidence-1',text:'原件已核对'};
+  await life.addGoalEvidence(goal.id,evidence);
+  await collision(life.completeGoal(goal.id,evidence));
+  const work = {requestId:'dispatch-1'};
+  await life.ideaToWork(b,work);
+  const original = (await store.read()).idem;
+  const restarted = createZyLife({store:createZyStore({filePath:store.path}),workAdapter:adapter});
+  await collision(restarted.goalToWork(goal.id,work));
+  await restarted.ideaToWork(b,work);
+  assert.equal(adapter.calls.length,1);
+  assert.equal((await restarted.ideaToGoal(a,convert)).goal.id,goal.id);
+  assert.deepEqual((await store.read()).idem,original);
 });
+
+test('racing creates cannot replace a ledger entry or mutate a second collection',async()=>{
+  const {life,store}=await makeLife();
+  const args={title:'项目记录',description:'记录进展',requestId:'shared-race'};
+  const results=await Promise.allSettled([life.createGoal(args),life.createIdea(args)]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.find(r=>r.status==='rejected').reason.status,409);
+  const doc=await store.read();
+  assert.equal(doc.goals.length+doc.ideas.length,1);
+ });

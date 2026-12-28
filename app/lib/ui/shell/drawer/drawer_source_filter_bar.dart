@@ -26,7 +26,7 @@ class DrawerSourceFilterBar extends ConsumerWidget {
       WorkSessionSourceFilter.unknown => l.workSourceUnknown,
     };
     final chips = <Widget>[
-      for (final f in WorkSessionSourceFilter.values)
+      for (final f in WorkSessionSourceFilter.values.where((f) => f != WorkSessionSourceFilter.zhiyao))
         CapsuleChoiceChip(
           key: ValueKey('drawer-source-filter-${f.name}'),
           segment: isDesktop ? null : DrawerSegment.source,

@@ -41,6 +41,8 @@ import '../common/discard_guard.dart';
 import '../theme/theme.dart';
 import 'pet_bubble.dart';
 import 'pet_menu.dart';
+import 'pet_hub.dart';
+import '../shell/home_header.dart';
 import 'pet_perch.dart';
 import 'pet_sprite.dart';
 
@@ -957,6 +959,10 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
       Feel.tick();
       final question = ref.read(petPendingProvider).where((p) => p.target == pet.target).firstOrNull?.question ?? false;
       widget.onReveal?.call(pet.target!, question ? PetBubbleKind.question : PetBubbleKind.approval);
+      return;
+    }
+    if (!widget.aside && context.getInheritedWidgetOfExactType<HomeHeader>() != null) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PetHub(pack: pack)));
       return;
     }
     final now = _now;

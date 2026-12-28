@@ -57,7 +57,9 @@ if(process.env.MUSE_BROWSER_TEST==='1'){
   const {createServer}=await import('node:http');
   fixture=createServer((req,res)=>{
     res.setHeader('content-type','text/html;charset=UTF-8');
-    if(process.env.MUSE_VIEWER_TEST&&req.url==='/')return res.end(`<input autofocus type=password onkeydown="if(event.key==='Enter' && this.value==='abc')location.href='/ready'">`);
+    if(process.env.MUSE_VIEWER_TEST&&req.url==='/')return res.end(`<meta charset="utf-8"><title>星河 · 隔离测试</title>
+      <style>body{font:28px sans-serif;background:#edf2fa;color:#182743;margin:8%}main{background:white;border-radius:30px;padding:6%}input{display:block;font:inherit;border-radius:10px;margin-top:24px}</style>
+      <main>星河 · 隔离测试<h1>查看用量</h1>请接管浏览器并输入测试口令<input autofocus type=password onkeydown="if(event.key==='Enter' && this.value==='abc')location.href='/ready'"></main>`);
     res.end(`<button onclick="this.outerHTML='用量 37GB，更新于 10:15'">查看用量</button>`);
   });
   await new Promise(ok=>fixture.listen(0,'127.0.0.1',ok));
@@ -168,6 +170,23 @@ try {
     check('opt-in control capability',caps.body.capabilities.includes('zy-control-v1'));
     check('unrestricted POST blocked',(await api.post(TASKS,{v:1,requestId:'manual-1234',
       chat:{sessionId:'chat'},goal:'test'})).status===403);
+    if(process.env.MUSE_POLICY_TEST){
+      const path='/dsh-go/v1/owner-policy';
+      const initial=await api.get(path);
+      check('policy default',initial.status===200 && initial.body.revision===0 && initial.body.mode==='configured' && initial.body.browserAvailable);
+      const saved=await api.post(path,{...initial.body,disabled:['env'],rules:'合成偏好',mode:'off'});
+      check('policy owner update',saved.status===200 && saved.body.revision===1);
+      check('policy stale blocked',(await api.post(path,initial.body)).status===409);
+      check('anonymous policy denied',!(await fetch(host.url+path)).ok);
+      await stopHost(host);
+      host=startHost(0);
+      await waitFor(()=>host.url,'restart policy',25000);
+      cookie=await login(host.url);
+      api=client(host.url,cookie);
+      const current=(await api.get(path)).body;
+      check('profile policy restored',current.rules==='合成偏好' && current.disabled.includes('env') && current.mode==='off');
+      check('owner revocation',(await api.post(path,{...initial.body,revision:current.revision})).body.rules==='');
+    }
     const chat = await api.rpc('session/create', {request:{agentPreset:'dsh-go-companion',cwd:workRoot}});
     const sessionId = chat.sessionId;
     const say = text => api.rpc('session/prompt',{request:{sessionId,requestId:crypto.randomUUID(),
@@ -253,7 +272,7 @@ try {
           JSON.stringify(e.data).includes('Example Domain')) &&
           !(await import('node:fs/promises').then(fs=>fs.readdir(join(workRoot,'profiles')))).length);
       }
-      await say('打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间');
+      await say('打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间'+(process.env.MUSE_HOLD_TEST?'，让我看实时画面':''));
       await waitFor(()=>ended(process.env.MUSE_BROWSER_ROUTING?3:1),'dispatch',25000);
       const rows=async()=>JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks;
       if(process.env.MUSE_BROWSER_STOP){
@@ -270,10 +289,27 @@ try {
           await exercise({api,cookie,rows,check,waitFor,workRoot});
         }
         await waitFor(async()=> (await rows())[0]?.review==='delivered','browser receipt',40000);
+        if(process.env.MUSE_HOLD_TEST){
+          const [held]=await rows();
+          const command=action=>api.post('/dsh-go/v1/browser/control',{action,taskId:held.taskId,
+            epoch:held.browser.controlEpoch,browserId:held.browser.browserId});
+          check('viewer remains available after receipt',held.browser.state==='agent'&&(await command('ticket')).body.input===false);
+          check('completed Work grants no input',(await command('take')).status===409);
+          if(process.env.MUSE_POLICY_TEST){
+            const route='/dsh-go/v1/owner-policy';
+            const settings=(await api.get(route)).body;
+            check('revoke held browser via owner settings',(await api.post(route,{...settings,mode:'off'})).status===200);
+            check('closed browser rejects previous epoch',(await command('ticket')).status!==200);
+          }else check('close without cancelling Work',(await command('stop')).body.state.state==='completed');
+          await waitFor(async()=> (await rows())[0].browser.state==='completed','release',4000);
+        }
         const [task]=await rows();
         check('real browser proof',task.plan.stopReason==='verified'&&task.plan.evidence.some(e=>e.kind==='browser')
           &&task.browser.state==='completed',[task.plan.stopReason,task.plan.evidence,task.browser.state]);
-        check('one original chat receipt',await receiptFor(task,'37GB'));
+        const reports=(await events()).filter(e=>e.type==='assistant/message' &&
+          e.data.message.content.some(c=>c.text?.includes('37GB')));
+        check('one original chat model report',task.reviewMode==='model' && reports.length===1 &&
+          reports[0].data.message.id===task.deliveredMessageId && !(await receiptFor(task,'37GB')));
       }
     }else if(process.env.MUSE_PLAN_TEST) {
       await say('早上好呀');
@@ -366,7 +402,7 @@ try {
       }
       check('manual independent',(await list()).length===1 && manual.sessionId!==work.work.sessionId);
       check('real native command',wEvents.some(e=>e.type==='tool/result' && e.data.message.content.some(c=>c.text?.includes('sample-42'))));
-      check('original Chat got one report',await receiptFor(work,'合成验证验收成功'));
+      check('original Chat got one model report',(await events()).filter(e=>e.type==='assistant/message' && e.data.message.content.some(c=>c.text==='合成验证已完成')).length===1);
       if (process.env.MUSE_MEMOS_DIST) {
         for(const [i,expected] of ['蓝色','红色','memory_no_match'].entries()){
           const before=(await events()).length;

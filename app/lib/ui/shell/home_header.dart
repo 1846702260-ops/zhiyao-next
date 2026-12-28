@@ -3,9 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../desktop/platform.dart' show isDesktop;
 import '../../pets/pet_page_pet.dart';
 import '../../pets/pet_prefs.dart';
 import '../../pets/pet_signals.dart';
+import '../common/header_action.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_sprite.dart';
 import '../pets/pet_stage.dart';
@@ -82,7 +84,12 @@ class HomePetBar extends StatelessWidget {
     child: Stack(
       fit: StackFit.expand,
       children: [
-        child,
+        LayoutBuilder(
+          builder: (context, constraints) => Padding(
+            padding: EdgeInsets.symmetric(horizontal: HeaderAction.inset(constraints.maxWidth, isDesktop)),
+            child: BackdropGroup(child: child),
+          ),
+        ),
         const Positioned(
           bottom: 3,
           left: 0,

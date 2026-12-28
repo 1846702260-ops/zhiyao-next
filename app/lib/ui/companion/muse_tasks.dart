@@ -782,17 +782,19 @@ class MuseTaskCard extends ConsumerWidget {
     required this.taskId,
     required this.session,
     this.control = false,
+    this.inline = false,
     this.task,
   });
   final String taskId;
   final String session;
   final bool control;
+  final bool inline;
   final MuseTask? task;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (control) {
-      return _ControlTaskCard(task: task);
+      return _ControlTaskCard(task: task, inline: inline);
     }
     return _LegacyTaskCard(taskId: taskId, session: session);
   }
@@ -927,7 +929,8 @@ Widget museBrowserButton(
 }
 
 class _ControlTaskCard extends ConsumerWidget {
-  const _ControlTaskCard({this.task});
+  const _ControlTaskCard({this.task, required this.inline});
+  final bool inline;
   final MuseTask? task;
 
   Future<void> _showDetails(BuildContext context, L10n l) {
@@ -989,6 +992,30 @@ class _ControlTaskCard extends ConsumerWidget {
         task.nativeEndSeq == null &&
         !task.isTerminal;
     final review = task?.reviewState ?? task?.control?.review;
+    if (inline) {
+      if (task == null || (review == 'delivered' && task.reviewMode == 'model')) return const SizedBox.shrink();
+      final target = task.workSessionId ?? task.receipt?.resultRefWorkSessionId;
+      final failed = task.status == MuseTaskStatus.failed || task.receipt?.state == 'failed';
+      final summary = task.receipt?.summary?.trim();
+      return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (failed)
+          Text(task.outcome == 'aborted' ? l.commonCancelled : l.activityFailRun)
+        else if (summary != null && summary.isNotEmpty)
+          SelectableText(summary)
+        else if (task.pendingApproval)
+          Text(l.activityWaitingApproval),
+        if (target != null && target.isNotEmpty)
+          IconButton(
+            key: const ValueKey('muse-open-work'),
+            tooltip: l.navChat,
+            icon: const Icon(Icons.open_in_new, size: 18),
+            onPressed: () => openMuseWork(ref, target),
+          ),
+        if (canCancel) _ControlCancelButton(task: task),
+        IconButton(tooltip: l.commonDetails, icon: const Icon(Icons.info_outline, size: 18),
+          onPressed: () => _showDetails(context, l)),
+      ]);
+    }
     final blockedNote = task != null && review == 'blocked' && (task.reviewBlockedMessage == null && task.receipt == null)
         ? 'Chat 未收到最终回报${task.reviewBlockedReason == null ? '' : '（${task.reviewBlockedReason}）'}'
         : null;

@@ -30,7 +30,7 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot}){
       page.on('pageerror',e=>console.log('viewer error',e.name,e.message.slice(0,100)));
       await page.exposeFunction('post',s=>{
         if(s==='loaded')loaded=true;
-        else if(s==='ready')ready=true;
+        else if(s==='frame:0')ready=true;
         else if(s!=='closed')ws.send(Buffer.from(s,'base64'));
       });
       await page.evaluate(()=>{window.ZyScreen={postMessage:window.post};});

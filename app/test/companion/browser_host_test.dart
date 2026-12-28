@@ -1,3 +1,11 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+// ignore: depend_on_referenced_packages
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
+
+import 'webkit_surface.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -35,20 +43,59 @@ void main() {
       expect(task.control?.mode, 'analysis');
       final b = task.browser!;
       expect(b.state, 'waiting_user');
+      if (env['ZY_GTK_CAPTURE'] != null) {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+      }
+      final surfaceKey = GlobalKey();
       await tester.pumpWidget(
-        testApp(
-          Scaffold(
-            body: MuseTaskCard(taskId: task.taskId, session: task.workSessionId!, control: true, task: task),
+        RepaintBoundary(
+          key: surfaceKey,
+          child: testApp(
+            Scaffold(
+              body: MuseTaskCard(taskId: task.taskId, session: task.workSessionId!, control: true, task: task),
+            ),
+            overrides: [
+              activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
+            ],
           ),
-          overrides: [
-            activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
-          ],
         ),
       );
       await tester.pump();
       expect(find.textContaining(b.label), findsOneWidget);
       final viewer = tester.widget<OutlinedButton>(find.byKey(const ValueKey('muse-open-browser')));
       expect(viewer.onPressed, isNotNull);
+      if (env['ZY_GTK_CAPTURE'] case final String path) {
+        final process = await Process.start(
+          '/usr/bin/python3',
+          ['test/companion/webkit_surface.py'],
+          includeParentEnvironment: false,
+          environment: {
+            for (final k in ['DISPLAY', 'XAUTHORITY', 'HOME', 'XDG_RUNTIME_DIR', 'LANG', 'PATH'])
+              if (env[k] != null) k: env[k]!,
+          },
+        );
+        final surface = GtkSurface(process);
+        WebViewPlatform.instance = surface;
+        try {
+          await tester.tap(find.byKey(const ValueKey('muse-open-browser')));
+          for (var i = 0; i < 140 && surface.pixels.value == null; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          expect(surface.pixels.value, isNotNull);
+          await tester.pump(const Duration(milliseconds: 950));
+          await tester.pump();
+          expect(find.byType(CircularProgressIndicator), findsNothing);
+          final boundary = surfaceKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+          final image = await boundary.toImage(pixelRatio: 1.5);
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          await File(path).writeAsBytes(bytes!.buffer.asUint8List());
+          image.dispose();
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          process.kill();
+        }
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       final page = await conn.getBounded('/dsh-go/v1/browser/screen', maxBytes: 400000);
       expect(page.statusCode, 200);

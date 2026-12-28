@@ -1,3 +1,4 @@
+import {publicTarget} from './network.mjs';
 import {fork} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {EventEmitter,once} from 'node:events';
@@ -100,9 +101,23 @@ export class Broker extends EventEmitter{
   async end(state='stopped'){
     if(ended(this.view.state))return;
     clearTimeout(this.timeout);
+    clearTimeout(this.viewTimer);
     this.update({...this.view,state,controlEpoch:this.view.controlEpoch+1,seq:this.view.seq+1,updatedAt:Date.now()});
     try{await this.request('stop',state);}catch{}finally{if(this.child?.connected)this.child.disconnect();}
   }
+}
+
+// Pure browser-policy check shared by the broker and tests.
+export function browserPolicyAllows(config, policy, urls) {
+  return !!policy && policy.mode!=='off' && Array.isArray(urls) && urls.length>0 && urls.every(value=>{
+    if(!URL.canParse(value))return false;
+    const url=new URL(value);
+    if(url.username||url.password||url.hash||url.search)return false;
+    if(url.origin!==new URL(urls[0]).origin)return false;
+    if(policy.mode==='configured' || config.fixture)
+      return config.allowedOrigins.includes(url.origin)&&(url.protocol==='https:'||config.fixture===url.origin);
+    return publicTarget(url)&&(policy.mode==='public'||policy.sites.includes(url.origin));
+  });
 }
 
 export function manager(config){
@@ -113,29 +128,32 @@ export function manager(config){
   config=Object.freeze({...config,allowedOrigins:Object.freeze([...config.allowedOrigins]),allowPublicWeb});
   checkIsolation(config);
   let active;
+  let policy={mode:allowPublicWeb?'public':'configured',sites:[],revision:0};
   return {
+    get enabled(){return policy.mode!=='off';},
+    get revision(){return policy.revision;},
+    setPolicy(next){
+      if(next.revision<=policy.revision)return;
+      policy={mode:next.mode,sites:[...next.sites],revision:next.revision};
+      // end() publishes a terminal epoch synchronously, invalidating tickets and leases.
+      if(active)void this.close(active.scope.taskId,active.viewTimer?'completed':'stopped');
+    },
     supports(urls){
-      if(!Array.isArray(urls)||!urls.length)return false;
-      let origin;
-      return urls.every(value=>{
-        if(!URL.canParse(value))return false;
-        const url=new URL(value);
-        if(url.username||url.password||url.hash)return false;
-        origin??=url.origin;
-        if(url.origin!==origin)return false;
-        if(config.allowedOrigins.includes(url.origin))
-          return !url.search&&(url.protocol==='https:'||config.fixture===url.origin);
-        // Owner-enabled ordinary public browsing. Private/localhost names are
-        // rejected here and the worker re-checks the resolved IPv4 address.
-        return config.allowPublicWeb && url.protocol==='https:' && !url.port &&
-          !isIP(url.hostname) && url.hostname!=='localhost' &&
-          !url.hostname.endsWith('.localhost') && !url.hostname.endsWith('.local');
-      });
+      return browserPolicyAllows(config, policy, urls);
     },
     get:()=>active,
+    holdForView(id){
+      const b=active;
+      if(!b || b.scope.taskId!==id || b.view.state!=='agent' || b.lease || b.viewTimer)return false;
+      // Retain only the read-only stream, never an input lease.
+      b.viewTimer=setTimeout(()=>this.close(id,'completed'),45000);
+      b.viewTimer.unref();
+      return true;
+    },
     async open(row,publish){
-      if(active||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
-      active=new Broker(config,row,publish);
+      if(active?.viewTimer || ended(active?.view.state))await this.close(active.scope.taskId,'completed');
+      if((row.plan.browserRevision??0)!==policy.revision || active||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
+      active=new Broker({...config,publicRead:!config.fixture&&policy.mode==='public'},row,publish);
       try{await active.start();return active;}
       catch{await this.close(row.taskId,'failed');throw Error('browser_unavailable');}
     },

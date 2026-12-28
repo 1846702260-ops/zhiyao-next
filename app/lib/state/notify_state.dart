@@ -19,6 +19,7 @@ import 'bots_state.dart';
 import 'chat_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'pet_inbox.dart';
 import 'phone_turn_end.dart';
 import 'phone_state.dart' show phoneChannelProvider;
 import 'sessions_state.dart';
@@ -896,6 +897,9 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
       viewed: ref.read(viewedChatProvider),
       petOnScreen: ref.read(petOnScreenProvider),
     );
+    ref
+        .read(petInboxProvider.notifier)
+        .receive(alert, viewed: isViewedChat(ref.read(viewedChatProvider), alert.host, alert.sessionId));
     // The pet hears every alert (it moves for the one on screen too); it
     // speaks up for those that would have reached the person.
     petHearAlert(ref, alert, bubble: delivery == AlertDelivery.pet || delivery == AlertDelivery.system);
@@ -968,6 +972,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
   }
 
   void _onWithdraw(HostRef host, String sessionId, String key) {
+    ref.read(petInboxProvider.notifier).remove(host, session: sessionId, key: key);
     _cancelPhonePrompt(host: host, eventId: key);
     unawaited(_channel.cancel(notifyGroup(host, sessionId), key));
     _bannerQueue.removeWhere((a) => a.host == host && a.sessionId == sessionId && a.key == key);
@@ -977,6 +982,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
   }
 
   void _onSessionGone(HostRef host, String sessionId) {
+    ref.read(petInboxProvider.notifier).remove(host, session: sessionId);
     _cancelPhonePrompt(host: host, sessionId: sessionId);
     _clearSessionNotifications(host, sessionId);
   }
@@ -990,7 +996,10 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
   }
 
   /// The person is looking at [chat]: its notifications and banner are moot.
-  void _seen(ChatTarget chat) => _clearSessionNotifications(chat.host, chat.sessionId);
+  void _seen(ChatTarget chat) {
+    if (ref.exists(petInboxProvider)) ref.read(petInboxProvider.notifier).read(chat.host, session: chat.sessionId);
+    _clearSessionNotifications(chat.host, chat.sessionId);
+  }
 
   /// Hides [alert]'s banner (timeout or swipe); shows the next queued banner if any.
   void dismissBanner(ChatAlert alert) {

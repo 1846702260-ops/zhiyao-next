@@ -1,3 +1,4 @@
+import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools } from './companion/owner-policy.js';
 import {includeVerification} from './companion/control-plan.js';
 // dsh-go-bridge, host half (docs/design/plugin-seams.md §5.2, §9.2).
 //
@@ -352,6 +353,19 @@ function packageList(ctx, graph) {
 
 export function apply(ctx, config) {
   const options = isObject(config) ? config : {};
+  const ownerSettings = ownerPolicy();
+  ctx.provide('zyOwnerPolicy',ownerSettings);
+  // The owner settings are the single live policy for both legacy Chat
+  // capabilities and their real native tools. Only companion presets are
+  // narrowed; Work/analysis keep their native permissions and approvals.
+  ctx.on('tools/pre-execute', (exec, next) => {
+    const action = nativeToolOwnerAction(exec?.name);
+    if (!action || !ownerSettings.blocked(action)) return next();
+    const preset = ctx.get('agentPresets')?.presetForSession(exec.agent?.session);
+    if (companionPresetOwnsNativeTools(preset, CHAT_PRESET, FULL_PRESET))
+      return { kind: 'deny', reason: `主人已关闭此能力（${action}），未执行。` };
+    return next();
+  }, { prepend: true });
   const legacyCompanionMemory = options.legacyCompanionMemory !== false;
   ctx.provide("dshGoCompanionPolicy", Object.freeze({ legacyMemory: legacyCompanionMemory }));
   // One versioned persona for Chat and Work. It is configuration only: owner
@@ -456,10 +470,10 @@ export function apply(ctx, config) {
     const decision = await next();
     const preset = ctx.get('agentPresets')?.presetForSession(agent.session);
     if (preset==='standard' && currentTasks?.prepareWork)
-      return withRelationship(await currentTasks.prepareWork(agent,decision),preset);
+      return withRelationship(await currentTasks.prepareWork(agent,decision),preset,ownerSettings,currentTasks.hasPlan?.(agent));
     const prepared = preset === 'dsh-go-companion' && ctx.get('zyControlPolicy')?.enabled
       ? await control.prepare(agent,decision) : decision;
-    return withRelationship(prepared,preset);
+    return withRelationship(prepared,preset,ownerSettings);
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   let currentTasks;
@@ -624,6 +638,7 @@ export function apply(ctx, config) {
 
     const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody });
     currentTasks = museTaskRoutes;
+    museTaskRoutes.browser?.setPolicy?.(ownerSettings.snapshot());
     const browserViewer=()=>museTaskRoutes.browser?.viewer;
     webCtx.effect(()=>webCtx.webServer.registerUpgrade({
       path:'/dsh-go/v1/browser/live',
@@ -809,6 +824,21 @@ export function apply(ctx, config) {
       if (rejection !== undefined) return send(res, rejection, rejection === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req)) || STATUS_CODES[rejection]);
       const url = new URL(req.url ?? "/", "http://dsh-go.invalid");
       const path = url.pathname;
+      if (path === '/dsh-go/v1/owner-policy') {
+        res.setHeader('Cache-Control','no-store');
+        if (requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner') return send(res,403,{error:'denied'});
+        const browser=museTaskRoutes.browser;
+        const view=()=>({...ownerSettings.snapshot(),browserAvailable:!!browser?.setPolicy});
+        if(req.method==='GET')return send(res,200,view());
+        if(req.method!=='POST'||req.headers['content-type']?.split(';')[0]!=='application/json')return send(res,405);
+        try{
+          const input=JSON.parse((await readBody(req,49152)).toString('utf8'));
+          ownerSettings.update(input,browser);
+          return send(res,200,view());
+        }catch(error){
+          return send(res,error.message==='stale'?409:400,{error:'policy_not_saved'});
+        }
+      }
       if (execHostRoutes.handle(req, res, path)) return;
       if ((path === AGENTS_ROOT || path.startsWith(`${AGENTS_ROOT}/`)) && await agentRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/usage/collect`) {

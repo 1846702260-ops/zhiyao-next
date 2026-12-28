@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createControl } from '../bridge/dsh-go-bridge/lib/companion/control.js';
 import { validatePlan } from '../bridge/dsh-go-bridge/lib/companion/control-plan.js';
-import { manager } from '../browser/broker.mjs';
+import { browserPolicyAllows } from '../browser/broker.mjs';
 
 const owner = { id: 'turn-1', text: '帮我查一下 Python 官网上的最新版本信息', authText: '帮我查一下 Python 官网上的最新版本信息', ledger: [] };
 const step = { goal: '打开官网查看版本', expect: '拿到版本信息', proof: 'browser', url: 'https://www.python.org/downloads/' };
@@ -18,21 +18,26 @@ test('browser step URL is admitted only by the live browser policy', () => {
 });
 
 test('public browser policy allows ordinary public https sites and rejects private/credential URLs', () => {
-  const fixture = 'http://127.0.0.1:50123';
-  const service = manager({ root: '/tmp/test', hostId: 'h', ownerId: 'o', profileId: 'p', fixture,
-    allowedOrigins: [fixture], allowPublicWeb: true, workerUid: process.getuid() + 1, launcher: '/bin/false' });
-  assert.equal(service.supports(['https://www.python.org/downloads/']), true);
-  assert.equal(service.supports(['https://example.org/search?q=python']), true);
-  assert.equal(service.supports(['https://www.python.org/a', 'https://www.python.org/b']), true);
+  const config = { fixture: null, allowedOrigins: ['https://example.org'] };
+  const publicPolicy = { mode: 'public', sites: [], revision: 1 };
+  const allows = (policy, urls) => browserPolicyAllows(config, policy, urls);
+  assert.equal(allows(publicPolicy, ['https://www.python.org/downloads/']), true);
+  assert.equal(allows(publicPolicy, ['https://www.python.org/a', 'https://www.python.org/b']), true);
   for (const bad of ['http://example.org/', 'https://127.0.0.1/', 'https://localhost/', 'https://sub.localhost/',
     'https://printer.local/', 'https://example.org:8443/', 'https://user:pass@example.org/',
-    'https://example.org/#fragment'])
-    assert.equal(service.supports([bad]), false, bad);
-  assert.equal(service.supports(['https://www.python.org/a', 'https://example.org/b']), false);
-  const closed = manager({ root: '/tmp/test', hostId: 'h', ownerId: 'o', profileId: 'p', fixture,
-    allowedOrigins: [fixture], workerUid: process.getuid() + 1, launcher: '/bin/false' });
-  assert.equal(closed.supports(['https://www.python.org/downloads/']), false);
-  assert.equal(closed.supports([fixture]), true);
+    'https://example.org/#fragment', 'https://example.org/search?q=python'])
+    assert.equal(allows(publicPolicy, [bad]), false, bad);
+  assert.equal(allows(publicPolicy, ['https://www.python.org/a', 'https://example.org/b']), false);
+  assert.equal(allows({ mode: 'custom', sites: ['https://www.python.org'] }, ['https://www.python.org/downloads/']), true);
+  assert.equal(allows({ mode: 'custom', sites: ['https://www.python.org'] }, ['https://example.org/']), false, 'custom mode uses only its own site list');
+  assert.equal(allows({ mode: 'off', sites: [] }, ['https://www.python.org/downloads/']), false);
+  assert.equal(allows({ mode: 'configured', sites: [] }, ['https://www.python.org/downloads/']), false);
+  assert.equal(allows({ mode: 'configured', sites: [] }, ['https://example.org/']), true);
+  // The loopback fixture host is always limited to its configured site, even if
+  // an owner later selects public mode; the real public path is tested by the
+  // isolated host/browser run, not by loopback unit config.
+  assert.equal(browserPolicyAllows({ fixture: 'http://127.0.0.1:1234', allowedOrigins: ['http://127.0.0.1:1234'] }, publicPolicy,
+    ['https://www.python.org/downloads/']), false);
 });
 
 test('owner intent dispatches a model-selected public page without an owner URL', async () => {

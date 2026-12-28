@@ -101,7 +101,7 @@ class _ShotZyApi extends ZyLifeApi {
   );
 
   @override
-  Future<ZyPage<ZyIdea>> listIdeas({String? cursor, int limit = 30}) async => ZyPage(
+  Future<ZyPage<ZyIdea>> listIdeas({String? cursor, int limit = 30, String? status, String? source}) async => ZyPage(
     items: [
       ZyIdea(
         id: 'idea-0001',

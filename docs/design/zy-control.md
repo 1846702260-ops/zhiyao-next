@@ -1,6 +1,6 @@
 # EC0.13 主控隔离候选与 E 接口
 
-> 2026-12-28 B23 D 侧更新：`dsh-go-companion` 现与 `standard` 使用同一套原生工具行（仅保留知遥人设与兼容 `zy_read`），不再以 allowlist 只放行 `zy_read`；原生权限/审批仍是门禁。Chat 的 zy-control 视图不再渲染技术任务/回执卡，只保留实时浏览器查看/接管入口；可自然回报的简单任务优先由原 Chat 模型说明，确定性原生回执保留为无可用 Chat 路线时的证据记录。子任务按 `owner turn + 子任务规范内容哈希` 获得稳定 requestId，不同真实子任务可同一回合各自受理，同键异内容明确拒绝。浏览器计划可在主人启用 `allowPublicWeb` 时由模型按授权目的选择公开 HTTPS 站点（仍限单源、拒绝私网/跨源），否则仍只接受配置站点白名单。以下早期 EC0.13 记录保留为历史实现与隔离验证依据。
+> 2026-12-28 B23 D 侧更新：`dsh-go-companion` 现与 `standard` 使用同一套原生工具行（仅保留知遥人设与兼容 `zy_read`），不再以 allowlist 只放行 `zy_read`；原生权限/审批仍是门禁。已合入 C 的固定成果 `9f1bf6fd`（主人设置/四档浏览器、宠物收件箱、单一 review/真实回读、十条规则来源与既有 UI），保留 D 的自然回报、无技术卡 Chat、稳定子任务身份、S10 幂等与 S12 分页。主人设置现在同时经原生 `tools/pre-execute` 约束 Chat/完整伙伴的 `web_search`、`web_fetch`、`memos_*`，并在 capabilities 标记 `owner-disabled`；标准 Work/分析不降级，registry 不做全局过滤。浏览器计划按 C 的四档策略（关闭/宿主预设/自定义/公开 HTTPS）校验站点，仍限单源、拒绝凭据与私网/跨源，默认关闭公网。子任务按 `owner turn + 子任务规范内容哈希` 获得稳定 requestId，不同真实子任务可同一回合各自受理，同键异内容明确拒绝。以下早期 EC0.13 记录保留为历史实现与隔离验证依据。
 
 基线 17596ea74。未部署。Mint 安装前缀 @deepseek-ai/dsh 0.3.0-rc.4，Node 24.24.0。3081 的桥入口及 muse-tasks.js 与改动前相同。配置默认 antdigital-maas / deepseek-v4.1-flash-1214，有 MemOS 本地适配器。未获得免费推理额度证明。后续经主人单次授权进行了隔离实测，见下文。现有 3081 公网固定令牌与文件相符，旧值 401，新值 DshHealth.ok 且 bridge=true。没有重启 3081 或切换入口。
 

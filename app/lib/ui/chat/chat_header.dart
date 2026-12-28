@@ -342,20 +342,11 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                             ? const SizedBox.shrink()
                             : Padding(
                                 padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
-                                child: SizedBox.square(
+                                child: HeaderAction(
                                   key: const ValueKey('chat-call'),
-                                  dimension: 44,
-                                  child: GlassSurface(
-                                    tier: GlassTier.chrome,
-                                    style: headerButtonStyle,
-                                    circle: true,
-                                    grouped: true,
-                                    onTap: widget.onCall,
-                                    child: Tooltip(
-                                      message: l10n.speechCallTile,
-                                      child: Center(child: Icon(AppIcons.call, size: 21, color: colors.onSurface)),
-                                    ),
-                                  ),
+                                  icon: AppIcons.call,
+                                  tooltip: l10n.speechCallTile,
+                                  onTap: widget.onCall,
                                 ),
                               ),
                       ),

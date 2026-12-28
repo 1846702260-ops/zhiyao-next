@@ -48,3 +48,14 @@ test('the manager keeps the original site grant when caller config changes',()=>
   assert.equal(service.supports([fixture]),true);
   assert.equal(service.supports([config.fixture]),false);
 });
+
+test('a revoked browser plan cannot reopen after owner re-enables browsing',async()=>{
+  const fixture='http://127.0.0.1:50123';
+  const service=manager({root:'/tmp/test',hostId:'h',ownerId:'o',profileId:'p',fixture,allowedOrigins:[fixture]});
+  service.setPolicy({mode:'off',revision:1,sites:[]});
+  assert.equal(service.supports([fixture]),false);
+  service.setPolicy({mode:'public',revision:2,sites:[]});
+  assert.equal(service.supports([fixture]),true);
+  assert.equal(service.supports(['https://example.org']),false);
+  await assert.rejects(service.open({plan:{urls:[fixture],browserRevision:0}}),/denied/);
+});

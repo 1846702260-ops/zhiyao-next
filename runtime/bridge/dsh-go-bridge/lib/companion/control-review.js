@@ -500,9 +500,9 @@ export function createReview(ctx, index, liveView, observe, readEvents) {
       }
       const receiptState = deriveReceiptState(fresh, result);
       const selection = agent.model.current();
-      // A simple completed/failed task still gets a natural Chat report when the
-      // current Chat route is authorized for this task. The native receipt stays
-      // the durable evidence record; it is only the visible fallback.
+      // Use the current Chat route when it is listed for the original task and
+      // the route can report a simple completed/failed result naturally. The
+      // native receipt stays the durable evidence fallback.
       let canReport = false;
       if (selection && fresh.review !== 'blocked' && !fresh.receiptAdmission && receiptState.mode === 'receipt') {
         try {

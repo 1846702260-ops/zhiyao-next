@@ -67,7 +67,7 @@ export function viewer(service,cancel){
         setTimeout(()=>tickets.delete(ticket),15000).unref();
         return {ticket,input};
       }
-      if(q.action==='take'&&b.view.state!=='human'){
+      if(q.action==='take'&&!b.viewTimer&&b.view.state!=='human'){
         revoke();
         b.lease=await b.request('take',null,q.epoch);
         return {lease:b.lease,state:b.view};
@@ -89,6 +89,10 @@ export function viewer(service,cancel){
       }
       if(q.action==='stop'){
         revoke();
+        if(b.viewTimer){
+          await service.close(b.scope.taskId,'completed');
+          return {state:b.view};
+        }
         const done=b.end('stopped');
         await cancel(b.scope.workSessionId);
         await done;

@@ -13,7 +13,7 @@ const channel={
   }
 };
 let rfb;
-window.start=input=>{
+window.start=(input,generation=0)=>{
   if(rfb){
     rfb.disconnect();
     document.getElementById('screen').replaceChildren();
@@ -23,7 +23,32 @@ window.start=input=>{
   rfb.scaleViewport=true;
   rfb.viewOnly=!input;
   rfb.resizeSession=false;
-  rfb.addEventListener('connect',()=>port.postMessage('ready'));
+  // noVNC connects before receiving pixels. Observe the first decoded
+  // rectangle copied to the visible canvas, after the handshake and resize.
+  const current=rfb;
+  current.addEventListener('connect',()=>{
+    const display=current._display;
+    const target=display._targetCtx;
+    const draw=target.drawImage;
+    const rect=current._handleRect;
+    let pixels=false;
+    current._handleRect=function(){
+      const data=this._FBU.encoding>=0 && this._FBU.width>0 && this._FBU.height>0;
+      const done=rect.call(this);
+      if(done && data)pixels=true;
+      return done;
+    };
+    target.drawImage=function(...args){
+      draw.apply(this,args);
+      if(!pixels || current!==rfb)return;
+      target.drawImage=draw;
+      current._handleRect=rect;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(current===rfb && target.canvas.isConnected && target.canvas.width && target.canvas.height)
+          port.postMessage('frame:'+generation);
+      }));
+    };
+  });
   rfb.addEventListener('disconnect',()=>port.postMessage('closed'));
 };
 window.receive=data=>{

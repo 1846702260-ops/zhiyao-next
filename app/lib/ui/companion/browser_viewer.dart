@@ -9,10 +9,11 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 const _root = '/dsh-go/v1/browser';
-const _viewerHash = '54d47e5e312fb5fc6ea474c0ee9fbf205390e890fa74d05e1b57a7a218e27e15';
+const _viewerHash = 'b0f95437e31f880b59575228c3b8438281e4e2d2470fb5d6785acd95099b40d1';
 
 class BrowserState {
-  const BrowserState(this.id, this.task, this.host, this.epoch, this.state, this.seq);
+  const BrowserState(this.id, this.task, this.host, this.epoch, this.state, this.seq, {this.readOnly = false});
+  final bool readOnly;
   final String id, task, host, state;
   final int epoch, seq;
   static const names = {
@@ -52,6 +53,7 @@ class BrowserState {
       raw['controlEpoch'] as int,
       raw['state'] as String,
       raw['seq'] as int,
+      readOnly: raw['readOnly'] == true,
     );
   }
 }
@@ -127,8 +129,8 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
           if (m.message == 'loaded') {
             loaded = true;
             unawaited(_connect());
-          } else if (m.message == 'ready') {
-            setState(() => ready = true);
+          } else if (m.message.startsWith('frame:')) {
+            if (m.message == 'frame:$generation' && socket != null && !background) setState(() => ready = true);
           } else if (m.message != 'closed' && m.message.length < 100000) {
             socket?.add(base64Decode(m.message));
           }
@@ -167,7 +169,7 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
     try {
       final latest = await widget.latest();
       if (!mounted || busy || latest == null || latest.id != view.id || latest.seq < view.seq) return;
-      final changed = latest.epoch != view.epoch;
+      final changed = latest.epoch != view.epoch || latest.active != view.active;
       setState(() {
         if (changed) {
           lease = null;
@@ -202,7 +204,7 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
         return;
       }
       socket = ws;
-      await web.runJavaScript('window.start($human)');
+      await web.runJavaScript('window.start($human,$gen)');
       if (!mounted || gen != generation) {
         await ws.close();
         return;
@@ -239,7 +241,7 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
         busy = false;
       });
       if (action == 'stop') {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已停止任务，已提交的操作不会撤销')));
+        if (!widget.initial.readOnly && next.state != 'completed') ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已停止任务，已提交的操作不会撤销')));
         Navigator.pop(context);
       } else {
         unawaited(_connect());
@@ -284,7 +286,7 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
       leading: const CloseButton(),
       title: Text(view.host, overflow: TextOverflow.ellipsis),
       actions: [
-        if (view.active)
+        if (view.active && !view.readOnly)
           TextButton(
             onPressed: busy
                 ? null
@@ -355,7 +357,7 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
                 IconButton(icon: const Icon(Icons.keyboard), onPressed: () => setState(() => keyboard = !keyboard)),
               TextButton(
                 onPressed: !view.active || busy ? null : () => _action('stop'),
-                child: const Text('停止任务', style: TextStyle(color: Colors.red)),
+                child: Text(view.readOnly ? MaterialLocalizations.of(context).closeButtonTooltip : '停止任务', style: const TextStyle(color: Colors.red)),
               ),
             ],
           ),

@@ -13,6 +13,7 @@ import '../../../state/hosts_state.dart';
 import '../../../state/notify_state.dart' show viewedChatProvider;
 import '../../../state/read_list_cache.dart' show ReadListStatus;
 import '../../../state/session_attention_state.dart';
+import '../../../state/work_session_source_state.dart';
 import '../../common/capsule_chip.dart';
 import '../../common/edge_fade.dart';
 import '../../common/read_list_status.dart';
@@ -58,7 +59,9 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
     final unreadIds = scope.readOnly ? const <String>{} : ref.watch(unreadSessionIdsProvider);
     final activity = <_Activity>{};
     if (!scope.readOnly) {
+      final origins = ref.watch(workSessionOriginsProvider);
       for (final session in scope.sessions) {
+        if (resolveWorkSessionOrigin(session, origins).source == WorkSessionSource.zhiyao) continue;
         final id = session.sessionId;
         if (session.running) activity.add((DrawerFilter.running, id, null));
         if (requests[id] case final kind?) activity.add((DrawerFilter.pending, id, kind));

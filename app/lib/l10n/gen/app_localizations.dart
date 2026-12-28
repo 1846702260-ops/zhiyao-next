@@ -24564,6 +24564,174 @@ abstract class L10n {
   /// **'恢复默认'**
   String get featuresPermissionResetDefault;
 
+  /// No description provided for @featuresOwnerTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'主人设置'**
+  String get featuresOwnerTitle;
+
+  /// No description provided for @featuresOwnerScope.
+  ///
+  /// In zh, this message translates to:
+  /// **'只影响当前主机的所有会话。关闭会限制聊天直接调用，原生工作权限和后台计划仍由各自设置管理。'**
+  String get featuresOwnerScope;
+
+  /// No description provided for @featuresOwnerBrowser.
+  ///
+  /// In zh, this message translates to:
+  /// **'受控浏览器'**
+  String get featuresOwnerBrowser;
+
+  /// No description provided for @featuresOwnerUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前主机未配置浏览器服务'**
+  String get featuresOwnerUnavailable;
+
+  /// No description provided for @featuresOwnerOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get featuresOwnerOff;
+
+  /// No description provided for @featuresOwnerConfigured.
+  ///
+  /// In zh, this message translates to:
+  /// **'宿主预设站点'**
+  String get featuresOwnerConfigured;
+
+  /// No description provided for @featuresOwnerCustom.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义站点'**
+  String get featuresOwnerCustom;
+
+  /// No description provided for @featuresOwnerPublic.
+  ///
+  /// In zh, this message translates to:
+  /// **'普通公网浏览'**
+  String get featuresOwnerPublic;
+
+  /// No description provided for @featuresOwnerDomains.
+  ///
+  /// In zh, this message translates to:
+  /// **'每行一个 HTTPS 站点，例如 https://example.org'**
+  String get featuresOwnerDomains;
+
+  /// No description provided for @featuresOwnerHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存会关闭当前浏览器连接。公网浏览仅限公开 HTTPS，登录和提交需要手动接管。'**
+  String get featuresOwnerHint;
+
+  /// No description provided for @featuresOwnerRules.
+  ///
+  /// In zh, this message translates to:
+  /// **'我的规则'**
+  String get featuresOwnerRules;
+
+  /// No description provided for @featuresOwnerPrivacy.
+  ///
+  /// In zh, this message translates to:
+  /// **'规则会随请求提供给当前模型。请勿填写密钥和隐私信息。清空并保存即可撤回。'**
+  String get featuresOwnerPrivacy;
+
+  /// No description provided for @featuresOwnerConflict.
+  ///
+  /// In zh, this message translates to:
+  /// **'设置已在其他会话更新，请重新打开后再修改。'**
+  String get featuresOwnerConflict;
+
+  /// No description provided for @featuresOwnerSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'公开搜索'**
+  String get featuresOwnerSearch;
+
+  /// No description provided for @featuresOwnerRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'网页正文'**
+  String get featuresOwnerRead;
+
+  /// No description provided for @featuresOwnerWeather.
+  ///
+  /// In zh, this message translates to:
+  /// **'天气查询'**
+  String get featuresOwnerWeather;
+
+  /// No description provided for @featuresOwnerApps.
+  ///
+  /// In zh, this message translates to:
+  /// **'进程列表'**
+  String get featuresOwnerApps;
+
+  /// No description provided for @featuresOwnerEnv.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机状态'**
+  String get featuresOwnerEnv;
+
+  /// No description provided for @featuresOwnerMemory.
+  ///
+  /// In zh, this message translates to:
+  /// **'记忆查询'**
+  String get featuresOwnerMemory;
+
+  /// No description provided for @featuresOwnerResearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'只读研究'**
+  String get featuresOwnerResearch;
+
+  /// No description provided for @featuresOwnerWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'派给工作页'**
+  String get featuresOwnerWork;
+
+  /// No description provided for @featuresOwnerAccess.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天工具'**
+  String get featuresOwnerAccess;
+
+  /// No description provided for @featuresOwnerFailure.
+  ///
+  /// In zh, this message translates to:
+  /// **'请检查站点格式和连接，或升级当前主机。'**
+  String get featuresOwnerFailure;
+
+  /// No description provided for @featuresPetInbox.
+  ///
+  /// In zh, this message translates to:
+  /// **'收件箱'**
+  String get featuresPetInbox;
+
+  /// No description provided for @featuresPetReadAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部已读'**
+  String get featuresPetReadAll;
+
+  /// No description provided for @featuresPetEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近 7 天的工作消息会显示在这里'**
+  String get featuresPetEmpty;
+
+  /// No description provided for @featuresPetRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有未读消息'**
+  String get featuresPetRead;
+
+  /// No description provided for @featuresPetOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开会话'**
+  String get featuresPetOpen;
+
   /// No description provided for @feelSection.
   ///
   /// In zh, this message translates to:

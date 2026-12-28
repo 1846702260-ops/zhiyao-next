@@ -1,3 +1,4 @@
+import 'package:dsh_app/ui/pets/pet_hub.dart';
 import 'dart:convert';
 
 import 'package:dsh_app/state/drawer_view_state.dart';
@@ -114,7 +115,7 @@ void main() {
     expect(container.read(workSessionOriginsProvider)['s1']?.source, WorkSessionSource.owner);
     expect(_row('s1'), findsOneWidget);
     expect(find.descendant(of: _row('s1'), matching: find.text('主人创建')), findsOneWidget);
-    expect(find.descendant(of: _row('s2'), matching: find.text('知遥交办')), findsOneWidget);
+    expect(_row('s2'), findsNothing);
     expect(find.descendant(of: _row('s3'), matching: find.text('来源未知')), findsOneWidget);
 
     // The original running-status filter still works next to the new bar.
@@ -128,7 +129,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(_row('s1'), findsOneWidget);
-    expect(_row('s2'), findsOneWidget);
+    expect(_row('s2'), findsNothing);
     expect(_row('s3'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('drawer-source-filter-owner')));
@@ -138,12 +139,12 @@ void main() {
     expect(_row('s2'), findsNothing);
     expect(_row('s3'), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('drawer-source-filter-zhiyao')));
+    expect(find.byKey(const ValueKey('drawer-source-filter-zhiyao')), findsNothing);
+    Navigator.of(tester.element(find.byType(DrawerConversationList))).push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: AssignedSessions())));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(_row('s1'), findsNothing);
-    expect(_row('s2'), findsOneWidget);
-    expect(_row('s3'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('assigned-s2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('assigned-s1')), findsNothing);
   });
 
   testWidgets('marking a Work origin persists the Chat/task association', (tester) async {
@@ -157,7 +158,7 @@ void main() {
       createdNewWork: true,
     );
     await tester.pump();
-    expect(find.descendant(of: _row('s2'), matching: find.text('知遥交办')), findsOneWidget);
+    expect(_row('s2'), findsNothing);
 
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('work.origin.v1.${workSessionHostKey(HostRef.local)}')!;
@@ -202,7 +203,7 @@ void main() {
 
     await tester.pump();
     expect(find.descendant(of: _row('s1'), matching: find.text('主人创建')), findsOneWidget);
-    expect(find.descendant(of: _row('s3'), matching: find.text('知遥交办')), findsOneWidget);
+    expect(_row('s3'), findsNothing);
   });
 
   testWidgets('a 知遥交办 badge exposes the return-to-Chat action', (tester) async {

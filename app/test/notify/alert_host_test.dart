@@ -248,7 +248,9 @@ void main() {
     final container = await pumpHome(tester, drawer: true);
     expect(drawerVisible(tester), isTrue);
     source.emit(approval('e1', 's1'));
-    await tester.pumpAndSettle();
+    // Connection and attention indicators animate continuously while the drawer is open.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     await tester.tap(find.text('修复登录按钮'));
     await tester.pumpAndSettle();
     expect(drawerVisible(tester), isFalse);
@@ -268,11 +270,13 @@ void main() {
   testWidgets('切换主机和归档当前对话不关闭抽屉', (tester) async {
     final container = await pumpHome(tester, drawer: true);
     container.read(activeHostProvider.notifier).select(const HostRef.ssh('lab'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     expect(drawerVisible(tester), isTrue);
     container.read(currentSessionProvider.notifier).select('s1');
     await container.read(sessionsProvider.notifier).archive('s1');
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     expect(drawerVisible(tester), isTrue);
   });
 

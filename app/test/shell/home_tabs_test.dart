@@ -118,6 +118,10 @@ void main() {
     expect(find.text('chat-body').hitTestable(), findsOneWidget);
     expect(find.byType(MuseChat).hitTestable(), findsNothing);
 
+    await tester.tap(key('home-bottom-companion'));
+    await tester.pumpAndSettle();
+    final left = tester.getRect(key('companion-drawer-open'));
+    final right = tester.getRect(key('companion-panel-open'));
     for (final (tab, page) in [
       ('feed', FeedPage),
       ('ideas', IdeasPage),
@@ -126,6 +130,8 @@ void main() {
       await tester.tap(key('home-bottom-$tab'));
       await tester.pumpAndSettle();
       expect(find.byType(page).hitTestable(), findsOneWidget);
+      expect(tester.getRect(key('home-$tab-menu')),left);
+      expect(tester.getRect(key('home-$tab-refresh')),right);
       expect(find.byType(MuseChat).hitTestable(), findsNothing);
     }
     await tester.tap(key('home-bottom-companion'));

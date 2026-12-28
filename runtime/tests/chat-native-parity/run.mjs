@@ -47,6 +47,8 @@ if (sharedRaw === undefined) throw new Error('shared rows marker missing');
 let shared = sharedRaw.replace('name: dsh-go-bridge/companion/full-context', `name: ${join(bridgeDir, 'lib', 'companion', 'full-context.js')}`);
 const { controlOverlay } = await import(join(bridgeDir, 'lib', 'companion', 'control-overlay.js'));
 shared = controlOverlay(shared, bridgeDir) + `
+    - id: parity-budget
+      name: ${join(here, '..', 'muse-tasks', 'budget.mjs')}
     - id: parity-fixture
       name: ${join(here, 'fixture-plugin.mjs')}
       config:
@@ -67,14 +69,17 @@ function startText(res, text) {
   sse(res, 'message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 4 } });
   sse(res, 'message_stop', {});
 }
-function toolUse(res, name, input) {
+function toolUses(res, calls) {
   sse(res, 'message_start', { message: { id: 'msg_' + Date.now(), type: 'message', role: 'assistant', model: 'parity-model', content: [], usage: { input_tokens: 8, output_tokens: 1 } } });
-  sse(res, 'content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_' + randomUUID(), name, input: {} } });
-  sse(res, 'content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } });
-  sse(res, 'content_block_stop', { index: 0 });
+  calls.forEach((call, index) => {
+    sse(res, 'content_block_start', { index, content_block: { type: 'tool_use', id: 'toolu_' + randomUUID(), name: call.name, input: {} } });
+    sse(res, 'content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(call.input) } });
+    sse(res, 'content_block_stop', { index });
+  });
   sse(res, 'message_delta', { delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 6 } });
   sse(res, 'message_stop', {});
 }
+function toolUse(res, name, input) { toolUses(res, [{ name, input }]); }
 function decide(body) {
   const system = textOf(body.system);
   const messages = Array.isArray(body.messages) ? body.messages : [];
@@ -88,9 +93,16 @@ function decide(body) {
     const out = textOf(last.content);
     return { kind: 'text', text: 'TOOL_DONE ' + out.replace(/\s+/g, ' ').slice(0, 140) };
   }
+  if (userText.includes('PARITY_MULTI')) return { kind: 'tools', calls: [
+    { name: 'zy_read', input: { action: 'standard-work', operation: 'workspace', target: 'current',
+      objective: '整理 alpha 报告', criteria: '给出 alpha 整理结果' } },
+    { name: 'zy_read', input: { action: 'standard-work', operation: 'workspace', target: 'current',
+      objective: '整理 beta 报告', criteria: '给出 beta 整理结果' } },
+  ] };
   if (userText.includes('PARITY_READ')) return { kind: 'tool', name: 'read', input: { file_path: fixtureFile } };
   if (userText.includes('PARITY_SKILL')) return { kind: 'tool', name: 'skill', input: { name: 'dsh-doc' } };
   if (userText.includes('PARITY_MEMOS')) return { kind: 'tool', name: 'memos_search', input: { query: '风筝', maxResults: 2 } };
+  if (userText.includes('PARITY_SEARCH')) return { kind: 'tool', name: 'web_search', input: { query: 'parity test' } };
   if (userText.includes('PARITY_DENY')) return { kind: 'tool', name: 'bash', input: { description: 'parity deny probe', command: 'echo PARITY_DENY' } };
   return { kind: 'text', text: 'PARITY_PLAIN_OK' };
 }
@@ -108,11 +120,13 @@ const mock = createServer(async (req, res) => {
   const all = JSON.stringify(body.messages ?? []);
   const nonce = [...all.matchAll(/nonce=([0-9a-f-]{36})/g)].at(-1)?.[1] ?? null;
   const entry = { at: Date.now(), sessionId: req.headers['x-deepseek-harness-session-id'] ?? null, nonce, model: body.model ?? null,
-    systemHead: system.replace(/\s+/g, ' ').slice(0, 120), tools: Array.isArray(body.tools) ? body.tools : [] };
+    systemHead: system.replace(/\s+/g, ' ').slice(0, 120),
+    ruleSeen: all.includes('PARITY_RULE_TOKEN_SYNTHETIC'),
+    tools: Array.isArray(body.tools) ? body.tools : [] };
   requests.push(entry);
   const plan = decide(body);
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
-  if (plan.kind === 'tool') toolUse(res, plan.name, plan.input); else startText(res, plan.text);
+  if (plan.kind === 'tools') toolUses(res, plan.calls); else if (plan.kind === 'tool') toolUse(res, plan.name, plan.input); else startText(res, plan.text);
   res.end();
 });
 await new Promise(ok => mock.listen(0, '127.0.0.1', ok));
@@ -124,7 +138,8 @@ function startHost() {
   const child = spawn(process.execPath, [binJs, 'web', '--patch', overlayPath, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
     cwd: workRoot,
     env: { ...process.env, HOME: homeDir, DSH_HOME: dshHome, TZ: 'Asia/Shanghai', LANG: 'C.UTF-8',
-      DEEPSEEK_API_KEY: 'parity-isolated-key', DEEPSEEK_BASE_URL: 'http://127.0.0.1:' + mockPort },
+      DEEPSEEK_API_KEY: 'parity-isolated-key', DEEPSEEK_BASE_URL: 'http://127.0.0.1:' + mockPort,
+      MUSE_DISPATCH_TEST: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const state = { child, url: null, log: '' };
@@ -162,7 +177,7 @@ function client(url, cookie) {
 }
 
 const evidence = { at: new Date().toISOString(), kind: 'isolated synthetic parity', workRoot, dshPrefix, model: 'local synthetic Messages fixture; no real provider cost',
-  checks, sessions: {}, schema: {}, tools: {}, dynamic: {}, timing: {} };
+  checks, sessions: {}, schema: {}, tools: {}, dynamic: {}, timing: {}, policy: {} };
 let host;
 let exitCode = 1;
 try {
@@ -182,16 +197,15 @@ try {
     evidence.sessions[key] = { sessionId: created.sessionId, preset: agentPreset, permissionCommand: cmd?.result ?? cmd };
   }
   const eventsOf = async key => (await api.rpc('session/events', { request: { address: { kind: 'session', sessionId: sessions[key] }, maxMessages: 600 } })).records.map(r => r.event);
-  const turns = { chat: 0, standard: 0 };
   async function ask(key, markerText) {
     const nonce = randomUUID();
     const text = `${markerText} nonce=${nonce}`;
     const before = requests.length;
     const beforeEvents = (await eventsOf(key)).length;
+    const beforeEnds = (await eventsOf(key)).filter(e => e.type === 'turn/end').length;
     const started = Date.now();
     await api.rpc('session/prompt', { request: { sessionId: sessions[key], requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text }] } });
-    await waitFor(async () => (await eventsOf(key)).filter(e => e.type === 'turn/end').length > turns[key], `turn end ${key} ${markerText}`, 60000);
-    turns[key]++;
+    await waitFor(async () => (await eventsOf(key)).filter(e => e.type === 'turn/end').length > beforeEnds, `turn end ${key} ${markerText}`, 60000);
     const reqs = requests.slice(before).filter(r => r.nonce === nonce);
     const events = (await eventsOf(key)).slice(beforeEvents);
     const toolCalls = events.filter(e => e.type === 'tool/call').map(e => ({ name: e.data.name, args: e.data.arguments ?? e.data.input ?? null }));
@@ -251,6 +265,89 @@ try {
     off: { chat: !offChat.requests[0]?.tools?.some(t => t.name === 'parity_dynamic'), standard: !offStd.requests[0]?.tools?.some(t => t.name === 'parity_dynamic') } };
   check('dynamic tool appears live in both presets', evidence.dynamic.on.chat && evidence.dynamic.on.standard);
   check('dynamic tool disappears live in both presets', evidence.dynamic.off.chat && evidence.dynamic.off.standard);
+
+  // Same owner turn, two distinct delegated subtasks: both get a stable
+  // request/hash and are admitted without a single-active-task rejection.
+  const multi = await ask('chat', 'PARITY_MULTI 请同时整理 alpha 报告和整理 beta 报告');
+  const indexFile = join(dshHome, 'dsh-go', 'muse-tasks.json');
+  const readIndex = async () => { try { return JSON.parse(await readFile(indexFile, 'utf8')); } catch { return { tasks: [] }; } };
+  await waitFor(async () => (await readIndex()).tasks.length >= 2, 'two subtasks admitted', 20000);
+  const rows = (await readIndex()).tasks.filter(row => row.standardWork);
+  const multiOk = rows.length === 2 &&
+    new Set(rows.map(row => row.taskId)).size === 2 &&
+    new Set(rows.map(row => row.requestId)).size === 2 &&
+    new Set(rows.map(row => row.work.sessionId)).size === 2 &&
+    rows.every(row => typeof row.requestHash === 'string' && row.originChatMessageId) &&
+    new Set(rows.map(row => row.originChatMessageId)).size === 1;
+  evidence.multi = { toolCalls: multi.toolCalls.map(c => c.name), toolResults: multi.toolResults.map(r => r.text.slice(0, 200)),
+    rows: rows.map(row => ({ taskId: row.taskId, requestId: row.requestId, requestHash: row.requestHash,
+      workSessionId: row.work.sessionId, originChatMessageId: row.originChatMessageId })) };
+  check('two distinct standard-work subtasks in one turn are both admitted once', multiOk, evidence.multi.rows);
+  check('both subtasks returned accepted results to the Chat turn', multi.toolResults.filter(r => /"status":"accepted"/.test(r.text)).length === 2, multi.toolResults.map(r => r.text.slice(0, 200)));
+  await waitFor(async () => { const t = (await readIndex()).tasks.filter(row => row.standardWork); return t.length >= 2 && t.every(row => row.review === 'delivered'); }, 'two subtask reviews settled', 20000);
+  evidence.multi.reviews = (await readIndex()).tasks.filter(row => row.standardWork).map(row => ({ taskId: row.taskId, review: row.review, reviewMode: row.reviewMode }));
+
+  // Owner settings from the existing C policy endpoint now govern real native
+  // Chat tools live, while Work keeps its native authorization. CAS and
+  // restore are checked through the same owner-only route used by the app.
+  const policyPath = '/dsh-go/v1/owner-policy';
+  let activeCookie = cookie;
+  const policyHeaders = () => ({ cookie: activeCookie, origin: String(api.base) });
+  const policyGet = async () => { const r = await fetch(api.base + policyPath, { headers: policyHeaders() }); return { status: r.status, body: await r.json() }; };
+  const policyPost = async (body) => { const r = await fetch(api.base + policyPath, { method: 'POST', headers: { ...policyHeaders(), 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+  const p0 = await policyGet();
+  check('owner policy endpoint readable', p0.status === 200 && p0.body.revision === 0 && Array.isArray(p0.body.disabled));
+  const off1 = await policyPost({ ...p0.body, disabled: ['memory-search', 'search'] });
+  check('owner policy CAS update enables native-tool restrictions', off1.status === 200 && off1.body.revision === 1 && off1.body.disabled.includes('memory-search'));
+  check('stale owner policy save refused', (await policyPost({ ...p0.body, disabled: [] })).status === 409);
+  const deniedMemos = await ask('chat', 'PARITY_MEMOS');
+  check('Chat native memos tool denied by owner memory switch', deniedMemos.toolCalls.some(c => c.name === 'memos_search') && deniedMemos.toolResults.some(r => /主人已关闭此能力（memory-search）/.test(r.text)) && !deniedMemos.toolResults.some(r => r.text.includes('PARITY_MEMORY_BLUE')), deniedMemos.toolResults.map(r => r.text.slice(0, 120)));
+  const deniedSearch = await ask('chat', 'PARITY_SEARCH');
+  check('Chat native web_search denied by owner search switch', deniedSearch.toolCalls.some(c => c.name === 'web_search') && deniedSearch.toolResults.some(r => /主人已关闭此能力（search）/.test(r.text)), deniedSearch.toolResults.map(r => r.text.slice(0, 120)));
+  const workMemos = await ask('standard', 'PARITY_MEMOS');
+  check('Work native memos tool is not downgraded by Chat owner switch', workMemos.toolCalls.some(c => c.name === 'memos_search') && workMemos.toolResults.some(r => r.text.includes('PARITY_MEMORY_BLUE')), workMemos.toolResults.map(r => r.text.slice(0, 120)));
+  const on2 = await policyPost({ ...off1.body, disabled: [] });
+  check('owner policy revocation restores native Chat tools', on2.status === 200 && on2.body.revision === 2 && on2.body.disabled.length === 0);
+  const restoredMemos = await ask('chat', 'PARITY_MEMOS');
+  check('Chat native memos tool works after owner revocation', restoredMemos.toolResults.some(r => r.text.includes('PARITY_MEMORY_BLUE')), restoredMemos.toolResults.map(r => r.text.slice(0, 120)));
+  evidence.policy = { initialRevision: p0.body.revision, off: off1.body, restored: on2.body, deniedMemos: deniedMemos.toolResults, deniedSearch: deniedSearch.toolResults, workMemos: workMemos.toolResults, restoredMemos: restoredMemos.toolResults };
+
+  // Owner rules are the same versioned private context across Chat and Work,
+  // restored after a host restart and revoked for new sessions after clearing.
+  const ruleText = 'PARITY_RULE_TOKEN_SYNTHETIC 先核实再报告，不泄露私人信息。';
+  const withRules = await policyPost({ ...on2.body, rules: ruleText });
+  check('owner rules CAS update saved', withRules.status === 200 && withRules.body.revision === 3 && withRules.body.rules.includes('PARITY_RULE_TOKEN_SYNTHETIC'));
+  await stopHost(host);
+  host = startHost();
+  await waitFor(() => host.url, 'restart for owner rules', 60000);
+  const cookie2 = await login(host.url);
+  activeCookie = cookie2;
+  api = client(host.url, cookie2);
+  for (const [key, preset] of [['chat', 'dsh-go-companion'], ['standard', 'standard']]) {
+    const created = await api.rpc('session/create', { request: { agentPreset: preset, cwd } });
+    sessions[key] = created.sessionId;
+    await api.rpc('commands/execute', { agentId: created.sessionId, line: '/permission workspace-write', submittedAttachments: [] });
+  }
+  const ruleChat = await ask('chat', 'PARITY_RULES');
+  const ruleWork = await ask('standard', 'PARITY_RULES');
+  evidence.rules = {
+    ruleTextSynthetic: true,
+    afterRestart: { chat: ruleChat.requests[0]?.ruleSeen, work: ruleWork.requests[0]?.ruleSeen },
+  };
+  check('owner rules survive restart in a fresh Chat session', ruleChat.requests[0]?.ruleSeen === true, ruleChat.requests[0]?.systemHead);
+  check('owner rules survive restart in a fresh standard Work session', ruleWork.requests[0]?.ruleSeen === true, ruleWork.requests[0]?.systemHead);
+  const cleared = await policyPost({ ...withRules.body, rules: '' });
+  check('owner rules clear CAS update saved', cleared.status === 200 && cleared.body.revision === 4 && cleared.body.rules === '');
+  // Use fresh sessions after clearing: existing model history is intentionally not rewritten.
+  for (const [key, preset] of [['chat', 'dsh-go-companion'], ['standard', 'standard']]) {
+    const created = await api.rpc('session/create', { request: { agentPreset: preset, cwd } });
+    sessions[key] = created.sessionId;
+    await api.rpc('commands/execute', { agentId: created.sessionId, line: '/permission workspace-write', submittedAttachments: [] });
+  }
+  const clearChat = await ask('chat', 'PARITY_RULES');
+  const clearWork = await ask('standard', 'PARITY_RULES');
+  evidence.rules.revokedNewSessions = { chat: clearChat.requests[0]?.ruleSeen, work: clearWork.requests[0]?.ruleSeen };
+  check('cleared owner rules are absent in new Chat and Work sessions', clearChat.requests[0]?.ruleSeen === false && clearWork.requests[0]?.ruleSeen === false, evidence.rules.revokedNewSessions);
 
   // Native direct execution in Chat only for count/timing: already covered by loops above.
   evidence.ok = true;
