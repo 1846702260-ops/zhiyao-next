@@ -6,6 +6,7 @@
 // or memory store is created. Reads are bounded: newest few sessions, completed user/assistant
 // text messages only, redacted + truncated, with session/message evidence ids.
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
@@ -153,35 +154,41 @@ export function loadRecentChatContext({ home, instruction = '', goals = [], maxS
   const relevant = scored.filter((s) => s.overlap > 0).sort((a, b) => b.score - a.score);
   const pool = relevant.length > 0 ? relevant : [...scored].sort((a, b) => b.recency - a.recency);
   const picked = pool.slice(0, maxSessions);
-  const items = [];
+  const candidates = [];
   const nowIso = new Date(nowMs).toISOString();
   for (const pickedSession of picked) {
-    const shortSession = String(pickedSession.parsed.header.id ?? pickedSession.entry.sessionDir).replace(/^session-/, '').slice(0, 8);
-    // Take the last few completed messages (prefer the latest user + following assistant reply).
-    let recent = pickedSession.parsed.messages.slice(-4);
-    if (recent.length === 0) continue;
-    // Ensure at least one real user message is present; otherwise skip this session.
-    if (!recent.some((m) => m.role === 'user')) continue;
+    const nativeSession = String(pickedSession.parsed.header.id ?? pickedSession.entry.sessionDir);
+    const shortSession = nativeSession.replace(/^session-/, '').slice(0, 8);
+    // Collect both picked sessions before applying the limit: the most recent
+    // owner correction must not be displaced merely because its session was
+    // ranked second. IDs follow the real session/message, not traversal order.
+    const recent = pickedSession.parsed.messages.slice(-4);
+    if (!recent.some(m=>m.role==='user')) continue;
     for (const msg of recent) {
-      if (items.length >= maxItems) break;
       const cleanText = truncate(redactSensitive(msg.text));
       if (!cleanText) continue;
-      const evidenceId = `ctx-${String(items.length + 1).padStart(2, '0')}-${shortSession}`;
-      items.push({
+      const atMs = typeof msg.at==='number' ? msg.at : Date.parse(msg.at??'');
+      const at=Number.isFinite(atMs)&&Math.abs(atMs)<=8.64e15?new Date(atMs).toISOString():null;
+      const evidenceId = `ctx-${createHash('sha256').update(JSON.stringify([nativeSession,msg.messageId,msg.role])).digest('hex').slice(0,20)}`;
+      candidates.push({
         evidenceId,
         role: msg.role,
         text: cleanText,
-        at: typeof msg.at === 'number' ? new Date(msg.at).toISOString() : null,
+        at,
         sessionIdShort: shortSession,
         messageIdShort: String(msg.messageId ?? '').slice(0, 8),
       });
     }
   }
+  // Keep the newest actual owner turns and contextual replies together. Sort
+  // bounded messages chronologically so later correction is visibly later.
+  const items=candidates.sort((a,b)=>String(b.at??'').localeCompare(String(a.at??'')))
+    .slice(0,maxItems).reverse();
   if (items.length === 0) {
     return { available: false, degradedReason: 'no-message-items', sessionsChecked: checked, items: [], evidenceIds: [], memoQuery: '' };
   }
   // MemOS recall query: explicit instruction first, then goals and a short glimpse of recent user chat.
-  const userSnippets = items.filter((i) => i.role === 'user').slice(0, 2).map((i) => i.text.slice(0, 40));
+  const userSnippets = items.filter((i) => i.role === 'user').slice(-2).reverse().map((i) => i.text.slice(0, 40));
   const memoQuery = truncate([instruction, ...goals.slice(0, 2).map((g) => g.nextStep || g.title || ''), ...userSnippets].filter(Boolean).join(' '), 160);
   return {
     available: true,

@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Actual rc.4 + patched native MemOS + owner observation/Idea chain; loopback fixtures only."""
+import argparse, json, os, pathlib, shutil, subprocess, tempfile, time, socket, secrets, urllib.request, urllib.error, http.cookiejar, signal
+from pathlib import Path
+p=argparse.ArgumentParser()
+for flag in ('repo','node','dsh','plugin','dependency-root','model-cache','output','lab-parent'): p.add_argument('--'+flag,type=Path,required=True)
+p.add_argument('--keep-lab',action='store_true')
+a=p.parse_args()
+repo=a.repo.resolve(); fixtures=repo/'runtime/tests/memos-audit'; bridge=repo/'runtime/bridge/dsh-go-bridge'
+root=Path(tempfile.mkdtemp(prefix='a1-observation-' ,dir=a.lab_parent)); root.chmod(0o700)
+procs=[]; host=None; idx=0; op=None; checks=[]; details={}
+def check(label,condition,detail=None):
+    checks.append({'name':label,'ok':bool(condition),**({'detail':detail} if detail is not None else {})}); print(('PASS ' if condition else 'FAIL ')+label,flush=True)
+    return bool(condition)
+def ports(n):
+    ss=[socket.socket() for _ in range(n)]
+    try:
+        for s in ss:s.bind(('127.0.0.1',0))
+        return [s.getsockname()[1] for s in ss]
+    finally:
+        for s in ss:s.close()
+hport,vport,mport,aport=ports(4); base=f'http://127.0.0.1:{hport}'; viewer=f'http://127.0.0.1:{vport}'; endpoint=f'http://127.0.0.1:{aport}/v1'; token=secrets.token_hex(32)
+env={'HOME':str(root/'user-home'),'PATH':str(a.node.parent)+':/usr/bin:/bin','LANG':'C.UTF-8','DSH_HOME':str(root/'home'),'DSH_FIXED_LAUNCH_TOKEN':token,'FIXTURE_MAIN_KEY':'synthetic-main-fixture','LLM_API_KEY':'synthetic-aux-fixture','HF_HUB_OFFLINE':'1','ZY_LIFE_MEMOS_URL':viewer,'MUSE_DISPATCH_TEST':'1'}
+def write(rel, data):
+    path=root/rel;path.parent.mkdir(parents=True,exist_ok=True); path.write_text(data)
+def launch(args,log):
+    with open(root/log,'wb') as fp:
+        proc=subprocess.Popen([str(x) for x in args],cwd=root/'workspace',env=env,stdin=subprocess.DEVNULL,stdout=fp,stderr=fp,start_new_session=True)
+    procs.append(proc);return proc
+def stop(proc):
+    if proc and proc.poll() is None:
+        proc.terminate()
+        try:proc.wait(timeout=7)
+        except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=3)
+def wait(fn,timeout=45):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        try:
+            value=fn()
+            if value:return value
+        except (OSError,urllib.error.URLError):pass
+        time.sleep(.1)
+    raise RuntimeError('isolated readiness timeout')
+def connect(port):
+    with socket.create_connection(('127.0.0.1',port),timeout=.5):return True
+def request(url,body=None,method=None,auth=True):
+    headers={'Accept':'application/json'}
+    if body is not None:headers.update({'Content-Type':'application/json','Origin':base,'Sec-Fetch-Site':'same-origin'})
+    req=urllib.request.Request(url,data=None if body is None else json.dumps(body).encode(),method=method,headers=headers)
+    client=op if auth and op else urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with client.open(req,timeout=12) as res:return res.status,json.load(res)
+    except urllib.error.HTTPError as e:
+        try:return e.code,json.load(e)
+        except:return e.code,{}
+def start():
+    global host,idx,op
+    idx+=1; host=launch([a.node,a.dsh,'--profile','lab','--patch',root/'overlay.yml','--no-open','--host','127.0.0.1','--port',str(hport)],f'host-{idx}.log')
+    try:wait(lambda:host.poll() is None and connect(hport) and connect(vport))
+    except Exception:
+        # avoid showing launch tokens or raw configs
+        raise RuntimeError('isolated host or viewer did not start')
+    op=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def login_ready():
+        try:
+            with op.open(base+'/?token='+token,timeout=3) as response:return response.status==200
+        except urllib.error.HTTPError as e:
+            if e.code in (401,403): return False
+            raise
+    wait(login_ready,timeout=20)
+def lines(name):
+    path=root/name
+    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
+try:
+    for name in ('user-home','workspace','memos-home','home/profiles/lab/node_modules/@memtensor','models-cache'):(root/name).mkdir(parents=True)
+    destination=root/'home/profiles/lab/node_modules/@memtensor/memos-local-plugin'
+    subprocess.run(['python3',str(fixtures/'skill-closure/stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(destination)],check=True,stdout=subprocess.DEVNULL)
+    version=json.loads((destination/'package.json').read_text())['version'];assert version=='2.0.16-beta.1'
+    deps=root/'home/profiles/lab/node_modules'
+    for item in a.dependency_root.iterdir():
+        if item.name.startswith('.') or item.name in ('@memtensor','@deepseek-ai') or item.name.startswith('dsh'):continue
+        (deps/item.name).symlink_to(item.resolve())
+    (deps/'@deepseek-ai').symlink_to(a.dsh.parent.parent.parent)
+    shutil.copytree(a.model_cache/'Xenova',root/'models-cache/Xenova')
+    # Crucial: installed bundle is present in actual profile dependencies, as
+    # native plugin-manager determines installed/source from this manifest.
+    write('home/profiles/lab/package.json',json.dumps({'name':'lab','private':True,'dependencies':{'@memtensor/memos-local-plugin':version},'dsh':{'profile':{'bundles':['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','@memtensor/memos-local-plugin']}}}))
+    write('home/profiles/lab/cordis.yml','[]\n')
+    write('home/profiles/lab/cordis.patch.yml',f"""- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: plain-test
+    model: deepseek-v4.1-flash-plain
+- id: permission
+  name: '@deepseek-ai/dsh-permission-presets'
+  config:
+    presets:
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+    defaultPreset: workspace-write
+- id: memos-local-memory
+  name: '@memtensor/memos-local-plugin/dist/adapters/deepseek-harness/index.js'
+  config:
+    enabled: true
+    profileId: astra-observation-audit
+    home: {root}/memos-home
+    recallEnabled: true
+    captureEnabled: true
+    toolsEnabled: true
+    hostLlmEnabled: false
+    viewerEnabled: true
+    viewerPort: {vport}
+    recallTimeoutMs: 1500
+    contextMaxChars: 6000
+    toolResultMaxChars: 1200
+    failOnStartupError: true
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      plain-test:
+        apiKeyEnv: FIXTURE_MAIN_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:{mport}/v1
+        models:
+          - id: deepseek-v4.1-flash-plain
+            input: [text]
+            contextWindow: 32768
+            maxTokens: 2048
+            reasoningEfforts: false
+""")
+    write('overlay.yml',f"""- insert:
+    - id: dsh-go-bridge
+      name: {bridge}/lib/index.js
+      config:
+        appExecHosts: true
+    - id: memos-audit-driver
+      name: {fixtures}/driver.mjs
+""")
+    write('memos-home/config.yaml',f"""version: 1
+viewer:
+  bindHost: "127.0.0.1"
+embedding:
+  provider: local
+  model: Xenova/all-MiniLM-L6-v2
+  local:
+    remoteHost: "http://127.0.0.1:1"
+    cacheDir: "{root}/models-cache"
+storage:
+  ftsTokenizer: trigram
+llm:
+  provider: openai_compatible
+  endpoint: "{endpoint}"
+  model: "synthetic-independent"
+  apiKey: "__memos_secret__"
+  fallbackToHost: false
+  temperature: 0
+  timeoutMs: 3000
+  maxRetries: 0
+  maxTokens: 2048
+algorithm:
+  lightweightMemory:
+    enabled: true
+  capture:
+    granularity: per_step
+  reward:
+    feedbackWindowSec: 2
+    minContentCharsForCompletion: 0
+hub:
+  enabled: false
+telemetry:
+  enabled: false
+logging:
+  level: error
+""")
+    # Load the actual native companion preset from the exact copied source.
+    # Keep legacy secondary companion memory disabled; MemOS remains one store.
+    overlay=root/'overlay.yml'
+    text=overlay.read_text().replace('        appExecHosts: true','        appExecHosts: true\n        legacyCompanionMemory: false')
+    shared=(bridge/'cordis.patch.yml').read_text().split('    # --- shared rows ---\n')[1]
+    shared=shared.replace('name: dsh-go-bridge/companion/full-context',f'name: {bridge}/lib/companion/full-context.js')
+    overlay.write_text(text+shared)
+    main=launch([a.node,Path(__file__).parent/'growth-model.mjs',f'--port={mport}',f'--out={root}/main.jsonl','--watch-tokens=青蓝色,赤红色'],'mock-main.log')
+    aux=launch([a.node,fixtures/'fullmode-mock-llm.mjs',f'--port={aport}',f'--out={root}/aux.jsonl','--expected-key=synthetic-aux-fixture'],'mock-aux.log')
+    wait(lambda:connect(mport) and connect(aport));start()
+    health=request(viewer+'/api/v1/health')[1]
+    owner=health.get('namespace',{}); profile=owner.get('profileId')
+    check('actual MemOS isolated owner namespace',profile=='astra-observation-audit' and owner.get('agentKind')=='deepseek-harness')
+    # Drive real native Chat/Work turns; no fixture import as a substitute for capture.
+    def traces_for(session):
+        import urllib.parse
+        q=urllib.parse.urlencode(dict(sessionId=session,ownerAgentKind=owner['agentKind'],ownerProfileId=profile,limit=12))
+        result=request(viewer+'/api/v1/traces?'+q)[1]
+        return [r for r in result.get('traces',[]) if r.get('ownerProfileId')==profile]
+    def ask(preset,prompt):
+        old=len(lines('main.jsonl'))
+        status,data=request(base+'/memos-audit/session',{'preset':preset,'cwd':str(root/'workspace'),'prompt':prompt,'timeoutMs':12000})
+        assert status==200 and data.get('ok'),status
+        rows=wait(lambda:traces_for(data['sessionId']),timeout=15)
+        calls=lines('main.jsonl')[old:]
+        return rows,calls
+    def helper(mode,query='纸鸢工艺 配色'):
+        result=subprocess.run([str(a.node),str(Path(__file__).parent/'probe.mjs'),str(bridge/'lib/zy-life/owner-memory.js'),viewer,mode,query],env=env,capture_output=True,text=True,timeout=25,check=True)
+        return json.loads(result.stdout)
+    old,calls=ask('standard','请记住一个合成测试偏好：我的纸鸢工艺配色选青蓝色。')
+    check('native Work captured prior preference',any('青蓝色' in (x.get('userText') or '') for x in old))
+    snap1=helper('probe');check('first native memory fingerprint available',snap1['available'])
+    for i in range(3):check(f'unchanged probe {i+1} stable',helper('probe')['memoryFingerprint']==snap1['memoryFingerprint'])
+    count0=len(lines('aux.jsonl'));helper('probe');check('metadata probe never invokes separate learning model',len(lines('aux.jsonl'))==count0)
+    raw=helper('recall','纸鸢工艺配色青蓝色');check('actual semantic recall returns positively owned native source ID',raw['available'] and raw['count']>0 and raw['hasOld'],raw)
+    corrected,calls=ask('dsh-go-companion','我来更正之前记录的纸鸢工艺配色：青蓝色不用了，现在我明确选择赤红色。')
+    check('native Chat captures actual owner correction',any('赤红色' in (x.get('userText') or '') for x in corrected))
+    snap2=helper('probe');check('native capture changed revision fingerprint',snap2['available'] and snap2['memoryFingerprint']!=snap1['memoryFingerprint'])
+    raw=helper('recall','纸鸢工艺配色 最新赤红色');check('actual native semantic recall contains correction with stable native ID',raw['available'] and raw['hasNew'] and raw['idCount']==raw['count'],raw)
+    stamp=helper('probe')['memoryFingerprint']
+    foreign_id='fixture-foreign-paper-kite'
+    foreign={'id':foreign_id,'ownerAgentKind':'deepseek-harness','ownerProfileId':'other-fixture-owner','episodeId':'ep_foreign','sessionId':'session_foreign','ts':int(time.time()*1000),'turnId':1,'userText':'FOREIGN_OBS_WITNESS 纸鸢工艺配色 温紫色','agentText':'合成外主体记录','summary':'FOREIGN_OBS_WITNESS 纸鸢工艺配色 温紫色','tags':['fixture'],'priority':1,'value':.5}
+    imp_status,imp=request(viewer+'/api/v1/import',{'version':1,'exportedAt':int(time.time()*1000),'traces':[foreign],'policies':[],'worldModels':[],'skills':[]})
+    check('native import has independent foreign profile fixture',imp_status==200 and imp.get('imported')==1)
+    after_foreign=helper('probe');check('foreign native record does not alter owner probe',after_foreign['memoryFingerprint']==stamp)
+    qforeign=helper('recall','FOREIGN_OBS_WITNESS 纸鸢工艺配色 温紫色');check('foreign native record never becomes owner evidence',not qforeign['hasForeign'],qforeign)
+    root_url=base+'/dsh-go/v1/zy'
+    status,data=request(root_url+'/schedule',{'growthModelSelection':{'provider':'plain-test','model':'deepseek-v4.1-flash-plain'},'budget':{'maxModelUnitsPerDay':6}},method='PUT')
+    check('authenticated actual schedule has independent synthetic route',status==200 and data.get('schedule',{}).get('growthModelSelection',{}).get('provider')=='plain-test',{'status':status})
+    before_growth=len([q for q in lines('main.jsonl') if q.get('kind')=='idea'])
+    status,data=request(root_url+'/ideas/generate',{'requestId':'native-declined','intent':'纸鸢工艺配色 最新赤红色'})
+    check('unapproved synthetic route never generates',status==409 and len([q for q in lines('main.jsonl') if q.get('kind')=='idea'])==before_growth,{'status':status})
+    body={'requestId':'native-growth','intent':'纸鸢工艺配色 最新赤红色','authorizePaidModel':True,'authorizeUnknownCost':True,'maxItems':1,'budgetUnits':1}
+    status,data=request(root_url+'/ideas/generate',body)
+    recs=[q for q in lines('main.jsonl') if q.get('kind')=='idea']; details['ideaRequests']=recs
+    check('actual authenticated growth request uses native correction and owner evidence',status==201 and len(recs)==before_growth+1 and recs[-1]['hasNew'] and not recs[-1]['hasForeign'] and recs[-1]['memoryRefCount']>0,{'status':status,'ideas':len(data.get('ideas',[])),'receipt':recs[-1] if recs else {}})
+    ideas=data.get('ideas',[]);check('actual host publishes correction-aware proposal with native reference',len(ideas)==1 and any(e.get('kind')=='memory' and e.get('id','').startswith('mem-') for e in ideas[0].get('evidenceRefs',[])),{'published':len(ideas)})
+    status,replayed=request(root_url+'/ideas/generate',body);check('same request replays without growth model call',status==200 and replayed.get('deduplicated') is True and len([q for q in lines('main.jsonl') if q.get('kind')=='idea'])==len(recs))
+    stop(host);start()
+    after_restart=helper('recall','纸鸢工艺配色 最新赤红色')
+    check('native restart recalls owner correction still',after_restart['available'] and after_restart['hasNew'],after_restart)
+    status,stored=request(root_url+'/ideas');check('native restart reads the same persisted idea',status==200 and any(x.get('id')==ideas[0]['id'] for x in stored.get('items',[])) if ideas else False,{'status':status})
+    status,replay=request(root_url+'/ideas/generate',body)
+    check('idempotent replay after real host restart no new model call',status==200 and replay.get('deduplicated') is True and len([q for q in lines('main.jsonl') if q.get('kind')=='idea'])==len(recs))
+    before_delete=helper('probe')['memoryFingerprint']
+    # A native deletion (only the synthetic correction trace(s)) is visible in the next probe.
+    for r in corrected:
+        request(viewer+'/api/v1/traces/'+r['id'],method='DELETE')
+    last=helper('probe');check('native delete invalidates prior memory fingerprint',last['available'] and last['memoryFingerprint']!=before_delete)
+    check('only loopback synthetic model route used',all(q.get('model')=='synthetic-independent' and q.get('authOk') for q in lines('aux.jsonl')))
+
+finally:
+    for q in reversed(procs):stop(q)
+    a.output.parent.mkdir(parents=True,exist_ok=True)
+    a.output.write_text(json.dumps({'engine':'0.3.0-rc.4','package':'2.0.16-beta.1','syntheticLoopbackOnly':True,'production':False,'checks':checks,'details':details},ensure_ascii=False,indent=2)+'\n')
+    if a.keep_lab: print('LAB '+str(root),flush=True)
+    else:shutil.rmtree(root,ignore_errors=True)
+
+if not all(x['ok'] for x in checks): raise SystemExit(1)

@@ -1818,8 +1818,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   async function generateIdeasInner({ requestId, trigger, intent, seedIdeaId, maxItems, budgetUnits, authorizePaidModel, authorizeUnknownCost, approvalScope, approvedAdditionalUnits, token }) {
     const startedAtMs = now();
     const preRead = await store.read();
-    // Bounded read-only Chat/MemOS input snapshot taken BEFORE preflight/run. The same snapshot
-    // is used by the model prompt, validation refs, and the consumed signal fingerprint.
+    // Bounded Chat snapshot + model-free native owned MemOS revision probe BEFORE preflight.
+    // The production idea engine performs semantic recall only after this run is admitted,
+    // matching the same native revision and keeping the consumed signal fingerprint.
     const probeSeed = seedIdeaId ? (preRead.ideas.find((i) => i.id === seedIdeaId) ?? null) : null;
     const probeGoals = preRead.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({ id: g.id, title: g.title, nextStep: g.nextStep }));
     const inputProbe = await probeIdeaInputs({

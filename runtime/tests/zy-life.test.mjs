@@ -1280,6 +1280,23 @@ test('recent chat context: reads only companion chat, redacts sensitive data, bo
   assert.equal(none.available, false);
 });
 
+test('Chat evidence IDs follow actual messages; recent correction in a second session is not displaced by rank/ordinal',()=>{
+  const dir=tmp(), nowMs=Date.parse('2026-12-29T00:00:00Z');
+  const a='aaaa1111-0000-4000-8000-000000000001',b='aaaa1111-0000-4000-8000-000000000002';
+  const old=Array.from({length:4},(_,i)=>({role:i%2?'assistant':'user',id:`a-${i}`,text:'稳定版 工具链 正式发行 检查清单 版本发布',at:nowMs-50000+i*1000}));
+  writeSession(dir,{id:a,preset:'dsh-go-companion',mtimeMs:nowMs-40000,messages:old});
+  const first=loadRecentChatContext({home:dir,instruction:'稳定版 工具链 正式发行 检查清单',nowMs});
+  const stable=first.items.find(x=>x.messageIdShort==='a-3').evidenceId;
+  const latest=Array.from({length:4},(_,i)=>({role:i%2?'assistant':'user',id:`b-${i}`,text:i===2?'更正：正式发行之外不推荐预览版。':'讨论版本',at:new Date(nowMs-9000+i*1000).toISOString()}));
+  writeSession(dir,{id:b,preset:'dsh-go-companion',mtimeMs:nowMs-5000,messages:latest});
+  const both=loadRecentChatContext({home:dir,instruction:'稳定版 工具链 正式发行 检查清单',nowMs});
+  assert.equal(both.items.find(x=>x.messageIdShort==='a-3').evidenceId,stable);
+  assert(both.items.some(x=>x.text.includes('更正：正式发行之外不推荐预览版')));
+  assert.equal(new Set(both.evidenceIds).size,both.evidenceIds.length);
+  assert(both.memoQuery.includes('更正'));
+  assert(both.items.every(x=>x.at!==null));
+});
+
 test('context awareness in service: recentContext/evidence ids passed to generator; whyCreated may only cite existing evidence ids', async () => {
   const dir = tmp();
   const store = createZyStore({ home: dir, owner: 'owner' });
