@@ -18,6 +18,13 @@ function harness({ agentActive = true, budgetReview = () => true, summary = '已
     const worker = { id: 'worker-1', session: { header: { cwd: '/owner-ws' } }, model: { current: () => ({ provider: 'muse-route', model: 'work-model', reasoningEffort: 'off' }) } };
     const state = { followups: [], receipts: [], budgetReviewCalls: [], seq: 10, agentActive, chatModel: { ...chatModel }, reviewed: [], events: [], chatEvents: [] };
     owner.model = { current: () => state.chatModel };
+    // Standard delegated Work uses the same native plugin notice as the
+    // real rc.4 engine. Original Chat followups remain separate from worker input.
+    worker.followup = message => {
+      assert.equal(message.source.kind,'plugin:dsh-go-bridge');
+      assert.match(message.id,/^muse-.*-p$/);
+      state.workerPrompt=message;
+    };
     const agents = new Map();
     if (agentActive) agents.set('owner', owner);
     const services = {
@@ -37,7 +44,7 @@ function harness({ agentActive = true, budgetReview = () => true, summary = '已
     const ctl = {
       async create() { return { sessionId: worker.id }; },
       async resolveAgent() { return { agent: worker }; },
-      async prompt() { return { accepted: true }; },
+      async prompt() { assert.fail('derived Work must use native plugin input, not owner RPC'); },
       async rename() { return { title: 't', seq: 0 }; },
       async state() { return { cursor: 4, active: false, running: false, queue: [], pendingInput: [] }; },
       async events({ address } = {}) {
@@ -51,7 +58,7 @@ function harness({ agentActive = true, budgetReview = () => true, summary = '已
     const routes = createMuseTaskRoutes(webCtx, deps);
     function completeWorker(resultText = summary, outcome = turnOutcome) {
       state.events = [
-        { seq: 1, type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind: 'user', rpcId: state.promptId }, content: [] }] } },
+        { seq: 1, type: 'agent/inbox/spliced', data: { inserted: [state.workerPrompt] } },
         { seq: 2, type: 'turn/start', data: { turn: 1 } },
         ...(resultText ? [{ seq: 3, type: 'assistant/message', time: 1700000000000, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: resultText }] } } }] : []),
         { seq: 4, type: 'turn/end', data: { turn: 1, reason: outcome === 'completed' ? { kind: 'completed' } : { kind: 'error', error: { message: 'boom' } } } },
@@ -69,6 +76,7 @@ function harness({ agentActive = true, budgetReview = () => true, summary = '已
       const ack = JSON.parse(out);
       const [row] = await routes.index.list();
       state.promptId = row.work.promptRequestId;
+      assert.equal(state.workerPrompt.id,state.promptId);
       void ack;
       const get = async () => { const res = {}; await routes.handle({ method: 'GET', url: `${MUSE_TASKS_PATH}/${row.taskId}`, headers: {} }, res, `${MUSE_TASKS_PATH}/${row.taskId}`, new URL('http://x' + MUSE_TASKS_PATH + '/' + row.taskId)); return res.body.task; };
       return { row, taskId: row.taskId, workerId: worker.id, ack, get, completeWorker };
@@ -340,7 +348,7 @@ test('stateSeq covers native live/terminal/delivery transitions; view timing/per
 
   // Native worker running -> live state transition bumps stateSeq and is persisted.
   h.state.events = [
-    { seq: 1, type: 'agent/inbox/spliced', data: { inserted: [{ source: { kind: 'user', rpcId: (await h.routes.index.list())[0].work.promptRequestId }, content: [] }] } },
+    { seq: 1, type: 'agent/inbox/spliced', data: { inserted: [h.state.workerPrompt] } },
     { seq: 2, type: 'turn/start', data: { turn: 1 } },
   ];
   h.services.sessionController.state = async () => ({ cursor: 2, active: true, running: true, queue: [], pendingInput: [] });

@@ -5,6 +5,7 @@ from pathlib import Path
 p=argparse.ArgumentParser()
 for flag in ('repo','node','dsh','plugin','dependency-root','model-cache','output','lab-parent'): p.add_argument('--'+flag,type=Path,required=True)
 p.add_argument('--keep-lab',action='store_true')
+p.add_argument('--owner-needs',action='store_true',help='stage final native owner-need capture and verify actual semantic source contract')
 p.add_argument('--memory-provenance',action='store_true',help='stage the combined native MemOS provenance patch')
 p.add_argument('--chat-feedback',action='store_true',help='also verify native Chat projection of real existing owner button feedback')
 p.add_argument('--growth-control',action='store_true',help='verify real native Chat five-page control and actual Work/result chain')
@@ -12,6 +13,7 @@ p.add_argument('--owner-budget',action='store_true',help='use the actual unified
 a=p.parse_args()
 if a.owner_budget and not a.growth_control:p.error('--owner-budget requires --growth-control')
 if a.memory_provenance and not a.growth_control:p.error('--memory-provenance requires --growth-control')
+if a.owner_needs and not a.memory_provenance:p.error('--owner-needs requires --memory-provenance')
 repo=a.repo.resolve(); fixtures=repo/'runtime/tests/memos-audit'; bridge=repo/'runtime/bridge/dsh-go-bridge'
 root=Path(tempfile.mkdtemp(prefix='a1-observation-' ,dir=a.lab_parent)); root.chmod(0o700)
 procs=[]; host=None; idx=0; op=None; checks=[]; details={}
@@ -80,7 +82,7 @@ def lines(name):
 try:
     for name in ('user-home','workspace','memos-home','home/profiles/lab/node_modules/@memtensor','models-cache'):(root/name).mkdir(parents=True)
     destination=root/'home/profiles/lab/node_modules/@memtensor/memos-local-plugin'
-    subprocess.run(['python3',str(fixtures/('provenance-closure' if a.memory_provenance else 'skill-closure')/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(destination)],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run(['python3',str(fixtures/('owner-needs-closure' if a.owner_needs else 'provenance-closure' if a.memory_provenance else 'skill-closure')/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(destination)],check=True,stdout=subprocess.DEVNULL)
     version=json.loads((destination/'package.json').read_text())['version'];assert version=='2.0.16-beta.1'
     deps=root/'home/profiles/lab/node_modules'
     for item in a.dependency_root.iterdir():
@@ -506,6 +508,50 @@ logging:
         actual_ids={e.get('messageId') for e in owner_event.get('events',[]) if e.get('type')=='user/message' and e.get('source')=='user' and e.get('text','').startswith('A1P_DURABLE 主人长期偏好：新任务')}
         check('same Work session later genuine direct owner durable statement retains exact original message ID',any('zy:scope:durable' in (r.get('tags') or []) and any('zy:msg:'+i in (r.get('tags') or []) for i in actual_ids if i) for r in owner_same))
 
+    if a.owner_needs:
+        def need_round(text,preset='dsh-go-companion'):
+            before=len([q for q in lines('aux.jsonl') if q.get('op')=='capture.summarize'])
+            ident,rows,res=scoped_turn(preset,text)
+            after=len([q for q in lines('aux.jsonl') if q.get('op')=='capture.summarize'])
+            return ident,rows,res,after-before
+        def need_probe(mode='snapshot',origin=None):
+            cmd=[str(a.node),str(Path(__file__).parent/'owner-needs-probe.mjs'),str(bridge/'lib/zy-life'),viewer,mode]
+            if origin:cmd.append(json.dumps(origin))
+            return json.loads(subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=30,check=True).stdout)
+        _,workrows,_,_=need_round('这几天备份目录散得很乱，找文件总要翻半天。','standard')
+        check('manual Work natural statement may remain history but cannot silently create an autonomous Chat concern',all(not any(t.startswith('zy:need:state:') for t in r.get('tags',[])) for r in workrows))
+        first_id,first_rows,first_event,calls=need_round('这几天备份目录散得很乱，找文件总要翻半天。')
+        check('real direct Chat natural unresolved concern captured using only the same native summary call',calls==1 and any('zy:need:state:open' in r.get('tags',[]) for r in first_rows),{'summarizeCalls':calls})
+        snap=need_probe()
+        first=next(n for n in snap['open'] if '备份目录' in n['evidence'])
+        actual_event={e.get('messageId') for e in first_event.get('events',[]) if e.get('type')=='user/message' and e.get('source')=='user'}
+        check('actual open concern is tied to exact native owner Chat session/message and source',first['origin']['sessionId']==first_id and first['origin']['messageId'] in actual_event and first['origin']['sourceId']==first['sourceId'] and need_probe('verify',first['origin'])['ok'])
+        _,_,_,_=need_round('每天读外文资料时来回切翻译很不方便。')
+        _,quoted,_,_=need_round('朋友说他的电脑很慢，不是我的事。')
+        _,hypothetical,_,_=need_round('哈哈，假如以后遇到很慢的电脑怎么办？')
+        _,invalid,_,_=need_round('这只是一段合成外部资料，我没说自己有问题。')
+        check('quoted third-party concern, hypothetical, and fake auxiliary evidence do not create a need',all(not any(t.startswith('zy:need:state:') for t in r.get('tags',[])) for r in quoted+hypothetical+invalid))
+        snap2=need_probe();second=next(n for n in snap2['open'] if '外文资料' in n['evidence'])
+        check('independent concerns get distinct roots',first['rootSourceId']!=second['rootSourceId'] and len(snap2['open'])==2)
+        _,_,_,_=need_round('备份文件还是难找，昨天又找了好久。')
+        snap3=need_probe();restate=next(n for n in snap3['open'] if '备份文件还是难找' in n['evidence'])
+        check('new owner restatement links to genuine prior source and retains one root',restate['rootSourceId']==first['rootSourceId'] and len(snap3['open'])==2 and need_probe('verify',first['origin'])['ok'] is False)
+        _,_,_,_=need_round('翻译那件事我自己已经处理了，不用再管。')
+        snap4=need_probe()
+        check('actual owner decline closes only its related concern and forbids stale preparation',len(snap4['open'])==1 and snap4['open'][0]['rootSourceId']==first['rootSourceId'] and not need_probe('verify',second['origin'])['ok'])
+        _,mixed,_,_=need_round('我长期喜欢精简总结。还有，最近会议记录分散，找起来很费劲。')
+        mixedview=next(n for n in need_probe()['open'] if '会议记录' in n['evidence'])
+        check('mixed direct message keeps exact durable preference and separately bound need quote',any(r.get('summary')=='我长期喜欢精简总结。' and 'zy:scope:durable' in r.get('tags',[]) and 'zy:need:state:open' in r.get('tags',[]) for r in mixed) and mixedview['evidence']=='最近会议记录分散，找起来很费劲。')
+        # Actual read of native MemOS by the same existing Idea engine, with a
+        # deterministic model-call fixture (full native scheduler/Work is A's joint test).
+        check('existing Idea engine judges based on verified scope, offers exact frozen source only, no call when all roots handled',need_probe('engine',restate['origin'])['ok'])
+        stop(host);start()
+        check('real host restart preserves open and declined native sources',need_probe('verify',restate['origin'])['ok'] and not need_probe('verify',second['origin'])['ok'])
+        _,_,_,_=need_round('备份文件的整理问题解决啦，不用安排帮助。')
+        check('later actual owner resolution prevents stale preparation without deleting history',not need_probe('verify',restate['origin'])['ok'])
+        request(viewer+'/api/v1/traces/'+mixedview['sourceId'],method='DELETE')
+        check('actual native deletion removes the exact remaining active preparation source',not need_probe('verify',mixedview['origin'])['ok'] and need_probe()['open']==[])
+        check('no unresolved need gives zero model calls in proactive-only engine',need_probe('empty-engine')['ok'])
     check('only loopback synthetic model route used',all(q.get('model')=='synthetic-independent' and q.get('authOk') for q in lines('aux.jsonl')))
 
 finally:

@@ -10,7 +10,7 @@
 import {admitGrowthModelCall} from './model-adapter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { redactSensitive, loadRecentChatContext } from './chat-context.js';
-import { probeOwnerMemory, recallOwnerMemory } from './owner-memory.js';
+import { probeOwnerMemory, recallOwnerMemory, readOwnerNeeds } from './owner-memory.js';
 
 export const IDEA_PROPOSAL_TYPES = ['chat', 'work', 'goal', 'goal-adjustment'];
 export const IDEA_FEASIBILITIES = ['ready', 'needs-input', 'needs-permission', 'unavailable'];
@@ -63,6 +63,9 @@ export const IDEA_ENGINE_SYSTEM = [
   '4a. proposalType 与 requiredCapabilities 必须一致：work 提案必须包含 work，文件交付明确声明 files，浏览器任务声明 browser，记忆读取声明 memory。以本轮 capabilities 的实际模式判断：research+standard-native 有原生标准 Work，可提出文件交付或受控浏览器任务；research-only 仅能公开研究并产出文本。不得把当前可用能力一律降级成只读。某项能力缺失或需要额外授权时明确指出，提出具体可交付机会；ready 仅表示已有合法任务路线，不等于已执行或已获主人确认。',
   '4b. 需要 browser 能力时必须在 targetUrls 明确列出材料中出现的真实 http(s) 目标链接（不得编造、不得用裸域名或非 http(s) 链接）；没有可核对的目标链接时不得声称可执行，应把 feasibility 设为 needs-permission 或改写为只读研究。',
   '5. 不强求覆盖所有类别；没有值得占用主人注意力的机会就返回空数组。点子不是执行授权，不得承诺自动执行外发、购买、删除或隐私读取。',
+  '7. 仅当 proactivePreparationEnabled=true 且 ownerNeedSources.open 中有真实尚未解决的主人Chat原话时，才可考虑主动准备。看 history 中较新的已解决/拒绝、已有点子/工作、价值与时机。主人闲聊、单纯抱怨、已有工作、已解决或拒绝、需要额外访问私密/设备操作的事项不自动安排；没有显著帮助就不要提。主动准备不是实施：只读调查、可核验资料、可用计划或隔离草稿，禁止实际改主人设备、发送、购买、删除或披露。',
+  '7b. proactiveOnly=true 表示主人仅开启自主准备，普通动态点子不得代替它。只考虑确切未解决主人线索，产出真实可验收的文本、隔离脚本草稿或完整方案；不值得、不明确、安全范围不足就返回 []，不要凑数、不要真正执行方案。',
+  '7a. 确实值得在后续闲时准备时，只在同一正常 work 提案增加 "proactivePreparation":{"sourceId":"ownerNeedSources.open 中确切 sourceId","decision":"prepare","rationale":"为何此刻有价值且不打扰主人"}；evidenceRefs 同时引用该项的 id (mem-trace-...)。清晰可验证交付物必须可用现有低风险工作能力；不需要额外主人审批的准备，不等于授权正式实施。不要猜测来源、重复同一 rootSourceId 或单凭历史偏好生成准备。',
   '6. 探索类建议可少量保留，但不得为了凑数重复或编造。maxItems 是本轮展示上限；若确有几项独立且有价值的备选，允许最多 candidateLimit 项，按相关性和价值优先排序，便于排除重复或已拒绝的题目。没有合适选题可少于上限或返回空数组。',
 ].join('\n');
 
@@ -404,20 +407,39 @@ export function validateIdeaProposals(rawProposals, { allowedRefs = new Map(), c
       uncertainty * 0.10 - attentionCost * 0.07
     ).toFixed(4));
 
+    // Optional autonomous preparation is admitted only from an actually
+    // supplied OPEN owner source and one independent model judgment. The
+    // host binds source identity, not the model's claimed owner or task IDs.
+    let proactivePreparation=null;
+    if(raw.proactivePreparation!==undefined&&raw.proactivePreparation!==null){
+      const prep=raw.proactivePreparation;
+      const source=evidenceRefs.map(ref=>refs.get(ref.id)).find(ref=>ref?.proactiveNeed?.origin?.sourceId===prep?.sourceId);
+      const origin=source?.proactiveNeed?.origin;
+      const rationale=cleanText(prep?.rationale,240);
+      if(!source||source.kind!=='memory'||source.proactiveNeed.state!=='open'||
+          !origin||!['sourceId','rootSourceId','sessionId','messageId'].every(k=>typeof origin[k]==='string'&&origin[k])||
+          prep?.decision!=='prepare'||rationale.length<8||proposalType!=='work'||feasibility!=='ready'||
+          !requiredCapabilities.includes('work')||requiredCapabilities.some(c=>!['chat','work','web-read','search','memory','files'].includes(c))||
+          !firstStep||score<0.52||expectedBenefit<=attentionCost||uncertainty>0.5){
+        reject(i,'proactive-preparation-unverified');continue;
+      }
+      proactivePreparation={origin:{...origin},state:'suggested',rationale,sourceVersion:source.version,observedAt:source.observedAt};
+    }
     // relatedGoalId must itself be a supplied goal ref (never an invented target).
     let relatedGoalId = null;
     if (typeof raw.relatedGoalId === 'string' && raw.relatedGoalId.trim()) {
       const g = refs.get(raw.relatedGoalId.trim());
       if (g && g.kind === 'goal') relatedGoalId = g.id;
     }
-    const entityKey = primaryEntityOf(evidenceRefs);
-    const opportunityKey = opportunityKeyOf({ proposalType, title, deliverable, evidenceRefs });
+    const entityKey = proactivePreparation?'need:'+proactivePreparation.origin.rootSourceId:primaryEntityOf(evidenceRefs);
+    const opportunityKey = proactivePreparation?sha16('proactive-need|'+proactivePreparation.origin.rootSourceId):opportunityKeyOf({ proposalType, title, deliverable, evidenceRefs });
     if (existingKeys.has(opportunityKey)) { reject(i, 'duplicate-existing'); continue; }
     const candidate = {
       title, description, proposalType, category, topic, topicKey, topicAliases,
       whyNow, whyRelevant, deliverable, firstStep, constraints, requiredCapabilities, capabilityGaps,
       targetUrls, evidenceRefs, entityKey, feasibility, relatedGoalId, opportunityKey,
       score,
+      ...(proactivePreparation?{proactivePreparation}:{}),
       scoreBreakdown: { personalRelevance, expectedBenefit, feasibility: feasibilityScore, timeliness, novelty, goalAlignment, uncertainty, attentionCost },
     };
     const existing = batch.get(opportunityKey);
@@ -570,7 +592,7 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
       instruction = '', intent = '', seedIdea = null, goals = [], tasks = [], feedItems = [],
       recentContext = [], capabilities = [], allowedRefs = {}, existingIdeas = [], feedback = {},
       modelSelection = null, maxItems = 3, trigger = 'manual', nowIso = new Date(now()).toISOString(), signal = null,
-      memoriesQuery = null, inputProbe = null,
+      memoriesQuery = null, inputProbe = null, proactivePreparationEnabled=false, proactiveOnly=false, proactiveExistingRoots=[],
     } = input ?? {};
     const selection = modelSelection && typeof modelSelection.provider === 'string' && typeof modelSelection.model === 'string'
       ? { provider: modelSelection.provider, model: modelSelection.model, ...(typeof modelSelection.reasoningEffort === 'string' ? { reasoningEffort: modelSelection.reasoningEffort } : {}) }
@@ -588,6 +610,16 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
       ...extra,
     });
     try {
+      const needEnabled=trigger==='schedule'&&proactivePreparationEnabled===true;
+      const needs=needEnabled?await readOwnerNeeds({memosUrl,signal}):{available:false,open:[],history:[]};
+      const existingRoots=new Set([...existingIdeas.map(i=>i?.proactivePreparation?.origin?.rootSourceId),
+        ...(Array.isArray(proactiveExistingRoots)?proactiveExistingRoots:[])].filter(Boolean));
+      const activeNeeds=(needs.open??[]).filter(n=>!existingRoots.has(n.rootSourceId));
+      // With the independent proactive-only switch, absence of a grounded
+      // unresolved concern is a zero-model-call NOOP, even on a fresh wake.
+      if(proactiveOnly===true&&!activeNeeds.length)return {proposals:[],memoryRefs:[],allowedRefs:{...allowedRefs},
+        memory:{available:needs.available===true,reason:needs.reason??'no-owner-needs',count:0},
+        budgetUsed:0,calls:0,usage:snapshot(),finishKind:'stop'};
       const memoQuery = memoriesQuery || [instruction, intent, seedIdea?.title ?? '', ...recentContext.filter(c=>c.role==='user').slice(-2).reverse().map((c)=>c.text??'')].filter(Boolean).join(' ').slice(0, 140);
       // Scheduler probe only snapshots revisions. After the owner/quota/single-flight
       // gate admitted this run, recall using that subject and verify the revisions.
@@ -603,8 +635,10 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
               refs: Array.isArray(inputProbe.memory.refs) ? inputProbe.memory.refs.slice(0,4) : [],
             }
           : await recallMemories({memosUrl,query:memoQuery,signal});
+      let needRefs=activeNeeds.map(n=>({id:n.id,kind:'memory',version:n.version,observedAt:n.observedAt,
+        proactiveNeed:{state:'open',origin:n.origin}}));
       const allowed = { ...allowedRefs };
-      for (const ref of mem.refs) allowed[ref.id] = ref;
+      for (const ref of [...mem.refs,...needRefs]) allowed[ref.id] = ref;
       const payload = {
         now: nowIso,
         trigger,
@@ -616,9 +650,13 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
         verifiedFeedEvents: feedItems.slice(0, 8).map((f) => ({ ref: f.id, title: f.title, summary: f.summary, verification: f.verification, feedback:f.feedback ?? null, url:f.url ?? null, eventAt: f.eventAt ?? f.publishedAt ?? null, eventVersion: f.eventVersion ?? 1 })),
         recentChatContext: recentContext.slice(0, 6).map((c) => ({ ref: c.evidenceId, role: c.role, text: c.text, at: c.at ?? null })),
         memories: mem.memories,
+        proactivePreparationEnabled:needEnabled&&needs.available===true,
+        proactiveOnly:proactiveOnly===true,
+        ownerNeedSources:{open:activeNeeds,history:needs.history??[]},
         existingIdeas: existingIdeas.slice(0, 12).map((i) => ({ ref: i.id, title: i.title, status: i.status,
           deliverable:i.deliverable ?? null, firstStep:i.firstStep ?? null, feasibility:i.feasibility ?? null,
-          proposalVersion: i.proposalVersion ?? 1, opportunityKey: i.opportunityKey ?? null })),
+          proposalVersion: i.proposalVersion ?? 1, opportunityKey: i.opportunityKey ?? null,
+          ...(i.proactivePreparation?.origin?{proactivePreparation:{origin:i.proactivePreparation.origin,state:i.proactivePreparation.state}}:{}) })),
         feedback: {
           liked: (feedback.liked ?? []).slice(0, 5),
           discussed: (feedback.discussed ?? []).slice(0, 5),
@@ -662,9 +700,28 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
           mem.refs=[];mem.available=false;mem.reason='memos-signal-changed';
         }
       }
+      // After actual model return, re-read only when it proposed preparation.
+      // A concurrent source deletion/correction is not a new task and needs
+      // no retry/model charge. Executor rechecks independently again.
+      if(proactiveOnly===true)proposals=proposals.filter(p=>p?.proactivePreparation?.decision==='prepare');
+      const selectedPrep=proposals.filter(p=>p?.proactivePreparation!=null);
+      if(selectedPrep.length){
+        const current=await readOwnerNeeds({memosUrl,signal});
+        const open=new Map((current.active??[]).map(n=>[n.sourceId,n]));
+        const acceptedRefs=needRefs.filter(r=>{
+          const latest=open.get(r.proactiveNeed.origin.sourceId);
+          return current.available&&latest&&latest.version===r.version&&
+            JSON.stringify(latest.origin)===JSON.stringify(r.proactiveNeed.origin);
+        });
+        const valid=new Set(acceptedRefs.map(r=>r.proactiveNeed.origin.sourceId));
+        const rejected=new Set(needRefs.filter(r=>!valid.has(r.proactiveNeed.origin.sourceId)).map(r=>r.id));
+        for(const id of rejected)delete allowed[id];
+        needRefs=acceptedRefs;
+        proposals=proposals.filter(p=>p?.proactivePreparation==null||valid.has(p.proactivePreparation?.sourceId));
+      }
       return {
         proposals,
-        memoryRefs: mem.refs,
+        memoryRefs: [...mem.refs,...needRefs],
         allowedRefs: allowed,
         memory: { available: mem.available, reason: mem.reason, count: mem.memories.length },
         budgetUsed: Math.max(1, state.calls),
