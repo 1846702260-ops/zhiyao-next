@@ -62,8 +62,14 @@ jobs:
           ls /usr/local/Cellar 2>/dev/null | head -50 || true
           echo '--- brew list llvm-related ---'
           brew list --versions 2>/dev/null | grep -Ei 'llvm|lld|cmake|ninja' || true
-          echo '--- brew formula llvm@20 ---'
-          HOMEBREW_NO_AUTO_UPDATE=1 brew info --json=v2 llvm@20 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); f=d["formulae"][0]; print(f["name"], f["versions"]["stable"], list(f["bottle"]["stable"]["files"].keys()))' 2>/dev/null || true
+          echo '--- rust-lld version ---'
+          "$HOME/.rustup/toolchains/stable-x86_64-apple-darwin/lib/rustlib/x86_64-apple-darwin/bin/rust-lld" --version 2>&1 | head -5 || true
+          "$HOME/.rustup/toolchains/stable-x86_64-apple-darwin/lib/rustlib/x86_64-apple-darwin/bin/gcc-ld/ld.lld" --version 2>&1 | head -5 || true
+          echo '--- llvm@22 info ---'
+          /usr/local/opt/llvm@22/bin/clang --version 2>&1 | head -4 || true
+          ls -la /usr/local/opt/llvm@22/bin 2>/dev/null | grep -Ei 'lld|ld' | head -20 || true
+          echo '--- rustc verbose ---'
+          rustc --version --verbose 2>&1 | head -10 || true
   archive:
     name: archive
     if: ${{ !inputs.probe_only }}
