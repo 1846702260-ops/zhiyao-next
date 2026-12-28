@@ -494,6 +494,10 @@ export function apply(ctx, config) {
     return {managed:true,grantId:row.budgetGrant.id,purpose:row.budgetGrant.purpose,promptRequestId:row.work.promptRequestId,
       requestId:row.requestId,selection:row.selection,terminal:row.phase==='submit_failed'||['completed','failed'].includes(row.lastStatus)};
   });
+  // Exact native review notices refer to the same existing task index; the
+  // budget hook rechecks the actual Chat model when a real request is sent.
+  ctx.provide('zyResearchBudgetReviewLookup',async(sessionId,reviewIds)=>
+    await currentTasks?.index?.byBudgetReviews?.(sessionId,reviewIds)??[]);
   ctx.inject(['tools'],scope=>includeBrowser(scope,()=>currentTasks));
   ctx.inject(['tools'],scope=>includeVerification(scope,()=>currentTasks));
   // Only an in-memory mark on the exact native session can stop a plan.

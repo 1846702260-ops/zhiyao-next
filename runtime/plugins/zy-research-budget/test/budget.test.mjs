@@ -87,9 +87,8 @@ test('separate purposes; call admission caps, duplicate call denial, rollover, r
   assert.equal(restarted.snapshot().grants.find(g=>g.purpose==='work-fallback').callsToday,1);
   f.setNow(f.now()-day);assert.equal(restarted.authorizeCall({...opt,callId:'rollback'}),false);
 });
-test('revoked and expired grants are not routes, reservations or calls; no ambiguous effort grants',async t=>{
+test('revoked and expired grants are not routes, reservations or calls',async t=>{
   const f=fixture(t),b=f.start();await grant(b,'work-fallback',{expiresInDays:1});
-  await assert.rejects(grant(b,'work-fallback',{selection:{...alternative,reasoningEffort:'high'}}),{code:'invalid'});
   const snap=b.snapshot();await b.update({revision:snap.revision,action:'revoke',grantId:snap.grants[0].id});
   assert.equal(b.authorizeCall({selection:alternative,purpose:'work-fallback'}),false);
   assert.equal(b.reserve('deny',{selection:alternative,purpose:'work-fallback'}).code,'route-revoked');
@@ -244,4 +243,118 @@ test('hook records actual daily cap, expired grant and STOP before any upstream 
     await assert.rejects(invoke(),{code:'model-budget-denied'});
     assert.equal(b.denial(x.requestId,x.sessionId).code,code);assert.equal(sent,code==='daily-limit'?1:0);
   }
+});
+
+const reviewId=n=>'zy-review-00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const reviewRow=(n,purpose='growth',selection=alternative)=>({reviewId:reviewId(n),requestId:'review-request-'+n,taskId:'review-task-'+n,selection,purpose});
+const preflight=(b,row,sessionId=agent.id)=>b.review(row.taskId,row.selection,{purpose:row.purpose,requestId:row.requestId,reviewId:row.reviewId,sessionId});
+const noticeClaim=(h,row,turn=1,source={kind:'plugin:dsh-go-bridge',plugin:'dsh-go-bridge',form:'notice'})=>h.emit('agent/inbox/claimed',{agent,message:{id:row.reviewId,source},turn});
+const reviewLookup=(h,rows)=>h.provide('zyResearchBudgetReviewLookup',(id,ids)=>id===agent.id?rows.filter(row=>ids.includes(row.reviewId)):[]);
+const reviewInvoke=(h,opts=options)=>stream(h.emit('llm/stream',opts,fakeNext));
+
+test('native review pre-admission is scoped and idempotent across restart, no physical charge',async t=>{
+  const f=fixture(t),b=f.start(),row=reviewRow(1);
+  assert.equal(b.nativeReviewBudget,true);
+  await grant(b,'work-fallback');assert.equal(preflight(b,row),false);assert.equal(preflight(b,{...row,purpose:'work-fallback'}),false);
+  await grant(b,'growth');assert.equal(preflight(b,row),true);assert.equal(preflight(b,row),true);
+  assert.equal(preflight(b,{...row,taskId:'other'}),false);assert.equal(preflight(b,row,'wrong-session'),false);
+  assert.equal(preflight(f.start(),row),true);assert.equal(f.read().reviewsTotal,1);
+  assert.equal(b.snapshot().grants.find(g=>g.purpose==='growth').callsToday,0);
+  assert.equal(b.snapshot().capacity.reviewAdmissionsUsed,1);assert.equal(b.review(row.taskId,alternative),false);
+  assert.equal(b.review(row.taskId,original),true);assert.equal(f.read().reviewsTotal,2);
+});
+test('coalesced native growth notices consume one physical call per stream, not per task',async t=>{
+  const f=fixture(t),h=hooks(),b=apply(h,{env:f.env,now:f.now}),a=reviewRow(1),c=reviewRow(2);
+  await grant(b,'growth');assert.equal(preflight(b,a),true);assert.equal(preflight(b,c),true);
+  reviewLookup(h,[c,a]);noticeClaim(h,c);noticeClaim(h,a);noticeClaim(h,a);
+  assert.equal(b.snapshot().grants[0].callsToday,0);
+  assert.deepEqual(await reviewInvoke(h),['provider-called']);
+  assert.deepEqual(await reviewInvoke(h),['provider-called']);
+  await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'});
+  assert.equal(b.snapshot().grants[0].callsToday,2);assert.equal(b.snapshot().totals.reviewsTotal,2);
+  assert.equal(b.binding(agent.id),null);
+});
+test('coalesced distinct purposes must all be approved; stable first notice consumes one call',async t=>{
+  const f=fixture(t),h=hooks(),b=apply(h,{env:f.env,now:f.now}),a=reviewRow(1,'growth'),c=reviewRow(2,'work');
+  await grant(b,'growth');await grant(b,'work');
+  assert.equal(preflight(b,a),true);assert.equal(preflight(b,c),true);
+  reviewLookup(h,[c,a]);noticeClaim(h,c);noticeClaim(h,a);
+  assert.deepEqual(await reviewInvoke(h),['provider-called']);
+  assert.deepEqual(b.snapshot().grants.map(g=>[g.purpose,g.callsToday]),[['growth',1],['work',0]]);
+  await b.update({revision:b.snapshot().revision,action:'revoke',grantId:b.snapshot().grants.find(g=>g.purpose==='work').id});
+  await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'});
+  assert.equal(b.snapshot().grants[0].callsToday,1);
+});
+test('missing, partial, forged, changed model or invalid source cannot send an automatic review',async t=>{
+  const f=fixture(t),h=hooks(),b=apply(h,{env:f.env,now:f.now}),a=reviewRow(1),c=reviewRow(2);
+  await grant(b,'growth');assert.equal(preflight(b,a),true);
+  noticeClaim(h,a);
+  await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'}); // lookup missing
+  reviewLookup(h,[]);await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'});
+  reviewLookup(h,[{...a,requestId:'forged'}]);await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'});
+  reviewLookup(h,[a]);await assert.rejects(reviewInvoke(h,{...options,reasoningEffort:'high'}),{code:'model-budget-denied'});
+  noticeClaim(h,c);reviewLookup(h,[a,c]);await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'}); // c was never admitted
+  h.emit('session/event',agent.session,{type:'turn/end',data:{turn:1}});
+  noticeClaim(h,a,2,{kind:'plugin:dsh-go-bridge',plugin:'dsh-go-bridge',form:'tool'});
+  await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'});
+  h.emit('session/event',agent.session,{type:'turn/end',data:{turn:2}});
+  noticeClaim(h,a,3);reviewLookup(h,[a]);await assert.rejects(reviewInvoke(h,{...options,model:'switched'}),{code:'model-budget-denied'});
+  assert.equal(b.snapshot().grants[0].callsToday,0);
+});
+test('review rechecks STOP, expiry and grant revocation at actual stream iteration',async t=>{
+  for(const reason of ['STOP','expire','revoke']){
+    const f=fixture(t),h=hooks(),b=apply(h,{env:f.env,now:f.now}),a=reviewRow(1);
+    await grant(b,'growth',{expiresInDays:1});assert.equal(preflight(b,a),true);reviewLookup(h,[a]);noticeClaim(h,a);
+    const pending=h.emit('llm/stream',options,fakeNext);
+    if(reason==='STOP')f.stop();else if(reason==='expire')f.advance(day);
+    else await b.update({revision:b.snapshot().revision,action:'revoke',grantId:b.snapshot().grants[0].id});
+    await assert.rejects(stream(pending),{code:'model-budget-denied'});assert.equal(b.snapshot().grants[0].callsToday,0);
+  }
+});
+test('ordinary owner Chat and real mixed owner turn do not inherit revoked automatic review budget',async t=>{
+  const f=fixture(t),h=hooks(),b=apply(h,{env:f.env,now:f.now}),a=reviewRow(1);
+  await grant(b,'growth');assert.equal(preflight(b,a),true);noticeClaim(h,a);reviewLookup(h,[a]);
+  await b.update({revision:b.snapshot().revision,action:'revoke',grantId:b.snapshot().grants[0].id});
+  await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'});
+  h.emit('agent/inbox/claimed',{agent,message:user('muse-1234567890123456789012-p'),turn:1});
+  await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'});
+  h.emit('agent/inbox/claimed',{agent,message:user('real-owner-message'),turn:1});
+  assert.deepEqual(await reviewInvoke(h),['provider-called']);assert.equal(b.snapshot().grants[0].callsToday,0);
+  h.emit('session/event',agent.session,{type:'turn/end',data:{turn:1}});
+  h.emit('agent/inbox/claimed',{agent,message:{...user('manual-next'),content:[{text:a.reviewId}]},turn:2});
+  assert.deepEqual(await reviewInvoke(h),['provider-called']);assert.equal(b.snapshot().grants[0].callsToday,0);
+});
+test('legacy formula review may adjust known effort on exact legacy model, not switch model or unapproved effort',async t=>{
+  const f=fixture(t),h=hooks(),b=apply(h,{env:f.env,now:f.now}),a=reviewRow(1,'work',original);
+  assert.equal(preflight(b,a),true);noticeClaim(h,a);reviewLookup(h,[a]);
+  const legacyOptions={sessionId:agent.id,...original,reasoningEffort:'high'};
+  assert.deepEqual(await reviewInvoke(h,legacyOptions),['provider-called']);
+  await assert.rejects(reviewInvoke(h,{...legacyOptions,reasoningEffort:'unexpected'}),{code:'model-budget-denied'});
+  await assert.rejects(reviewInvoke(h,{...legacyOptions,model:'different'}),{code:'model-budget-denied'});
+  f.stop();await assert.rejects(reviewInvoke(h,legacyOptions),{code:'model-budget-denied'});
+  assert.equal(b.snapshot().totals.reviewsTotal,1);assert.equal(b.snapshot().capacity.callAdmissionsUsed,0);
+});
+test('old v2 ledger migration leaves no authority for an unadmitted native review after restart',async t=>{
+  const f=fixture(t),b=f.start(),a=reviewRow(1);
+  await grant(b,'growth');const old=f.read();delete old.reviewAdmissions;f.seed(old);
+  const h=hooks(),restored=apply(h,{env:f.env,now:f.now});noticeClaim(h,a);reviewLookup(h,[a]);
+  await assert.rejects(reviewInvoke(h),{code:'model-budget-denied'});
+  assert.equal(preflight(restored,a),true);assert.deepEqual(await reviewInvoke(h),['provider-called']);
+  assert.equal(restored.snapshot().grants[0].callsToday,1);
+});
+
+
+test('multiple independently authorized efforts for one model and purpose have separate counters and revocation',async t=>{
+  const f=fixture(t),b=f.start(),high={...alternative,reasoningEffort:'high'};
+  await grant(b,'work',{maxCallsPerDay:1});await grant(b,'work',{selection:high,maxCallsPerDay:2});
+  const routes=b.routes('task',{purpose:'work'});
+  assert.deepEqual(routes.slice(1).map(r=>r.efforts),[['low'],['high']]);
+  assert.equal(b.isAuthorized(alternative,{purpose:'work'}),true);assert.equal(b.isAuthorized(high,{purpose:'work'}),true);
+  assert.equal(b.authorizeCall({selection:alternative,purpose:'work',callId:'low-one'}),true);
+  assert.equal(b.authorizeCall({selection:alternative,purpose:'work',callId:'low-two'}),false);
+  assert.equal(b.authorizeCall({selection:high,purpose:'work',callId:'high-one'}),true);
+  await b.update({revision:b.snapshot().revision,action:'revoke',grantId:b.snapshot().grants.find(g=>g.selection.reasoningEffort==='low').id});
+  assert.equal(b.isAuthorized(alternative,{purpose:'work'}),false);assert.equal(b.isAuthorized(high,{purpose:'work'}),true);
+  assert.equal(b.authorizeCall({selection:high,purpose:'work',callId:'high-two'}),true);
+  assert.deepEqual(f.start().snapshot().grants.map(g=>[g.selection.reasoningEffort,g.callsToday,g.status]),[['low',1,'revoked'],['high',2,'approved']]);
 });

@@ -14,7 +14,7 @@ import {reviewReply} from './companion/control-work.js';
 //   POST /dsh-go/v1/muse/tasks            提交（幂等：requestId + chat 作用域）
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
-import {selectAnalysis,applyApprovedSelection,routeAllowsSelection} from './companion/control-model.js';
+import {selectAnalysis,applyApprovedSelection,routeAllowsSelection,canonicalDispatchSelection,dispatchRoute,resolveDispatchSelection} from './companion/control-model.js';
 import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {bindRecoveryAuthorization,nativeFailureProof,ownerProof,alternativeSelections,recoveryRequestId} from './companion/control-recovery.js';
@@ -91,6 +91,7 @@ export function parseSubmitRequest(body) {
   const fail = (message, field) => ({ ok: false, error: { code: 'muse/invalid-request', message, field } });
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return fail('请求体必须是 JSON 对象');
   if (body.v !== undefined && body.v !== 1) return fail('v 只支持 1', 'v');
+  if (Object.hasOwn(body,'dispatchSelection')) return fail('模型自主选路仅允许原生 Chat 内部请求', 'dispatchSelection');
   const { requestId, chat, goal, title, work } = body;
   if (typeof requestId !== 'string' || !ID.test(requestId)) {
     return fail('requestId 需为 8–128 位 [A-Za-z0-9_-] 的幂等键', 'requestId');
@@ -165,7 +166,13 @@ function replayedScheduleDelivery(rows,input){
 }
 const scheduledReplay=()=>JSON.stringify({ok:false,kind:'schedule_occurrence_already_admitted',message:'同一原生定时任务发生已受理，保留原执行结果，不重复派活。'});
 
-function requestConflict(existing, input) {
+function requestConflict(existing, input, mode) {
+  if (input.dispatchSelection !== undefined || existing.dispatchSelection !== undefined) {
+    if (input.taskModel||input.recoveryParent||mode==='research'&&!existing.research||mode==='standard'&&!existing.standardWork) return true;
+    try {
+      if (JSON.stringify(canonicalDispatchSelection(input.dispatchSelection)) !== JSON.stringify(canonicalDispatchSelection(existing.dispatchSelection))) return true;
+    } catch {return true;}
+  }
   if (typeof existing.goal === 'string' && typeof input.goal === 'string' && existing.goal !== input.goal)
     return true;
   if (typeof input.requestHash !== 'string') return false;
@@ -428,6 +435,15 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
       const found=doc.tasks.find(task=>task.work?.sessionId===sessionId&&task.budgetGrant);
       return found===undefined?undefined:structuredClone(found);
     },
+    async byBudgetReviews(sessionId,reviewIds) {
+      const doc=await ensure(), ids=new Set(reviewIds);
+      return doc.tasks.filter(t=>t.chat?.sessionId===sessionId&&ids.has(t.reviewId)&&
+        t.reviewMode==='model'&&['pending','queued','unconfirmed'].includes(t.review)&&
+        t.reviewBudget?.reviewId===t.reviewId).map(t=>structuredClone({
+          reviewId:t.reviewId,requestId:t.requestId,taskId:t.taskId,
+          selection:t.reviewBudget.selection,purpose:t.reviewBudget.purpose,
+        }));
+    },
     /** 串行化写入：fn 拿到最新文档的可变副本，返回值随之写回。 */
     mutate(fn) {
       const run = chain.then(async () => {
@@ -647,6 +663,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         const {agent} = await controller().resolveAgent(entry.work.sessionId);
         if (webCtx.get('agentPresets')?.presetForSession(agent.session)!=='zy-analysis')
           throw Error('Restricted preset unavailable');
+        if(entry.dispatchSelection&&JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))throw Error('Work model changed before submission');
         agent.followup({...notice(entry.goal),id:entry.work.promptRequestId});
         accepted = {accepted:true};
       } else accepted = await controller().prompt({
@@ -874,8 +891,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   function routeCoversSelection(routes, selection) {
-    const route = (Array.isArray(routes) ? routes : []).find((r) => r && r.provider === selection.provider &&
-      r.model === selection.model && (r.free === true || r.meteredGrant === true) && Array.isArray(r.efforts));
+    const route = (Array.isArray(routes) ? routes : []).find(r=>routeAllowsSelection(r,selection));
     if (!route) {
       throw new MuseTaskError(409, 'muse/model-not-authorized', '后台模型不在已授权路线中（或授权已撤销），未发起请求');
     }
@@ -883,6 +899,23 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       throw new MuseTaskError(409, 'muse/model-not-authorized', '所选推理强度未获授权，未发起请求');
     }
     return route;
+  }
+
+  async function validateDispatch(input) {
+    if(input.dispatchSelection===undefined)return null;
+    const owner=webCtx.get('agents')?.get(input.chat?.sessionId);
+    if(input.signal?.aborted||!owner||owner.id!==input.chat?.sessionId||!webCtx.get('zyControlPolicy')?.enabled||
+      webCtx.get('agentPresets')?.presetForSession(owner.session)!=='dsh-go-companion')throw new MuseTaskError(403,'muse/model-not-authorized','仅原生 Chat 可使用自主工作选模。');
+    if(input.taskModel||input.recoveryParent)throw new MuseTaskError(409,'muse/model-selection-conflict','首次自主选模不能混用成长快照或恢复路线。');
+    let selection;
+    try{selection=canonicalDispatchSelection(input.dispatchSelection);}
+    catch{throw new MuseTaskError(400,'muse/model-selection-invalid','自主选模格式无效，未发起请求。');}
+    const routes=await approvedRoutesForTask(input.requestId,{purpose:'work'});
+    try{
+      selection=await resolveDispatchSelection(webCtx.get('llm'),routes,selection);
+      if(dispatchRoute(routes,selection)?.grantId&&typeof webCtx.get('zyResearchBudget')?.bindSession!=='function')throw Error('Native grant binding unavailable');
+    }catch{throw new MuseTaskError(409,'muse/model-not-authorized','所选工作模型或推理档位未经当前用途授权、不可用或已撤销，未发起请求。');}
+    return {selection,routes,owner};
   }
 
   async function assertSnapshotCapacity(snapshotInfo, key) {
@@ -981,8 +1014,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const intentInfo = input.intent ? sanitizeIntent(input.intent) : null;
     const snapshotInfo = taskModelSnapshotOf(input);
     const recovery=input.recoveryParent; // internal trusted recovery admission only
-    let routes = null;
-    let plannedSelection = null;
+    const dispatch=await validateDispatch(input);
+    let routes = dispatch?.routes??null;
+    let plannedSelection = dispatch?.selection??null;
     if ((input.research || input.standardWork) && snapshotInfo) {
       // Validate the trusted growth snapshot BEFORE creating a Work session or any model request.
       routes = await approvedRoutesForTask(input.requestId,{purpose:'growth'});
@@ -992,12 +1026,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     if(recovery){
       routes=await approvedRoutesForTask(input.requestId,{purpose:'work-fallback',parentRequestId:recovery.parentRequestId});
-      routeCoversSelection(routes,recovery.selection);
+      if(!dispatchRoute(routes,recovery.selection))throw new MuseTaskError(409,'muse/model-not-authorized','原工作备选模型或档位授权已撤销。');
       plannedSelection={...recovery.selection};
     }
     const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research, input.standardWork);
     let selection;
-    if (input.research && (snapshotInfo||recovery)) {
+    if (input.research && (snapshotInfo||recovery||dispatch)) {
       // Native per-task config: select the approved growth model on THIS Work session's agent.
       // Never changes the host default here; no fallback to selectAnalysis or another provider.
       const {agent} = await controller().resolveAgent(workSessionId);
@@ -1005,9 +1039,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         throw new MuseTaskError(409, 'muse/model-unavailable', '受限工作预设不可用，未发起请求');
       }
       try {
-        selection = await applyApprovedSelection(agent, routes, plannedSelection);
+        selection = await applyApprovedSelection(agent, routes, plannedSelection,{exact:!!dispatch||!!recovery});
       } catch (error) {
-        throw new MuseTaskError(409, 'muse/model-not-authorized', `后台模型不可用或未获授权：${summarize(error?.message ?? error)}`);
+        throw new MuseTaskError(409, 'muse/model-not-authorized', dispatch?'所选工作模型不可用或授权已撤回，未提交工作。':`后台模型不可用或未获授权：${summarize(error?.message ?? error)}`);
       }
     } else if (input.research && webCtx.get('zyControlPolicy')?.enabled) {
       const {agent} = await controller().resolveAgent(workSessionId);
@@ -1021,13 +1055,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if (webCtx.get('agentPresets').presetForSession(agent.session)!=='standard') throw Error('standard unavailable');
       permission=nativePolicy(agent.session);
       if(recovery&&permission!==recovery.permission)throw new MuseTaskError(409,'muse/recovery-permission-changed','原工作权限已改变，未启动备选工作。');
-      if (snapshotInfo||recovery) {
+      if (snapshotInfo||recovery||dispatch) {
         // Trusted per-task growth snapshot: apply on THIS standard Work session only (never the
         // host default or the original Chat selection). Route coverage/capacity already checked.
         try {
-          selection = await applyApprovedSelection(agent, routes, plannedSelection);
+          selection = await applyApprovedSelection(agent, routes, plannedSelection,{exact:!!dispatch||!!recovery});
         } catch (error) {
-          throw new MuseTaskError(409, 'muse/model-not-authorized', `后台模型不可用或未获授权：${summarize(error?.message ?? error)}`);
+          throw new MuseTaskError(409, 'muse/model-not-authorized', dispatch?'所选工作模型不可用或授权已撤回，未提交工作。':`后台模型不可用或未获授权：${summarize(error?.message ?? error)}`);
         }
       } else {
         selection=agent.model.current();
@@ -1046,7 +1080,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     let budgetGrant=null;
     if((input.standardWork||input.research)&&selection&&typeof taskBudget?.bindSession==='function'){
       const current=await taskBudget.routes(input.requestId,budgetContext);
-      const route=current?.find(r=>routeAllowsSelection(r,selection));
+      const route=dispatch?dispatchRoute(current,selection):current?.find(r=>routeAllowsSelection(r,selection));
+      if(dispatch&&!route)throw new MuseTaskError(409,'muse/model-not-authorized','所选工作模型授权已撤回，未提交工作。');
       if(route?.grantId)budgetGrant={id:route.grantId,purpose:budgetPurpose,promptRequestId};
     }
     const timestamp = now();
@@ -1064,6 +1099,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       key,
       requestId: input.requestId,
       ...(typeof input.requestHash === 'string' ? { requestHash: input.requestHash } : {}),
+      ...(dispatch?{dispatchSelection:dispatch.selection}:{}),
       chat: input.chat,
       ...(input.research ? {research: true, selection, ...(snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {})} : {}),
       ...(input.standardWork && snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {}),
@@ -1100,9 +1136,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       // 新建的 Work 会话用任务短标题命名，便于在 Work 列表辨认；命名失败不影响执行。
       try { await controller().rename({ sessionId: workSessionId, title: entry.title }); } catch { /* ignore */ }
     }
-    if ((input.standardWork || recovery) && (input.signal?.aborted || webCtx.get('agents')?.get(input.chat.sessionId)!==input.owner) || recovery&&!(await recovery.stillAuthorized())) {
+    if ((input.standardWork || recovery) && (input.signal?.aborted || webCtx.get('agents')?.get(input.chat.sessionId)!==input.owner) ||
+        recovery&&!(await recovery.stillAuthorized()) ||
+        dispatch&&(input.signal?.aborted||!webCtx.get('zyControlPolicy')?.enabled||webCtx.get('agents')?.get(input.chat.sessionId)!==dispatch.owner)) {
       await index.mutate(doc=>{const t=doc.tasks.find(t=>t.key===key); if(t){t.phase='submit_failed'; bumpStateSeq(t);}});
       if(recovery)throw new MuseTaskError(409,'muse/recovery-cancelled','主人授权或原任务已变，未提交备选。');
+      if(dispatch)throw new MuseTaskError(409,'muse/model-not-authorized','原 Chat 或当前授权已变化，未提交工作。');
       throw Error('cancelled');
     }
     if((input.standardWork||input.research)&&typeof taskBudget?.bindSession==='function'){
@@ -1160,6 +1199,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const task = (async () => {
       const existing = await index.get(key);
       if (existing !== undefined) {
+        if (existing.dispatchSelection!==undefined) throw new MuseTaskError(409,'muse/request-conflict','该原生受控任务须由原 Chat 查询，不允许 HTTP 重放。');
         if (existing.goal !== input.goal || existing.chat.sessionId !== input.chat.sessionId) {
           throw new MuseTaskError(409, 'muse/request-conflict', '同一 requestId 已用于不同的任务内容或 Chat 会话');
         }
@@ -1271,7 +1311,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const rows=await index.list();
       const existing=rows.find(r=>r.key===key);
       if (existing) {
-        if (requestConflict(existing, input))
+        if (requestConflict(existing, input,'standard'))
           return JSON.stringify({ok:false,code:'muse/request-conflict',kind:'request_conflict',message:'同一子任务标识已用于不同内容，未重复执行。'});
         const state=await liveView(existing);
         return JSON.stringify({
@@ -1285,6 +1325,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         });
       }
       if(replayedScheduleDelivery(rows,input))return scheduledReplay();
+      const dispatch=await validateDispatch(input);
       if (input.taskModel) {
         // Trusted in-process growth snapshot: validate BEFORE busy-check, reserve or task creation.
         try {
@@ -1299,7 +1340,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
       const cwd=owner.session.header?.cwd;
       if (!cwd || webCtx.get('agents')?.get(input.chat.sessionId)!==owner) return '原 Chat 工作区不可用，未提交。';
-      if (signal.aborted || await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:{})})!==true || signal.aborted)
+      if (signal.aborted || await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(dispatch?{selection:dispatch.selection}:input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:{})})!==true || signal.aborted)
         return '未获可用预算或已取消，未提交。';
       const {entry}=await submitNew({...input,work:{cwd},standardWork:true,signal,owner},key);
       const acceptedRow = (await index.byId(entry.taskId)) ?? entry;
@@ -1324,27 +1365,37 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   async function research(input, reserve) {
     return serialAdmission(async () => {
       const key = idemKey(input.chat, input.requestId);
+      const entries = await index.list();
+      const existing = entries.find(row => row.key === key);
+      if (existing) {
+        if (requestConflict(existing, input,'research'))
+          return JSON.stringify({ok:false,code:'muse/request-conflict',kind:'request_conflict',message:'同一子任务标识已用于不同内容，未重复执行。'});
+        if(existing.dispatchSelection){
+          const state=await liveView(existing);
+          return JSON.stringify({ok:true,taskId:existing.taskId,sessionId:existing.work.sessionId,workSessionId:existing.work.sessionId,status:state.status,duplicate:true});
+        }
+        return '已收到该任务，不重复执行。';
+      }
+      if(replayedScheduleDelivery(entries,input))return scheduledReplay();
+      let dispatch;
+      try{dispatch=await validateDispatch(input);}
+      catch(error){if(error instanceof MuseTaskError)return JSON.stringify({ok:false,code:error.code,message:error.message});throw error;}
       if (input.taskModel) {
-        // Trusted in-process growth snapshot: reject clearly before any admission reserve or model request.
         const snapshotInfo = taskModelSnapshotOf(input);
         const routes = await approvedRoutesForTask(input.requestId,{purpose:'growth'});
         routeCoversSelection(routes, snapshotInfo.snap.selection);
         await assertSnapshotCapacity(snapshotInfo, key);
       }
-      const entries = await index.list();
-      const existing = entries.find(row => row.key === key);
-      if (existing) {
-        if (requestConflict(existing, input))
-          return JSON.stringify({ok:false,code:'muse/request-conflict',kind:'request_conflict',message:'同一子任务标识已用于不同内容，未重复执行。'});
-        return '已收到该任务，不重复执行。';
-      }
-      if(replayedScheduleDelivery(entries,input))return scheduledReplay();
-      const admitted = await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:{})});
+      if(dispatch&&input.signal?.aborted)return JSON.stringify({ok:false,code:'muse/cancelled',message:'已取消，未提交。'});
+      const admitted = await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(dispatch?{selection:dispatch.selection}:input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:{})});
       if (admitted !== true) {
+        if(dispatch)return JSON.stringify({ok:false,code:'muse/model-not-authorized',message:'所选工作模型未获当前预算，未委派。'});
         return (admitted && typeof admitted === 'object' && typeof admitted.reason === 'string')
           ? admitted.reason : '没有可用额度，未委派。';
       }
-      await submitNew({...input, work: {}, research: true}, key);
+      try{const {entry}=await submitNew({...input, work: {}, research: true}, key);
+        if(dispatch)return JSON.stringify({ok:true,taskId:entry.taskId,sessionId:entry.work.sessionId,workSessionId:entry.work.sessionId,status:'accepted'});}
+      catch(error){if(dispatch&&error instanceof MuseTaskError)return JSON.stringify({ok:false,code:error.code,message:error.message});throw error;}
       return '已开始后台分析，可以继续聊天。';
     });
   }
@@ -1380,7 +1431,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(!parent||parent.chat.sessionId!==input.chatSessionId||!input.reviewIds.includes(parent.reviewId)||
          !['pending','queued','unconfirmed'].includes(parent.review)||!parent.recoveryOffer||parent.recoveryParentTaskId)
         return recoveryResult('recovery_not_authorized','本次原生复核未获得该任务备选授权。');
-      const requested=input.selection;
+      let requested;try{requested=canonicalDispatchSelection(input.selection);}catch{return recoveryResult('recovery_route_not_authorized','所选备选模型或档位格式无效。');}
       const owner=webCtx.get('agents')?.get(input.chatSessionId);
       if(signal?.aborted||!owner||webCtx.get('agentPresets')?.presetForSession(owner.session)!=='dsh-go-companion')
         return recoveryResult('recovery_cancelled','主人已停止或原Chat不可用。');
@@ -1397,7 +1448,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       try{offer=await inspectRecovery(parent,result,signal);}catch{return recoveryResult('recovery_unverified','本次原生故障/授权/预算无法核实，不重复执行。');}
       if(!offer||JSON.stringify(offer.proof)!==JSON.stringify(parent.recoveryOffer.proof)||offer.requestId!==parent.recoveryOffer.requestId)
         return recoveryResult('recovery_unverified','原任务状态、主人授权或当前模型路线已变，未执行备选。');
-      const isSelection=x=>x.provider===requested.provider&&x.model===requested.model&&(!requested.reasoningEffort||x.efforts.includes(requested.reasoningEffort));
+      const isSelection=x=>x.provider===requested.provider&&x.model===requested.model&&x.efforts.includes(requested.reasoningEffort??'default');
       if(!parent.recoveryOffer.selections.some(isSelection)||!offer.selections.some(isSelection))
         return recoveryResult('recovery_route_not_authorized','请选择当前列出的不同且已批准模型，不切换原Chat或主人默认模型。');
       // Persist single admission BEFORE a non-idempotent reserve. A crash or

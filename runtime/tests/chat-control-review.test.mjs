@@ -730,3 +730,51 @@ test('concurrent retry cannot mistake in-flight budget admission for crashed pen
   assert.equal((await h.routes.index.list())[0].review,'pending');await h.routes.retryReviews();assert.equal((await h.routes.index.list())[0].review,'pending');assert.equal(h.state.receipts.length,0);
   release(true);await admission;assert.equal((await h.routes.index.list())[0].review,'queued');assert.equal(h.state.followups.length,1);assert.equal(h.state.budgetReviewCalls.length,1);
 });
+
+test('native managed review keeps original growth purpose, current Chat model, and exact index provenance',async t=>{
+  const selection={provider:'custom-go',model:'chat-main',reasoningEffort:'off'};
+  const h=await harness({summary:'合成蓝色资料已回读核实。',chatModel:selection});t.after(()=>h.cleanup());
+  const s=await h.submit();s.completeWorker();
+  await h.routes.index.mutate(d=>{d.tasks[0].growthSnapshotId='growth-owner-approved';return true;});
+  const entries=[];
+  Object.assign(h.services.zyResearchBudget,{
+    nativeReviewBudget:true,
+    routes:(_id,context)=>context?.purpose==='growth'?[
+      {provider:selection.provider,model:selection.model,efforts:['off'],meteredGrant:true,grantId:'approved-growth'}]:[],
+    isAuthorized:(s,context)=>JSON.stringify(s)===JSON.stringify(selection)&&context?.purpose==='growth',
+    review:(id,s,context)=>{entries.push({id,s,context});return true;},
+  });
+  await h.routes.onEnd(s.workerId);
+  const [msg]=h.state.followups,[entry]=entries;
+  assert.equal(h.state.followups.length,1);
+  assert.match(msg.id,/^zy-review-[\da-f-]{36}$/);
+  assert.deepEqual(entry,{id:s.taskId,s:selection,context:{purpose:'growth',requestId:s.row.requestId,reviewId:msg.id,sessionId:'owner'}});
+  const [row]=await h.routes.index.list();
+  assert.equal(row.reviewMode,'model');assert.equal(row.review,'queued');
+  assert.deepEqual(row.reviewBudget,{reviewId:msg.id,selection,purpose:'growth'});
+  assert.deepEqual(await h.routes.index.byBudgetReviews('owner',[msg.id]),
+    [{reviewId:msg.id,requestId:s.row.requestId,taskId:s.taskId,selection,purpose:'growth'}]);
+  assert.deepEqual(await h.routes.index.byBudgetReviews('other-owner',[msg.id]),[]);
+  assert.deepEqual(await h.routes.index.byBudgetReviews('owner',['unknown']),[]);
+  assert.deepEqual(h.owner.model.current(),selection);
+  await h.routes.onEnd(s.workerId);assert.equal(entries.length,1);
+});
+
+test('fallback-only authorization cannot fund natural report in the original main Chat',async t=>{
+  const selection={provider:'custom-go',model:'chat-main',reasoningEffort:'off'};
+  const h=await harness({summary:'已完成合成文件读取。',chatModel:selection});t.after(()=>h.cleanup());
+  const s=await h.submit();s.completeWorker();
+  await h.routes.index.mutate(d=>{d.tasks[0].recoveryParentTaskId='original-work';return true;});
+  const queries=[];
+  Object.assign(h.services.zyResearchBudget,{
+    nativeReviewBudget:true,
+    routes:(_id,o)=>{queries.push(o?.purpose);return o?.purpose==='work-fallback'?[
+      {provider:selection.provider,model:selection.model,efforts:['off'],meteredGrant:true,grantId:'fallback-only'}]:[];},
+    isAuthorized:(_s,o)=>o?.purpose==='work-fallback',
+    review:()=>assert.fail('must not borrow recovery budget for main Chat'),
+  });
+  await h.routes.onEnd(s.workerId);
+  assert.deepEqual(queries,['work']);assert.equal(h.state.followups.length,0);
+  assert.equal(h.state.receipts.length,1);
+  assert.equal((await h.routes.index.list())[0].reviewMode,'receipt');
+});

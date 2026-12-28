@@ -87,25 +87,67 @@ export function selectChatTurn(agent,message,choices,policy) {
  * clear reason and issues no model request. It only selects on this session's agent (no host
  * default change, no silent switch to another provider/model).
  */
-export async function applyApprovedSelection(agent, routes, selection) {
+export function canonicalDispatchSelection(value) {
+  const modelId = /^[A-Za-z0-9._:/-]{1,120}$/;
+  const effortId = /^[A-Za-z0-9_-]{1,40}$/;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(k => !['provider','model','reasoningEffort'].includes(k)) ||
+      typeof value.provider !== 'string' || !modelId.test(value.provider) ||
+      typeof value.model !== 'string' || !modelId.test(value.model) ||
+      (value.reasoningEffort !== undefined && (typeof value.reasoningEffort !== 'string' || !effortId.test(value.reasoningEffort) || value.reasoningEffort === 'default')))
+    throw Error('Invalid dispatch selection');
+  return {provider:value.provider,model:value.model,...(value.reasoningEffort===undefined?{}:{reasoningEffort:value.reasoningEffort})};
+}
+
+/** Initial Chat dispatch keeps exact effort/default, never guesses another
+ * effort. All same-model grants are considered independently. */
+export function dispatchRoute(routes, selection) {
+  return (Array.isArray(routes)?routes:[]).find(r=>r?.provider===selection.provider && r?.model===selection.model &&
+    (r.free===true||r.meteredGrant===true) && Array.isArray(r.efforts) &&
+    (selection.reasoningEffort===undefined ? (r.efforts.includes('default')||!r.grantId) : r.efforts.includes(selection.reasoningEffort)));
+}
+
+export async function resolveDispatchSelection(llm,routes,value) {
+  const selection=canonicalDispatchSelection(value);
+  if(!dispatchRoute(routes,selection))throw Error('Exact model or reasoning effort not approved');
+  if(typeof llm?.resolveModelInfo!=='function'||typeof llm?.resolveCallConfig!=='function')throw Error('Native model resolver unavailable');
+  const info=await llm.resolveModelInfo(selection.provider,selection.model);
+  if(!info||selection.reasoningEffort!==undefined&&!info.reasoning?.efforts?.some(e=>e.id===selection.reasoningEffort))
+    throw Error('Requested reasoning effort unavailable');
+  await llm.resolveCallConfig(selection);
+  return selection;
+}
+
+export async function applyApprovedSelection(agent, routes, selection, {exact=false}={}) {
   const llm = (agent.loopCtx ?? agent.ctx).get('llm');
+  if(exact){
+    const resolved=await resolveDispatchSelection(llm,routes,selection);
+    agent.model.select(resolved);
+    if(!same(agent.model.current(),resolved))throw Error('Native selected model differs from approved selection');
+    return resolved;
+  }
   if (!selection || typeof selection.provider !== 'string' || typeof selection.model !== 'string')
     throw Error('No approved analysis selection was provided');
-  const route = (Array.isArray(routes) ? routes : []).find(r => r && r.provider === selection.provider &&
+  const matching = (Array.isArray(routes) ? routes : []).filter(r => r && r.provider === selection.provider &&
     r.model === selection.model && (r.free === true || r.meteredGrant === true) && Array.isArray(r.efforts));
-  if (!route) throw Error('Selected model is not in the approved route list or authorization was revoked');
-  const info = await llm.resolveModelInfo(route.provider, route.model);
+  if (!matching.length) throw Error('Selected model is not in the approved route list or authorization was revoked');
+  const info = await llm.resolveModelInfo(selection.provider, selection.model);
   const available = info?.reasoning?.efforts?.map(e => e.id) ?? [];
   let effort = selection.reasoningEffort;
   if (effort !== undefined) {
-    if (!available.includes(effort) || !route.efforts.includes(effort))
+    if (!available.includes(effort) || !matching.some(r=>r.efforts.includes(effort)))
       throw Error('Requested reasoning effort is not approved or unavailable');
   } else {
-    effort = ['low', 'medium', 'off'].find(id => available.includes(id) && route.efforts.includes(id));
-    if (!effort && route.efforts.includes('default')) effort = undefined;
-    else if (!effort) throw Error('No approved reasoning effort is available for the selected model');
+    // Exact new grants may authorize native default. Keep the former
+    // preference fallback only for old routes that do not represent grants.
+    const old=matching.filter(r=>!r.grantId);
+    if(matching.some(r=>r.grantId&&r.efforts.includes('default')))effort=undefined;
+    else {
+      effort = ['low', 'medium', 'off'].find(id => available.includes(id) && old.some(r=>r.efforts.includes(id)));
+      if (!effort && !old.some(r=>r.efforts.includes('default'))) throw Error('No approved reasoning effort is available for the selected model');
+    }
   }
-  const resolved = { provider: route.provider, model: route.model, ...(effort ? { reasoningEffort: effort } : {}) };
+  const resolved = { provider:selection.provider, model:selection.model, ...(effort ? { reasoningEffort: effort } : {}) };
   await llm.resolveCallConfig(resolved);
   agent.model.select(resolved);
   return resolved;
