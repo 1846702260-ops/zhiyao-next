@@ -4,6 +4,7 @@
 
 - 本仓是 DSH Go 的非官方分支。开始改动前核对被指定的分支和基线 SHA；不要默认把正在维护的候选快进到 `main`。
 - 本仓现有 iOS 构建入口是手动的 `.github/workflows/ios-unsigned.yml`。不要把上游 CI、PR 自动关闭、Android 发版文档当成本仓已启用的流程，不自行触发构建或发行。
+- `NEXT-N0-IMPORT.md` 与 `docs/roadmap.md` 是历史导入/上游参考，不是现行计划；`docs/architecture.md` 是参考代码地图。按固定提交核当前源码、适用引擎/补丁 pins 与构建/部署实测，禁止跳过校验或将旧版本的测试归给新环境。
 - 公开说明保持简短，保留上游署名、许可证、第三方素材边界。不得把内部任务、私仓链接、凭据、签名资料或用户数据写进公开文档、提交或日志。
 
 dsh-Go 是 DeepSeek Harness 的手机应用：Flutter 原生界面 + 纯 Dart 客户端 + 打过补丁的 DSH 引擎运行时。Android 版在 PRoot 里运行 `dsh web`；鸿蒙版共用同一套 Dart，宿主是 ArkTS（`app/ohos/`），引擎跑在 App 进程内的 Node 里（`runtime/ohos/`，见 [docs/architecture.md §3B](docs/architecture.md)）。改动前先读 [CONTRIBUTING.md](CONTRIBUTING.md)（贡献与验证契约）与 [docs/architecture.md](docs/architecture.md)。
