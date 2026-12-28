@@ -1,0 +1,23 @@
+{
+  "baseline": "72cce696c90c5c899c60007e8ca40f5e189380cd",
+  "isolatedSyntheticOnly": true,
+  "old": {
+    "actualDerivedBriefInUserText": true,
+    "actualWorkResultPresent": true,
+    "matchingRows": 1
+  },
+  "new": {
+    "experienceRows": 3,
+    "allNoUserText": true,
+    "allExperienceScope": true,
+    "actualOwnerTaskResultPresent": true,
+    "actualReadToolPresent": true,
+    "nativeExactMessageRefPresent": true
+  },
+  "nativeE2ePassed": 75,
+  "nativeE2eTotal": 75,
+  "actualRuntimeStructuralTests": 5,
+  "sourceTypecheckErrors": 0,
+  "productionTouched": false,
+  "realProviderRequests": 0
+}

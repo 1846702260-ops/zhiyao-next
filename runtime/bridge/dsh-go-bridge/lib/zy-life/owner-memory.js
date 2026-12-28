@@ -55,24 +55,27 @@ async function verifyHit(base,row,owner,opts){
   if(!row||!kinds.has(row.refKind)||!idOkay(row.refId)||row.shareScope==='hub')return null;
   if((row.ownerAgentKind!=null&&row.ownerAgentKind!==owner.agentKind)||
      (row.ownerProfileId!=null&&row.ownerProfileId!==owner.profileId))return null;
-  if(owned(row,owner))return row;
+  // Always read actual trace scope, even if the search hit carries the
+  // expected profile. A native legacy hit can otherwise carry an old derived
+  // brief as userText; never promote it to background personal preference.
   const id=encodeURIComponent(row.refId);
   try{
-    if(row.refKind==='episode'){
-      const episode=await json(base,`/api/v1/episodes/${id}/timeline`,opts);
-      if(!Array.isArray(episode.traces)||!episode.traces.length||episode.traces.some(t=>!owned(t,owner)||t.episodeId!==row.refId))return null;
-      return {...row,ts:Math.max(...episode.traces.map(t=>Number(t.ts)||0))};
-    }
+    if(row.refKind==='episode')return null; // aggregate may mix unrelated task scope
+    if(row.refKind!=='trace'&&owned(row,owner))return {...row,scope:'experience'};
     const route={trace:`/api/v1/traces/${id}`,skill:`/api/v1/skills/${id}`,experience:`/api/v1/memory/policy?id=${id}`,'world-model':`/api/v1/memory/world?id=${id}`}[row.refKind];
     if(!route)return null;
     const record=await json(base,route,opts);
     if(!owned(record,owner)||record.id!==row.refId||record.shareScope==='hub')return null;
-    // For a trace, direct owner text has authority over any generated summary.
-    // Preserve the semantic retrieval's scope, but use the current native row,
-    // not a potentially stale search snippet, when its text is available.
-    const snippet=row.refKind==='trace'&&record.userText?`[user] ${record.userText}${record.agentText?`
-[assistant] ${record.agentText}`:''}`:row.snippet;
-    return {...row,snippet,ts:record.ts??record.updatedAt};
+    if(row.refKind==='trace'){
+      const tags=Array.isArray(record.tags)?record.tags:[];
+      // Keep old records in MemOS for explicit historical retrieval, not
+      // automatic personal proposals. Source-supported owner evidence only.
+      if(!tags.includes('zy:src:owner')||!tags.includes('zy:scope:durable')||!tags.some(t=>typeof t==='string'&&t.startsWith('zy:msg:'))||
+          typeof record.summary!=='string'||!record.summary||record.summary.length>140||
+          typeof record.userText!=='string'||!record.userText.includes(record.summary))return null;
+      return {...row,snippet:record.summary,scope:'durable-owner',ts:record.ts??record.updatedAt};
+    }
+    return {...row,scope:'experience',ts:record.ts??record.updatedAt};
   }catch{return null;}
 }
 
@@ -88,7 +91,7 @@ export async function probeOwnerMemory({memosUrl,signal,fetchImpl=fetch}={}){
     // recent page only when the bounded response is exceeded; do not lock out
     // an otherwise working owner merely because one old task was big.
     for(const limit of [12,4,1]){
-      const query=new URLSearchParams({ownerAgentKind:owner.agentKind,ownerProfileId:owner.profileId,limit:String(limit),includeTotal:'false'});
+      const query=new URLSearchParams({ownerAgentKind:owner.agentKind,ownerProfileId:owner.profileId,limit:String(limit),includeTotal:'true'});
       try{result=await json(base,`/api/v1/traces?${query}`,opts);break;}
       catch(e){if(e.message!=='memos-response-limit'||limit===1)throw e;}
     }
@@ -98,7 +101,7 @@ export async function probeOwnerMemory({memosUrl,signal,fetchImpl=fetch}={}){
     // change on correction, deletion, or new captured learning; query order is immaterial.
     const revisions=rows.map(row=>[row.id,digest([row.ts??null,row.userText??null,row.summary??null,row.agentText??null,row.tags??null])])
       .sort((a,b)=>a[0].localeCompare(b[0]));
-    const memoryFingerprint=digest([owner.agentKind,owner.profileId,revisions]);
+    const memoryFingerprint=digest([owner.agentKind,owner.profileId,Number.isSafeInteger(result.total)?result.total:null,revisions]);
     if(!sameSubject(owner,await subject(base,opts)))return fail('memos-subject-changed');
     return {available:true,reason:null,hits:[],owner,memoryFingerprint,mode:'signal'};
   }catch(e){if(signal?.aborted)signal.throwIfAborted();return {...fail(e.message==='memos-subject-unverified'?e.message:'memos-unavailable'),owner,mode:'signal'};}
@@ -138,7 +141,7 @@ export async function recallOwnerMemory({memosUrl,query,signal,limit=4,expectedP
       if(seen.has(id))continue;seen.add(id);
       const atMs=typeof row.ts==='number'?row.ts:Date.parse(row.ts??'');
       const at=Number.isFinite(atMs)&&Math.abs(atMs)<=8.64e15?new Date(atMs).toISOString():null;
-      hits.push({id,refKind:row.refKind,score:Number.isFinite(row.score)?Number(row.score.toFixed(3)):null,snippet,at,version:digest([row.refKind,row.refId,snippet]).slice(0,16)});
+      hits.push({id,refKind:row.refKind,scope:row.scope,score:Number.isFinite(row.score)?Number(row.score.toFixed(3)):null,snippet,at,version:digest([row.refKind,row.refId,row.scope,snippet]).slice(0,16)});
       if(hits.length===top)break;
     }
     return {available:true,reason:null,hits,memoryFingerprint:expectedProbe?.memoryFingerprint??null};

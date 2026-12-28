@@ -13,7 +13,7 @@ import {createZyLife} from '../bridge/dsh-go-bridge/lib/zy-life/service.js';
 
 const own={ownerAgentKind:'deepseek-harness',ownerProfileId:'fixture-owner'};
 const foreign={ownerAgentKind:'deepseek-harness',ownerProfileId:'other-fixture'};
-const row=(id,summary,owner=own)=>({id,summary,userText:summary,ts:1234,...owner});
+const row=(id,summary,owner=own)=>({id,summary,userText:summary,tags:['zy:src:owner','zy:scope:durable','zy:msg:synthetic-owner-event'],ts:1234,...owner});
 const hit=(id,snippet,owner=own,extra={})=>({refKind:'trace',refId:id,snippet,score:.88,...owner,...extra});
 const old='主人偏好先看完整来源证据，再决定是否升级。';
 const corrected='主人已纠正：只比较稳定版，预发行版本不再主动推荐。';
@@ -23,7 +23,7 @@ async function fixture(t){
     const u=new URL(req.url,'http://localhost');state.calls.push({path:u.pathname,params:u.searchParams});
     let data;
     if(u.pathname==='/api/v1/health')data={namespace:{agentKind:state.agent,profileId:state.profile}};
-    else if(u.pathname==='/api/v1/traces'){data={traces:state.rows};if(state.listUnavailable){res.statusCode=503;data={};}}
+    else if(u.pathname==='/api/v1/traces'){data={traces:state.rows,total:state.rows.filter(r=>r.ownerAgentKind===u.searchParams.get('ownerAgentKind')&&r.ownerProfileId===u.searchParams.get('ownerProfileId')).length};if(state.listUnavailable){res.statusCode=503;data={};}}
     else if(u.pathname.startsWith('/api/v1/traces/')){data=state.rows.find(r=>r.id===decodeURIComponent(u.pathname.split('/').at(-1)));if(!data){res.statusCode=404;data={};}}
     else if(u.pathname==='/api/v1/memory/search') {data={hits:state.hits};state.onSearch?.();}
     else{res.statusCode=404;data={};}
@@ -49,13 +49,13 @@ test('native owner revision probe is deterministic, scoped, no semantic call, co
   state.rows=state.rows.slice(1);
   const c=await probeOwnerMemory({memosUrl});assert.notEqual(b.memoryFingerprint,c.memoryFingerprint);
   assert.equal(searchCount(state),0);
-  assert(state.calls.filter(c=>c.path.endsWith('/traces')).every(c=>c.params.get('ownerAgentKind')==='deepseek-harness'&&c.params.get('ownerProfileId')==='fixture-owner'&&c.params.get('includeTotal')==='false'));
+  assert(state.calls.filter(c=>c.path.endsWith('/traces')).every(c=>c.params.get('ownerAgentKind')==='deepseek-harness'&&c.params.get('ownerProfileId')==='fixture-owner'&&c.params.get('includeTotal')==='true'));
   assert.equal(JSON.stringify(c).includes(corrected),false,'probe does not retain content');
 });
 
 test('semantic recall includes only positively verified native owner IDs, never foreign, missing owner, hub or raw secret',async t=>{
   const {state,memosUrl}=await fixture(t);
-  state.hits=[hit('trace-1',corrected+' 密钥=FixtureSecretNotPublic123'),hit('foreign','他人的内容被污染',foreign),hit('unknown','身份无法识别',{}),hit('hub','共享资料不属于本地主人',own,{shareScope:'hub'}),hit('trace-1',corrected)];
+  state.rows=[row('trace-1',corrected)];state.hits=[hit('trace-1',corrected+' 密钥=FixtureSecretNotPublic123'),hit('foreign','他人的内容被污染',foreign),hit('unknown','身份无法识别',{}),hit('hub','共享资料不属于本地主人',own,{shareScope:'hub'}),hit('trace-1',corrected)];
   const v=await recallOwnerMemory({memosUrl,query:'版本发布'});
   assert(v.available);assert.deepEqual(v.hits.map(x=>x.id),['mem-trace-trace-1']);
   assert.match(v.hits[0].snippet,/稳定版/);assert(!v.hits[0].snippet.includes('FixtureSecretNotPublic123'));

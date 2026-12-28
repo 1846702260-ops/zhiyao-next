@@ -411,7 +411,8 @@ test('owner dispatch: lost acknowledgement, concurrent taps and cold reopen neve
   t.after(async()=> (await import('node:fs/promises')).rm(root,{recursive:true,force:true}));
   const owner={id:'owner',session:{header:{cwd:'/owner-workspace'}}};
   const model={provider:'test',model:'local'};
-  const worker={id:'native-session',session:{header:{cwd:'/owner-workspace'}},model:{current:()=>model}};
+  const worker={id:'native-session',session:{header:{cwd:'/owner-workspace'}},model:{current:()=>model},
+    followup(message){sends++;assert.equal(preset,'workspace-write');assert.equal(message.source.kind,'plugin:dsh-go-bridge');assert.match(message.id,/^muse-.*-p$/);throw Error('disconnected');}};
   const signal=new AbortController().signal;
   let sends=0, creates=0, grants=0, preset='workspace-write';
   const input={chat:{sessionId:'owner'},goal:'copy fixture',operation:'workspace',requestId:'intent-123'};
@@ -427,7 +428,7 @@ test('owner dispatch: lost acknowledgement, concurrent taps and cold reopen neve
     Object.assign(h.ctl,{
       create:async req=>{creates++;assert.deepEqual(req,{agentPreset:'standard',cwd:'/owner-workspace'});return {sessionId:worker.id};},
       resolveAgent:async()=>({agent:worker}),
-      prompt:async()=>{sends++;assert.equal(preset,'workspace-write');throw Error('disconnected');},
+      prompt:async()=>assert.fail('derived brief must not impersonate a direct owner RPC'),
     });
     return h;
   }

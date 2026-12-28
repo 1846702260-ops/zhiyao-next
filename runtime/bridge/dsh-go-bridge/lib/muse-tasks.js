@@ -430,6 +430,13 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
       const found = doc.tasks.find((task) => task.taskId === taskId);
       return found === undefined ? undefined : structuredClone(found);
     },
+    // Exact durable association. A legacy native RPC can also carry a
+    // derived brief; provenance is never inferred from the wording or ID prefix.
+    async byNativeWorkPrompts(sessionId, promptIds) {
+      const doc=await ensure(), ids=new Set(promptIds);
+      return doc.tasks.filter(t=>t.work?.sessionId===sessionId&&ids.has(t.work.promptRequestId))
+        .map(row=>({taskId:row.taskId,promptRequestId:row.work.promptRequestId}));
+    },
     async byBudgetWorkSession(sessionId) {
       const doc=await ensure();
       const found=doc.tasks.find(task=>task.work?.sessionId===sessionId&&task.budgetGrant);
@@ -657,14 +664,25 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           planned.set(agent.session,entry);
         }
       }
-      if (entry.research && webCtx.get('zyControlPolicy')?.enabled) {
-        // MemOS recalls and captures direct user prompts. Use a native
-        // plugin message for the derived brief and retain the original anchor.
+      if (entry.standardWork || (entry.research && webCtx.get('zyControlPolicy')?.enabled)) {
+        // Derived Work briefs must appear as plugin-originated native messages,
+        // never impersonate direct owner RPC. Keep the existing exact anchor.
         const {agent} = await controller().resolveAgent(entry.work.sessionId);
-        if (webCtx.get('agentPresets')?.presetForSession(agent.session)!=='zy-analysis')
-          throw Error('Restricted preset unavailable');
+        const expected=entry.standardWork?'standard':'zy-analysis';
+        if (webCtx.get('agentPresets')?.presetForSession(agent.session)!==expected)
+          throw Error('Work preset changed before submission');
         if(entry.dispatchSelection&&JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))throw Error('Work model changed before submission');
-        agent.followup({...notice(entry.goal),id:entry.work.promptRequestId});
+        // Read the native durable anchor before retrying the same plugin ID.
+        // If uncertain, fail closed instead of duplicating an execution.
+        const events=await readEvents(entry.work.sessionId);
+        const anchor=locateTaskTurn(events,entry.work.promptRequestId);
+        if(anchor.anchorSeq===null) {
+          const state=await controller().state({sessionId:entry.work.sessionId},signal);
+          const pending=[...(state.queue??[]),...(state.pendingInput??[])];
+          if(!pending.some(m=>matchesPrompt(m,entry.work.promptRequestId)
+             || (Array.isArray(m?.messages)&&m.messages.some(n=>matchesPrompt(n,entry.work.promptRequestId)))))
+            agent.followup({...notice(entry.goal),id:entry.work.promptRequestId});
+        }
         accepted = {accepted:true};
       } else accepted = await controller().prompt({
         requestId: entry.work.promptRequestId,

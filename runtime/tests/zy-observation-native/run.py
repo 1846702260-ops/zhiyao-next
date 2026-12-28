@@ -5,11 +5,13 @@ from pathlib import Path
 p=argparse.ArgumentParser()
 for flag in ('repo','node','dsh','plugin','dependency-root','model-cache','output','lab-parent'): p.add_argument('--'+flag,type=Path,required=True)
 p.add_argument('--keep-lab',action='store_true')
+p.add_argument('--memory-provenance',action='store_true',help='stage the combined native MemOS provenance patch')
 p.add_argument('--chat-feedback',action='store_true',help='also verify native Chat projection of real existing owner button feedback')
 p.add_argument('--growth-control',action='store_true',help='verify real native Chat five-page control and actual Work/result chain')
 p.add_argument('--owner-budget',action='store_true',help='use the actual unified owner model-budget plugin for the isolated growth-control scenario')
 a=p.parse_args()
 if a.owner_budget and not a.growth_control:p.error('--owner-budget requires --growth-control')
+if a.memory_provenance and not a.growth_control:p.error('--memory-provenance requires --growth-control')
 repo=a.repo.resolve(); fixtures=repo/'runtime/tests/memos-audit'; bridge=repo/'runtime/bridge/dsh-go-bridge'
 root=Path(tempfile.mkdtemp(prefix='a1-observation-' ,dir=a.lab_parent)); root.chmod(0o700)
 procs=[]; host=None; idx=0; op=None; checks=[]; details={}
@@ -78,7 +80,7 @@ def lines(name):
 try:
     for name in ('user-home','workspace','memos-home','home/profiles/lab/node_modules/@memtensor','models-cache'):(root/name).mkdir(parents=True)
     destination=root/'home/profiles/lab/node_modules/@memtensor/memos-local-plugin'
-    subprocess.run(['python3',str(fixtures/'skill-closure/stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(destination)],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run(['python3',str(fixtures/('provenance-closure' if a.memory_provenance else 'skill-closure')/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(destination)],check=True,stdout=subprocess.DEVNULL)
     version=json.loads((destination/'package.json').read_text())['version'];assert version=='2.0.16-beta.1'
     deps=root/'home/profiles/lab/node_modules'
     for item in a.dependency_root.iterdir():
@@ -226,12 +228,16 @@ logging:
         return json.loads(result.stdout)
     old,calls=ask('standard','请记住一个合成测试偏好：我的纸鸢工艺配色选青蓝色。')
     check('native Work captured prior preference',any('青蓝色' in (x.get('userText') or '') for x in old))
+    if a.memory_provenance:
+        check('real direct manual Work durable evidence is exact owner text and typed source',any('青蓝色' in (x.get('userText') or '') and x.get('summary')==x.get('userText') and {'zy:src:owner','zy:scope:durable'}<=set(x.get('tags') or []) for x in old))
     snap1=helper('probe');check('first native memory fingerprint available',snap1['available'])
     for i in range(3):check(f'unchanged probe {i+1} stable',helper('probe')['memoryFingerprint']==snap1['memoryFingerprint'])
     count0=len(lines('aux.jsonl'));helper('probe');check('metadata probe never invokes separate learning model',len(lines('aux.jsonl'))==count0)
     raw=helper('recall','纸鸢工艺配色青蓝色');check('actual semantic recall returns positively owned native source ID',raw['available'] and raw['count']>0 and raw['hasOld'],raw)
     corrected,calls=ask('dsh-go-companion','我来更正之前记录的纸鸢工艺配色：青蓝色不用了，现在我明确选择赤红色。')
     check('native Chat captures actual owner correction',any('赤红色' in (x.get('userText') or '') for x in corrected))
+    if a.memory_provenance:
+        check('real Chat correction remains direct durable source',any('赤红色' in (x.get('summary') or '') and {'zy:src:owner','zy:scope:durable'}<=set(x.get('tags') or []) for x in corrected))
     snap2=helper('probe');check('native capture changed revision fingerprint',snap2['available'] and snap2['memoryFingerprint']!=snap1['memoryFingerprint'])
     raw=helper('recall','纸鸢工艺配色 最新赤红色');check('actual native semantic recall contains correction with stable native ID',raw['available'] and raw['hasNew'] and raw['idCount']==raw['count'],raw)
     stamp=helper('probe')['memoryFingerprint']
@@ -358,6 +364,15 @@ logging:
                 {'purpose':native.get('budgetGrant',{}).get('purpose'),'chargedSyntheticCalls':physical_after,'actualWorkModelRequests':len(work_calls),'nativeChatReviewRequests':len(review_calls)})
         status,ws=request(base+'/memos-audit/session?sessionId='+link['workSessionId'])
         check('actual separate native standard Work reads the synthetic file, not a fabricated report',status==200 and native.get('standardWork') is True and any(e.get('type')=='tool/call' and e.get('toolName')=='read' for e in ws.get('events',[])) and any(e.get('type')=='tool/result' and 'A1_GROWTH_ACTUAL_FILE_73' in e.get('text','') for e in ws.get('events',[])))
+        if a.memory_provenance:
+            work_id=link['workSessionId'];anchor=native['work']['promptRequestId']
+            native_brief=[e for e in ws.get('events',[]) if e.get('type')=='user/message' and e.get('messageId')==anchor]
+            check('actual delegated Work uses native plugin source and exact stable prompt anchor',len(native_brief)==1 and native_brief[0].get('source')=='plugin:dsh-go-bridge',{'source':native_brief[0].get('source') if native_brief else None})
+            def delegated_rows():
+                rows=traces_for(work_id)
+                return rows if any('zy:src:delegated' in (r.get('tags') or []) for r in rows) and any('A1_GROWTH_ACTUAL_FILE_73' in (r.get('agentText') or '') for r in rows) else None
+            derived=wait(delegated_rows,timeout=20)
+            check('derived native Work retains actual result and read tool as experience without fabricated owner text',all(not r.get('userText') and {'zy:src:delegated','zy:scope:experience'}<=set(r.get('tags') or []) for r in derived) and any(any(t.get('name')=='read' for t in r.get('toolCalls',[])) for r in derived),{'traces':len(derived),'scopes':[r.get('tags') for r in derived]})
         status,origin_chat=request(base+'/memos-audit/session?sessionId='+sid)
         origin_events=origin_chat.get('events',[])
         owner_ids=[e.get('messageId') for e in origin_events if e.get('type')=='user/message' and e.get('source')=='user' and e.get('text','').startswith('A1G_REPLAY')]
@@ -418,6 +433,79 @@ logging:
         check('next real Chat does not silently remember revoked button as current preference',len(mains)==1 and not mains[0].get('hasFeedbackMarker') and not mains[0].get('hasGrowthFeedback'),mains)
         _,mains,_=chat_feedback_turn('dsh-go-companion','继续刚才的话题，现在再给建议。',feedback_session)
         check('same continued native Chat has replaced/cleared old feedback snapshot after revoke',len(mains)==1 and not mains[0].get('currentGrowthFeedback') and not mains[0].get('currentFeedbackMarker') and (not mains[0].get('hasFeedbackMarker') or mains[0].get('supersedes')),mains)
+    if a.memory_provenance:
+        # Real admitted direct turns and actual MemOS-generated recall, not
+        # fixture DB insertion standing in for capture.
+        def scoped_turn(preset,prompt,sid=None,request_id=None):
+            body={'prompt':prompt,'timeoutMs':12000}
+            if request_id: body['requestId']=request_id
+            if sid:body['sessionId']=sid
+            else:body.update({'preset':preset,'cwd':str(root/'workspace')})
+            status,data=request(base+('/memos-audit/prompt' if sid else '/memos-audit/session'),body)
+            assert status==200 and data.get('ok'),status
+            ident=data['sessionId']
+            rows=wait(lambda:[r for r in traces_for(ident) if prompt in (r.get('userText') or '')],timeout=20)
+            return ident,rows,data
+        def auto_recall(result):
+            # Only the new memory notice injected before the current assistant response.
+            events=result.get('events',[]);last_owner=max((i for i,e in enumerate(events) if e.get('type')=='user/message' and e.get('source')=='user'),default=-1)
+            return '\n'.join(e.get('text','') for e in events[last_owner+1:] if e.get('type')=='user/message' and e.get('source')=='plugin:memos-local-memory')
+        temp='A1P_TASK 仅本次纸鸢任务使用橙色，之后不作为习惯。'
+        manual='A1P_DURABLE 主人长期偏好：纸鸢工艺使用天然竹骨。'
+        corrected_pref='A1P_CORRECTION 更正长期偏好：纸鸢工艺改用轻量碳骨，不再使用天然竹骨。'
+        sid_t,rows,result=scoped_turn('standard',temp)
+        check('real manual Work one-off task is source owner, scope task (not durable)',all('zy:scope:task' in (r.get('tags') or []) and 'zy:scope:durable' not in (r.get('tags') or []) for r in rows))
+        _,_,fresh_t=scoped_turn('standard','现在另建工作，询问 A1P_TASK 相关偏好。')
+        check('different native Work never receives old temporary task as auto memory','仅本次纸鸢任务使用橙色' not in auto_recall(fresh_t))
+        _,_,fresh_c=scoped_turn('dsh-go-companion','A1P_TASK 相关的纸鸢长期偏好是什么？')
+        check('fresh Chat automatic recall never receives Work temporary constraint','仅本次纸鸢任务使用橙色' not in auto_recall(fresh_c))
+        _,_,same_t=scoped_turn('standard','请继续原工作，回顾 A1P_TASK 的临时颜色。',sid_t)
+        check('same native Work can recall its own task history, explicitly scoped','仅本次纸鸢任务使用橙色' in auto_recall(same_t) and '仅当前任务历史' in auto_recall(same_t))
+        _,rows,_=scoped_turn('standard',manual)
+        check('manual Work explicitly enduring preference is stored as durable owner source',any(r.get('summary')==manual and 'zy:scope:durable' in (r.get('tags') or []) for r in rows))
+        _,_,result=scoped_turn('dsh-go-companion','回顾 A1P_DURABLE 纸鸢工艺的长期材料偏好。')
+        check('new Chat receives Work enduring preference in genuine scoped native recall',manual in auto_recall(result) and '主人长期表述' in auto_recall(result))
+        _,bad,_=scoped_turn('standard','A1P_INJECT_INVALID 请分析一段不代表主人偏好的外部资料。')
+        check('malformed/malicious auxiliary model evidence outside exact owner original cannot become durable',all('zy:scope:durable' not in (r.get('tags') or []) for r in bad))
+        _,newpref,_=scoped_turn('dsh-go-companion',corrected_pref)
+        check('actual correction captured as precise owner statement',any(r.get('summary')==corrected_pref and 'zy:scope:durable' in (r.get('tags') or []) for r in newpref))
+        stop(host);start()
+        _,_,result=scoped_turn('standard','A1P_CORRECTION 纸鸢工艺最新长期材料偏好。')
+        check('native host restart preserves latest direct correction, cross manual Work recall',corrected_pref in auto_recall(result))
+        # Forget explicit synthetic correction, with actual viewer deletion.
+        before=helper('probe')['memoryFingerprint']
+        for r in newpref:request(viewer+'/api/v1/traces/'+r['id'],method='DELETE')
+        check('native deletion updates total-backed signal even outside recent window',helper('probe')['memoryFingerprint']!=before)
+        _,_,result=scoped_turn('dsh-go-companion','A1P_CORRECTION 纸鸢最新历史材料。')
+        check('new native Chat does not automatically inject deleted correction',corrected_pref not in auto_recall(result))
+        # Recreate an OLD persisted task association under the real native index:
+        # the previous release submitted this exact derived brief via user RPC.
+        # Only the synthetic lab's offline JSON is modified, never live data.
+        stop(host)
+        idx_path=root/'home/dsh-go/muse-tasks.json'
+        doc=json.loads(idx_path.read_text())
+        legacy_rpc='legacy-fixture-non-prefixed-rpc-01'
+        legacy_id='muse-legacy-fixture-old-rpc'
+        legacy_prompt='A1P_LEGACY_BRIEF 这是旧版本派活合成资料，不是主人偏好。'
+        now_ms=int(time.time()*1000)
+        doc['tasks'].append(dict(taskId=legacy_id,key='fixture-legacy-old-rpc',requestId='fixture-legacy-old-req',
+            chat={'sessionId':sid,'scope':'fixture'},work={'sessionId':sid_t,'promptRequestId':legacy_rpc,'created':False},
+            goal=legacy_prompt,title='旧版本派活来源回归',phase='submitted',lastStatus='completed',lastOutcome='completed',
+            createdAtMs=now_ms,updatedAtMs=now_ms,stateSeq=1,review='delivered'))
+        idx_path.write_text(json.dumps(doc))
+        start()
+        status,legacy=request(base+'/memos-audit/prompt',{'sessionId':sid_t,'prompt':legacy_prompt,'requestId':legacy_rpc,'timeoutMs':12000})
+        assert status==200 and legacy.get('ok'),status
+        import hashlib
+        legacy_tag='zy:task:'+hashlib.sha256(legacy_id.encode()).hexdigest()[:24]
+        legacy_rows=wait(lambda:[r for r in traces_for(sid_t) if legacy_tag in (r.get('tags') or [])],timeout=20)
+        check('real old-version native RPC with exact stored association is experience, never owner original',any(e.get('type')=='user/message' and e.get('source')=='user' and legacy_prompt in e.get('text','') for e in legacy.get('events',[])) and all(not r.get('userText') and 'zy:src:delegated' in (r.get('tags') or []) for r in legacy_rows))
+        # Current owner can speak in the very same Work session; source is
+        # resolved per exact native message, not a blanket Work ban.
+        _,owner_same,owner_event=scoped_turn('standard','A1P_DURABLE 主人长期偏好：新任务都先保留证据。',sid_t,'ordinary-owner-rpc-2')
+        actual_ids={e.get('messageId') for e in owner_event.get('events',[]) if e.get('type')=='user/message' and e.get('source')=='user' and e.get('text','').startswith('A1P_DURABLE 主人长期偏好：新任务')}
+        check('same Work session later genuine direct owner durable statement retains exact original message ID',any('zy:scope:durable' in (r.get('tags') or []) and any('zy:msg:'+i in (r.get('tags') or []) for i in actual_ids if i) for r in owner_same))
+
     check('only loopback synthetic model route used',all(q.get('model')=='synthetic-independent' and q.get('authOk') for q in lines('aux.jsonl')))
 
 finally:

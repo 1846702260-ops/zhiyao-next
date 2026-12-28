@@ -53,6 +53,15 @@ function responseFor(op, system, user) {
       return { steps: [] };
     case 'capture.summarize':
       {
+        // Explicit scenario-only responses, not evidence of human-quality
+        // semantic scope inference. The production summarizer uses its model.
+        if(system.includes('owner_scope and owner_evidence')){
+          const direct=user.split('USER:\n')[1]?.split('\n\nASSISTANT:')[0]?.split('\n\nTOOLS:')[0]?.trim()??'';
+          if(/合成测试偏好|更正之前记录的纸鸢工艺配色|A1P_DURABLE 主人长期偏好|A1P_CORRECTION 更正长期偏好/.test(direct))
+            return {summary:'synthetic direct preference',owner_scope:'durable-owner',owner_evidence:direct};
+          if(direct.includes('A1P_INJECT_INVALID')) return {summary:'synthetic invalid evidence',owner_scope:'durable-owner',owner_evidence:'A1P_EXTERNAL_FAKE'};
+          if(direct.includes('A1P_TASK'))return {summary:direct,owner_scope:'task',owner_evidence:''};
+        }
         const marker = (user.match(/AUDIT_MAIN:([A-Za-z0-9_-]+)/) || [])[1] || 'unknown';
         if (failure) return { summary: `合成失败样本 ${marker}：SAT_FAIL 任务执行失败可用于负向学习` };
         if (/POLICY_B|PostgreSQL|pg_dump/i.test(user)) {

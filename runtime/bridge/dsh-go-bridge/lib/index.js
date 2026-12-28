@@ -488,6 +488,10 @@ export function apply(ctx, config) {
   // Only the exact task association, never another budget or model record.
   // A reattached automated worker remains distinguishable from a manual
   // Work session if the budget binding is absent or the budget file fails.
+  // Internal-only lookup for MemOS source classification. No model-accessible
+  // operation, no task text, no new store and no permission grant.
+  ctx.provide('zyNativeWorkProvenanceLookup',async(sessionId,promptIds)=>
+    await currentTasks?.index?.byNativeWorkPrompts?.(sessionId,promptIds)??[]);
   ctx.provide('zyResearchBudgetSessionLookup',async sessionId=>{
     const row=await currentTasks?.index?.byBudgetWorkSession?.(sessionId);
     if(!row)return null;
