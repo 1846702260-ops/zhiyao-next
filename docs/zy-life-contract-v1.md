@@ -711,3 +711,28 @@ POST /dsh-go/v1/zy/feed/explore {"requestId":"r7-explore-01","maxItems":2,"autho
 2. **原生修订单调投影**：`work-adapter.getWork` 增 `nativeRevision`（`native.endSeq`/`receipt.seq`）与 `nativeUpdatedAt`；`applyIdeaNativeOutcomeInDoc` 用修订比较阻止旧终态/旧摘要/同版本冲突终态覆盖；`delivered`/`reviewState` 不可逆（`deliveredAt/deliveredMessageId` 保留）；严格更新的原生修订才允许合规修正。`chatWriteback` 的 `review/reviewState` 在 delivered 后固定为 `delivered`。
 3. **research-only Work 能力对齐**：`work` 能力目录标注 `mode:'research-only'`；`proposalType='work'` 必须声明 `work` 能力；`work(research-only)` 与 `files/browser/memory` 并存 → `capabilityGaps` + `needs-permission`；`work-adapter` 暴露 `workMode/supportedCapabilities/unsupportedCapabilities`，服务端与适配器双层 `409 zy/work-capability-unavailable`（阶段 1 统一主控再接原生 standard Work，不声称当前支持全部 Work 能力）。
 4. 验证：`docs/zy-ideas-verification.md` §3.3；后端 `zy-ideas/zy-life/chat-dispatch` 78/78；真实隔离补跑 11/11（4 次真实生成/7 张卡/7 类，4 单位测试预算用尽，10 条未满列为缺口，未新增付费授权）。
+
+## 18. 目标长期自主推进（第九轮，2026-12-28；保持 zy-life/1 兼容，与 §4 冲突处以本节为准）
+
+完整验证摘要与缺口见 `docs/zy-goal-autonomy-verification.md`。
+
+### 18.1 政策与步骤数据（`goal.autonomy`）
+- `POST /dsh-go/v1/zy/goals/:id/autonomy`：体 `{action:"enable"|"pause"|"resume"|"disable"|"revoke", autoComplete?:boolean, allowedTargets?:string[], expectedPolicyVersion?:number}` → `{v:1, goal, autonomy, cancellations:[{taskId,cancelled,reason?}]}`。未知 action / 类型错误 400；`expectedPolicyVersion` 不符 409 `zy/goal-policy-stale`；已完成目标 409；未启用时 pause/resume/disable/revoke 409；未配置自主规划器时 `GET /schedule` 的 `goalPlannerAvailable=false`（不会创建自主目标）。
+- `goal.autonomy` 字段：`protocol:"zy-goal-autonomy/1"`、`enabled`、`autoComplete`、`policyVersion`、`planVersion`、`generation`、`state`（`disabled|idle|planning|running|waiting|blocked|paused|needs_owner|revoked|completed`）、`blockedReason`、`nextEvaluateAt`、`lastEvaluatedAt`、`lastPlanAt`、`consecutiveFailures`、`lastError`、`lastReason`、`acceptance{criteria[],summary}`、`replansUsed`、`stepSeq`、`steps[]`、`policyHash`、`revokedAt`、`createdAt`、`updatedAt`。
+- 步骤字段：`id`（`step-0001`）、`version`（planVersion）、`generation`、`action`（`step|replan`）、`objective`、`criteria`、`requiredCapabilities`、`authorizedScope{kind,allowedTargets,policyVersion}`、`status`（`admitted|dispatched|running|completed|failed|cancelled|blocked|superseded|policy_revoked`）、`nativeRequestId`、`taskId`、`workLinkId`、`execution{selection,costClass,acceptedScope,plannedAt}`、`verification`、`resultRef`、`failureReason`、`replanReason`、`cancelRequested`、`cancelResult`、`lateNativeResult`、`createdAt`、`updatedAt`。
+- 约束：能力白名单 `work|files|browser|search|web-read`（未列能力拒绝）；`browser` 必须引用主人 `allowedTargets` 中已确认的 http(s) URL；危险动作（发送/外发、购买/支付、账号/密码、改权限、删除/格式化等）必须 `needsOwnerApproval=true` 或 `blocked(needsOwner=true)`，由主人批准；`replan` 需 `replanReason`，最多 3 次；非 superseded 步骤最多 12；`nativeRequestId` 由 `(kind,refId,chatSessionId,stepId)` 稳定生成，步骤间互不冲突且重放稳定。
+
+### 18.2 规划器输出与可信闭环
+- 规划器由后台已配置模型（`growthModelSelection`）输出单个 JSON：`{action:"step|replan|wait|blocked|done", objective?, criteria?, requiredCapabilities?, targetUrls?, needsOwnerApproval?, reason?, replanReason?, waitUntil?, retryAfterMinutes?, acceptance?}`；服务端做结构校验（`goal-engine.js validateGoalDecision`），非法/越权/超限一律拒绝并记失败退避，模型文本永不直接改状态/完成目标。
+- **外部不能伪造 Work 结果**：`POST /goals/:id/work-outcome` 一律 400 `zy/owner-note-only`；真实结果只由 `POST /goals/:id/work-sync`（经原生 `workAdapter.getWork` 回读）或内部自动对账写入。`POST /goals/:id/evidence` 与 `/owner-note` 只接受主人标注（`kind=owner`，写 `provenance{verifiedBy:"owner",source:"owner-note"}`），其它 `kind` 400 `zy/owner-note-only`。
+- **外部不能指定 auto 完成**：`POST /goals/:id/complete` 传 `actor=auto` 一律 403 `zy/auto-complete-internal-only`；主人手动完成写 `completedBy:"owner"`、`completion.mode:"owner-manual"`、`verifiedBy:"owner"`。
+- **自动完成条件**：仅当规划器明确 `done` 且 `assessGoalAcceptance` 通过才内部完成——全部非 superseded 步骤均为原生 verified（`status=completed` + 非空 summary + 原生修订/更新时间绑定）、`acceptance.criteria` 非空、`autoComplete=true`、目标非 `important/requiresOwnerConfirm` 且 `phase=active`；写 `completedBy:"auto"`、`completion.mode:"auto-verified"`、`verifiedBy:"native-adapter"`。重要目标/未开启自动完成时进入 `needs_owner`（`owner-confirm-required` / `auto-complete-not-enabled`）等主人决定；步骤验证通过只回 `idle` 等下一次规划，绝不提前结束多步目标。
+- **原生结果单调与证据 provenance**：终态按原生修订比较，旧修订/同版冲突终态忽略（`staleIgnored`）；严格更新才记录 `revised` 与 `outcomeRevisions`；追加 `evidence(kind=work|review)` 带 `provenance{verifiedBy:"native-adapter",source,taskId,status,nativeRevision,nativeUpdatedAt,reviewState,readAt}`；不重复追加相同结果证据。
+- **撤回与迟到结果**：`revoke` 立即停用策略（`enabled=false, autoComplete=false, state=revoked`），把 in-flight 步骤标 `policy_revoked` 并经 `workAdapter.cancelWork` 请求原生取消（`sessionController.cancel`，结果如实写 `cancelResult`；不可用时 `cancelled:false` 不伪称）；撤回后到达的原生终态只写 `step.lateNativeResult`，不推进/完成目标。
+- **政策重审批**：自主策略激活时修改目标 `title/description/category/nextStep/important`（`policyHash` 含这些字段与 proposal 绑定）→ `state=paused, blockedReason="goal-updated-reapproval-required", policyVersion+1`，需主人重新 `resume/enable`；目标级 `pause/resume` 同步 autonomy `paused/idle`；主人补充证据会唤醒 `waiting/blocked/paused`（非重审批场景）回到 `idle`。
+
+### 18.3 调度、预算与公平
+- `schedule.goals={enabled:false,lastGoalId:null}` 独立默认关；`GET/PUT /schedule` 支持 `goals.enabled`；`scheduleView.runKinds.goals` 记录 `{enabled,lastRunAt,lastResult}`；`GET /schedule` 暴露 `goalPlannerAvailable`。
+- `tick` 单槽共享 Feed/Ideas/Goals：`lastRunKind` 公平轮转；无到期目标时按 `nextAutonomyEvaluateAt` 与间隔推进 `nextRunAt`，不空转；每次目标评估前先免费 `reconcileGoalAutonomySteps` 对账原生步骤状态（不耗模型单位）。
+- 每次规划严格走 `modelInspector` 与 `approvals`（paid 需 `paidModel+unattendedRun`；unknown 另需 `unknownCost`），在 `runsToday`/reservations 预留 1 模型单位→按实际 calls 结算；失败/跳过有明确 `reason`；`growthModel` 记录本次规划元数据与 `workCostNote`（原生 Work 任务成本独立计量，**不称免费**）；规划期间策略/模型/授权变化则 discard 不落地计划。
+- 客户端 Goals 页：展示自主状态标签；`开启自主`（弹窗可勾选“允许普通目标自动完成”，说明消耗与审批边界）、`暂停自主`、`恢复自主`、`撤回授权`（确认弹窗）；调用 `/goals/:id/autonomy` 并携带 `expectedPolicyVersion`。

@@ -49,6 +49,7 @@ import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
 import { createZyLifeGenerator } from './zy-life/generator.js';
 import { createIdeaEngine, defaultIdeaCapabilities, createIdeaSignalProbe } from './zy-life/idea-engine.js';
+import { createGoalPlanner } from './zy-life/goal-engine.js';
 import { createHostModelInspector } from './zy-life/model-adapter.js';
 import { createMuseWorkAdapter } from './zy-life/work-adapter.js';
 import { activePersona } from '../persona/loader.js';
@@ -652,6 +653,7 @@ export function apply(ctx, config) {
       ideaCapabilities: defaultIdeaCapabilities({ webCtx, workAvailable: true }),
       workAdapter: createMuseWorkAdapter({ webCtx, museTaskRoutes }),
       modelInspector: createHostModelInspector({ webCtx }),
+      goalPlanner: createGoalPlanner({ webCtx }),
     });
     museTaskRoutes.feedDiscussion=zyLifeRoutes.discussion;
     // Startup recovery for review admission (same createReview rules; no new message queue).

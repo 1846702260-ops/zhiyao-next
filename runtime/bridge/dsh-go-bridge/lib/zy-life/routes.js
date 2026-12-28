@@ -431,7 +431,7 @@ export function createZyLifeRoutes(webCtx, deps) {
         }
         return methodNotAllowed(send, res, ['GET', 'HEAD', 'POST']), true;
       }
-      const goalMatch = /^\/goals\/([^/]+)(?:\/(evidence|pause|resume|complete|to-work|work-outcome|work-sync))?$/.exec(sub);
+      const goalMatch = /^\/goals\/([^/]+)(?:\/(evidence|owner-note|pause|resume|complete|to-work|work-outcome|work-sync|autonomy))?$/.exec(sub);
       if (goalMatch) {
         const id = decodeURIComponent(goalMatch[1]);
         const action = goalMatch[2];
@@ -455,15 +455,30 @@ export function createZyLifeRoutes(webCtx, deps) {
         }
         if (action === 'work-outcome') {
           if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
+          await readJson(req).catch(() => ({}));
+          // External clients may NEVER forge native Work outcomes/terminal states.
+          fail('zy/owner-note-only', 400, '外部请求不能写入 Work 真实结果或终态；请调用 POST /goals/:id/work-sync 从原生任务回读；主人标注请使用 POST /goals/:id/evidence 或 /goals/:id/owner-note');
+        }
+        if (action === 'autonomy') {
+          if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
           const body = await readJson(req);
-          const out = await svc.recordWorkOutcome({ goalId: id, taskId: body.taskId, outcome: body.outcome, requestId: requestIdOf(req, body) });
-          send(res, out.deduplicated ? 200 : 200, { v: 1, goal: out.goal, work: out.work, deduplicated: out.deduplicated });
+          const out = await svc.updateGoalAutonomy(id, {
+            action: body.action, autoComplete: body.autoComplete, allowedTargets: body.allowedTargets,
+            expectedPolicyVersion: body.expectedPolicyVersion,
+          });
+          send(res, 200, { v: 1, goal: out.goal, autonomy: out.goal.autonomy ?? null, cancellations: out.cancellations });
           return true;
         }
         if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
         const body = action === 'pause' || action === 'resume' ? (method === 'POST' ? await readJson(req).catch(() => ({})) : {}) : await readJson(req);
         if (action === 'evidence') {
           const out = await svc.addGoalEvidence(id, { text: body.text, kind: body.kind ?? 'owner', source: body.source, requestId: requestIdOf(req, body) });
+          send(res, 200, { v: 1, goal: out.goal, evidence: out.evidence, deduplicated: out.deduplicated });
+          return true;
+        }
+        if (action === 'owner-note') {
+          const noteText = typeof body.note === 'string' ? body.note : (typeof body.ownerNote === 'string' ? body.ownerNote : (typeof body.text === 'string' ? body.text : ''));
+          const out = await svc.addGoalEvidence(id, { text: noteText || '（主人标注）', kind: 'owner', requestId: requestIdOf(req, body) });
           send(res, 200, { v: 1, goal: out.goal, evidence: out.evidence, deduplicated: out.deduplicated });
           return true;
         }

@@ -530,6 +530,22 @@ class ZyLifeActions {
     _ref.read(zyGoalsProvider.notifier).replaceItem(goal);
     return goal;
   }
+
+  Future<ZyGoal> updateGoalAutonomy(
+    String goalId,
+    String action, {
+    bool? autoComplete,
+    int? expectedPolicyVersion,
+  }) async {
+    final goal = await _api.updateGoalAutonomy(
+      goalId,
+      action: action,
+      autoComplete: autoComplete,
+      expectedPolicyVersion: expectedPolicyVersion,
+    );
+    _ref.read(zyGoalsProvider.notifier).replaceItem(goal);
+    return goal;
+  }
 }
 
 final zyLifeActionsProvider = Provider<ZyLifeActions>((ref) => ZyLifeActions(ref));

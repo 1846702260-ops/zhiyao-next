@@ -88,6 +88,8 @@ export function goalContentHash(goal) {
     description: String(goal?.description ?? ''),
     category: String(goal?.category ?? ''),
     nextStep: String(goal?.nextStep ?? ''),
+    important: goal?.important === true,
+    requiresOwnerConfirm: goal?.requiresOwnerConfirm === true,
     proposalVersion: goal?.proposalBinding?.proposalVersion ?? null,
     proposalHash: goal?.proposalBinding?.contentHash ?? null,
   });
@@ -321,10 +323,12 @@ export function assessNativeStepOutcome({ step, info, at } = {}) {
 }
 
 /**
- * Deterministic goal acceptance / auto-completion decision. A planner 'done' suggestion
- * alone can never complete a goal: every non-superseded step must have trusted native
- * verification, criteria recorded, no active/failed/pending step and owner policy must
- * explicitly allow auto-completion for ordinary (non-important) goals.
+ * Deterministic goal acceptance / auto-completion decision. Evaluated ONLY on an explicit
+ * planner `done` decision (never right after a single step completes, so multi-step plans
+ * cannot be cut short). A planner 'done' suggestion alone can never complete a goal: every
+ * non-superseded step must have trusted native verification, criteria recorded, no
+ * active/failed/pending step and owner policy must explicitly allow auto-completion for
+ * ordinary (non-important) goals.
  */
 export function assessGoalAcceptance({ goal, autonomy } = {}) {
   const a = normalizeGoalAutonomy(goal) ?? autonomy ?? emptyGoalAutonomy();
