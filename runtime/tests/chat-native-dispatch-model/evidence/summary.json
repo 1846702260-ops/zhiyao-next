@@ -1,0 +1,66 @@
+{
+  "nativeTestedSourceCommit": "763b5877f2af0d5b0817db44bf32057ebc6949a4",
+  "uiAndFixtureSourceCommit": "ae2d633be4de53c94b9d2a90fc5649eadbaac0cc",
+  "nativeBaseline": {
+    "observed": 6,
+    "syntheticRequests": 8,
+    "featureNotWorking": true
+  },
+  "nativeFinal": {
+    "passed": 37,
+    "firstDispatch": 29,
+    "managedNaturalReview": 8,
+    "localSyntheticModelRequests": 85,
+    "externalProviderRequests": 0
+  },
+  "node": {
+    "passed": 308,
+    "skippedConditional": 5,
+    "failed": 0,
+    "budgetUnit": 31
+  },
+  "flutter": {
+    "fullPassed": 18,
+    "finalCopyTargetedPassed": 1,
+    "repeatNotAdditionalTest": true,
+    "staticAnalysis": "no issues"
+  },
+  "webAdmin": {
+    "passed": 40,
+    "realChromium": true
+  },
+  "docsHygiene": "OK",
+  "production": false,
+  "phoneHardware": false,
+  "verifiedProviderBalance": false,
+  "sourceSha256": {
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-catalog.js": "eef534552e9a2db2d3adfb7b78010bd1d5c3ae88b7e788be53d5aac8ff00117b",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-dispatch-model.js": "ee15b145f9b1a0414605871b1c2d970110777e63c4fdd3920782f2c2274969d3",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-model.js": "984baac2e42e2d5faa06520c6965418c7c9b159336ac2cd26045b54212dd15fe",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control.js": "75b577d88d40ad223063052447862ba095b1eaddc35b0b07b4826c6a8fa300d1",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-recovery.js": "f7afa99c0789866de15931f342e11b393b31f710cf13ab757842fbeefc859b60",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-review.js": "2206753cb460827820c4d825804c96fe16628476e7d93b05eb922e3df35a7c6d",
+    "runtime/bridge/dsh-go-bridge/lib/index.js": "5acc6d2a38c2ce2c15ace6b066b052447f5eb1930e05c609578c161406e3e25d",
+    "runtime/bridge/dsh-go-bridge/lib/muse-tasks.js": "76a78f378c9904eff7fbfdf20bbd3de2ff4288c10d7e96ff328521df9b858796",
+    "runtime/plugins/zy-research-budget/index.mjs": "f492cd2629e495819efb4883f6483ba74e5df3e674559bd6d26638e3c541c083",
+    "runtime/plugins/zy-research-budget/test/budget.test.mjs": "82ffd14e7a40bece928bcfa61deb2651c26f8f812054b93c3f70250ee4bcd53f",
+    "runtime/tests/chat-native-dispatch-model/run.mjs": "893af5665176f6e605e48e9615cab5e21ce68687b08aec44336094206d18283f",
+    "runtime/plugins/zy-host-admin/public/admin.js": "8b1c2e1d60f2cc8af8909621a0ab3e45be569effd49ea2f0b9dc0b5866c97122",
+    "runtime/plugins/zy-host-admin/test/owner-budget.test.mjs": "bd09b71a571c5997788ef788cfb8695669ad74472ec35d39ac565d613bea8993",
+    "app/lib/ui/features/owner_model_budget_page.dart": "44d69294ca3708f3947e5ad4a864472f46a9fa1a5bccbee530aba3d1331c2dd4",
+    "app/test/features/owner_model_budget_test.dart": "cb84fab0474c491a42cc58a7d893716079130939b022e47d4698092561686c2c",
+    "app/test/home/growth_model_picker_test.dart": "382681192a146590ca874484de608049b907822213b85344a9f77ac33c85ae39",
+    "app/lib/ui/home/feed_settings.dart": "3bc95fadb2dad6588937a11cae1ae7d2bcbb270f10f9616767801e6f03d122c8"
+  },
+  "evidenceSha256": {
+    "baseline.json": "2588447e255b6815d70693796796ae29024bfddff3546d9a17cea11d92471029",
+    "dispatch.json": "2cafdb7d6d4fa3f24441851b13116acaf1e83721c6ab649c27c53c2d911fc907",
+    "flutter.json": "1d0b50c641e78baa44bea3995841585b6cdde2a63e7fa8c7c12f2c2b91ad285d",
+    "native-source-sha256.txt": "76217176c265a1821cbb81defa30104e8b86adf01f1ce61122178b0ff864739d",
+    "node.json": "48e6f022f0fe3bb23418f92f43395505434e7185d8ce19445b9de3565bed9722",
+    "raw-evidence-sha256.json": "2a8935dd5d1eb19a295497a65e3762e6083746a1995cbe70c2a1a1dec3b43ab3",
+    "review.json": "5a6e81194a21f19b5cb891c2fa9bbcb5d9f5bc2294bd80c2815fd62869d98329",
+    "webAdmin.json": "df1b6b2d3f19e5ee61a78c1e58d400bd55d99033e2a1b9074e5f5e7079dc2cca"
+  },
+  "projection": "Native fixture data is local synthetic only; baseline and first-dispatch duplicate full model/tool catalogs are reduced to exact model-route projections. Full raw evidence SHA is recorded separately."
+}

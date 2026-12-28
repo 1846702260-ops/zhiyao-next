@@ -1,0 +1,98 @@
+{
+  "checks": [
+    {
+      "name": "owner grants real native pro Work independently",
+      "ok": true
+    },
+    {
+      "name": "actual Chat LLM queried work-models before explicit pro dispatch",
+      "ok": true
+    },
+    {
+      "name": "real Work read and actual original Chat result",
+      "ok": true
+    },
+    {
+      "name": "baseline actual work-models query omits authorized pro route",
+      "ok": true,
+      "detail": {
+        "result": {
+          "model": "deepseek-flash",
+          "scopeHost": "current",
+          "work": true,
+          "research": true,
+          "catalog": {
+            "version": "3bfc2e8568d3",
+            "detail": {
+              "found": false,
+              "reason": "capability-not-listed"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "baseline explicit pro refused; same authorized objective without selection actually runs flash",
+      "ok": true,
+      "detail": {
+        "selected": "deepseek-flash",
+        "calls": [
+          {
+            "model": "deepseek-flash",
+            "effort": "enabled"
+          },
+          {
+            "model": "deepseek-flash",
+            "effort": "enabled"
+          }
+        ]
+      }
+    },
+    {
+      "name": "original Chat remains flash",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:10:53.745Z",
+  "synthetic": true,
+  "first": {
+    "capability": {
+      "model": "deepseek-flash",
+      "scopeHost": "current",
+      "work": true,
+      "research": true,
+      "catalog": {
+        "version": "3bfc2e8568d3",
+        "detail": {
+          "found": false,
+          "reason": "capability-not-listed"
+        }
+      }
+    },
+    "picked": {
+      "taskId": "muse-MkqhnMc2XoWu9H4a1X5IHM",
+      "sessionId": "session-f7b512b3-965f-415a-9881-8fffb41d27a2",
+      "workSessionId": "session-f7b512b3-965f-415a-9881-8fffb41d27a2",
+      "status": "accepted",
+      "originChatMessageId": "433fd87a-e272-40e2-9e3e-04d9eccd5fd5",
+      "originEventRef": "f2264f1cc3c3339e0fe8e1c83550cd2ae97470fe48c67292272e3a799063740d",
+      "createdAtMs": 1798488658190,
+      "acceptedAt": "2026-12-28T20:10:58.208Z",
+      "stateSeq": 1
+    },
+    "selected": "deepseek-flash",
+    "calls": [
+      {
+        "model": "deepseek-flash",
+        "effort": "enabled"
+      },
+      {
+        "model": "deepseek-flash",
+        "effort": "enabled"
+      }
+    ]
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:10:58.486Z",
+  "syntheticModelRequestCount": 8
+}
