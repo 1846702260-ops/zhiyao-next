@@ -8,6 +8,7 @@
 //    outcomes deterministically, and decides scheduling due-ness / fairness inputs.
 // It never dispatches Work itself and never grants permissions. All side effects and
 // persistence stay in service.js through the existing native Work adapter.
+import {admitGrowthModelCall} from './model-adapter.js';
 import { randomUUID } from 'node:crypto';
 import { normalizeIdeaTargetUrls } from './idea-engine.js';
 import { DEFAULT_GOAL_LIMITS, normalizeGoalLimits, goalRiskHints, goalRequiresOwnerApproval, authorizeGoalTargets } from './goal-policy.js';
@@ -650,9 +651,11 @@ export function createGoalPlanner({ webCtx, callModel = null, now = Date.now } =
       maxTokens: Math.min(4096, maxTokens + headroom),
       ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
     };
-    state.calls += 1;
     const call = await llm.prepareCall(config, signal);
-    const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
+    const callId=randomUUID();
+    await admitGrowthModelCall(webCtx,selection,callId);
+    state.calls += 1;
+    const message = { id: callId, role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
     let text = '';
     for await (const chunk of call.stream({ ...call.config, system, messages: [message] })) {
       signal?.throwIfAborted?.();

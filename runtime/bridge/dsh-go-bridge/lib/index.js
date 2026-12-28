@@ -1,4 +1,5 @@
 import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools } from './companion/owner-policy.js';
+import {ownerBudgetRoute} from './companion/owner-budget-route.js';
 import {includeVerification} from './companion/control-plan.js';
 // dsh-go-bridge, host half (docs/design/plugin-seams.md §5.2, §9.2).
 //
@@ -484,6 +485,15 @@ export function apply(ctx, config) {
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
   let currentTasks;
+  // Only the exact task association, never another budget or model record.
+  // A reattached automated worker remains distinguishable from a manual
+  // Work session if the budget binding is absent or the budget file fails.
+  ctx.provide('zyResearchBudgetSessionLookup',async sessionId=>{
+    const row=await currentTasks?.index?.byBudgetWorkSession?.(sessionId);
+    if(!row)return null;
+    return {managed:true,grantId:row.budgetGrant.id,purpose:row.budgetGrant.purpose,promptRequestId:row.work.promptRequestId,
+      requestId:row.requestId,selection:row.selection,terminal:row.phase==='submit_failed'||['completed','failed'].includes(row.lastStatus)};
+  });
   ctx.inject(['tools'],scope=>includeBrowser(scope,()=>currentTasks));
   ctx.inject(['tools'],scope=>includeVerification(scope,()=>currentTasks));
   // Only an in-memory mark on the exact native session can stop a plan.
@@ -858,6 +868,7 @@ export function apply(ctx, config) {
       if (rejection !== undefined) return send(res, rejection, rejection === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req)) || STATUS_CODES[rejection]);
       const url = new URL(req.url ?? "/", "http://dsh-go.invalid");
       const path = url.pathname;
+      if(path==='/dsh-go/v1/owner-budget')return ownerBudgetRoute({webCtx,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',send,readBody});
       if (path === '/dsh-go/v1/owner-policy') {
         res.setHeader('Cache-Control','no-store');
         if (requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner') return send(res,403,{error:'denied'});

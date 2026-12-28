@@ -7,6 +7,7 @@ import '../../state/read_list_cache.dart';
 import '../../state/read_list_identity.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../chat/model_sheet.dart';
+import '../features/owner_model_budget_page.dart';
 
 Future<void> openGrowthSettings(BuildContext context, ZyLifeApi api) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FeedSettings(api: api)));
@@ -340,6 +341,19 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
                         Text('下次探索  ${DateTime.tryParse(d['nextRunAt'].toString())?.toLocal()}'),
                       const SizedBox(height: 16),
                       modelEditor(status, modelView, online, active),
+                      if (status?['automationAuthorized'] == false && sameModel(selectedModel, savedModel))
+                        Card(
+                          child: ListTile(
+                            key: const ValueKey('growth-model-purpose-authorization'),
+                            leading: const Icon(Icons.shield_outlined),
+                            title: const Text('后台模型已配置，但未批准后台用途'),
+                            subtitle: const Text('原生目录可见不代表自动使用已授权。完成主人授权后请刷新确认；独立后台选模保持不变。'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: active && !busy
+                                ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const OwnerModelBudgetPage()))
+                                : null,
+                          ),
+                        ),
                       DropdownButtonFormField<String>(
                         key: ValueKey(revision),
                         initialValue: mode,

@@ -9,6 +9,7 @@
 //   3) optionally reflects on the first results and issues follow-up queries/checks;
 //   4) reads a bounded number of public pages and composes feed items from retrieved sources.
 // Every step is recorded in `usage.trace`; every model call contributes to token usage.
+import {admitGrowthModelCall} from './model-adapter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { terms } from '../companion/search-relevance.js';
 import { publicSearch } from '../companion/public-search.js';
@@ -374,10 +375,12 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
     let usage = null;
     let finish = null;
     let text = '';
-    modelState.calls += 1;
     try {
       const call = await llm.prepareCall(config, signal);
-      const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
+      const callId=randomUUID();
+      await admitGrowthModelCall(webCtx,selection,callId);
+      modelState.calls += 1;
+      const message = { id: callId, role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
       for await (const chunk of call.stream({ ...call.config, system: system + (webCtx?.get?.('zyOwnerPolicy')?.context?.() ?? ''), messages: [message] })) {
         signal.throwIfAborted();
         if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;

@@ -979,6 +979,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           if (trigger === 'schedule') return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: `growth-model-unavailable:${why}`.slice(0, 120), nowMs });
           fail('zy/model-unavailable', 409, `后台模型不可用：${why}`, { selection: snapshotSelection, reason: why });
         }
+        if(selectionInspection?.automationAuthorized===false){
+          if(trigger==='schedule')return recordSkippedInDoc(doc,{trigger,requestId,instructionVersion,reason:'growth-model-purpose-not-authorized',nowMs});
+          fail('zy/model-purpose-not-authorized',409,'后台模型已配置，但未获当前后台用途授权；请在主人模型授权中确认。');
+        }
         if(trigger==='manual'&&approvalScope!==undefined&&
           (approvalScope?.provider!==snapshotSelection.provider||approvalScope?.model!==snapshotSelection.model||
            approvalScope?.reasoningEffort!==snapshotSelection.reasoningEffort||approvalScope?.costClass!==costClass||approvalScope?.budgetUnits!==budgetUnits||!Number.isInteger(budgetUnits)||
@@ -1880,6 +1884,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           const why = String(selectionInspection?.reason ?? 'unknown').slice(0, 120);
           if (trigger === 'schedule') return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: `growth-model-unavailable:${why}`.slice(0, 120), nowMs, runKind: 'ideas', idemKind: 'ideas' });
           fail('zy/model-unavailable', 409, `后台模型不可用：${why}`, { selection: snapshotSelection, reason: why });
+        }
+        if(selectionInspection?.automationAuthorized===false){
+          if(trigger==='schedule')return recordSkippedInDoc(doc,{trigger,requestId,instructionVersion,reason:'growth-model-purpose-not-authorized',nowMs,runKind:'ideas',idemKind:'ideas'});
+          fail('zy/model-purpose-not-authorized',409,'后台模型已配置，但未获当前后台用途授权；请在主人模型授权中确认。');
         }
         if (trigger === 'manual' && approvalScope !== undefined &&
           (approvalScope?.provider !== snapshotSelection.provider || approvalScope?.model !== snapshotSelection.model ||
@@ -2805,6 +2813,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (st?.available !== true) {
         fail('zy/work-model-unavailable', 409, `后台模型不可用：${st?.reason ?? 'unavailable'}（未发起 Work 模型请求）`, { selection: link.growthSnapshot.selection, reason: st?.reason ?? null });
       }
+      if(st?.automationAuthorized===false)fail('zy/work-model-not-authorized',409,'该后台模型的主人授权已撤回或尚未确认，未启动Work。');
       // Re-verify cost classification at execution time: a model that became paid/unknown
       // without explicit approval must not be used through a stale free snapshot.
       if (st?.costClass && link.growthSnapshot.costClass && st.costClass !== link.growthSnapshot.costClass) {
@@ -3906,6 +3915,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     };
     if (inspection?.configured !== true || !snapshotSelection?.provider || !snapshotSelection?.model) return skipBeforeRun('goal-model-not-configured');
     if (inspection?.available !== true) return skipBeforeRun(`goal-model-unavailable:${String(inspection?.reason ?? 'unknown')}`.slice(0, 120));
+    if(inspection?.automationAuthorized===false)return skipBeforeRun('growth-model-purpose-not-authorized');
     if (costClass === 'paid' || costClass === 'unknown') {
       const okPaid = s0.approvals?.paidModel === true && s0.approvals?.unattendedRun === true && (costClass !== 'unknown' || s0.approvals?.unknownCost === true);
       if (!okPaid) return skipBeforeRun(costClass === 'paid' ? 'paid-authorization-required' : 'unknown-cost-not-authorized');
@@ -4837,6 +4847,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (inspection?.available !== true) {
       return applySemanticUnknown(`verifier-model-unavailable:${String(inspection?.reason ?? 'unknown')}`.slice(0, 160), 'verifier-model-unavailable');
     }
+    if(inspection?.automationAuthorized===false)return applySemanticUnknown('growth-model-purpose-not-authorized','verifier-model-unavailable');
     const costClass = strictModel ? (inspection?.costClass ?? 'unknown') : 'free';
     if (costClass === 'paid' || costClass === 'unknown') {
       const sNow = doc0.schedule;

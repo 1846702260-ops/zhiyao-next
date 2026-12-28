@@ -50,7 +50,7 @@ export function classifySelectionCost(budget, selection) {
   if (!selection) return { costClass: 'unknown', costSource: 'no-selection' };
   if (budget && typeof budget.costClass === 'function') {
     try {
-      const cls = budget.costClass(selection);
+      const cls = budget.costClass(selection,{purpose:'growth'});
       if (['free', 'paid', 'unknown'].includes(cls)) return { costClass: cls, costSource: 'budget.costClass' };
     } catch { /* fall through to route */ }
   }
@@ -71,7 +71,7 @@ export function classifySelectionCost(budget, selection) {
   // Effort / exact selection must be explicitly authorized by the host budget route.
   if (typeof budget.isAuthorized === 'function') {
     let authorized = false;
-    try { authorized = budget.isAuthorized(selection) === true; } catch { authorized = false; }
+    try { authorized = budget.isAuthorized(selection,{purpose:'growth'}) === true; } catch { authorized = false; }
     if (!authorized) return { costClass: 'unknown', costSource: 'selection-not-authorized-by-route' };
   } else if (Array.isArray(route.efforts) && selection.reasoningEffort !== undefined && !route.efforts.includes(selection.reasoningEffort)) {
     return { costClass: 'unknown', costSource: 'effort-not-authorized-by-route' };
@@ -137,10 +137,17 @@ export function createHostModelInspector({ webCtx, now = Date.now } = {}) {
         reason = `registry-error: ${String(error?.message ?? error).slice(0, 160)}`;
       }
     }
+    let automationAuthorized=null;
+    if(typeof budget?.authorizeCall==='function'&&typeof budget?.isAuthorized==='function'){
+      automationAuthorized=false;
+      try{automationAuthorized=available&&await budget.isAuthorized(selection,{purpose:'growth'})===true;}catch{/* owner route unavailable */}
+    }
     return {
       configured: true,
       selection,
       available,
+      automationAuthorized,
+      ...(automationAuthorized===null?{}:{authorizationSource:'owner-model-budget'}),
       costClass: cost.costClass,
       costSource: cost.costSource,
       reason: available ? null : reason,
@@ -192,4 +199,17 @@ export function growthSnapshotPolicy(snapshot, schedule) {
     return { ok: false, reason: 'unknown-cost-approval-revoked' };
   }
   return { ok: true };
+}
+
+/** Reuse the host's single purpose-specific budget immediately before each
+ * actual native background model call. Older hosts retain their existing
+ * growth owner-approval path, while an installed owner directory cannot be
+ * bypassed by a model selection, cached grant, or later background step. */
+export async function admitGrowthModelCall(webCtx,selection,callId){
+  const budget=webCtx?.get?.('zyResearchBudget');
+  if(typeof budget?.authorizeCall!=='function')return;
+  if(await budget.authorizeCall({selection,purpose:'growth',callId})!==true){
+    const error=new Error('该后台模型没有当前用途授权、授权已撤回或额度已达上限；请在主人模型授权中核对。');
+    error.code='growth-model-not-authorized';throw error;
+  }
 }

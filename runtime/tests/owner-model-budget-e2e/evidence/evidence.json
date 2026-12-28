@@ -1,0 +1,194 @@
+{
+  "checks": [
+    {
+      "name": "unauthenticated HTTP cannot read owner budget",
+      "ok": true
+    },
+    {
+      "name": "old legacy route preserved without implicit grant",
+      "ok": true,
+      "detail": {
+        "grants": 0,
+        "legacy": "deepseek-flash"
+      }
+    },
+    {
+      "name": "old counter state migrated exactly",
+      "ok": true
+    },
+    {
+      "name": "actual native catalog contains alternative but no owner grant",
+      "ok": true
+    },
+    {
+      "name": "unknown-model rejected by authenticated owner API",
+      "ok": true,
+      "detail": {
+        "status": 409,
+        "error": "model-unavailable"
+      }
+    },
+    {
+      "name": "unknown-effort rejected by authenticated owner API",
+      "ok": true,
+      "detail": {
+        "status": 409,
+        "error": "model-unavailable"
+      }
+    },
+    {
+      "name": "unconfirmed-cap rejected by authenticated owner API",
+      "ok": true,
+      "detail": {
+        "status": 400,
+        "error": "invalid"
+      }
+    },
+    {
+      "name": "invalid grants do not change revision or create rows",
+      "ok": true
+    },
+    {
+      "name": "explicit growth-only grant saved",
+      "ok": true
+    },
+    {
+      "name": "first durable owner grant preserves all old counters",
+      "ok": true
+    },
+    {
+      "name": "stale compare-and-set rejected",
+      "ok": true
+    },
+    {
+      "name": "growth-only approval cannot authorize actual Work fallback",
+      "ok": true
+    },
+    {
+      "name": "explicit native owner fallback grant saved",
+      "ok": true
+    },
+    {
+      "name": "work/growth/fallback approvals independently identified",
+      "ok": true
+    },
+    {
+      "name": "growth owner metered confirmation truthful",
+      "ok": true
+    },
+    {
+      "name": "work-fallback owner metered confirmation truthful",
+      "ok": true
+    },
+    {
+      "name": "work owner metered confirmation truthful",
+      "ok": true
+    },
+    {
+      "name": "authorized fallback actually runs different model and original Work remains failed",
+      "ok": true
+    },
+    {
+      "name": "only actual fallback physical calls count under their own purpose",
+      "ok": true,
+      "detail": {
+        "fallbackCalls": 2,
+        "physical": 2
+      }
+    },
+    {
+      "name": "already admitted first physical fallback request is counted",
+      "ok": true
+    },
+    {
+      "name": "owner truly revokes fallback grant while first provider response is in flight",
+      "ok": true
+    },
+    {
+      "name": "next physical provider call blocked after grant revocation; first in-flight call not pretended cancelled",
+      "ok": true,
+      "detail": {
+        "nativeCode": "UNKNOWN",
+        "physicalPro": 1
+      }
+    },
+    {
+      "name": "native task view correlates revoked budget reason without inventing provider AUTH",
+      "ok": true,
+      "detail": {
+        "status": "failed",
+        "outcome": "error",
+        "budgetDenial": "grant-revoked",
+        "wireNativeCode": "UNKNOWN",
+        "truthfulInFlightBoundary": true
+      }
+    },
+    {
+      "name": "revoked grant retains prior counts and other purposes remain independent",
+      "ok": true
+    },
+    {
+      "name": "main Chat physical route remains legacy default throughout owner changes",
+      "ok": true
+    },
+    {
+      "name": "cold restart preserves revoked grant and exact physical-call count",
+      "ok": true
+    },
+    {
+      "name": "grant/revoke never changes independent default Work model",
+      "ok": true
+    },
+    {
+      "name": "owner explicitly selects manual pro independently of revoked fallback grant",
+      "ok": true
+    },
+    {
+      "name": "manual Work still reads successfully after automatic fallback revoked",
+      "ok": true
+    },
+    {
+      "name": "manual call does not spend any automatic grant",
+      "ok": true
+    },
+    {
+      "name": "native manual model selection saved the new default",
+      "ok": true,
+      "detail": {
+        "defaultSave": "saved"
+      }
+    },
+    {
+      "name": "new native default pro Work completes directly under work grant and original Chat naturally reports actual read",
+      "ok": true
+    },
+    {
+      "name": "work-purpose initial reservation late-binds once to exact native Work and grant, without duplicate task or reserve",
+      "ok": true
+    },
+    {
+      "name": "only work-purpose physical calls increment by two, fallback stays revoked and growth not consumed",
+      "ok": true
+    },
+    {
+      "name": "old ledger counters not reset and real Work counters advance",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:05:10.240Z",
+  "synthetic": true,
+  "final": {
+    "legacyCountersPreserved": true,
+    "physicalAuthorizedPro": 2,
+    "physicalRevokedPro": 1,
+    "revokedGrantCalls": 3,
+    "growthCalls": 0,
+    "workCalls": 2,
+    "manualUnaffected": true,
+    "exactBudgetDenial": "grant-revoked",
+    "lateBoundWork": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:05:21.620Z",
+  "syntheticModelRequestCount": 33
+}

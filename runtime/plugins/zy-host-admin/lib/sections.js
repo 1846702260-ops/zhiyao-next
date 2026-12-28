@@ -1,3 +1,4 @@
+import { readOwnerBudget, readOwnerBudgetCatalog, readOwnerBudgetModelDetails } from './owner-budget.js';
 import { readOwnerPolicy, publicOwnerPolicy, OWNER_POLICY_MODES } from './owner-policy.js';
 import { readFileSync, statfsSync } from 'node:fs';
 import os from 'node:os';
@@ -287,13 +288,21 @@ function usageFields(usage) {
   };
 }
 
-export async function buildModels(ctx) {
+export async function buildModels(ctx,url) {
+  // Owner-authenticated existing models route: optional narrow detail read
+  // for one actual catalog model, no additional configuration authority.
+  if(url?.searchParams?.get('budgetDetails')==='1'){
+    const details=await readOwnerBudgetModelDetails(ctx,url.searchParams.get('provider'),url.searchParams.get('model'));
+    return {v:1,section:'models',generatedAt:iso(),status:details.available?'ok':'degraded',source:'zy-host-admin',
+      data:{ownerBudgetModelDetails:details},errors:[]};
+  }
   const errors = [];
-  const [settings, tasks, schedule, runs] = await Promise.all([
+  const [settings, tasks, schedule, runs, ownerBudget, budgetCatalog] = await Promise.all([
     Promise.resolve(selectedSettings(ctx.webCtx, ['agent-default-model'])),
     bridgeGet(ctx.bridge, '/v1/muse/tasks?limit=50', 8000),
     bridgeGet(ctx.bridge, '/v1/zy/schedule', 5000),
     bridgeGet(ctx.bridge, '/v1/zy/schedule/runs?limit=30', 5000),
+    readOwnerBudget(ctx), readOwnerBudgetCatalog(ctx),
   ]);
   if (!settings.ok) errors.push({ source: 'settings', message: settings.error });
   if (!tasks.ok) errors.push({ source: 'tasks', message: tasks.error });
@@ -339,6 +348,7 @@ export async function buildModels(ctx) {
   }
 
   const data = {
+    ownerBudget: ownerBudget.ok ? { ...ownerBudget.budget, catalog: budgetCatalog } : { available: false, catalog: budgetCatalog },
     defaults: {
       chat: chatDefault ? { ...settingView(chatDefault), source: 'dsh-settings agent-default-model' } : { value: null, source: 'dsh-settings', note: '未找到 agent-default-model 配置项' },
       work: {
