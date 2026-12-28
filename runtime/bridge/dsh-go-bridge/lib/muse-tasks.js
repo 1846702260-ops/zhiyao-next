@@ -17,6 +17,7 @@ import {reviewReply} from './companion/control-work.js';
 import {selectAnalysis,applyApprovedSelection} from './companion/control-model.js';
 import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
+import {bindRecoveryAuthorization,nativeFailureProof,ownerProof,alternativeSelections,recoveryRequestId} from './companion/control-recovery.js';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import * as fsp from 'node:fs/promises';
@@ -397,7 +398,10 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
     if (doc.tasks.length <= MAX_TASKS) return doc;
     const keep = doc.tasks
       .slice()
-      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      // A newly admitted alternative keeps its original failure row beside
+      // the new child even when that long-running parent is older than the
+      // usual 200-row window. No unbounded secondary ledger.
+      .sort((a, b) => Math.max(b.createdAtMs,b.recoveryAttempt?.at??0) - Math.max(a.createdAtMs,a.recoveryAttempt?.at??0))
       .slice(0, MAX_TASKS);
     doc.tasks = keep;
     return doc;
@@ -886,6 +890,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       ownerEventIds: Array.isArray(entry.ownerEventIds) ? entry.ownerEventIds.slice(-8) : [],
       originEventRef: entry.ownerEventRef ?? null,
       ...(entry.scheduleDelivery?{scheduleOrigin:{scheduleId:entry.scheduleDelivery.scheduleId,occurrenceAt:entry.scheduleDelivery.occurrenceAt}}:{}),
+      ...(entry.recoveryParentTaskId?{recoveryParentTaskId:entry.recoveryParentTaskId}:{}),
+      ...(entry.recoveryAttempt?{recoveryState:entry.recoveryAttempt.state,recoveryTaskId:entry.recoveryAttempt.taskId??null}:{}),
       intentRevision: Number.isInteger(entry.intentRevision) ? entry.intentRevision : null,
       createdAtMs: Number.isFinite(entry.createdAtMs) ? entry.createdAtMs : null,
       acceptedAt: entry.acceptedAtMs ? new Date(entry.acceptedAtMs).toISOString() : null,
@@ -955,6 +961,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const { taskId, promptRequestId } = deriveIds(key);
     const intentInfo = input.intent ? sanitizeIntent(input.intent) : null;
     const snapshotInfo = taskModelSnapshotOf(input);
+    const recovery=input.recoveryParent; // internal trusted recovery admission only
     let routes = null;
     let plannedSelection = null;
     if ((input.research || input.standardWork) && snapshotInfo) {
@@ -964,9 +971,14 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       await assertSnapshotCapacity(snapshotInfo, key);
       plannedSelection = { ...snapshotInfo.snap.selection };
     }
+    if(recovery){
+      routes=await approvedRoutesForTask(input.requestId);
+      routeCoversSelection(routes,recovery.selection);
+      plannedSelection={...recovery.selection};
+    }
     const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research, input.standardWork);
     let selection;
-    if (input.research && snapshotInfo) {
+    if (input.research && (snapshotInfo||recovery)) {
       // Native per-task config: select the approved growth model on THIS Work session's agent.
       // Never changes the host default here; no fallback to selectAnalysis or another provider.
       const {agent} = await controller().resolveAgent(workSessionId);
@@ -989,7 +1001,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if (agent.id!==workSessionId || agent.session.header?.cwd!==input.work.cwd) throw Error('Work target changed');
       if (webCtx.get('agentPresets').presetForSession(agent.session)!=='standard') throw Error('standard unavailable');
       permission=nativePolicy(agent.session);
-      if (snapshotInfo) {
+      if(recovery&&permission!==recovery.permission)throw new MuseTaskError(409,'muse/recovery-permission-changed','原工作权限已改变，未启动备选工作。');
+      if (snapshotInfo||recovery) {
         // Trusted per-task growth snapshot: apply on THIS standard Work session only (never the
         // host default or the original Chat selection). Route coverage/capacity already checked.
         try {
@@ -1006,6 +1019,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           throw Error('Work model not authorized');
       }
     }
+    const recoveryAuth=bindRecoveryAuthorization(input.recoveryAuthorization,intentInfo,input.goal);
     const timestamp = now();
     if(input.plan?.steps.some(s=>s.proof==='browser')){
       if(!getBrowser()?.supports(input.plan.urls) ||
@@ -1024,6 +1038,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       chat: input.chat,
       ...(input.research ? {research: true, selection, ...(snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {})} : {}),
       ...(input.standardWork && snapshotInfo ? { growthSnapshotId: snapshotInfo.snap.id, growthSnapshot: snapshotInfo.snap } : {}),
+      ...(recoveryAuth&&!recovery?{recoveryAuthorization:recoveryAuth}:{}),
+      ...(recovery?{recoveryParentTaskId:recovery.taskId,recoveryInitialFailure:recovery.code}:{}),
+      ...(input.research?{depth:input.depth??'normal'}:{}),
       goal: input.goal,
       title: input.title ?? defaultTitle(input.goal),
       work: { sessionId: workSessionId, promptRequestId, created: sessionCreated },
@@ -1053,8 +1070,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       // 新建的 Work 会话用任务短标题命名，便于在 Work 列表辨认；命名失败不影响执行。
       try { await controller().rename({ sessionId: workSessionId, title: entry.title }); } catch { /* ignore */ }
     }
-    if (input.standardWork && (input.signal.aborted || webCtx.get('agents')?.get(input.chat.sessionId)!==input.owner)) {
+    if ((input.standardWork || recovery) && (input.signal?.aborted || webCtx.get('agents')?.get(input.chat.sessionId)!==input.owner) || recovery&&!(await recovery.stillAuthorized())) {
       await index.mutate(doc=>{const t=doc.tasks.find(t=>t.key===key); if(t){t.phase='submit_failed'; bumpStateSeq(t);}});
+      if(recovery)throw new MuseTaskError(409,'muse/recovery-cancelled','主人授权或原任务已变，未提交备选。');
       throw Error('cancelled');
     }
     await submitPrompt(entry);
@@ -1202,6 +1220,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return result;
   }
   const liveViewCache = new Map();
+  const recoveryAdmissions=new Set();
   async function standardWork(input,reserve,signal) {
     const owner=webCtx.get('agents')?.get(input.chat.sessionId);
     if (!owner || owner.id!==input.chat.sessionId || !webCtx.get('zyControlPolicy')?.enabled || signal.aborted ||
@@ -1292,6 +1311,108 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     });
   }
 
+  async function inspectRecovery(row,result,signal){
+    if(signal?.aborted||!row?.recoveryAuthorization||row.recoveryParentTaskId||row.recoveryAttempt||row.growthSnapshotId||row.plan||row.browser||row.supplement)return null;
+    if(!webCtx.get('zyControlPolicy')?.enabled||!row.selection||!(row.standardWork||row.research))return null;
+    const owner=webCtx.get('agents')?.get(row.chat.sessionId);
+    if(!owner||webCtx.get('agentPresets')?.presetForSession(owner.session)!=='dsh-go-companion')return null;
+    if(row.standardWork&&owner.session.header?.cwd!==row.cwd)return null;
+    const coverage={};const workEvents=await readEvents(row.work.sessionId,coverage);
+    const proof=nativeFailureProof(row,result,workEvents,coverage.complete,locateTaskTurn);
+    if(!proof)return null;
+    // Same persisted owner message (or owner-approved native schedule), not
+    // a worker report. Page must include the owner event and all later events.
+    const chatEvents=await readEvents(row.chat.sessionId);
+    if(!await ownerProof(row,chatEvents,webCtx.get('schedule'),signal))return null;
+    const chatState=await readState(row.chat.sessionId);
+    // A later queued owner turn may revoke/replace the request. Let it settle
+    // before an autonomous alternative rather than race the owner's input.
+    if(signal?.aborted||chatState?.pendingInput?.length||chatState?.queue?.length)return null;
+    const requestId=recoveryRequestId(row,proof),budget=webCtx.get('zyResearchBudget');
+    if(typeof budget?.routes!=='function'||typeof budget?.reserve!=='function')return null;
+    const selections=alternativeSelections(row,await budget.routes(row.requestId),await budget.routes(requestId));
+    return selections.length?{proof,requestId,selections}:null;
+  }
+  const recoveryResult=(kind,message,extra={})=>JSON.stringify({ok:false,kind,message,...extra});
+  async function recoverWork(input,reserve,signal){
+    if(typeof input?.taskId!=='string'||!ID.test(input.taskId)||typeof input?.chatSessionId!=='string'||!Array.isArray(input.reviewIds)||!input.reviewIds.length||!input.selection||typeof reserve!=='function'||signal?.aborted)
+      return recoveryResult('recovery_not_authorized','未获得真实原任务续办授权。');
+    return serialAdmission(async()=>{
+      let parent=await index.byId(input.taskId);
+      if(!parent||parent.chat.sessionId!==input.chatSessionId||!input.reviewIds.includes(parent.reviewId)||
+         !['pending','queued','unconfirmed'].includes(parent.review)||!parent.recoveryOffer||parent.recoveryParentTaskId)
+        return recoveryResult('recovery_not_authorized','本次原生复核未获得该任务备选授权。');
+      const requested=input.selection;
+      const owner=webCtx.get('agents')?.get(input.chatSessionId);
+      if(signal?.aborted||!owner||webCtx.get('agentPresets')?.presetForSession(owner.session)!=='dsh-go-companion')
+        return recoveryResult('recovery_cancelled','主人已停止或原Chat不可用。');
+      if(parent.recoveryAttempt){
+        const attempt=parent.recoveryAttempt,child=await index.get(idemKey(parent.chat,attempt.requestId));
+        if(['cancelled','permission-changed','route-revoked','budget-denied'].includes(attempt.state))return recoveryResult('recovery_already_attempted','原任务备选已明确停止或不获授权，没有执行，不重新消耗预算。',{previousState:attempt.state});
+        if(child&&attempt.selection.provider===requested.provider&&attempt.selection.model===requested.model&&attempt.selection.reasoningEffort===requested.reasoningEffort){
+          const view=await liveView(child);
+          return JSON.stringify({ok:true,status:child.phase==='submitted'?(view.status==='pending'?'accepted':view.status):'unconfirmed',taskId:child.taskId,workSessionId:child.work.sessionId,duplicate:true,recoveryParentTaskId:parent.taskId});
+        }
+        return recoveryResult('recovery_already_attempted','该原任务备选已受理、拒绝或状态未确认；不重复消耗预算。');
+      }
+      const result=await liveView(parent);let offer;
+      try{offer=await inspectRecovery(parent,result,signal);}catch{return recoveryResult('recovery_unverified','本次原生故障/授权/预算无法核实，不重复执行。');}
+      if(!offer||JSON.stringify(offer.proof)!==JSON.stringify(parent.recoveryOffer.proof)||offer.requestId!==parent.recoveryOffer.requestId)
+        return recoveryResult('recovery_unverified','原任务状态、主人授权或当前模型路线已变，未执行备选。');
+      const isSelection=x=>x.provider===requested.provider&&x.model===requested.model&&(!requested.reasoningEffort||x.efforts.includes(requested.reasoningEffort));
+      if(!parent.recoveryOffer.selections.some(isSelection)||!offer.selections.some(isSelection))
+        return recoveryResult('recovery_route_not_authorized','请选择当前列出的不同且已批准模型，不切换原Chat或主人默认模型。');
+      // Persist single admission BEFORE a non-idempotent reserve. A crash or
+      // unknown reserve result must never trigger another reserve for this task.
+      const attempt={requestId:offer.requestId,selection:requested,proof:offer.proof,state:'admitting',at:now()};
+      recoveryAdmissions.add(parent.key);
+      let admitted;
+      try{admitted=await index.mutate(doc=>{
+        const t=doc.tasks.find(r=>r.key===parent.key);
+        if(!t||t.recoveryAttempt||t.reviewId!==parent.reviewId||!['pending','queued','unconfirmed'].includes(t.review)||t.supplement)return false;
+        t.recoveryAttempt=attempt;bumpStateSeq(t);return true;
+      });}catch(error){recoveryAdmissions.delete(parent.key);throw error;}
+      if(!admitted){recoveryAdmissions.delete(parent.key);return recoveryResult('recovery_already_attempted','该备选已处理，不重复执行。');}
+      async function mark(state,extra={}){await index.mutate(doc=>{const t=doc.tasks.find(r=>r.key===parent.key);if(t?.recoveryAttempt?.requestId===attempt.requestId){Object.assign(t.recoveryAttempt,{state,...extra});bumpStateSeq(t);}});}
+      const stillOwner=async()=>{
+        if(signal?.aborted||webCtx.get('agents')?.get(input.chatSessionId)!==owner||!webCtx.get('zyControlPolicy')?.enabled)return false;
+        // An owner cancellation can arrive during a non-idempotent budget call
+        // before its native user/message is committed. Inspect the live queue
+        // both before and after reserving, and immediately before prompt.
+        const state=await readState(input.chatSessionId);
+        if(state?.queue?.length||state?.pendingInput?.length)return false;
+        if(!await ownerProof(parent,await readEvents(input.chatSessionId),webCtx.get('schedule'),signal))return false;
+        const coverage={},events=await readEvents(parent.work.sessionId,coverage),actual=await liveView(parent);
+        const proof=nativeFailureProof(parent,actual,events,coverage.complete,locateTaskTurn);
+        return Boolean(proof&&JSON.stringify(proof)===JSON.stringify(offer.proof)&&!signal?.aborted&&webCtx.get('agents')?.get(input.chatSessionId)===owner);
+      };
+      try{
+        if(!await stillOwner()){await mark('cancelled');return recoveryResult('recovery_cancelled','主人已撤回，未消耗新预算。');}
+        if(await reserve(attempt.requestId)!==true){await mark('budget-denied');return recoveryResult('recovery_budget_denied','没有获准的备选预算，未执行。');}
+        await mark('reserved');
+        if(!await stillOwner()){await mark('cancelled');return recoveryResult('recovery_cancelled','原授权已撤回，未启动新工作。');}
+        const budget=webCtx.get('zyResearchBudget');
+        const stillAuthorized=async()=>await stillOwner()&&alternativeSelections(parent,await budget.routes(parent.requestId),await budget.routes(attempt.requestId)).some(isSelection);
+        if(!await stillAuthorized()){await mark('route-revoked');return recoveryResult('recovery_route_not_authorized','主人授权、原任务或备选模型路线已改变，未启动新工作。');}
+        // Reuse exact original admitted goal, same workspace, native permission
+        // and current route checks; no model-authored expansion or new URLs.
+        const intent={currentEventId:parent.originChatMessageId,ownerEventIds:parent.ownerEventIds,ownerEventRef:parent.ownerEventRef,intentRevision:parent.intentRevision,targetRefs:parent.intentTargets,scheduleDelivery:parent.scheduleDelivery};
+        const key=idemKey(parent.chat,attempt.requestId);
+        const out=await submitNew({chat:parent.chat,requestId:attempt.requestId,requestHash:attempt.requestId,goal:parent.goal,title:('续办 · '+parent.title).slice(0,MAX_TITLE),
+          work:parent.standardWork?{cwd:parent.cwd}:{},research:Boolean(parent.research),standardWork:Boolean(parent.standardWork),operation:parent.operation,depth:parent.depth,intent,signal,owner,
+          recoveryParent:{taskId:parent.taskId,selection:requested,permission:parent.permission,code:offer.proof.code,stillAuthorized}},key);
+        await mark('accepted',{taskId:out.entry.taskId});
+        return JSON.stringify({ok:true,status:'accepted',taskId:out.entry.taskId,workSessionId:out.entry.work.sessionId,recoveryParentTaskId:parent.taskId});
+      }catch(error){
+        const child=await index.get(idemKey(parent.chat,attempt.requestId)).catch(()=>null);
+        if(error?.code==='muse/recovery-cancelled'){await mark('cancelled',child?{taskId:child.taskId}:{}).catch(()=>{});return recoveryResult('recovery_cancelled','当前授权已撤回，备选没有开始。');}
+        if(error?.code==='muse/recovery-permission-changed'){await mark('permission-changed').catch(()=>{});return recoveryResult('recovery_permission_changed','原生工作权限改变，备选未开始。');}
+        await mark('unconfirmed',child?{taskId:child.taskId}:{}).catch(()=>{});
+        return recoveryResult('recovery_unconfirmed','备选受理或预算状态未确认，保留原失败，不自动重复。',child?{taskId:child.taskId}:{});
+      }finally{recoveryAdmissions.delete(parent.key);}
+    });
+  }
+
   async function supplement(sessionId,note,requestId,taskId) {
     return index.mutate(doc=>{
       const rows = doc.tasks.filter(r=>(r.research || r.standardWork) && r.chat.sessionId===sessionId);
@@ -1310,6 +1431,10 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     });
   }
 
+  const recoveryProgress=row=>({
+    ...(row.recoveryParentTaskId?{recoveryParentTaskId:row.recoveryParentTaskId}:{}),
+    ...(row.recoveryAttempt?{recoveryState:row.recoveryAttempt.state,recoveryTaskId:row.recoveryAttempt.taskId??null}:{}),
+  });
   async function progress(sessionId,taskId) {
     const rows = (await index.list()).filter(r => (r.research || r.standardWork) && r.chat.sessionId === sessionId)
       .sort((a,b) => b.createdAtMs - a.createdAtMs);
@@ -1320,15 +1445,16 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         try {
           const t=await liveView(row);
           return {taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,
-            review:row.review??null,stateSeq:t.stateSeq??row.stateSeq??0,receipt:t.receipt??null,
+            review:row.review??null,stateSeq:t.stateSeq??row.stateSeq??0,receipt:t.receipt??null,...recoveryProgress(row),
             ...(row.plan?{planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,stopReason:row.plan.stopReason}:{})};
-        } catch {return {taskId:row.taskId,title:row.title,status:'unknown',outcome:'state_unavailable'};}
+        } catch {return {taskId:row.taskId,title:row.title,status:'unknown',outcome:'state_unavailable',...recoveryProgress(row)};}
       }));
       return JSON.stringify({ok:true,tasks});
     }
     const row=rows[0];
     if (!row) return '当前对话没有后台分析。';
     const t = await liveView(row);
+    if(row.recoveryAttempt||row.recoveryParentTaskId)return JSON.stringify({ok:true,tasks:[{taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,review:row.review??null,receipt:t.receipt??null,...recoveryProgress(row)}]});
     if(row.plan) return JSON.stringify({taskId:row.taskId,planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason,status:t.status,review:row.review});
     if (t.status === 'completed') {
       if (row.review === 'queued') return '已提交复核，请结合对话中的最终答复。';
@@ -1339,7 +1465,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return '分析还在进行中。';
   }
 
-  const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents);
+  const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents, inspectRecovery);
 
   // Read contiguous backwards native pages at one pinned log cut. A new
   // review carries its pre-admission cursor, so long history before the task
@@ -1447,6 +1573,26 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return summary;
   }
 
+  // Reconcile existing native/index evidence after a crash, never call
+  // reserve or create another Work here. A marker without a confirmed child
+  // remains honestly unconfirmed rather than "admitting" forever.
+  async function reconcileRecoveryAttempts(rows){
+    const pending=rows.filter(r=>r.recoveryAttempt&&['admitting','reserved','unconfirmed'].includes(r.recoveryAttempt.state)&&!recoveryAdmissions.has(r.key));
+    if(!pending.length)return;
+    const changes=[];
+    for(const parent of pending){
+      const child=rows.find(r=>r.recoveryParentTaskId===parent.taskId&&r.requestId===parent.recoveryAttempt.requestId&&r.chat.sessionId===parent.chat.sessionId);
+      const state=child?.phase==='submitted'?'accepted':'unconfirmed',taskId=child?.taskId??parent.recoveryAttempt.taskId;
+      if(parent.recoveryAttempt.state!==state||parent.recoveryAttempt.taskId!==taskId)changes.push({parent,state,taskId});
+    }
+    if(!changes.length)return;
+    await index.mutate(doc=>{for(const {parent,state,taskId} of changes){
+      const t=doc.tasks.find(r=>r.key===parent.key);
+      if(!t||recoveryAdmissions.has(t.key)||t.recoveryAttempt?.requestId!==parent.recoveryAttempt.requestId||t.recoveryAttempt.state!==parent.recoveryAttempt.state)continue;
+      t.recoveryAttempt={...t.recoveryAttempt,state,...(taskId?{taskId}:{})};bumpStateSeq(t);
+    }});
+  }
+
   /**
    * Retry review admission for rows that never got a review state (e.g. Work finished while
    * the original Chat agent was inactive). Reuses the exact same onEnd/createReview admission
@@ -1459,6 +1605,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     try {
       const matches = r => !chatSessionId || r.chat?.sessionId===chatSessionId;
       const rows = (await index.list()).filter(matches);
+      await reconcileRecoveryAttempts(rows);
       const chatIds = [...new Set(rows.filter((r) => r && (r.research || r.standardWork) && ['pending', 'queued', 'unconfirmed'].includes(r.review)).map((r) => r.chat?.sessionId).filter(Boolean))];
       for (const cid of chatIds) {
         try {
@@ -1474,5 +1621,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, index, get browser(){return getBrowser();},browse,browserPlan, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, index, get browser(){return getBrowser();},browse,browserPlan, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }
