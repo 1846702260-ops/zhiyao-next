@@ -25,3 +25,5 @@ MEMOS_PROVENANCE_PACKAGE=<new-package-path> node --test runtime/tests/memos-audi
 python3 runtime/tests/zy-observation-native/run.py --repo <tree> --node <node24> --dsh <actual-rc4-bin.js> --plugin <original-package> --dependency-root <authorized-installed-deps> --model-cache <local-model-cache> --lab-parent <disposable-directory> --output <evidence.json> --chat-feedback --growth-control --owner-budget --memory-provenance
 ```
 Dependencies may be linked read-only to the test package; no real credentials/API. Source.patch applies after skill-closure/source.patch; runtime.patch after skill-closure/runtime.patch. Preserve package version.
+
+**For the subsequent proactive-owner-needs candidate**, the higher complete gate is [owner-needs-closure](../owner-needs-closure/README.md), which stages this unchanged layer before the new actual native Chat concern metadata. Do not deploy only this layer for a candidate containing the new feature.

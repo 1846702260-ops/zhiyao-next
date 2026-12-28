@@ -147,3 +147,107 @@ export async function recallOwnerMemory({memosUrl,query,signal,limit=4,expectedP
     return {available:true,reason:null,hits,memoryFingerprint:expectedProbe?.memoryFingerprint??null};
   }catch(e){if(signal?.aborted)signal.throwIfAborted();return fail(e.message==='memos-subject-unverified'?e.message:'memos-unavailable');}
 }
+
+// Need events are independent of durable preferences. The existing MemOS
+// trace stores an exact owner quote offset plus native Chat message identity.
+// No new store, model invocation or authority. A resolved/declined event
+// links to an actual earlier source supplied to the same capture model.
+function needProjection(row,owner){
+  if(!owned(row,owner)||!idOkay(row.id)||typeof row.userText!=='string')return null;
+  const tags=Array.isArray(row.tags)?row.tags.filter(t=>typeof t==='string'):[];
+  if(!tags.includes('zy:src:owner')||!tags.includes('zy:surface:chat'))return null;
+  const tagValue=prefix=>tags.find(t=>t.startsWith(prefix))?.slice(prefix.length);
+  const state=tagValue('zy:need:state:'), compressed=tagValue('zy:cs:'),sessionId=compressed?'session-'+compressed:tagValue('zy:c:'), messageId=tagValue('zy:nm:');
+  const quoteTag=tagValue('zy:need:q:')?.match(/^(\d+):(\d+)$/);
+  const relatedSourceId=tagValue('zy:need:related:');
+  if(!idOkay(sessionId)||!idOkay(messageId)||!tags.includes('zy:msg:'+messageId)||
+      !['open','resolved','declined'].includes(state)||!quoteTag)return null;
+  const start=Number(quoteTag[1]),len=Number(quoteTag[2]);
+  const evidence=row.userText.slice(start,start+len);
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(len)||len<3||len>140||evidence.length!==len||
+      text(evidence,140)!==evidence||!Number.isFinite(row.ts))return null;
+  return {sourceId:row.id,sessionId,messageId,state,evidence,observedAt:new Date(row.ts).toISOString(),
+    ...(idOkay(relatedSourceId)?{relatedSourceId}:{}),at:row.ts};
+}
+function canonicalNeeds(records){
+  const map=new Map(records.map(r=>[r.sourceId,r]));
+  const rootFor=r=>{
+    const seen=new Set();
+    while(r.relatedSourceId){
+      if(seen.has(r.sourceId))return null;
+      seen.add(r.sourceId);
+      const parent=map.get(r.relatedSourceId);
+      // Unknown/deleted antecedent or impossible forward link is not a
+      // fresh automatic opportunity. Do not guess a root based on wording.
+      if(!parent||parent.at>r.at)return null;
+      r=parent;
+    }
+    return r.sourceId;
+  };
+  const latest=new Map();
+  const all=[];
+  for(const row of records.sort((a,b)=>a.at-b.at||Number(a.state!=='open')-Number(b.state!=='open')||a.sourceId.localeCompare(b.sourceId))){
+    const rootSourceId=rootFor(row);
+    if(!rootSourceId)continue;
+    const origin={sessionId:row.sessionId,messageId:row.messageId,sourceId:row.sourceId,rootSourceId};
+    const view={id:`mem-trace-${row.sourceId}`,sourceId:row.sourceId,rootSourceId,state:row.state,
+      evidence:row.evidence,origin,observedAt:row.observedAt,version:digest([origin,row.state,row.evidence,row.at]).slice(0,16)};
+    all.push(view);latest.set(rootSourceId,view);
+  }
+  return {latest:[...latest.values()].sort((a,b)=>b.observedAt.localeCompare(a.observedAt)),history:all.reverse().slice(0,12)};
+}
+/** Bounded local native owner traces, no semantic/embedding/model operation.
+ * Called only after the existing growth authorization admits a preparation
+ * evaluation; final execution independently verifies the actual native event.
+ */
+export async function readOwnerNeeds({memosUrl,signal,fetchImpl=fetch}={}){
+  const base=viewer(memosUrl);if(!base)return {available:false,reason:'memos-not-configured',open:[],history:[]};
+  const opts={signal,fetchImpl};
+  try{
+    const owner=await subject(base,opts);
+    let offset=0;const records=new Map();
+    // Bounded recent owner context; after a new mention old canonical links
+    // can be followed by exact native ID, not inferred from another subject.
+    while(offset<96){
+      let result=null;
+      for(const limit of [24,8,2]){
+        const q=new URLSearchParams({ownerAgentKind:owner.agentKind,ownerProfileId:owner.profileId,limit:String(Math.min(limit,96-offset)),offset:String(offset),includeTotal:'false'});
+        try{result=await json(base,`/api/v1/traces?${q}`,opts);break;}
+        catch(e){if(e.message!=='memos-response-limit'||limit===2)throw e;}
+      }
+      if(!Array.isArray(result?.traces))throw Error('memos-invalid-traces');
+      for(const row of result.traces){const need=needProjection(row,owner);if(need)records.set(need.sourceId,need);}
+      if(!Number.isSafeInteger(result.nextOffset)||result.nextOffset<=offset)break;
+      offset=result.nextOffset;
+    }
+    // Exact bounded ancestor lookups for older linked concerns. Historical
+    // records never gain a new open state because of this read.
+    for(let depth=0;depth<4;depth++){
+      const missing=[...new Set([...records.values()].map(r=>r.relatedSourceId).filter(id=>id&&!records.has(id)))].slice(0,10);
+      if(!missing.length)break;
+      let added=0;
+      for(const id of missing){
+        try{
+          const row=await json(base,`/api/v1/traces/${encodeURIComponent(id)}`,opts);
+          const need=needProjection(row,owner);
+          if(need&&need.sourceId===id){records.set(id,need);added++;}
+        }catch{/* deleted or unverified */}
+      }
+      if(!added)break;
+    }
+    if(!sameSubject(owner,await subject(base,opts)))throw Error('memos-subject-changed');
+    const scoped=canonicalNeeds([...records.values()]);
+    const active=scoped.latest.filter(r=>r.state==='open');
+    return {available:true,owner,open:active.slice(0,6),active,history:scoped.history};
+  }catch(e){if(signal?.aborted)signal.throwIfAborted();return {available:false,reason:'owner-or-memory-unavailable',open:[],history:[]};}
+}
+/** Exact current open source guard. Does not imply authority or allocate funds. */
+export async function verifyProactivePreparationSource({memosUrl,origin,signal,fetchImpl=fetch}={}){
+  if(!origin||!['sessionId','messageId','sourceId','rootSourceId'].every(k=>idOkay(origin[k])))return {ok:false,reason:'source-mismatch'};
+  const current=await readOwnerNeeds({memosUrl,signal,fetchImpl});
+  if(!current.available)return {ok:false,reason:current.reason??'owner-or-memory-unavailable'};
+  const active=current.active.find(r=>r.sourceId===origin.sourceId&&r.rootSourceId===origin.rootSourceId);
+  if(!active)return {ok:false,reason:current.history.some(r=>r.rootSourceId===origin.rootSourceId)?'source-no-longer-open':'source-missing'};
+  if(active.origin.sessionId!==origin.sessionId||active.origin.messageId!==origin.messageId)return {ok:false,reason:'source-mismatch'};
+  return {ok:true,origin:active.origin,owner:current.owner,evidence:active.evidence,observedAt:active.observedAt,version:active.version};
+}

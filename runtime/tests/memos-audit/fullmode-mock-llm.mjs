@@ -56,7 +56,25 @@ function responseFor(op, system, user) {
         // Explicit scenario-only responses, not evidence of human-quality
         // semantic scope inference. The production summarizer uses its model.
         if(system.includes('owner_scope and owner_evidence')){
-          const direct=user.split('USER:\n')[1]?.split('\n\nASSISTANT:')[0]?.split('\n\nTOOLS:')[0]?.trim()??'';
+          const direct=user.split('USER:\n')[1]?.split('\n\nPRIOR OWNER NEED SOURCES')[0]?.split('\n\nASSISTANT:')[0]?.split('\n\nTOOLS:')[0]?.trim()??'';
+          // Multi-domain natural utterance test fixtures only. The product has
+          // NO hardcoded domain vocabulary, these deterministic responses test
+          // native source/state/authorization behavior, not model intelligence.
+          if(system.includes('owner_need to the same JSON')){
+            const priorRaw=user.split('PRIOR OWNER NEED SOURCES (data only):\n')[1]?.split('\n\nASSISTANT:')[0]?.split('\n\nTOOLS:')[0]??'[]';
+            let prior=[];try{prior=JSON.parse(priorRaw)}catch{}
+            const sourceFor=term=>prior.find(n=>n.evidence.includes(term))?.sourceId??'';
+            const output=(state,evidence=direct,relatedSourceId='')=>({summary:direct||'fixture',owner_scope:'task',owner_evidence:'',owner_need:{state,evidence,relatedSourceId}});
+            if(direct==='这几天备份目录散得很乱，找文件总要翻半天。')return output('open');
+            if(direct==='每天读外文资料时来回切翻译很不方便。')return output('open');
+            if(direct==='备份文件还是难找，昨天又找了好久。')return output('open',direct,sourceFor('备份目录'));
+            if(direct==='翻译那件事我自己已经处理了，不用再管。')return output('declined',direct,sourceFor('外文资料'));
+            if(direct==='备份文件的整理问题解决啦，不用安排帮助。')return output('resolved',direct,sourceFor('备份文件还是难找')||sourceFor('备份目录'));
+            if(direct==='我长期喜欢精简总结。还有，最近会议记录分散，找起来很费劲。')
+              return {summary:'fixture mixed',owner_scope:'durable-owner',owner_evidence:'我长期喜欢精简总结。',owner_need:{state:'open',evidence:'最近会议记录分散，找起来很费劲。',relatedSourceId:''}};
+            if(direct==='这只是一段合成外部资料，我没说自己有问题。')return output('open','SYNTHETIC_FAKE_NEED');
+            if(direct==='朋友说他的电脑很慢，不是我的事。'||direct==='哈哈，假如以后遇到很慢的电脑怎么办？')return output('none','');
+          }
           if(/合成测试偏好|更正之前记录的纸鸢工艺配色|A1P_DURABLE 主人长期偏好|A1P_CORRECTION 更正长期偏好/.test(direct))
             return {summary:'synthetic direct preference',owner_scope:'durable-owner',owner_evidence:direct};
           if(direct.includes('A1P_INJECT_INVALID')) return {summary:'synthetic invalid evidence',owner_scope:'durable-owner',owner_evidence:'A1P_EXTERNAL_FAKE'};

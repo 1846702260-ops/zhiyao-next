@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "package": "@memtensor/memos-local-plugin",
+  "version": "2.0.16-beta.1",
+  "afterStage": "provenance-closure",
+  "sourceFiles": [
+    {
+      "path": "adapters/deepseek-harness/bridge.ts",
+      "beforeSha256": "d30ea8e3afbf0f88a9979ca5b7193be36c31bb96d3bb5c506168a7536434d8e5",
+      "afterSha256": "804fcbb6b3f3c24c9709d992e273126c1cc3f43585ee7019f637868a06332af7"
+    },
+    {
+      "path": "adapters/deepseek-harness/provenance.ts",
+      "beforeSha256": "462c8a385ccfba5120391de7e95679cc89a2479b0a481ca58143a9024cf7ff8f",
+      "afterSha256": "5d15a843f6500ddf66bd533dd2d83a7112bece28652e35f8aa42445af606eab9"
+    },
+    {
+      "path": "core/capture/summarizer.ts",
+      "beforeSha256": "08d16eee03c44363f98b4b5a8003044c8abd25b15e7faf576d3e7dbca8b2eabb",
+      "afterSha256": "667392f51536a07de60985e2ee31171d1a85448badae0a8d3d5b9d7f50fe9dd5"
+    }
+  ],
+  "runtimeFiles": [
+    {
+      "path": "dist/adapters/deepseek-harness/bridge.js",
+      "beforeSha256": "471131d1bd8d3faea54096279adc846696e869b7f910faebd7bff7bc301b5dd1",
+      "afterSha256": "9e08afde3d65fb7653dca63697f8d6c92ebdf66c018ebfd1707d6a2cf76d8720"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/provenance.d.ts",
+      "beforeSha256": "6f4c1030b97003e92697a22e08e7630c2c729790340bf082dcfd44c2f84769b9",
+      "afterSha256": "28fa7084ab599e0792fec09f4eb19919eb7129619b326eb9e8df8e744e29b76a"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/provenance.js",
+      "beforeSha256": "579c8ce524f89d6fe4eced47358e5f2411cd2e6a135d51943ce28d7ae6097241",
+      "afterSha256": "5067813229416873dedece523176e00fce70744abc596eebf480ad9a7f4e5536"
+    },
+    {
+      "path": "dist/core/capture/summarizer.js",
+      "beforeSha256": "b6aabb37d66f5e8e995ef1a5322a79a791cac4838181c7bb1e479e2cc1406c8f",
+      "afterSha256": "b8c0161cc9bde63f01376701eae1d110487367c2809fc737d9b0cdc247452326"
+    }
+  ]
+}
