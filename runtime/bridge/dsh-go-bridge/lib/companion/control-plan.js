@@ -127,7 +127,7 @@ export function bindPlan(proposed,taskId) {
     steps:proposed.steps.map((s,i)=>({...s,stepId:planId+'/'+i,status:'pending'}))};
 }
 
-function fileEvidence(call,text,cwd) {
+export function fileEvidence(call,text,cwd) {
   if(!cwd) return;
   let args;
   try {args=JSON.parse(call.arguments);} catch {return;}

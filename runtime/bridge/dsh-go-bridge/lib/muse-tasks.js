@@ -1,6 +1,8 @@
 import {digest} from './companion/control-browser.js';
 import {bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {reviewReply} from './companion/control-work.js';
+import {collectWorkEvidence} from './companion/control-work-evidence.js';
+import {createWorkspaceDeliverableReader} from './zy-life/deliverable-reader.js';
 // Muse Chat→Work 任务桥接（宿主侧，最薄一层）。
 //
 // 设计边界（docs/design/muse-tasks-bridge.md）：
@@ -473,7 +475,7 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
 /**
  * 创建 Muse 任务路由（挂在 dsh-go-bridge 的 /dsh-go 前缀 handler 内，已由宿主鉴权为 owner）。
  */
-export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath } = {}) {
+export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, nativeCommandCapability } = {}) {
   const index = createTaskIndex({ filePath, io, now });
   const inflight = new Map();
   const controller = () => {
@@ -1016,6 +1018,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         receiptEventType: entry.deliveredEventType ?? null,
       } : {}),
       ...(entry.receipt ? { receipt: entry.receipt } : {}),
+      ...(entry.executionEvidence?{executionEvidence:entry.executionEvidence}:{}),
       ...(Number.isFinite(entry.terminalAtMs) ? { terminalAt: new Date(entry.terminalAtMs).toISOString() } : {}),
       timing: timingOf(entry, deliveredMs),
       resultRef: terminal ? {
@@ -1102,6 +1105,16 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(dispatch&&!route)throw new MuseTaskError(409,'muse/model-not-authorized','所选工作模型授权已撤回，未提交工作。');
       if(route?.grantId)budgetGrant={id:route.grantId,purpose:budgetPurpose,promptRequestId};
     }
+    // The existing native signal capability checks the real engine class,
+    // patch version and registered producer in the engine context (not the
+    // Web router proxy). Never retroactively trust historical unknown meta.
+    let nativeCommandEvidence=false;
+    if(input.standardWork&&!input.plan&&typeof nativeCommandCapability==='function'){
+      try{
+        const agent=webCtx.get('agents')?.get(workSessionId);
+        nativeCommandEvidence=agent?.id===workSessionId&&await nativeCommandCapability(agent)===true;
+      }catch{}
+    }
     const timestamp = now();
     if(input.plan?.steps.some(s=>s.proof==='browser')){
       if(!getBrowser()?.supports(input.plan.urls) ||
@@ -1113,6 +1126,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         origin:new URL(input.plan.urls[0]).origin,seq:0,controlEpoch:0,updatedAt:timestamp}}:{}),
       ...(input.standardWork?(input.plan?{plan:bindPlan(input.plan,taskId)}:{noPlanReason:'single_dispatch'}):{}),
       ...(input.standardWork?{standardWork:true,permission,cwd:input.work.cwd,operation:input.operation,selection}:{}),
+      ...(nativeCommandEvidence?{nativeCommandEvidenceVersion:1}:{}),
       taskId,
       key,
       requestId: input.requestId,
@@ -1552,7 +1566,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         try {
           const t=await liveView(row);
           return {taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,
-            review:row.review??null,stateSeq:t.stateSeq??row.stateSeq??0,receipt:t.receipt??null,...(t.budgetDenial?{budgetDenial:t.budgetDenial,detail:t.detail}:{}),...recoveryProgress(row),
+            review:row.review??null,stateSeq:t.stateSeq??row.stateSeq??0,receipt:t.receipt??null,
+            ...(row.executionEvidence?{executionEvidence:row.executionEvidence}:{}),...(t.budgetDenial?{budgetDenial:t.budgetDenial,detail:t.detail}:{}),...recoveryProgress(row),
             ...(row.plan?{planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,stopReason:row.plan.stopReason}:{})};
         } catch {return {taskId:row.taskId,title:row.title,status:'unknown',outcome:'state_unavailable',...recoveryProgress(row)};}
       }));
@@ -1561,7 +1576,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const row=rows[0];
     if (!row) return '当前对话没有后台分析。';
     const t = await liveView(row);
-    if(row.recoveryAttempt||row.recoveryParentTaskId)return JSON.stringify({ok:true,tasks:[{taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,review:row.review??null,receipt:t.receipt??null,...(t.budgetDenial?{budgetDenial:t.budgetDenial,detail:t.detail}:{}),...recoveryProgress(row)}]});
+    if(row.recoveryAttempt||row.recoveryParentTaskId||row.executionEvidence)return JSON.stringify({ok:true,tasks:[{taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:t.status,outcome:t.outcome,review:row.review??null,receipt:t.receipt??null,...(row.executionEvidence?{executionEvidence:row.executionEvidence}:{}),...(t.budgetDenial?{budgetDenial:t.budgetDenial,detail:t.detail}:{}),...recoveryProgress(row)}]});
     if(row.plan) return JSON.stringify({taskId:row.taskId,planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason,status:t.status,review:row.review});
     if (t.status === 'completed') {
       if (row.review === 'queued') return '已提交复核，请结合对话中的最终答复。';
@@ -1572,35 +1587,66 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return '分析还在进行中。';
   }
 
-  const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents, inspectRecovery);
-
-  // Read contiguous backwards native pages at one pinned log cut. A new
-  // review carries its pre-admission cursor, so long history before the task
-  // does not prevent proving absence. Never treat a partial page as absence.
-  async function readReviewEvents(sessionId, rows) {
-    const ids=rows.filter(r=>r.review!=='delivered');
-    const anchors=ids.map(r=>r.reviewAnchorSeq);
-    const anchor=anchors.length&&anchors.every(a=>Number.isSafeInteger(a)&&a>=-1)?Math.min(...anchors):null;
-    const events=new Map(); let cursor=null,beforeSeq=null,complete=false,earliest=null;
+  // Read backwards at one pinned native log cut. For an ordinary Work's
+  // proof, the saved anchor is only a pagination hint; the fold must locate
+  // the actual prompt and exact turn/end again, not infer them from the hint.
+  async function readNativeHistoryWindow(sessionId, anchor) {
+    const events=new Map(); let cursor=null,beforeSeq=null,complete=false,earliest=null,integrity=true;
     const address={kind:'session',sessionId};
     for(let pageNo=0;pageNo<6;pageNo++){
       const page=await controller().events({address,maxMessages:MAX_EVENTS,
         ...(beforeSeq!==null?{beforeSeq,throughSeq:cursor}:{})},new AbortController().signal);
-      if(!Array.isArray(page?.records))break;
+      if(!Array.isArray(page?.records)){integrity=false;break;}
       if(pageNo===0)cursor=Number.isSafeInteger(page.cursor)?page.cursor:null;
-      if(pageNo>0&&page.cursor!==cursor)break;
+      if(pageNo>0&&page.cursor!==cursor){integrity=false;break;}
       const batch=page.records.map(r=>r?.event).filter(e=>e&&Number.isSafeInteger(e.seq));
       const first=batch.length?Math.min(...batch.map(e=>e.seq)):null;
-      if(beforeSeq!==null&&(first===null||first>=beforeSeq))break;
-      for(const e of batch)events.set(e.seq,e);
+      if(beforeSeq!==null&&(first===null||first>=beforeSeq)){integrity=false;break;}
+      for(const e of batch){if(events.has(e.seq))integrity=false;events.set(e.seq,e);}
       if(first!==null)earliest=earliest===null?first:Math.min(earliest,first);
       if(page.hasMore===false){complete=true;break;}
       if(anchor!==null&&earliest!==null&&earliest<=anchor)break;
       if(first===null||cursor===null)break;
       beforeSeq=first;
     }
-    return {events:[...events.values()].sort((a,b)=>a.seq-b.seq),cursor,earliest,complete};
+    return {events:[...events.values()].sort((a,b)=>a.seq-b.seq),cursor,earliest,complete,integrity};
   }
+  async function readReviewEvents(sessionId, rows) {
+    const ids=rows.filter(r=>r.review!=='delivered');
+    const anchors=ids.map(r=>r.reviewAnchorSeq);
+    const anchor=anchors.length&&anchors.every(a=>Number.isSafeInteger(a)&&a>=-1)?Math.min(...anchors):null;
+    return readNativeHistoryWindow(sessionId,anchor);
+  }
+  const deliverableMetadataReader=createWorkspaceDeliverableReader({webCtx});
+  async function workExecutionEvidence(row,result) {
+    const missing=()=>collectWorkEvidence({row,events:[],coverage:false,location:null});
+    if(!row.work?.created||!Number.isSafeInteger(result.native?.endSeq))return missing();
+    let window;
+    try{window=await readNativeHistoryWindow(row.work.sessionId,result.native.anchorSeq??row.anchorSeq??null);}
+    catch{return missing();}
+    const location=locateTaskTurn(window.events,row.work.promptRequestId);
+    if(location.end?.seq!==result.native.endSeq||location.turn!==result.native.turn)return missing();
+    const covered=window.integrity===true&&Number.isSafeInteger(window.cursor)&&
+      window.cursor>=location.end.seq&&Number.isSafeInteger(window.earliest)&&window.earliest<=location.anchorSeq;
+    let nativeBashTrusted=false;
+    try{
+      if(row.nativeCommandEvidenceVersion===1&&typeof nativeCommandCapability==='function'){
+        const agent=webCtx.get('agents')?.get(row.work.sessionId);
+        nativeBashTrusted=await nativeCommandCapability(agent,{historical:true})===true;
+      }
+    }catch{/* no current, proved native producer */}
+    return collectWorkEvidence({row,events:window.events,coverage:{covered},location,nativeBashTrusted,
+      verifyFile:async({relativePath})=>{
+        // This is a current metadata read of a witnessed task file, not a
+        // new permission or a search of the user's files. Same original cwd.
+        const owner=webCtx.get('agents')?.get(row.chat.sessionId);
+        if(!row.cwd||owner?.session?.header?.cwd!==row.cwd)return {exists:false,reason:'workspace-changed'};
+        if(webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')||
+          webCtx.get('zyResearchBudget')?.snapshot?.()?.stopped===true)return {exists:false,reason:'owner-stopped'};
+        return deliverableMetadataReader.readMetadata({chatSessionId:row.chat.sessionId,path:relativePath,expectedCwd:row.cwd});
+      }});
+  }
+  const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents, inspectRecovery,workExecutionEvidence);
   function reviewTurnEnded(events,i) {
     const start=events.slice(0,i).findLast(e=>e.type==='turn/start'||e.type==='turn/end');
     if(start?.type!=='turn/start'||!Number.isInteger(start.data?.turn))return false;

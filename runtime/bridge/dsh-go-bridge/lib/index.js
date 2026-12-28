@@ -680,7 +680,7 @@ export function apply(ctx, config) {
       };
     };
 
-    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody });
+    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options) });
     currentTasks = museTaskRoutes;
     museTaskRoutes.browser?.setPolicy?.(ownerSettings.snapshot());
     const browserViewer=()=>museTaskRoutes.browser?.viewer;

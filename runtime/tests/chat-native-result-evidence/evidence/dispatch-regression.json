@@ -1,0 +1,578 @@
+{
+  "checks": [
+    {
+      "name": "owner grants real native pro Work independently",
+      "ok": true
+    },
+    {
+      "name": "actual Chat LLM queried work-models before explicit pro dispatch",
+      "ok": true
+    },
+    {
+      "name": "real Work read and actual original Chat result",
+      "ok": true
+    },
+    {
+      "name": "actual capability exposes authorized pro Work selection",
+      "ok": true,
+      "detail": {
+        "result": {
+          "model": "deepseek-flash",
+          "scopeHost": "current",
+          "work": true,
+          "research": true,
+          "catalog": {
+            "version": "a283e047983f",
+            "workModels": {
+              "available": true,
+              "reason": null,
+              "models": [
+                {
+                  "provider": "deepseek-official",
+                  "model": "deepseek-flash",
+                  "reasoningEffort": "off",
+                  "inputModalities": [
+                    "text",
+                    "image"
+                  ],
+                  "costClass": "legacy-metered",
+                  "grantState": "existing-host-route"
+                },
+                {
+                  "provider": "deepseek-official",
+                  "model": "deepseek-flash",
+                  "reasoningEffort": "low",
+                  "inputModalities": [
+                    "text",
+                    "image"
+                  ],
+                  "costClass": "legacy-metered",
+                  "grantState": "existing-host-route"
+                },
+                {
+                  "provider": "deepseek-official",
+                  "model": "deepseek-flash",
+                  "reasoningEffort": "high",
+                  "inputModalities": [
+                    "text",
+                    "image"
+                  ],
+                  "costClass": "legacy-metered",
+                  "grantState": "existing-host-route"
+                },
+                {
+                  "provider": "deepseek-official",
+                  "model": "deepseek-flash",
+                  "inputModalities": [
+                    "text",
+                    "image"
+                  ],
+                  "costClass": "legacy-metered",
+                  "grantState": "existing-host-route"
+                },
+                {
+                  "provider": "deepseek-official",
+                  "model": "deepseek-v4-pro",
+                  "reasoningEffort": "off",
+                  "inputModalities": [
+                    "text"
+                  ],
+                  "costClass": "owner-approved-metered",
+                  "grantState": "owner-work-grant",
+                  "remainingCallsToday": 10
+                }
+              ]
+            },
+            "detail": {
+              "found": true,
+              "workModels": {
+                "available": true,
+                "reason": null,
+                "models": [
+                  {
+                    "provider": "deepseek-official",
+                    "model": "deepseek-flash",
+                    "reasoningEffort": "off",
+                    "inputModalities": [
+                      "text",
+                      "image"
+                    ],
+                    "costClass": "legacy-metered",
+                    "grantState": "existing-host-route"
+                  },
+                  {
+                    "provider": "deepseek-official",
+                    "model": "deepseek-flash",
+                    "reasoningEffort": "low",
+                    "inputModalities": [
+                      "text",
+                      "image"
+                    ],
+                    "costClass": "legacy-metered",
+                    "grantState": "existing-host-route"
+                  },
+                  {
+                    "provider": "deepseek-official",
+                    "model": "deepseek-flash",
+                    "reasoningEffort": "high",
+                    "inputModalities": [
+                      "text",
+                      "image"
+                    ],
+                    "costClass": "legacy-metered",
+                    "grantState": "existing-host-route"
+                  },
+                  {
+                    "provider": "deepseek-official",
+                    "model": "deepseek-flash",
+                    "inputModalities": [
+                      "text",
+                      "image"
+                    ],
+                    "costClass": "legacy-metered",
+                    "grantState": "existing-host-route"
+                  },
+                  {
+                    "provider": "deepseek-official",
+                    "model": "deepseek-v4-pro",
+                    "reasoningEffort": "off",
+                    "inputModalities": [
+                      "text"
+                    ],
+                    "costClass": "owner-approved-metered",
+                    "grantState": "owner-work-grant",
+                    "remainingCallsToday": 10
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "explicit pro model used for actual native Work",
+      "ok": true,
+      "detail": {
+        "selected": "deepseek-v4-pro",
+        "calls": [
+          {
+            "model": "deepseek-v4-pro",
+            "thinking": "disabled",
+            "effort": null
+          },
+          {
+            "model": "deepseek-v4-pro",
+            "thinking": "disabled",
+            "effort": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "catalog detail is exact and contains off authorization, not guessed model",
+      "ok": true
+    },
+    {
+      "name": "changing same objective model does not duplicate real admission",
+      "ok": true
+    },
+    {
+      "name": "WRONG rejected before any worker model request or new task",
+      "ok": true,
+      "detail": {
+        "code": "muse/model-not-authorized",
+        "catalogPro": true,
+        "providerCalls": 0
+      }
+    },
+    {
+      "name": "WRONG live catalog authorization visibility",
+      "ok": true
+    },
+    {
+      "name": "UNKNOWN rejected before any worker model request or new task",
+      "ok": true,
+      "detail": {
+        "code": "muse/model-not-authorized",
+        "catalogPro": true,
+        "providerCalls": 0
+      }
+    },
+    {
+      "name": "UNKNOWN live catalog authorization visibility",
+      "ok": true
+    },
+    {
+      "name": "research independently selects same approved exact pro route",
+      "ok": true,
+      "detail": {
+        "research": true,
+        "selection": {
+          "provider": "deepseek-official",
+          "model": "deepseek-v4-pro",
+          "reasoningEffort": "off"
+        },
+        "status": "completed",
+        "review": "delivered",
+        "requests": [
+          {
+            "model": "deepseek-v4-pro",
+            "thinking": "disabled",
+            "effort": null
+          }
+        ],
+        "workerMarker": true,
+        "reportMarker": true,
+        "reportText": "DISPATCH_RESEARCH_BLUE"
+      }
+    },
+    {
+      "name": "owner actually approves simultaneous exact off and high Work grants",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "name": "native exact high selected as non-first and charged independently from off grant",
+      "ok": true,
+      "detail": {
+        "highCalls": 2,
+        "offCalls": 3,
+        "physical": [
+          {
+            "model": "deepseek-v4-pro",
+            "thinking": "enabled",
+            "effort": null
+          },
+          {
+            "model": "deepseek-v4-pro",
+            "thinking": "enabled",
+            "effort": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "revoking high effort leaves off grant active with same calls",
+      "ok": true
+    },
+    {
+      "name": "race catalog observed pro before actual owner revokes",
+      "ok": true
+    },
+    {
+      "name": "race real owner revocation",
+      "ok": true
+    },
+    {
+      "name": "RACE rejected before any worker model request or new task",
+      "ok": true,
+      "detail": {
+        "code": "muse/model-not-authorized",
+        "catalogPro": true,
+        "providerCalls": 0
+      }
+    },
+    {
+      "name": "RACE live catalog authorization visibility",
+      "ok": true
+    },
+    {
+      "name": "UNAPPROVED rejected before any worker model request or new task",
+      "ok": true,
+      "detail": {
+        "code": "muse/model-not-authorized",
+        "catalogPro": false,
+        "providerCalls": 0
+      }
+    },
+    {
+      "name": "UNAPPROVED live catalog authorization visibility",
+      "ok": true
+    },
+    {
+      "name": "GROWTH rejected before any worker model request or new task",
+      "ok": true,
+      "detail": {
+        "code": "muse/model-not-authorized",
+        "catalogPro": false,
+        "providerCalls": 0
+      }
+    },
+    {
+      "name": "GROWTH live catalog authorization visibility",
+      "ok": true
+    },
+    {
+      "name": "FALLBACK rejected before any worker model request or new task",
+      "ok": true,
+      "detail": {
+        "code": "muse/model-not-authorized",
+        "catalogPro": false,
+        "providerCalls": 0
+      }
+    },
+    {
+      "name": "FALLBACK live catalog authorization visibility",
+      "ok": true
+    },
+    {
+      "name": "STOP rejected before any worker model request or new task",
+      "ok": true,
+      "detail": {
+        "code": "text",
+        "catalogPro": false,
+        "providerCalls": 0
+      }
+    },
+    {
+      "name": "STOP live catalog authorization visibility",
+      "ok": true
+    },
+    {
+      "name": "native manual Work default unchanged; no growth/fallback automatic spend",
+      "ok": true
+    },
+    {
+      "name": "original Chat remains flash",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:30:44.016Z",
+  "synthetic": true,
+  "final": {
+    "workers": {
+      "FIRST": [
+        {
+          "model": "deepseek-v4-pro",
+          "thinking": "disabled",
+          "effort": null
+        },
+        {
+          "model": "deepseek-v4-pro",
+          "thinking": "disabled",
+          "effort": null
+        }
+      ],
+      "RESEARCH": [
+        {
+          "model": "deepseek-v4-pro",
+          "thinking": "disabled",
+          "effort": null
+        }
+      ],
+      "HIGH": [
+        {
+          "model": "deepseek-v4-pro",
+          "thinking": "enabled",
+          "effort": null
+        },
+        {
+          "model": "deepseek-v4-pro",
+          "thinking": "enabled",
+          "effort": null
+        }
+      ]
+    },
+    "grantCounts": [
+      {
+        "purpose": "work",
+        "selection": {
+          "provider": "deepseek-official",
+          "model": "deepseek-v4-pro",
+          "reasoningEffort": "off"
+        },
+        "used": 3,
+        "status": "approved"
+      },
+      {
+        "purpose": "work",
+        "selection": {
+          "provider": "deepseek-official",
+          "model": "deepseek-v4-pro",
+          "reasoningEffort": "high"
+        },
+        "used": 2,
+        "status": "revoked"
+      },
+      {
+        "purpose": "growth",
+        "selection": {
+          "provider": "deepseek-official",
+          "model": "deepseek-v4-pro",
+          "reasoningEffort": "off"
+        },
+        "used": 0,
+        "status": "revoked"
+      },
+      {
+        "purpose": "work-fallback",
+        "selection": {
+          "provider": "deepseek-official",
+          "model": "deepseek-v4-pro",
+          "reasoningEffort": "off"
+        },
+        "used": 0,
+        "status": "approved"
+      }
+    ]
+  },
+  "first": {
+    "capability": {
+      "model": "deepseek-flash",
+      "scopeHost": "current",
+      "work": true,
+      "research": true,
+      "catalog": {
+        "version": "a283e047983f",
+        "workModels": {
+          "available": true,
+          "reason": null,
+          "models": [
+            {
+              "provider": "deepseek-official",
+              "model": "deepseek-flash",
+              "reasoningEffort": "off",
+              "inputModalities": [
+                "text",
+                "image"
+              ],
+              "costClass": "legacy-metered",
+              "grantState": "existing-host-route"
+            },
+            {
+              "provider": "deepseek-official",
+              "model": "deepseek-flash",
+              "reasoningEffort": "low",
+              "inputModalities": [
+                "text",
+                "image"
+              ],
+              "costClass": "legacy-metered",
+              "grantState": "existing-host-route"
+            },
+            {
+              "provider": "deepseek-official",
+              "model": "deepseek-flash",
+              "reasoningEffort": "high",
+              "inputModalities": [
+                "text",
+                "image"
+              ],
+              "costClass": "legacy-metered",
+              "grantState": "existing-host-route"
+            },
+            {
+              "provider": "deepseek-official",
+              "model": "deepseek-flash",
+              "inputModalities": [
+                "text",
+                "image"
+              ],
+              "costClass": "legacy-metered",
+              "grantState": "existing-host-route"
+            },
+            {
+              "provider": "deepseek-official",
+              "model": "deepseek-v4-pro",
+              "reasoningEffort": "off",
+              "inputModalities": [
+                "text"
+              ],
+              "costClass": "owner-approved-metered",
+              "grantState": "owner-work-grant",
+              "remainingCallsToday": 10
+            }
+          ]
+        },
+        "detail": {
+          "found": true,
+          "workModels": {
+            "available": true,
+            "reason": null,
+            "models": [
+              {
+                "provider": "deepseek-official",
+                "model": "deepseek-flash",
+                "reasoningEffort": "off",
+                "inputModalities": [
+                  "text",
+                  "image"
+                ],
+                "costClass": "legacy-metered",
+                "grantState": "existing-host-route"
+              },
+              {
+                "provider": "deepseek-official",
+                "model": "deepseek-flash",
+                "reasoningEffort": "low",
+                "inputModalities": [
+                  "text",
+                  "image"
+                ],
+                "costClass": "legacy-metered",
+                "grantState": "existing-host-route"
+              },
+              {
+                "provider": "deepseek-official",
+                "model": "deepseek-flash",
+                "reasoningEffort": "high",
+                "inputModalities": [
+                  "text",
+                  "image"
+                ],
+                "costClass": "legacy-metered",
+                "grantState": "existing-host-route"
+              },
+              {
+                "provider": "deepseek-official",
+                "model": "deepseek-flash",
+                "inputModalities": [
+                  "text",
+                  "image"
+                ],
+                "costClass": "legacy-metered",
+                "grantState": "existing-host-route"
+              },
+              {
+                "provider": "deepseek-official",
+                "model": "deepseek-v4-pro",
+                "reasoningEffort": "off",
+                "inputModalities": [
+                  "text"
+                ],
+                "costClass": "owner-approved-metered",
+                "grantState": "owner-work-grant",
+                "remainingCallsToday": 10
+              }
+            ]
+          }
+        }
+      }
+    },
+    "picked": {
+      "ok": false,
+      "code": "muse/request-conflict",
+      "kind": "request_conflict",
+      "message": "同一子任务标识已用于不同内容，未重复执行。"
+    },
+    "selected": "deepseek-v4-pro",
+    "calls": [
+      {
+        "model": "deepseek-v4-pro",
+        "thinking": "disabled",
+        "effort": null
+      },
+      {
+        "model": "deepseek-v4-pro",
+        "thinking": "disabled",
+        "effort": null
+      }
+    ]
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:30:52.174Z",
+  "syntheticModelRequestCount": 51
+}

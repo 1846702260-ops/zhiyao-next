@@ -1,0 +1,81 @@
+{
+  "checks": [
+    {
+      "name": "single owner command accepted",
+      "ok": true
+    },
+    {
+      "name": "actual first Work terminal error and expected side-effect boundary",
+      "ok": true,
+      "detail": {
+        "reason": "error",
+        "code": "SERVER",
+        "seq": 21,
+        "toolCalls": 0,
+        "providerRequests": 2
+      }
+    },
+    {
+      "name": "original Work remains failed",
+      "ok": true
+    },
+    {
+      "name": "only one linked recovery child with a different explicitly selected model",
+      "ok": true
+    },
+    {
+      "name": "alternate native worker actually reads original fixture and completes",
+      "ok": true
+    },
+    {
+      "name": "only recovery child uses alternate model; original Chat route unchanged",
+      "ok": true
+    },
+    {
+      "name": "original Chat native natural report contains real recovered data",
+      "ok": true
+    },
+    {
+      "name": "actual model-selected repeated recovery call never creates second child",
+      "ok": true
+    },
+    {
+      "name": "source file is unchanged",
+      "ok": true
+    },
+    {
+      "name": "cold restart preserves one original and one linked child with no replay",
+      "ok": true
+    },
+    {
+      "name": "actual owner status tool returns exact original failed/linked completed recovery relationship",
+      "ok": true,
+      "detail": {
+        "parentStatus": "failed",
+        "childStatus": "completed",
+        "linked": true
+      }
+    },
+    {
+      "name": "later owner status query reports both linked outcomes, not another execution",
+      "ok": true
+    }
+  ],
+  "startedAt": "2026-12-28T20:31:36.121Z",
+  "synthetic": true,
+  "scenario": "success",
+  "recovered": {
+    "nativeCode": "SERVER",
+    "firstWorkToolCalls": 0,
+    "linkedChild": true,
+    "recoveryCalls": 2,
+    "actualNativeRead": true,
+    "originalChatReport": true,
+    "originalChatModelUnchanged": true,
+    "restartIdempotent": true,
+    "readOnlyStatusRelationship": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-28T20:31:51.548Z",
+  "syntheticModelRequestCount": 13
+}

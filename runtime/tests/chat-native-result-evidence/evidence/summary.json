@@ -1,0 +1,44 @@
+{
+  "nativeTestedSourceCommit": "1f8a3a3da244d46f742fa242a95b133efc02a767",
+  "baseline": {
+    "observations": 19,
+    "syntheticRequests": 44,
+    "featureNotWorking": true
+  },
+  "newNative": {
+    "passed": 40,
+    "syntheticRequests": 44,
+    "sameSyntheticRequestCountAsBaseline": true,
+    "localSuiteDurationSec": 6.516,
+    "notTTFT": true
+  },
+  "realNativeRegressions": {
+    "initialDispatch": 29,
+    "managedNaturalReview": 8,
+    "failureRecovery": 12,
+    "complexSchedule": 7,
+    "syntheticRequests": 106
+  },
+  "externalProviderRequests": 0,
+  "node": {
+    "passed": 328,
+    "skippedConditional": 17,
+    "failed": 0
+  },
+  "docsHygiene": "OK",
+  "production": false,
+  "phoneHardware": false,
+  "fixtureLimited": "Synthetic model follows the structured data contract; does not prove real-model general intelligence, factual correctness of every conclusion, real network TTFT or phone speed. Raw synthetic workspace paths and duplicated prompt/response views removed from committed evidence; original hashes retained.",
+  "evidenceSha256": {
+    "baseline.json": "3ac2c68471463286f3db0367a748b3301f0d8a7b47de3fd26965ac1c3acb541e",
+    "dispatch-regression.json": "665df2139906294da1789e66f14b3dd3cd05ae6b83554207dd90bf41b0c24595",
+    "native-source-sha256.txt": "dddbb2624da308b7ee50f532b4e62918a0f68aaf1e748bdddc7c3be8bac089a2",
+    "node.json": "7ccef87f0d2963e56e77229c88b1f17e96ae0c2ea32c323c03995457d06b2a1c",
+    "raw-evidence-sha256.json": "a241ba5af7c0167d4bffdd110743ad47ebb7c6b2b25b9b5fa9298dc9d0a71db9",
+    "recovery-regression.json": "d92a9f7be52bda2454d76fb0e58fd989a43c2ee67aa77e256ead8915d57b3d48",
+    "recovery-schedule-bridge-sha256.txt": "527ae5ac453c34ad4cdf9065effa9c2d43d4eb46518a2305fb4fcd7d8bebe093",
+    "result.json": "4c0264c84818764b0c2c22044fdb9cdb3eb6c39677584b166b92fe77cc8d1449",
+    "review-regression.json": "627ab95478ef6abd765db63b925647a29c77c30c6a311cce4999598666488b13",
+    "schedule-regression.json": "ba17e6e6764cf3db4c196dd57d4fd94d0f628ebecc603b197452c4960006ae16"
+  }
+}
