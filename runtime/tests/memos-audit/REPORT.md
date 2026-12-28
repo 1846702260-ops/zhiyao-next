@@ -158,3 +158,14 @@ MemOS `config.yaml`：embedding `local / Xenova/all-MiniLM-L6-v2`，llm provider
 - 复现：启动隔离 rc.4 + 同版本 MemOS + `mock-llm.mjs`/`driver.mjs`/`run-audit.mjs`（参数见脚本头；
   测试步骤 `main → 重启 → restart →（改 hostLlmEnabled/recallTimeoutMs + 慢 aux）timeout →
   （enabled:false）disabled`）；本轮临时目录已清理，脚本与脱敏证据随本分支保留。
+
+## 6. 补充（2026-12-28 晚）：hostLlm 辅助调用 MissingSessionID 只读定位
+
+正式 MemOS `llm.provider=host` 的辅助调用曾报 400 `MissingSessionID` 与 2000ms
+`MEMOS_DSH_HOST_LLM_TIMEOUT`；补充核查确认该差额属于 `host-llm.ts` 的
+`createGenerateOptions()` 有意不带 DSH `sessionId`，而 B23 bridge 的
+`x-opencode-session` header 只在 `custom-go` 等路由拿到可信 `sessionId` 时设置。
+隔离同版本适配器已复现 400，并验证只在隔离副本中带入 `route.sessionId` 后
+retrieval-filter/capture aux 带对各自会话的 header、无跨会话串身份、重启与超时回退保持正常。
+该改动需更新上游三条测试断言，**未改正式源码/配置，未部署**；确切文件、副作用、回滚、
+缺失 tarball 恢复提醒见 `HOSTLLM-REPORT.md` 与 `evidence/hostllm-*`。

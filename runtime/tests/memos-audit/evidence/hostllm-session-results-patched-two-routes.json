@@ -1,0 +1,48 @@
+[
+  {
+    "marker": "PL1",
+    "provider": "plain-test",
+    "model": "deepseek-v4.1-flash-plain",
+    "ok": true,
+    "sessionId": "session-b4bea89e-b1a5-4cf4-aa27-6200a288347c",
+    "durationMs": 472,
+    "wallMs": 1070,
+    "userSources": [
+      "user",
+      "runtime-context",
+      "plugin:memos-local-memory",
+      "skill-catalog",
+      "time-context"
+    ],
+    "events": [
+      [
+        "user/message",
+        "plugin:memos-local-memory"
+      ]
+    ],
+    "error": null
+  },
+  {
+    "marker": "PG1",
+    "provider": "custom-go",
+    "model": "deepseek-v4.1-flash",
+    "ok": true,
+    "sessionId": "session-daf98014-6fe5-4ed3-8707-27183a31f0a7",
+    "durationMs": 376,
+    "wallMs": 1323,
+    "userSources": [
+      "user",
+      "runtime-context",
+      "plugin:memos-local-memory",
+      "skill-catalog",
+      "time-context"
+    ],
+    "events": [
+      [
+        "user/message",
+        "plugin:memos-local-memory"
+      ]
+    ],
+    "error": null
+  }
+]

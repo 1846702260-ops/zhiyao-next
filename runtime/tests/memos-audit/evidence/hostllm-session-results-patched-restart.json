@@ -1,0 +1,14 @@
+{
+  "marker": "RST1",
+  "ok": true,
+  "sessionId": "session-eb652fef-6f61-4b11-bb49-99a9fe9667ca",
+  "durationMs": 815,
+  "userSources": [
+    "user",
+    "runtime-context",
+    "plugin:memos-local-memory",
+    "skill-catalog",
+    "time-context"
+  ],
+  "error": null
+}

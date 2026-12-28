@@ -1,0 +1,372 @@
+{
+  "snapshotAt": "2026-12-28T15:04:20Z",
+  "serviceLog": {
+    "lines": 10054,
+    "llmFilterFailedLogLines": 230,
+    "uniqueTimestampErrorPairs": 115,
+    "note": "each observed failure is logged twice at the same timestamp; generated from whitelist err/candidateCount only; no provider/model field in this MemOS warning line",
+    "timeRangeHms": [
+      "01:19:49.786",
+      "18:23:02.119"
+    ],
+    "byCategory": {
+      "HOST_LLM_TIMEOUT": {
+        "uniqueEvents": 58,
+        "logLines": 116
+      },
+      "MissingSessionID_400": {
+        "uniqueEvents": 32,
+        "logLines": 64
+      },
+      "MAX_TOKENS": {
+        "uniqueEvents": 9,
+        "logLines": 18
+      },
+      "RATE_LIMIT_429": {
+        "uniqueEvents": 5,
+        "logLines": 10
+      },
+      "PROVIDER_UNCONFIGURED": {
+        "uniqueEvents": 4,
+        "logLines": 8
+      },
+      "NO_ACTIVE_ROUTE": {
+        "uniqueEvents": 4,
+        "logLines": 8
+      },
+      "NETWORK_ETIMEDOUT": {
+        "uniqueEvents": 2,
+        "logLines": 4
+      },
+      "UNKNOWN_OBJECT_ERROR": {
+        "uniqueEvents": 1,
+        "logLines": 2
+      }
+    },
+    "candidateCountLogLines": {
+      "1": 8,
+      "10": 8,
+      "2": 16,
+      "3": 6,
+      "4": 4,
+      "5": 186,
+      "8": 2
+    },
+    "uniqueEventsByHour": {
+      "01": 5,
+      "02": 13,
+      "05": 4,
+      "07": 8,
+      "08": 2,
+      "09": 1,
+      "11": 16,
+      "12": 13,
+      "13": 4,
+      "14": 1,
+      "15": 14,
+      "16": 9,
+      "17": 24,
+      "18": 1
+    }
+  },
+  "runtime": {
+    "healthLlm": {
+      "available": true,
+      "provider": "host",
+      "model": "",
+      "lastError": {
+        "at": 1798469292381,
+        "message": "llm_unavailable: 400: {\"type\":\"MissingSessionID\",\"message\":\"Request is missing x-opencode-session and cannot be routed efficiently. Please see https://opencode.ai/docs/console/go/#where-can-i-use-it\"}"
+      }
+    },
+    "defaultRoute": {
+      "provider": "antdigital-maas",
+      "model": "deepseek-v4.1-flash-1214"
+    },
+    "configuredCustomGo": {
+      "provider": "custom-go",
+      "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+      "model": "deepseek-v4.1-flash"
+    },
+    "bridgeHeaderRule": "B23 dsh-go-bridge lib/companion/control-policy.js sets x-opencode-session only for provider custom-go/custom-opencode-go AND request.sessionId present AND baseURL matches opencode.ai go URL or localGoEndpoint",
+    "sessionProjectionLastUsed": {
+      "antdigital-maas/deepseek-v4.1-flash-1214": 65,
+      "custom-go/deepseek-v4.1-flash": 4,
+      "<none>/<none>": 29
+    },
+    "sessionProjectionNote": "counts only; stored under ~/.local/share/zy-ec012/dsh-home/storages/session_projcache/sessions; 98 parsed caches at snapshot; some session ids may be historical/none"
+  },
+  "hostLlmSourceFacts": {
+    "installedAdapterIndexSha256": "70be22e49c58480d68962126692b53ba0ee48fdc3742dffb94fcdb34b9c7705c",
+    "installedHostLlmJsSha256": "72b3b38fe83722aed8f70b84e932b53e9226329cfa6fd8c86dcbb903fbf724f9",
+    "sourceHostLlmTsRelative": "~/AI工作区/dshzhiyao/upstreams/memos-src/apps/memos-local-plugin/adapters/deepseek-harness/host-llm.ts",
+    "installedHostLlmJsPath": "~/AI工作区/dshzhiyao/zy-core-b-01/dsh-home/profiles/zy-core-b/node_modules/@memtensor/memos-local-plugin/dist/adapters/deepseek-harness/host-llm.js",
+    "routerCapturesSessionId": true,
+    "createGenerateOptionsOmitsSessionIdInCurrentVersion": true,
+    "upstreamTestsAssertNoSessionId": [
+      "tests/unit/adapters/deepseek-harness-host-llm.test.ts lines 197,248,491"
+    ],
+    "dshRc4Transport": "@deepseek-ai/dsh-llm README: GenerateOptions.sessionId is transport metadata; prepareCall/stream accept it; pi-ai passes request.sessionId into llm-pi-ai/request-headers; dsh-session-checkpoint-policy flushes owning session on any llm/stream with sessionId (src/index.ts 64-68).",
+    "sourceHostLlmTsPath": "~/AI工作区/dshzhiyao/upstreams/memos-src/apps/memos-local-plugin/adapters/deepseek-harness/host-llm.ts"
+  },
+  "tarballRecovery": {
+    "lockSpecifier": "file:~/AI工作区/Dsh ZhiYao/memtensor-memos-local-plugin-2.0.16-beta.1.tgz",
+    "tarballPresentOnDisk": false,
+    "searchedRootsNoMatchingTarball": [
+      "~/AI工作区",
+      "~/.local/share/zy-ec012",
+      "~/.dsh",
+      "~/.cache"
+    ],
+    "localSourcePath": "~/AI工作区/dshzhiyao/upstreams/memos-src/apps/memos-local-plugin",
+    "localSourceVersion": "2.0.16-beta.1",
+    "localSourceDistIndexMatchesInstalled": true,
+    "localSourceDistHostLlmMatchesInstalled": true,
+    "localSourceIsGitRepo": false,
+    "repackHashWarning": "rebuilding/packing from source or installed tree may not reproduce lock integrity sha512-/1A2...; treat as same-version source snapshot only, verify hash or update lock with owner approval; do not silently reinstall/upgrade"
+  },
+  "isolatedVerification": {
+    "baseline2": {
+      "main_turns_ok": true,
+      "sessionIds": {
+        "B2A": "session-8305d05f-4a60-4695-87b5-f75ff8ed18fb",
+        "B2B": "session-6d64186c-537c-4ae9-8107-2424801463b4"
+      },
+      "serverSummary": [
+        {
+          "mode": "aux",
+          "promptShape": "capture-aux",
+          "status": 400,
+          "hasSessionHeader": false,
+          "count": 2
+        },
+        {
+          "mode": "aux",
+          "promptShape": "retrieval-filter",
+          "status": 400,
+          "hasSessionHeader": false,
+          "count": 2
+        },
+        {
+          "mode": "aux",
+          "promptShape": "session-title",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 2
+        },
+        {
+          "mode": "main",
+          "promptShape": "main",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 2
+        }
+      ],
+      "recallInjected": {
+        "B2A": true,
+        "B2B": true
+      },
+      "unexpectedRows": []
+    },
+    "patched_same_route": {
+      "sessionIds": {
+        "CG4": "session-feb85c46-52a3-4bc9-8e5d-2cf113429b93",
+        "CG3": "session-aa8db3a2-a7ca-4a2f-9177-136a17f9db9d"
+      },
+      "main_turns_ok": true,
+      "recallInjected": {
+        "CG4": true,
+        "CG3": true
+      },
+      "serverSummary": [
+        {
+          "mode": "aux",
+          "promptShape": "capture-aux",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 4
+        },
+        {
+          "mode": "aux",
+          "promptShape": "retrieval-filter",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 2
+        },
+        {
+          "mode": "aux",
+          "promptShape": "session-title",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 2
+        },
+        {
+          "mode": "main",
+          "promptShape": "main",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 2
+        }
+      ],
+      "auxWithMismatch": [],
+      "auxChecked": 8
+    },
+    "patched_two_routes": {
+      "sessionIds": {
+        "PL1": "session-b4bea89e-b1a5-4cf4-aa27-6200a288347c",
+        "PG1": "session-daf98014-6fe5-4ed3-8707-27183a31f0a7"
+      },
+      "main_turns_ok": true,
+      "recallInjected": {
+        "PL1": true,
+        "PG1": true
+      },
+      "serverSummary": [
+        {
+          "mode": "aux",
+          "promptShape": "capture-aux",
+          "status": 200,
+          "hasSessionHeader": false,
+          "count": 2
+        },
+        {
+          "mode": "aux",
+          "promptShape": "capture-aux",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 2
+        },
+        {
+          "mode": "aux",
+          "promptShape": "retrieval-filter",
+          "status": 200,
+          "hasSessionHeader": false,
+          "count": 1
+        },
+        {
+          "mode": "aux",
+          "promptShape": "retrieval-filter",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        },
+        {
+          "mode": "aux",
+          "promptShape": "session-title",
+          "status": 200,
+          "hasSessionHeader": false,
+          "count": 1
+        },
+        {
+          "mode": "aux",
+          "promptShape": "session-title",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        },
+        {
+          "mode": "main",
+          "promptShape": "main",
+          "status": 200,
+          "hasSessionHeader": false,
+          "count": 1
+        },
+        {
+          "mode": "main",
+          "promptShape": "main",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        }
+      ],
+      "customRows": 5,
+      "plainRows": 5,
+      "mismatches": []
+    },
+    "patched_restart": {
+      "sessionId": "session-eb652fef-6f61-4b11-bb49-99a9fe9667ca",
+      "ok": true,
+      "durationMs": 815,
+      "recallInjected": true,
+      "serverSummary": [
+        {
+          "mode": "aux",
+          "promptShape": "capture-aux",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 2
+        },
+        {
+          "mode": "aux",
+          "promptShape": "retrieval-filter",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        },
+        {
+          "mode": "aux",
+          "promptShape": "session-title",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        },
+        {
+          "mode": "main",
+          "promptShape": "main",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        }
+      ],
+      "mismatches": []
+    },
+    "patched_timeout": {
+      "sessionId": "session-cd642831-4758-425f-a23a-9c6be89b6614",
+      "ok": true,
+      "durationMs": 1275,
+      "recallInjected": true,
+      "serverSummary": [
+        {
+          "mode": "aux",
+          "promptShape": "capture-aux",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 2
+        },
+        {
+          "mode": "aux",
+          "promptShape": "retrieval-filter",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        },
+        {
+          "mode": "aux",
+          "promptShape": "session-title",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        },
+        {
+          "mode": "main",
+          "promptShape": "main",
+          "status": 200,
+          "hasSessionHeader": true,
+          "count": 1
+        }
+      ],
+      "mismatches": []
+    }
+  },
+  "isolationConfig": {
+    "dshVersion": "0.3.0-rc.4",
+    "memosPackage": "@memtensor/memos-local-plugin@2.0.16-beta.1",
+    "profileId": "memos-hostllm-audit",
+    "hostPort": 3094,
+    "viewerPort": 18997,
+    "mockPort": 18995,
+    "testHook": "runtime/tests/memos-audit/hostllm-test-hook.mjs mirrors bridge header gate for local mock endpoint",
+    "patch": "runtime/tests/memos-audit/evidence/hostllm-sessionid.patch applied only to isolated copy; production untouched",
+    "mockCaveat": "mock aux reply is only filter-shaped; capture summarize JSON intentionally malformed in some calls (llm.json warnings) but headers/status/recall/capture trace creation verified; no real model semantic quality claim"
+  }
+}

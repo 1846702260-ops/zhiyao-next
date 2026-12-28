@@ -1,0 +1,2 @@
+21: 14:55:42.089 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-hostllm-audit/run/m…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+37: 14:56:00.883 INFO  [core.retrieval] done reason="turn_start" sessionId="session-89e82a9d-615c-4261-a3a6-6e6d1932b827" tier1=0 tier2=1 tier2Ep=0 tier2Experience=0 tier3=0 kept=0 totalMs=29

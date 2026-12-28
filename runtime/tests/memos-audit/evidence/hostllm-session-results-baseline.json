@@ -1,0 +1,34 @@
+[
+  {
+    "marker": "B2A",
+    "ok": true,
+    "sessionId": "session-8305d05f-4a60-4695-87b5-f75ff8ed18fb",
+    "durationMs": 1265,
+    "wallMs": 1654,
+    "recallInjected": true,
+    "userSources": [
+      "user",
+      "runtime-context",
+      "plugin:memos-local-memory",
+      "skill-catalog",
+      "time-context"
+    ],
+    "error": null
+  },
+  {
+    "marker": "B2B",
+    "ok": true,
+    "sessionId": "session-6d64186c-537c-4ae9-8107-2424801463b4",
+    "durationMs": 925,
+    "wallMs": 1654,
+    "recallInjected": true,
+    "userSources": [
+      "user",
+      "runtime-context",
+      "plugin:memos-local-memory",
+      "skill-catalog",
+      "time-context"
+    ],
+    "error": null
+  }
+]

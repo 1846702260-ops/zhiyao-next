@@ -101,6 +101,16 @@ async function handle(webCtx, req, res, peer) {
     catch (error) { return send(res, Number.isInteger(error?.status) ? error.status : 500, { v: 1, error: { code: error?.code ?? 'create-failed', message: String(error?.message ?? error) } }); }
     const sessionId = created?.sessionId;
     if (typeof sessionId !== 'string') return send(res, 502, { v: 1, error: { code: 'create-no-session', message: 'create returned no sessionId' } });
+    if (typeof body.provider === 'string' && body.provider && typeof body.model === 'string' && body.model) {
+      try {
+        await controller.selectModel({
+          sessionId, provider: body.provider, model: body.model,
+          ...(typeof body.reasoningEffort === 'string' ? { reasoningEffort: body.reasoningEffort } : {}),
+        });
+      } catch (error) {
+        return send(res, Number.isInteger(error?.status) ? error.status : 500, { v: 1, error: { code: error?.code ?? 'select-model-failed', message: String(error?.message ?? error) } });
+      }
+    }
     const before = await readEvents(controller, sessionId);
     const beforeEnded = before.filter((record) => (record?.event ?? record)?.type === 'turn/end').length;
     const requestId = typeof body.requestId === 'string' && body.requestId ? body.requestId : `audit-${randomUUID()}`;

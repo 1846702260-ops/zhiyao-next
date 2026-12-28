@@ -1,0 +1,7 @@
+7: 15:01:30.837 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-hostllm-audit/run/m…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+24: 15:01:51.726 WARN  [core.retrieval] llm_filter.failed err="400: {\"type\":\"MissingSessionID\",\"message\":\"Request is mis…" candidateCount=5
+25: 15:01:51.726 WARN  [core.retrieval] llm_filter.failed err="400: {\"type\":\"MissingSessionID\",\"message\":\"Request is mis…" candidateCount=5
+26: 15:01:51.730 INFO  [core.retrieval] done reason="turn_start" sessionId="session-6d64186c-537c-4ae9-8107-[redacted]b4" tier1=0 tier2=8 tier2Ep=0 tier2Experience=0 tier3=0 kept=4 totalMs=692
+27: 15:01:51.742 WARN  [core.retrieval] llm_filter.failed err="400: {\"type\":\"MissingSessionID\",\"message\":\"Request is mis…" candidateCount=5
+28: 15:01:51.742 WARN  [core.retrieval] llm_filter.failed err="400: {\"type\":\"MissingSessionID\",\"message\":\"Request is mis…" candidateCount=5
+29: 15:01:51.743 INFO  [core.retrieval] done reason="turn_start" sessionId="session-8305d05f-4a60-4695-87b5-f75ff8ed18fb" tier1=0 tier2=8 tier2Ep=0 tier2Experience=0 tier3=0 kept=4 totalMs=336
