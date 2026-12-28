@@ -10,7 +10,8 @@
     "A1NativeGrowth": "197e531897990acba5c9a09505035da4c01aee95",
     "ownerBudget": "d996e21e3c9632bf55ac075cfc8a5182a46f977b",
     "AInitialModelAndReview": "763b5877f2af0d5b0817db44bf32057ebc6949a4",
-    "generatedL10nOnly": "933468aaef331770a349ef78dcad9f813a8c74c2"
+    "generatedL10nOnly": "933468aaef331770a349ef78dcad9f813a8c74c2",
+    "AFinalUiAndEvidence": "4aa6bc8c78b781c2b09717a6a7a3879946b12e35"
   },
   "checks": [
     {
@@ -261,10 +262,26 @@
     "nodePass": 283,
     "nodeSkipped": 5,
     "nodeFailures": 0,
-    "flutterWidgetsPass": 17,
+    "flutterWidgetsPass": 18,
     "targetedDartAnalyzeExit": 0,
     "generatedL10nChecks": 5,
     "webAdminPass": 39,
-    "webAdminSkipped": 1
+    "webAdminSkipped": 1,
+    "nativeParityPass": 40,
+    "nativeSchedulePass": 24,
+    "nativeComplexSchedulePass": 7,
+    "nativeRecoverySuccessPass": 12,
+    "nativeRecoveryRevocationPass": 5,
+    "nativeOwnerBudgetFallbackPass": 35,
+    "AInitialDispatchAndReviewNativePass": 37,
+    "ANativeWebAdminBrowserPass": 40
+  },
+  "finalUiMerge": "a8cbcde16c187b3a8a9474776e3e851d46ec08e2",
+  "backendIdenticalToActual58Acceptance": true,
+  "knownSubsequentFinding": {
+    "scope": "separate synthetic isolated MemOS database, not production or real owner data",
+    "derivedStandardWorkBriefCapturedAsNativeUserText": true,
+    "syntheticRows": 1,
+    "meaning": "runtime functional checks passed; provenance classification of delegated brief is a genuine remaining issue, not evidence of actual user memory corruption. Do not claim universal long-term memory quality. Independent fix is required."
   }
 }

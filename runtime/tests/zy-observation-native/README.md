@@ -130,3 +130,19 @@ state, persistence, execution and natural result delivery, not evidence of
 human-like semantic judgment on unrestricted prompts. Real owner-device
 (iPhone/network/system push), long-term use and actual provider quality are
 separate acceptance, not a development-suite blocker.
+
+The final A UI merge is byte-identical to the independently tested backend:
+native parity 40/40, standard/complex scheduled execution 24/24 and 7/7,
+recovery success 12/12 and revoked counterexample 5/5, real owner-budget
+fallback 35/35, targeted final Flutter 18/18, generated localizations 5/5.
+A's independent actual initial model choice / review suite reports 37/37.
+
+**Separate discovered provenance limitation:** after the functional 58/58
+run, a read-only check of its own stopped, synthetic MemOS database confirmed
+that one model-generated native standard Work brief had been captured as
+`user_text` under the same synthetic owner profile, together with the actual
+Work evidence. This is a real isolated finding, not a statement that any real
+owner memory has been polluted. Existing native capture and owner namespace
+prove role/source only incompletely for delegated work; long-term preference
+versus temporary task context/derived execution provenance requires its
+separate fix. No production data was accessed or changed.
