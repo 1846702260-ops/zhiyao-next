@@ -1,0 +1,62 @@
+{
+  "step": "timeout",
+  "runTag": "my7cdto9",
+  "startedAt": "2026-12-28T13:57:53.145Z",
+  "base": "http://127.0.0.1:3096",
+  "memosUrl": "http://127.0.0.1:18996",
+  "metrics": {
+    "timeout": {
+      "memosLlm": {
+        "available": true,
+        "provider": "host",
+        "model": ""
+      },
+      "configRecallTimeoutMs": 1000,
+      "recall": {
+        "durationMs": 1220,
+        "recallCount": 0,
+        "auxCallCount": 3,
+        "mainCallCount": 1,
+        "ok": true,
+        "mode": "empty"
+      },
+      "tool": {
+        "durationMs": 2193,
+        "mode": "empty-or-timedOut",
+        "finalText": "\nAUDIT_TOOL_RESULT: text No relevant memories found.",
+        "resultText": "text\nNo relevant memories found."
+      }
+    }
+  },
+  "checks": [
+    {
+      "name": "owner login during slow-aux recall timeout phase",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "hostLlmEnabled exposes MemOS llm provider=host (delegates to DSH model route)",
+      "ok": true,
+      "detail": "{\"available\":true,\"provider\":\"host\",\"model\":\"\"}"
+    },
+    {
+      "name": "recall under slow auxiliary LLM stays bounded and falls back to real/empty context while normal Chat continues",
+      "ok": true,
+      "detail": "{\"durationMs\":1220,\"recallCount\":0,\"auxCallCount\":3,\"mainCallCount\":1,\"ok\":true,\"mode\":\"empty\"}"
+    },
+    {
+      "name": "slow auxiliary host-LLM call was actually attempted (provider=host path)",
+      "ok": true,
+      "detail": "auxCalls=3"
+    },
+    {
+      "name": "memos_search under slow auxiliary LLM stays bounded and returns honest results (timedOut/empty or ranked fallback)",
+      "ok": true,
+      "detail": "{\"durationMs\":2193,\"mode\":\"empty-or-timedOut\",\"finalText\":\"\\nAUDIT_TOOL_RESULT: text No relevant memories found.\",\"resultText\":\"text\\nNo relevant memories found.\"}"
+    }
+  ],
+  "total": 5,
+  "passed": 5,
+  "failed": 0,
+  "finishedAt": "2026-12-28T13:57:56.705Z"
+}

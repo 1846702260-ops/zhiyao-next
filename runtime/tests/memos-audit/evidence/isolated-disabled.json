@@ -1,0 +1,40 @@
+{
+  "step": "disabled",
+  "runTag": "my7ceqtg",
+  "startedAt": "2026-12-28T13:58:36.100Z",
+  "base": "http://127.0.0.1:3096",
+  "memosUrl": "http://127.0.0.1:18996",
+  "metrics": {
+    "disabled": {
+      "memosHealthStatus": 0,
+      "session": {
+        "ok": true,
+        "durationMs": 260,
+        "recallCount": 0,
+        "toolNames": [],
+        "mainCallCount": 1
+      }
+    }
+  },
+  "checks": [
+    {
+      "name": "owner login with MemOS plugin disabled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "MemOS viewer is unavailable when plugin is disabled",
+      "ok": true,
+      "detail": "status=0"
+    },
+    {
+      "name": "plugin-disabled Chat/standard turn continues normally without fake recall or memos tools",
+      "ok": true,
+      "detail": "{\"ok\":true,\"durationMs\":260,\"recallCount\":0,\"toolNames\":[],\"mainCallCount\":1}"
+    }
+  ],
+  "total": 3,
+  "passed": 3,
+  "failed": 0,
+  "finishedAt": "2026-12-28T13:58:36.530Z"
+}

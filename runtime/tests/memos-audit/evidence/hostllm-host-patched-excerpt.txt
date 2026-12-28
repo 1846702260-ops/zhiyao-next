@@ -1,0 +1,40 @@
+### patched-concurrent
+7: 14:58:44.273 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-hostllm-audit/run/m…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+23: 14:59:10.323 INFO  [core.retrieval] done reason="turn_start" sessionId="session-feb85c46-52a3-4bc9-8e5d-2cf113429b93" tier1=0 tier2=2 tier2Ep=0 tier2Experience=0 tier3=0 kept=2 totalMs=645
+25: 14:59:10.387 INFO  [core.retrieval] done reason="turn_start" sessionId="session-aa8db3a2-a7ca-4a2f-9177-136a17f9db9d" tier1=0 tier2=2 tier2Ep=0 tier2Experience=0 tier3=0 kept=2 totalMs=34
+30: 14:59:10.504 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+31: 14:59:10.504 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+32: 14:59:10.512 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+33: 14:59:10.512 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+40: 14:59:10.604 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+41: 14:59:10.604 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+42: 14:59:10.612 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+43: 14:59:10.612 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+47: 14:59:23.890 INFO  [core.retrieval] done reason="turn_start" sessionId="session-b4bea89e-b1a5-4cf4-aa27-6200a288347c" tier1=0 tier2=4 tier2Ep=0 tier2Experience=0 tier3=0 kept=3 totalMs=53
+52: 14:59:23.966 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+53: 14:59:23.966 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+54: 14:59:23.973 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+55: 14:59:23.973 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+59: 14:59:24.091 INFO  [core.retrieval] done reason="turn_start" sessionId="session-daf98014-6fe5-4ed3-8707-27183a31f0a7" tier1=0 tier2=5 tier2Ep=0 tier2Experience=0 tier3=0 kept=3 totalMs=46
+64: 14:59:24.188 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+65: 14:59:24.188 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+66: 14:59:24.193 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+67: 14:59:24.193 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+### patched-restart
+7: 14:59:56.431 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-hostllm-audit/run/m…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+23: 15:00:11.461 INFO  [core.retrieval] done reason="turn_start" sessionId="session-eb652fef-6f61-4b11-bb49-99a9fe9667ca" tier1=0 tier2=6 tier2Ep=0 tier2Experience=0 tier3=0 kept=3 totalMs=614
+28: 15:00:11.599 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+29: 15:00:11.599 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+30: 15:00:11.608 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+31: 15:00:11.608 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+### patched-timeout
+7: 15:00:36.692 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-hostllm-audit/run/m…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+23: 15:00:53.856 WARN  [core.retrieval] llm_filter.failed err="request deadline exceeded" candidateCount=5
+24: 15:00:53.856 WARN  [core.retrieval] llm_filter.failed err="request deadline exceeded" candidateCount=5
+25: 15:00:53.860 INFO  [core.retrieval] done reason="turn_start" sessionId="session-cd[redacted]-425f-a23a-9c6be89b6614" tier1=0 tier2=7 tier2Ep=0 tier2Experience=0 tier3=0 kept=4 totalMs=1004
+26: 15:00:53.860 WARN  [core.pipeline.bootstrap] turn.recall.deadline_exceeded sessionId="session-cd[redacted]-425f-a23a-9c6be89b6614" deadlineAt=1798470053852 elapsedMs=1005 agent="deepseek-harness"
+27: 15:00:53.860 WARN  [core.pipeline.bootstrap] turn.recall.deadline_exceeded sessionId="session-cd[redacted]-425f-a23a-9c6be89b6614" deadlineAt=1798470053852 elapsedMs=1005 agent="deepseek-harness"
+32: 15:00:56.491 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+33: 15:00:56.491 WARN  [llm.json] malformed op="capture.summarize" attempt=1 err={name,message}
+34: 15:00:59.008 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}
+35: 15:00:59.008 WARN  [llm.json] malformed op="capture.summarize" attempt=2 err={name,message}

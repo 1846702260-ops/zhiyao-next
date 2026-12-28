@@ -1,0 +1,3 @@
+{"ts":"2026-12-28T14:56:01.228Z","path":"/v1/chat/completions","model":"deepseek-v4.1-flash","mode":"main","markers":["BASE1"],"promptShape":"main","hasSessionHeader":true,"sessionHeader":"session-89e82a9d-615c-4261-a3a6-6e6d1932b827","toolsCount":32,"status":200}
+{"ts":"2026-12-28T14:56:01.232Z","path":"/v1/chat/completions","model":"deepseek-v4.1-flash","mode":"aux","markers":["BASE1"],"promptShape":"session-title","hasSessionHeader":true,"sessionHeader":"session-89e82a9d-615c-4261-a3a6-6e6d1932b827","toolsCount":0,"status":200}
+{"ts":"2026-12-28T14:56:01.277Z","path":"/v1/chat/completions","model":"deepseek-v4.1-flash","mode":"aux","markers":["BASE1"],"promptShape":"capture-aux","hasSessionHeader":false,"sessionHeader":null,"toolsCount":0,"status":400}

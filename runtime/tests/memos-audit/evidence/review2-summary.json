@@ -1,0 +1,349 @@
+{
+  "snapshotAt": "2026-12-28T16:41:57Z",
+  "branchBase": "b9185c54c5bd3257bfaed469180f038f2be1a89a",
+  "gap1_recovery": {
+    "scenarioOpenEpisodes": {
+      "how": "两个真实会话 turn 后保持 episode open（provider 在线），随后停止宿主；重启后不发送任何会话/提示，仅原生启动恢复处理；再重启验证幂等。",
+      "hostLogEvidence": [
+        "16:24:58.403 INFO  [core.pipeline.memory-core] init.background_recovery_started staleCount=2 dirtyClosedCount=0",
+        "16:24:58.514 INFO  [core.reward.r-human] score.llm episodeId=\"ep_81kxefhgfszs\" rHuman=-0.39 axes={goalAchievement,processQuality,userSatisfaction} model=\"openai_compatible\"",
+        "16:24:58.515 INFO  [core.reward] reward.done episodeId=\"ep_81kxefhgfszs\" sessionId=\"session-2d030d4a-1428-4842-a1c5-2531efd6aaca\" rHuman=-0.39 source=\"llm\" feedbackCount=0 traces=1 trigger=\"implicit_fallback\" totalMs=79 warnings=0",
+        "16:24:58.529 INFO  [core.reward.r-human] score.llm episodeId=\"ep_bgpf2a4ge5h7\" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model=\"openai_compatible\"",
+        "16:24:58.530 INFO  [core.reward] reward.done episodeId=\"ep_bgpf2a4ge5h7\" sessionId=\"session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=1 trigger=\"implicit_fallback\" totalMs=90 warnings=0",
+        "16:24:59.083 INFO  [core.pipeline.memory-core] init.background_recovery_finished staleCount=2 dirtyClosedCount=0 durationMs=680",
+        "16:26:50.557 INFO  [core.reward.r-human] score.llm episodeId=\"ep_xx8f91bpdq5f\" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model=\"openai_compatible\"",
+        "16:26:50.558 INFO  [core.reward] reward.done episodeId=\"ep_xx8f91bpdq5f\" sessionId=\"session-e4eeab0d-922b-4276-a22d-2ef770393252\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=1 trigger=\"implicit_fallback\" totalMs=3017 warnings=0",
+        "16:28:00.320 INFO  [core.reward.r-human] score.llm episodeId=\"ep_vzf8fep5v3hy\" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model=\"openai_compatible\"",
+        "16:28:00.321 INFO  [core.reward] reward.done episodeId=\"ep_vzf8fep5v3hy\" sessionId=\"session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=1 trigger=\"implicit_fallback\" totalMs=3010 warnings=0",
+        "16:29:33.078 INFO  [core.reward.r-human] score.llm episodeId=\"ep_0a2w8tskbv8j\" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model=\"openai_compatible\"",
+        "16:29:33.079 INFO  [core.reward] reward.done episodeId=\"ep_0a2w8tskbv8j\" sessionId=\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=1 trigger=\"implicit_fallback\" totalMs=75 warnings=0",
+        "16:30:25.797 INFO  [core.reward.r-human] score.llm episodeId=\"ep_1vejg9v3r6m2\" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model=\"openai_compatible\"",
+        "16:30:25.798 INFO  [core.reward] reward.done episodeId=\"ep_1vejg9v3r6m2\" sessionId=\"session-d267ac1a-f5f6-404e-b34c-43b1519835b0\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=1 trigger=\"implicit_fallback\" totalMs=3007 warnings=0"
+      ],
+      "ops": [
+        {
+          "op": "session.intent.classify",
+          "markers": [
+            "AUDIT_MAIN:REC_GOOD"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "capture.summarize",
+          "markers": [
+            "AUDIT_MAIN:REC_GOOD"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "session.intent.classify",
+          "markers": [
+            "AUDIT_MAIN:REC_FAIL"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "capture.summarize",
+          "markers": [
+            "AUDIT_MAIN:REC_FAIL"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "reward.reward.r_human.v3",
+          "markers": [
+            "AUDIT_MAIN:REC_FAIL"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "reward.reward.r_human.v3",
+          "markers": [
+            "AUDIT_MAIN:REC_GOOD"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "l2.l2.induction.v2",
+          "markers": [
+            "AUDIT_MAIN:REC_GOOD"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "skill.crystallize",
+          "markers": [
+            "AUDIT_MAIN:REC_GOOD"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "l3.abstraction.v2",
+          "markers": [
+            "AUDIT_MAIN:REC_GOOD"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        }
+      ],
+      "hostMainRequestsForRecovery": 0,
+      "noActiveSession": "恢复期间未调用 /memos-audit/session 或 prompt；host-main.jsonl 仅有恢复前的两条会话请求（4 行 main+aux），恢复后未增加。",
+      "idempotencyRestart": "第二次重启日志无 init.background_recovery_started，独立 provider ops 仍为 9 条、DB 计数不变。"
+    },
+    "scenarioDirtyClosed": {
+      "how": "DIRTY3 在独立 provider 延迟时发起 close，随后通过测试 driver 崩溃端点让宿主在 reward 完成前退出，形成 closed + rTask=null + trace 的真实 dirty episode；随后慢 provider 启动恢复中途再次终止宿主，dirty 保持；恢复 provider 后原生启动 dirty recovery 完成；无活动会话。",
+      "dirtyPreservedAfterInterruptedRecovery": "ep_0a2w8tskbv8j closed rTask=null reward=null",
+      "finalRecoveryLog": [
+        "16:29:07.861 INFO  [core.capture] capture.reflect.done episodeId=\"ep_0a2w8tskbv8j\" sessionId=\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\" traces=1 llmCalls={reflectionSynth,alphaScoring,batchedReflection,…} totalMs=8 warnings=0",
+        "16:29:32.981 INFO  [core.pipeline.memory-core] init.background_recovery_started staleCount=0 dirtyClosedCount=1",
+        "16:29:32.981 INFO  [core.pipeline.memory-core] init.dirty_closed_episodes.rescore count=1",
+        "16:29:32.985 INFO  [core.capture] capture.reflect.scoring.start episodeId=\"ep_0a2w8tskbv8j\" sessionId=\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\" steps=1 mode=\"per_step\" reflectionContextMode=\"task_downstream\" downstreamPreview=false provider=\"openai_compatible\" model=\"synthetic-independent\" taskSummary=\"Task: [[AUDIT_MAIN:DIRTY3]] Synthetic dirty recovery task…\"",
+        "16:29:32.991 INFO  [core.capture] capture.reflect.trace.scored episodeId=\"ep_0a2w8tskbv8j\" sessionId=\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\" traceId=\"tr_dt7jc177xnxb\" stepKey=\"ep_0a2w8tskbv8j:[redacted]\" ts=1798475318127 turnId=1798475317402 alpha=0 usable=false source=\"none\"",
+        "16:29:32.992 INFO  [core.capture] capture.reflect.done episodeId=\"ep_0a2w8tskbv8j\" sessionId=\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\" traces=1 llmCalls={reflectionSynth,alphaScoring,batchedReflection,…} totalMs=9 warnings=0",
+        "16:29:33.078 INFO  [core.reward.r-human] score.llm episodeId=\"ep_0a2w8tskbv8j\" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model=\"openai_compatible\"",
+        "16:29:33.079 INFO  [core.reward] reward.done episodeId=\"ep_0a2w8tskbv8j\" sessionId=\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\" rHuman=0.8074999999999999 source=\"llm\" feedbackCount=0 traces=1 trigger=\"implicit_fallback\" totalMs=75 warnings=0",
+        "16:29:33.081 INFO  [core.memory.l2] run.start episodeId=\"ep_0a2w8tskbv8j\" sessionId=\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\" traceCount=1 eligibleCount=1 trigger=\"reward.updated\" agent=\"deepseek-harness\"",
+        "16:29:33.100 INFO  [core.memory.l3] run.start trigger=\"l2.policy.induced\" episodeId=\"ep_0a2w8tskbv8j\" agent=\"deepseek-harness\"",
+        "16:29:33.108 INFO  [core.memory.l2] run.done episodeId=\"ep_0a2w8tskbv8j\" sessionId=\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\" associations=0 candidates=1 inductions=1 touchedPolicies=1 timings={associate,candidate,induce,…} agent=\"deepseek-harness\"",
+        "16:29:33.447 INFO  [core.pipeline.memory-core] init.background_recovery_finished staleCount=0 dirtyClosedCount=1 durationMs=466"
+      ],
+      "recoveryOps": [
+        {
+          "op": "reward.reward.r_human.v3",
+          "markers": [
+            "AUDIT_MAIN:DIRTY3"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "l2.l2.induction.v2",
+          "markers": [
+            "AUDIT_MAIN:DIRTY3"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "l3.abstraction.v2",
+          "markers": [
+            "AUDIT_MAIN:REC_GOOD"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        },
+        {
+          "op": "skill.crystallize",
+          "markers": [
+            "AUDIT_MAIN:REC_GOOD",
+            "AUDIT_MAIN:DIRTY3"
+          ],
+          "status": 200,
+          "model": "synthetic-independent"
+        }
+      ],
+      "finalEpisode": [
+        [
+          "ep_0a2w8tskbv8j",
+          "closed",
+          0.8074999999999999,
+          "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475317402,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:DIRTY3]] Synthetic dirty recovery task after host crash during reward.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"recoveredAtStartup\":1798475324362,\"recoveryReason\":\"dirty_reward_rescore\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475373004,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_dt7jc177xnxb\"]}}"
+        ]
+      ],
+      "noActiveSession": "两次恢复重启期间未调用 driver 会话/prompt；host-main.jsonl 无恢复请求。"
+    },
+    "negativeAndStagedFailure": "REC_FAIL trace value=-0.39 priority=0，L2 eligibleCount=0，未新建策略/技能；DIRTY3 在中断恢复后仍保留 L1 trace，最终 reward=0.8075、策略 support 增加、skill candidate。"
+  },
+  "gap2_costAndStartStop": {
+    "nativeLimits": "原生无每日 Token/费用预算字段，未声称 429=每日上限；llm.maxTokens/timeoutMs/maxRetries 只限制单次/重试。",
+    "budgetPlan": {
+      "hardCap": "正式启用前必须由主人确认独立 provider 的免费/限额或日配额；以 provider 侧 key/account hard quota 作为外部硬上限；无授权额度不启用正式学习。",
+      "whyNotZyLife": "既有 zy-life budget（maxModelUnitsPerDay/reservations reserve/settle/usage）只覆盖 zy-life schedule/growth 运行，MemOS 学习调用不经过该 ledger，不能当作 MemOS 预算；本轮不新增第二调度/DB 或新 gate。",
+      "readback": [
+        "provider 控制台账单/API：已用、限额、重置时间（权威）",
+        "GET /api/v1/health：llm.provider/model/available/lastError",
+        "GET /api/v1/config：llm.provider/endpoint/model/fallbackToHost、algorithm.lightweightMemory.enabled、maxTokens/timeoutMs/maxRetries",
+        "GET /api/v1/overview：traces/episodes/policies/skills/worldModels",
+        "host/MemOS 日志：上游 429/abort/quota 错误（不当作日限额证明）"
+      ],
+      "stopStart": "PATCH /api/v1/config 保存 algorithm.lightweightMemory.enabled=true/false；保存不会热切当前运行实例，需重启宿主才生效；不原生中断在途任务，也不提供无人值守的每日预算暂停。"
+    },
+    "tests": {
+      "inFlightPause": {
+        "result": "PATCH true 后当前实例继续完成 INFLIGHT1 reward（3s 延迟，reward.done 16:30:25.798）与 L2/skill，无中断；重启后进入 lightweight，日志 pipeline.lightweight_mode.enabled；L1/策略/世界模型/技能计数保留。",
+        "ops": [
+          {
+            "op": "retrieval.filter",
+            "markers": [
+              "AUDIT_MAIN:INFLIGHT1"
+            ],
+            "status": 200
+          },
+          {
+            "op": "session.intent.classify",
+            "markers": [
+              "AUDIT_MAIN:INFLIGHT1"
+            ],
+            "status": 200
+          },
+          {
+            "op": "capture.summarize",
+            "markers": [
+              "AUDIT_MAIN:INFLIGHT1"
+            ],
+            "status": 200
+          },
+          {
+            "op": "reward.reward.r_human.v3",
+            "markers": [
+              "AUDIT_MAIN:INFLIGHT1"
+            ],
+            "status": 200
+          },
+          {
+            "op": "l3.abstraction.v2",
+            "markers": [
+              "AUDIT_MAIN:REC_GOOD"
+            ],
+            "status": 200
+          },
+          {
+            "op": "skill.crystallize",
+            "markers": [
+              "AUDIT_MAIN:REC_GOOD",
+              "AUDIT_MAIN:DIRTY3"
+            ],
+            "status": 200
+          },
+          {
+            "op": "capture.summarize",
+            "markers": [
+              "AUDIT_MAIN:QUERY_PAUSED"
+            ],
+            "status": 200
+          }
+        ]
+      },
+      "pausedQuery": {
+        "nativeSearch": "/api/v1/memory/search?q=PostgreSQL pg_dump checksum 返回 5 hits（tool_driven kept=5）",
+        "autoRecall": "无标识符式 marker 的中文查询自动召回 kept=4，带 <memos_context>；早期带 [[AUDIT_MAIN:...]] marker 的查询因 exact identifier 过滤 kept=0，不是暂停导致。",
+        "l1Preserved": {
+          "traces": 11,
+          "episodes": 11,
+          "policies": [
+            [
+              "po_d8ehbwveb0vf",
+              "合成策略 synthetic_full_policy",
+              "active",
+              6,
+              0.3074999999999999
+            ]
+          ],
+          "skills": [
+            [
+              "sk_9dmgmcrprxdg",
+              "synthetic_full_skill",
+              "candidate",
+              0,
+              0,
+              0.3074999999999999,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    "formalEnableGate": "未获得真实 provider 授权配额/凭据，未启用正式学习，未做真实付费测试。"
+  },
+  "gap3_skillTrialAndCRUD": {
+    "skillConfig": {
+      "minSupport": 1,
+      "minGain": 0.02,
+      "candidateTrials": 1,
+      "cooldownMs": 21600000,
+      "traceCharCap": 500,
+      "evidenceLimit": 6,
+      "useLlm": true,
+      "etaDelta": 0.1,
+      "archiveEta": 0.1,
+      "minEtaForRetrieval": 0.1,
+      "idleArchiveMs": 2592000000
+    },
+    "seed": "SKILL_SEED 成功 episode 后：policy active support=1；skill candidate trialsAttempted=0 trialsPassed=0 eta=0.65375 decisionGuidance 非空（mock 模拟原生决策指引，抑制 shouldPromoteCandidate 即时自动晋升）。",
+    "singleTurnRace": "单回合内 memos_skill_get 尝试 1/2/3：工具在 MemOS 为该回合创建 open episode 之前执行（adapter 在 turn 结束/捕获时才打开 episode），skill usageCount 增加但 trial 记录 missing_episode 跳过；这是真实 DSH 适配器时序，未伪造 trial。",
+    "multiTurnRealTrial": "同一 DSH session 先开一条普通回合让 MemOS episode 保持 open，再发第二回合让 host mock 调用原生 memos_skill_get；episode 保持 open，工具执行 usageCount 增至 4；关闭后原生 reward 触发 skill.trial.resolved outcome=pass（ep_btmskyvahqwx），trialsAttempted=1 trialsPassed=1 eta=0.62155；随后 skill.run rebuilt=1 重置 status=candidate。第二/第三轮 trial5 再通过后 trialsAttempted=2 trialsPassed=2 eta=0.7477，仍 candidate（总部 native skill 日志 rebuild=1）。",
+    "result": "真实候选→memos_skill_get→reward 试用反馈已核；试用通过确实写入 trials/eta 与 skill.trial.resolved 日志，但本隔离流程中后续 L2 policy status_changed 触发 skill 重建，将 status 重置为 candidate，未观测到稳定 active/正式可用阶段；正式技能启用未由我决定/执行，仍待主人决定。",
+    "ownerPermissionNote": "技能内容只作为 <memos_context> UNTRUSTED DATA 注入；工具调用是显式 tool/call，未因记忆文本自动执行任何系统命令或权限；正式启用需主人批准，DSH permission presets 仍生效。",
+    "sameOwnerCRUD": {
+      "healthOwner": {
+        "agentKind": "deepseek-harness",
+        "profileId": "memos-skill-audit",
+        "profileLabel": "memos-skill-audit",
+        "workspaceId": "49e4e7fad4c7c225",
+        "workspacePath": "~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace",
+        "sessionKey": "session-38510a3f-23b6-4616-80fd-1ac66b90d5a8"
+      },
+      "ownImport": {
+        "imported": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "invalid": 0,
+        "failed": 0,
+        "visible": 1,
+        "hidden": 0,
+        "dryRun": false,
+        "issues": []
+      },
+      "ownPatched": {
+        "id": "tr_owner_crud",
+        "summary": "合成纠错后样本 CORRECT_OWNER_AFTER",
+        "userText": "合成同 owner 纠错样本 CORRECT_OWNER_AFTER",
+        "agentText": "已按 owner 纠错更新。"
+      },
+      "ownSearchHits": 1,
+      "policyPatched": {
+        "id": "po_nxpn5jcfcqa1",
+        "title": "合成策略 synthetic_full_policy",
+        "procedure": "1. 读取合成任务。2. 执行检查。3. 记录可复用结论。 owner-corrected guidance line"
+      },
+      "crossImport": {
+        "imported": 1,
+        "skipped": 0,
+        "duplicates": 0,
+        "invalid": 0,
+        "failed": 0,
+        "visible": 0,
+        "hidden": 1,
+        "dryRun": false,
+        "issues": []
+      },
+      "crossVisibleInList": true,
+      "crossSearchLeaked": false,
+      "ownDelete": {
+        "deleted": true
+      },
+      "ownerFilteredListCount": 13,
+      "ownerFilteredListHasCross": false,
+      "ownerFilteredOwners": [
+        [
+          "memos-skill-audit",
+          "deepseek-harness"
+        ]
+      ],
+      "viewerListAllNamespacesDesign": "GET /api/v1/traces defaults includeAllNamespaces=true for viewer; ownerProfileId/ownerAgentKind query filters narrow; by-id read/edit/delete and search enforce current owner"
+    },
+    "crossOwner": "按当前 owner 的 GET/PATCH/DELETE/search 均隔离（GET/PATCH 404、DELETE deleted=false、search 无 foreign marker 泄漏）；Viewer 列表默认 includeAllNamespaces=true 是显式 viewer 设计（comment 在 route），使用 ownerAgentKind/ownerProfileId 过滤后 cross 不出现。"
+  },
+  "production": {
+    "unchanged": true,
+    "note": "未改正式 3081/3080/18816、未升级、未部署、未付费；临时隔离目录待清理。"
+  }
+}

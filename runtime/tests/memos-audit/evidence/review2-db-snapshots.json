@@ -1,0 +1,357 @@
+{
+  "recovery": {
+    "traces": [
+      [
+        "tr_yvfsdmc1t8wt",
+        "合成数据库备份任务 REC_GOOD：PostgreSQL pg_dump 校验流程",
+        0.8074999999999999,
+        0.8074966805779236,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_f9m7yv98ped1",
+        "合成失败样本 REC_FAIL：SAT_FAIL 任务执行失败可用于负向学习",
+        -0.39,
+        0.0,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_w995r25c4j7e",
+        "合成数据库备份任务 DIRTY1：PostgreSQL pg_dump 校验流程",
+        0.8074999999999999,
+        0.8074986499445661,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_sygrfmmd7gs1",
+        "合成数据库备份任务 DIRTY2：PostgreSQL pg_dump 校验流程",
+        0.8074999999999999,
+        0.8074986536155392,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_dt7jc177xnxb",
+        "合成任务记录 DIRTY3：可复用流程与验证步骤",
+        0.8074999999999999,
+        0.8074881499503587,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_ah6w92mffa7v",
+        "合成数据库备份任务 INFLIGHT1：PostgreSQL pg_dump 校验流程",
+        0.8074999999999999,
+        0.807498657934331,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_6ts45wzv8bkf",
+        "合成数据库备份任务 QUERY_PAUSED：PostgreSQL pg_dump 校验流程",
+        0.0,
+        0.5,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_rtq8ey00es3y",
+        "合成数据库备份任务 QUERY_PAUSED2：PostgreSQL pg_dump 校验流程",
+        0.0,
+        0.5,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_1zxky48zzvrx",
+        "合成数据库备份任务 PAUSED_AUTO：PostgreSQL pg_dump 校验流程",
+        0.0,
+        0.5,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_9wpjkgce6jhs",
+        "合成数据库备份任务 PAUSED_AUTO2：PostgreSQL pg_dump 校验流程",
+        0.0,
+        0.5,
+        "memos-recovery-audit"
+      ],
+      [
+        "tr_4jdnq5hycx7y",
+        "合成数据库备份任务 unknown：PostgreSQL pg_dump 校验流程",
+        0.0,
+        0.5,
+        "memos-recovery-audit"
+      ]
+    ],
+    "episodes": [
+      [
+        "ep_bgpf2a4ge5h7",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475082190,\"topicState\":\"active\",\"initialUserText\":\"[[AUDIT_MAIN:REC_GOOD]] Synthetic recovery success task: verify PostgreSQL backup checksum and report reusable verification sequence.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"recoveredAtStartup\":1798475098404,\"recoveryReason\":\"missed_session_end\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475098440,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_yvfsdmc1t8wt\"]}}"
+      ],
+      [
+        "ep_81kxefhgfszs",
+        "closed",
+        -0.39,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-2d030d4a-1428-4842-a1c5-2531efd6aaca\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-2d030d4a-1428-4842-a1c5-2531efd6aaca\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475083283,\"topicState\":\"active\",\"initialUserText\":\"[[AUDIT_MAIN:REC_FAIL]] Synthetic FAIL recovery task: backup verification failed with wrong checksum; 合成失败样本。\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\",\"heuristic:task.long_freeform(weak)\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"recoveredAtStartup\":1798475098404,\"recoveryReason\":\"missed_session_end\",\"reward\":{\"rHuman\":-0.39,\"source\":\"llm\",\"axes\":{\"goalAchievement\":-0.4,\"processQuality\":-0.2,\"userSatisfaction\":-0.6},\"reason\":\"synthetic failure sample\",\"scoredAt\":1798475098436,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_f9m7yv98ped1\"]}}"
+      ],
+      [
+        "ep_xx8f91bpdq5f",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-e4eeab0d-922b-4276-a22d-2ef770393252\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-e4eeab0d-922b-4276-a22d-2ef770393252\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475200502,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:DIRTY1]] Synthetic dirty recovery task: verify PostgreSQL backup checksum after a crash-during-reward restart test.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475207541,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_w995r25c4j7e\"]}}"
+      ],
+      [
+        "ep_vzf8fep5v3hy",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475270318,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:DIRTY2]] Synthetic dirty recovery task: verify PostgreSQL backup checksum after host crash during reward.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475277311,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_sygrfmmd7gs1\"]}}"
+      ],
+      [
+        "ep_0a2w8tskbv8j",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475317402,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:DIRTY3]] Synthetic dirty recovery task after host crash during reward.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"recoveredAtStartup\":1798475324362,\"recoveryReason\":\"dirty_reward_rescore\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475373004,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_dt7jc177xnxb\"]}}"
+      ],
+      [
+        "ep_1vejg9v3r6m2",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-d267ac1a-f5f6-404e-b34c-43b1519835b0\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-d267ac1a-f5f6-404e-b34c-43b1519835b0\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475414229,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:INFLIGHT1]] Synthetic in-flight pause task: verify PostgreSQL backup checksum and continue learning while the config save is pending restart.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475422791,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_ah6w92mffa7v\"]}}"
+      ],
+      [
+        "ep_ybpv0zf2mmce",
+        "open",
+        null,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-3aae14a6-c5e0-40a1-80f6-bc3bcd1fae4f\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-3aae14a6-c5e0-40a1-80f6-bc3bcd1fae4f\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475460543,\"lightweightMemory\":true,\"relation\":\"lightweight_memory\",\"topicState\":\"active\",\"initialUserText\":\"[[AUDIT_MAIN:QUERY_PAUSED]] 回顾一下之前 PostgreSQL 备份校验和验证的经验，给出可复用步骤。\",\"intent\":{\"kind\":\"memory_probe\",\"signals\":[\"memory.past_reference\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\"}"
+      ],
+      [
+        "ep_78z86tee72pt",
+        "open",
+        null,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-9df5806b-ca3b-4b68-a2e9-00af1b06c342\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-9df5806b-ca3b-4b68-a2e9-00af1b06c342\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475484971,\"lightweightMemory\":true,\"relation\":\"lightweight_memory\",\"topicState\":\"active\",\"initialUserText\":\"[[AUDIT_MAIN:QUERY_PAUSED2]] 回顾 PostgreSQL 备份校验和验证经验，给出可复用步骤。\",\"intent\":{\"kind\":\"memory_probe\",\"signals\":[\"memory.past_reference\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\"}"
+      ],
+      [
+        "ep_j86pq2s6a00s",
+        "open",
+        null,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-f0d64fee-112e-48e6-9cdd-7065f8302337\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-f0d64fee-112e-48e6-9cdd-7065f8302337\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475565843,\"lightweightMemory\":true,\"relation\":\"lightweight_memory\",\"topicState\":\"active\",\"initialUserText\":\"[[AUDIT_MAIN:PAUSED_AUTO]] PostgreSQL pg_dump 校验流程 checksum verification sequence\",\"intent\":{\"kind\":\"task\",\"signals\":[\"task.long_freeform\",\"llm_skipped\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\"}"
+      ],
+      [
+        "ep_1jxqqbxq1kv7",
+        "open",
+        null,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-e0ef055e-abde-4d96-9aac-b8f0161a28f3\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-e0ef055e-abde-4d96-9aac-b8f0161a28f3\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475578279,\"lightweightMemory\":true,\"relation\":\"lightweight_memory\",\"topicState\":\"active\",\"initialUserText\":\"[[AUDIT_MAIN:PAUSED_AUTO2]] Synthetic PostgreSQL backup verification task: check sha256 digest and pg_restore dry-run steps from memory.\",\"intent\":{\"kind\":\"unknown\",\"signals\":[\"default_unknown\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\"}"
+      ],
+      [
+        "ep_531mgfkkj2xp",
+        "open",
+        null,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-4b8035f5-2e90-4e0d-9aae-4d25241a71a9\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-recovery-audit\",\"profileLabel\":\"memos-recovery-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-4b8035f5-2e90-4e0d-9aae-4d25241a71a9\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-recovery-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475626470,\"lightweightMemory\":true,\"relation\":\"lightweight_memory\",\"topicState\":\"active\",\"initialUserText\":\"回顾 PostgreSQL pg_dump 校验流程经验，给出可复用步骤。\",\"intent\":{\"kind\":\"memory_probe\",\"signals\":[\"memory.past_reference\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\"}"
+      ]
+    ],
+    "policies": [
+      [
+        "po_d8ehbwveb0vf",
+        "合成策略 synthetic_full_policy",
+        "active",
+        6,
+        0.3074999999999999
+      ]
+    ],
+    "skills": [
+      [
+        "sk_9dmgmcrprxdg",
+        "synthetic_full_skill",
+        "candidate",
+        0,
+        0,
+        0.3074999999999999,
+        0
+      ]
+    ],
+    "skill_trials": []
+  },
+  "skill": {
+    "traces": [
+      [
+        "tr_d1a64q9vbzap",
+        "合成数据库备份任务 SKILL_SEED：PostgreSQL pg_dump 校验流程",
+        0.8074999999999999,
+        0.8074998620143842,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_2ftkn1z8388k",
+        "合成数据库备份任务 SKILL_TRIAL：PostgreSQL pg_dump 校验流程",
+        0.7267499999999999,
+        0.7267498779507509,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_zzg9ne9ywcwr",
+        "合成任务记录 unknown：可复用流程与验证步骤",
+        0.8074999999999999,
+        0.8074998743229592,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_mv9caedy0zfx",
+        "合成数据库备份任务 SKILL_TRIAL2：PostgreSQL pg_dump 校验流程",
+        0.7267499999999999,
+        0.7267498738694865,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_c82e54tnk39s",
+        "合成任务记录 unknown：可复用流程与验证步骤",
+        0.8074999999999999,
+        0.8074998684925815,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_akb869qqzxmx",
+        "合成任务记录 SKILL_TRIAL3：可复用流程与验证步骤",
+        0.7267499999999999,
+        0.726749875229908,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_74v9vr55dnk8",
+        "合成任务记录 unknown：可复用流程与验证步骤",
+        0.8074999999999999,
+        0.8074998702201008,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_17tm5gdegbye",
+        "合成任务记录 SKILL_MULTI_OPEN：可复用流程与验证步骤",
+        0.8074999999999999,
+        0.807498715374264,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_hen9ry28qcnk",
+        "合成任务记录 SKILL_TRIAL4：可复用流程与验证步骤",
+        0.7267499999999999,
+        0.7267498816433233,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_ahk4bqt52sw8",
+        "合成任务记录 unknown：可复用流程与验证步骤",
+        0.8074999999999999,
+        0.8074998823127362,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_13vqnypz08ba",
+        "合成任务记录 SKILL_MULTI_OPEN2：可复用流程与验证步骤",
+        0.8074999999999999,
+        0.8074987427985943,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_edswr87c0n4x",
+        "合成任务记录 SKILL_TRIAL5：可复用流程与验证步骤",
+        0.7267499999999999,
+        0.726749865318266,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_7500cmw7va56",
+        "合成任务记录 unknown：可复用流程与验证步骤",
+        0.8074999999999999,
+        0.8074998639578433,
+        "memos-skill-audit"
+      ],
+      [
+        "tr_cross_owner",
+        "跨 owner 反例 CROSS_OWNER_SECRET_7788",
+        0.5,
+        1.0,
+        "other-owner"
+      ]
+    ],
+    "episodes": [
+      [
+        "ep_aah95q9parwg",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-ecf4cb1c-6f1b-443e-b2c7-68e774c21a07\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-ecf4cb1c-6f1b-443e-b2c7-68e774c21a07\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475685718,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:SKILL_SEED]] Synthetic skill seed task: verify PostgreSQL backup checksum and record reusable steps for later trial.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475687344,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_d1a64q9vbzap\"]}}"
+      ],
+      [
+        "ep_8pkefr0tgek6",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-ca70e96f-c7a5-484f-ac28-92c4ed292a16\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-ca70e96f-c7a5-484f-ac28-92c4ed292a16\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475699183,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:SKILL_TRIAL]] Synthetic skill trial task: verify PostgreSQL backup checksum using the saved skill and report the outcome.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475699956,\"trigger\":\"implicit_fallback\",\"traceCount\":2,\"traceIds\":[\"tr_2ftkn1z8388k\",\"tr_zzg9ne9ywcwr\"]}}"
+      ],
+      [
+        "ep_11dezhanmnkw",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-25c32b9e-ce47-43d1-bb90-03f1786db6a3\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-25c32b9e-ce47-43d1-bb90-03f1786db6a3\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475775818,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:SKILL_TRIAL2]] Synthetic skill trial task: verify PostgreSQL checksum using saved skill after episode is open.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475777428,\"trigger\":\"implicit_fallback\",\"traceCount\":2,\"traceIds\":[\"tr_mv9caedy0zfx\",\"tr_c82e54tnk39s\"]}}"
+      ],
+      [
+        "ep_n5k8crkh58aa",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-c615b017-1887-4890-8702-f12302dc2692\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-c615b017-1887-4890-8702-f12302dc2692\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475816346,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:SKILL_TRIAL3]] Synthetic skill trial task: use saved skill after episode open and report.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475820135,\"trigger\":\"implicit_fallback\",\"traceCount\":2,\"traceIds\":[\"tr_akb869qqzxmx\",\"tr_74v9vr55dnk8\"]}}"
+      ],
+      [
+        "ep_btmskyvahqwx",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-c2bc6a0c-cf15-4cd2-a240-562a0c6cb7b0\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-c2bc6a0c-cf15-4cd2-a240-562a0c6cb7b0\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475903491,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:SKILL_MULTI_OPEN]] Synthetic first turn to open a native MemOS episode for skill trial.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475910271,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_17tm5gdegbye\"]}}"
+      ],
+      [
+        "ep_kyn7thccjmmr",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":2,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-c2bc6a0c-cf15-4cd2-a240-562a0c6cb7b0\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":2,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-c2bc6a0c-cf15-4cd2-a240-562a0c6cb7b0\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475906457,\"relation\":\"new_task\",\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:SKILL_TRIAL4]] Synthetic second turn: use the saved skill and report the outcome.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475910275,\"trigger\":\"implicit_fallback\",\"traceCount\":2,\"traceIds\":[\"tr_hen9ry28qcnk\",\"tr_ahk4bqt52sw8\"]}}"
+      ],
+      [
+        "ep_1aq5k39496yv",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-38510a3f-23b6-4616-80fd-1ac66b90d5a8\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":1,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-38510a3f-23b6-4616-80fd-1ac66b90d5a8\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475958690,\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:SKILL_MULTI_OPEN2]] Synthetic first turn to open another native MemOS episode.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475964635,\"trigger\":\"implicit_fallback\",\"traceCount\":1,\"traceIds\":[\"tr_13vqnypz08ba\"]}}"
+      ],
+      [
+        "ep_p067e332e2dm",
+        "closed",
+        0.8074999999999999,
+        "{\"__memosBackgroundLifecycle\":true,\"dshTurn\":2,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-38510a3f-23b6-4616-80fd-1ac66b90d5a8\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"contextHints\":{\"__memosBackgroundLifecycle\":true,\"dshTurn\":2,\"cwd\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"namespace\":{\"agentKind\":\"deepseek-harness\",\"profileId\":\"memos-skill-audit\",\"profileLabel\":\"memos-skill-audit\",\"workspaceId\":\"49e4e7fad4c7c225\",\"workspacePath\":\"~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace\",\"sessionKey\":\"session-38510a3f-23b6-4616-80fd-1ac66b90d5a8\"},\"ownerAgentKind\":\"deepseek-harness\",\"ownerProfileId\":\"memos-skill-audit\",\"ownerWorkspaceId\":\"49e4e7fad4c7c225\",\"turnEndReason\":{\"kind\":\"completed\"}},\"agent\":\"deepseek-harness\",\"startedAtTurnTs\":1798475960829,\"relation\":\"new_task\",\"topicState\":\"ended\",\"initialUserText\":\"[[AUDIT_MAIN:SKILL_TRIAL5]] Synthetic second turn skill trial for active promotion.\",\"intent\":{\"kind\":\"task\",\"signals\":[\"llm\"]},\"lastAssistantText\":\"合成主回答：已完成任务并记录结果，供复盘验证使用。\",\"closeReason\":\"finalized\",\"reward\":{\"rHuman\":0.8074999999999999,\"source\":\"llm\",\"axes\":{\"goalAchievement\":0.85,\"processQuality\":0.75,\"userSatisfaction\":0.8},\"reason\":\"synthetic success sample\",\"scoredAt\":1798475964636,\"trigger\":\"implicit_fallback\",\"traceCount\":2,\"traceIds\":[\"tr_edswr87c0n4x\",\"tr_7500cmw7va56\"]}}"
+      ],
+      [
+        "ep_owner_crud",
+        "closed",
+        null,
+        "{\"source\":\"import\"}"
+      ],
+      [
+        "ep_cross_owner",
+        "closed",
+        null,
+        "{\"source\":\"import\"}"
+      ]
+    ],
+    "policies": [
+      [
+        "po_nxpn5jcfcqa1",
+        "合成策略 synthetic_full_policy",
+        "active",
+        17,
+        0.1768460195945996
+      ]
+    ],
+    "skills": [
+      [
+        "sk_kg2fbsda8ggy",
+        "synthetic_full_skill",
+        "candidate",
+        2,
+        2,
+        0.7477006220765045,
+        5
+      ]
+    ],
+    "skill_trials": []
+  }
+}

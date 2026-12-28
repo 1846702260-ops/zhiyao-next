@@ -1,0 +1,16 @@
+{
+  "marker": "TMO1",
+  "ok": true,
+  "sessionId": "session-cd642831-4758-425f-a23a-9c6be89b6614",
+  "durationMs": 1275,
+  "wallMs": 1631,
+  "userSources": [
+    "user",
+    "runtime-context",
+    "plugin:memos-local-memory",
+    "skill-catalog",
+    "time-context"
+  ],
+  "recallInjected": true,
+  "error": null
+}

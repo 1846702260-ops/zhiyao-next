@@ -1,0 +1,14 @@
+{
+  "sat1": {
+    "ok": true,
+    "sessionId": "session-8b5953cc-6bcb-42ca-ae0d-043583003b89",
+    "durationMs": 1015,
+    "agentPreset": "standard",
+    "recallSources": [
+      "user",
+      "runtime-context",
+      "skill-catalog",
+      "time-context"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+--- prod host-llm.js
++++ isolated patched host-llm.js
+@@ -125,11 +125,10 @@
+         ...config,
+         messages,
+         ...(system ? { system } : {}),
+-        // Deliberately omit DSH sessionId. These are auxiliary memory-model calls,
+-        // not conversation turns; binding them to the live session would trigger
+-        // DSH durability checkpoints and project helper traffic into the owning
+-        // agent lifecycle. The per-turn route still selects the exact provider and
+-        // model without coupling the call to session state.
++        // Carry the owning turn's trusted DSH session id as transport metadata.
++        // Auxiliary transport adapters (for example OpenCode-bound routes) require
++        // the session header; DSH prepareCall/stream already accept this field.
++        ...(route.sessionId === undefined ? {} : { sessionId: route.sessionId }),
+     };
+ }
+ /**

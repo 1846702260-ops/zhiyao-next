@@ -1,0 +1,156 @@
+16:24:31.003 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:24:42.775 INFO  [core.retrieval.tier2] done traceCount=0 episodeCount=0 keywordPoolSize=20 latencyMs=4
+16:24:42.776 INFO  [core.retrieval.tier2.experience] done candidates=0 kept=0 channels={vec,fts,pattern,…} latencyMs=1
+16:24:42.777 INFO  [core.retrieval.tier3] done candidates=0 kept=0 latencyMs=1
+16:24:42.779 INFO  [core.retrieval.tier1] done candidates=0 kept=0 latencyMs=8
+16:24:42.781 INFO  [core.retrieval] done reason="turn_start" sessionId="session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9" tier1=0 tier2=0 tier2Ep=0 tier2Experience=0 tier3=0 kept=0 totalMs=501
+16:24:43.117 INFO  [core.episode] episode.started episodeId="ep_bgpf2a4ge5h7" sessionId="session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9" intent="task" retrieval={tier1,tier2,tier3} sessionId="session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9" episodeId="ep_bgpf2a4ge5h7"
+16:24:43.203 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9" episodeId="ep_bgpf2a4ge5h7" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:24:43.366 INFO  [core.retrieval.tier2] done traceCount=1 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=11
+16:24:43.367 INFO  [core.retrieval.tier2.experience] done candidates=0 kept=0 channels={vec,fts,pattern,…} latencyMs=1
+16:24:43.367 INFO  [core.retrieval.tier3] done candidates=0 kept=0 latencyMs=0
+16:24:43.370 INFO  [core.retrieval.tier1] done candidates=0 kept=0 latencyMs=15
+16:24:43.372 INFO  [core.retrieval] done reason="turn_start" sessionId="session-2d030d4a-1428-4842-a1c5-2531efd6aaca" tier1=0 tier2=1 tier2Ep=0 tier2Experience=0 tier3=0 kept=0 totalMs=36
+16:24:43.450 INFO  [core.episode] episode.started episodeId="ep_81kxefhgfszs" sessionId="session-2d030d4a-1428-4842-a1c5-2531efd6aaca" intent="task" retrieval={tier1,tier2,tier3} sessionId="session-2d030d4a-1428-4842-a1c5-2531efd6aaca" episodeId="ep_81kxefhgfszs"
+16:24:43.485 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-2d030d4a-1428-4842-a1c5-2531efd6aaca" episodeId="ep_81kxefhgfszs" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:24:58.400 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:24:58.403 INFO  [core.pipeline.memory-core] init.background_recovery_started staleCount=2 dirtyClosedCount=0
+16:24:58.404 INFO  [core.pipeline.memory-core] init.orphan_episodes.session_end_recover count=2
+16:24:58.514 INFO  [core.reward.r-human] score.llm episodeId="ep_81kxefhgfszs" rHuman=-0.39 axes={goalAchievement,processQuality,userSatisfaction} model="openai_compatible"
+16:24:58.515 INFO  [core.reward] reward.done episodeId="ep_81kxefhgfszs" sessionId="session-2d030d4a-1428-4842-a1c5-2531efd6aaca" rHuman=-0.39 source="llm" feedbackCount=0 traces=1 trigger="implicit_fallback" totalMs=79 warnings=0
+16:24:58.517 INFO  [core.memory.l2] run.start episodeId="ep_81kxefhgfszs" sessionId="session-2d030d4a-1428-4842-a1c5-2531efd6aaca" traceCount=1 eligibleCount=0 trigger="reward.updated" agent="deepseek-harness"
+16:24:58.518 INFO  [core.memory.l2] run.done episodeId="ep_81kxefhgfszs" sessionId="session-2d030d4a-1428-4842-a1c5-2531efd6aaca" associations=0 candidates=0 inductions=0 touchedPolicies=0 timings={associate,candidate,induce,…} agent="deepseek-harness"
+16:24:58.529 INFO  [core.reward.r-human] score.llm episodeId="ep_bgpf2a4ge5h7" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model="openai_compatible"
+16:24:58.530 INFO  [core.reward] reward.done episodeId="ep_bgpf2a4ge5h7" sessionId="session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9" rHuman=0.8074999999999999 source="llm" feedbackCount=0 traces=1 trigger="implicit_fallback" totalMs=90 warnings=0
+16:24:58.531 INFO  [core.memory.l2] run.start episodeId="ep_bgpf2a4ge5h7" sessionId="session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9" traceCount=1 eligibleCount=1 trigger="reward.updated" agent="deepseek-harness"
+16:24:58.549 INFO  [core.memory.l3] run.start trigger="l2.policy.induced" episodeId="ep_bgpf2a4ge5h7" agent="deepseek-harness"
+16:24:58.550 INFO  [core.memory.l3.cluster] clusters.built eligiblePolicies=0 clusters=0 agent="deepseek-harness"
+16:24:58.551 INFO  [core.memory.l3] run.done trigger="l2.policy.induced" clusters=0 created=0 merged=0 skipped=0 timings={cluster,abstract,persist,…} agent="deepseek-harness"
+16:24:58.551 INFO  [core.skill] skill.run.start trigger="l2.policy.induced" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:24:58.553 INFO  [core.skill] skill.run.done trigger="l2.policy.induced" evaluated=0 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:24:58.556 INFO  [core.memory.l2] run.done episodeId="ep_bgpf2a4ge5h7" sessionId="session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9" associations=0 candidates=1 inductions=1 touchedPolicies=1 timings={associate,candidate,induce,…} agent="deepseek-harness"
+16:24:58.556 INFO  [core.skill] skill.run.start trigger="l2.policy.status_changed" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:24:58.558 INFO  [core.memory.l3] run.start trigger="l2.policy.induced" episodeId="ep_bgpf2a4ge5h7" agent="deepseek-harness"
+16:24:58.559 INFO  [core.memory.l3.cluster] clusters.built eligiblePolicies=1 clusters=1 agent="deepseek-harness"
+16:24:58.742 INFO  [core.memory.l3] run.done trigger="l2.policy.induced" clusters=1 created=1 merged=0 skipped=0 timings={cluster,abstract,persist,…} agent="deepseek-harness"
+16:24:59.074 INFO  [core.skill] skill.run.done trigger="l2.policy.status_changed" evaluated=1 crystallized=1 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:24:59.083 INFO  [core.pipeline.memory-core] init.background_recovery_finished staleCount=2 dirtyClosedCount=0 durationMs=680
+16:25:49.571 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:26:27.852 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:26:40.986 INFO  [core.retrieval.tier2] done traceCount=1 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=6
+16:26:40.988 INFO  [core.retrieval.tier2.experience] done candidates=1 kept=0 channels={vec,fts,pattern,…} latencyMs=1
+16:26:40.990 INFO  [core.retrieval.tier3] done candidates=1 kept=1 channels={vec,fts,pattern,…} latencyMs=2
+16:26:40.992 INFO  [core.retrieval.tier1] done candidates=0 kept=0 latencyMs=12
+16:26:40.996 INFO  [core.retrieval] done reason="turn_start" sessionId="session-e4eeab0d-922b-4276-a22d-2ef770393252" tier1=0 tier2=1 tier2Ep=0 tier2Experience=0 tier3=1 kept=1 totalMs=416
+16:26:44.328 INFO  [core.episode] episode.started episodeId="ep_xx8f91bpdq5f" sessionId="session-e4eeab0d-922b-4276-a22d-2ef770393252" intent="task" retrieval={tier1,tier2,tier3} sessionId="session-e4eeab0d-922b-4276-a22d-2ef770393252" episodeId="ep_xx8f91bpdq5f"
+16:26:47.379 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-e4eeab0d-922b-4276-a22d-2ef770393252" episodeId="ep_xx8f91bpdq5f" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:26:47.526 INFO  [core.episode] episode.finalized episodeId="ep_xx8f91bpdq5f" sessionId="session-e4eeab0d-922b-4276-a22d-2ef770393252" turnCount=2 durationMs=7023
+16:26:50.557 INFO  [core.reward.r-human] score.llm episodeId="ep_xx8f91bpdq5f" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model="openai_compatible"
+16:26:50.558 INFO  [core.reward] reward.done episodeId="ep_xx8f91bpdq5f" sessionId="session-e4eeab0d-922b-4276-a22d-2ef770393252" rHuman=0.8074999999999999 source="llm" feedbackCount=0 traces=1 trigger="implicit_fallback" totalMs=3017 warnings=0
+16:26:50.560 INFO  [core.memory.l2] run.start episodeId="ep_xx8f91bpdq5f" sessionId="session-e4eeab0d-922b-4276-a22d-2ef770393252" traceCount=1 eligibleCount=1 trigger="reward.updated" agent="deepseek-harness"
+16:26:50.566 INFO  [core.memory.l3] run.start trigger="l2.policy.induced" episodeId="ep_xx8f91bpdq5f" agent="deepseek-harness"
+16:26:50.567 INFO  [core.memory.l3.cluster] clusters.built eligiblePolicies=1 clusters=1 agent="deepseek-harness"
+16:26:50.570 INFO  [core.skill] skill.run.start trigger="l2.policy.status_changed" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:26:50.573 INFO  [core.memory.l2] run.done episodeId="ep_xx8f91bpdq5f" sessionId="session-e4eeab0d-922b-4276-a22d-2ef770393252" associations=1 candidates=0 inductions=0 touchedPolicies=1 timings={associate,candidate,induce,…} agent="deepseek-harness"
+16:26:53.593 INFO  [core.memory.l3.confidence] confidence.bumped worldModelId="wm_rtqksypm9098" previous=0.75 next=0.8 agent="deepseek-harness"
+16:26:53.594 INFO  [core.memory.l3.merge] merged worldModelId="wm_rtqksypm9098" clusterKey="database|_" cosine=1 agent="deepseek-harness"
+16:26:53.596 INFO  [core.memory.l3] run.done trigger="l2.policy.induced" clusters=1 created=0 merged=1 skipped=0 timings={cluster,abstract,persist,…} agent="deepseek-harness"
+16:26:53.631 INFO  [core.skill] skill.run.done trigger="l2.policy.status_changed" evaluated=1 crystallized=0 rebuilt=1 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:26:53.631 INFO  [core.skill] skill.run.start trigger="reward.updated" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:26:53.632 INFO  [core.skill] skill.run.done trigger="reward.updated" evaluated=0 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:27:37.490 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:27:50.817 INFO  [core.retrieval.tier2] done traceCount=2 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=7
+16:27:50.819 INFO  [core.retrieval.tier2.experience] done candidates=1 kept=0 channels={vec,fts,pattern,…} latencyMs=2
+16:27:50.822 INFO  [core.retrieval.tier3] done candidates=1 kept=1 channels={vec,fts,pattern,…} latencyMs=3
+16:27:50.823 INFO  [core.retrieval.tier1] done candidates=0 kept=0 latencyMs=14
+16:27:50.827 INFO  [core.retrieval] done reason="turn_start" sessionId="session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8" tier1=0 tier2=2 tier2Ep=0 tier2Experience=0 tier3=1 kept=1 totalMs=430
+16:27:54.100 INFO  [core.episode] episode.started episodeId="ep_vzf8fep5v3hy" sessionId="session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8" intent="task" retrieval={tier1,tier2,tier3} sessionId="session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8" episodeId="ep_vzf8fep5v3hy"
+16:27:57.177 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8" episodeId="ep_vzf8fep5v3hy" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:27:57.306 INFO  [core.episode] episode.finalized episodeId="ep_vzf8fep5v3hy" sessionId="session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8" turnCount=2 durationMs=6988
+16:28:00.320 INFO  [core.reward.r-human] score.llm episodeId="ep_vzf8fep5v3hy" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model="openai_compatible"
+16:28:00.321 INFO  [core.reward] reward.done episodeId="ep_vzf8fep5v3hy" sessionId="session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8" rHuman=0.8074999999999999 source="llm" feedbackCount=0 traces=1 trigger="implicit_fallback" totalMs=3010 warnings=0
+16:28:00.323 INFO  [core.memory.l2] run.start episodeId="ep_vzf8fep5v3hy" sessionId="session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8" traceCount=1 eligibleCount=1 trigger="reward.updated" agent="deepseek-harness"
+16:28:00.328 INFO  [core.memory.l3] run.start trigger="l2.policy.induced" episodeId="ep_vzf8fep5v3hy" agent="deepseek-harness"
+16:28:00.329 INFO  [core.memory.l3.cluster] clusters.built eligiblePolicies=1 clusters=1 agent="deepseek-harness"
+16:28:00.332 INFO  [core.skill] skill.run.start trigger="l2.policy.status_changed" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:28:00.335 INFO  [core.memory.l2] run.done episodeId="ep_vzf8fep5v3hy" sessionId="session-28a82cba-fdd4-4f9a-81ee-d2355d917fb8" associations=1 candidates=0 inductions=0 touchedPolicies=1 timings={associate,candidate,induce,…} agent="deepseek-harness"
+16:28:03.346 INFO  [core.memory.l3.confidence] confidence.bumped worldModelId="wm_rtqksypm9098" previous=0.8 next=0.8500000000000001 agent="deepseek-harness"
+16:28:03.346 INFO  [core.memory.l3.merge] merged worldModelId="wm_rtqksypm9098" clusterKey="database|_" cosine=1 agent="deepseek-harness"
+16:28:03.347 INFO  [core.memory.l3] run.done trigger="l2.policy.induced" clusters=1 created=0 merged=1 skipped=0 timings={cluster,abstract,persist,…} agent="deepseek-harness"
+16:28:03.374 INFO  [core.skill] skill.run.done trigger="l2.policy.status_changed" evaluated=1 crystallized=0 rebuilt=1 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:28:03.374 INFO  [core.skill] skill.run.start trigger="reward.updated" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:28:03.375 INFO  [core.skill] skill.run.done trigger="reward.updated" evaluated=0 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:28:23.058 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:28:37.870 INFO  [core.retrieval.tier2] done traceCount=2 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=7
+16:28:37.872 INFO  [core.retrieval.tier2.experience] done candidates=1 kept=0 channels={vec,fts,pattern,…} latencyMs=1
+16:28:37.874 INFO  [core.retrieval.tier3] done candidates=1 kept=1 channels={vec,fts,pattern,…} latencyMs=2
+16:28:37.876 INFO  [core.retrieval.tier1] done candidates=0 kept=0 latencyMs=14
+16:28:37.880 INFO  [core.retrieval] done reason="turn_start" sessionId="session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f" tier1=0 tier2=2 tier2Ep=0 tier2Experience=0 tier3=1 kept=1 totalMs=401
+16:28:41.163 INFO  [core.episode] episode.started episodeId="ep_0a2w8tskbv8j" sessionId="session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f" intent="task" retrieval={tier1,tier2,tier3} sessionId="session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f" episodeId="ep_0a2w8tskbv8j"
+16:28:44.209 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f" episodeId="ep_0a2w8tskbv8j" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:28:44.363 INFO  [core.episode] episode.finalized episodeId="ep_0a2w8tskbv8j" sessionId="session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f" turnCount=2 durationMs=6960
+16:29:07.847 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:29:07.851 INFO  [core.pipeline.memory-core] init.background_recovery_started staleCount=0 dirtyClosedCount=1
+16:29:07.851 INFO  [core.pipeline.memory-core] init.dirty_closed_episodes.rescore count=1
+16:29:32.977 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:29:32.981 INFO  [core.pipeline.memory-core] init.background_recovery_started staleCount=0 dirtyClosedCount=1
+16:29:32.981 INFO  [core.pipeline.memory-core] init.dirty_closed_episodes.rescore count=1
+16:29:33.078 INFO  [core.reward.r-human] score.llm episodeId="ep_0a2w8tskbv8j" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model="openai_compatible"
+16:29:33.079 INFO  [core.reward] reward.done episodeId="ep_0a2w8tskbv8j" sessionId="session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f" rHuman=0.8074999999999999 source="llm" feedbackCount=0 traces=1 trigger="implicit_fallback" totalMs=75 warnings=0
+16:29:33.081 INFO  [core.memory.l2] run.start episodeId="ep_0a2w8tskbv8j" sessionId="session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f" traceCount=1 eligibleCount=1 trigger="reward.updated" agent="deepseek-harness"
+16:29:33.100 INFO  [core.memory.l3] run.start trigger="l2.policy.induced" episodeId="ep_0a2w8tskbv8j" agent="deepseek-harness"
+16:29:33.102 INFO  [core.memory.l3.cluster] clusters.built eligiblePolicies=1 clusters=1 agent="deepseek-harness"
+16:29:33.104 INFO  [core.skill] skill.run.start trigger="l2.policy.status_changed" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:29:33.108 INFO  [core.memory.l2] run.done episodeId="ep_0a2w8tskbv8j" sessionId="session-bf4f5ae8-17ef-40d0-8f34-f09191cdfe4f" associations=0 candidates=1 inductions=1 touchedPolicies=1 timings={associate,candidate,induce,…} agent="deepseek-harness"
+16:29:33.118 INFO  [core.memory.l3.confidence] confidence.bumped worldModelId="wm_rtqksypm9098" previous=0.8500000000000001 next=0.9000000000000001 agent="deepseek-harness"
+16:29:33.118 INFO  [core.memory.l3.merge] merged worldModelId="wm_rtqksypm9098" clusterKey="database|_" cosine=1 agent="deepseek-harness"
+16:29:33.119 INFO  [core.memory.l3] run.done trigger="l2.policy.induced" clusters=1 created=0 merged=1 skipped=0 timings={cluster,abstract,persist,…} agent="deepseek-harness"
+16:29:33.446 INFO  [core.skill] skill.run.done trigger="l2.policy.status_changed" evaluated=1 crystallized=0 rebuilt=1 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:29:33.447 INFO  [core.pipeline.memory-core] init.background_recovery_finished staleCount=0 dirtyClosedCount=1 durationMs=466
+16:30:14.331 INFO  [core.retrieval.tier2] done traceCount=3 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=5
+16:30:14.332 INFO  [core.retrieval.tier2.experience] done candidates=1 kept=0 channels={vec,fts,pattern,…} latencyMs=1
+16:30:14.335 INFO  [core.retrieval.tier3] done candidates=1 kept=1 channels={vec,fts,pattern,…} latencyMs=2
+16:30:14.337 INFO  [core.retrieval.tier1] done candidates=1 kept=1 channels={vec,fts,pattern,…} latencyMs=12
+16:30:16.347 INFO  [core.retrieval] done reason="turn_start" sessionId="session-d267ac1a-f5f6-404e-b34c-43b1519835b0" tier1=1 tier2=3 tier2Ep=0 tier2Experience=0 tier3=1 kept=1 totalMs=2034
+16:30:19.608 INFO  [core.episode] episode.started episodeId="ep_1vejg9v3r6m2" sessionId="session-d267ac1a-f5f6-404e-b34c-43b1519835b0" intent="task" retrieval={tier1,tier2,tier3} sessionId="session-d267ac1a-f5f6-404e-b34c-43b1519835b0" episodeId="ep_1vejg9v3r6m2"
+16:30:22.649 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-d267ac1a-f5f6-404e-b34c-43b1519835b0" episodeId="ep_1vejg9v3r6m2" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:30:22.787 INFO  [core.episode] episode.finalized episodeId="ep_1vejg9v3r6m2" sessionId="session-d267ac1a-f5f6-404e-b34c-43b1519835b0" turnCount=2 durationMs=8558
+16:30:25.797 INFO  [core.reward.r-human] score.llm episodeId="ep_1vejg9v3r6m2" rHuman=0.8074999999999999 axes={goalAchievement,processQuality,userSatisfaction} model="openai_compatible"
+16:30:25.798 INFO  [core.reward] reward.done episodeId="ep_1vejg9v3r6m2" sessionId="session-d267ac1a-f5f6-404e-b34c-43b1519835b0" rHuman=0.8074999999999999 source="llm" feedbackCount=0 traces=1 trigger="implicit_fallback" totalMs=3007 warnings=0
+16:30:25.799 INFO  [core.memory.l2] run.start episodeId="ep_1vejg9v3r6m2" sessionId="session-d267ac1a-f5f6-404e-b34c-43b1519835b0" traceCount=1 eligibleCount=1 trigger="reward.updated" agent="deepseek-harness"
+16:30:25.804 INFO  [core.memory.l3] run.start trigger="l2.policy.induced" episodeId="ep_1vejg9v3r6m2" agent="deepseek-harness"
+16:30:25.805 INFO  [core.memory.l3.cluster] clusters.built eligiblePolicies=1 clusters=1 agent="deepseek-harness"
+16:30:25.806 INFO  [core.skill] skill.run.start trigger="l2.policy.status_changed" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:30:25.809 INFO  [core.memory.l2] run.done episodeId="ep_1vejg9v3r6m2" sessionId="session-d267ac1a-f5f6-404e-b34c-43b1519835b0" associations=1 candidates=0 inductions=1 touchedPolicies=1 timings={associate,candidate,induce,…} agent="deepseek-harness"
+16:30:28.818 INFO  [core.memory.l3.confidence] confidence.bumped worldModelId="wm_rtqksypm9098" previous=0.9000000000000001 next=0.9500000000000002 agent="deepseek-harness"
+16:30:28.819 INFO  [core.memory.l3.merge] merged worldModelId="wm_rtqksypm9098" clusterKey="database|_" cosine=1 agent="deepseek-harness"
+16:30:28.819 INFO  [core.memory.l3] run.done trigger="l2.policy.induced" clusters=1 created=0 merged=1 skipped=0 timings={cluster,abstract,persist,…} agent="deepseek-harness"
+16:30:28.823 INFO  [core.skill] skill.run.done trigger="l2.policy.status_changed" evaluated=1 crystallized=0 rebuilt=1 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:30:28.823 INFO  [core.skill] skill.run.start trigger="reward.updated" policyId="po_d8ehbwveb0vf" agent="deepseek-harness"
+16:30:28.823 INFO  [core.skill] skill.run.done trigger="reward.updated" evaluated=0 crystallized=0 rebuilt=0 rejected=0 warnings=0 timings={eligibility,crystallize,verify,…} agent="deepseek-harness"
+16:30:49.176 INFO  [core.pipeline.bootstrap] pipeline.lightweight_mode.enabled skipped=[5] agent="deepseek-harness"
+16:30:49.182 INFO  [core.pipeline.bootstrap] pipeline.ready agent="deepseek-harness" home="~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/…" algorithm={captureEmbed,rewardDecayDays,l2MinSim,…} agent="deepseek-harness"
+16:31:01.057 INFO  [core.retrieval.tier2] done traceCount=5 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=17
+16:31:01.063 INFO  [core.retrieval] done reason="turn_start" sessionId="session-3aae14a6-c5e0-40a1-80f6-bc3bcd1fae4f" tier1=0 tier2=5 tier2Ep=0 tier2Experience=0 tier3=0 kept=0 totalMs=443
+16:31:01.343 INFO  [core.episode] episode.started episodeId="ep_ybpv0zf2mmce" sessionId="session-3aae14a6-c5e0-40a1-80f6-bc3bcd1fae4f" intent="memory_probe" retrieval={tier1,tier2,tier3} sessionId="session-3aae14a6-c5e0-40a1-80f6-bc3bcd1fae4f" episodeId="ep_ybpv0zf2mmce"
+16:31:04.403 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-3aae14a6-c5e0-40a1-80f6-bc3bcd1fae4f" episodeId="ep_ybpv0zf2mmce" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:31:25.049 INFO  [core.retrieval.tier2] done traceCount=6 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=11
+16:31:25.051 INFO  [core.retrieval] done reason="turn_start" sessionId="session-9df5806b-ca3b-4b68-a2e9-00af1b06c342" tier1=0 tier2=6 tier2Ep=0 tier2Experience=0 tier3=0 kept=0 totalMs=35
+16:31:25.109 INFO  [core.episode] episode.started episodeId="ep_78z86tee72pt" sessionId="session-9df5806b-ca3b-4b68-a2e9-00af1b06c342" intent="memory_probe" retrieval={tier1,tier2,tier3} sessionId="session-9df5806b-ca3b-4b68-a2e9-00af1b06c342" episodeId="ep_78z86tee72pt"
+16:31:25.136 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-9df5806b-ca3b-4b68-a2e9-00af1b06c342" episodeId="ep_78z86tee72pt" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:31:36.333 INFO  [core.retrieval.tier2] done traceCount=6 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=5
+16:31:36.346 INFO  [core.retrieval] done reason="tool_driven" sessionId="adhoc-session-ec5f41dc" tier1=0 tier2=6 tier2Ep=0 tier2Experience=0 tier3=0 kept=5 totalMs=28
+16:32:45.696 INFO  [core.retrieval.tier2] done traceCount=6 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=2
+16:32:45.706 INFO  [core.retrieval] done reason="tool_driven" sessionId="adhoc-session-ae4ebc9f" tier1=0 tier2=6 tier2Ep=0 tier2Experience=0 tier3=0 kept=5 totalMs=17
+16:32:45.896 INFO  [core.retrieval.tier2] done traceCount=7 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=3
+16:32:45.897 INFO  [core.retrieval] done reason="turn_start" sessionId="session-f0d64fee-112e-48e6-9cdd-7065f8302337" tier1=0 tier2=7 tier2Ep=0 tier2Experience=0 tier3=0 kept=0 totalMs=12
+16:32:45.957 INFO  [core.episode] episode.started episodeId="ep_j86pq2s6a00s" sessionId="session-f0d64fee-112e-48e6-9cdd-7065f8302337" intent="task" retrieval={tier1,tier2,tier3} sessionId="session-f0d64fee-112e-48e6-9cdd-7065f8302337" episodeId="ep_j86pq2s6a00s"
+16:32:45.974 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-f0d64fee-112e-48e6-9cdd-7065f8302337" episodeId="ep_j86pq2s6a00s" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:32:58.340 INFO  [core.retrieval.tier2] done traceCount=7 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=2
+16:32:58.341 INFO  [core.retrieval] done reason="turn_start" sessionId="session-e0ef055e-abde-4d96-9aac-b8f0161a28f3" tier1=0 tier2=7 tier2Ep=0 tier2Experience=0 tier3=0 kept=0 totalMs=21
+16:32:58.394 INFO  [core.episode] episode.started episodeId="ep_1jxqqbxq1kv7" sessionId="session-e0ef055e-abde-4d96-9aac-b8f0161a28f3" intent="unknown" retrieval={tier1,tier2,tier3} sessionId="session-e0ef055e-abde-4d96-9aac-b8f0161a28f3" episodeId="ep_1jxqqbxq1kv7"
+16:32:58.413 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-e0ef055e-abde-4d96-9aac-b8f0161a28f3" episodeId="ep_1jxqqbxq1kv7" toolCalls=0 agentChars=25 agent="deepseek-harness"
+16:33:46.541 INFO  [core.retrieval.tier2] done traceCount=9 episodeCount=0 keywordPoolSize=20 vecPoolSize=20 latencyMs=4
+16:33:46.555 INFO  [core.retrieval] done reason="turn_start" sessionId="session-4b8035f5-2e90-4e0d-9aae-4d25241a71a9" tier1=0 tier2=9 tier2Ep=0 tier2Experience=0 tier3=0 kept=4 totalMs=40
+16:33:46.609 INFO  [core.episode] episode.started episodeId="ep_531mgfkkj2xp" sessionId="session-4b8035f5-2e90-4e0d-9aae-4d25241a71a9" intent="memory_probe" retrieval={tier1,tier2,tier3} sessionId="session-4b8035f5-2e90-4e0d-9aae-4d25241a71a9" episodeId="ep_531mgfkkj2xp"
+16:33:46.651 INFO  [core.pipeline.bootstrap] turn.ended agent="deepseek-harness" sessionId="session-4b8035f5-2e90-4e0d-9aae-4d25241a71a9" episodeId="ep_531mgfkkj2xp" toolCalls=0 agentChars=25 agent="deepseek-harness"

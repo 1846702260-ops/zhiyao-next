@@ -1,0 +1,17 @@
+{
+  "id": "sk_kg2fbsda8ggy",
+  "name": "synthetic_full_skill",
+  "status": "candidate",
+  "eta": 0.28816977704918884,
+  "trialsAttempted": 0,
+  "trialsPassed": 0,
+  "usageCount": 2,
+  "decisionGuidance": {
+    "preference": [
+      "先核对校验和再执行恢复步骤"
+    ],
+    "antiPattern": [
+      "不得跳过校验和验证"
+    ]
+  }
+}

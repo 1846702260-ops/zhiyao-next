@@ -1,0 +1,42 @@
+{
+  "step": "restart",
+  "runTag": "my7c9n03",
+  "startedAt": "2026-12-28T13:54:37.875Z",
+  "base": "http://127.0.0.1:3096",
+  "memosUrl": "http://127.0.0.1:18996",
+  "metrics": {
+    "restart": {
+      "recallCount": 1,
+      "recallHasFact": true,
+      "toolHasFact": true,
+      "fact1TraceCount": 1,
+      "durationMs": 697
+    }
+  },
+  "checks": [
+    {
+      "name": "owner login after audit host restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "restart readback: automatic recall still finds the persisted synthetic fact",
+      "ok": true,
+      "detail": "recallCount=1 hasPort=true"
+    },
+    {
+      "name": "restart readback: native memos_search still returns the persisted fact",
+      "ok": true,
+      "detail": "result=text\nFound 3 memories:\n\n1. [trace:tr_dva66gh8pfzy] [user] [[AUDIT_MAIN]] 重启后还记得赤禾-7321项目发布端口吗？\n[assistant] AUDIT_OK: received [[AUDIT_MAIN]] 重启后还记得赤禾-7321项目发布端口吗？; recall_count=1\n→ call `memos_get(id="
+    },
+    {
+      "name": "restart readback: captured trace remains present without duplication",
+      "ok": true,
+      "detail": "count=1"
+    }
+  ],
+  "total": 4,
+  "passed": 4,
+  "failed": 0,
+  "finishedAt": "2026-12-28T13:54:39.052Z"
+}

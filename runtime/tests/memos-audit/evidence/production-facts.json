@@ -1,0 +1,295 @@
+{
+  "unit": {
+    "observedPorts": {
+      "3081": "http 401 (WebServer auth required)",
+      "18816": "GET /api/v1/health 200"
+    },
+    "configSources": [
+      "~/.config/systemd/user/zy-ec012-lab.service + b23-control.conf.drop-in",
+      "ec016b23-release-staging/REPORT.md"
+    ],
+    "execStart": "~/.local/node24/bin/node ~/.local/dsh-app-b23-5c6f5ed44/node_modules/@deepseek-ai/dsh/lib/bin.js zy-core-b --patch ~/.local/share/zy-ec012/overlay-b23.yml --no-open --host 127.0.0.1 --port 3081 --trusted-host test-zy.zhiyaohome.top",
+    "note": "systemd user bus not reachable inside this sandbox; active launch path comes from unit/drop-in files and B23 deployment report, runtime facts from loopback health and read-only profile/DB inspection."
+  },
+  "dsh": {
+    "version": "0.3.0-rc.4",
+    "installPath": "~/.local/dsh-app-b23-5c6f5ed44"
+  },
+  "memos": {
+    "package": "@memtensor/memos-local-plugin",
+    "version": "2.0.16-beta.1",
+    "lockSpecifier": "file:~/AI工作区/Dsh ZhiYao/memtensor-memos-local-plugin-2.0.16-beta.1.tgz",
+    "lockIntegrity": "sha512-/1A2VzOj7qk7ctIzcY1eaaT8vTnQ+hn2H+su+YTaYqD8DMhULCkU/Ih+Yrqmt7NQybNmcHwoUAUgtKHYuFmUFA==",
+    "realModulePath": "~/AI工作区/dshzhiyao/zy-core-b-01/dsh-home/profiles/zy-core-b/node_modules/@memtensor/memos-local-plugin",
+    "adapterDistSha256": "70be22e49c58480d68962126692b53ba0ee48fdc3742dffb94fcdb34b9c7705c",
+    "upstreamSourceDistSha256": "70be22e49c58480d68962126692b53ba0ee48fdc3742dffb94fcdb34b9c7705c",
+    "tarballSha256": null,
+    "peerDependencies": {
+      "@deepseek-ai/cordis": "^4.0.1",
+      "@deepseek-ai/dsh-agent": ">=0.1.0-rc.6 <0.2.0 || >=0.1.7-rc.2 <0.1.8 || >=0.2.0-rc.2 <0.2.1 || >=0.2.1-rc.2 <0.2.2 || 0.2.2-rc.1 || 0.2.2-rc.2 || 0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+      "@deepseek-ai/dsh-llm": ">=0.1.0-rc.6 <0.2.0 || >=0.1.7-rc.2 <0.1.8 || >=0.2.0-rc.2 <0.2.1 || >=0.2.1-rc.2 <0.2.2 || 0.2.2-rc.1 || 0.2.2-rc.2 || 0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+      "@deepseek-ai/dsh-session": ">=0.1.0-rc.6 <0.2.0 || >=0.1.7-rc.2 <0.1.8 || >=0.2.0-rc.2 <0.2.1 || >=0.2.1-rc.2 <0.2.2 || 0.2.2-rc.1 || 0.2.2-rc.2 || 0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+      "@deepseek-ai/dsh-system-prompt": ">=0.1.0-rc.6 <0.2.0 || >=0.1.7-rc.2 <0.1.8 || >=0.2.0-rc.2 <0.2.1 || >=0.2.1-rc.2 <0.2.2 || 0.2.2-rc.1 || 0.2.2-rc.2 || 0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+      "@deepseek-ai/dsh-timeout": ">=0.1.0-rc.6 <0.2.0 || >=0.1.7-rc.2 <0.1.8 || >=0.2.0-rc.2 <0.2.1 || >=0.2.1-rc.2 <0.2.2 || 0.2.2-rc.1 || 0.2.2-rc.2 || 0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+      "@deepseek-ai/dsh-tools": ">=0.1.0-rc.6 <0.2.0 || >=0.1.7-rc.2 <0.1.8 || >=0.2.0-rc.2 <0.2.1 || >=0.2.1-rc.2 <0.2.2 || 0.2.2-rc.1 || 0.2.2-rc.2 || 0.2.2-rc.3 || 0.2.2-rc.4 || 0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+      "@deepseek-ai/schemastery": "^3.18.1"
+    },
+    "bundle": {
+      "bundle": {
+        "patch": "./adapters/deepseek-harness/cordis.patch.yml"
+      }
+    },
+    "tarballCurrentlyOnDisk": false
+  },
+  "profileMemosConfig": {
+    "enabled": "true",
+    "profileId": "zy-ec012",
+    "home": "~/.local/share/zy-ec012/dsh-home/memos-ec012",
+    "recallEnabled": "true",
+    "captureEnabled": "true",
+    "toolsEnabled": "true",
+    "hostLlmEnabled": "true",
+    "viewerEnabled": "true",
+    "viewerPort": "18816",
+    "recallTimeoutMs": "3000",
+    "contextMaxChars": "6000",
+    "toolResultMaxChars": "1200",
+    "failOnStartupError": "true"
+  },
+  "profile": {
+    "name": "dsh-profile-web",
+    "bundles": [
+      "@deepseek-ai/dsh-base",
+      "@deepseek-ai/dsh-web-app",
+      "dshmarket",
+      "@deepseek-ai/dsh-experimental-ralph-bundle",
+      "dsh-free-balance-display",
+      "dsh-connect-workbuddy",
+      "@memtensor/memos-local-plugin"
+    ]
+  },
+  "memosConfig": {
+    "provider": "local",
+    "model": "Xenova/all-MiniLM-L6-v2",
+    "enabled": "true",
+    "hub": "enabled: false",
+    "telemetry": "enabled: false",
+    "cacheDir": "\"~/AI工作区/dshzhiyao/zy-core-b-01/models-cache\""
+  },
+  "health": {
+    "ok": true,
+    "version": "dev",
+    "agent": "deepseek-harness",
+    "namespace": {
+      "agentKind": "deepseek-harness",
+      "profileId": "zy-ec012",
+      "profileLabel": "zy-ec012",
+      "workspacePath": "~/AI工作区/dshzhiyao",
+      "sessionKey": "session-59d0a39e-815f-4424-b99f-f7d824a7841d"
+    },
+    "paths": {
+      "home": "~/.local/share/zy-ec012/dsh-home/memos-ec012"
+    },
+    "llm": {
+      "available": true,
+      "provider": "host",
+      "model": "",
+      "lastOkAt": null,
+      "lastFallbackAt": null,
+      "lastError": {
+        "at": 1798465252482,
+        "message": "llm_timeout: MEMOS_DSH_HOST_LLM_TIMEOUT after 2000ms"
+      }
+    },
+    "embedder": {
+      "available": true,
+      "provider": "local",
+      "model": "Xenova/all-MiniLM-L6-v2",
+      "dim": 384,
+      "lastOkAt": 1798465250468,
+      "lastFallbackAt": null,
+      "lastError": null
+    }
+  },
+  "overview": {
+    "ok": true,
+    "version": "dev",
+    "episodes": 149,
+    "traces": 149,
+    "worldModels": 0,
+    "llm": {
+      "available": true,
+      "provider": "host",
+      "model": "",
+      "lastOkAt": null,
+      "lastFallbackAt": null,
+      "lastError": {
+        "at": 1798465252482,
+        "message": "llm_timeout: MEMOS_DSH_HOST_LLM_TIMEOUT after 2000ms"
+      }
+    },
+    "embedder": {
+      "available": true,
+      "provider": "local",
+      "model": "Xenova/all-MiniLM-L6-v2",
+      "dim": 384,
+      "lastOkAt": 1798465250468,
+      "lastFallbackAt": null,
+      "lastError": null
+    },
+    "uptimeMs": 8923419,
+    "skills": {
+      "total": 0,
+      "active": 0,
+      "candidate": 0,
+      "archived": 0
+    },
+    "policies": {
+      "total": 0,
+      "active": 0,
+      "candidate": 0,
+      "archived": 0
+    }
+  },
+  "db": {
+    "integrity": "ok",
+    "traceCount": 149,
+    "ownerGroups": [
+      [
+        "deepseek-harness",
+        "zy-ec012",
+        149,
+        64
+      ]
+    ],
+    "workspaceGroups": [
+      [
+        "zy-ec012",
+        "0cbf0fb0c80a4567",
+        21,
+        7
+      ],
+      [
+        "zy-ec012",
+        "b0fff7fe27629dbd",
+        110,
+        39
+      ],
+      [
+        "zy-ec012",
+        "b4e188db0653708e",
+        18,
+        18
+      ]
+    ],
+    "shareScopes": [
+      [
+        "private",
+        149
+      ]
+    ],
+    "episodeStatus": [
+      [
+        "closed",
+        146
+      ],
+      [
+        "open",
+        3
+      ]
+    ],
+    "sessions": [
+      [
+        "deepseek-harness",
+        "zy-ec012",
+        64
+      ]
+    ],
+    "toolCallRows": 84,
+    "toolCallNames": {
+      "bash": 344,
+      "zy_read": 104,
+      "apply_patch": 50,
+      "zy_browser": 27,
+      "web_fetch": 17,
+      "write": 16,
+      "job_kill": 16,
+      "memos_search": 12,
+      "read": 8,
+      "zy_verify": 7,
+      "plugin_manager": 4,
+      "memos_get": 3
+    }
+  },
+  "zyLife": {
+    "counts": {
+      "feedItems": 0,
+      "ideas": 0,
+      "goals": 0,
+      "workLinks": 0,
+      "runs": 0
+    },
+    "schedule": {
+      "mode": "off",
+      "enabled": false,
+      "emergencyStopped": false,
+      "growthModelSelection": null,
+      "budget": {
+        "maxRemindersPerDay": 2,
+        "maxQueries": 5,
+        "maxReads": 3,
+        "maxRunsPerDay": 6,
+        "maxItemsPerRun": 5,
+        "maxModelUnitsPerDay": 0
+      },
+      "approvals": {
+        "paidModel": false,
+        "externalSideEffects": false,
+        "unattendedRun": false
+      }
+    }
+  },
+  "serviceLog": {
+    "templates": {
+      "core.session|session.opened": 298,
+      "core.retrieval|llm_filter.failed": 228,
+      "core.retrieval.tier2|done": 168,
+      "core.retrieval|done": 168,
+      "core.episode|episode.started": 149,
+      "core.session|episode.begun": 149,
+      "core.capture|capture.lightweight.done": 149,
+      "core.pipeline.bootstrap|turn.ended": 149,
+      "core.episode|episode.finalized": 146,
+      "core.session|session.closed": 70,
+      "storage|sqlite.open": 38,
+      "storage.migration|migrations.summary": 38,
+      "core.pipeline.bootstrap|hostLlmBridge.registered": 38,
+      "core.pipeline.bootstrap|pipeline.lightweight_mode.enabled": 38,
+      "core.pipeline.bootstrap|pipeline.ready": 38,
+      "core.pipeline.bootstrap|pipeline.shutdown.begin": 37,
+      "core.session|shutdown.begin": 37,
+      "core.session|shutdown.done": 37,
+      "core.pipeline.bootstrap|pipeline.shutdown.done": 37,
+      "storage|sqlite.close": 37
+    },
+    "warnings": {
+      "core.retrieval|llm_filter.failed": 228
+    }
+  },
+  "sessionBuckets": {
+    "--home-zhiyao-AI~5DE5~4F5C~533A-dshzhiyao--": 12,
+    "--home-zhiyao-.local-share-zy-ec012--": 53,
+    "--home-zhiyao-.local-share-zy-ec012-work--": 37
+  },
+  "generatedAt": "2026-12-28T13:30:00Z",
+  "chatPreset": {
+    "id": "dsh-go-companion",
+    "source": "overlay-b23.yml preset-dsh-go-companion -> restrict-chat @deepseek-ai/dsh-tool-registry-native allow:[zy_read]",
+    "note": "Chat preset restricts native tool registry to zy_read; global MemOS hooks (recall/capture) still run, but memos_* tools are filtered in that preset. D owns Chat tool registry/enablement."
+  },
+  "otherProductionRows": {
+    "bundleMemos": "@memtensor/memos-local-plugin",
+    "profile": "zy-core-b",
+    "dshVersion": "0.3.0-rc.4"
+  }
+}

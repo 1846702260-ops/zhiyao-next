@@ -1,0 +1,36 @@
+[
+  {
+    "marker": "CG4",
+    "provider": "custom-go",
+    "model": "deepseek-v4.1-flash",
+    "ok": true,
+    "sessionId": "session-feb85c46-52a3-4bc9-8e5d-2cf113429b93",
+    "durationMs": 923,
+    "wallMs": 1699,
+    "userSources": [
+      "user",
+      "runtime-context",
+      "plugin:memos-local-memory",
+      "skill-catalog",
+      "time-context"
+    ],
+    "error": null
+  },
+  {
+    "marker": "CG3",
+    "provider": "custom-go",
+    "model": "deepseek-v4.1-flash",
+    "ok": true,
+    "sessionId": "session-aa8db3a2-a7ca-4a2f-9177-136a17f9db9d",
+    "durationMs": 1417,
+    "wallMs": 1819,
+    "userSources": [
+      "user",
+      "runtime-context",
+      "plugin:memos-local-memory",
+      "skill-catalog",
+      "time-context"
+    ],
+    "error": null
+  }
+]

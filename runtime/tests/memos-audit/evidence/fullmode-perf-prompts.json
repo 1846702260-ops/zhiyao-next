@@ -1,0 +1,6 @@
+[
+  "[[AUDIT_MAIN:PERF_F1]] Synthetic backup checksum task: verify sha256 manifest and report checksum status for the test archive.",
+  "[[AUDIT_MAIN:PERF_F2]] Synthetic restore rehearsal: run pg_restore dry-run on staging and check backup metadata.",
+  "[[AUDIT_MAIN:PERF_F3]] Synthetic verification task: compare manifest hashes and record the test backup outcome.",
+  "[[AUDIT_MAIN:PERF_F4]] Synthetic migration check: validate database backup artifact and record a verification summary."
+]

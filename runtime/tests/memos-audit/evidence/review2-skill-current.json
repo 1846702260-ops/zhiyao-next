@@ -1,0 +1,194 @@
+{
+  "overview": {
+    "ok": true,
+    "version": "dev",
+    "episodes": 10,
+    "traces": 9,
+    "skills": {
+      "total": 1,
+      "active": 0,
+      "candidate": 1,
+      "archived": 0
+    },
+    "policies": {
+      "total": 1,
+      "active": 1,
+      "candidate": 0,
+      "archived": 0
+    },
+    "worldModels": 1,
+    "llm": {
+      "available": true,
+      "provider": "openai_compatible",
+      "model": "synthetic-independent",
+      "lastOkAt": 1798475964711,
+      "lastFallbackAt": null,
+      "lastError": null
+    },
+    "embedder": {
+      "available": true,
+      "provider": "local",
+      "model": "Xenova/all-MiniLM-L6-v2",
+      "dim": 384,
+      "lastOkAt": 1798476010090,
+      "lastFallbackAt": null,
+      "lastError": null
+    },
+    "skillEvolver": {
+      "available": true,
+      "provider": "openai_compatible",
+      "model": "synthetic-independent",
+      "inherited": true,
+      "lastOkAt": 1798475964711,
+      "lastFallbackAt": null,
+      "lastError": null
+    },
+    "uptimeMs": 228074
+  },
+  "skills": {
+    "skills": [
+      {
+        "id": "sk_kg2fbsda8ggy",
+        "ownerAgentKind": "deepseek-harness",
+        "ownerProfileId": "memos-skill-audit",
+        "ownerWorkspaceId": "49e4e7fad4c7c225",
+        "name": "synthetic_full_skill",
+        "status": "candidate",
+        "invocationGuide": "# 合成验证技能\n\n对合成任务按步骤验证并输出结果。\n\n**When to use**\n合成任务需要按步骤验证结果\n\n**Preconditions**\n- 仅合成任务\n- 不涉及真实用户数据\n\n**Parameters**\n- `task_marker`: string _(required)_ — 合成任务标记\n- `check_mode`: string _(required)_ — 合成检查模式\n\n**Procedure**\n1. **读取任务** — 读取合成任务标记与检查模式\n2. **执行检查** — 按检查模式核对合成输出\n3. **汇总结果** — 输出可复用的合成结论\n\n**Examples**\n- Input: `合成任务 SAT_SUCCESS`\n  Expected: 检查通过并记录\n\n**Decision guidance**\nPrefer:\n- 先核对校验和再执行恢复步骤\nAvoid:\n- 不得跳过校验和验证",
+        "decisionGuidance": {
+          "preference": [
+            "先核对校验和再执行恢复步骤"
+          ],
+          "antiPattern": [
+            "不得跳过校验和验证"
+          ]
+        },
+        "evidenceAnchors": [
+          "tr_d1a64q9vbzap",
+          "tr_17tm5gdegbye",
+          "tr_7500cmw7va56",
+          "tr_ahk4bqt52sw8",
+          "tr_74v9vr55dnk8",
+          "tr_c82e54tnk39s",
+          "tr_zzg9ne9ywcwr",
+          "tr_2ftkn1z8388k",
+          "tr_mv9caedy0zfx"
+        ],
+        "eta": 0.7477006220765045,
+        "support": 14,
+        "gain": 0.18222264596271764,
+        "trialsAttempted": 2,
+        "trialsPassed": 2,
+        "sourcePolicyIds": [
+          "po_nxpn5jcfcqa1"
+        ],
+        "sourceWorldModelIds": [],
+        "createdAt": 1798475687389,
+        "updatedAt": 1798475964709,
+        "version": 7,
+        "share": {
+          "scope": "private",
+          "target": null,
+          "sharedAt": null
+        },
+        "usageCount": 5,
+        "lastUsedAt": 1798475963934
+      }
+    ],
+    "limit": 20,
+    "offset": 0,
+    "total": 1
+  },
+  "policies": {
+    "policies": [
+      {
+        "id": "po_nxpn5jcfcqa1",
+        "ownerAgentKind": "deepseek-harness",
+        "ownerProfileId": "memos-skill-audit",
+        "ownerWorkspaceId": "49e4e7fad4c7c225",
+        "title": "合成策略 synthetic_full_policy",
+        "trigger": "合成任务需要按步骤验证结果",
+        "procedure": "1. 读取合成任务。2. 执行检查。3. 记录可复用结论。 owner-corrected guidance line",
+        "verification": "合成验证：检查输出标记一致",
+        "boundary": "仅限合成测试任务",
+        "support": 17,
+        "gain": 0.1768460195945996,
+        "status": "active",
+        "experienceType": "success_pattern",
+        "evidencePolarity": "positive",
+        "salience": 0,
+        "confidence": 0.5,
+        "skillEligible": true,
+        "createdAt": 1798475687365,
+        "updatedAt": 1798475964701,
+        "preference": [],
+        "antiPattern": [],
+        "sourceEpisodeIds": [
+          "ep_aah95q9parwg",
+          "ep_8pkefr0tgek6",
+          "ep_11dezhanmnkw",
+          "ep_n5k8crkh58aa",
+          "ep_btmskyvahqwx",
+          "ep_kyn7thccjmmr",
+          "ep_1aq5k39496yv",
+          "ep_p067e332e2dm"
+        ],
+        "sourceFeedbackIds": [],
+        "sourceTraceIds": [
+          "tr_d1a64q9vbzap"
+        ],
+        "verifierMeta": null,
+        "share": {
+          "scope": "private",
+          "target": null,
+          "sharedAt": null
+        },
+        "editedAt": 1798476010073
+      }
+    ],
+    "limit": 20,
+    "offset": 0,
+    "total": 1
+  },
+  "skillConfig": {
+    "minSupport": 1,
+    "minGain": 0.02,
+    "candidateTrials": 1,
+    "cooldownMs": 21600000,
+    "traceCharCap": 500,
+    "evidenceLimit": 6,
+    "useLlm": true,
+    "etaDelta": 0.1,
+    "archiveEta": 0.1,
+    "minEtaForRetrieval": 0.1,
+    "idleArchiveMs": 2592000000
+  },
+  "retrievalConfig": {
+    "tier1TopK": 3,
+    "tier2TopK": 5,
+    "tier3TopK": 2,
+    "candidatePoolFactor": 4,
+    "weightCosine": 0.6,
+    "weightPriority": 0.4,
+    "mmrLambda": 0.7,
+    "includeLowValue": false,
+    "rrfConstant": 60,
+    "minSkillEta": 0.1,
+    "minTraceSim": 0.25,
+    "episodeGoalMinSim": 0.45,
+    "tagFilter": "auto",
+    "keywordTopK": 20,
+    "relativeThresholdFloor": 0.2,
+    "skillEtaBlend": 0.15,
+    "smartSeed": true,
+    "smartSeedRatio": 0.7,
+    "multiChannelBypass": true,
+    "skillInjectionMode": "summary",
+    "skillSummaryChars": 200,
+    "llmFilterEnabled": true,
+    "llmFilterMaxKeep": 4,
+    "llmFilterMinCandidates": 2,
+    "llmFilterCandidateBodyChars": 500,
+    "vectorScanMaxAgeMs": 0
+  }
+}
