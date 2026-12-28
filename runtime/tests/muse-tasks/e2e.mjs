@@ -253,7 +253,7 @@ try {
           JSON.stringify(e.data).includes('Example Domain')) &&
           !(await import('node:fs/promises').then(fs=>fs.readdir(join(workRoot,'profiles')))).length);
       }
-      await say('打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间');
+      await say('打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间'+(process.env.MUSE_HOLD_TEST?'，让我看实时画面':''));
       await waitFor(()=>ended(process.env.MUSE_BROWSER_ROUTING?3:1),'dispatch',25000);
       const rows=async()=>JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks;
       if(process.env.MUSE_BROWSER_STOP){
@@ -270,10 +270,22 @@ try {
           await exercise({api,cookie,rows,check,waitFor,workRoot});
         }
         await waitFor(async()=> (await rows())[0]?.review==='delivered','browser receipt',40000);
+        if(process.env.MUSE_HOLD_TEST){
+          const [held]=await rows();
+          const command=action=>api.post('/dsh-go/v1/browser/control',{action,taskId:held.taskId,
+            epoch:held.browser.controlEpoch,browserId:held.browser.browserId});
+          check('viewer remains available after receipt',held.browser.state==='agent'&&(await command('ticket')).body.input===false);
+          check('completed Work grants no input',(await command('take')).status===409);
+          check('close without cancelling Work',(await command('stop')).body.state.state==='completed');
+          await waitFor(async()=> (await rows())[0].browser.state==='completed','release',4000);
+        }
         const [task]=await rows();
         check('real browser proof',task.plan.stopReason==='verified'&&task.plan.evidence.some(e=>e.kind==='browser')
           &&task.browser.state==='completed',[task.plan.stopReason,task.plan.evidence,task.browser.state]);
-        check('one original chat receipt',await receiptFor(task,'37GB'));
+        const reports=(await events()).filter(e=>e.type==='assistant/message' &&
+          e.data.message.content.some(c=>c.text?.includes('37GB')));
+        check('one original chat model report',task.reviewMode==='model' && reports.length===1 &&
+          reports[0].data.message.id===task.deliveredMessageId && !(await receiptFor(task,'37GB')));
       }
     }else if(process.env.MUSE_PLAN_TEST) {
       await say('早上好呀');
@@ -366,7 +378,7 @@ try {
       }
       check('manual independent',(await list()).length===1 && manual.sessionId!==work.work.sessionId);
       check('real native command',wEvents.some(e=>e.type==='tool/result' && e.data.message.content.some(c=>c.text?.includes('sample-42'))));
-      check('original Chat got one report',await receiptFor(work,'合成验证验收成功'));
+      check('original Chat got one model report',(await events()).filter(e=>e.type==='assistant/message' && e.data.message.content.some(c=>c.text==='合成验证已完成')).length===1);
       if (process.env.MUSE_MEMOS_DIST) {
         for(const [i,expected] of ['蓝色','红色','memory_no_match'].entries()){
           const before=(await events()).length;

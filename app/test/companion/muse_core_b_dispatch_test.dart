@@ -458,6 +458,10 @@ void main() {
     expect(find.text('PENDING NOTICE'), findsNothing);
     expect(find.text('CHAT ANSWER'), findsOneWidget);
     expect(find.text('USER LINE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('muse-task-details')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('muse-task-history-tile')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.byKey(const ValueKey('muse-open-work')), findsOneWidget);
 
     // A Chat turn ending refreshes the task list again.
@@ -490,6 +494,10 @@ void main() {
     await tester.pump(const Duration(milliseconds:300));
     await pumpFrames(tester);
     expect(route.lists,isNotEmpty);
+    expect(find.byKey(const ValueKey('muse-task-details')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('muse-task-history-tile')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('native finding'),findsOneWidget);
     expect(find.textContaining('wrong'),findsNothing);
     sender.events.clear();
@@ -621,6 +629,10 @@ void main() {
     await _open(tester, route, sender, action);
     await _settle(tester);
 
+    expect(find.byKey(const ValueKey('muse-task-details')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('muse-task-history-tile')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.byKey(const ValueKey('T$_taskId')), findsOneWidget);
     expect(find.byKey(const ValueKey('Wreq-legacy0001')), findsNothing);
     expect(find.byKey(const ValueKey('PlegacyProject')), findsNothing);

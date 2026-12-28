@@ -782,17 +782,19 @@ class MuseTaskCard extends ConsumerWidget {
     required this.taskId,
     required this.session,
     this.control = false,
+    this.inline = false,
     this.task,
   });
   final String taskId;
   final String session;
   final bool control;
+  final bool inline;
   final MuseTask? task;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (control) {
-      return _ControlTaskCard(task: task);
+      return _ControlTaskCard(task: task, inline: inline);
     }
     return _LegacyTaskCard(taskId: taskId, session: session);
   }
@@ -900,8 +902,29 @@ class _LegacyTaskCardState extends ConsumerState<_LegacyTaskCard> with WidgetsBi
   }
 }
 
+Widget museBrowserButton(BuildContext context, WidgetRef ref, MuseTask task, {required Key key}) {
+  final browser = task.browser!;
+  return OutlinedButton.icon(
+    key: key,
+    icon: const Icon(Icons.language),
+    label: Text('${browser.host} · ${browser.label}${browser.active ? " · 打开浏览器" : ""}'),
+    onPressed: !browser.active ? null : () {
+      final client = ref.read(activeConnectionProvider).asData?.value?.client;
+      if (client == null) return;
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => BrowserViewer(
+          connection: _connection(client),
+          initial: browser,
+          latest: () async => (await readMuseTask(client, task.taskId)).browser,
+        ),
+      ));
+    },
+  );
+}
+
 class _ControlTaskCard extends ConsumerWidget {
-  const _ControlTaskCard({this.task});
+  const _ControlTaskCard({this.task, required this.inline});
+  final bool inline;
   final MuseTask? task;
 
   Future<void> _showDetails(BuildContext context, L10n l) {
@@ -963,6 +986,30 @@ class _ControlTaskCard extends ConsumerWidget {
         task.nativeEndSeq == null &&
         !task.isTerminal;
     final review = task?.reviewState ?? task?.control?.review;
+    if (inline) {
+      if (task == null || (review == 'delivered' && task.reviewMode == 'model')) return const SizedBox.shrink();
+      final target = task.workSessionId ?? task.receipt?.resultRefWorkSessionId;
+      final failed = task.status == MuseTaskStatus.failed || task.receipt?.state == 'failed';
+      final summary = task.receipt?.summary?.trim();
+      return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (failed)
+          Text(task.outcome == 'aborted' ? l.commonCancelled : l.activityFailRun)
+        else if (summary != null && summary.isNotEmpty)
+          SelectableText(summary)
+        else if (task.pendingApproval)
+          Text(l.activityWaitingApproval),
+        if (target != null && target.isNotEmpty)
+          IconButton(
+            key: const ValueKey('muse-open-work'),
+            tooltip: l.navChat,
+            icon: const Icon(Icons.open_in_new, size: 18),
+            onPressed: () => openMuseWork(ref, target),
+          ),
+        if (canCancel) _ControlCancelButton(task: task),
+        IconButton(tooltip: l.commonDetails, icon: const Icon(Icons.info_outline, size: 18),
+          onPressed: () => _showDetails(context, l)),
+      ]);
+    }
     final blockedNote = task != null && review == 'blocked' && (task.reviewBlockedMessage == null && task.receipt == null)
         ? 'Chat 未收到最终回报${task.reviewBlockedReason == null ? '' : '（${task.reviewBlockedReason}）'}'
         : null;
@@ -1010,22 +1057,7 @@ class _ControlTaskCard extends ConsumerWidget {
       verifyLine: verifyLine,
       actions: [
         if (task != null && task.browser != null)
-          OutlinedButton.icon(
-            key: const ValueKey('muse-open-browser'),
-            icon: const Icon(Icons.language),
-            label: Text('${task.browser!.host} · ${task.browser!.label}${task.browser!.active ? " · 打开浏览器" : ""}'),
-            onPressed: !task.browser!.active ? null : () {
-              final client = ref.read(activeConnectionProvider).asData?.value?.client;
-              if (client == null) return;
-              Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => BrowserViewer(
-                  connection: _connection(client),
-                  initial: task.browser!,
-                  latest: () async => (await readMuseTask(client, task.taskId)).browser,
-                ),
-              ));
-            },
-          ),
+          museBrowserButton(context, ref, task, key: const ValueKey('muse-open-browser')),
         if (task != null)
           OutlinedButton.icon(
             key: const ValueKey('muse-open-work'),

@@ -99,6 +99,7 @@ export class Broker extends EventEmitter{
   async end(state='stopped'){
     if(ended(this.view.state))return;
     clearTimeout(this.timeout);
+    clearTimeout(this.viewTimer);
     this.update({...this.view,state,controlEpoch:this.view.controlEpoch+1,seq:this.view.seq+1,updatedAt:Date.now()});
     try{await this.request('stop',state);}catch{}finally{if(this.child?.connected)this.child.disconnect();}
   }
@@ -120,7 +121,16 @@ export function manager(config){
       });
     },
     get:()=>active,
+    holdForView(id){
+      const b=active;
+      if(!b || b.scope.taskId!==id || b.view.state!=='agent' || b.lease || b.viewTimer)return false;
+      // Retain only the read-only stream, never an input lease.
+      b.viewTimer=setTimeout(()=>this.close(id,'completed'),45000);
+      b.viewTimer.unref();
+      return true;
+    },
     async open(row,publish){
+      if(active?.viewTimer || ended(active?.view.state))await this.close(active.scope.taskId,'completed');
       if(active||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
       active=new Broker(config,row,publish);
       try{await active.start();return active;}

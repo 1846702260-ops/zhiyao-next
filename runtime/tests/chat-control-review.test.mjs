@@ -641,3 +641,16 @@ test('ambiguous, corrupt and cross-session records never trigger append or a suc
   assert.equal(row.receipt.state,'failed');
   assert.equal(row.receipt.verified,false);
 });
+
+test('short Work result can be narrated once by the authorized current Chat model',async t=>{
+  const h=await harness({chatModel:{provider:'muse-route',model:'work-model',reasoningEffort:'off'}});
+  t.after(()=>h.cleanup());
+  const {workerId,completeWorker}=await h.submit();
+  completeWorker();
+  await h.routes.onEnd(workerId);
+  await h.routes.onEnd(workerId);
+  assert.equal(h.state.budgetReviewCalls.length,1);
+  assert.equal(h.state.followups.length,1);
+  assert.equal(h.state.receipts.length,0);
+  assert.match(h.state.followups[0].content[0].text,/已完成检查/);
+});

@@ -770,7 +770,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     if (connection == null || chat == null) return;
     final now = DateTime.now();
     final running = ref.read(chatProvider(chat)).running;
-    final activeTask = links.any((link) => link.startsWith('T') && _controlTasks[link]?.isTerminal == false);
+    final activeTask = links.any((link) => link.startsWith('T') && (_controlTasks[link]?.isTerminal == false || _controlTasks[link]?.browser?.active == true));
     // A task accepted during/after a send may not be linked yet: keep a short
     // bounded discovery window so the card appears without another message.
     final discovering = _controlDiscoveryUntil != null && now.isBefore(_controlDiscoveryUntil!);
@@ -1858,10 +1858,14 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         ],
       ),
     );
+    final liveBrowser = _control ? _controlTasks.values.where((task) =>
+        task.chatSessionId == _chatSessionId && task.browser?.active == true).firstOrNull : null;
     final showPlus = _plus && MediaQuery.viewInsetsOf(context).bottom == 0;
     final footer = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (liveBrowser != null && !showPlus)
+          museBrowserButton(context, ref, liveBrowser, key: const ValueKey('chat-live-browser')),
         if (_savedDrafts.any((d) => d.scope == widget.scope && (d.chatId == null || d.chatId == _chatSessionId)))
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -2012,6 +2016,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                         session: widget.session ?? _chatSessionId ?? '',
                                         taskId: link.substring(1),
                                         control: _control,
+                                        inline: _control,
                                         task: _control ? _controlTasks[link] : null,
                                       )
                                     else if (widget.session case final session?)
@@ -2082,7 +2087,7 @@ class _TaskHistory extends StatelessWidget {
     return Card(
       child: ExpansionTile(
         key: const ValueKey('muse-task-history-tile'),
-        initiallyExpanded: true,
+        initiallyExpanded: false,
         title: Text('任务记录 (${links.length})'),
         childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
         children: [

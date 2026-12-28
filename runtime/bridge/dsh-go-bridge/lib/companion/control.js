@@ -447,10 +447,8 @@ export function createControl(getRoutes, controlOptions = {}) {
           } catch (error) {
             return JSON.stringify(typedError(error, 'unconfirmed_effect'));
           }
-          if(typeof accepted==='string' && accepted.startsWith('{')) {
-            const ack=JSON.parse(accepted);
-            if(ack.taskId && ack.status==='accepted') origin.local='已接下任务，完成后会在这里汇报。';
-          }
+          // The tool acknowledgement is already in the turn. Do not inject a
+          // forced acceptance reply that can race a completed Work receipt.
           return accepted;
         }
         const facts=origin.text.match(/\d+(?:\.\d+)?(?:小时|分钟|天|元|公里|%|GB|MB|万)?/gi)??[];
