@@ -1,0 +1,240 @@
+{
+  "candidate": "f304a2745a35fc074f98f1679180996e0c149457",
+  "scope": "Real rc.4 isolated host and synthetic loopback model; fresh HOME/DSH_HOME; no production or real model requests. Simulated clock, not real three-day duration. Public-looking example citations are synthetic fixture responses, not externally validated sources.",
+  "wallStart": "2026-12-28T18:15:37.116Z",
+  "wallEnd": "2026-12-28T18:17:27.886Z",
+  "hostProcessStarts": 15,
+  "orchestratedRestartSlots": 14,
+  "initialChecks": [
+    {
+      "name": "p1 feed-first slot on fresh rotation",
+      "pass": true
+    },
+    {
+      "name": "p1 tick step ran",
+      "pass": true
+    },
+    {
+      "name": "p1 native verification + mechanical deliverable passed",
+      "pass": true
+    },
+    {
+      "name": "p1 evidence provenance native-adapter",
+      "pass": true
+    },
+    {
+      "name": "p1 work-sync replay deduplicated no duplicate evidence",
+      "pass": true
+    },
+    {
+      "name": "p2a cross-midnight feed slot rotated before goals (fair single slot)",
+      "pass": true
+    },
+    {
+      "name": "p2 semantic verification passed grounded",
+      "pass": true
+    },
+    {
+      "name": "p2 verifier run metered separately (free synthetic model)",
+      "pass": true
+    },
+    {
+      "name": "p2 simulated day advanced; new-day ledger meters feed(1)+goal(1)+verifier(1), count only scheduled ok",
+      "pass": true
+    },
+    {
+      "name": "p3 real workspace file exists with required contents",
+      "pass": true
+    },
+    {
+      "name": "p3 mechanical file checks passed against readonly evidence",
+      "pass": true
+    },
+    {
+      "name": "p3 ordinary goal auto-completed only after planner done",
+      "pass": true
+    },
+    {
+      "name": "p3 three verified steps + three native evidence + distinct taskIds/requestIds",
+      "pass": true
+    },
+    {
+      "name": "p4 restart persisted completed goal and no duplicate tasks/links/runs before tick",
+      "pass": false
+    }
+  ],
+  "initialTotals": {
+    "pass": 13,
+    "total": 14
+  },
+  "initialHarnessFailure": {
+    "name": "p4 restart persisted completed goal and no duplicate tasks/links/runs before tick",
+    "actual": {
+      "phase": "completed",
+      "links": 3,
+      "runsBefore": 0,
+      "stateRuns": 9
+    },
+    "diagnosis": "Old harness asked runs?limit=100, API permits 1..50; converted missing items to [] and misreported persisted runs. Resumed same synthetic database with corrected GET limit=50; did not replay earlier Work."
+  },
+  "correctedFollowupChecks": [
+    {
+      "name": "main flow: goal auto-verified completed in persisted state",
+      "pass": true
+    },
+    {
+      "name": "main flow: 3 steps verified (mechanical/semantic/mechanical) with distinct taskIds & requestIds",
+      "pass": true
+    },
+    {
+      "name": "main flow: 3 native-adapter evidence + real workspace file",
+      "pass": true
+    },
+    {
+      "name": "main flow: semantic verifier run metered separately; planner runs 4 (3 steps + done); feed failures rotated",
+      "pass": true
+    },
+    {
+      "name": "restart persistence: completed goal, taskIds, links, runs unchanged before any tick",
+      "pass": true
+    },
+    {
+      "name": "restart persistence: API mandatory limit 50 reports all persisted run rows",
+      "pass": true
+    },
+    {
+      "name": "restart persistence: ideas+goals enabled and goalPlannerAvailable",
+      "pass": true
+    },
+    {
+      "name": "revoke: policy disabled + in-flight step policy_revoked + native cancel requested",
+      "pass": true
+    },
+    {
+      "name": "late result: recorded lateNativeResult but goal stays active/revoked, never verified/completed",
+      "pass": true
+    },
+    {
+      "name": "fair rotation: feed, ideas, goals all received slots without starvation",
+      "pass": true
+    },
+    {
+      "name": "revoke scenario captured",
+      "pass": true
+    },
+    {
+      "name": "post-revoke: revoked goal not re-evaluated/dispatched; one link only",
+      "pass": true
+    }
+  ],
+  "followupTotals": {
+    "pass": 12,
+    "total": 12
+  },
+  "goal": {
+    "phase": "completed",
+    "completedBy": "auto",
+    "completionMode": "auto-verified",
+    "verifiedBy": "native-adapter",
+    "autonomyState": "completed",
+    "steps": [
+      {
+        "step": "step-0001",
+        "status": "completed",
+        "taskHash": "a80a8a98906de7a3",
+        "requestHash": "6c4e6c6902f730eb",
+        "source": "native-adapter",
+        "nativeRevision": 18,
+        "nativeVerified": true,
+        "verified": true,
+        "deliverableMode": "mechanical",
+        "deliverableStatus": "passed",
+        "completedAtSimulated": "2026-12-28T20:15:46.141Z"
+      },
+      {
+        "step": "step-0002",
+        "status": "completed",
+        "taskHash": "3e820c42aff8205d",
+        "requestHash": "cae2db1e4848ff91",
+        "source": "native-adapter",
+        "nativeRevision": 18,
+        "nativeVerified": true,
+        "verified": true,
+        "deliverableMode": "semantic",
+        "deliverableStatus": "passed",
+        "completedAtSimulated": "2026-12-29T22:15:54.915Z"
+      },
+      {
+        "step": "step-0003",
+        "status": "completed",
+        "taskHash": "821aee704ba965a2",
+        "requestHash": "ca5c5b146c7bd633",
+        "source": "native-adapter",
+        "nativeRevision": 24,
+        "nativeVerified": true,
+        "verified": true,
+        "deliverableMode": "mechanical",
+        "deliverableStatus": "passed",
+        "completedAtSimulated": "2026-12-31T00:16:04.557Z"
+      }
+    ],
+    "uniqueNativeTasks": 3,
+    "uniqueRequests": 3,
+    "nativeEvidenceCount": 3,
+    "links": 3
+  },
+  "file": {
+    "relativePath": "report/ocr-compare.md",
+    "byteCount": 270,
+    "sha256": "c8666dc86adbc089e2f4cf7c61ffc41dcad0cea880135d7f80b3f3dd1b7e577e",
+    "containsRequiredA": true,
+    "containsRequiredB": true
+  },
+  "runLedger": {
+    "initialPersistedRows": 9,
+    "simulatedBudgetDates": [
+      "2026-12-29",
+      "2026-12-30",
+      "2026-12-31"
+    ],
+    "plannerRuns": 4,
+    "verifierRuns": 1
+  },
+  "rotation": [
+    {
+      "runKind": "feed",
+      "ran": false,
+      "reason": "generator-error"
+    },
+    {
+      "runKind": "ideas",
+      "ran": false,
+      "reason": "generator-error"
+    },
+    {
+      "runKind": "goals",
+      "ran": true,
+      "reason": null
+    }
+  ],
+  "revocation": {
+    "cancelledNativeTaskCount": 1,
+    "state": "revoked",
+    "phase": "active",
+    "steps": 1,
+    "links": 1,
+    "lateResultStatus": "failed",
+    "lateResultNativeRevision": 11
+  },
+  "syntheticModelRequestsByKind": {
+    "companion": 8,
+    "goal-planner": 5,
+    "work-standard": 14,
+    "work-research": 2,
+    "goal-verifier": 1
+  },
+  "productionChanged": false,
+  "realModelCalls": 0,
+  "paidCalls": 0,
+  "evidencePolicy": "Allowlisted aggregate and test names only; no token, cookie, absolute path, prompt transcript or session id."
+}
