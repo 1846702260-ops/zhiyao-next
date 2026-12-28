@@ -658,10 +658,75 @@ function editMemoryModal(entry, onDone) {
   });
 }
 
+// Client-side format guard only; the authenticated native action revalidates.
+// In particular, an accidental URL secret must never be sent to the server.
+function validLearningModel(value) {
+  return typeof value==='string' && /^[A-Za-z0-9_./:-]{1,128}$/.test(value) && !/^(?:sk[-_]|bearer|secret|token[:_-]|key[:_-]|gh[pousr]_|github_pat_|AKIA|AIza|eyJ)/i.test(value);
+}
+function validLearningEndpoint(value) {
+  if(typeof value!=='string'||!value||value.length>256||/[\u0000-\u0020]/.test(value))return false;
+  try {const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&
+    /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(u.hostname)&&!/\.(local|internal|localhost|lan|home|onion)$/i.test(u.hostname)&&
+    /^\/[A-Za-z0-9_./~-]{0,140}$/.test(u.pathname)&&!/(?:^|\/)(?:sk[-_]|gh[pousr]_|github_pat_|token[=:_\/-]|secret[=:_\/-]|api[_-]?key[=:_\/-])/i.test(u.pathname);}
+  catch{return false;}
+}
+function memoryLearningCard(learning) {
+  if (!learning?.available) return card('记忆学习设置', {},
+    emptyBox('原生学习配置当前不可用或主体未核实；不显示虚假状态，也不允许保存。'));
+  const problemLabels={
+    'host-bridge-unverified':'原生MemOS插件来源或宿主模型桥接状态未核实',
+    'host-bridge-enabled':'原生宿主模型桥接仍开启（App → 插件配置 → MemOS 的 hostLlmEnabled）',
+    'independent-route-unconfigured':'可信独立 OpenAI-compatible 端点/模型尚未配置',
+    'host-fallback-enabled':'原生模型失败回退到宿主的设置仍开启',
+    'dedicated-slot-override':'独立 L3 或技能模型已有覆盖，未继承主学习模型',
+    'credential-unverified':'独立模型没有已配置或引用的原生凭据',
+  };
+  const mode=h('select',{'aria-label':'记忆学习模式'},
+    h('option',{value:'lightweight'},'轻量（暂停深度学习）'),
+    h('option',{value:'full',disabled:!learning.independentConfigured&&learning.mode!=='full'},'完整（L2/L3/技能）'));
+  mode.value=learning.mode;mode.disabled=!learning.canEditMode;
+  const model=h('input',{type:'text','aria-label':'独立学习模型',maxLength:128,placeholder:'模型名称'});
+  model.value=learning.model??'';model.disabled=!(learning.canChangeModel||learning.canPrepareEndpoint);
+  const endpoint=learning.canPrepareEndpoint?h('input',{type:'url','aria-label':'首次独立模型 HTTPS 端点',maxLength:256,placeholder:'首次配置，例如 https://api.example.org/v1'}):null;
+  const quota=h('input',{type:'checkbox','aria-label':'我确认独立模型的实际免费额度或硬配额'});
+  const note=h('p',{class:'small'},'配置与原生保存的模型名称不等于实际生效。保存后需主人安排安全重启，不自动重启、探测外部模型或启动后台学习。轻量模式仍有基础摘要/召回，不保证零模型消耗。');
+  const save=h('button',{type:'button',class:'btn btn-primary'},'保存记忆学习设置');
+  const changed=()=>{
+    const different=mode.value!==learning.mode||!model.disabled&&model.value.trim()!==(learning.model??'')||!!endpoint?.value.trim();
+    save.disabled=!learning.canEditMode||!different;
+  };
+  for(const input of [mode,model,endpoint,quota])input?.addEventListener('input',changed);
+  changed();
+  save.addEventListener('click',()=>{
+    const payload={expectedVersion:learning.version,mode:mode.value,confirm:true,quotaConfirmed:quota.checked};
+    if(!model.disabled&&model.value.trim()!==(learning.model??''))payload.model=model.value.trim();
+    if(endpoint?.value.trim()){payload.newEndpoint=endpoint.value.trim();payload.model=model.value.trim();}
+    if(payload.model!==undefined&&!validLearningModel(payload.model)){toast('请填写有效模型名称，不要输入密钥。',true);return;}
+    if(payload.newEndpoint!==undefined&&(!validLearningEndpoint(payload.newEndpoint)||payload.mode!=='lightweight')){toast('首次配置需保持轻量模式，填写无凭据、查询参数或密钥的 HTTPS 端点。',true);return;}
+    const altering=payload.mode==='full'||payload.model!==undefined||payload.newEndpoint!==undefined;
+    if(altering&&!quota.checked){toast('请先确认该独立模型的实际免费额度或服务商硬配额。',true);return;}
+    runAction(save,'memory.learning.update',payload,{confirmText:'仅保存原生记忆配置，不会自动重启。'+(altering?'指定模型可能产生费用，确认实际服务商额度与凭据已由你核对。':'轻量仍保留基础记忆。'),
+      onSuccess:()=>{toast('设置已保存并回读；需要安全重启才可能生效。');loadSection('memory',{silent:true});}});
+  });
+  return card('记忆学习设置', {badgeNode:badge('ok',learning.mode==='full'?'已保存完整模式':'已保存轻量模式')},
+    kv([['保存的独立模型',`${learning.provider??'—'} / ${learning.model??'—'}`],
+      ['端点（仅显示来源）',learning.endpointOrigin??'未配置或不可安全显示'],
+      ['凭据',learning.credential==='configured-or-referenced'?'已配置或引用（未验证实际可用）':learning.credential==='absent'?'未配置':'无法确认'],
+      ['宿主模型桥接（实际插件状态）',learning.hostLlmEnabled===false?'关闭':learning.hostLlmEnabled===true?'开启':'未核实'],
+      ['失败回退',learning.fallbackToHost?'回退宿主':'不回退宿主'],['模型实际费用/余额','由服务商账单或硬配额核对，宿主未验证'],['运行状态','当前保存值，不代表已重启生效']]),
+    (learning.reasons??[]).length?h('div',{class:'error-box'},...(learning.reasons??[]).map(r=>h('p',{},problemLabels[r]??'原生条件未确认'))):null,
+    h('p',{class:'small'},'当前端点已有凭据时不能从这里更换地址；避免旧密钥被发往新服务。不要在此输入密钥，独立凭据通过宿主现有安全配置提供。'),
+    h('label',{class:'field-row'},h('span',{},'学习模式'),mode),
+    h('label',{class:'field-row'},h('span',{},'独立学习模型（同一端点）'),model),
+    endpoint?h('label',{class:'field-row'},h('span',{},'首次安全配置独立端点（可选）'),endpoint):null,
+    h('label',{class:'row'},quota,h('span',{},'我确认此独立模型已有实际免费额度或服务商硬配额。')),
+    note,h('div',{class:'row'},save));
+}
+
 function renderMemory(envelope) {
   if (!envelope?.data) return [errorsBox(envelope?.errors), emptyBox('记忆状态不可用')];
   const status = envelope.data.status;
-  const nodes = [errorsBox(envelope.errors)];
+  const nodes = [errorsBox(envelope.errors),memoryLearningCard(envelope.data?.learning)];
   nodes.push(card('MemOS 状态', { badgeNode: badge(status?.state ?? 'unknown') },
     kv([
       ['版本', status?.version ?? '—'],

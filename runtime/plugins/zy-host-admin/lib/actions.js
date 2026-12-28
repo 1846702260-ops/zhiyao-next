@@ -1,4 +1,5 @@
 import { readOwnerPolicy, publicOwnerPolicy, normalizeOwnerPolicyInput, ownerPolicyValue, OWNER_POLICY_PATH } from './owner-policy.js';
+import { LEARNING_ACTION, readMemoryLearning, memoryLearningVersion, memoryLearningPlan, validLearningRequest } from './memory-learning.js';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import {
@@ -19,6 +20,7 @@ export const ACTIONS = Object.freeze([
   'task.cancel',
   'memory.update',
   'memory.delete',
+  LEARNING_ACTION,
   'settings.update',
   'policy.update',
   'backup.create',
@@ -31,6 +33,18 @@ export const ACTIONS = Object.freeze([
 // idempotency ledger is degraded (corrupt/unwritable). Everything else can have side effects
 // and is refused before execution until the ledger is healthy again.
 const PURE_ACTIONS = new Set(['backup.verify', 'backup.restore-preflight']);
+// Serialize distinct learning writes within this host-admin handler. Native
+// local Viewer is an external writer; fresh before/after reads detect observed
+// conflicts but we do not claim native PATCH supports transactional CAS.
+const learningLocks = new WeakMap();
+async function serializedLearning(ctx, work) {
+  const key=ctx.inflight;
+  const before=learningLocks.get(key)??Promise.resolve();
+  let unlock; const own=new Promise(resolve=>{unlock=resolve;});
+  const tail=before.then(()=>own);learningLocks.set(key,tail);
+  await before;
+  try { return await work(); } finally { unlock();if(learningLocks.get(key)===tail)learningLocks.delete(key); }
+}
 const SCHEDULE_MODES = ['off', 'eco', 'balanced', 'active', 'custom'];
 const APPROVAL_KEYS = ['paidModel', 'unknownCost', 'externalSideEffects', 'unattendedRun', 'majorUpdates'];
 const BUDGET_KEYS = ['maxModelUnitsPerDay', 'maxRunsPerDay', 'maxItemsPerRun', 'maxReads', 'maxQueries', 'maxRemindersPerDay'];
@@ -118,6 +132,7 @@ function safeResult(action, readback = {}) {
     case 'backup.restore-isolated': return { restore: readback.restore };
     case 'memory.update': return { id: readback.entry?.id, verified: readback.verified === true };
     case 'memory.delete': return { id: readback.id, deleted: true, readback: { status: 404 }, verified: readback.verified === true };
+    case LEARNING_ACTION: return { version: readback.version, configurationSaved: true, restartRequired: true, verified: readback.verified === true };
     case 'policy.update': return { revision: readback.revision, verified: readback.verified === true };
     case 'settings.update': return { ns: readback.ns, revision: readback.revision, verified: readback.verified === true };
     case 'task.cancel': return { task: readback.task, cancelRequested: true, verified: readback.verified === true };
@@ -139,6 +154,7 @@ function storeFailure(error) {
 export async function runAction(ctx, body) {
   const action = body.action;
   if (typeof action !== 'string' || !ACTIONS.includes(action)) return fail(400, 'unknown-action', '不允许的动作');
+  if (action===LEARNING_ACTION && !validLearningRequest(body)) return fail(400,'invalid-learning-settings','只允许明确确认的模式、独立模型及安全连接参数；不接收密钥或任意配置字段');
   const requestId = body.requestId ?? ctx.req.headers['idempotency-key'];
   if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) return fail(400, 'invalid-request-id', 'requestId 必填（8–128 位 A-Za-z0-9_-）');
 
@@ -178,7 +194,9 @@ export async function runAction(ctx, body) {
   inflight.set(key, slot);
   let result;
   try {
-    result = await executeWithStore(ctx, store, key, action, body, fingerprint);
+    result = action===LEARNING_ACTION
+      ? await serializedLearning(ctx,()=>executeWithStore(ctx, store, key, action, body, fingerprint))
+      : await executeWithStore(ctx, store, key, action, body, fingerprint);
   } catch (error) {
     result = fail(500, 'action-failed', truncate(error?.message ?? 'action failed', 300));
   } finally {
@@ -304,6 +322,14 @@ async function reconcileAction(ctx, action, entry) {
       if (got.kind === 'not-found') return { kind: 'done', result: { id: plan.id, deleted: true, readback: { status: 404 }, verified: true } };
       if (got.ok && traceVersion(got.trace) === plan.expectedVersion) return { kind: 'retry' };
       return { kind: 'unknown' };
+    }
+    if (action === LEARNING_ACTION) {
+      if(!plan?.baseHash||!plan.targetHash)return {kind:'unknown'};
+      const read=await readMemoryLearning(ctx);if(!read.ok)return {kind:'unknown'};
+      const version=memoryLearningVersion(read.setting);
+      if(version===plan.targetHash)return {kind:'done',result:{version,configurationSaved:true,restartRequired:true,verified:true}};
+      if(version===plan.baseHash)return {kind:'retry'};
+      return {kind:'unknown'};
     }
     if (action === 'policy.update') {
       if (!Number.isSafeInteger(plan.expectedRevision) || !plan.targetHash || !plan.baseHash) return { kind: 'unknown' };
@@ -640,6 +666,38 @@ async function executeAction(ctx, action, body, state) {
       if (valueHash(memoryField(key, readback.trace[key])) !== targetHashes[key]) return fail(502, 'readback-mismatch', `字段 ${key} 回读不一致`);
     }
     return ok({ entry: publicTrace(readback.trace), verified: true });
+  }
+
+  if (action === LEARNING_ACTION) {
+    const before=await readMemoryLearning(ctx);
+    if(!before.ok)return fail(503,'memory-config-unavailable','当前可信宿主的原生记忆配置不可用');
+    const plan=memoryLearningPlan(body,before.setting);
+    if(!plan.ok){
+      const messages={
+        'version-conflict':'记忆设置已变化，请刷新再保存',
+        'subject-verification-required':'当前原生插件与记忆主体未匹配，暂不能保存；可先核实宿主插件配置',
+        'quota-confirmation-required':'需主人确认该独立端点和模型已有免费/硬额度；宿主不验证实际额度',
+        'endpoint-change-unsafe':'当前存在凭据、专用模型或未关闭宿主桥接，拒绝更换端点并沿用旧密钥；请先在原生设置安全配置独立路线',
+        'independent-route-unverified':'先关闭原生MemOS宿主模型桥接、配置可信独立模型及凭据、关闭回退并让L3/技能继承；再确认硬额度',
+      };
+      return fail(plan.code==='version-conflict'?409:400,plan.code,messages[plan.code]??'原生记忆学习设置无效');
+    }
+    const baseHash=memoryLearningVersion(before.setting);
+    if(baseHash===plan.target)return ok({version:baseHash,configurationSaved:true,restartRequired:true,verified:true,value:before.public});
+    await state.setPlan({baseHash,targetHash:plan.target});
+    const latest=await readMemoryLearning(ctx);
+    if(!latest.ok)return fail(503,'memory-config-unavailable','操作前原生记忆配置不可用，未写入');
+    if(memoryLearningVersion(latest.setting)!==baseHash)return fail(409,'version-conflict','原生记忆设置已变化，未写入，请刷新');
+    let response;
+    try { response=await ctx.memos.patch('/api/v1/config',plan.patch,{timeoutMs:8000}); }
+    catch { return fail(502,'memory-config-uncertain','原生保存结果未知，请用相同请求核对；不盲目重复'); }
+    if(!response.ok){
+      if(response.status>=400&&response.status<500)return fail(response.status,'memory-config-rejected','原生配置拒绝该设置');
+      return fail(502,'memory-config-uncertain','原生保存结果未知，请用相同请求核对；不盲目重复');
+    }
+    const after=await readMemoryLearning(ctx);
+    if(!after.ok||memoryLearningVersion(after.setting)!==plan.target)return fail(502,'memory-config-readback-unknown','已请求原生保存，但读回不一致；请核对原生设置');
+    return ok({version:plan.target,configurationSaved:true,restartRequired:true,verified:true,value:after.public});
   }
 
   if (action === 'policy.update') {

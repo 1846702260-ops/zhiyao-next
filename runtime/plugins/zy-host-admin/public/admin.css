@@ -225,7 +225,7 @@ body { min-height: 100dvh; }
 .btn-sm { padding: 4px 9px; font-size: 12px; min-height: 28px; border-radius: 8px; }
 .btn:disabled { opacity: .55; cursor: default; }
 
-input[type="text"], input[type="search"], input[type="number"], select, textarea {
+input[type="text"], input[type="search"], input[type="number"], input[type="url"], select, textarea {
   font: inherit;
   color: var(--text);
   background: var(--card);

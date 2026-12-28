@@ -86,8 +86,8 @@ DSH Web 同源插件，固定在 B23 `0.3.0-rc.4` 的独立包，入口是 `http
 | 运行总览 | DSH/Node/bridge/插件版本、PID/启动/运行时长/平台/`DSH_HOME`、RSS/maxRSS；CPU/负载/内存/磁盘；WebServer、bridge、MemOS、浏览器、后台成长、隧道状态；采样时间+source+局部 `errors[]` | 隧道默认 `unknown`（不读 cloudflared 配置，需 `tunnelUrl` 才探测）；CPU 用负载而非百分比；磁盘为 `DSH_HOME` 所在挂载点 |
 | 模型与用量 | Chat 默认模型；Work 实际模型；后台成长模型/可用性/费用分类/授权；页面内编辑后台模型（provider/model/reasoningEffort，支持清空）与预算 6 字段（原生校验 + 回读 + 变更即回读 `growthModelStatus`）；用量来自 zy-life `runs[].usage`；账本 `runsToday`/预算 | 不展示供应商订阅余额；`estimatedCost` 只透传；无实时逐请求用量/跨配置账单；后台运行/手动触发生成不在此页面开放（避免顺手触发模型费用） |
 | 任务与成长 | 原生任务分页/状态/outcome/复核/模型/浏览器摘要、单任务详情+原生会话事件尾部；`?session` 读原生会话状态/事件；真实运行任务经现有取消入口到终态（隔离宿主用 test-only mock 模型验证，0 外部/0 付费）；后台急停/恢复/调度模式/授权/模型/预算修改与回读；Feed/Ideas/Goals/Work Links/Runs 展示 | 后台创建任务/点子/目标、手动触发生成未开放；真实付费模型取消未验证（仅隔离 mock 模型） |
-| 记忆中心 | 状态/版本/全局计数；点击后分页列表；按可信主体严格过滤与按 ID 详情校验；编辑（summary/tags/userText/agentText 白名单）/删除带版本冲突、确认、回读与主体校验；真实 MemOS 读写 | MemOS 启用密码保护时宿主侧无会话 → 状态/列表 `degraded`/`authRequired`，按 ID 与写/删/含记忆备份一律拒绝（503），不假装空列表；搜索是 traces 文本过滤而非语义检索；不新建/提炼记忆；不编辑 skill/policy；硬删除无回收站 |
-| 权限与配置 | 原生 `settings.describe(redactSecrets)` 解码后编辑 allowlist 命名空间（默认 `permission`、`agent-default-model`、`ui-settings-general`），走 `settings.update` + revision + 回读 + 重启持久；后台 approvals/模型/预算修改；桥接/zy-life 能力只读展示；`unified-policy` 占位 | 不新建政策库、不绕过敏感确认；`allowedOrigins`/浏览器网络策略/Work 开关不是原生可编辑设置，仅状态展示；C 的统一主人开关/策略版本未合并，接入前在该占位组说明 |
+| 记忆中心 | 状态/版本/全局计数；原生记忆学习保存设置、独立模型、实际插件桥接及配额提示；点击后分页列表；按可信主体严格过滤与按 ID 详情校验；编辑（summary/tags/userText/agentText 白名单）/删除带版本冲突、确认、回读与主体校验；真实 MemOS 读写 | MemOS 启用密码保护时宿主侧无会话 → 状态/列表 `degraded`/`authRequired`，按 ID 与写/删/含记忆备份一律拒绝（503），不假装空列表；搜索是 traces 文本过滤而非语义检索；不新建/提炼记忆；不编辑 skill/policy；硬删除无回收站 |
+| 权限与配置 | 原生 `settings.describe(redactSecrets)` 解码后编辑 allowlist 命名空间（默认 `permission`、`agent-default-model`、`ui-settings-general`），走 `settings.update` + revision + 回读 + 重启持久；后台 approvals/模型/预算修改；桥接/zy-life 能力只读展示；`unified-policy` 通过已有原生主人策略读写、CAS与回读 | 不新建政策库、不绕过敏感确认；私人主人规则仍在原生设置，不下发后台；浏览器与Chat开关按实际原生策略生效 |
 | 数据与备份 | 异步流式备份（不整包入内存）：先查可用内存（默认 ≥200 MiB）与磁盘、文件数/字节上限；配置白名单、排除 `.credentials.yaml`/`launch.env`/MemOS 凭据/锁文件/其他主体；文本尽力脱敏（合成密钥实测不落盘，JSON 保持有效）、二进制原样透传并在 manifest 明确标 `scan:"opaque-binary", redacted:false`（顶层 `redaction.bestEffort/opaqueBinaryUnscanned` 如实计数）；MemOS 按当前可信主体分页导出；staging+原子提交+取消清理；流式校验/SHA256SUMS、流式下载；预检差异；隔离恢复目录逐文件校验+`.complete.json` 回执+`restore-plan.json`；隔离 rc.4 启动后真实读取恢复的 zy-life 数据/原生会话，并用 MemOS 原生 `/api/v1/import` 导入恢复内存后读回 | 不支持完整敏感凭据备份（脱敏为尽力规则，不伪称完整恢复；二进制 opaque 未扫描、不构成无秘密证明；完整敏感备份需另行明确选择+加密设计）；恢复目录需按 `restore-plan.json` 补运行环境（node_modules 等）；记忆恢复需在隔离实例调用原生 import（插件不在正式实例自动写入）；不含 attachments、手机本地 AES/`.enc` 密钥、NAS/公网 |
 
 ## 安全与反例（已在真实验收/单测覆盖）
@@ -166,7 +166,7 @@ Chromium 需要可写 `HOME`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME`（脚本在临�
 
 - 统合集成后，权限组 `unified-policy` 复用 C/D 的真实原生 owner-policy API；关闭、宿主预设、自定义 HTTPS 站点、普通公网 mode 及原生返回的 Chat 能力开关都经 `policy.update` 的明确确认、expected revision、原生调用和回读。现有持久账本仅保存摘要和安全回执；不读写第二政策库、不在前端写死权限、不展示或修改私有主人规则。原生规则通过实际已有主人设置管理。
 - 后台模型与预算已直接接 `PUT /dsh-go/v1/zy/schedule`（原生校验/状态回读，不新增授权机制）；D 的自主步骤接口如进入 bridge capabilities，会在能力区动态展示；未合并时不显示假开关。新动作接入 `lib/actions.js` 的 `ACTIONS` allowlist + 校验/幂等/回读即可。
-- 本包不修改共享 `runtime/bridge` 逻辑；若后续需要额外 host adapter，独立文件 + 最后接线单独提交。
+- 管理后台的数据操作仍复用原生接口，不另造 host adapter。Linux 平台原生插件所有权验证例外仅修复 rc.4 已在可信安装锁明确声明为非本平台可选包、安装补丁明确禁用的 CUA 项；缺少证明或出现实际外部条目仍严格拒绝。
 
 ## 本次未验证 / 风险
 
@@ -176,3 +176,11 @@ Chromium 需要可写 `HOME`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME`（脚本在临�
 - 大备份仅验证单个 96 MiB 合成文件；数百 MB 级、磁盘写满、断电中断恢复未压测；并发 singleflight 与重启核对在隔离单进程验证，不含多进程同时写同一 `DSH_HOME` 的场景。
 - MemOS/浏览器崩溃恢复、多日长期轮询、iPhone Safari 真机未验证。
 - 隧道健康默认 unknown（未配置探测）；若需展示在插件配置 `tunnelUrl`。
+
+### 记忆学习给主人可见控制
+
+记忆中心首屏只读可信主体的原生 `GET /api/v1/config` 与原生插件条目 `GET /dsh-go/v1/plugin-config[/memos-local-memory]`；配置值、运行中插件的 `hostLlmEnabled`、凭据存在/引用状态、独立端点来源和真实可用性分别展示。原生健康接口可能在重启前显示保存的新模型名称，因此不把健康名称当作已生效。只接受已经存在且来源可信/同一 profile 的原生插件；认证不可用、主体或来源不匹配时，不写任何学习设置。
+
+`memory.learning.update` 复用当前主人认证、同源POST、同请求幂等、持久计划与回读，严格只允许模式、同可信端点的独立模型，以及符合条件的首次HTTPS端点准备。比对可验证的设置指纹并序列化后台自身的并发写；原生 Viewer 的 PATCH 没有事务版本，不能宣称与直接原生 Viewer 并发写入绝对原子，若观察到变化拒绝或返回待核状态。已有凭据/headers/专用槽时不替换端点，避免旧密钥发往其他服务；本后台不收取、不显示、不保存或记录凭据和原生完整 config。专用L3/技能槽必须继承独立主模型才会在本简化设置中启用完整学习；独立路线未就绪的详细原因会显示。首次端点准备保持轻量、禁止回退宿主且仅保存，不能冒充凭据已就绪。若需改宿主桥接，复用 App 的原生 MemOS 插件配置 `hostLlmEnabled`，不新增另一套插件配置。
+
+保存完整模式或改变模型/端点需要主人明确确认该服务商已有免费额度或实际硬配额；后端不会检验、猜测或把 zy-life 的每日预算当成 MemOS 的真实费用限制。保存后须由主人安排原生宿主安全重启，不自动重启/发测试请求/正式启用；轻量表示暂停 reward/L2/L3/技能演化，而基础摘要、召回与普通记忆仍工作，不能承诺零模型消耗。原生配置密钥掩码仅说明存在配置或引用，并非实际服务可用。

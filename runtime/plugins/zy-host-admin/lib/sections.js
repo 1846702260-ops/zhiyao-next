@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { clampInt, iso, parseLimit, truncate } from './util.js';
 import { getScopedTrace, resolveMemosSubject, subjectQuery } from './subject.js';
+import { readMemoryLearning } from './memory-learning.js';
 
 const PLUGIN_VERSION = (() => {
   try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; } catch { return 'unknown'; }
@@ -745,14 +746,17 @@ export async function buildMemory(ctx, url) {
   }
 
   const namespace = { agentKind: subject.agentKind, profileId: subject.profileId, profileLabel: subject.health?.namespace?.profileLabel ?? subject.profileId };
-  const overview = await ctx.memos.get('/api/v1/overview', { timeoutMs: 3000 });
+  const [overview,initialLearning] = await Promise.all([
+    ctx.memos.get('/api/v1/overview', { timeoutMs: 3000 }),
+    !detailId&&!listMode?readMemoryLearning(ctx,subject):Promise.resolve(null),
+  ]);
   const authRequired = overview.status === 401 || overview.status === 403;
   if (authRequired) errors.push({ source: 'memos', code: 'memory-auth-required', message: 'MemOS 已启用认证，宿主侧没有会话；不读取也不修改词条' });
   else if (!overview.ok) errors.push({ source: 'memos', message: overview.error ?? overview.code ?? 'MemOS overview 不可用' });
 
   const status = {
-    state: authRequired ? 'degraded' : 'healthy',
-    reason: authRequired ? 'MemOS 已启用认证，宿主侧没有会话；不读取也不修改词条' : null,
+    state: authRequired||!overview.ok ? 'degraded' : 'healthy',
+    reason: authRequired ? 'MemOS 已启用认证，宿主侧没有会话；不读取也不修改词条' : !overview.ok?'记忆概览读取失败；不能据此宣称完全正常':null,
     version: subject.health?.version ?? null,
     namespace,
     counts: overview.ok ? {
@@ -786,7 +790,8 @@ export async function buildMemory(ctx, url) {
   }
 
   if (!listMode) {
-    return { v: 1, section: 'memory', generatedAt: iso(), status: authRequired ? 'degraded' : 'ok', source, data: { status, listLoaded: false, entries: [], total: null, nextCursor: null }, errors };
+    const learning = authRequired ? {ok:false,reason:'native-auth-required'} : initialLearning;
+    return { v: 1, section: 'memory', generatedAt: iso(), status: authRequired||!overview.ok ? 'degraded' : 'ok', source, data: { status, learning:learning?.ok?{available:true,...learning.public}:{available:false,reason:learning?.reason??'config-unavailable'}, listLoaded: false, entries: [], total: null, nextCursor: null }, errors };
   }
   if (authRequired) {
     return { v: 1, section: 'memory', generatedAt: iso(), status: 'degraded', source, data: { status, listLoaded: false, entries: [], total: null, nextCursor: null }, errors };

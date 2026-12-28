@@ -116,6 +116,63 @@ function sourceOf(ctx,entry,protectedSource,memo){
 // limits a write to those options.
 const MCP_SERVER_MODULE='@deepseek-ai/dsh-mcp-manager/server',MCP_MANAGER='@deepseek-ai/dsh-mcp-manager';
 const mcpServerRow=(entry,source)=>entry.options.id.startsWith('mcp-server-')&&entry.options.name===MCP_SERVER_MODULE&&source.kind==='protected'&&source.owner===MCP_MANAGER&&entry.id===`include:${entry.options.id}`&&entry.parent?.tree?.ctx?.fiber?.entry?.id==='include';
+// rc.4 declares native CUA packages as optional dependencies and explicitly
+// disables their rows outside their supported OS. On Linux they legitimately
+// have no Loader entry or canonical module file. The exception below is only
+// for these specific protected installation declarations; their absent module
+// names remain in the protected core set. Unknown/changed rows fail closed.
+const PLATFORM_CORE_ROWS=new Map([
+ ['@deepseek-ai/dsh-cua-mcp:cua-mcp-provider',{module:'@deepseek-ai/dsh-cua-macos',platform:'darwin',patch:'cordis.patch.yml'}],
+ ['@deepseek-ai/dsh-web-app:cua-macos',{module:'@deepseek-ai/dsh-cua-macos',platform:'darwin',patch:'cua.patch.yml'}],
+ ['@deepseek-ai/dsh-cua-mcp:cua-mcp-provider-windows',{module:'@deepseek-ai/dsh-cua-windows',platform:'win32',patch:'cordis.patch.yml'}],
+ ['@deepseek-ai/dsh-web-app:cua-windows',{module:'@deepseek-ai/dsh-cua-windows',platform:'win32',patch:'cua.patch.yml'}],
+]);
+function absentPlatformCore(b,row,entries,protectedSource,memo){
+ try{
+  const known=PLATFORM_CORE_ROWS.get(b.name+':'+row.rowId);
+  if(!known||row.moduleName!==known.module||process.platform===known.platform||
+     row.entryId!=null||entries.some(entry=>entry.options?.id===row.rowId))return false;
+  const root=protectedSource.packages.get(b.name),manifest=memo.readManifest(root);
+  if(manifest.name!==b.name||!Object.hasOwn(manifest.optionalDependencies??{},known.module)||
+     typeof manifest.optionalDependencies[known.module]!=='string')return false;
+  // Verify this is the installed pinned package-lock, not a profile lock or
+  // arbitrary file. Only a real optional dependency excluded by authoritative
+  // package OS metadata may be omitted. A Linux-compatible Windows package,
+  // for example, is not skippable merely because the row is disabled.
+  const installRoot=dirname(dirname(dirname(root)));
+  if(root!==join(installRoot,'node_modules',b.name)||
+     protectedSource.packages.get('@deepseek-ai/dsh')!==join(installRoot,'node_modules','@deepseek-ai/dsh'))return false;
+  const lockPath=join(installRoot,'package-lock.json');
+  if(memo.realpath(lockPath)!==lockPath)return false;
+  const lock=JSON.parse(readFileSync(lockPath,'utf8')),packageRows=lock.packages;
+  const ownerLock=packageRows?.['node_modules/'+b.name],moduleLock=packageRows?.['node_modules/'+known.module];
+  const exact=manifest.optionalDependencies[known.module];
+  if(ownerLock?.version!==manifest.version||ownerLock?.optionalDependencies?.[known.module]!==exact||
+     moduleLock?.optional!==true||moduleLock?.version!==exact||!Array.isArray(moduleLock.os)||
+     moduleLock.os.length!==1||moduleLock.os[0]!==known.platform||moduleLock.os.includes(process.platform))return false;
+  const listed=manifest.dsh?.bundle?.patch;
+  if(!(Array.isArray(listed)?listed:[listed]).includes('./'+known.patch))return false;
+  const file=memo.realpath(join(root,known.patch));if(!inside(root,file))return false;
+  const lines=readFileSync(file,'utf8').split(/\r?\n/),starts=[];
+  for(let i=0;i<lines.length;i++){
+   const m=/^( +)- id: ([A-Za-z0-9_-]+) *$/.exec(lines[i]);
+   if(m?.[2]===row.rowId)starts.push({i,indent:m[1].length});
+  }
+  if(starts.length!==1)return false;
+  const {i,indent}=starts[0],keys=new Map();
+  for(let j=i+1;j<lines.length;j++){
+   const line=lines[j];
+   if(!line.trim()||line.trimStart().startsWith('#'))continue;
+   const width=/^ */.exec(line)[0].length;
+   if(width<=indent)break;
+   if(width!==indent+2)continue;
+   const key=/^ *([a-zA-Z_-]+): *(.*?) *$/.exec(line);
+   if(!key||keys.has(key[1]))return false;
+   keys.set(key[1],key[2]);
+  }
+  return keys.get('name')==="'"+known.module+"'"&&keys.get('disabled')==="!!js process.platform !== '"+known.platform+"'";
+ }catch{return false;}
+}
 const bundleKind=b=>b?.official===true&&b.optional===true?'optional':b?.installed===true&&typeof b.source==='string'&&b.source.trim().length>0?'installed':'core';
 // listBundles is the authority for entitlement; canonical resolution remains an
 // additional conservative source check. Metadata supplied by an entry/client
@@ -143,7 +200,10 @@ export function bundleEntrySources(ctx,entries,bundles){
   const base=pathToFileURL(join(protectedSource.packages.get(b.name),'package.json')).href;
   for(const row of b.rows){
    const origin=sourceOf(ctx,{options:{name:row.moduleName},parent:{tree:{ctx:{baseUrl:base}}}},protectedSource,memo);
-   if(origin.kind==='unknown'){complete=false;continue;}
+   if(origin.kind==='unknown'){
+    if(absentPlatformCore(b,row,entries,protectedSource,memo)){coreNames.add(row.moduleName);continue;}
+    complete=false;continue;
+   }
    coreNames.add(origin.owner);coreRoots.add(origin.proof[1]);coreFiles.add(origin.proof[2]);
   }
  }
