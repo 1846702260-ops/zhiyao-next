@@ -1,0 +1,398 @@
+{
+  "step": "main",
+  "base": "http://127.0.0.1:3098",
+  "startedAt": "2026-12-28T11:56:52.604Z",
+  "durationMs": 28906,
+  "checks": [
+    {
+      "name": "unauthenticated admin API is refused (401)",
+      "ok": true,
+      "detail": "status=401"
+    },
+    {
+      "name": "unauthenticated admin page is refused (401)",
+      "ok": true,
+      "detail": "status=401"
+    },
+    {
+      "name": "owner login exchanges launch token for a cookie (303)",
+      "ok": true,
+      "detail": "status=303 cookies=1"
+    },
+    {
+      "name": "overview 200 with real versions and health",
+      "ok": true,
+      "detail": "status=200 dsh=0.3.0-rc.4 bridge=healthy memos=healthy"
+    },
+    {
+      "name": "overview exposes independent sampledAt/sources per service",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "models 200 with defaults, work selection, growth and token usage",
+      "ok": true,
+      "detail": "status=200 chat=lab/synthetic-default calls=3 tokens=2020"
+    },
+    {
+      "name": "tasks 200 on native task API",
+      "ok": true,
+      "detail": "status=200 total=0"
+    },
+    {
+      "name": "growth 200 with real schedule/feed/ideas/goals/runs",
+      "ok": true,
+      "detail": "feed=2 ideas=1 goals=1 runs=3"
+    },
+    {
+      "name": "memory section opens with MemOS status only (entries not preloaded)",
+      "ok": true,
+      "detail": "state=healthy listLoaded=false traces=6"
+    },
+    {
+      "name": "memory list loads paged entries after explicit request",
+      "ok": true,
+      "detail": "entries=5 total=5"
+    },
+    {
+      "name": "permissions shows decoded native fields and background approvals",
+      "ok": true,
+      "detail": "desc={\"type\":\"string\",\"enum\":[\"read-only\",\"workspace-write\",\"danger-full-access\"]}"
+    },
+    {
+      "name": "backup summary lists real categories and unsupported phone-only category",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "POST action without Origin is refused",
+      "ok": true,
+      "detail": "status=403"
+    },
+    {
+      "name": "POST action with foreign Origin is refused",
+      "ok": true,
+      "detail": "status=403"
+    },
+    {
+      "name": "POST action with non-JSON media type is refused",
+      "ok": true,
+      "detail": "status=403"
+    },
+    {
+      "name": "unknown action is refused (allowlist)",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "name": "action without requestId is refused",
+      "ok": true,
+      "detail": "status=400"
+    },
+    {
+      "name": "unauthenticated action is refused",
+      "ok": true,
+      "detail": "status=401"
+    },
+    {
+      "name": "foreign-owner synthetic memory imported into MemOS",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "memory list is scoped to the owner subject (foreign trace not visible)",
+      "ok": true,
+      "detail": "ids=tr_lab_005,tr_lab_004,tr_lab_003,tr_lab_002,tr_lab_001"
+    },
+    {
+      "name": "memory.update writes to real MemOS and reads back",
+      "ok": true,
+      "detail": "status=200 \"\""
+    },
+    {
+      "name": "duplicate requestId returns cached result without duplicate side effect",
+      "ok": true,
+      "detail": "status=200 idempotent=true"
+    },
+    {
+      "name": "idempotent replay is not audited twice",
+      "ok": true,
+      "detail": "[{\"at\":\"2026-12-28T11:56:53.140Z\",\"actor\":\"owner\",\"action\":\"memory.update\",\"ok\":true},{\"at\":\"2026-12-28T11:54:58.267Z\",\"actor\":\"owner\",\"action\":\"settings.update\",\"ok\":true},{\"at\":\"2026-12-28T11:54:57.746Z\",\"actor\":\"owner\",\"action\":\"backup.verify\",\"ok\":true}]"
+    },
+    {
+      "name": "stale expectedVersion is refused with 409",
+      "ok": true,
+      "detail": "status=409"
+    },
+    {
+      "name": "same requestId with different body is refused (idempotency conflict)",
+      "ok": true,
+      "detail": "status=409 code=version-conflict"
+    },
+    {
+      "name": "fixture has a second trace to delete",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "delete without confirm=true is refused",
+      "ok": true,
+      "detail": "status=400 code=confirmation-required"
+    },
+    {
+      "name": "memory.delete removes the real trace and reads back 404",
+      "ok": true,
+      "detail": "status=200 \"\""
+    },
+    {
+      "name": "deleted trace is gone from the list",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "emergency-stop is applied and verified by readback",
+      "ok": true,
+      "detail": "status=200 \"\""
+    },
+    {
+      "name": "schedule GET confirms emergency stop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "resume restores non-stopped state",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "approval change is applied and read back",
+      "ok": true,
+      "detail": "status=200 \"\""
+    },
+    {
+      "name": "approval change can be reverted with fresh expected snapshot",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "approval change with stale snapshot is refused",
+      "ok": true,
+      "detail": "status=409"
+    },
+    {
+      "name": "schedule mode off -> custom applied and read back",
+      "ok": true,
+      "detail": "status=200 \"\""
+    },
+    {
+      "name": "schedule mode custom -> off restored and read back",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "stale expectedMode is refused",
+      "ok": true,
+      "detail": "status=409"
+    },
+    {
+      "name": "task.cancel refuses an unknown/non-running task cleanly",
+      "ok": true,
+      "detail": "status=404 code=task-not-found"
+    },
+    {
+      "name": "backup.create produces a real backup with files",
+      "ok": true,
+      "detail": "status=200 id=bk-20261228-115653-83c4e2 \"\""
+    },
+    {
+      "name": "backup manifest excludes credentials and captures selected categories",
+      "ok": true,
+      "detail": "files=6"
+    },
+    {
+      "name": "tampered backup is rejected by verification",
+      "ok": true,
+      "detail": "status=409"
+    },
+    {
+      "name": "backup.verify passes after restoring the original file",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "restore preflight verifies checksums and compares live data",
+      "ok": true,
+      "detail": "status=200 \"\""
+    },
+    {
+      "name": "isolated restore requires confirm=true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "isolated restore extracts and verifies every file",
+      "ok": true,
+      "detail": "status=200 \"\""
+    },
+    {
+      "name": "backup tar.gz download is readable and complete",
+      "ok": true,
+      "detail": "status=200 entries=8"
+    },
+    {
+      "name": "overview renders real health cards",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop overview has no horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser models section shows default, work and usage",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser tasks/growth shows schedule, feed, ideas and goals",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser emergency-stop confirm triggers native action with readback",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser resume confirm clears emergency stop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "memory section does not auto-load entries before user action",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser memory edit persists through real MemOS and readback",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser memory delete persists through real MemOS and readback",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser renders permission presets from native service",
+      "ok": true,
+      "detail": "read-only,workspace-write,danger-full-access"
+    },
+    {
+      "name": "browser settings change persists in native settings and is read back",
+      "ok": true,
+      "detail": "value=read-only revision=1"
+    },
+    {
+      "name": "stale settings revision is refused after the browser change",
+      "ok": true,
+      "detail": "status=409"
+    },
+    {
+      "name": "browser backup create shows result and recent backup",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser backup verification result is displayed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "browser isolated restore result is displayed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop browser had no page/console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop sections all avoid horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile 390px 运行总览 has no horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile 390px 模型与用量 has no horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile 390px 任务与成长 has no horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile 390px 记忆中心 has no horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile 390px 权限与配置 has no horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile 390px 数据与备份 has no horizontal overflow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile browser had no page/console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "background tab stops overview polling",
+      "ok": true,
+      "detail": "requests=0"
+    },
+    {
+      "name": "visible tab resumes polling after returning",
+      "ok": true,
+      "detail": "requests=1"
+    },
+    {
+      "name": "polling test page had no errors",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "screenshots": [
+    "desktop-overview.png",
+    "desktop-models.png",
+    "desktop-tasks.png",
+    "desktop-memory.png",
+    "desktop-memory-after.png",
+    "desktop-permissions.png",
+    "desktop-backup.png",
+    "mobile-overview.png",
+    "mobile-models.png",
+    "mobile-tasks.png",
+    "mobile-memory.png",
+    "mobile-permissions.png",
+    "mobile-backup.png"
+  ],
+  "pass": true,
+  "failed": [],
+  "permissionRevisionBeforeChange": 0,
+  "backupId": "bk-20261228-115653-83c4e2",
+  "editedMemoryId": "tr_lab_005"
+}
