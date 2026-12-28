@@ -1,0 +1,1 @@
+{"ts":"2026-12-28T16:29:07.932Z","path":"/v1/chat/completions","model":"synthetic-independent","op":"reward.reward.r_human.v3","markers":["AUDIT_MAIN:DIRTY3"],"hasAuth":true,"authOk":true,"promptChars":4397,"status":200,"responseJsonMode":true,"usageEstimate":{"promptTokens":1100,"completionTokens":32}}

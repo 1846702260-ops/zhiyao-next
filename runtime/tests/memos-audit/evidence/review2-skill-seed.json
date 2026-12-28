@@ -1,0 +1,17 @@
+{
+  "id": "sk_kg2fbsda8ggy",
+  "name": "synthetic_full_skill",
+  "status": "candidate",
+  "eta": 0.6537499999999999,
+  "trialsAttempted": 0,
+  "trialsPassed": 0,
+  "decisionGuidance": {
+    "preference": [
+      "先核对校验和再执行恢复步骤"
+    ],
+    "antiPattern": [
+      "不得跳过校验和验证"
+    ]
+  },
+  "invocationGuide": "# 合成验证技能\n\n对合成任务按步骤验证并输出结果。\n\n**When to use**\n合成任务需要按步骤验证结果\n\n**Preconditions**\n- 仅合成任务\n- 不涉及真实用户数据\n\n**Parameters**\n- `task_marker`: string _(required)_ — 合成任务标记\n- `check_mode`: string _(required)_ — 合成检查模式\n\n**Procedure**\n1. **读取任务** — 读取合成任务标记与检查模式\n2. **执行检查** — 按检查模式核对合成输出\n3. **汇总结果** — 输出可复用的合成结论\n\n**Examples**\n- Input: `合成任务 SAT_SUCCESS`\n  Expected: 检查通过并记录\n\n**Decision guidance**\nPrefer:\n- 先核对校验和再执行恢复步骤\nAvoid:\n- 不得跳过校验和验证"
+}

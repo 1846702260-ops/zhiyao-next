@@ -1,0 +1,58 @@
+{
+  "healthOwner": {
+    "agentKind": "deepseek-harness",
+    "profileId": "memos-skill-audit",
+    "profileLabel": "memos-skill-audit",
+    "workspaceId": "49e4e7fad4c7c225",
+    "workspacePath": "~/AI工作区/dshzhiyao/zy-memos-recovery-audit/run/workspace",
+    "sessionKey": "session-38510a3f-23b6-4616-80fd-1ac66b90d5a8"
+  },
+  "ownImport": {
+    "imported": 1,
+    "skipped": 0,
+    "duplicates": 0,
+    "invalid": 0,
+    "failed": 0,
+    "visible": 1,
+    "hidden": 0,
+    "dryRun": false,
+    "issues": []
+  },
+  "ownPatched": {
+    "id": "tr_owner_crud",
+    "summary": "合成纠错后样本 CORRECT_OWNER_AFTER",
+    "userText": "合成同 owner 纠错样本 CORRECT_OWNER_AFTER",
+    "agentText": "已按 owner 纠错更新。"
+  },
+  "ownSearchHits": 1,
+  "policyPatched": {
+    "id": "po_nxpn5jcfcqa1",
+    "title": "合成策略 synthetic_full_policy",
+    "procedure": "1. 读取合成任务。2. 执行检查。3. 记录可复用结论。 owner-corrected guidance line"
+  },
+  "crossImport": {
+    "imported": 1,
+    "skipped": 0,
+    "duplicates": 0,
+    "invalid": 0,
+    "failed": 0,
+    "visible": 0,
+    "hidden": 1,
+    "dryRun": false,
+    "issues": []
+  },
+  "crossVisibleInList": true,
+  "crossSearchLeaked": false,
+  "ownDelete": {
+    "deleted": true
+  },
+  "ownerFilteredListCount": 13,
+  "ownerFilteredListHasCross": false,
+  "ownerFilteredOwners": [
+    [
+      "memos-skill-audit",
+      "deepseek-harness"
+    ]
+  ],
+  "viewerListAllNamespacesDesign": "GET /api/v1/traces defaults includeAllNamespaces=true for viewer; ownerProfileId/ownerAgentKind query filters narrow; by-id read/edit/delete and search enforce current owner"
+}

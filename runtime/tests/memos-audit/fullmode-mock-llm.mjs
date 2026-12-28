@@ -116,6 +116,10 @@ function responseFor(op, system, user) {
         ],
         examples: [{ input: '合成任务 SAT_SUCCESS', expected: '检查通过并记录' }],
         tags: ['synthetic', 'verification'],
+        decision_guidance: {
+          preference: ['先核对校验和再执行恢复步骤'],
+          anti_pattern: ['不得跳过校验和验证'],
+        },
       };
     case 'decision.repair':
       return { preference: '先验证再回复', anti_pattern: '跳过验证步骤', severity: 'warn', confidence: 0.7 };

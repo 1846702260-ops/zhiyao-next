@@ -1,0 +1,14 @@
+{
+  "REC_GOOD": {
+    "ok": true,
+    "sessionId": "session-67bdd16f-8b19-4e0f-9861-f4d9056ac8b9",
+    "durationMs": 981,
+    "error": null
+  },
+  "REC_FAIL": {
+    "ok": true,
+    "sessionId": "session-2d030d4a-1428-4842-a1c5-2531efd6aaca",
+    "durationMs": 251,
+    "error": null
+  }
+}

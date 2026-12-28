@@ -144,3 +144,10 @@ DSH 主模型调用留在另一个 mock（`fullmode-host-main-requests.jsonl`）
 - 测试夹具：`fullmode-mock-llm.mjs`、`hostllm-test-hook.mjs`、`driver.mjs`（新增 `/memos-audit/stats`）。
 - 本轮隔离目录已清理；正式 3081/3080/18816、MemOS 已装树/DB/config 未触碰；正式 `hostLlmEnabled`
   旧路线行为仍保留（见 HOSTLLM-REPORT），本轮不因旧 route 问题阻塞独立 provider 候选。
+
+## 7. 复审差额补充（2026-12-29 凌晨）
+
+按 comment `8156091743` 补了无活跃回合的原生 stale/dirty 后台恢复、在途/暂停契约、技能 trial 与同/跨 owner 反例：
+见 `FULLMODE-REVIEW2-REPORT.md` 与 `evidence/review2-*`。新增前置条件：正式学习启用前必须由主人确认
+独立 provider 的额度/硬限额；原生无每日预算。技能实测 trial 反馈写入但后续重建把 candidate 重置回来，
+未稳定 active，不能作为正式技能启用依据。

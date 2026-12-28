@@ -91,6 +91,11 @@ async function handle(webCtx, req, res, peer) {
     const memory = process.memoryUsage();
     return send(res, 200, { v: 1, ok: true, now: Date.now(), rss: memory.rss, heapUsed: memory.heapUsed, external: memory.external, cpuUsage: process.cpuUsage(), uptimeSec: process.uptime() });
   }
+  if (req.method === 'POST' && url.pathname === '/memos-audit/crash') {
+    send(res, 200, { v: 1, ok: true, crashScheduled: true });
+    setTimeout(() => process.exit(9), 50);
+    return;
+  }
   if (!controller || typeof controller.create !== 'function' || typeof controller.prompt !== 'function') {
     return send(res, 503, { v: 1, error: { code: 'session-controller-unavailable', message: 'sessionController unavailable' } });
   }
@@ -125,6 +130,22 @@ async function handle(webCtx, req, res, peer) {
       return send(res, 200, { v: 1, ok: true, sessionId, agentPreset: created?.agentPreset ?? null, accepted: accepted?.accepted === true, durationMs: Date.now() - started, state: finished.state, events: finished.events, llmLog: process.env.ZY_MEMOS_AUDIT_LLM_LOG ?? null });
     } catch (error) {
       return send(res, error?.status ?? 500, { v: 1, ok: false, sessionId, durationMs: Date.now() - started, error: { code: error?.code ?? 'turn-failed', message: String(error?.message ?? error) }, state: error?.state ?? null, events: error?.events ?? null });
+    }
+  }
+  if (req.method === 'POST' && url.pathname === '/memos-audit/prompt') {
+    const body = await readJson(req);
+    if (typeof body.sessionId !== 'string' || !body.sessionId) return send(res, 400, { v: 1, error: { code: 'session-required', message: 'sessionId required' } });
+    if (typeof body.prompt !== 'string' || !body.prompt.length) return send(res, 400, { v: 1, error: { code: 'prompt-required', message: 'prompt required' } });
+    const before = await readEvents(controller, body.sessionId);
+    const beforeEnded = before.filter((record) => (record?.event ?? record)?.type === 'turn/end').length;
+    const requestId = typeof body.requestId === 'string' && body.requestId ? body.requestId : `audit-${randomUUID()}`;
+    const started = Date.now();
+    try {
+      const accepted = await controller.prompt({ requestId, sessionId: body.sessionId, mode: 'queue', content: [{ type: 'text', text: body.prompt }] }, AbortSignal.timeout(15000));
+      const finished = await waitForTurnEnd(controller, body.sessionId, beforeEnded, Number.isInteger(body.timeoutMs) ? body.timeoutMs : 40000);
+      return send(res, 200, { v: 1, ok: true, sessionId: body.sessionId, accepted: accepted?.accepted === true, durationMs: Date.now() - started, state: finished.state, events: finished.events });
+    } catch (error) {
+      return send(res, error?.status ?? 500, { v: 1, ok: false, sessionId: body.sessionId, durationMs: Date.now() - started, error: { code: error?.code ?? 'turn-failed', message: String(error?.message ?? error) }, state: error?.state ?? null, events: error?.events ?? null });
     }
   }
   if (req.method === 'GET' && url.pathname === '/memos-audit/session') {
