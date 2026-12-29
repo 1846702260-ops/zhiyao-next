@@ -92,7 +92,7 @@ class DrawerConversationList extends ConsumerWidget {
       return Consumer(
         key: ValueKey('session-${rowId(id)}'),
         builder: (context, ref, _) {
-          final origin = resolveWorkSessionOrigin(s, ref.watch(workSessionOriginsProvider));
+          final source = drawerWorkSource(s, ref.watch(workSessionOriginsProvider));
           return SessionTile(
             title: title,
             running: s.running,
@@ -103,7 +103,7 @@ class DrawerConversationList extends ConsumerWidget {
             indent: inFolder ? SessionTile.folderIndent : 0,
             selecting: selecting,
             selected: ref.watch(drawerSelectionProvider.select((s) => s?.contains(id) ?? false)),
-            source: origin.source,
+            source: source,
             onTap: selecting ? () => selectionNotifier.toggle(id) : () => onOpen(id),
             onLongPress: readOnly
                 ? null
