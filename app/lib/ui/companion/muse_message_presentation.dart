@@ -156,7 +156,9 @@ MuseLiveHint? museLiveHint(
     if (seq != null && seq < turn.startSeq) break;
     if (activity == MuseReplyActivity.processing && row is ToolChatItem) {
       if (seq == null && (row.draftTurn != turn.turn ||
-          (row.draftStartedAfterSeq ?? -1) < turn.startSeq)) continue;
+          (row.draftStartedAfterSeq ?? -1) < turn.startSeq)) {
+        continue;
+      }
       if (row.status == ToolStatus.streaming) return MuseLiveHint.preparingTool;
       if (row.status == ToolStatus.running) return _toolHint(row.name);
     }
