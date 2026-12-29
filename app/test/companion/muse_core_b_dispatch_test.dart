@@ -22,6 +22,7 @@ import 'package:dsh_app/ui/companion/muse_message.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/companion/muse_message_presentation.dart';
 import 'package:dsh_app/ui/companion/muse_main_chat_api.dart';
+import 'package:dsh_app/ui/companion/muse_send_journal.dart';
 import 'package:flutter/rendering.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -472,6 +473,31 @@ void main() {
     await _settle(tester);
     expect(sender.ids.length,3);
     expect(sender.ids.last,isNot(sender.ids.first));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('cold start only retries the explicit persisted intent with identical payload', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final id=newMuseSendId();
+    final journal=MuseSendJournal(_hostKey,'synthetic-owner',_chatSession);
+    await journal.record(MuseUnconfirmedSend(id:id,digest:museSendDigest('old body',[]),hasAttachments:false));
+    final route=_CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']..mainPointer=pointer();
+    final sender=_IntentSender();
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    final retry=find.text('上次发送待确认 · 重试原消息');
+    expect(retry,findsOneWidget);
+    expect(sender.ids,isEmpty);
+    await tester.enterText(find.byType(TextField),'different body');
+    await tester.tap(retry);
+    await _settle(tester);
+    expect(sender.ids,isEmpty);
+    await tester.enterText(find.byType(TextField),'old body');
+    await tester.tap(retry);
+    await _settle(tester);
+    expect(sender.ids,[id]);
+    expect(await journal.read(),isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
