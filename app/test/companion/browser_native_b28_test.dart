@@ -231,7 +231,9 @@ void main() {
           while (DateTime.now().isBefore(deadline)) {
             await t.pump(const Duration(milliseconds: 100));
             final actual = (await api.get(taskId)).browser;
-            if (actual.id == browserId && actual.frameAcked) {
+            final paint = find.byKey(const ValueKey('browser-native-paint-receipt')).evaluate();
+            final localAck = paint.any((e) => (e.widget as Semantics).properties.label == 'confirmed-native-frame');
+            if (actual.id == browserId && actual.frameAcked && localAck) {
               debugPrint('B29 PASS real viewer frame acknowledged: $label epoch=${actual.epoch}');
               return;
             }

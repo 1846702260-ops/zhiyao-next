@@ -817,7 +817,11 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
                         // Native framebuffer dimensions belong to actual Host. noVNC
                         // scales its complete canvas and preserves coordinate mapping;
                         // rotating the phone or keyboard never changes the website UA.
-                        WebViewWidget(key: const ValueKey('browser-native-webview'), controller: web),
+                        Semantics(
+                          key: const ValueKey('browser-native-paint-receipt'),
+                          label: _frameAcknowledged ? 'confirmed-native-frame' : (ready ? 'local-native-frame' : 'waiting-native-frame'),
+                          child: WebViewWidget(key: const ValueKey('browser-native-webview'), controller: web),
+                        ),
                         if (!ready || background)
                           ColoredBox(
                             color: Theme.of(context).scaffoldBackgroundColor,
