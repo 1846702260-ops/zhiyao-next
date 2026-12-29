@@ -104,10 +104,12 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       // Wait for the receipt frame. If this page or Host left while the
       // request finished, retaining the key is safer than losing the receipt.
       await WidgetsBinding.instance.endOfFrame;
-      if (!owns() ||
+      if (!mounted ||
+          !owns() ||
           !TickerMode.valuesOf(context).enabled ||
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused)
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
         return;
+      }
       final acknowledged = await actions.acknowledgeGoalCreate(
         host: host,
         title: title,
@@ -176,8 +178,9 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
     if (!mounted ||
         confirmed != true ||
         host != ref.read(activeHostProvider) ||
-        !identical(api, ref.read(zyLifeApiProvider)))
+        !identical(api, ref.read(zyLifeApiProvider))) {
       return;
+    }
     await _autonomyAction(goal, 'enable', autoComplete: autoComplete);
   }
 
@@ -207,8 +210,12 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
         ],
       ),
     );
-    if (!mounted || ok != true || host != ref.read(activeHostProvider) || !identical(api, ref.read(zyLifeApiProvider)))
+    if (!mounted ||
+        ok != true ||
+        host != ref.read(activeHostProvider) ||
+        !identical(api, ref.read(zyLifeApiProvider))) {
       return;
+    }
     await _autonomyAction(goal, 'revoke');
   }
 
@@ -227,10 +234,10 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
             autoComplete: autoComplete,
             expectedPolicyVersion: goal.autonomyPolicyVersion,
           );
-      if (!owns()) return;
+      if (!mounted || !owns()) return;
       if (goal.followup != null && confirmed.followup == null) {
         await _refresh();
-        if (!owns()) return;
+        if (!mounted || !owns()) return;
       }
       showZySnack(context, switch (action) {
         'enable' => l.zyGoalAutonomyEnabled,
@@ -240,7 +247,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
         _ => l.zyGoalAutonomyUpdated,
       });
     } catch (error) {
-      if (!owns()) return;
+      if (!mounted || !owns()) return;
       showZySnack(context, l.zyActionFailed(zyActionErrorMessage(context, error)));
     } finally {
       if (owns()) setState(() => _busy.remove(goal.id));
@@ -588,7 +595,19 @@ class _GoalFollowupDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n, f = goal.followup;
-    if (f == null || f.state == 'manual' || f.state == 'completed') return const SizedBox.shrink();
+    if (f == null) {
+      final t = goal.autonomyNextEvaluateAt;
+      if (!goal.autonomyEnabled || t == null) return const SizedBox.shrink();
+      final local = t.toLocal(), m = MaterialLocalizations.of(context);
+      return Padding(
+        padding: const EdgeInsets.only(top: 5),
+        child: Text(
+          '${l.zyGoalFollowupNextCheck} ${m.formatShortDate(local)} ${m.formatTimeOfDay(TimeOfDay.fromDateTime(local))} · ${l.zyGoalFollowupLegacy}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      );
+    }
+    if (f.state == 'manual' || f.state == 'completed') return const SizedBox.shrink();
     final reason = _followupReason(l, f.reason);
     final tone = switch (f.state) {
       'blocked' || 'disabled' || 'paused' => ChatStatusTone.warning,
@@ -609,7 +628,7 @@ class _GoalFollowupDetails extends StatelessWidget {
       _ => null,
     };
     final lines = [
-      if (reason != null) reason,
+      ?reason,
       if (f.nextEvaluateAt != null) '${l.zyGoalFollowupNextCheck} ${date(f.nextEvaluateAt!)}',
       if (f.nextSchedulerAt != null && f.nextEvaluateAt == null)
         '${l.zyGoalFollowupSchedulerCheck} ${date(f.nextSchedulerAt!)}',

@@ -1,6 +1,8 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 
+import '../../common/chat_status_palette.dart';
+
 /// The reason is produced by the native owner-memory tool for one immutable
 /// target and version. No parsing, synthesized preview, or model-provided args.
 class OwnerMemoryApprovalCard extends StatefulWidget {
@@ -75,13 +77,13 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final amber = dark ? const Color(0xffffc77c) : const Color(0xff854b00);
-    final green = dark ? const Color(0xff98dfac) : const Color(0xff216833);
+    final amber = chatStatusPalette(context, ChatStatusTone.warning).accent;
+    final green = chatStatusPalette(context, ChatStatusTone.success).accent;
+    final red = chatStatusPalette(context, ChatStatusTone.failure).accent;
     final reason = widget.request.reason;
     final enabled = !busy && sent == null && failure == null && reason != null && reason.trim().isNotEmpty;
     final tone = failure != null || sent == ApprovalDecision.reject
-        ? colors.error
+        ? red
         : sent == null
         ? amber
         : green;
@@ -142,7 +144,7 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   say('删除后无法撤销。', 'Deletion cannot be undone.'),
-                  style: theme.textTheme.labelMedium?.copyWith(color: colors.error, fontWeight: FontWeight.w600),
+                  style: theme.textTheme.labelMedium?.copyWith(color: red, fontWeight: FontWeight.w600),
                 ),
               ),
               if (failure != null || sent != null)
@@ -164,7 +166,7 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
                     TextButton.icon(
                       key: const ValueKey('memory-forget-deny'),
                       onPressed: enabled ? () => decide(ApprovalDecision.reject) : null,
-                      style: TextButton.styleFrom(foregroundColor: colors.error),
+                      style: TextButton.styleFrom(foregroundColor: red),
                       icon: const Icon(Icons.close, size: 17),
                       label: Text(say('拒绝', 'Deny')),
                     ),
