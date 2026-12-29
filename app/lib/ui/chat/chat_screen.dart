@@ -2305,6 +2305,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       ),
                   ],
                 ),
+                // Keep the header pet perch clear; this is an unmeasured overlay
+                // above the whole composer deck and its slash/mention palette.
+                floatingHint: sessionId == null ? null : PetAvoid(
+                  child: SessionSyncHint(
+                    key: ValueKey(('work-sync', host, sessionId)),
+                    phase: syncPhase,
+                    reason: chat?.syncError,
+                    onRetry: connected && !(chat?.resyncing ?? false)
+                        ? () {
+                            if (ref.read(activeHostProvider) == host &&
+                                ref.read(currentSessionProvider) == sessionId) {
+                              unawaited(ref.read(chatProvider(sessionId).notifier).resync());
+                            }
+                          }
+                        : null,
+                  ),
+                ),
                 header: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -2319,22 +2336,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           ),
                         ChatHeader(
                                 workPage: true,
-                                // Work's title slot is already reserved in
-                                // the fixed-height native header. Never cover a
-                                // message or change composer/history geometry.
-                                workSyncHint: sessionId == null ? null : SessionSyncHint(
-                                  key: ValueKey(('work-sync', host, sessionId)),
-                                  phase: syncPhase,
-                                  reason: chat?.syncError,
-                                  onRetry: connected && !(chat?.resyncing ?? false)
-                                      ? () {
-                                          if (ref.read(activeHostProvider) == host &&
-                                              ref.read(currentSessionProvider) == sessionId) {
-                                            unawaited(ref.read(chatProvider(sessionId).notifier).resync());
-                                          }
-                                        }
-                                      : null,
-                                ),
                                 scrolledUnder: null,
                                 title: title,
                                 status: status,
