@@ -74,10 +74,29 @@ void main(){
     }
     Iterable<ArtifactTile> tiles()=>find.byType(ArtifactTile).evaluate().map((e)=>e.widget as ArtifactTile);
     bool has(Map x)=>tiles().any((w)=>w.sessionId==x['sessionId']&&w.artifact.name==x['name']);
+    Future<void> bringIntoView(Map x) async {
+      final deadline=DateTime.now().add(const Duration(seconds:45));
+      double offset=0;
+      while(DateTime.now().isBefore(deadline)) {
+        await t.pump(const Duration(milliseconds:100));
+        if(has(x)) return;
+        final scrolls=find.byType(Scrollable).evaluate()
+          .map((e)=>(e as StatefulElement).state).whereType<ScrollableState>()
+          .where((s)=> s.position.hasContentDimensions && s.position.axisDirection==AxisDirection.up);
+        if(scrolls.isNotEmpty) {
+          final pos=scrolls.first.position;
+          offset=offset>=pos.maxScrollExtent ? 0 : (offset+280).clamp(0.0,pos.maxScrollExtent).toDouble();
+          pos.jumpTo(offset);
+        }
+        await Future<void>.delayed(const Duration(milliseconds:100));
+      }
+      fail('Missing authentic file entry: ${x['name']}');
+    }
     Future<void> showFiles() async{
       await t.pumpWidget(page(client));
-      await _wait(t,()=>expected.every(has),'each actual native file in Chronological Chat');
+      await _wait(t,()=>tiles().isNotEmpty,'actual native file in Chronological Chat');
       for(final x in expected){
+        await bringIntoView(x);
         final got=tiles().where((w)=>w.sessionId==x['sessionId']&&w.artifact.name==x['name']);
         expect(got,hasLength(1),reason:'Native file must not duplicate or attach another session');
         final a=got.single;
@@ -94,6 +113,7 @@ void main(){
       else{expect(pointer.sessionId,chat);}
       await showFiles();
       final png=expected.firstWhere((x)=>(x['name'] as String).toLowerCase().endsWith('.png'));
+      await bringIntoView(png);
       final tile=find.byWidgetPredicate((w)=>w is ArtifactTile&&w.sessionId==png['sessionId']&&w.artifact.name==png['name']);
       await t.ensureVisible(tile);await t.pump();await t.tap(tile);
       await _wait(t,()=>find.byType(ArtifactPreviewPage).evaluate().isNotEmpty,'opened actual image preview');
