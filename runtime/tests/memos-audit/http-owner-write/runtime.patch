@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/dist/server/owner-write-gate.js
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,58 @@
 +// Native DSH/MemOS viewer boundary. All grant material is ephemeral and private
 +// to this Node process. Nothing is persisted, logged, given to a browser, or
 +// accepted from a query string. Other MemOS adapters use their own policy.
@@ -44,7 +44,10 @@
 +  const host=req.socket?.localAddress;
 +  const base=keyFor('http://'+(host==='::1'?'[::1]':host)+':'+req.socket?.localPort);
 +  if(base&&map().get(base)?.consume(req,method,path))return true;
-+  if(path==='/api/v1/owner-memory/forgotten')return false;
++  // A bundle now contains other scopes and the provenance exclusion list.
++  // No front-end session is an authority to export the raw native database;
++  // owner backup already filters its results and reads only verified exclusions.
++  if(path==='/api/v1/owner-memory/forgotten'||path==='/api/v1/export')return false;
 +  if(['GET','HEAD','OPTIONS'].includes(method))return true;
 +  // This read-only POST is also used by authenticated Chat; it does not mutate
 +  // a trace. Login itself still verifies the pre-existing viewer password.

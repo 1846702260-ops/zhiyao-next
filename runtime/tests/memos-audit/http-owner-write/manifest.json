@@ -4,7 +4,7 @@
     {
       "path": "dist/server/owner-write-gate.js",
       "beforeSha256": null,
-      "afterSha256": "c57cb9f7e79b70ab31998b694b1a6f06bcf213883a1538f795726618d24f2d44"
+      "afterSha256": "21be51d0653c4dbec32aee0e735cc576af202d6b046f93463a62d422cb7810ce"
     },
     {
       "path": "dist/server/routes/auth.js",

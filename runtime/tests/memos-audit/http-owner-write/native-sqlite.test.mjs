@@ -67,6 +67,7 @@ test('isolated native SQLite writer, HTTP authorization, owner-forget tombstone 
        assert.ok(audit.includes('memory.delete'));assert.equal(audit.includes(quote),false);
     }finally{await new Promise(ok=>server.close(ok));}
     assert.equal((await admin.get(api)).status,404);
+    assert.equal((await fetch(host.url+'/api/v1/export')).status,403);
     const backup=await admin.get('/api/v1/owner-memory/forgotten');
     assert.equal(backup.status,200);assert.equal(backup.data.tombstones.some(x=>x.target_id===saved.id),true);
     assert.equal(backup.data.tombstones.some(x=>Object.values(x).includes(quote)),false);
