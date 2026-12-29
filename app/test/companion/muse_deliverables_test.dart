@@ -52,7 +52,7 @@ void main() {
     expect(result['a:a20']!.map((x)=>x.session), ['w1','w2']);
   });
   test('durable model delivery from deep history uses exact natural message seq', () {
-    final e=SessionLogEvent.fromJson({'seq':40,'time':now.toIso8601String(),
+    final e=SessionLogEvent.fromJson({'seq':40,'time':now.millisecondsSinceEpoch,
       'type':'plugin:dsh-go-bridge/task-receipt','data':{
         'taskId':'muse-old','requestId':'native-request','chatSessionId':'chat',
         'reviewId':'rcpt-muse-old','reviewMode':'model','originChatMessageId':'owner1',
