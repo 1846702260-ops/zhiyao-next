@@ -70,7 +70,7 @@ class BrowserState {
     'stopped': '已停止',
     'failed': '浏览中断',
   };
-  String get label => names[state]!;
+  String get label => readOnly && active ? '已结束 · 暂时可观看' : names[state]!;
   bool get active => const {'agent', 'human', 'waiting_user'}.contains(state);
   static BrowserState? parse(Object? raw, String task) {
     if (raw is! Map ||
@@ -184,7 +184,8 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
     'desktop' => tr('电脑', 'Desktop'),
     _ => tr('自动', 'Auto'),
   };
-  String get translatedState => switch (view.state) {
+  String get translatedState => view.readOnly && view.active
+    ? tr('已结束 · 暂时可观看', 'Completed · temporarily viewable') : switch (view.state) {
     'starting' => tr('正在启动', 'Starting'),
     'agent' => tr('正在浏览', 'Browsing'),
     'waiting_user' => tr('等待你接管', 'Waiting for you'),

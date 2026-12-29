@@ -6,16 +6,22 @@ import '../../companion/companion_reply.dart';
 import 'muse_tasks.dart';
 
 class MuseReceiptFallback {
-  const MuseReceiptFallback(this.taskId, this.seq, this.workSessionId, this.receipt, {this.time});
+  const MuseReceiptFallback(this.taskId, this.seq, this.workSessionId, this.receipt, {this.time, this.nativeReport});
   final String taskId;
   final int seq;
   final String workSessionId;
   final MuseTaskReceipt receipt;
+  final String? nativeReport;
 
   /// Only the timestamp of the committed Chat event, never a task poll time.
   final DateTime? time;
 
   String text({required bool english}) {
+    final native = nativeReport;
+    if (!english && native != null && native.trim().isNotEmpty) {
+      final clean = companionWithoutMarks(native).trim();
+      if (clean.isNotEmpty) return '$clean\n（原生执行回报，未作额外模型复核）';
+    }
     final verified = receipt.state == 'verified' && receipt.verified && !receipt.needsConclusion;
     final prefix = switch (receipt.state) {
       'failed' || 'incomplete' => english ? 'Work did not finish successfully.' : '这项工作没有顺利完成。',
@@ -51,7 +57,7 @@ List<MuseReceiptFallback> projectMuseReceipts({
           task.deliveredMessageId != null)
         task.taskId,
   };
-  void add(String id, int seq, MuseTaskReceipt receipt, {DateTime? time}) {
+  void add(String id, int seq, MuseTaskReceipt receipt, {DateTime? time,String? nativeReport}) {
     if (seq < 0 ||
         deliveredModels.contains(id) ||
         foreignIds.contains(id) ||
@@ -69,7 +75,7 @@ List<MuseReceiptFallback> projectMuseReceipts({
       return;
     }
     if ((byTask[id]?.seq ?? -1) >= seq) return;
-    byTask[id] = MuseReceiptFallback(id, seq, work, receipt, time: time);
+    byTask[id] = MuseReceiptFallback(id, seq, work, receipt, time: time,nativeReport:nativeReport);
   }
 
   // Prefer the actual committed event, including receipts older than the
@@ -91,7 +97,11 @@ List<MuseReceiptFallback> projectMuseReceipts({
       continue;
     }
     final receipt = parseTaskReceiptEvent(data, eventSeq: event.seq);
-    if (receipt != null) add(id, event.seq, receipt, time: event.time);
+    if (receipt != null) {
+      final raw = data['reportText'];
+      add(id, event.seq, receipt, time: event.time,
+        nativeReport: raw is String && raw.length <= 4000 ? raw : null);
+    }
   }
 
   // Confirmed native delivery can arrive through the task projection just

@@ -389,7 +389,7 @@ class ArtifactThumb extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final image = artifact.kind == ArtifactKind.image
+    final image = artifact.kind == ArtifactKind.image && artifact.presentedBytes == null
         ? artifact.snapshotImage
               ? ref.watch(turnArtifactThumbnailProvider((sessionId, artifact.path, artifact.turn))).value
               : ref.watch(artifactThumbnailProvider((sessionId, artifact.path))).value

@@ -213,7 +213,7 @@ class Artifact {
   final String? presentedSha256;
   final int? presentedBytes;
 
-  Artifact withImageSnapshot() => kind != ArtifactKind.image || snapshotImage
+  Artifact withImageSnapshot() => kind != ArtifactKind.image || snapshotImage || presentedBytes != null
       ? this
       : Artifact(
           path: path,
