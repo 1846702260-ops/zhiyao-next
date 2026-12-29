@@ -30,13 +30,13 @@ class _Workspaces extends WorkspacesController {
   WorkspacesState build() => const WorkspacesState(status: WorkspacesStatus.ready);
 }
 
-SessionSummary _session(String id, String title, {bool running = false}) => SessionSummary(
+SessionSummary _session(String id, String title, {bool running = false, String? hostSource}) => SessionSummary(
   sessionId: id,
   updatedAt: DateTime(2026, 1, 2, 0, id.codeUnitAt(1)),
   running: running,
   blank: false,
   agentAvailable: false,
-  projections: SessionProjections(1, {'title': title}),
+  projections: SessionProjections(1, {'title': title, if (hostSource != null) 'workSource': hostSource}),
 );
 
 Future<ProviderContainer> _pump(
@@ -94,6 +94,18 @@ Future<ProviderContainer> _pump(
 Finder _row(String id) => find.byKey(ValueKey('session-$id'));
 
 void main() {
+  test('explicit owner evidence wins drawer visibility on either source conflict', () {
+    final nativeOwner = _session('s1','same', hostSource: 'owner');
+    final nativeAuto = _session('s2','same', hostSource: 'zhiyao');
+    final unknown = _session('s3','知遥交办');
+    const autoMark = WorkSessionOrigin(source: WorkSessionSource.zhiyao);
+    const ownerMark = WorkSessionOrigin(source: WorkSessionSource.owner);
+    expect(drawerWorkSource(nativeOwner, {'s1':autoMark}), WorkSessionSource.owner);
+    expect(drawerWorkSource(nativeAuto, {'s2':ownerMark}), WorkSessionSource.owner);
+    expect(drawerWorkVisible(drawerWorkSource(nativeAuto, {})), isFalse);
+    expect(drawerWorkVisible(drawerWorkSource(unknown, {})), isTrue);
+  });
+
   testWidgets('manual and unknown share drawer; proven assigned tasks remain in PetHub', (tester) async {
     final container = await _pump(
       tester,

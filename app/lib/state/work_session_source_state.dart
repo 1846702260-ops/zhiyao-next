@@ -104,6 +104,16 @@ WorkSessionOrigin resolveWorkSessionOrigin(
   );
 }
 
+/// Conflicting source evidence must not hide potentially owner-created Work.
+WorkSessionSource drawerWorkSource(SessionSummary session, Map<String, WorkSessionOrigin> local) {
+  final native = WorkSessionOrigin.fromNativeSession(session).source;
+  final stored = local[session.sessionId]?.source;
+  if (native == WorkSessionSource.owner || stored == WorkSessionSource.owner) {
+    return WorkSessionSource.owner;
+  }
+  return resolveWorkSessionOrigin(session, local).source;
+}
+
 /// The drawer is a presentation surface for manual and unknown sessions.
 /// Proven automatically created Work stays available in the owner PetHub.
 bool drawerWorkVisible(WorkSessionSource source) =>

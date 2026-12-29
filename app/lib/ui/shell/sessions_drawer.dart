@@ -639,7 +639,7 @@ class DrawerSessionList extends ConsumerWidget {
     final showBots = scope.bots.isNotEmpty || (workspace == null && botReady);
     final origins = ref.watch(workSessionOriginsProvider);
     final visibleSessions = scope.sessions.where(
-      (s) => drawerWorkVisible(resolveWorkSessionOrigin(s, origins).source),
+      (s) => drawerWorkVisible(drawerWorkSource(s, origins)),
     );
     if (visibleSessions.isEmpty && !showBots && ref.watch(drawerViewProvider).folders.isEmpty) {
       if (scope.readOnly) return _Centered(child: Text(readListStatusText(scope.status)));

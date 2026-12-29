@@ -53,7 +53,7 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
     final scope = ref.watch(drawerScopeProvider);
     final origins = ref.watch(workSessionOriginsProvider);
     final visibleSessions = scope?.sessions.where(
-      (s) => drawerWorkVisible(resolveWorkSessionOrigin(s, origins).source),
+      (s) => drawerWorkVisible(drawerWorkSource(s, origins)),
     );
     if (scope == null ||
         (visibleSessions!.isEmpty && filter == DrawerFilter.all && sourceFilter == WorkSessionSourceFilter.all)) {

@@ -496,7 +496,7 @@ class _SearchBody extends ConsumerWidget {
           );
     final origins = ref.watch(workSessionOriginsProvider);
     bool visible(SessionSearchResult r) =>
-        drawerWorkVisible(resolveWorkSessionOrigin(r.session, origins).source);
+        drawerWorkVisible(drawerWorkSource(r.session, origins));
     final results = SessionSearchResults(
       terms: unfiltered.terms,
       active: unfiltered.active.where(visible).toList(),
