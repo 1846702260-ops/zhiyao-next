@@ -73,6 +73,13 @@ if(process.env.MUSE_BROWSER_TEST==='1'){
 }
 const live=process.env.ZY_PUBLIC_VIEW==='1' ? await (await import('./public-view.mjs')).liveViewer(repoRoot) : null;
 if(live)shared+=live.plugin;
+// Optional actual Flutter dashboard test, with real native task/schedule/approval
+// endpoints. The admin plugin's memory route is tested separately against the
+// isolated real MemOS viewer; no external service or production host is used.
+if(process.env.PET_HUB_FLUTTER){
+  shared+='    - id: pet-hub-admin-test\n      name: '+join(repoRoot,'runtime/plugins/zy-host-admin/lib/index.js')+
+    '\n      config: {memosUrl: "http://127.0.0.1:1"}\n';
+}
 const overlay = `- insert:\n    - id: dsh-go-bridge\n      name: ${join(bridgeDir, 'lib', 'index.js')}\n      config:\n        appExecHosts: true\n${shared}`;
 const overlayPath = join(workRoot, 'overlay.yml');
 const newApi=process.env.DSH_WEB_FETCH_PROVIDER==='deepseek-fetch-api';
@@ -604,6 +611,30 @@ try {
   const missing = await api.get(`${TASKS}/muse-0000000000000000000000`);
   check('不存在的任务 → 404 muse/task-not-found', missing.status === 404 && missing.body.error?.code === 'muse/task-not-found', missing.status);
 
+  if(process.env.PET_HUB_FLUTTER){
+    // Independent approval probes, separate from task B which must remain
+    // pending for the existing restart acceptance.
+    const approvals=[];
+    for(let i=0;i<2;i++){
+      const made=await api.post(TASKS,{v:1,requestId:'pet-hub-approval-'+i,
+        chat:{sessionId:'pet-hub-chat-fixture'},goal:'审批探针：隔离授权验证 '+i});
+      check('pet hub approval submitted '+i,made.status===201);
+      const waiting=await pollTask(api,made.body.task.taskId,t=>t.status==='waiting_approval');
+      approvals.push(waiting.task.work.sessionId);
+    }
+    const manual=await api.rpc('session/create',{request:{agentPreset:'standard',cwd:workRoot}});
+    const schedule=await api.rpc('schedule/create',{request:{title:'Pet Hub synthetic reminder',prompt:'Never triggered by this test',
+      timing:{kind:'after',after_seconds:86400},target:{kind:'session',sessionId:manual.sessionId}}});
+    check('pet hub native schedule created',typeof schedule.id==='string');
+    const ui=spawn(process.env.PET_HUB_FLUTTER,['test','--no-pub','-j','1','test/pets/pet_hub_test.dart'],{
+      cwd:join(repoRoot,'app'),env:{...process.env,PET_HUB_TEST_MODE:'tasks',PET_HUB_LAUNCH_URL:host.url,
+        PET_HUB_FIXTURE_JSON:JSON.stringify({taskId:taskA.taskId,manualId:manual.sessionId,
+          scheduleId:schedule.id,approvalSessions:approvals})},stdio:'inherit',
+    });
+    const exit=await new Promise(resolve=>ui.on('exit',resolve));
+    check('actual Flutter PetHub native task/approval/schedule flows',exit===0,{exit});
+  }
+
   // ---- E. 宿主停机：接口不可达（诚实显示未连接），重启后冷读 ----
   const downUrl = host.url;
   await stopHost(host);
@@ -632,7 +663,7 @@ try {
   const indexPath = join(dshHome, 'dsh-go', 'muse-tasks.json');
   const indexStat = await (await import('node:fs/promises')).stat(indexPath);
   const indexDoc = JSON.parse(await readFile(indexPath, 'utf8'));
-  check('本机任务索引文件 0600 且只含极小字段', (indexStat.mode & 0o777) === 0o600 && indexDoc.v === 1 && Array.isArray(indexDoc.tasks) && indexDoc.tasks.length === 3 && Object.keys(indexDoc.tasks[0]).sort().join(',') === 'anchorSeq,chat,createdAtMs,goal,key,lastError,lastOutcome,lastStatus,phase,requestId,taskId,title,updatedAtMs,work', { bytes: indexStat.size, tasks: indexDoc.tasks.length });
+  check('本机任务索引文件 0600 且只含极小字段', (indexStat.mode & 0o777) === 0o600 && indexDoc.v === 1 && Array.isArray(indexDoc.tasks) && indexDoc.tasks.length === (process.env.PET_HUB_FLUTTER ? 5 : 3) && Object.keys(indexDoc.tasks[0]).sort().join(',') === 'anchorSeq,chat,createdAtMs,goal,key,lastError,lastOutcome,lastStatus,phase,requestId,taskId,title,updatedAtMs,work', { bytes: indexStat.size, tasks: indexDoc.tasks.length });
   evidence.index = { path: 'DSH_HOME/dsh-go/muse-tasks.json', bytes: indexStat.size, mode: '0600', tasks: indexDoc.tasks.length };
 
   }

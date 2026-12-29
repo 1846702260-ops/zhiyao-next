@@ -717,6 +717,32 @@ Future<List<MuseTask>> listMuseTasks(
   return tasks;
 }
 
+/// Owner's aggregate activity index. Unlike [listMuseTasks], this is not
+/// scoped to one Chat nor to a local drawer/workspace. Only the authenticated
+/// Host supplies records; missing/invalid responses never become an empty list.
+Future<List<MuseTask>> listOwnerMuseTasks(DshClient client) async {
+  final response = await _connection(client).getBounded(
+    '/dsh-go/v1/muse/tasks',
+    query: {'limit': '50'},
+    maxBytes: 2 * 1024 * 1024,
+    autoUncompress: true,
+    timeout: const Duration(seconds: 20),
+  );
+  if (response.statusCode != 200) throw StateError('owner tasks unavailable');
+  final data = jsonDecode(utf8.decode(response.body));
+  if (data is! Map || data['v'] != 1 || data['tasks'] is! List) {
+    throw const FormatException('bad owner task index');
+  }
+  final seen = <String>{};
+  return [
+    for (final item in data['tasks'] as List)
+      if (item is Map)
+        _task(Map<String, dynamic>.from(item))
+      else
+        throw const FormatException('invalid owner task'),
+  ].where((task) => seen.add(task.taskId)).toList(growable: false);
+}
+
 /// Build the idempotency key for one confirmed Chat work offer. The caller
 /// persists it and MUST reuse it on every retry of that same confirmation.
 String newMuseRequestId() {

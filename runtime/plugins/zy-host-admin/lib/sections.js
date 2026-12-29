@@ -731,7 +731,31 @@ export function publicTrace(trace) {
   };
 }
 
+// Only the active runtime persona is projected. Do not include injected
+// system-prompt text, model instructions, or a fabricated owner approval.
+export function activePersonaView(webCtx) {
+  try {
+    const persona = webCtx.get?.('dshGoPersona');
+    if (!persona || typeof persona.id !== 'string' || typeof persona.name !== 'string') return null;
+    return {
+      id: truncate(persona.id, 120), version: truncate(String(persona.version ?? ''), 80),
+      name: truncate(persona.name, 100),
+      identity: typeof persona.identity === 'string' ? truncate(persona.identity, 8000) : null,
+      responsibilities: Array.isArray(persona.responsibilities)
+        ? persona.responsibilities.filter(x => typeof x === 'string').slice(0, 30).map(x => truncate(x, 500))
+        : null,
+      confirmation: ['owner-confirmed', 'source-pending'].includes(persona.approvalStatus) ? persona.approvalStatus : 'not-provided-by-runtime',
+    };
+  } catch { return null; }
+}
+
 export async function buildMemory(ctx, url) {
+  if (url.searchParams.get('identity') === '1') {
+    const persona = activePersonaView(ctx.webCtx);
+    return { v: 1, section: 'memory', generatedAt: iso(), status: persona ? 'ok' : 'unavailable',
+      source: 'active dshGoPersona runtime registry',
+      data: { persona }, errors: persona ? [] : [{ source: 'persona', code: 'persona-unavailable', message: '当前宿主人格不可读取' }] };
+  }
   const errors = [];
   const source = 'MemOS viewer REST（宿主侧代理，不下发任何 MemOS 凭据）';
   const countsScope = 'MemOS /api/v1/overview 全局计数；词条与操作按当前可信宿主主体过滤';

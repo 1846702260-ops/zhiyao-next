@@ -6,6 +6,7 @@ p=argparse.ArgumentParser()
 for flag in ('repo','node','dsh','plugin','dependency-root','model-cache','output','lab-parent'): p.add_argument('--'+flag,type=Path,required=True)
 p.add_argument('--keep-lab',action='store_true')
 p.add_argument('--prepare-only',action='store_true')
+p.add_argument('--pet-hub-flutter',type=Path,help='Optional actual Flutter PetHub test against this isolated native MemOS host')
 p.add_argument('--browser-script',type=Path)
 p.add_argument('--playwright',type=Path)
 p.add_argument('--chromium',type=Path)
@@ -211,6 +212,29 @@ logging:
     s,learn=learning();details['initial']={k:learn.get(k) for k in ('available','mode','provider','model','credential','hostLlmEnabled','pluginConfigAvailable','pluginConfigWritable','independentConfigured','reasons')}
     print('INITIAL '+json.dumps(details['initial']),flush=True)
     check('owner memory learning projection available and route properly verified',s==200 and learn.get('mode')=='lightweight' and learn.get('independentConfigured') is (not a.prepare_only),details['initial'])
+    if a.pet_hub_flutter:
+        # Use a native conversation turn to capture the actual MemOS trace.
+        # The independent local embedding/model fixtures remain isolated.
+        probe=request(base+'/memos-audit/session',{'preset':'standard','cwd':str(root/'workspace'),'prompt':'[[AUDIT_MAIN:PET_HUB_TRACE]] Synthetic pet hub memory fixture; owner remembers a violet kite.','timeoutMs':14000})
+        check('pet hub trace created by actual native turn',probe[0]==200 and probe[1].get('ok') is True)
+        def actual_trace():
+            s,result=request(base+'/zy-admin/api/memory?list=1&limit=30')
+            for entry in result.get('data',{}).get('entries',[]):
+                if 'PET_HUB_TRACE' in entry.get('userText',''):
+                    return entry
+            return None
+        trace=wait(actual_trace,timeout=45)
+        check('pet hub real memory subject trace read',isinstance(trace.get('id'),str))
+        # Do not print the synthetic login URL or token, even in failure logs.
+        ui=subprocess.run([str(a.pet_hub_flutter),'test','--no-pub','-j','1','test/pets/pet_hub_test.dart'],
+            cwd=repo/'app',env={**os.environ,'PET_HUB_TEST_MODE':'memory','PET_HUB_LAUNCH_URL':base+'/?token='+token,
+                'PET_HUB_MEMORY_ID':trace['id']},timeout=240)
+        check('actual Flutter PetHub MemOS update/delete flow',ui.returncode==0,{'exit':ui.returncode})
+        s,result=request(base+'/zy-admin/api/memory?detail='+trace['id'])
+        check('native MemOS trace deletion readback',s==404 and result.get('status')=='not-found')
+        _,saved_learning=learning()
+        check('native learning configuration readback: full, runtime explicitly unproven',saved_learning.get('mode')=='full' and saved_learning.get('runtimeApplied')=='not-proven-by-config-or-health')
+        raise SystemExit(0 if all(x['ok'] for x in checks) else 1)
     if not learn.get('available'):raise RuntimeError('no native learning projection')
     check('admin config excludes raw credentials or secret placeholders', 'synthetic-aux-fixture' not in json.dumps(learn) and '__memos_secret__' not in json.dumps(learn) and 'apiKey' not in learn)
     if a.prepare_only:

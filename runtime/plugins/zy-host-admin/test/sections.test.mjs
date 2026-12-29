@@ -246,3 +246,19 @@ test('handler rejects non-owner peers and cross-site/plain POSTs before actions'
     assert.ok(out.body.includes('SECTIONS'));
   }
 });
+
+test('identity projection uses active host persona only, carries explicit confirmation and never invents identity', async () => {
+  const identity = { id: 'synthetic-owner-persona', version: '1', name: 'Synthetic persona',
+    identity: 'Owner authored fixture', approvalStatus: 'source-pending', nativeChatPrefix: 'NOT_EXPOSED_PRIVATE_PLUGIN_PROMPT',
+    chatPrefix: 'NOT_EXPOSED_PLUGIN_PROMPT', apiKey: 'NOT_EXPOSED_KEY' };
+  const ctx = { webCtx: { get(key) { assert.equal(key, 'dshGoPersona'); return identity; } },
+    memos: { get() { throw Error('identity should not query memory'); } } };
+  const view = await buildMemory(ctx, new URL('http://local/zy-admin/api/memory?identity=1'));
+  assert.equal(view.status, 'ok');
+  assert.equal(view.data.persona.confirmation, 'source-pending');
+  assert.equal(view.data.persona.identity, identity.identity);
+  assert.ok(!JSON.stringify(view).includes('NOT_EXPOSED'));
+  identity.approvalStatus = 'owner-confirmed';
+  assert.equal((await buildMemory(ctx, new URL('http://local/zy-admin/api/memory?identity=1'))).data.persona.confirmation, 'owner-confirmed');
+  assert.equal((await buildMemory({ webCtx: { get() { return undefined; } } }, new URL('http://local/zy-admin/api/memory?identity=1'))).status, 'unavailable');
+});

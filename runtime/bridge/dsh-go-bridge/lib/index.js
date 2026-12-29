@@ -396,6 +396,7 @@ export function apply(ctx, config) {
       id: persona.id,
       version: persona.version,
       name: persona.name,
+      approvalStatus: persona.approval?.status ?? null,
       identity: persona.identity,
       chatPrefix: persona.chatPrefix,
       nativeChatPrefix: persona.nativeChatPrefix,
