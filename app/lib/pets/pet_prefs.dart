@@ -188,7 +188,7 @@ class PetPrefsController extends Notifier<PetPrefs> {
     workPack: 'pet.work_pack',
   );
 
-  late Future<void> _loaded;
+  Future<void>? _loaded;
   Future<void>? _ownerReady;
   Future<void> get ready async {
     await _loaded;
@@ -277,7 +277,13 @@ class PetPrefsController extends Notifier<PetPrefs> {
   }
 
   Future<void> _loadPrivateDefault(SharedPreferences prefs) async {
-    final id = await loadOwnerDefaultPet(ref.read(ownerDefaultPetBundleProvider), ref.read(petLibraryProvider), prefs);
+    final bundle = ref.read(ownerDefaultPetBundleProvider), library = ref.read(petLibraryProvider);
+    // Install both, keeping the original freely selectable. Independent
+    // markers and default precedence: 3D owner pack → original → public Spark.
+    final original = await loadOwnerDefaultPet(bundle, library, prefs);
+    final threeD = await loadOwnerDefaultPet(bundle, library, prefs,
+      assetPath: ownerDefaultPet3dAsset, markerKey: ownerDefaultPet3dInstalledKey);
+    final id = threeD ?? original;
     if (!ref.mounted || id == null) return;
     _preferredDefault = id;
     if (!state.packExplicit && ref.read(performanceDefaultsProvider).petEnabled) {

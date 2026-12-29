@@ -159,7 +159,7 @@ class PetLibrary {
     final root = await _root();
     await _tidy(root);
     final (:id, :backup) = await compute(_install, (zip.path, root.path, DateTime.now().microsecondsSinceEpoch,
-      workshop == null ? null : jsonEncode(workshop.toJson()), replaceExisting, false, null));
+      workshop == null ? null : jsonEncode(workshop.toJson()), replaceExisting, false));
     // The new one is in: the old one's folder goes when it can (else on a
     // later tidy), which is no reason to call the install failed.
     if (backup != null) await _discard(Directory(backup));
@@ -169,11 +169,11 @@ class PetLibrary {
   /// Install an owner-supplied default only if absent. Validation and existence
   /// are in the same serialized transaction: a concurrent import or an edited
   /// same-id pet is never overwritten by the bundled default.
-  Future<String> installIfAbsent(File zip, {String? previouslyInstalled}) => _exclusive(() async {
+  Future<String> installIfAbsent(File zip) => _exclusive(() async {
     final root = await _root();
     await _tidy(root);
     final (:id, :backup) = await compute(_install, (zip.path, root.path,
-      DateTime.now().microsecondsSinceEpoch, null, false, true, previouslyInstalled));
+      DateTime.now().microsecondsSinceEpoch, null, false, true));
     assert(backup == null);
     return id;
   });
@@ -404,8 +404,8 @@ PetImportException _importProblem(PetValidationException error) {
   return PetImportException(PetImportProblem.notAZip, detail);
 }
 
-Future<({String id, String? backup})> _install((String, String, int, String?, bool, bool, String?) args) async {
-  final (zipPath, rootPath, stamp, receiptJson, replaceExisting, keepExisting, previouslyInstalled) = args;
+Future<({String id, String? backup})> _install((String, String, int, String?, bool, bool) args) async {
+  final (zipPath, rootPath, stamp, receiptJson, replaceExisting, keepExisting) = args;
   final staging = Directory('$rootPath/.staging-$stamp');
   try {
     final archive = PetArchive.read(await _readArchive(File(zipPath)));
@@ -426,8 +426,7 @@ Future<({String id, String? backup})> _install((String, String, int, String?, bo
 
     // Written aside, then swapped in, so a pet is never half there.
     final id = userPetIdFor(pack.id);
-    if (keepExisting && (previouslyInstalled == id ||
-        await FileSystemEntity.type('$rootPath/$id', followLinks: false) != FileSystemEntityType.notFound)) {
+    if (keepExisting && await FileSystemEntity.type('$rootPath/$id', followLinks: false) != FileSystemEntityType.notFound) {
       return (id: id, backup: null);
     }
     await staging.create(recursive: true);

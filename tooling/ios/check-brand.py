@@ -258,6 +258,10 @@ def main():
     check("公开源码仅包含主人默认宠物占位（真实素材仅私有发行）",
           "assets/owner/default-pet.zip" in pubspec and owner_pet.is_file() and
           owner_pet.read_bytes() == b"DSH_OWNER_DEFAULT_PET_PLACEHOLDER_V1\n")
+    owner_pet_3d = ROOT / "app" / "assets" / "owner" / "default-pet-3d.zip"
+    check("公开源码仅包含主人默认3D宠物占位",
+          "assets/owner/default-pet-3d.zip" in pubspec and owner_pet_3d.is_file() and
+          owner_pet_3d.read_bytes() == b"DSH_OWNER_DEFAULT_PET_3D_PLACEHOLDER_V1\n")
     check("默认宠物 = 私有原生宠物可选，缺失回退自有 spark-3d",
           "defaultPetId = 'spark-3d';" in pet_prefs and "loadOwnerDefaultPet" in pet_prefs)
     check("内置宠物仅自有 spark-3d 与 spark", "const builtInPets = ['spark-3d', 'spark'];" in pet_prefs)
