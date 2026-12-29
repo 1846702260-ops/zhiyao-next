@@ -25,8 +25,7 @@ class _FixtureConnection extends DshConnection {
   }) async => DshHttpResponse(503, 'text/plain', Uint8List(0));
 
   @override
-  Future<DshHttpResponse> postJson(String path, Object? body, {Duration? timeout}) async {
-    expect(path, '/dsh-go/v1/browser/control');
+  Future<DshHttpResponse> postOwnerBrowserControl(Object? body) async {
     actions.add(Map<String, dynamic>.from(body as Map));
     return DshHttpResponse(
       200,

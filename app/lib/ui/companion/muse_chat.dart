@@ -49,6 +49,7 @@ import 'muse_work_card.dart';
 import 'muse_models.dart';
 import 'muse_progress.dart';
 import 'muse_tasks.dart';
+import 'muse_browser_inline.dart';
 import 'surface_link.dart';
 import 'muse_receipt_projection.dart';
 import 'muse_read_receipt.dart';
@@ -1026,7 +1027,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       task.originChatMessageId, task.workSessionId, task.status,
       task.reviewState ?? task.control?.review, task.reviewMode,
       task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq,
-      browser == null ? null : (browser.id, browser.task, browser.host, browser.epoch, browser.state, browser.seq, browser.readOnly),
+      browser == null ? null : (browser.id, browser.task, browser.host, browser.epoch, browser.state, browser.seq,
+        browser.readOnly, browser.manual, browser.mode, browser.requestedMode, browser.width, browser.height,
+        browser.domain, browser.actionLabel, browser.previewAvailable, browser.shareUrl),
       receipt == null ? null : (receipt.state, receipt.verified, receipt.summary, receipt.needsConclusion,
         receipt.reviewMode, receipt.reviewId, receipt.resultRefWorkSessionId, receipt.resultRefLink, receipt.eventSeq),
     );
@@ -1064,7 +1067,21 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     }
     final previous = previousTask?.browser;
     final next = task.browser;
-    if (previous != null && (next == null || next.id != previous.id || next.seq < previous.seq)) return false;
+    final newerTask = task.stateSeq != null && previousTask?.stateSeq != null &&
+        task.stateSeq! > previousTask!.stateSeq!;
+    if (previous != null) {
+      if (next == null) {
+        // An authenticated terminal projection may remove an expired retained
+        // viewer. Never keep a stale active entry forever after its removal.
+        if (!task.isTerminal && !newerTask) return false;
+      } else if (next.id == previous.id) {
+        if (next.seq < previous.seq || next.epoch < previous.epoch) return false;
+      } else if (!newerTask) {
+        // A genuinely newer task revision can replace a browser generation,
+        // but an old receipt/late HTTP result must not change its identity.
+        return false;
+      }
+    }
     final changed = previousTask == null || _controlPresentation(previousTask) != _controlPresentation(task);
     _controlTasks[link] = task;
     if (changed) _controlPresentationRevision++;
@@ -2481,13 +2498,36 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       ),
     );
     MuseTask? liveBrowser;
-    if (_control) {
+    // Real, current main Chat only. No browser card is created by model text
+    // or a historical receipt, and a new host never displays a cached frame.
+    if (_control && !_previewMain && !_mainUnavailable && connection != null &&
+        current(connection) && connection.client.mux.state == DshConnectionState.connected &&
+        ref.watch(homeTabProvider) == HomeTab.companion) {
       for (final task in _controlTasks.values) {
-        if (task.chatSessionId == _chatSessionId && task.browser?.active == true) {
+        if (task.chatSessionId == _chatSessionId &&
+            (task.browser?.active == true || task.browser?.opening == true)) {
           liveBrowser = task;
           break;
         }
       }
+    }
+    final browserTask = liveBrowser;
+    final browserAnchor = browserConversationAnchor(ids, display, browserTask?.originChatMessageId);
+    Widget? browserPreview;
+    final browser = browserTask?.browser;
+    if (browserTask != null && browser != null && connection != null) {
+      browserPreview = MuseBrowserInline(
+        key: ValueKey(('chat-browser', _chatSessionId, browser.id)),
+        connection: connection.client.connection,
+        browser: browser,
+        current: true,
+        onOpen: () {
+          if (mounted && current(connection) && _chatSessionId == browserTask.chatSessionId && !_previewMain) {
+            focus.unfocus();
+            unawaited(openMuseBrowser(context, ref, browserTask));
+          }
+        },
+      );
     }
     final showPlus = _plus && MediaQuery.viewInsetsOf(context).bottom == 0;
     // Only a live native owner-forget waterfall can surface this card. A
@@ -2506,8 +2546,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
               }
               return ref.read(chatProvider(request.sessionId).notifier).respond(request, decision);
             }),
-        if (liveBrowser != null && !showPlus)
-          museBrowserButton(context, ref, liveBrowser, key: const ValueKey('chat-live-browser')),
         if (_savedDrafts.any(_draftBelongs) || (_sendJournalSession == _chatSessionId && _sendJournalRows.isNotEmpty))
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -2649,9 +2687,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    chatState?.loading == true && display.isEmpty && visibleLinks.isEmpty
+                    chatState?.loading == true && display.isEmpty && visibleLinks.isEmpty && browserPreview == null
                         ? const Center(child: CircularProgressIndicator())
-                        : display.isEmpty && visibleLinks.isEmpty && activity == MuseReplyActivity.none
+                        : display.isEmpty && visibleLinks.isEmpty && activity == MuseReplyActivity.none && browserPreview == null
                         ? _control
                               ? const SizedBox.shrink()
                               : Center(
@@ -2666,7 +2704,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                             padding: EdgeInsets.fromLTRB(12, top + 12, 12, bottom + 12),
                             children: [
                               MuseReplyOutlet(activity: liveHint == null ? activity : MuseReplyActivity.none),
+                              if (browserPreview != null && browserAnchor == null) browserPreview,
                               for (var i = display.length; i >= 0; i--) ...[
+                                if (browserPreview != null && browserAnchor == i - 1) browserPreview,
                                 for (final link in visibleLinks.reversed)
                                   if (linkPosition(link) == i)
                                     if (link.startsWith('T'))

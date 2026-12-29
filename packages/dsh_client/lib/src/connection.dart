@@ -429,6 +429,22 @@ class DshConnection {
         maxResponseBytes: 8192, timeout: const Duration(seconds: 12));
   }
 
+  /// Existing native browser control is owner-scoped. Never send a ticket,
+  /// lease or explicit mode/stop action through a caller-provided redirect.
+  Future<DshHttpResponse> postOwnerBrowserControl(Object? body) {
+    final loopback = const ['127.0.0.1', '::1'].contains(baseUri.host);
+    if (!loopback && (baseUri.scheme != 'https' || !hasCookie)) {
+      throw const DshProtocolException('owner browser needs a trusted connection');
+    }
+    return _exchange(
+      'POST', resolve('/dsh-go/v1/browser/control'),
+      body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'},
+      followRedirects: false, maxResponseBytes: 64 * 1024,
+      timeout: const Duration(seconds: 25),
+    );
+  }
+
   /// Read only the authenticated same-host pointer; no redirect, bounded
   /// response and timeout. Uses the current connected HTTP carrier.
   Future<DshHttpResponse> getOwnerMainChat({String? cursor}) {
