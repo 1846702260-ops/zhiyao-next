@@ -118,7 +118,8 @@ class BrowserTasksApi {
         c is String && c.length <= 100 && RegExp(r'^[A-Za-z0-9_./:-]+$').hasMatch(c) ? c : '',
       );
     }
-    if (body == null || body['ok'] == false || (body.containsKey('v') && body['v'] != 1)) {
+    if (response.contentType != 'application/json' || body == null || body['ok'] == false ||
+        (body.containsKey('v') && body['v'] != 1)) {
       throw const FormatException('invalid browser response');
     }
     return body;

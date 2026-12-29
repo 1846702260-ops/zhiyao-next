@@ -289,7 +289,7 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
       'mode': ?mode,
       if (lease != null) 'lease': lease,
     });
-    if (r.statusCode != 200) throw StateError('control');
+    if (r.statusCode != 200 || r.contentType != 'application/json') throw StateError('control');
     return jsonDecode(utf8.decode(r.body)) as Map<String, dynamic>;
   }
 
