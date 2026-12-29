@@ -239,8 +239,9 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
               sheetRef.watch(activeConnectionProvider.select((value) => value.asData?.value?.client));
               // The previously loaded private text must not remain exposed on a
               // retained modal after the owner Host or session generation moves.
-              if (!current(g) || state.data != DshConnectionState.connected)
+              if (!current(g) || state.data != DshConnectionState.connected) {
                 return Padding(padding: const EdgeInsets.all(20), child: unavailable);
+              }
               return DraggableScrollableSheet(
                 expand: false,
                 initialChildSize: .65,

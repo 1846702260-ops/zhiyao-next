@@ -14683,6 +14683,49 @@ class L10nEn extends L10n {
   String get zyGoalFollowupSettings => 'Background settings';
 
   @override
+  String get zyGoalFollowupEdit => 'Edit goal';
+
+  @override
+  String get zyGoalFollowupDescription => 'Goal description (optional)';
+
+  @override
+  String get zyGoalFollowupOwnerStep => 'My preferred next step (optional)';
+
+  @override
+  String get zyGoalFollowupEditNote => 'Editing pauses existing automatic follow-up until you confirm and resume.';
+
+  @override
+  String get zyGoalFollowupEditSaved => 'Goal changes verified.';
+
+  @override
+  String get zyGoalFollowupLastReason => 'Background note:';
+
+  @override
+  String get zyGoalFollowupPlan => 'Zhiyao’s automatic plan';
+
+  @override
+  String get zyGoalFollowupCriteria => 'Acceptance criteria';
+
+  @override
+  String get zyGoalFollowupStepState => 'Step status';
+
+  @override
+  String get zyGoalFollowupModelUnavailable => 'The current background model is unavailable. Check model settings.';
+
+  @override
+  String get zyGoalFollowupPlannerUnavailable => 'Automatic planning is currently unavailable on the host.';
+
+  @override
+  String get zyGoalFollowupOwnerPaused => 'This goal was paused by the owner.';
+
+  @override
+  String get zyGoalFollowupReapproval => 'The goal changed. Confirm before resuming automatic follow-up.';
+
+  @override
+  String get zyGoalFollowupInvalidModel =>
+      'The last model request was rejected. Check settings and verify before resuming.';
+
+  @override
   String get harmonyUnknownResults =>
       'Some tool calls were interrupted with unknown outcomes (they may have run). Review them before using tools again.';
 

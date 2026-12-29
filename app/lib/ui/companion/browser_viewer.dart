@@ -223,8 +223,33 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
     }
   }
 
+  Future<void> _confirmStop() async {
+    if (busy || !view.active || view.readOnly) return;
+    final epoch = view.epoch;
+    final browser = view.id;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('停止浏览器任务？'),
+        content: const Text('停止任务会结束当前浏览执行，已经提交的操作不会撤销。只想退出画面，请直接关闭。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(
+            key: const ValueKey('browser-confirm-stop'),
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
+            child: const Text('确认停止'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || view.readOnly || !view.active || view.id != browser || view.epoch != epoch)
+      return;
+    await _action('stop');
+  }
+
   Future<void> _action(String action) async {
-    if (busy) return;
+    if (busy || (view.readOnly && action != 'ticket')) return;
     setState(() {
       busy = true;
       error = null;
@@ -241,7 +266,8 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
         busy = false;
       });
       if (action == 'stop') {
-        if (!widget.initial.readOnly && next.state != 'completed') ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已停止任务，已提交的操作不会撤销')));
+        if (!widget.initial.readOnly && next.state != 'completed')
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已停止任务，已提交的操作不会撤销')));
         Navigator.pop(context);
       } else {
         unawaited(_connect());
@@ -355,10 +381,18 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
               Expanded(child: Text(human ? '你正在使用' : view.label)),
               if (human)
                 IconButton(icon: const Icon(Icons.keyboard), onPressed: () => setState(() => keyboard = !keyboard)),
-              TextButton(
-                onPressed: !view.active || busy ? null : () => _action('stop'),
-                child: Text(view.readOnly ? MaterialLocalizations.of(context).closeButtonTooltip : '停止任务', style: const TextStyle(color: Colors.red)),
-              ),
+              if (view.readOnly)
+                TextButton(
+                  key: const ValueKey('browser-close-view'),
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(MaterialLocalizations.of(context).closeButtonTooltip),
+                )
+              else
+                TextButton(
+                  key: const ValueKey('browser-stop-task'),
+                  onPressed: !view.active || busy ? null : _confirmStop,
+                  child: Text('停止任务', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                ),
             ],
           ),
         ],

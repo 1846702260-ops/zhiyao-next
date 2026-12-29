@@ -416,11 +416,16 @@ class ZyGoalFollowup {
     this.nextEvaluateAt,
     this.nextSchedulerAt,
     this.modelCostClass,
+    this.planObjective,
+    this.planCriteria,
+    this.planStatus,
+    this.lastReason,
   });
   final String state;
   final bool enabled, globalEnabled;
   final int budgetRemaining;
   final String? reason, modelCostClass;
+  final String? planObjective, planCriteria, planStatus, lastReason;
   final DateTime? nextEvaluateAt, nextSchedulerAt;
   static ZyGoalFollowup? tryParse(Object? raw) {
     final m = _map(raw);
@@ -440,6 +445,7 @@ class ZyGoalFollowup {
         (m['budgetRemaining'] as int) < 0) {
       return null;
     }
+    final plan = _map(m['plan']);
     return ZyGoalFollowup(
       state: m['state'] as String,
       enabled: m['enabled'] as bool,
@@ -449,6 +455,10 @@ class ZyGoalFollowup {
       modelCostClass: _textOrNull(m['modelCostClass']),
       nextEvaluateAt: _time(m['nextEvaluateAt']),
       nextSchedulerAt: _time(m['nextSchedulerAt']),
+      planObjective: _textOrNull(plan?['objective']),
+      planCriteria: _textOrNull(plan?['criteria']),
+      planStatus: _textOrNull(plan?['status']),
+      lastReason: _textOrNull(m['lastReason']),
     );
   }
 }
@@ -471,6 +481,7 @@ class ZyGoal {
     this.workTaskId,
     this.workStatus,
     this.completedAt,
+    this.updatedAtVersion,
     this.autonomyEnabled = false,
     this.autonomyState = 'disabled',
     this.autoComplete = false,
@@ -502,6 +513,9 @@ class ZyGoal {
   final String? workTaskId;
   final String? workStatus;
   final DateTime? completedAt;
+
+  /// Exact stored ISO version for the existing owner edit CAS.
+  final String? updatedAtVersion;
 
   /// 自主推进授权是否开启（宿主 `goal.autonomy.enabled`）。
   final bool autonomyEnabled;
@@ -562,6 +576,7 @@ class ZyGoal {
       workTaskId: workTaskId,
       workStatus: workStatus,
       completedAt: _time(m['completedAt']),
+      updatedAtVersion: _time(m['updatedAt']) == null ? null : _textOrNull(m['updatedAt']),
       autonomyEnabled: autonomy?['enabled'] == true,
       autonomyState: _textOrNull(autonomy?['state']) ?? 'disabled',
       autoComplete: autonomy?['autoComplete'] == true,
@@ -1062,6 +1077,47 @@ class ZyLifeApi {
     final goal = ZyGoal.tryParse(data['goal']);
     if (goal == null || goal.id != goalId) throw const FormatException('zy-life: invalid goal receipt');
     return goal;
+  }
+
+  /// Owner-initiated edit of existing fields, not generated plan text. Require
+  /// exact original version and verify against native readback before updating UI.
+  Future<ZyGoal> updateGoalDetails(
+    String goalId, {
+    required String expectedUpdatedAt,
+    required String title,
+    required String description,
+    required String nextStep,
+  }) async {
+    final normalizedTitle = title.trim(), normalizedDescription = description.trim(), normalizedNext = nextStep.trim();
+    bool matches(ZyGoal g) =>
+        g.id == goalId &&
+        g.updatedAtVersion != null &&
+        g.updatedAtVersion != expectedUpdatedAt &&
+        g.title == normalizedTitle &&
+        g.description == normalizedDescription &&
+        g.nextStep == normalizedNext;
+    try {
+      final data = await _request(
+        'PUT',
+        '/goals/${Uri.encodeComponent(goalId)}',
+        body: {
+          'expectedUpdatedAt': expectedUpdatedAt,
+          'title': normalizedTitle,
+          'description': normalizedDescription,
+          'nextStep': normalizedNext,
+        },
+      );
+      final result = ZyGoal.tryParse(data['goal']);
+      if (result == null || !matches(result)) throw const ZyLifeException('zy/goal-edit-unverified', '目标修改尚未核实');
+    } on DshTransportException {
+      // Do not resubmit a write if acceptance was lost. Verify desired state.
+      final after = await getGoal(goalId);
+      if (matches(after)) return after;
+      rethrow;
+    }
+    final after = await getGoal(goalId);
+    if (!matches(after)) throw const ZyLifeException('zy/goal-edit-unverified', '目标修改尚未核实');
+    return after;
   }
 
   Future<ZyGoal> goalAction(String goalId, String action) async {

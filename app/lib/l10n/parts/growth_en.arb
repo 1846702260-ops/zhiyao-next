@@ -132,5 +132,19 @@
   "zyGoalFollowupCostUnknown": "Unknown cost",
   "zyGoalFollowupGlobalOn": "Goal follow-up switch on",
   "zyGoalFollowupGlobalOff": "Goal follow-up switch off",
-  "zyGoalFollowupSettings": "Background settings"
+  "zyGoalFollowupSettings": "Background settings",
+  "zyGoalFollowupEdit": "Edit goal",
+  "zyGoalFollowupDescription": "Goal description (optional)",
+  "zyGoalFollowupOwnerStep": "My preferred next step (optional)",
+  "zyGoalFollowupEditNote": "Editing pauses existing automatic follow-up until you confirm and resume.",
+  "zyGoalFollowupEditSaved": "Goal changes verified.",
+  "zyGoalFollowupLastReason": "Background note:",
+  "zyGoalFollowupPlan": "Zhiyao’s automatic plan",
+  "zyGoalFollowupCriteria": "Acceptance criteria",
+  "zyGoalFollowupStepState": "Step status",
+  "zyGoalFollowupModelUnavailable": "The current background model is unavailable. Check model settings.",
+  "zyGoalFollowupPlannerUnavailable": "Automatic planning is currently unavailable on the host.",
+  "zyGoalFollowupOwnerPaused": "This goal was paused by the owner.",
+  "zyGoalFollowupReapproval": "The goal changed. Confirm before resuming automatic follow-up.",
+  "zyGoalFollowupInvalidModel": "The last model request was rejected. Check settings and verify before resuming."
 }
