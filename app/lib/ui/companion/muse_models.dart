@@ -170,6 +170,12 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
     final explicit = preference.value;
     final effective = explicit ?? museModelDefault(catalog, work);
     final name = effective == null ? null : modelShortName(effective, catalog);
+    final effort = effective?.reasoningEffort;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final effortHint = effort == null ? '' : '\n' +
+      (effort == 'off' || effort == 'none' || effort == 'disabled'
+        ? (zh ? '已选择关闭请求，实际关闭由供应商协议决定' : 'Off requested; actual effect depends on provider')
+        : (zh ? '所选请求档：$effort（以实际模型请求为准）' : 'Selected request effort: $effort'));
     return ListTile(
       key: const ValueKey('muse-chat-model'),
       leading: const Icon(Icons.auto_awesome_outlined),
@@ -178,10 +184,10 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
         _failed || preference.hasError
             ? l.commonSaveFailedRetry
             : explicit != null
-            ? name!
+            ? '${name!}$effortHint'
             : name == null
             ? l.commonDefault
-            : '${l.commonDefault} · $name',
+            : '${l.commonDefault} · $name$effortHint',
       ),
       trailing: _saving || preference.isLoading
           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
