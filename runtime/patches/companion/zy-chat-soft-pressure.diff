@@ -1,4 +1,4 @@
-# Optional early Chat pressure, replay-aware native checkpoint with route density and no soft retry loops.
+# Optional early Chat pressure, one soft attempt per turn, native checkpoint retention and source-aware ephemeral context exclusion.
 --- a/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
 @@ -49,6 +49,8 @@
@@ -61,7 +61,41 @@
  	if (headroomTokens !== void 0) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens);
  	if (retainRatio !== void 0) assertRatio(`${name}.retainRatio`, retainRatio);
  	if (retainTokens !== void 0) assertNonNegativeInteger(`${name}.retainTokens`, retainTokens);
-@@ -813,6 +828,8 @@
+@@ -276,7 +291,8 @@
+ 	"",
+ 	"Include:",
+ 	"- Current progress and key decisions made",
+-	"- Important context, constraints, or user preferences",
++	"- Important durable user context and explicitly expressed preferences; keep source and uncertainty, not current host snapshots or authority notices",
++	"- Preserve still-open promises, current task IDs, checkpoints and references to original Work evidence. Never replace task completion proof with a summary claim.",
+ 	"- What remains to be done (clear next steps)",
+ 	"- Any critical data, examples, or references needed to continue",
+ 	"",
+@@ -703,7 +719,22 @@
+ 	const header = session.requestHeader();
+ 	const head = systemHead(session, session.surface.nodes[0]);
+ 	const system = head === void 0 ? null : session.deriveEventMessage(head);
+-	const regionMessages = shadowedSeqs.map((seq) => session.deriveEventMessage(session.eventAt(seq))).filter((message) => message !== null);
++	const regionMessages = shadowedSeqs.map((seq) => {
++		const event = session.eventAt(seq);
++		const data = event?.data;
++		const source = data?.source;
++		// Chat host snapshots and automatic recall are replaceable pointers,
++		// not durable conversation facts. Never copy them into a summary,
++		// where old owner rules or forgotten facts could become permanent.
++		if (session.header?.agentPreset === "dsh-go-companion" && event?.type === "user/message") {
++			if (source?.kind === "runtime-context" && source.form === "snapshot") return null;
++			if (source?.kind === "plugin:memos-local-memory") return null;
++			if (source?.kind === "plugin:dsh-go-bridge" && source.form === "notice" &&
++				data.content?.length === 1 && data.content[0]?.type === "text" &&
++				/^(本轮来自宿主主人通道。|本轮未确认主人身份，|（历史宿主关系快照已失效；)/u.test(data.content[0].text)) return null;
++		}
++		return session.deriveEventMessage(event);
++	}).filter((message) => message !== null);
+ 	return {
+ 		...header?.tools === void 0 ? {} : { tools: header.tools },
+ 		messages: system === null ? regionMessages : [system, ...regionMessages]
+@@ -813,6 +844,8 @@
  	provider: z.string().required(),
  	model: z.string().required(),
  	thresholdRatio: thresholdRatioSchema,
@@ -70,7 +104,7 @@
  	headroomTokens: headroomTokensSchema,
  	retainRatio: retainRatioSchema,
  	retainTokens: retainTokensSchema,
-@@ -839,6 +856,8 @@
+@@ -839,6 +872,8 @@
  	];
  	static Config = z.object({
  		thresholdRatio: thresholdRatioSchema,
@@ -79,7 +113,15 @@
  		headroomTokens: headroomTokensSchema,
  		retainRatio: retainRatioSchema,
  		retainTokens: retainTokensSchema,
-@@ -996,7 +1015,9 @@
+@@ -855,6 +890,7 @@
+ 	warnedPressureConfigTargets = /* @__PURE__ */ new Set();
+ 	overflowRetries = /* @__PURE__ */ new WeakMap();
+ 	overflowAgents = /* @__PURE__ */ new WeakMap();
++	softPressureTurns = /* @__PURE__ */ new WeakMap();
+ 	/** Registered at construction; `summarize()` awaits it, so no read precedes readiness. */
+ 	answeredRoute;
+ 	constructor(ctx, config = {}) {
+@@ -996,7 +1032,9 @@
  		assertNoActiveCompaction(agent.session, "automatic pressure compaction");
  		const targetKey = `${target.provider}/${target.model}`;
  		if (info.context === void 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: no context capacity for ${targetKey}; configure contextWindow on that adapter model`);
@@ -90,7 +132,7 @@
  		if (measurement.totalTokens < spec.thresholdTokens) return null;
  		if (prune !== void 0) {
  			prune.pruneSession(agent.session);
-@@ -1004,15 +1025,23 @@
+@@ -1004,15 +1042,28 @@
  		}
  		if (measurement.totalTokens < spec.thresholdTokens) return null;
  		let result = null;
@@ -104,12 +146,17 @@
 +		const softOnly = spec.thresholdTokens < spec.hardThreshold && measurement.totalTokens < spec.hardThreshold;
 +		const observedDensity = softOnly ? Math.max(1, measurement.totalTokens / Math.max(1, measurement.surfaceTokens)) : 1;
 +		const retainedTail = Math.floor(spec.retainTokens / observedDensity);
++		const softTurn = softOnly ? inspectCompactionEntryState(agent.session).openTurn : null;
++		if (softOnly && (softTurn === null || this.softPressureTurns.get(agent.session) === softTurn)) return null;
 +		for (let attempt = 0; attempt <= (softOnly ? 0 : spec.compactionRetries); attempt += 1) {
 +			const range = selectCompactableRange(agent.session, measurement, retainedTail);
  			if (range === null) {
  				if (result === null && !requireBelowThreshold) return null;
  				throw new Error(`no safe compaction range can reduce context below threshold (${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`);
  			}
++			// Record before the auxiliary call: provider failure must not
++			// trigger a fresh soft compaction on every tool step in this turn.
++			if (softOnly) this.softPressureTurns.set(agent.session, softTurn);
  			result = await this.compactRegion(range.start, range.end, agent, signal);
  			measurement = meter.measure(agent.session, header);
 -			if (measurement.totalTokens < spec.thresholdTokens) return result;

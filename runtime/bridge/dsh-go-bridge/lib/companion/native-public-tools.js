@@ -29,7 +29,7 @@ export async function oncePublic(origin,kind,value,run){
   return pending;
 }
 
-export function includeNativePublicTools(ctx,{isPreparation=()=>false}={}){
+export function includeNativePublicTools(ctx,{isPreparation=()=>false,isManagedWork=async()=>false}={}){
   const origins=new WeakMap();
   function preset(agent){return ctx.get('agentPresets')?.presetForSession(agent?.session);}
   const visible=agent=>Boolean(ctx.get('zyControlPolicy')?.enabled) &&
@@ -41,16 +41,17 @@ export function includeNativePublicTools(ctx,{isPreparation=()=>false}={}){
     const session=agent.session;
     const state=origins.get(session);
     const text=messageText(message);
-    if(state?.turn===turn){state.text+='\n'+text;return;}
+    const promptIds=[message.id,source.rpcId].filter(x=>typeof x==='string'&&x);
+    if(state?.turn===turn){state.text+='\n'+text;state.promptIds.push(...promptIds);state.delegated ||= isNativeWorkBrief(source);return;}
     if(!text)return;
     const request=String(message.id??source.rpcId??'');
-    origins.set(session,{turn,text,id:createHash('sha256').update(agent.id+'\0'+turn+'\0'+request).digest('hex'),searchCount:0});
+    origins.set(session,{turn,text,promptIds,delegated:isNativeWorkBrief(source),id:createHash('sha256').update(agent.id+'\0'+turn+'\0'+request).digest('hex'),searchCount:0});
   });
   ctx.on('session/event',(session,event)=>{if(event.type==='turn/end')origins.delete(session);});
   ctx.on('agent/disposed',({agent})=>origins.delete(agent.session));
   async function doPublic(action,value,exec){
     if(!visible(exec.agent))return json('not_available','此会话不是已启用的原生 Chat/Work。');
-    if(ctx.get('zyOwnerPolicy')?.blocked(action))return json('owner_disabled','主人已关闭该能力，未访问外网。');
+
     const budget=ctx.get('zyResearchBudget'),web=ctx.get('web');
     if(!budget || budget.available===false)return json('unavailable','宿主的公共联网预算服务不可用。');
     if(action==='search'&&!['bing-rss','searxng'].includes(budget.searchProvider))return json('unauthorized','当前宿主未获准免费公共搜索通道；可独立配置公开搜索，不自动切换到收费服务。');
@@ -58,11 +59,18 @@ export function includeNativePublicTools(ctx,{isPreparation=()=>false}={}){
     // Keep the Chat control's actual origin, permissions and browser-source
     // evidence. Do not create a parallel authorization context for an alias.
     if(preset(exec.agent)==='dsh-go-companion'){
+      if(ctx.get('zyOwnerPolicy')?.blocked(action))return json('owner_disabled','主人已关闭 Chat 该能力，未访问外网。');
       return ctx.get('zyControl').run({action,[action==='search'?'query':'url']:value},exec,
         budget?.reserve,web,budget,ctx.tools);
     }
     const origin=origins.get(exec.agent.session);
     if(!origin)return json('owner_origin_missing','没有该 Work 回合的真实请求来源，未访问外网。');
+    // Preserve the existing manual Work permission scope, while enforcing
+    // Chat owner controls against *its own* native delegated prompt.
+    if(ctx.get('zyOwnerPolicy')?.blocked(action)){
+      const managed=origin.delegated||await isManagedWork(exec.agent,origin.promptIds);
+      if(managed)return json('owner_disabled','主人已关闭 Chat 所派任务的该能力，未访问外网。');
+    }
     if(publicWebDeclined(origin.text))return json('user_declined','主人明确表示不要访问外网，本次未进行公共联网。');
     return oncePublic(origin,action,value,()=>action==='search'
       ? lookup(web,budget,value,origin,exec,{maxSearchesPerTurn:16})

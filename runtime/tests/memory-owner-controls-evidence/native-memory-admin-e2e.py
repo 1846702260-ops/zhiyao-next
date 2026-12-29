@@ -89,7 +89,7 @@ def action(state,mode,model=None,quota=False,**extras):
 try:
     for name in ('user-home','workspace','memos-home','home/profiles/lab/node_modules/@memtensor','models-cache'):(root/name).mkdir(parents=True)
     destination=root/'home/profiles/lab/node_modules/@memtensor/memos-local-plugin'
-    subprocess.run(['python3',str(fixtures/'helper-session-closure/stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(destination)],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run(['python3',str(fixtures/'active-owner-memory/stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(destination)],check=True,stdout=subprocess.DEVNULL)
     version=json.loads((destination/'package.json').read_text())['version'];assert version=='2.0.16-beta.1'
     deps=root/'home/profiles/lab/node_modules'
     for item in a.dependency_root.iterdir():

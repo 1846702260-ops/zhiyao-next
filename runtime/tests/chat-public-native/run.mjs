@@ -259,6 +259,18 @@ try {
     const again=await ask(key,'PUBLIC_EMPTY 请再次联网搜索 EmptyFixture');
     check(key+' fresh accepted turn does not cache an empty result forever',(await network()).filter(x=>x.kind==='search').length>before,again.toolResults);
   }
+  const ownerRoute=api.base+'/dsh-go/v1/owner-policy';
+  const current=await (await fetch(ownerRoute,{headers:{cookie,origin:api.base}})).json();
+  const changed=await fetch(ownerRoute,{method:'POST',headers:{cookie,origin:api.base,'content-type':'application/json'},body:JSON.stringify({...current,disabled:['search','read']})});
+  check('Chat owner switch saved in isolated host',changed.status===200);
+  const netBefore=(await network()).filter(x=>x.kind==='search').length;
+  const disabled=await ask('chat','PUBLIC_SEARCH 请联网搜索 Orbit Fixture');
+  check('owner Chat off refuses alias and makes no network request',disabled.toolResults.some(x=>x.text.includes('owner_disabled'))&&(await network()).filter(x=>x.kind==='search').length===netBefore);
+  const manual=await ask('standard','PUBLIC_SEARCH 请联网搜索 Orbit Fixture');
+  check('same Chat-specific switch does not narrow manually created native Work fallback',manual.toolResults.some(x=>x.text.includes('Orbit Fixture'))&&(await network()).filter(x=>x.kind==='search').length>netBefore);
+  const noWebBefore=(await network()).filter(x=>x.kind==='search').length;
+  const declined=await ask('standard','PUBLIC_SEARCH 我明确不要联网搜索 Orbit Fixture');
+  check('manual Work explicit owner no-web remains binding',declined.toolResults.some(x=>x.text.includes('user_declined'))&&(await network()).filter(x=>x.kind==='search').length===noWebBefore);
   const net=await network();
   check('actual configured paid provider readiness false, not altered by mock',net.filter(x=>x.kind==='readiness').length>0&&net.filter(x=>x.kind==='readiness').every(x=>x.detail.search===false&&x.detail.fetch===false&&x.detail.searchId==='deepseek-search-api'&&x.detail.fetchId==='deepseek-fetch-api'));
   check('no actual external network request',!net.some(x=>x.kind==='unexpected'));

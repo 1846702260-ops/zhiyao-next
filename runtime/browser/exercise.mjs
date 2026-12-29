@@ -61,6 +61,7 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot}){
       }));
     }
     const watcher=await draw();
+    if(process.env.MUSE_VIEWER_CAPTURE==='1')await watcher.screenshot({path:join(workRoot,'viewer-first-frame.png')});
     ws.close();await watcher.close();
     check('disconnect leaves task paused',(await rows())[0].browser.state==='waiting_user');
     const taken=await command('take');
