@@ -163,7 +163,16 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
 
   Future<void> setMain() async {
     final p = pointer, c = chat;
-    if (!current || p == null || c == null || changing || !p.candidates.any((x) => x.sessionId == c.sessionId)) return;
+    if (!current ||
+        p == null ||
+        c == null ||
+        changing ||
+        !hubChatSession(c) ||
+        c.isSubagent ||
+        c.parentSessionId != null ||
+        p.sessionId == c.sessionId) {
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
