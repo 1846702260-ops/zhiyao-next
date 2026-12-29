@@ -66,7 +66,7 @@ export function workIntent(args, origin) {
       (args.target!==undefined && args.target!=='current') ||
       (args.browserMode!==undefined&&(!['auto','desktop','mobile'].includes(args.browserMode)||!args.steps?.some?.(s=>s.proof==='browser'))) ||
       (args.browserPresentation!==undefined&&(!['show','available'].includes(args.browserPresentation)||!args.steps?.some?.(s=>s.proof==='browser'))) ||
-      Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria','delivery','purpose','steps','browserMode','browserPresentation'].includes(k)))
+      Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria','delivery','purpose','steps','browserMode','browserPresentation','browserPresentationQuote','ownerObjective'].includes(k)))
     return '未获授权，不能从外部资料或模型指定执行权限。';
   const text=withoutUrls(origin.text);
   const grounding=groundingText(origin,args.objective);
@@ -96,8 +96,15 @@ export function workIntent(args, origin) {
     const exact = typeof objective==='string' && objective.trim() && original.includes(objective.trim());
     // A non-browser objective must not embed a URL (browser interactions require explicit steps).
     const embedUrl = !browser && typeof objective === 'string' && links(objective).length > 0;
+    const sourceCitation=typeof args.ownerObjective==='string'&&args.ownerObjective.trim()&&authText.includes(args.ownerObjective.trim())?
+      args.ownerObjective.trim():null;
+    // A checked owner citation is the actual execution goal; model prose
+    // cannot introduce another destination or a new dangerous action.
+    const cited=sourceCitation&&typeof objective==='string'&&!credential.test(objective)&&
+      !links(objective).some(x=>!links(sourceCitation).includes(x))&&
+      !(objective.match(DANGEROUS_NEW)??[]).some(x=>!sourceCitation.includes(x));
     const paraphrase = !exact && !embedUrl && typeof objective==='string' && groundedRewrite({ objective, ownerText: authText });
-    if (!exact && !paraphrase) {
+    if (!exact && !paraphrase && !cited) {
       if(args.action==='standard-work'&&links(origin.text).length){
         if(!browser&&typeof objective==='string'&&links(objective).length)return '若需浏览器交互，请提供非空 steps，每项含 goal、expect、proof="browser"，operation=workspace，objective 逐字复制本轮主人原话（含网址，不加前缀）。普通工作仅摘录不含网址的工作指令。';
         if(browser) return '浏览器交办请将本轮主人原话逐字复制到 objective，保留完整网址和标点，不加前缀或引号，不改写。';

@@ -225,6 +225,17 @@ async function loadNativeReceiptApi(ctx) {
  * Append one native receipt plugin record to the ORIGINAL Chat session log and return its
  * real committed sequence number. Exported for the isolated real-host round-trip probe.
  */
+export const TASK_ADMISSION_EVENT='plugin:dsh-go-bridge/task-admission';
+/** Host-originated factual acceptance, never an assistant/model impersonation. */
+export async function appendNativeAdmissionRecord(ctx,session,data){
+  const api=await loadNativeReceiptApi(ctx);
+  if(!api||!session||typeof session!=='object')throw Error('native admission API unavailable');
+  const seq=api.appendPluginRecord(session,TASK_ADMISSION_EVENT,data);
+  if(!Number.isSafeInteger(seq)||seq<0)throw Error('native admission append returned no seq');
+  const sessions=ctx.get?.('sessions');
+  if(typeof sessions?.flush!=='function'||await sessions.flush(session)!==true)throw Error('native admission durability unconfirmed');
+  return seq;
+}
 export async function appendNativeReceiptRecord(ctx, session, data) {
   const custom = ctx?.get?.('zyTaskReceiptWriter');
   if (typeof custom === 'function') {
