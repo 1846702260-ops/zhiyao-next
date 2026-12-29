@@ -255,7 +255,11 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
         : const Duration(seconds: 2) - elapsed;
     _timer = Timer(delay, () {
       _timer = null;
-      if (_eligible) unawaited(_read());
+      if (_eligible) {
+        unawaited(_read());
+      } else if (mounted && _image != null) {
+        setState(_retire);
+      }
     });
   }
 
@@ -285,11 +289,11 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
       }
       final frame = BrowserPreviewFrame.parse(jsonDecode(utf8.decode(reply.body)), browser);
       if (!_accept(g, connection, browser, cookie)) return;
-      if (frame.seq < _highestSeq ||
-          (_highestCapture != null && !frame.capturedAt.isAfter(_highestCapture!)) ||
-          DateTime.now().difference(frame.capturedAt).abs() > const Duration(seconds: 15)) {
+      if (frame.seq < _highestSeq || (_highestCapture != null && !frame.capturedAt.isAfter(_highestCapture!))) {
         // Do not relabel a cached/replayed frame as current. A repeated
         // sequence can repeat only when the Host captured a newer frame.
+        // Host and phone clocks need not agree: the authenticated endpoint
+        // captures on demand; local transport timing is bounded separately.
         setState(_clear);
         return;
       }
@@ -304,6 +308,9 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
     } finally {
       if (identical(_abort, abort)) {
         _abort = null;
+        if (mounted && (!_eligible || !identical(widget.connection.cookie, cookie))) {
+          setState(() => _retire(resetSequence: !identical(widget.connection.cookie, cookie)));
+        }
         _schedule();
       }
     }
@@ -333,6 +340,31 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
     final image = _eligible ? _image : null;
     final ratio = widget.aspectRatio ?? (b.mode == 'mobile' ? 9 / 16 : 16 / 9);
     String tr(String zh, String en) => AppLocale.isEnglish ? en : zh;
+    Widget placeholder() => Center(
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(
+            width: 90,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(b.mode == 'mobile' ? Icons.smartphone : Icons.language, size: 20, color: colors.onSurfaceVariant),
+                const SizedBox(height: 2),
+                Text(
+                  tr('暂无实时预览', 'No live preview'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelSmall,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: AspectRatio(
@@ -340,41 +372,14 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
         child: ColoredBox(
           color: colors.surfaceContainerHighest,
           child: image == null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(5),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: SizedBox(
-                        width: 90,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              b.mode == 'mobile' ? Icons.smartphone : Icons.language,
-                              size: 20,
-                              color: colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              tr('暂无实时预览', 'No live preview'),
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.labelSmall,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                )
+              ? placeholder()
               : Image(
                   image: image,
                   fit: BoxFit.contain,
                   gaplessPlayback: false,
                   semanticLabel: tr('当前浏览画面', 'Current browser frame'),
-                  errorBuilder: (_, _, _) => Center(child: Text(tr('画面不可用', 'Frame unavailable'))),
+                  frameBuilder: (_, child, frame, synchronous) => synchronous || frame != null ? child : placeholder(),
+                  errorBuilder: (_, _, _) => placeholder(),
                 ),
         ),
       ),

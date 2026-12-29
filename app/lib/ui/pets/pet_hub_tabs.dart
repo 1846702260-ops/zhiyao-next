@@ -1178,7 +1178,17 @@ class _ComputerState extends HubHostState<HubComputerTab>
   bool foreground = true, opening = false;
   Timer? timer;
   StreamSubscription<DshConnectionState>? states;
-  _ManualBrowserDraft? pendingCreate;
+  // Ambiguous create receipts stay available across pet tabs on the
+  // identical authenticated carrier only. Never persist the private draft.
+  static final _drafts = Expando<(Object?, _ManualBrowserDraft)>('browser-manual-retry');
+  _ManualBrowserDraft? get pendingCreate {
+    final record = _drafts[client.connection];
+    return record != null && identical(record.$1, client.connection.cookie)
+        ? record.$2 : null;
+  }
+  set pendingCreate(_ManualBrowserDraft? value) {
+    _drafts[client.connection] = value == null ? null : (client.connection.cookie, value);
+  }
   late final BrowserTasksApi browserApi = BrowserTasksApi(api.connection);
 
   bool get scopeValid => current(loadedGeneration);
@@ -1782,12 +1792,13 @@ class _ManualBrowserDialogState extends State<_ManualBrowserDialog> {
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             key: const ValueKey('manual-browser-mode'),
+          isExpanded: true,
             initialValue: mode,
             decoration: InputDecoration(labelText: ht('浏览器模式', 'Browser mode')),
             items: [
               DropdownMenuItem(
                 value: 'auto',
-                child: Text(ht('自动（默认电脑）', 'Auto (desktop by default)')),
+                child: Text(ht('自动（默认电脑）', 'Auto (desktop by default)'), maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
               DropdownMenuItem(
                 value: 'mobile',

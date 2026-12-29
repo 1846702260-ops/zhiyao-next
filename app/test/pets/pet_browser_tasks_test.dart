@@ -69,6 +69,7 @@ Map<String, Object?> frame(String id, {int epoch = 2, int seq = 6, int? captured
 
 class Fixture {
   bool legacy = false, failed = false, noFrame = false, wrongEpoch = false;
+  bool closed = false;
   bool lostAck = true, created = false, capacityFull = true;
   int previews = 0;
   final requests = <Map<String, dynamic>>[];
@@ -80,7 +81,7 @@ class Fixture {
       item('work-2', mode: 'mobile', phase: 'completed'),
       if (created) item('manual-1', phase: 'starting', manual: true, mode: 'mobile'),
     ],
-    'capacity': {'active': capacityFull ? 1 : 0, 'max': 1},
+    'capacity': {'active': capacityFull || created ? 1 : 0, 'max': 1},
   };
   Future<bool> handle(HttpRequest req) async {
     Future<bool> send(Object? body, [int code = 200]) async {
@@ -170,10 +171,23 @@ Future<(FakeDsh, DshConnection, DshClient)> setup(WidgetTester t, Fixture f) asy
     return c;
   }))!;
   addTearDown(() async {
+    if (!f.closed) {
+      f.closed = true;
+      await client.close();
+      await host.close();
+    }
+  });
+  return (host, connection, client);
+}
+
+Future<void> closeFixture(WidgetTester t, Fixture f, FakeDsh host, DshClient client) async {
+  await t.pumpWidget(const SizedBox.shrink());
+  f.closed = true;
+  await t.runAsync(() async {
     await client.close();
     await host.close();
   });
-  return (host, connection, client);
+  await t.pump();
 }
 
 final shot = GlobalKey();
@@ -190,6 +204,7 @@ Future<void> screenshot(WidgetTester t, String name) async {
   });
 }
 
+bool hasDecodedFrame() => find.byType(RawImage).evaluate().any((e) => (e.widget as RawImage).image != null);
 void main() {
   setUpAll(loadTestFonts);
   test('public manual URL validation and bounded exact JPEG provenance', () {
@@ -229,10 +244,14 @@ void main() {
   testWidgets('real loopback preview retires on scope and route visibility', (t) async {
     usePhoneView(t);
     final fixture = Fixture();
-    final (_, connection, _) = await setup(t, fixture);
+    final skewed = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch;
+    fixture.fixedFrame = frame('work-1', capturedAt: skewed);
+    final (host, connection, client) = await setup(t, fixture);
     final b = BrowserState.parse(state('work-1'), 'work-1')!;
     final showing = ValueNotifier(true);
+    final scroll = ScrollController();
     addTearDown(showing.dispose);
+    addTearDown(scroll.dispose);
     final child = ValueListenableBuilder<bool>(
       valueListenable: showing,
       builder: (context, current, _) => Column(
@@ -247,38 +266,68 @@ void main() {
                     .push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('covered')))),
             child: const Text('cover'),
           ),
+          const SizedBox(height: 1600),
         ],
       ),
     );
-    await t.pumpWidget(testApp(Scaffold(body: child)));
-    await waitUntil(t, () => find.byType(Image).evaluate().isNotEmpty);
+    await t.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SingleChildScrollView(controller: scroll, child: child),
+        ),
+      ),
+    );
+    await waitUntil(t, hasDecodedFrame);
     final first = fixture.previews;
     expect(first, 1);
+    // Same Host capture cannot be relabelled as fresh, even with matching seq.
+    await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
+    await waitUntil(
+      t,
+      () => fixture.previews > first && find.byType(Image).evaluate().isEmpty,
+      label: 'same capture rejected',
+    );
+    final hiddenBefore = fixture.previews;
     showing.value = false;
     await t.pump();
     expect(find.byType(Image), findsNothing);
     await t.pump(const Duration(seconds: 5));
-    expect(fixture.previews, first);
+    expect(fixture.previews, hiddenBefore);
+    fixture.fixedFrame = frame('work-1', capturedAt: skewed + 1);
     showing.value = true;
     await t.pump();
     // The two-second wall clock rate limit is real; fake-pump advances timers
     // but the stopwatch also guards the actual polling interval.
     await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
-    await waitUntil(t, () => find.byType(Image).evaluate().isNotEmpty, label: 'fresh frame after return');
+    await waitUntil(t, hasDecodedFrame, label: 'fresh frame after return');
+    scroll.jumpTo(1000);
+    await t.pump();
+    await t.pump();
+    expect(find.byType(Image), findsNothing);
+    final offscreen = fixture.previews;
+    await t.pump(const Duration(seconds: 5));
+    expect(fixture.previews, offscreen);
+    fixture.fixedFrame = frame('work-1', capturedAt: skewed + 2);
+    scroll.jumpTo(0);
+    await t.pump();
+    await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
+    await waitUntil(t, hasDecodedFrame, label: 'fresh frame after scroll');
+    fixture.fixedFrame = null;
     fixture.noFrame = true;
     await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
     await waitUntil(t, () => find.byType(Image).evaluate().isEmpty, label: '204 retires the frame');
     fixture.noFrame = false;
     fixture.wrongEpoch = true;
+    final beforeWrong = fixture.previews;
     await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 2)));
-    await waitUntil(t, () => fixture.previews >= first + 3);
+    await waitUntil(t, () => fixture.previews > beforeWrong);
     expect(find.byType(Image), findsNothing);
     await t.tap(find.text('cover'));
     await t.pumpAndSettle();
     final hidden = fixture.previews;
     await t.pump(const Duration(seconds: 5));
     expect(fixture.previews, hidden);
-    await t.pumpWidget(const SizedBox.shrink());
+    await closeFixture(t, fixture, host, client);
   });
 
   for (final size in [320, 390]) {
@@ -286,7 +335,7 @@ void main() {
       usePhoneView(t);
       t.view.physicalSize = Size(size * 2, 1600);
       final f = Fixture();
-      final (_, _, client) = await setup(t, f);
+      final (host, _, client) = await setup(t, f);
       await t.pumpWidget(
         RepaintBoundary(
           key: shot,
@@ -304,7 +353,7 @@ void main() {
       await waitUntil(t, () => find.text('2 个浏览器任务').evaluate().isNotEmpty);
       expect(find.text('电脑模式'), findsOneWidget);
       expect(find.text('手机模式'), findsOneWidget);
-      await waitUntil(t, () => find.byType(Image).evaluate().isNotEmpty);
+      await waitUntil(t, hasDecodedFrame);
       expect(find.text('合成真实工作'), findsOneWidget);
       await screenshot(t, 'browser-directory-$size');
       final add = find.byKey(const ValueKey('computer-browser-add'));
@@ -332,6 +381,12 @@ void main() {
       await waitUntil(t, () => find.text('核实并重试').evaluate().isNotEmpty);
       expect(f.requests.length, 1);
       expect(t.widget<TextField>(find.byKey(const ValueKey('manual-browser-url'))).enabled, isFalse);
+      await t.tap(find.text('返回'));
+      await t.pumpAndSettle();
+      await waitUntil(t, () => find.text('3 个浏览器任务').evaluate().isNotEmpty);
+      await t.tap(add);
+      await t.pumpAndSettle();
+      expect(t.widget<TextField>(find.byKey(const ValueKey('manual-browser-url'))).enabled, isFalse);
       await t.tap(submit);
       await t.pump();
       await waitUntil(t, () => find.text('3 个浏览器任务').evaluate().isNotEmpty);
@@ -345,14 +400,14 @@ void main() {
       expect(t.takeException(), isNull);
       await screenshot(t, 'browser-created-scaled-$size');
       t.platformDispatcher.clearTextScaleFactorTestValue();
-      await t.pumpWidget(const SizedBox.shrink());
+      await closeFixture(t, f, host, client);
     });
   }
 
   testWidgets('old Host fallback and modern failure do not invent browser state', (t) async {
     usePhoneView(t);
     final f = Fixture()..legacy = true;
-    final (_, _, client) = await setup(t, f);
+    final (host, _, client) = await setup(t, f);
     await t.pumpWidget(
       testApp(
         Scaffold(
@@ -374,6 +429,6 @@ void main() {
     await waitUntil(t, () => find.textContaining('目录读取失败').evaluate().isNotEmpty);
     expect(find.textContaining('旧宿主尚不支持'), findsNothing);
     expect(t.widget<IconButton>(find.byKey(const ValueKey('computer-browser-add'))).onPressed, isNull);
-    await t.pumpWidget(const SizedBox.shrink());
+    await closeFixture(t, f, host, client);
   });
 }
