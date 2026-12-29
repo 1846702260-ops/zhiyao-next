@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../share_code/guest_fs.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'owner_message_search.dart';
 import 'sessions_state.dart';
 
 /// One Host content hit: the session and a plain-text excerpt around the match.
@@ -687,10 +688,20 @@ class HostContentSearch implements SessionContentSearch {
   static final _han = RegExp(r'\p{Script=Han}', unicode: true);
   static final _unsupported = Expando<bool>('sessionContentSearchUnsupported');
   static final _rpcUnsupported = Expando<bool>('sessionSearchRpcUnsupported');
+  static final _ownerUnsupported = Expando<bool>('ownerHistorySearchUnsupported');
+
+  bool get prefersOwnerHistory => _ownerUnsupported[client] != true && OwnerMessageSearchApi(client).available;
+  Future<OwnerMessagePage?> searchOwnerHistory(String query, OwnerSearchScope scope, {String? cursor}) async {
+    if (!prefersOwnerHistory) return null;
+    final result = await OwnerMessageSearchApi(client).search(query, scope, cursor: cursor);
+    if (result == null) _ownerUnsupported[client] = true;
+    return result;
+  }
 
   @override
   bool get knownUnsupported =>
-      _unsupported[client] ?? (!client.supportsEndpoint('session/search') && fallbackSearch == null);
+      !prefersOwnerHistory &&
+      (_unsupported[client] ?? (!client.supportsEndpoint('session/search') && fallbackSearch == null));
 
   @override
   void markUnsupported() => _unsupported[client] = true;
@@ -864,6 +875,7 @@ bool isContentSearchUnsupported(Object error) {
 }
 
 final sessionContentSearchProvider = Provider<SessionContentSearch?>((ref) {
+  ref.watch(activeHostProvider);
   final client = ref.watch(
     activeConnectionProvider.select(
       (connection) => connection.isLoading || connection.hasError ? null : connection.value?.client,
@@ -897,6 +909,11 @@ class SessionSearchState {
     this.content = ContentSearchStatus.idle,
     this.hits = const [],
     this.hasMore = false,
+    this.ownerHistory = false,
+    this.scope = OwnerSearchScope.all,
+    this.ownerPage,
+    this.ownerAnchor,
+    this.pageFailed = false,
   });
 
   /// Field text, including an IME composition in progress.
@@ -915,6 +932,11 @@ class SessionSearchState {
 
   /// The Host cut its hit list (20 sessions).
   final bool hasMore;
+  final bool ownerHistory;
+  final OwnerSearchScope scope;
+  final OwnerMessagePage? ownerPage;
+  final OwnerSearchAnchor? ownerAnchor;
+  final bool pageFailed;
 
   SessionSearchState copyWith({
     String? text,
@@ -924,6 +946,12 @@ class SessionSearchState {
     ContentSearchStatus? content,
     List<ContentHit>? hits,
     bool? hasMore,
+    bool? ownerHistory,
+    OwnerSearchScope? scope,
+    OwnerMessagePage? ownerPage,
+    OwnerSearchAnchor? ownerAnchor,
+    bool clearOwnerPage = false,
+    bool? pageFailed,
   }) => SessionSearchState(
     text: text ?? this.text,
     committed: committed ?? this.committed,
@@ -932,6 +960,11 @@ class SessionSearchState {
     content: content ?? this.content,
     hits: hits ?? this.hits,
     hasMore: hasMore ?? this.hasMore,
+    ownerHistory: ownerHistory ?? this.ownerHistory,
+    scope: scope ?? this.scope,
+    ownerPage: clearOwnerPage ? null : ownerPage ?? this.ownerPage,
+    ownerAnchor: clearOwnerPage ? null : ownerAnchor ?? this.ownerAnchor,
+    pageFailed: pageFailed ?? this.pageFailed,
   );
 }
 
@@ -957,7 +990,15 @@ class SessionSearchController extends Notifier<SessionSearchState> {
   SessionSearchState build() {
     ref.onDispose(() => _timer?.cancel());
     ref.listen(sessionContentSearchProvider, (_, _) {
-      state = state.copyWith(content: ContentSearchStatus.idle, hits: const [], hasMore: false);
+      state = state.copyWith(
+        content: ContentSearchStatus.idle,
+        hits: const [],
+        hasMore: false,
+        clearOwnerPage: true,
+        ownerHistory: false,
+        pageFailed: false,
+        scope: OwnerSearchScope.all,
+      );
       if (state.composing) {
         // Retire the old Host's answer without submitting unfinished IME text.
         _timer?.cancel();
@@ -967,6 +1008,49 @@ class SessionSearchController extends Notifier<SessionSearchState> {
       }
     });
     return const SessionSearchState();
+  }
+
+  void archivedOnly() {
+    if (state.text.isEmpty) state = state.copyWith(scope: OwnerSearchScope.work);
+  }
+
+  void setScope(OwnerSearchScope scope) {
+    if (state.scope == scope || !state.ownerHistory) return;
+    state = state.copyWith(scope: scope, clearOwnerPage: true, pageFailed: false);
+    _schedule(state.composing ? state.committed.trim() : state.text.trim(), force: true);
+  }
+
+  Future<void> loadMore() async {
+    final page = state.ownerPage, anchor = state.ownerAnchor;
+    final backend = ref.read(sessionContentSearchProvider);
+    if (page == null ||
+        !page.hasMore ||
+        page.cursor == null ||
+        anchor == null ||
+        backend is! HostContentSearch ||
+        state.content == ContentSearchStatus.pending ||
+        !anchor.matches(ref.read(activeHostProvider), backend.client))
+      return;
+    final generation = ++_generation;
+    final query = state.contentQuery, scope = state.scope;
+    state = state.copyWith(content: ContentSearchStatus.pending, pageFailed: false);
+    try {
+      final next = await backend.searchOwnerHistory(query, scope, cursor: page.cursor).timeout(timeout);
+      if (!ref.mounted || generation != _generation) return;
+      if (!anchor.matches(ref.read(activeHostProvider), ref.read(activeConnectionProvider).asData?.value?.client)) {
+        state = state.copyWith(content: ContentSearchStatus.failed, clearOwnerPage: true, pageFailed: false);
+        return;
+      }
+      if (next == null) throw const OwnerSearchChanged();
+      final all = page.append(next);
+      state = state.copyWith(content: ContentSearchStatus.ready, ownerPage: all, hasMore: all.hasMore);
+    } on OwnerSearchChanged {
+      if (!ref.mounted || generation != _generation) return;
+      state = state.copyWith(content: ContentSearchStatus.failed, clearOwnerPage: true, pageFailed: false);
+    } catch (_) {
+      if (!ref.mounted || generation != _generation) return;
+      state = state.copyWith(content: ContentSearchStatus.failed, pageFailed: true);
+    }
   }
 
   void setInput(TextEditingValue value) {
@@ -982,7 +1066,12 @@ class SessionSearchController extends Notifier<SessionSearchState> {
 
   /// Asks the Host again after a failure.
   void retry() {
-    if (state.content == ContentSearchStatus.failed) _schedule(state.contentQuery, force: true);
+    if (state.content != ContentSearchStatus.failed) return;
+    if (state.pageFailed) {
+      unawaited(loadMore());
+    } else {
+      _schedule(state.contentQuery, force: true);
+    }
   }
 
   void _schedule(String query, {bool force = false}) {
@@ -990,6 +1079,13 @@ class SessionSearchController extends Notifier<SessionSearchState> {
     _timer?.cancel();
     final generation = ++_generation;
     final backend = ref.read(sessionContentSearchProvider);
+    final ownerHistory = backend is HostContentSearch && backend.prefersOwnerHistory;
+    state = state.copyWith(
+      ownerHistory: ownerHistory,
+      clearOwnerPage: true,
+      pageFailed: false,
+      scope: ownerHistory ? state.scope : OwnerSearchScope.all,
+    );
     if (query.isEmpty || backend == null) {
       state = state.copyWith(contentQuery: query, content: ContentSearchStatus.idle, hits: const [], hasMore: false);
       return;
@@ -1004,7 +1100,12 @@ class SessionSearchController extends Notifier<SessionSearchState> {
       return;
     }
     if (query.length > maxContentQueryLength) {
-      state = state.copyWith(contentQuery: query, content: ContentSearchStatus.ready, hits: const [], hasMore: false);
+      state = state.copyWith(
+        contentQuery: query,
+        content: ownerHistory ? ContentSearchStatus.failed : ContentSearchStatus.ready,
+        hits: const [],
+        hasMore: false,
+      );
       return;
     }
     state = state.copyWith(contentQuery: query, content: ContentSearchStatus.pending, hits: const [], hasMore: false);
@@ -1017,6 +1118,28 @@ class SessionSearchController extends Notifier<SessionSearchState> {
 
   Future<void> _run(SessionContentSearch backend, String query, int generation) async {
     try {
+      if (backend is HostContentSearch && backend.prefersOwnerHistory) {
+        final anchor = OwnerSearchAnchor(ref.read(activeHostProvider), backend.client, backend.client.mux.generation);
+        final page = await backend.searchOwnerHistory(query, state.scope).timeout(timeout);
+        if (!ref.mounted || generation != _generation) return;
+        if (!anchor.matches(ref.read(activeHostProvider), ref.read(activeConnectionProvider).asData?.value?.client)) {
+          state = state.copyWith(content: ContentSearchStatus.failed, clearOwnerPage: true);
+          return;
+        }
+        if (page != null) {
+          state = state.copyWith(
+            content: ContentSearchStatus.ready,
+            ownerHistory: true,
+            ownerPage: page,
+            ownerAnchor: anchor,
+            hits: const [],
+            hasMore: page.hasMore,
+          );
+          return;
+        }
+        // Explicitly absent old route: preserve the native legacy Work index.
+        state = state.copyWith(ownerHistory: false, scope: OwnerSearchScope.all);
+      }
       // The same deadline covers both searches. A slow optional supplement may
       // finish later, but the Host's successful page already belongs to this query.
       _ContentPage? hostPage;
@@ -1064,6 +1187,11 @@ class SessionSearchView {
     this.results = SessionSearchResults.empty,
     this.content = ContentSearchStatus.idle,
     this.hasMore = false,
+    this.ownerHistory = false,
+    this.scope = OwnerSearchScope.all,
+    this.ownerPage,
+    this.ownerAnchor,
+    this.pageFailed = false,
   });
 
   /// The query [results] are for (trimmed); empty = nothing typed yet.
@@ -1075,6 +1203,11 @@ class SessionSearchView {
 
   /// The Host had more content hits than it returned.
   final bool hasMore;
+  final bool ownerHistory;
+  final OwnerSearchScope scope;
+  final OwnerMessagePage? ownerPage;
+  final OwnerSearchAnchor? ownerAnchor;
+  final bool pageFailed;
 }
 
 /// Results for [state]. While an IME composition is in progress the full text
@@ -1101,19 +1234,24 @@ SessionSearchView buildSessionSearchView(
       query: query,
       results: deriveSessionSearchResults(
         query: query,
-        sessions: sessions,
-        archived: archived,
+        sessions: state.ownerHistory && state.scope == OwnerSearchScope.chat ? const [] : sessions,
+        archived: state.ownerHistory && state.scope == OwnerSearchScope.chat ? const [] : archived,
         contentQuery: state.contentQuery,
         hits: sameQuery ? state.hits : const [],
         foldTitle: foldTitle,
       ),
       content: content,
       hasMore: sameQuery && state.hasMore,
+      ownerHistory: state.ownerHistory,
+      scope: state.scope,
+      ownerPage: sameQuery ? state.ownerPage : null,
+      ownerAnchor: sameQuery ? state.ownerAnchor : null,
+      pageFailed: sameQuery && state.pageFailed,
     );
   }
 
   final full = viewFor(state.text);
-  if (!state.composing || !full.results.isEmpty) return full;
+  if (!state.composing || !full.results.isEmpty || (full.ownerPage?.hits.isNotEmpty ?? false)) return full;
   return viewFor(state.committed);
 }
 

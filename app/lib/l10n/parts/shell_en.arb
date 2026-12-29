@@ -364,5 +364,20 @@
   "workSourceAll": "All sources",
   "workSourceReturnChat": "Back to original chat",
   "workSourceReturnHint": "Open the chat where ZhiYao handed off this task",
-  "workSourceNone": "No sessions from this source"
+  "workSourceNone": "No sessions from this source",
+  "shellOwnerHistoryHint": "Search main chat messages, Work titles and messages. Automated tasks stay in pet activity.",
+  "shellOwnerHistoryAll": "All",
+  "shellOwnerHistoryChat": "Main chat",
+  "shellOwnerHistoryWork": "Work",
+  "shellOwnerHistoryMessageMatches": "Messages",
+  "shellOwnerHistoryTitleMatches": "Conversation titles",
+  "shellOwnerHistoryUnbound": "No main chat is bound. Select your existing chat on the main chat page first.",
+  "shellOwnerHistoryNoMessages": "No matching records",
+  "shellOwnerHistorySearching": "Searching original messages…",
+  "shellOwnerHistoryFailed": "Could not read messages. Search results are not confirmed.",
+  "shellOwnerHistoryPartial": "There is more history to search.",
+  "shellOwnerHistoryIncomplete": "Some original records could not be read. Results are incomplete.",
+  "shellOwnerHistoryMore": "Search more history",
+  "shellOwnerHistoryOwner": "You",
+  "shellOwnerHistoryAssistant": "Zhiyao"
 }

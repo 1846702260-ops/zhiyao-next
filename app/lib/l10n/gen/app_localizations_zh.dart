@@ -27839,6 +27839,51 @@ class L10nZh extends L10n {
   String get workSourceNone => '没有该来源的会话';
 
   @override
+  String get shellOwnerHistoryHint => '搜索主聊天原文，以及工作标题和消息。自动交办请在宠物活动中查看。';
+
+  @override
+  String get shellOwnerHistoryAll => '全部';
+
+  @override
+  String get shellOwnerHistoryChat => '主聊天';
+
+  @override
+  String get shellOwnerHistoryWork => '工作';
+
+  @override
+  String get shellOwnerHistoryMessageMatches => '消息内容';
+
+  @override
+  String get shellOwnerHistoryTitleMatches => '会话标题';
+
+  @override
+  String get shellOwnerHistoryUnbound => '尚未绑定主聊天。已有聊天请先在主聊天页选择。';
+
+  @override
+  String get shellOwnerHistoryNoMessages => '未找到匹配记录';
+
+  @override
+  String get shellOwnerHistorySearching => '正在查找原文…';
+
+  @override
+  String get shellOwnerHistoryFailed => '消息读取失败，未确认搜索结果。';
+
+  @override
+  String get shellOwnerHistoryPartial => '尚有未搜索的历史，可继续查找。';
+
+  @override
+  String get shellOwnerHistoryIncomplete => '部分原始记录暂无法读取，结果不完整。';
+
+  @override
+  String get shellOwnerHistoryMore => '继续查找历史';
+
+  @override
+  String get shellOwnerHistoryOwner => '你';
+
+  @override
+  String get shellOwnerHistoryAssistant => '知遥';
+
+  @override
   String get slimTitle => '精简模式';
 
   @override

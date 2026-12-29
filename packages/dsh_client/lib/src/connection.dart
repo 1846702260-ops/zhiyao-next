@@ -441,6 +441,19 @@ class DshConnection {
       maxResponseBytes: 512 * 1024, timeout: const Duration(seconds: 25));
   }
 
+  /// Owner history search is private and read-only. Its query goes in a JSON
+  /// body, not a URL or model request. Do not follow redirects with the query.
+  Future<DshHttpResponse> searchOwnerMessages(Object? body) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner history needs a trusted connection');
+    }
+    return _exchange(
+      'POST', resolve('/dsh-go/v1/zy/message-search'),
+      body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
+      maxResponseBytes: 512 * 1024, timeout: const Duration(seconds: 18));
+  }
+
   /// PUT with a JSON body (e.g. `/dsh-go/v1/zy/feed/instruction`).
   Future<DshHttpResponse> putJson(String path, Object? body, {Duration? timeout}) {
     return _exchange(

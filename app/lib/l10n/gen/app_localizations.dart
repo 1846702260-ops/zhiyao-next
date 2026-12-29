@@ -51012,6 +51012,96 @@ abstract class L10n {
   /// **'没有该来源的会话'**
   String get workSourceNone;
 
+  /// No description provided for @shellOwnerHistoryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索主聊天原文，以及工作标题和消息。自动交办请在宠物活动中查看。'**
+  String get shellOwnerHistoryHint;
+
+  /// No description provided for @shellOwnerHistoryAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部'**
+  String get shellOwnerHistoryAll;
+
+  /// No description provided for @shellOwnerHistoryChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'主聊天'**
+  String get shellOwnerHistoryChat;
+
+  /// No description provided for @shellOwnerHistoryWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作'**
+  String get shellOwnerHistoryWork;
+
+  /// No description provided for @shellOwnerHistoryMessageMatches.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息内容'**
+  String get shellOwnerHistoryMessageMatches;
+
+  /// No description provided for @shellOwnerHistoryTitleMatches.
+  ///
+  /// In zh, this message translates to:
+  /// **'会话标题'**
+  String get shellOwnerHistoryTitleMatches;
+
+  /// No description provided for @shellOwnerHistoryUnbound.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未绑定主聊天。已有聊天请先在主聊天页选择。'**
+  String get shellOwnerHistoryUnbound;
+
+  /// No description provided for @shellOwnerHistoryNoMessages.
+  ///
+  /// In zh, this message translates to:
+  /// **'未找到匹配记录'**
+  String get shellOwnerHistoryNoMessages;
+
+  /// No description provided for @shellOwnerHistorySearching.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在查找原文…'**
+  String get shellOwnerHistorySearching;
+
+  /// No description provided for @shellOwnerHistoryFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息读取失败，未确认搜索结果。'**
+  String get shellOwnerHistoryFailed;
+
+  /// No description provided for @shellOwnerHistoryPartial.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚有未搜索的历史，可继续查找。'**
+  String get shellOwnerHistoryPartial;
+
+  /// No description provided for @shellOwnerHistoryIncomplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'部分原始记录暂无法读取，结果不完整。'**
+  String get shellOwnerHistoryIncomplete;
+
+  /// No description provided for @shellOwnerHistoryMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续查找历史'**
+  String get shellOwnerHistoryMore;
+
+  /// No description provided for @shellOwnerHistoryOwner.
+  ///
+  /// In zh, this message translates to:
+  /// **'你'**
+  String get shellOwnerHistoryOwner;
+
+  /// No description provided for @shellOwnerHistoryAssistant.
+  ///
+  /// In zh, this message translates to:
+  /// **'知遥'**
+  String get shellOwnerHistoryAssistant;
+
   /// No description provided for @slimTitle.
   ///
   /// In zh, this message translates to:

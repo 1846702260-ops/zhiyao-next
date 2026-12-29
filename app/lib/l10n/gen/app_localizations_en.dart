@@ -29232,6 +29232,53 @@ class L10nEn extends L10n {
   String get workSourceNone => 'No sessions from this source';
 
   @override
+  String get shellOwnerHistoryHint =>
+      'Search main chat messages, Work titles and messages. Automated tasks stay in pet activity.';
+
+  @override
+  String get shellOwnerHistoryAll => 'All';
+
+  @override
+  String get shellOwnerHistoryChat => 'Main chat';
+
+  @override
+  String get shellOwnerHistoryWork => 'Work';
+
+  @override
+  String get shellOwnerHistoryMessageMatches => 'Messages';
+
+  @override
+  String get shellOwnerHistoryTitleMatches => 'Conversation titles';
+
+  @override
+  String get shellOwnerHistoryUnbound =>
+      'No main chat is bound. Select your existing chat on the main chat page first.';
+
+  @override
+  String get shellOwnerHistoryNoMessages => 'No matching records';
+
+  @override
+  String get shellOwnerHistorySearching => 'Searching original messages…';
+
+  @override
+  String get shellOwnerHistoryFailed => 'Could not read messages. Search results are not confirmed.';
+
+  @override
+  String get shellOwnerHistoryPartial => 'There is more history to search.';
+
+  @override
+  String get shellOwnerHistoryIncomplete => 'Some original records could not be read. Results are incomplete.';
+
+  @override
+  String get shellOwnerHistoryMore => 'Search more history';
+
+  @override
+  String get shellOwnerHistoryOwner => 'You';
+
+  @override
+  String get shellOwnerHistoryAssistant => 'Zhiyao';
+
+  @override
   String get slimTitle => 'Simple mode';
 
   @override
