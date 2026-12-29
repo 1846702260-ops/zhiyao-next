@@ -214,6 +214,7 @@ flutter:
     # is outside AGPL-3.0 and a fork must not redistribute it (ASSETS.md). The pet
     # system stays, and brought packs still import.
     - assets/pets/spark/
+    - assets/pets/spark-3d/
     - assets/islands/
     # The official connectors' marks (lib/ui/plugins/official_connectors.dart), from DSH's own catalog.
     - assets/connectors/

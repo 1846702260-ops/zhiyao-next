@@ -242,8 +242,20 @@ def main():
     check("内置宠物包文件齐全", (spark / "pack.json").exists() and (spark / "idle.png").exists(),
           "缺 pack.json 或 idle.png（跑 app/tool/make_spark_pet.py 重建）")
     pet_prefs = read(ROOT / "app" / "lib" / "pets" / "pet_prefs.dart")
-    check("默认宠物 = 自有 spark", "defaultPetId = 'spark';" in pet_prefs)
-    check("内置宠物列表只剩自有 spark", "const builtInPets = ['spark'];" in pet_prefs)
+    check("pubspec 打包自有 3D 小星", "assets/pets/spark-3d/" in pubspec)
+    spark3d = ROOT / "app" / "assets" / "pets" / "spark-3d"
+    try:
+        manifest = json.loads((spark3d / "pack.json").read_text(encoding="utf-8"))
+        animations = manifest["animations"]
+        complete = manifest.get("id") == "spark-3d" and manifest.get("pixelArt") is False and len(animations) == 19 and all(
+            isinstance(a.get("sheet"), str) and Path(a["sheet"]).name == a["sheet"] and
+            (spark3d / a["sheet"]).is_file() for a in animations.values()
+        ) and len(manifest["states"]) == 11
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        complete = False
+    check("3D 小星完整原创序列帧", complete, "运行 app/tool/make_spark_3d_pet.py 重建")
+    check("默认宠物 = 自有 spark-3d", "defaultPetId = 'spark-3d';" in pet_prefs)
+    check("内置宠物仅自有 spark-3d 与 spark", "const builtInPets = ['spark-3d', 'spark'];" in pet_prefs)
     dialog = read(ROOT / "app" / "lib" / "ui" / "star" / "star_prompt_dialog.dart")
     check("求 Star 插图不再引用上游贴纸", "assets/star/" not in dialog and "Image.asset(" not in dialog)
 

@@ -4912,6 +4912,9 @@ class L10nZh extends L10n {
   String get botsPetSpark => '小星';
 
   @override
+  String get botsPetSpark3d => '小星 · 3D';
+
+  @override
   String get botsPetDeepy => 'Deepy 小鲸鱼';
 
   @override

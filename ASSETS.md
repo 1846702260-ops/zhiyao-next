@@ -11,13 +11,14 @@ DSH Go 的源码以 AGPL-3.0 发布（见 [LICENSE](LICENSE)），但下面这�
 
 | 不再分发的素材 | 原位置 | 替代 |
 |---|---|---|
-| Deepy 小鲸鱼宠物包 | `app/assets/pets/deepy-whale/` | `app/assets/pets/spark/`（本仓自有，见下） |
+| Deepy 小鲸鱼宠物包 | `app/assets/pets/deepy-whale/` | `app/assets/pets/spark-3d/` 与 `app/assets/pets/spark/`（本仓自有，见下） |
 | 鲸娘宠物包 | `app/assets/pets/whale-girl/` | 同上 |
 | 小粉鱼宠物包 | `app/assets/pets/pink-fish/` | 同上 |
 | 鲸娘求 Star 贴纸、满月贴纸 | `app/assets/star/star_whale.webp`、`star_month1.webp` | 代码绘制的星星插图（`app/lib/ui/star/star_prompt_dialog.dart`） |
 
-宠物系统本身保留：内置一只本仓自有的中性宠物「小星」（`app/assets/pets/spark/`，由
-`app/tool/make_spark_pet.py` 纯程序绘制，无上游图形，随源码以 AGPL-3.0 发布），
+宠物系统本身保留：内置本仓自有的中性宠物「小星」像素版（`app/assets/pets/spark/`，
+`app/tool/make_spark_pet.py` 程序绘制）和 3D 版（`app/assets/pets/spark-3d/`，
+`app/tool/make_spark_3d_pet.py` 原创三维隐式曲面、光照及逐帧渲染），无上游图形，随源码以 AGPL-3.0 发布。
 用户也仍然可以导入自己的宠物包；原作署名、上游链接与许可声明全部保留在 App 内与 README。
 
 ### 仍随包分发、但不在 AGPL 内的内容（记录在案）
