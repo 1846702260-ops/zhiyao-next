@@ -98,3 +98,104 @@ test('live page replacement, untrusted instructions, denied requests and interru
   assert.equal(s.state,'failed');
   assert.throws(()=>act({action:'snapshot'}));
 });
+
+test('B28 real viewport, mobile UA, same browser/location/session and coordinates through handoff',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'zy-mode-'));
+  const hits=[];
+  const server=createServer((req,res)=>{
+    hits.push({url:req.url,ua:req.headers['user-agent'],method:req.method});
+    res.setHeader('content-type','text/html; charset=UTF-8');
+    if(req.url==='/login')return res.end('<input type=password><button>Login</button>');
+    res.end(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>
+      body{margin:0;background:white}.desktop{display:block}.mobile{display:none}
+      @media(max-width:600px){.desktop{display:none}.mobile{display:block}}
+      button{position:absolute;top:80px;left:40px;width:200px;height:80px}
+      </style><h1 class="desktop">DESKTOP</h1><h1 class="mobile">MOBILE</h1>
+      <button onclick="this.textContent='CLICKED'">SAME PAGE</button>`);
+  });
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const origin='http://127.0.0.1:'+server.address().port;
+  const scope={taskId:'mode-test',browserId:'b28',ownerId:'owner',hostId:'h',profileId:'p',origin,
+    requestedMode:'mobile',urls:[origin+'/',origin+'/login']};
+  const s=new Session({root,fixture:origin,chrome:process.env.ZY_CHROME,xserver:process.env.ZY_XSERVER},scope);
+  t.after(async()=>{await s.stop();server.close();await rm(root,{recursive:true,force:true});});
+  await s.start();
+  const ctx=s.runtime.context,page=s.page;
+  const mobile=await s.act(scope,0,{action:'open',url:origin+'/'});
+  assert.match(mobile.tree,/MOBILE/);assert.doesNotMatch(mobile.tree,/DESKTOP/);
+  assert.match(hits.find(x=>x.url==='/').ua,/Android.*Mobile/);
+  assert.equal(await page.evaluate(()=>navigator.userAgentData?.mobile),true);
+  assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight,screen.width,screen.height]),[480,840,480,840]);
+  assert.equal(s.view?.previewAvailable??s.previewAvailable,true);
+  const pic=await s.preview(scope,0);
+  assert.equal(pic.mime,'image/jpeg');assert.equal(pic.seq,s.seq);
+  const bytes=Buffer.from(pic.data,'base64');
+  assert.equal(bytes.readUInt16BE(0),0xffd8);
+  assert.ok(bytes.length>200&&bytes.length<75*1024);
+  await page.evaluate(()=>{window.testMarker='same';document.cookie='fixture=1;path=/';});
+  const before=hits.filter(x=>x.url==='/').length;
+  const next=await s.changeMode(scope,0,{mode:'desktop'});
+  assert.equal(next.state.controlEpoch,1);assert.equal(next.state.mode,'desktop');
+  assert.equal(s.page,page);assert.equal(s.runtime.context,ctx);
+  assert.equal(hits.filter(x=>x.url==='/').length,before);
+  assert.equal(await page.evaluate(()=>window.testMarker),'same');
+  assert.match(await page.evaluate(()=>document.cookie),/fixture=1/);
+  assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight,screen.width,screen.height]),[1024,768,1024,768]);
+  await page.evaluate(()=>fetch('/ua-check'));
+  assert.doesNotMatch(hits.find(x=>x.url==='/ua-check').ua,/Android|Mobile/);
+  assert.equal(await page.evaluate(()=>navigator.userAgentData?.mobile),false);
+  assert.throws(()=>s.act(scope,0,{action:'snapshot'}));
+  const desktop=await s.act(scope,1,{action:'snapshot'});
+  assert.match(desktop.tree,/DESKTOP/);assert.doesNotMatch(desktop.tree,/MOBILE/);
+  const oldRef=desktop.tree.match(/button "SAME PAGE" \[([^\]]+)\]/)[1];
+  const human=await s.take(scope,1);
+  await assert.rejects(s.changeMode(scope,2,{mode:'mobile',lease:'wrong'}));
+  const changed=await s.changeMode(scope,2,{mode:'mobile',lease:human});
+  assert.notEqual(changed.lease,human);assert.equal(changed.state.controlEpoch,3);
+  assert.equal(changed.state.state,'human');assert.equal(changed.state.previewAvailable,false);
+  await assert.rejects(s.give(scope,3,human));
+  await page.mouse.click(140,120);
+  assert.equal(await page.locator('button').innerText(),'CLICKED');
+  const back=await s.give(scope,3,changed.lease);
+  assert.match(back.tree,/CLICKED/);assert.match(back.tree,/MOBILE/);
+  assert.equal((await s.act(scope,4,{action:'click',ref:oldRef})).status,'stale_ref');
+  assert.equal(await s.preview(scope,4),null);
+  const denied=await s.changeMode(scope,4,{mode:'desktop',agent:true});
+  assert.equal(denied.modeDenied,'owner_pinned');assert.equal(s.mode,'mobile');
+  const auto=await s.changeMode(scope,4,{mode:'auto'});
+  assert.equal(auto.state.requestedMode,'auto');assert.equal(auto.state.mode,'desktop');
+  const agent=await s.changeMode(scope,5,{mode:'mobile',agent:true});
+  assert.equal(agent.state.mode,'mobile');
+  assert.equal((await s.act(scope,6,{action:'open',url:origin+'/login'})).status,'waiting_user');
+  assert.equal(s.previewAvailable,false);
+  assert.equal(await s.preview(scope,6),null);
+  await ctx.clearCookies();
+  await s.stop();
+  const fresh=new Session({root,fixture:origin,chrome:process.env.ZY_CHROME,xserver:process.env.ZY_XSERVER},scope);
+  t.after(()=>fresh.stop());
+  await fresh.start();
+  await fresh.act(scope,0,{action:'open',url:origin+'/'});
+  assert.equal((await fresh.runtime.context.cookies()).length,0);
+  assert.equal(fresh.profilePrivate,true);
+  assert.equal(fresh.previewAvailable,false);
+  assert.equal(await fresh.preview(scope,0),null);
+});
+
+test('B28 manual owner only browser uses real page and does not give to nonexistent work',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'zy-manual-'));
+  const server=createServer((req,res)=>{res.setHeader('content-type','text/html; charset=UTF-8');res.end('<meta name="viewport" content="width=device-width"><h1>Manual</h1>');});
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const origin='http://127.0.0.1:'+server.address().port;
+  const scope={taskId:'manual-test',browserId:'b28',ownerId:'owner',hostId:'h',profileId:'p',origin,
+    requestedMode:'auto',manual:true,urls:[origin+'/']};
+  const s=new Session({root,fixture:origin,chrome:process.env.ZY_CHROME,xserver:process.env.ZY_XSERVER},scope);
+  t.after(async()=>{await s.stop();server.close();await rm(root,{recursive:true,force:true});});
+  await s.start();assert.equal(s.state,'waiting_user');assert.equal(s.page.url(),origin+'/');
+  assert.throws(()=>s.act(scope,0,{action:'snapshot'}));
+  assert.equal(await s.page.getByRole('heading').innerText(),'Manual');
+  const lease=await s.take(scope,0);
+  await assert.rejects(s.give(scope,1,lease));
+  const next=await s.changeMode(scope,1,{mode:'mobile',lease});
+  assert.equal(next.state.state,'human');assert.equal(next.state.mode,'mobile');
+  assert.equal(s.page.url(),origin+'/');
+});

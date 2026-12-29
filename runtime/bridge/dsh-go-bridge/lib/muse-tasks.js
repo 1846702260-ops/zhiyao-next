@@ -62,6 +62,26 @@ const defaultTitle = (goal) => {
   return (line.length > 24 ? `${line.slice(0, 23)}…` : line) || DEFAULT_TITLE;
 };
 
+// Presentation only: never surface the native worker's internal task brief
+// as the visible browser title. Keep full server-side goal/history intact for
+// the already-authorized native Work execution and audit trail.
+export function browserDisplayTitle(row,browser=row?.browser){
+  const clean=value=>{
+    if(typeof value!=='string')return null;
+    const text=value.replace(/\s+/g,' ').trim();
+    if(!text||/^(?:你就是已接单|你是[一名个]*标准\s*Work|本次唯一执行目标|主人授权原话|仅做公开只读研究)/u.test(text)||
+       /(?:password|bearer|api[_-]?key|token\s*[:=]|密码|令牌|私钥|密钥|https?:\/\/|[A-Za-z0-9_-]{36,})/iu.test(text))return null;
+    return text.length>80?text.slice(0,79)+'…':text;
+  };
+  if(row?.manualBrowser)return clean(row.title)??'手动浏览网页';
+  let objective=null;
+  if(typeof row?.goal==='string'&&row.goal.startsWith('你就是已接单的标准 Work 执行者。')){
+    objective=row.goal.split('\n本次唯一执行目标：')[1]?.split('\n主人授权原话')[0]??null;
+  }
+  const domain=typeof browser?.domain==='string'&&/^[a-z0-9.-]{1,253}$/i.test(browser.domain)?browser.domain:null;
+  return clean(objective)??clean(row?.title)??clean(row?.plan?.steps?.[0]?.goal)??('浏览网页'+(domain?' · '+domain:''));
+}
+
 /**
  * Trusted in-process intent envelope (never accepted from HTTP parseSubmitRequest).
  * Only real native owner event ids (hashed rpcId) / revision / owner target refs are kept.
@@ -432,6 +452,9 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
     async list() {
       const doc = await ensure();
       return structuredClone(doc.tasks);
+    },
+    async manualBrowsers(){
+      return structuredClone((await ensure()).manualBrowsers??[]);
     },
     // Only clone rows belonging to this native session. Keep the same
     // durable index and row identity; do not copy unrelated history on an
@@ -842,6 +865,94 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     });
   }
 
+  // Browser tasks use the same atomically written task index. A purely manual
+  // browser has no invented Work session, model prompt, grant, or Chat receipt.
+  const browserTerminal=new Set(['completed','stopped','failed']);
+  function browserItem(row,manual=false){
+    const service=getBrowser(),live=service?.get();
+    const same=live?.scope.taskId===row.taskId&&live.scope.browserId===row.browser?.browserId;
+    let browser=same?{...live.view,readOnly:!!live.viewTimer}:{...row.browser};
+    if(!same&&!browserTerminal.has(browser.state)){
+      browser={...browser,state:'failed',actionLabel:'浏览器会话已结束，历史记录保留',
+        previewAvailable:false,shareUrl:null,shareableUrl:null};
+    }
+    if(!same||browser.readOnly)browser={...browser,previewAvailable:false,shareUrl:null,shareableUrl:null};
+    // Historical and list responses never need a stale page URL/path or raw worker details.
+    delete browser.url;
+    return {taskId:row.taskId,goal:browserDisplayTitle(row,browser),source:manual?'manual':'work',
+      browser:{...browser,manual},updatedAt:browser.updatedAt??row.updatedAtMs,
+      ...(!manual&&row.chat?.sessionId?{chatSessionId:row.chat.sessionId}:{}),
+      ...(!manual&&row.work?.sessionId?{workSessionId:row.work.sessionId}:{})};
+  }
+  async function browserRows(){
+    const service=getBrowser();
+    if(!service)return [];
+    const [native,manual]=await Promise.all([index.list(),index.manualBrowsers()]);
+    return [...native.filter(r=>r.browser&&(!r.browserScopeId||r.browserScopeId===service.scopeId)).map(r=>browserItem(r)),
+      ...manual.filter(r=>r.scopeId===service.scopeId).map(r=>browserItem(r,true))]
+      .sort((x,y)=>(y.updatedAt??0)-(x.updatedAt??0));
+  }
+  async function browserTasks(req,res,path){
+    const root='/dsh-go/v1/browser/tasks',service=getBrowser();
+    const fail=(status,error)=>send(res,status,{error});
+    if(!service)return fail(503,'browser_unavailable');
+    if(req.method==='GET'){
+      const rows=await browserRows();
+      if(path===root)return send(res,200,{items:rows,capacity:{...service.capacity(),enabled:service.enabled}});
+      const id=path.slice(root.length+1);
+      const row=rows.find(t=>t.taskId===id);
+      return row?send(res,200,row):fail(404,'browser_task_not_found');
+    }
+    if(path!==root||req.method!=='POST')return fail(405,'method_not_allowed');
+    if(!isJson(req))return fail(415,'unsupported_media_type');
+    let input;
+    try{input=JSON.parse((await readBody(req,8192)).toString('utf8'));}catch{return fail(400,'invalid_request');}
+    if(!input||Object.keys(input).some(k=>!['requestId','title','url','mode'].includes(k))||
+       (typeof input.requestId!=='string'||!ID.test(input.requestId))||typeof input.title!=='string'||!input.title.trim()||input.title.trim().length>MAX_TITLE||
+       typeof input.url!=='string'||!URL.canParse(input.url)||input.url.length>2048||
+       !['auto','mobile','desktop'].includes(input.mode??'auto'))return fail(400,'invalid_request');
+    const title=input.title.trim(),url=new URL(input.url).href,mode=input.mode??'auto';
+    const key=createHash('sha256').update(JSON.stringify([service.scopeId,input.requestId])).digest('hex');
+    const fingerprint=createHash('sha256').update(JSON.stringify([title,url,mode])).digest('hex');
+    return serialAdmission(async()=>{
+      const old=(await index.manualBrowsers()).find(r=>r.key===key);
+      if(old){
+        if(old.fingerprint!==fingerprint)return fail(409,'browser_request_conflict');
+        return send(res,200,browserItem(old,true));
+      }
+      if(!service.supports([url])||service.capacity().active)return fail(409,'browser_busy_or_denied');
+      const taskId=randomUUID(),browserId=randomUUID(),at=now();
+      const row={key,scopeId:service.scopeId,fingerprint,taskId,title,goal:title,manualBrowser:true,
+        plan:{browserId,urls:[url],browserRevision:service.revision,browserMode:mode},
+        updatedAtMs:at,browser:{taskId,browserId,state:'starting',origin:new URL(url).origin,
+          seq:0,controlEpoch:0,updatedAt:at,manual:true,requestedMode:mode,actionLabel:'正在启动'}};
+      // Save once before starting. Restart is honestly interrupted, never
+      // replay automatically with a newly issued browser/profile/session.
+      await index.mutate(doc=>{
+        (doc.manualBrowsers??=[]).push(row);
+        if(doc.manualBrowsers.length>MAX_TASKS){
+          const live=service.get()?.scope.taskId;
+          doc.manualBrowsers=doc.manualBrowsers.filter(r=>r.taskId===live||r.taskId===taskId||browserTerminal.has(r.browser.state))
+            .sort((x,y)=>y.updatedAtMs-x.updatedAtMs).slice(0,MAX_TASKS);
+        }
+      });
+      const record=state=>index.mutate(doc=>{
+        const target=doc.manualBrowsers?.find(r=>r.key===key);
+        if(target&&target.browser.seq<state.seq){
+          target.browser=state;target.updatedAtMs=state.updatedAt??now();
+        }
+      });
+      try{await service.open(row,state=>{record(state).catch(()=>{});});}
+      catch{
+        await record({...row.browser,state:'failed',seq:1,previewAvailable:false,actionLabel:'浏览器启动失败',updatedAt:now()});
+        // An accepted, persisted intent that failed is returned as a real
+        // failed task. The client may inspect it, never silently retry.
+      }
+      const saved=(await index.manualBrowsers()).find(r=>r.key===key)??row;
+      return send(res,201,browserItem(saved,true));
+    });
+  }
+
   function baseView(entry) {
     const live=entry.browser && getBrowser()?.get();
     return {
@@ -856,8 +967,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         created: entry.work.created === true,
         link: `dsh-work://session/${entry.work.sessionId}`,
       },
-      title: entry.title,
-      goal: entry.goal,
+      title: entry.browser?browserDisplayTitle(entry):entry.title,
+      goal: entry.browser?browserDisplayTitle(entry):entry.goal,
       ...controlledFields(entry),
       createdAt: new Date(entry.createdAtMs).toISOString(),
       updatedAt: new Date(entry.updatedAtMs).toISOString(),
@@ -1163,6 +1274,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(!dispatchRoute(routes,recovery.selection))throw new MuseTaskError(409,'muse/model-not-authorized','原工作备选模型或档位授权已撤销。');
       plannedSelection={...recovery.selection};
     }
+    if(input.plan?.steps.some(s=>s.proof==='browser')&&
+        (!getBrowser()?.supports(input.plan.urls)||getBrowser()?.capacity?.().active))
+      throw new MuseTaskError(409,'muse/browser-busy','浏览器正在执行其他任务或未授权当前地址，未提交新任务。');
     const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research, input.standardWork);
     let selection;
     if (input.research && (snapshotInfo||recovery||dispatch)) {
@@ -1241,8 +1355,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const entry = {
       ...(preparation?{preparation}:{}),
-      ...(input.plan?.browserId?{browser:{taskId,browserId:input.plan.browserId,state:'starting',
-        origin:new URL(input.plan.urls[0]).origin,seq:0,controlEpoch:0,updatedAt:timestamp}}:{}),
+      ...(input.plan?.browserId?{browserScopeId:getBrowser()?.scopeId,browser:{taskId,browserId:input.plan.browserId,state:'starting',
+        origin:new URL(input.plan.urls[0]).origin,seq:0,controlEpoch:0,updatedAt:timestamp,requestedMode:input.plan.browserMode??'auto',manual:false,actionLabel:'正在启动'}}:{}),
       ...(input.standardWork?(input.plan?{plan:bindPlan(input.plan,taskId)}:{noPlanReason:'single_dispatch'}):{}),
       ...(input.standardWork?{standardWork:true,permission,cwd:input.work.cwd,operation:input.operation,selection}:{}),
       ...(nativeCommandEvidence?{nativeCommandEvidenceVersion:1}:{}),
@@ -1484,6 +1598,10 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         });
       }
       if(replayedScheduleDelivery(rows,input))return scheduledReplay();
+      if(input.plan?.steps.some(s=>s.proof==='browser')&&
+        (!getBrowser()?.supports(input.plan.urls)||getBrowser()?.capacity?.().active))
+        return JSON.stringify({ok:false,kind:'browser_busy_or_denied',code:'muse/browser-busy',
+          message:'当前浏览器已经有活动任务或站点授权不可用；未创建工作会话、未预留模型预算。可等待原任务自然结束后按主人目标重新安排，不绕过浏览器权限。'});
       if(preparation){
         if(!await preparationAuthorized(preparation,'admit'))return JSON.stringify({ok:false,code:'muse/preparation-revoked'});
         const proof=await preparationOriginProof(preparation);
@@ -1926,5 +2044,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, index,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, browserTasks, index,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

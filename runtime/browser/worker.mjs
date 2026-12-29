@@ -19,6 +19,8 @@ async function run({method,scope,epoch,args}){
   if(method==='recover')return session.recover(scope,epoch);
   if(method==='take')return session.take(scope,epoch);
   if(method==='give')return session.give(scope,epoch,args);
+  if(method==='mode')return session.changeMode(scope,epoch,args);
+  if(method==='preview')return session.preview(scope,epoch);
   throw Error();
 }
 process.on('message',async msg=>{

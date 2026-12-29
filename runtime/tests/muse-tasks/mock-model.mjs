@@ -74,12 +74,17 @@ function decide(body) {
     const call=(tool,input)=>({kind:'approval',tool,input});
     if(body.tools.some(t=>t.name==='zy_read')){
       if(all.includes('原生验收记录'))return {kind:'text',text:all.includes('verified')?'37GB，10:15':'未验收'};
-      if(lastUser?.content?.some?.(c=>c.type==='tool_result'))return {kind:'text',text:'未受理'};
+      if(lastUser?.content?.some?.(c=>c.type==='tool_result')){
+        const confirmed=process.env.MUSE_B28_FLUTTER&&all.includes('"taskId"')&&all.includes('"status":"accepted"');
+        return {kind:'text',text:confirmed?'已受理浏览任务，你可以打开画面查看。':'未受理'};
+      }
       return call('zy_read',{action:'standard-work',target:'current',operation:'workspace',objective:'帮我查星河用量和更新时间',criteria:'显示额度及时间',
+        ...(process.env.MUSE_B28_BROWSER?{browserMode:'mobile'}:{}),
         steps:[{proof:'browser',goal:'找到用量页',expect:'有数值和更新时间'}]});
     }
     const count=messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(c=>c.type==='tool_result').length;
     if(!count)return call('zy_browser',{action:'open',url:process.env.ZY_FIXTURE+'/'});
+    if(process.env.MUSE_B28_FLUTTER&&count>=1)return {kind:'hold'};
     if(count===1)return call('zy_browser',{action:'click',ref:all.match(/查看用量.{0,15}?\[(\d+-(?:f\d+)?e\d+)\]/)?.[1]});
     if(count===2&&all.includes('37GB'))return call('zy_verify',{decision:'accept',checks:[
       {step:1,refs:[Number([...all.matchAll(/\[(\d+),"browser"/g)].at(-1)?.[1])],finding:'37GB，10:15'}]});
@@ -172,6 +177,12 @@ async function respond(req, res) {
   if(process.env.MUSE_PLAN_TEST && plan.tool==='glob') await sleep(4000);
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
   sse(res, 'message_start', { message: { id: `msg_${Date.now()}`, type: 'message', role: 'assistant', model: body.model ?? 'deepseek-flash', content: [], usage: { input_tokens: 12, output_tokens: 1 } } });
+  if(plan.kind==='hold'){
+    const heartbeat=setInterval(()=>{if(!res.destroyed)res.write(': isolated browser fixture heartbeat\n\n');},1000);
+    const timer=setTimeout(()=>{clearInterval(heartbeat);if(!res.destroyed)res.end();},180000);
+    res.once('close',()=>{clearInterval(heartbeat);clearTimeout(timer);});
+    return;
+  }
   if (plan.kind === 'approval') {
     const input = plan.input ?? {
       description: '隔离验收：申请越权执行示例命令',

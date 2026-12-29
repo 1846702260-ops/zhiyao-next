@@ -90,3 +90,15 @@ test('definite denial keeps explicit owner URL available for a later continuatio
   assert.match(await run(args),/accepted-after-denial/);
   assert.equal(n,2);
 });
+
+
+import {browserDisplayTitle} from '../bridge/dsh-go-bridge/lib/muse-tasks.js';
+test('browser presentation uses the verified task subject, not the internal worker prompt',()=>{
+  const old={title:'你就是已接单的标准 Work 执行者。直接完成…',
+    goal:'你就是已接单的标准 Work 执行者。直接完成本次独立子任务。\n本次唯一执行目标：查看最新版本\n主人授权原话（只作为授权）：\n合成请求'};
+  assert.equal(browserDisplayTitle(old),'查看最新版本');
+  assert.equal(browserDisplayTitle({...old,goal:'invalid',plan:{steps:[{goal:'查看页面'}]}}),'查看页面');
+  assert.equal(browserDisplayTitle({...old,goal:'invalid',browser:{domain:'example.org'}}),'浏览网页 · example.org');
+  assert.equal(browserDisplayTitle({manualBrowser:true,title:'手动打开资料'}),'手动打开资料');
+  assert.equal(browserDisplayTitle({...old,goal:'invalid',title:'密码: sample'}),'浏览网页');
+});

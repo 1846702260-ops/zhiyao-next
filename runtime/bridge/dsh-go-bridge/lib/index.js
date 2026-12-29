@@ -984,6 +984,22 @@ export function apply(ctx, config) {
         res.setHeader('X-Content-Type-Options','nosniff');
         return res.end(museTaskRoutes.browser.screen);
       }
+      if(browserViewer()&&(path==='/dsh-go/v1/browser/tasks'||path.startsWith('/dsh-go/v1/browser/tasks/'))){
+        res.setHeader('Cache-Control','no-store');
+        if(requestAdmission(webCtx,req)?.peer?.principal?.kind!=='owner')return send(res,403,{error:'denied'});
+        try{return await museTaskRoutes.browserTasks(req,res,path);}
+        catch{return send(res,503,{error:'browser_tasks_unavailable'});}
+      }
+      if(browserViewer()&&path==='/dsh-go/v1/browser/preview'){
+        res.setHeader('Cache-Control','no-store');
+        if(req.method!=='GET'||requestAdmission(webCtx,req)?.peer?.principal?.kind!=='owner')return send(res,403,{error:'denied'});
+        const epoch=Number(url.searchParams.get('epoch'));
+        if(!url.searchParams.has('epoch')||!Number.isSafeInteger(epoch)||epoch<0)return send(res,400,{error:'invalid_epoch'});
+        try{
+          const shot=await browserViewer().preview({taskId:url.searchParams.get('taskId'),browserId:url.searchParams.get('browserId'),epoch});
+          return shot?send(res,200,shot):send(res,204);
+        }catch{return send(res,409,{error:'browser_preview_unavailable'});}
+      }
       if(browserViewer()&&path==='/dsh-go/v1/browser/control'){
         res.setHeader('Cache-Control','no-store');
         if(req.method!=='POST'||requestAdmission(webCtx,req)?.peer?.principal?.kind!=='owner'||
@@ -1024,6 +1040,7 @@ export function apply(ctx, config) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
         const capabilities = [...CAPABILITIES];
         if(mainChat)capabilities.push('zy-main-chat-v1');
+        if(browserViewer())capabilities.push('zy-browser-experience-v1');
         capabilities.push('zy-approval-history-v1','zy-message-search-v1');
         if (hostTerminals.available()) capabilities.push('host-terminal');
         const policy=ctx.get('zyControlPolicy');
