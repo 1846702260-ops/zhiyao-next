@@ -1407,6 +1407,10 @@ class _ScheduleState extends HubHostState<HubScheduleTab> {
   Widget build(BuildContext context) {
     final native = ref.watch(schedulesProvider);
     final schedule = growth?.value;
+    final block = hubMap(schedule?['growthAutomaticBlock']);
+    final diagnostic = hubMap(block['diagnostic']);
+    final modelBlocked = block['reason'] == 'growth-request-invalid-await-owner';
+    final httpStatus = diagnostic['httpStatus'];
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
@@ -1479,12 +1483,17 @@ class _ScheduleState extends HubHostState<HubScheduleTab> {
               title: Text(
                 schedule['emergencyStopped'] == true
                     ? ht('紧急停止', 'Emergency stopped')
+                    : modelBlocked
+                    ? ht('自动探索已暂停 · 等待确认', 'Automatic exploration paused · review needed')
                     : schedule['scheduled'] == true
                     ? ht('有计划运行', 'Scheduled')
                     : ht('未计划运行', 'Not scheduled'),
               ),
               subtitle: Text(
-                '${ht('下次', 'Next')} ${hubWhen(hubDate(schedule['nextRunAt']))}\n${hubString(schedule['planNote']) ?? ''}',
+                modelBlocked
+                    ? '${ht('后台模型请求不被接受', 'The background model request was not accepted')}${httpStatus is int && httpStatus >= 400 && httpStatus <= 599 ? ' (HTTP $httpStatus)' : ''}。'
+                          '${ht('请在动态设置检查模型、授权及预算，验证成功后再恢复。', 'Check model, authorization and budget in exploration settings; resume after a successful verification.')}'
+                    : '${ht('下次', 'Next')} ${hubWhen(hubDate(schedule['nextRunAt']))}\n${hubString(schedule['planNote']) ?? ''}',
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () async {

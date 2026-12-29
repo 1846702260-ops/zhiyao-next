@@ -70,6 +70,7 @@ class Fixture {
   String binding = 'chat-main';
   int revision = 1;
   bool failOlder = false;
+  bool growthBlocked = true;
   Map<String, Object?> get task => {
     'taskId': 'muse-b25-test',
     'requestId': 'request-fixture-123',
@@ -104,6 +105,24 @@ class Fixture {
       return true;
     }
 
+    if (r.uri.path == '/dsh-go/v1/zy/schedule') {
+      expect(r.method, 'GET');
+      return respond({
+        'v': 1,
+        'ok': true,
+        'schedule': {
+          'scheduled': true,
+          'growthAutomaticBlock': growthBlocked
+              ? {
+                  'reason': 'growth-request-invalid-await-owner',
+                  'at': at,
+                  'diagnostic': {'httpStatus': 400, 'providerRequestHash': 'synthetic-private-hash'},
+                }
+              : null,
+        },
+      });
+    }
+    if (r.uri.path == '/dsh-go/v1/zy/schedule/runs') return respond({'v': 1, 'ok': true, 'items': []});
     if (r.uri.path == '/dsh-go/v1/muse/tasks') {
       return respond({
         'v': 1,
@@ -393,6 +412,17 @@ void main() {
       expect(find.textContaining('synthetic-secret'), findsNothing);
       expect(find.textContaining('synthetic hidden content'), findsNothing);
       await capture(t, 'pet-approval-$size');
+      await tab(t, 3);
+      await waitUntil(t, () => find.text('自动探索已暂停 · 等待确认').evaluate().isNotEmpty);
+      expect(find.textContaining('HTTP 400'), findsOneWidget);
+      expect(find.textContaining('synthetic-private-hash'), findsNothing);
+      expect(find.text('有计划运行'), findsNothing);
+      await capture(t, 'pet-schedule-blocked-$size');
+      fixture.growthBlocked = false;
+      await tab(t, 2);
+      await tab(t, 3);
+      await waitUntil(t, () => find.text('有计划运行').evaluate().isNotEmpty);
+      expect(find.text('自动探索已暂停 · 等待确认'), findsNothing);
       expect(t.takeException(), isNull);
       expect(host.rpcCalls.where((x) => x['method'] == 'session/prompt' || x['method'] == 'session/create'), isEmpty);
       await t.pumpWidget(const SizedBox.shrink());
