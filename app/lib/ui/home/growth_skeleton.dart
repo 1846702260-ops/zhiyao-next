@@ -22,9 +22,10 @@ class GrowthUnavailable extends ConsumerWidget {
 }
 
 class GrowthSkeleton extends StatefulWidget {
-  const GrowthSkeleton({super.key, required this.tab, this.connecting = false});
+  const GrowthSkeleton({super.key, required this.tab, this.connecting = false, this.goalForm = true});
   final String tab;
   final bool connecting;
+  final bool goalForm;
   @override
   State<GrowthSkeleton> createState() => _GrowthSkeletonState();
 }
@@ -114,6 +115,40 @@ class _GrowthSkeletonState extends State<GrowthSkeleton> with SingleTickerProvid
       ],
     ),
   );
+  Widget goalRow() => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        dot(20, square: true),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [Expanded(child: bar(16, .76)), const SizedBox(width: 8), SizedBox(width: 36, child: bar(12))]),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                for (final width in [48.0, 56.0]) SizedBox(width: width, child: bar(20, 1, 7)),
+              ]),
+              const SizedBox(height: 8),
+              bar(12, .86),
+              const SizedBox(height: 10),
+              SizedBox(width: 100, child: bar(32, 1, 10)),
+              const SizedBox(height: 5),
+              Row(children: [
+                SizedBox(width: 45, child: bar(12)),
+                const Spacer(),
+                for (var i = 0; i < 2; i++) ...[SizedBox(width: 44, child: bar(30, 1, 9)), const SizedBox(width: 5)],
+              ]),
+              const SizedBox(height: 5),
+              SizedBox(width: 96, child: bar(30, 1, 9)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
   Widget shimmer(Widget child) {
     final ink = Theme.of(context).colorScheme.onSurface;
     final base = ink.withValues(alpha: .14);
@@ -155,22 +190,24 @@ class _GrowthSkeletonState extends State<GrowthSkeleton> with SingleTickerProvid
           if (widget.tab == 'feed')
             shimmer(Column(children: List.generate(3, post)))
           else if (widget.tab == 'goals')
-            for (final (title, color, count) in [
-              (l.zyGoalPhaseActive, DshColors.of(context).success, 2),
-              (l.navGoals, Theme.of(context).colorScheme.primary, 3),
-            ]) ...[
-              Padding(
-                padding: const EdgeInsets.only(bottom: 18, top: 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.circle, size: 10, color: color),
-                    const SizedBox(width: 10),
-                    Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: color)),
-                  ],
-                ),
-              ),
-              shimmer(Column(children: List.generate(count, (_) => line()))),
-            ]
+            shimmer(Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.goalForm) ...[
+                  SizedBox(width: 100, child: bar(15)),
+                  const SizedBox(height: 8),
+                  bar(46, 1, 16),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (var i = 0; i < 5; i++) SizedBox(width: 50, child: bar(34, 1, 15)),
+                  ]),
+                  const SizedBox(height: 10),
+                  SizedBox(width: 92, child: bar(40, 1, 18)),
+                  const SizedBox(height: 18),
+                ],
+                for (var i = 0; i < 3; i++) ...[goalRow(), const SizedBox(height: 2), bar(1)],
+              ],
+            ))
           else
             shimmer(
               Column(

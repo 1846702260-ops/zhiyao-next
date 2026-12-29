@@ -7,6 +7,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../zy_life/zy_life_api.dart';
@@ -210,6 +212,17 @@ class ZyGoalsController extends ZyLifeListController<ZyGoal> {
   Future<ZyPage<ZyGoal>> fetchPage(ZyLifeApi api, {String? cursor}) => api.listGoals(cursor: cursor);
   @override
   String keyOf(ZyGoal item) => item.id;
+
+  /// The item has been re-read from the Host by its ID. Avoid a cold
+  /// invalidation of the visible list (and loss of already loaded pages).
+  void insertVerifiedGoal(ZyGoal goal) {
+    final current = state.value;
+    if (current == null || state.isLoading || state.hasError) {
+      ref.invalidateSelf();
+      return;
+    }
+    state = AsyncData(current.copyWith(items: [goal, ...current.items.where((item) => item.id != goal.id)]));
+  }
 
   void replaceItem(ZyGoal goal) {
     final current = state.value;
@@ -610,10 +623,128 @@ class ZyLifeActions {
     return schedule;
   }
 
+  final _goalCreates = <String>{};
+  String _goalIntentKey(HostRef host, String title, String category) {
+    final digest = sha256.convert(utf8.encode(jsonEncode([host.kind.name, host.id, title, category])));
+    return 'zy.goal.create.v1.$digest';
+  }
+
+  /// Create does not use a growth model or a background budget. A tapped
+  /// intent owns a stable request ID until the original Host confirms the
+  /// actual goal by ID. A lost POST/GET response, a restarted app, or a
+  /// repeated tap must not create another goal. Do not persist title text.
   Future<ZyGoal> createGoal(String title, {String? category}) async {
-    final goal = await _api.createGoal(title: title, category: category, requestId: newZyRequestId());
-    _ref.invalidate(zyGoalsProvider);
-    return goal;
+    final clean = title.trim();
+    if (clean.isEmpty || clean.length > 140) {
+      throw const ZyLifeException('zy/invalid-goal-title', '目标标题须为 1–140 个字符');
+    }
+    final cat = category == null || category.trim().isEmpty ? 'other' : category.trim();
+    final host = _ref.read(activeHostProvider);
+    final api = _api;
+    final key = _goalIntentKey(host, clean, cat);
+    if (!_goalCreates.add(key)) {
+      throw const ZyLifeException('zy/goal-create-running', '目标创建正在确认，请稍候');
+    }
+    void checkHost() {
+      if (!_ref.mounted || host != _ref.read(activeHostProvider) || !identical(api, _api)) {
+        throw const ZyLifeException('zy/goal-create-recovery', '连接已切换，请回到原宿主核对上次创建');
+      }
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      checkHost();
+      final saved = prefs.getString(key);
+      Map<String, Object?> record;
+      if (saved == null) {
+        record = {'requestId': newZyRequestId()};
+        if (!await prefs.setString(key, jsonEncode(record))) {
+          throw const ZyLifeException('zy/storage', '无法保存请求编号，尚未创建目标');
+        }
+      } else {
+        // A corrupt unsettled intent is not evidence nothing was submitted.
+        // In particular, never replace it with a new ID automatically.
+        try {
+          final decoded = jsonDecode(saved);
+          if (decoded is! Map<String, dynamic> || decoded['requestId'] is! String ||
+              (decoded['requestId'] as String).isEmpty ||
+              (decoded.containsKey('goalId') && (decoded['goalId'] is! String || (decoded['goalId'] as String).isEmpty))) {
+            throw const FormatException('bad goal intent');
+          }
+          record = Map<String, Object?>.of(decoded);
+        } on Object {
+          throw const ZyLifeException('zy/goal-create-unconfirmed', '上次创建记录待核对，请刷新目标列表');
+        }
+      }
+      final requestId = record['requestId']! as String;
+      final remembered = record['goalId'] as String?;
+      String goalId;
+      if (remembered == null) {
+        checkHost();
+        try {
+          final created = await api.createGoal(title: clean, category: cat, requestId: requestId);
+          goalId = created.id;
+        } on ZyLifeException catch (error) {
+          // Clear only a proven, first-attempt input refusal. Network/5xx/
+          // ambiguous replays retain the original request ID.
+          if (saved == null && error.status == 400) {
+            await prefs.remove(key);
+          }
+          if ((error.status ?? 0) >= 500) {
+            throw const ZyLifeException('zy/goal-create-unconfirmed', '暂未确认宿主是否创建成功；请重试核对原请求');
+          }
+          rethrow;
+        } on ZyLifeHostUnavailable {
+          rethrow;
+        } on Object {
+          throw const ZyLifeException('zy/goal-create-unconfirmed', '暂未确认宿主是否创建成功；请重试核对原请求');
+        }
+        // Even if the user switched host while the response was in flight,
+        // preserve this receipt under the original host's key. No data from
+        // one host is inserted into another's list.
+        if (!await prefs.setString(key, jsonEncode({...record, 'goalId': goalId}))) {
+          throw const ZyLifeException('zy/goal-create-unconfirmed', '创建回执暂未保存；请重试核对原请求');
+        }
+      } else {
+        goalId = remembered;
+      }
+      checkHost();
+      ZyGoal verified;
+      try {
+        verified = await api.getGoal(goalId);
+      } on Object {
+        throw const ZyLifeException('zy/goal-create-unconfirmed', '宿主回执已收到，但暂未确认目标可读取；请重试核对');
+      }
+      checkHost();
+      // The committed, verified receipt is the only success path. Keep the
+      // local intent until the UI has actually presented this receipt to the
+      // owner; switching Host after a write must not silently lose its proof.
+      _ref.read(zyGoalsProvider.notifier).insertVerifiedGoal(verified);
+      return verified;
+    } finally {
+      _goalCreates.remove(key);
+    }
+  }
+
+  /// Retire only the exact receipt the owner has already seen. A later,
+  /// intentionally identical title then represents a new create. If the app
+  /// dies before showing success, the original receipt remains recoverable.
+  Future<bool> acknowledgeGoalCreate({
+    required HostRef host,
+    required String title,
+    required String category,
+    required String goalId,
+  }) async {
+    final key = _goalIntentKey(host, title.trim(), category.trim().isEmpty ? 'other' : category.trim());
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(key);
+      if (raw == null) return true;
+      final record = jsonDecode(raw);
+      if (record is! Map || record['goalId'] != goalId) return false;
+      return await prefs.remove(key);
+    } on Object {
+      return false;
+    }
   }
 
   Future<ZyGoal> goalAction(String goalId, String action) async {

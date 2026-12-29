@@ -25374,6 +25374,42 @@ abstract class L10n {
   /// **'已创建目标'**
   String get zyGoalCreated;
 
+  /// No description provided for @zyGoalTitleRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入目标标题'**
+  String get zyGoalTitleRequired;
+
+  /// No description provided for @zyGoalTitleTooLong.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标标题不能超过 140 个字符'**
+  String get zyGoalTitleTooLong;
+
+  /// No description provided for @zyGoalCreating.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在创建并确认…'**
+  String get zyGoalCreating;
+
+  /// No description provided for @zyGoalRetryCreate.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试确认'**
+  String get zyGoalRetryCreate;
+
+  /// No description provided for @zyGoalCreateUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂未确认是否成功。重试会核对原请求，不会重复创建。'**
+  String get zyGoalCreateUnconfirmed;
+
+  /// No description provided for @zyGoalCreatedReceiptRetained.
+  ///
+  /// In zh, this message translates to:
+  /// **'已创建目标。若再次提交相同目标，将先核对本次回执。'**
+  String get zyGoalCreatedReceiptRetained;
+
   /// No description provided for @zyGoalStagePlanned.
   ///
   /// In zh, this message translates to:

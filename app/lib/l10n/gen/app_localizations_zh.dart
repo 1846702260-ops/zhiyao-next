@@ -13776,6 +13776,24 @@ class L10nZh extends L10n {
   String get zyGoalCreated => '已创建目标';
 
   @override
+  String get zyGoalTitleRequired => '请输入目标标题';
+
+  @override
+  String get zyGoalTitleTooLong => '目标标题不能超过 140 个字符';
+
+  @override
+  String get zyGoalCreating => '正在创建并确认…';
+
+  @override
+  String get zyGoalRetryCreate => '重试确认';
+
+  @override
+  String get zyGoalCreateUnconfirmed => '暂未确认是否成功。重试会核对原请求，不会重复创建。';
+
+  @override
+  String get zyGoalCreatedReceiptRetained => '已创建目标。若再次提交相同目标，将先核对本次回执。';
+
+  @override
   String get zyGoalStagePlanned => '计划中';
 
   @override

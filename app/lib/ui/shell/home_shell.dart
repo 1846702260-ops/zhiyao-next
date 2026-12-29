@@ -815,13 +815,16 @@ class _DrawerNoticeTheme extends StatelessWidget {
         final progress = drawer.value;
         var data = base.copyWith(insetPadding: closed);
         if (progress > 0 && identityBar.value > 0) {
-          // A floating SnackBar's margin lies inside the side insets (its
-          // SafeArea) and stands on the bottom one, as the drawer's content does.
+          // A floating SnackBar already consumes the system bottom inset.
+          // The mobile drawer now uses the five-tab anchor rather than a
+          // bottom SafeArea: its reported footer extent includes its actual
+          // gap from screen bottom. Subtract the SnackBar's inset once so its
+          // bottom remains precisely one toast gap above the action bar.
           final open = EdgeInsets.fromLTRB(
             SessionsDrawer.contentEdge,
             closed.top,
             math.max(0.0, screen - padding.right - width + SessionsDrawer.contentEdge),
-            identityBar.value + composerToastGap,
+            math.max(0.0, identityBar.value + composerToastGap - padding.bottom),
           );
           data = base.copyWith(insetPadding: EdgeInsets.lerp(closed, open, progress));
         }

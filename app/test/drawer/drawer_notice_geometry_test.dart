@@ -4,12 +4,15 @@
 // with a cutout on the left. With the drawer closed it keeps the theme's
 // placement, and it follows the drawer when it opens or closes under it.
 
+import 'dart:math' as math;
+
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/chat/composer_toast.dart' show composerToastGap;
 import 'package:dsh_app/ui/shell/drawer/selection_bars.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_app/ui/shell/home_bottom_bar.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -130,13 +133,18 @@ void main() {
     _expectInDrawer(tester, bar);
   });
 
-  testWidgets('large text: still above the taller identity bar', (tester) async {
+  testWidgets('large text: notices clear actual touch targets in the compact footer', (tester) async {
     usePhoneSurface(tester);
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await _pump(tester);
     final bar = tester.getRect(find.byType(IdentityBar));
-    expect(bar.height, greaterThan(66));
+    final controls = tester.getRect(find.byKey(const ValueKey('drawer-footer-controls')));
+    expect(controls.height, greaterThanOrEqualTo(IdentityBar.keySize));
+    expect(bar.contains(controls.center), isTrue);
+    expect(find.bySemanticsLabel('搜索对话').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('设置').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await _archiveFromMenu(tester);
     _expectInDrawer(tester, bar);
   });
@@ -164,11 +172,15 @@ void main() {
     await _settle(tester);
     final view = tester.view.physicalSize / tester.view.devicePixelRatio;
     final bottomInset = tester.view.padding.bottom / tester.view.devicePixelRatio;
+    final navExtent = HomeBottomBar.heightOf(tester.element(find.byType(HomeShell)), glass:false);
     Rect closed() {
       final notice = _notice(tester);
       expect(notice.left, moreOrLessEquals(16, epsilon: 0.5));
       expect(view.width - notice.right, moreOrLessEquals(16, epsilon: 0.5));
-      expect(view.height - bottomInset - notice.bottom, moreOrLessEquals(16, epsilon: 0.5));
+      // The B25 five-tab bar already pushes closed notices clear of navigation;
+      // the compact drawer must not move that longstanding closed placement.
+      expect(view.height - bottomInset - notice.bottom,
+          moreOrLessEquals(math.max(16.0, navExtent - bottomInset + 10), epsilon: 0.5));
       return notice;
     }
 

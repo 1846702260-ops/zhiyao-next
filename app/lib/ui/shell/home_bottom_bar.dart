@@ -34,6 +34,12 @@ class HomeBottomBar extends ConsumerWidget {
   static double heightOf(BuildContext context, {required bool glass}) =>
       _bottomGap(context) + (glass ? glassHeight : classicHeight);
 
+  /// Screen-bottom distance to the five navigation icons' centre. The upper
+  /// outer padding is 2dp greater than the lower in both skins.
+  /// This is the same anchor used by the compact drawer action row.
+  static double iconCenterFromBottomOf(BuildContext context, {required bool glass}) =>
+      _bottomGap(context) + (glass ? glassHeight : classicHeight) / 2 - 1;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final glass = ref.watch(glassSkinProvider);

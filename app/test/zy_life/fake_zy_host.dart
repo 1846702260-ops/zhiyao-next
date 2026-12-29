@@ -186,6 +186,12 @@ class FakeZyHost {
   int ideaWorkTasksCreated = 0;
   final ideaGenerations = <String, Map<String, dynamic>>{};
   final ideaWorkRequests = <String, Map<String, dynamic>>{};
+  bool goalDropFirstCreateResponse = false;
+  bool goalDropFirstReadResponse = false;
+  int? goalCreateErrorStatus;
+  int? goalsListErrorStatus;
+  Duration? goalCreateDelay;
+  final goalCreateRequests = <String, Map<String, dynamic>>{};
 
   final instruction = <String, dynamic>{'text': '关注阳江近期新闻与本地热点', 'version': 1, 'updatedAt': '2026-12-25T10:00:00.000Z'};
   final feedItems = <Map<String, dynamic>>[];
@@ -554,9 +560,23 @@ class FakeZyHost {
       return _json(request, 201, {'v': 1, 'goal': goal, 'deduplicated': false});
     }
     if (sub == '/goals' && method == 'GET') {
+      if (goalsListErrorStatus != null) {
+        return _json(request, goalsListErrorStatus!, {'v': 1, 'error': {'code': 'zy/fixture-list', 'message': '示例目标列表暂不可读取'}});
+      }
       return _json(request, 200, {'v': 1, ..._page(goals, request.uri.queryParameters)});
     }
     if (sub == '/goals' && method == 'POST') {
+      if (goalCreateDelay != null) await Future<void>.delayed(goalCreateDelay!);
+      if (goalCreateErrorStatus != null) {
+        return _json(request, goalCreateErrorStatus!, {
+          'v': 1, 'error': {'code': 'zy/fixture-create-refused', 'message': '示例宿主拒绝创建'},
+        });
+      }
+      final id = body?['requestId'] as String? ?? '';
+      final existing = goalCreateRequests[id];
+      if (existing != null && id.isNotEmpty) {
+        return _json(request, 200, {'v': 1, 'goal': existing, 'deduplicated': true});
+      }
       _goalCounter += 1;
       final goal = sampleGoal(
         id: 'goal-0$_goalCounter',
@@ -569,7 +589,25 @@ class FakeZyHost {
         latestEvidence: null,
       );
       goals.insert(0, goal);
+      if (id.isNotEmpty) goalCreateRequests[id] = goal;
+      if (goalDropFirstCreateResponse) {
+        goalDropFirstCreateResponse = false;
+        return _json(request, 500, {'v': 1, 'error': {'code': 'zy/internal', 'message': 'response lost'}});
+      }
       return _json(request, 201, {'v': 1, 'goal': goal, 'deduplicated': false});
+    }
+    final goalReadMatch = RegExp(r'^/goals/([^/]+)$').firstMatch(sub);
+    if (goalReadMatch != null && method == 'GET') {
+      if (goalDropFirstReadResponse) {
+        goalDropFirstReadResponse = false;
+        return _json(request, 503, {'v': 1, 'error': {'code': 'zy/internal', 'message': 'receipt temporarily unavailable'}});
+      }
+      final id = Uri.decodeComponent(goalReadMatch.group(1)!);
+      final goal = goals.where((g) => g['id'] == id).firstOrNull;
+      if (goal == null) {
+        return _json(request, 404, {'v': 1, 'error': {'code': 'zy/not-found', 'message': '目标不存在'}});
+      }
+      return _json(request, 200, {'v': 1, 'goal': goal});
     }
     final autonomyMatch = RegExp(r'^/goals/([^/]+)/autonomy$').firstMatch(sub);
     if (autonomyMatch != null && method == 'POST') {

@@ -167,23 +167,21 @@ class SessionsDrawer extends ConsumerWidget {
     // would leave room for two conversations, so it scrolls away with them.
     final media = MediaQuery.of(context);
     final short = media.size.height - media.viewInsets.bottom < WindowClass.compactHeight;
-    // The single-line Chat composer rests 8dp above the bottom navigation
-    // (48dp tall). Align all four drawer footer controls to its centre, not
-    // just the search text. This anchor also respects keyboard/home safety.
-    final bar = isDesktop ? 0.0 : HomeBottomBar.heightOf(context, glass: ref.watch(glassSkinProvider));
+    // Align the *whole* mobile footer with the five navigation icons. The
+    // navigation uses its own safe gap (including the portrait iPhone gesture
+    // inset); consuming SafeArea.bottom here would count that inset twice.
+    // When the keyboard covers the navigation, keep every control above it.
     final footerOffset = isDesktop
         ? 0.0
         : math
               .max(
                 0.0,
-                math.max(bar, media.viewInsets.bottom) +
-                    8 +
-                    24 -
-                    media.padding.bottom -
-                    IdentityBar.keySize / 2 -
-                    IdentityBar.bottomPadding,
+                math.max(
+                  HomeBottomBar.iconCenterFromBottomOf(context, glass: ref.watch(glassSkinProvider)),
+                  media.viewInsets.bottom > 0 ? media.viewInsets.bottom + 8 + IdentityBar.keySize / 2 : 0.0,
+                ) - IdentityBar.keySize / 2,
               )
-              .clamp(0.0, math.max(0.0, media.size.height - media.padding.top - 150))
+              .clamp(0.0, math.max(0.0, media.size.height - media.padding.top - 100))
               .toDouble();
     // What WorkspaceSwitcher shows anything for: the host's workspaces, or a
     // read-only list it is keeping on screen meanwhile.
@@ -264,11 +262,7 @@ class SessionsDrawer extends ConsumerWidget {
           child: Row(
             children: [
               if (switcher) Expanded(child: WorkspaceSwitcher(onManage: manageWorkspaces)) else const Spacer(),
-              if (!isDesktop)
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: math.min(120, media.size.width * .30)),
-                  child: _HostName(onHost: openHost),
-                ),
+              if (!isDesktop) _CompactHostSwitcher(onHost: openHost),
               _ViewOptionsKey(onClose: onClose),
             ],
           ),
@@ -297,6 +291,7 @@ class SessionsDrawer extends ConsumerWidget {
       type: MaterialType.transparency,
       child: SafeArea(
         right: false,
+        bottom: isDesktop,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -332,6 +327,7 @@ class SessionsDrawer extends ConsumerWidget {
                           excluding: selecting,
                           child: IdentityBar(
                             onHost: openHost,
+                            compactFooter: !isDesktop,
                             onSearchClose: isDesktop ? null : onClose,
                             onLocalDetails: () => onOpen(DrawerDestination.engine),
                             onNewChat: isDesktop ? null : newChat,
@@ -1244,8 +1240,75 @@ class _HostName extends ConsumerWidget {
   }
 }
 
-/// The drawer's footer: the host icon opens its details; the name and dropdown
-/// switch hosts. 全部功能 and 设置 follow as two equal round buttons.
+/// Mobile header: the original host sheet with a compact real connection
+/// indicator. Tooltip and screen reader retain the host name and status.
+class _CompactHostSwitcher extends ConsumerWidget {
+  const _CompactHostSwitcher({required this.onHost});
+  final VoidCallback onHost;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final host = ref.watch(activeHostProvider);
+    final l = context.l10n;
+    final name = ref.watch(hostNameProvider(host)) ?? (host.isLocal ? l.commonThisPhone : l.commonRemoteHost);
+    final view = watchHostStatus(ref, host, showRelayPath: true);
+    final label = l.shellCurrentHostLabel(name, view.label);
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: label,
+      onTap: onHost,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: label,
+        child: InkWell(
+          key: const ValueKey('identity-host-switcher'),
+          onTap: onHost,
+          customBorder: Squircle.border(AppShape.md),
+          child: SizedBox.square(
+            dimension: IdentityBar.keySize,
+            child: Center(
+              child: SizedBox.square(
+                dimension: 26,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    Icon(
+                      host.isLocal ? AppIcons.thisPhone : AppIcons.computer,
+                      size: 22,
+                      color: colors.onSurface,
+                    ),
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: colors.surface,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: StatusDot(
+                            key: const ValueKey('drawer-host-connection'),
+                            tone: view.tone,
+                            size: 7,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The drawer footer: connection details, search, new Work and settings.
 class IdentityBar extends ConsumerWidget {
   const IdentityBar({
     super.key,
@@ -1256,9 +1319,11 @@ class IdentityBar extends ConsumerWidget {
     this.onLocalDetails,
     this.onSearchClose,
     this.onNewChat,
+    this.compactFooter = false,
   });
 
   final VoidCallback onHost;
+  final bool compactFooter;
 
   /// Local hosts have engine details, not a remote network path.
   final VoidCallback? onLocalDetails;
@@ -1283,7 +1348,7 @@ class IdentityBar extends ConsumerWidget {
     final host = ref.watch(activeHostProvider);
     final view = watchHostStatus(ref, host, showRelayPath: true);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 9, 10, bottomPadding),
+      padding: EdgeInsets.fromLTRB(10, 9, 10, compactFooter ? 0 : bottomPadding),
       child: Row(
         key: const ValueKey('drawer-footer-controls'),
         children: [
