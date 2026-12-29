@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
 import 'package:dsh_app/pets/pet_overlay_bridge.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
+import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
