@@ -416,6 +416,17 @@ class DshConnection {
     );
   }
 
+  /// Confirm the owner's main Chat pointer on the same authenticated Host.
+  Future<DshHttpResponse> postOwnerMainChatAction(Object? body) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner main Chat needs a trusted connection');
+    }
+    return _exchange('POST', resolve('/dsh-go/v1/zy/main-chat'),
+      body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
+      maxResponseBytes: 512 * 1024, timeout: const Duration(seconds: 25));
+  }
+
   /// PUT with a JSON body (e.g. `/dsh-go/v1/zy/feed/instruction`).
   Future<DshHttpResponse> putJson(String path, Object? body, {Duration? timeout}) {
     return _exchange(
