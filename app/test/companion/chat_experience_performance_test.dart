@@ -428,6 +428,14 @@ void main() {
       expect(tester.getRect(hint).bottom,lessThanOrEqualTo(kb.top));
       expect(tester.getRect(pet).overlaps(tester.getRect(hint)),isFalse);
       expect(retry.hitTestable(),findsOneWidget);
+      if(out!=null){
+        final box=capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final data=await tester.runAsync(() async {
+          final image=await box.toImage(pixelRatio:view.$2);
+          final bytes=await image.toByteData(format:ui.ImageByteFormat.png);image.dispose();return bytes!;
+        });
+        File('$out/context-pet-keyboard-${view.$1.width.toInt()}.png').writeAsBytesSync(data!.buffer.asUint8List());
+      }
       chat.emit(chat.state.copyWith(loadingOlder:false,syncing:true));
       await tester.pump();
       expect(find.byKey(const ValueKey('muse-reply-typing')),findsNothing);
