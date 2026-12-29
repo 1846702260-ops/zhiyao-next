@@ -23,7 +23,9 @@ Future<void> pinMuseManualEffort(
   ModelSelection? selection,
   bool Function() current,
 ) async {
-  if (selection?.reasoningEffort == null || client == null || !client.canReachDshGo) return;
+  if (selection?.reasoningEffort == null) return;
+  if (client == null) throw StateError('manual effort not confirmed offline');
+  if (!client.canReachDshGo) return;
   final c = client.connection;
   if (!['127.0.0.1','::1'].contains(c.baseUri.host) &&
       (c.baseUri.scheme != 'https' || !c.hasCookie)) {
@@ -59,6 +61,13 @@ Future<void> pinMuseManualEffort(
     throw StateError('manual effort not confirmed');
   }
   throw StateError('owner policy conflict');
+}
+
+void _manualUnconfirmed(BuildContext context) {
+  final zh=Localizations.localeOf(context).languageCode == 'zh';
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content:Text(
+    zh ? '已保存所选档，自动档是否关闭尚未核实。' : 'Selected effort saved; automatic mode has not been confirmed off.',
+  )));
 }
 
 String museModelHostKey(HostRef host) => jsonEncode([host.kind.name, host.id]);
@@ -183,7 +192,7 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
   bool _saving = false;
   bool _failed = false;
 
-  Future<void> _save(String host, Object scope, ModelSelection? selection) async {
+  Future<void> _save(String host, Object scope, ModelSelection? selection, {bool effortTouched=false}) async {
     if (!mounted ||
         _saving ||
         museModelHostKey(ref.read(activeHostProvider)) != host ||
@@ -200,10 +209,18 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
         museModelHostKey(ref.read(activeHostProvider)) == host &&
         identical(scope,ref.read(modelSelectionScopeProvider)) &&
         identical(client,ref.read(activeConnectionProvider).asData?.value?.client);
-      await pinMuseManualEffort(client,selection,current);
       if (!current()) throw StateError('owner scope changed');
       await saveMuseModelPreference(host, selection);
       if (mounted) ref.invalidate(museModelPreferenceProvider(host));
+      // Auto defaults attached by model selection are not an explicit owner
+      // effort choice. Local preference saves never depend on network CAS.
+      if (effortTouched && selection?.reasoningEffort != null) {
+        try {
+          await pinMuseManualEffort(client,selection,current);
+        } on Object {
+          if (current()) _manualUnconfirmed(context);
+        }
+      }
     } on Object {
       if (mounted) setState(() => _failed = true);
     } finally {
@@ -258,6 +275,7 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
               context,
               current: effective,
               onSelected: (selection) => unawaited(_save(host, scope, selection)),
+              onSelectedWithEffort: (selection, touched) => unawaited(_save(host,scope,selection,effortTouched:touched)),
               confirmSelection: true,
               selectionTitle: l.hermesChatModel,
               allowAccountSetup: false,
@@ -280,7 +298,7 @@ class MuseChatModelPill extends ConsumerStatefulWidget {
 class _MuseChatModelPillState extends ConsumerState<MuseChatModelPill> {
   bool _saving = false;
 
-  Future<void> _save(String host, Object scope, ModelSelection selection) async {
+  Future<void> _save(String host, Object scope, ModelSelection selection, {bool effortTouched=false}) async {
     if (_saving) return;
     setState(() => _saving = true);
     try {
@@ -289,10 +307,16 @@ class _MuseChatModelPillState extends ConsumerState<MuseChatModelPill> {
         museModelHostKey(ref.read(activeHostProvider)) == host &&
         identical(scope,ref.read(modelSelectionScopeProvider)) &&
         identical(client,ref.read(activeConnectionProvider).asData?.value?.client);
-      await pinMuseManualEffort(client,selection,current);
       if (!current()) throw StateError('owner scope changed');
       await saveMuseModelPreference(host, selection);
       if (mounted) ref.invalidate(museModelPreferenceProvider(host));
+      if (effortTouched && selection.reasoningEffort != null) {
+        try {
+          await pinMuseManualEffort(client,selection,current);
+        } on Object {
+          if (current()) _manualUnconfirmed(context);
+        }
+      }
     } on Object {
       if (mounted) {
         final l = context.l10n;
@@ -320,6 +344,11 @@ class _MuseChatModelPillState extends ConsumerState<MuseChatModelPill> {
       confirmSelection: true,
       selectionTitle: context.l10n.hermesChatModel,
       allowAccountSetup: false,
+      onSelectedWithEffort: (selection,touched) {
+        if (museModelHostKey(ref.read(activeHostProvider)) != host ||
+            !identical(scope,ref.read(modelSelectionScopeProvider))) return;
+        unawaited(_save(host,scope,selection,effortTouched:touched));
+      },
       onSelected: (selection) {
         if (museModelHostKey(ref.read(activeHostProvider)) != host ||
             !identical(scope, ref.read(modelSelectionScopeProvider))) {

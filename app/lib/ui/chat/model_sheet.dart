@@ -75,6 +75,7 @@ class ComposerModelPill extends ConsumerWidget {
     super.key,
     required this.selection,
     required this.onSelected,
+    this.onSelectedWithEffort,
     this.confirmSelection = false,
     this.selectionTitle,
     this.allowAccountSetup = true,
@@ -82,6 +83,7 @@ class ComposerModelPill extends ConsumerWidget {
 
   final ModelSelection? selection;
   final ValueChanged<ModelSelection> onSelected;
+  final void Function(ModelSelection, bool effortTouched)? onSelectedWithEffort;
   final bool confirmSelection;
   final String? selectionTitle;
   final bool allowAccountSetup;
@@ -100,6 +102,7 @@ class ComposerModelPill extends ConsumerWidget {
         context,
         current: effective,
         onSelected: onSelected,
+        onSelectedWithEffort: onSelectedWithEffort,
         confirmSelection: confirmSelection,
         selectionTitle: selectionTitle,
         allowAccountSetup: allowAccountSetup,
@@ -486,6 +489,7 @@ Future<void> showModelSheet(
   BuildContext context, {
   required ModelSelection? current,
   required ValueChanged<ModelSelection> onSelected,
+  void Function(ModelSelection, bool effortTouched)? onSelectedWithEffort,
   bool confirmSelection = false,
   String? selectionTitle,
   bool allowAccountSetup = true,
@@ -496,6 +500,7 @@ Future<void> showModelSheet(
     builder: (context) => _ModelSheet(
       current: current,
       onSelected: onSelected,
+      onSelectedWithEffort: onSelectedWithEffort,
       confirmSelection: confirmSelection,
       selectionTitle: selectionTitle,
       allowAccountSetup: allowAccountSetup,
@@ -523,6 +528,7 @@ class _ModelSheet extends ConsumerStatefulWidget {
   const _ModelSheet({
     required this.current,
     required this.onSelected,
+    this.onSelectedWithEffort,
     required this.confirmSelection,
     required this.selectionTitle,
     required this.allowAccountSetup,
@@ -530,6 +536,7 @@ class _ModelSheet extends ConsumerStatefulWidget {
 
   final ModelSelection? current;
   final ValueChanged<ModelSelection> onSelected;
+  final void Function(ModelSelection, bool effortTouched)? onSelectedWithEffort;
   final bool confirmSelection;
   final String? selectionTitle;
   final bool allowAccountSetup;
@@ -540,6 +547,14 @@ class _ModelSheet extends ConsumerStatefulWidget {
 
 class _ModelSheetState extends ConsumerState<_ModelSheet> {
   late ModelSelection? _selection = widget.current;
+  bool _effortTouched = false;
+  void _deliverSelection(ModelSelection selection) {
+    if (widget.onSelectedWithEffort case final detailed?) {
+      detailed(selection,_effortTouched);
+    } else {
+      widget.onSelected(selection);
+    }
+  }
   late final Object _scope = ref.read(modelSelectionScopeProvider);
 
   bool get _active => identical(_scope, ref.read(modelSelectionScopeProvider));
@@ -569,10 +584,13 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       reasoningEffort: supported ? keep : startingEffort(model),
     );
     setState(() {
+      if (_selection?.provider != next.provider || _selection?.model != next.model) {
+        _effortTouched = false;
+      }
       _selection = next;
       _channel = model.provider;
     });
-    if (!widget.confirmSelection) widget.onSelected(next);
+    if (!widget.confirmSelection) _deliverSelection(next);
   }
 
   void _pickEffort(String effort) {
@@ -583,9 +601,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final available = findModel(view.value, current);
     if (available == null || !available.efforts.any((entry) => entry.id == effort)) return;
     final next = ModelSelection(provider: current.provider, model: current.model, reasoningEffort: effort);
-    setState(() => _selection = next);
+    setState(() { _selection = next; _effortTouched = true; });
     if (widget.confirmSelection) return;
-    widget.onSelected(next);
+    _deliverSelection(next);
     _close?.cancel();
     final settle = AppMotion.reduced(context) ? Duration.zero : AppMotion.standard + const Duration(milliseconds: 120);
     _close = Timer(settle, () {
@@ -687,7 +705,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                               !isValidModelSelection(currentView.value, _selection)) {
                             return;
                           }
-                          widget.onSelected(_selection!);
+                          _deliverSelection(_selection!);
                           Navigator.of(context).pop();
                         },
                   child: Text(l10n.commonSave),
