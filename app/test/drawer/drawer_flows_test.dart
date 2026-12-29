@@ -157,12 +157,12 @@ void main() {
     final (host, container) = await _start(tester, pending: {'s3': PendingKind.approval}, unread: {'s3'});
     Finder light(String name) => find.byKey(ValueKey('drawer-activity-$name'));
     final colors = <Color?>{};
-    for (final name in ['all', 'running', 'pending', 'unread']) {
+    for (final name in ['all', 'running']) {
       final lamp = find.descendant(of: light(name), matching: find.byType(Container));
       colors.add((tester.widget<Container>(lamp).decoration! as BoxDecoration).color);
     }
-    expect(colors, hasLength(4));
-    for (final name in ['all', 'running', 'pending', 'unread']) {
+    expect(colors, hasLength(2));
+    for (final name in ['all', 'running']) {
       await tester.tap(find.byKey(ValueKey('drawer-filter-halo-$name')));
       await _settle(tester);
       expect(light(name), findsNothing);
@@ -177,20 +177,20 @@ void main() {
     expect(light('pending'), findsNothing);
   });
 
-  testWidgets('filters: 运行中 and 待确认 show only their matches, or say there are none', (tester) async {
-    await _start(tester, pending: {'s3': PendingKind.approval});
+  testWidgets('running filters and all retains pending/session attention without a separate filter', (tester) async {
+    final (_, container) = await _start(tester, pending: {'s3': PendingKind.approval});
     expect(find.descendant(of: _tile('proot 入门'), matching: find.text('待确认')), findsOneWidget);
     await tester.tap(find.widgetWithText(CapsuleChoiceChip, '运行中'));
     await _settle(tester);
     expect(_tile('修复登录按钮'), findsOneWidget);
     expect(_tile('深色模式'), findsNothing);
-    await tester.tap(find.widgetWithText(CapsuleChoiceChip, '待确认 1'));
+    expect(find.byKey(const ValueKey('drawer-filter-halo-pending')), findsNothing);
+    expect(find.byKey(const ValueKey('drawer-filter-halo-unread')), findsNothing);
+    await tester.tap(find.widgetWithText(CapsuleChoiceChip, '全部'));
     await _settle(tester);
     expect(_tile('proot 入门'), findsOneWidget);
-    expect(_tile('修复登录按钮'), findsNothing);
-    await tester.tap(find.widgetWithText(CapsuleChoiceChip, '未读'));
-    await _settle(tester);
-    expect(find.text('没有未读对话'), findsOneWidget);
+    expect(find.descendant(of: _tile('proot 入门'), matching: find.text('待确认')), findsOneWidget);
+    expect(container.read(pendingInteractionsProvider)['s3'], PendingKind.approval);
   });
 
   testWidgets('multi-select: delayed archive undo keeps folders, pin and the open one without Host writes', (

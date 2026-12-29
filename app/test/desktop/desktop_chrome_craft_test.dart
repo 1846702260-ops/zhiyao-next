@@ -210,32 +210,20 @@ void main() {
       final sidebarRect = tester.getRect(find.byType(DesktopSidebar));
       expect(sidebarRect.width, closeTo(256.0, 0.5));
 
-      Rect? previous;
-      for (final filter in DrawerFilter.values) {
-        final chipFinder = find.byKey(ValueKey('drawer-filter-${filter.name}'));
-        expect(chipFinder, findsOneWidget, reason: 'chip ${filter.name} must exist in ${locale.languageCode}');
-        final chipRect = tester.getRect(chipFinder);
-        expect(
-          chipRect.left,
-          greaterThanOrEqualTo(sidebarRect.left),
-          reason: '${filter.name} left edge must stay inside sidebar',
-        );
-        expect(
-          chipRect.right,
-          lessThanOrEqualTo(sidebarRect.right),
-          reason: '${filter.name} right edge (${chipRect.right}) must not clip past 256px sidebar (${sidebarRect.right})',
-        );
-        if (previous != null) {
-          expect(chipRect.left, greaterThan(previous.right), reason: 'chips must not overlap');
-        }
-        previous = chipRect;
+      final rects = <Rect>[];
+      for (final key in ['drawer-filter-all','drawer-filter-running','drawer-source-filter-owner','drawer-source-filter-zhiyao']) {
+        final chip = find.byKey(ValueKey(key));
+        expect(chip, findsOneWidget, reason: key);
+        final rect = tester.getRect(chip);
+        expect(rect.left, greaterThanOrEqualTo(sidebarRect.left));
+        expect(rect.right, lessThanOrEqualTo(sidebarRect.right));
+        for (final other in rects) { expect(rect.overlaps(other), isFalse); }
+        rects.add(rect);
       }
-
-      // Clicking the last chip (unread / 未读) selects it cleanly.
       final container = ProviderScope.containerOf(tester.element(find.byType(DesktopSidebar)));
-      await tester.tap(find.byKey(const ValueKey('drawer-filter-unread')));
+      await tester.tap(find.byKey(const ValueKey('drawer-filter-running')));
       await _settle(tester, 8);
-      expect(container.read(drawerFilterProvider), DrawerFilter.unread);
+      expect(container.read(drawerFilterProvider), DrawerFilter.running);
       expect(tester.takeException(), isNull);
     });
   }

@@ -96,14 +96,14 @@ void main() {
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/en_drawer_g9_folders_light.png'));
   });
 
-  // 待确认: the flat list of what waits.
+  // 运行中：保留的实时状态筛选。
   goldenBoth(
     'drawer_g9_filter',
     _shell,
     overrides: () =>
         _drawer(prefs: storedView(sampleFolders), pending: {'s5': PendingKind.approval, 's3': PendingKind.question}),
     before: _before((tester) async {
-      _container(tester).read(drawerFilterProvider.notifier).set(DrawerFilter.pending);
+      _container(tester).read(drawerFilterProvider.notifier).set(DrawerFilter.running);
       await _settle(tester);
     }),
   );

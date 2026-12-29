@@ -8172,6 +8172,7 @@
   "shellUsagePrivacyBody": "Running the engine locally doesn’t mean the model is offline. Cloud models, remote hosts, and third-party plugins may send data to those services; features like screen reading may also send screen content to your model.",
   "shellUsagePrivacyStats": "Anonymous usage stats are off by default. When on they record usage and errors only — never chats, files, or account info — and can be turned off in Settings › Privacy & Sharing.",
   "shellUsagePrivacyAndroid": "Android still reports basic daily activity even with anonymous stats off. Text recognition and QR pairing use Google ML Kit, which may send its own metrics to Google regardless of this switch.",
+  "shellMainChat": "Main chat",
   "shellSearchChats": "Search chats",
   "shellCollapseChatList": "Collapse chat list",
   "shellExpandChatList": "Expand chat list",

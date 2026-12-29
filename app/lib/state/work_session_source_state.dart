@@ -209,7 +209,10 @@ class WorkSessionSourceFilterController extends Notifier<WorkSessionSourceFilter
     return WorkSessionSourceFilter.all;
   }
 
-  void set(WorkSessionSourceFilter filter) => state = filter;
+  // Unknown remains real data in All; the standalone Unknown filter is
+  // retired. Never retain an unreachable selection after a UI upgrade.
+  void set(WorkSessionSourceFilter filter) =>
+      state = filter == WorkSessionSourceFilter.unknown ? WorkSessionSourceFilter.all : filter;
 }
 
 final workSessionSourceFilterProvider =

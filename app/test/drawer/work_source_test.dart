@@ -1,4 +1,5 @@
 import 'package:dsh_app/ui/pets/pet_hub.dart';
+
 import 'dart:convert';
 
 import 'package:dsh_app/state/drawer_view_state.dart';
@@ -10,7 +11,6 @@ import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/common/work_session_source_badge.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_filter_bar.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_list.dart';
-import 'package:dsh_app/ui/shell/drawer/drawer_source_filter_bar.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,13 +71,8 @@ Future<ProviderContainer> _pump(
                 return Column(
                   children: [
                     const DrawerFilterBar(),
-                    const DrawerSourceFilterBar(),
                     Expanded(
-                      child: DrawerConversationList(
-                        now: DateTime(2026, 1, 2, 23),
-                        onOpen: (_) {},
-                        onLongPress: (_) {},
-                      ),
+                      child: DrawerConversationList(now: DateTime(2026, 1, 2, 23), onOpen: (_) {}, onLongPress: (_) {}),
                     ),
                   ],
                 );
@@ -99,14 +94,10 @@ Future<ProviderContainer> _pump(
 Finder _row(String id) => find.byKey(ValueKey('session-$id'));
 
 void main() {
-  testWidgets('persisted Work sources show badges and both filters apply', (tester) async {
+  testWidgets('persisted Work sources show badges and four exclusive filters retain every source', (tester) async {
     final container = await _pump(
       tester,
-      [
-        _session('s1', '修复登录按钮', running: true),
-        _session('s2', '深色模式'),
-        _session('s3', 'proot 入门'),
-      ],
+      [_session('s1', '修复登录按钮', running: true), _session('s2', '深色模式'), _session('s3', 'proot 入门')],
       sources: {
         's1': {'source': 'owner'},
         's2': {'source': 'zhiyao', 'chatSessionId': 'chat-origin', 'taskId': 'task-1'},
@@ -115,7 +106,8 @@ void main() {
     expect(container.read(workSessionOriginsProvider)['s1']?.source, WorkSessionSource.owner);
     expect(_row('s1'), findsOneWidget);
     expect(find.descendant(of: _row('s1'), matching: find.text('主人创建')), findsOneWidget);
-    expect(_row('s2'), findsNothing);
+    expect(_row('s2'), findsOneWidget);
+    expect(find.descendant(of: _row('s2'), matching: find.text('知遥交办')), findsOneWidget);
     expect(find.descendant(of: _row('s3'), matching: find.text('来源未知')), findsOneWidget);
 
     // The original running-status filter still works next to the new bar.
@@ -129,7 +121,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(_row('s1'), findsOneWidget);
-    expect(_row('s2'), findsNothing);
+    expect(_row('s2'), findsOneWidget);
     expect(_row('s3'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('drawer-source-filter-owner')));
@@ -139,8 +131,27 @@ void main() {
     expect(_row('s2'), findsNothing);
     expect(_row('s3'), findsNothing);
 
-    expect(find.byKey(const ValueKey('drawer-source-filter-zhiyao')), findsNothing);
-    Navigator.of(tester.element(find.byType(DrawerConversationList))).push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: AssignedSessions())));
+    await tester.tap(find.byKey(const ValueKey('drawer-source-filter-zhiyao')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_row('s2'), findsOneWidget);
+    expect(_row('s1'), findsNothing);
+    expect(_row('s3'), findsNothing);
+    // All is the single status/source reset.
+    await tester.tap(find.byKey(const ValueKey('drawer-filter-halo-all')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_row('s1'), findsOneWidget);
+    expect(_row('s2'), findsOneWidget);
+    expect(_row('s3'), findsOneWidget);
+    container.read(workSessionSourceFilterProvider.notifier).set(WorkSessionSourceFilter.unknown);
+    expect(container.read(workSessionSourceFilterProvider), WorkSessionSourceFilter.all);
+    container.read(drawerFilterProvider.notifier).set(DrawerFilter.pending);
+    expect(container.read(drawerFilterProvider), DrawerFilter.all);
+    container.read(drawerFilterProvider.notifier).set(DrawerFilter.unread);
+    expect(container.read(drawerFilterProvider), DrawerFilter.all);
+    Navigator.of(tester.element(find.byType(DrawerConversationList)))
+        .push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: AssignedSessions())));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byKey(const ValueKey('assigned-s2')), findsOneWidget);
@@ -151,14 +162,11 @@ void main() {
     final container = await _pump(tester, [_session('s2', '知遥交办的任务')]);
     expect(find.descendant(of: _row('s2'), matching: find.text('来源未知')), findsOneWidget);
 
-    await container.read(workSessionOriginsProvider.notifier).markZhiyao(
-      's2',
-      chatSessionId: 'chat-9',
-      taskId: 'task-9',
-      createdNewWork: true,
-    );
+    await container
+        .read(workSessionOriginsProvider.notifier)
+        .markZhiyao('s2', chatSessionId: 'chat-9', taskId: 'task-9', createdNewWork: true);
     await tester.pump();
-    expect(_row('s2'), findsNothing);
+    expect(_row('s2'), findsOneWidget);
 
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('work.origin.v1.${workSessionHostKey(HostRef.local)}')!;
@@ -169,11 +177,7 @@ void main() {
   });
 
   testWidgets('task links never overwrite a source; missing evidence stays unknown', (tester) async {
-    final container = await _pump(tester, [
-      _session('s1', '主人对话'),
-      _session('s2', '未知对话'),
-      _session('s3', '交办对话'),
-    ]);
+    final container = await _pump(tester, [_session('s1', '主人对话'), _session('s2', '未知对话'), _session('s3', '交办对话')]);
     final origins = container.read(workSessionOriginsProvider.notifier);
 
     // Owner-created, then a Chat handoff attaches to this existing Work session.
@@ -203,7 +207,7 @@ void main() {
 
     await tester.pump();
     expect(find.descendant(of: _row('s1'), matching: find.text('主人创建')), findsOneWidget);
-    expect(_row('s3'), findsNothing);
+    expect(_row('s3'), findsOneWidget);
   });
 
   testWidgets('a 知遥交办 badge exposes the return-to-Chat action', (tester) async {
@@ -212,10 +216,7 @@ void main() {
       goldenApp(
         brightness: Brightness.light,
         home: Scaffold(
-          body: WorkSourceBadge(
-            source: WorkSessionSource.zhiyao,
-            onReturn: () => returned++,
-          ),
+          body: WorkSourceBadge(source: WorkSessionSource.zhiyao, onReturn: () => returned++),
         ),
       ),
     );
@@ -229,10 +230,7 @@ void main() {
       goldenApp(
         brightness: Brightness.light,
         home: Scaffold(
-          body: WorkSourceBadge(
-            source: WorkSessionSource.owner,
-            onReturn: () => returned++,
-          ),
+          body: WorkSourceBadge(source: WorkSessionSource.owner, onReturn: () => returned++),
         ),
       ),
     );

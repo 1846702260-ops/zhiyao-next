@@ -87,9 +87,11 @@ void main() {
       of: find.byKey(const ValueKey('companion-home-page')),
       matching: find.byType(ProgressiveBlur),
     );
-    Finder edge(AxisDirection direction) =>
-        edges.evaluate().where((e) => (e.widget as ProgressiveBlur).direction == direction)
-            .map((e) => find.byWidget(e.widget)).single;
+    Finder edge(AxisDirection direction) => edges
+        .evaluate()
+        .where((e) => (e.widget as ProgressiveBlur).direction == direction)
+        .map((e) => find.byWidget(e.widget))
+        .single;
     final top = tester.getRect(edge(AxisDirection.up));
     final bottom = tester.getRect(edge(AxisDirection.down));
     expect(top.top, 0);
@@ -226,33 +228,37 @@ void main() {
     expect(brand, findsNothing);
   });
 
-  testWidgets('左抽屉筛选标签自动换行，全部完整显示在 80% 抽屉内', (tester) async {
+  testWidgets('左抽屉四项筛选无重叠，过时筛选不再作为UI入口', (tester) async {
     await _pumpShell(tester);
     await tester.dragFrom(const Offset(12, 420), const Offset(220, 0));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     final drawer = tester.getRect(find.byKey(const ValueKey('home-left-drawer')));
-    final rects = <Rect>[];
-    for (final f in ['pending', 'unread', 'owner', 'zhiyao', 'unknown']) {
-      final source = find.byKey(ValueKey('drawer-source-filter-$f'));
-      final target = source.evaluate().isNotEmpty ? source : find.byKey(ValueKey('drawer-filter-halo-$f'));
-      expect(target, findsOneWidget, reason: '筛选标签 $f 应存在');
-      final r = tester.getRect(target);
-      expect(r.left, greaterThanOrEqualTo(drawer.left + 8), reason: '$f 不应贴出左边界');
-      expect(r.right, lessThanOrEqualTo(drawer.right - 8), reason: '$f 不应被右边界裁切');
-      rects.add(r);
-    }
-    // 来源筛选四个标签必须全部在屏内；允许自动换行但不可重叠。
-    final sourceRects = [
-      for (final f in ['all', 'owner', 'zhiyao', 'unknown'])
-        tester.getRect(find.byKey(ValueKey('drawer-source-filter-$f'))),
+    final rects = [
+      for (final key in [
+        'drawer-filter-halo-all',
+        'drawer-filter-halo-running',
+        'drawer-source-filter-owner',
+        'drawer-source-filter-zhiyao',
+      ])
+        tester.getRect(find.byKey(ValueKey(key))),
     ];
-    for (var i = 0; i < sourceRects.length; i++) {
-      expect(sourceRects[i].right, lessThanOrEqualTo(drawer.right - 8), reason: '来源标签 $i 被裁切');
-      for (var j = i + 1; j < sourceRects.length; j++) {
-        expect(sourceRects[i].overlaps(sourceRects[j]), isFalse, reason: '来源标签 $i 与 $j 重叠');
+    for (var i = 0; i < rects.length; i++) {
+      expect(rects[i].left, greaterThanOrEqualTo(drawer.left + 8));
+      expect(rects[i].right, lessThanOrEqualTo(drawer.right - 8));
+      for (var j = i + 1; j < rects.length; j++) {
+        expect(rects[i].overlaps(rects[j]), isFalse);
       }
     }
+    for (final key in [
+      'drawer-filter-halo-pending',
+      'drawer-filter-halo-unread',
+      'drawer-source-filter-unknown',
+      'drawer-source-filter-all',
+    ]) {
+      expect(find.byKey(ValueKey(key)), findsNothing);
+    }
+    expect(find.byKey(const ValueKey('drawer-main-chat')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -264,10 +270,7 @@ void main() {
         backgroundColor: Colors.transparent,
         body: Align(
           alignment: Alignment.topLeft,
-          child: Padding(
-            padding: EdgeInsets.all(40),
-            child: GuardedSelectableText('这段文字可以被长按选择并复制，选中后左右滑不能拉出抽屉。'),
-          ),
+          child: Padding(padding: EdgeInsets.all(40), child: GuardedSelectableText('这段文字可以被长按选择并复制，选中后左右滑不能拉出抽屉。')),
         ),
       ),
     );
@@ -287,8 +290,7 @@ void main() {
     await tester.dragFrom(const Offset(340, 420), const Offset(-150, 0));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byKey(const ValueKey('quick-panel-plugins')).hitTestable(), findsNothing,
-        reason: '选字期间左滑不得拉出右抽屉');
+    expect(find.byKey(const ValueKey('quick-panel-plugins')).hitTestable(), findsNothing, reason: '选字期间左滑不得拉出右抽屉');
   });
 
   testWidgets('选中可复制文字时左右滑不触发抽屉（MessageSelection）', (tester) async {
@@ -301,10 +303,7 @@ void main() {
           alignment: Alignment.topLeft,
           child: Padding(
             padding: const EdgeInsets.all(40),
-            child: MessageSelection(
-              text: '消息正文可以选择复制，选中后左右滑不能拉出抽屉。',
-              child: const Text('消息正文可以选择复制，选中后左右滑不能拉出抽屉。'),
-            ),
+            child: MessageSelection(text: '消息正文可以选择复制，选中后左右滑不能拉出抽屉。', child: const Text('消息正文可以选择复制，选中后左右滑不能拉出抽屉。')),
           ),
         ),
       ),
