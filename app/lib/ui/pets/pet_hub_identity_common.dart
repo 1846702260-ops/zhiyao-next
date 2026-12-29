@@ -187,7 +187,9 @@ class _IdentityAvatarArtState extends State<_IdentityAvatarArt> {
             scale: 1,
             still: true,
             onShown: () {
-              if (mounted && !shown) setState(() => shown = true);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !shown) setState(() => shown = true);
+              });
             },
           ),
         ),

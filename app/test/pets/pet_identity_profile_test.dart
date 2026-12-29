@@ -3,6 +3,9 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/pets/pet_pack.dart';
+import 'package:dsh_app/pets/pet_sheets.dart';
+import 'package:dsh_app/pets/pet_state.dart';
+import 'package:dsh_app/ui/pets/pet_sprite.dart';
 import 'package:dsh_app/ui/pets/pet_hub.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -11,6 +14,7 @@ import 'package:dsh_app/ui/pets/pet_hub_identity_home.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -393,6 +397,18 @@ void main() {
       final fact = (initialMemory['entries'] as List).first as Map;
       expect(fact['text'], isNotEmpty);
       final pack = (await t.runAsync(() => PetPack.load('spark')))!;
+      final previousSheets = PetSheets.enabled;
+      PetSheets.enabled = true;
+      addTearDown(() {
+        PetSheets.instance.clear();
+        PetSheets.enabled = previousSheets;
+      });
+      // Test config normally disables pet imagery for non-pet UI tests.
+      // Here load the actual bundled avatar, not an illustrative substitute.
+      await t.runAsync(() async {
+        final image = await PetSheets.instance.load(pack, pack.animFor(PetStateName.idle), rootBundle);
+        image.dispose();
+      });
       await t.pumpWidget(
         RepaintBoundary(
           key: pictureKey,
@@ -413,9 +429,19 @@ void main() {
             !find.byType(LinearProgressIndicator).evaluate().isNotEmpty,
         'real identity',
       );
+      await until(
+        t,
+        () => find.byType(PetSprite).evaluate().any((element) {
+          final state = (element as StatefulElement).state;
+          return state is PetSpriteState && state.shown != null;
+        }),
+        'actual bundled avatar decoded and rendered',
+      );
       await capture(t, 'identity-native-home-320-dark');
       await visibleTap(t, find.byKey(const ValueKey('identity-profile-edit')));
       await t.enterText(find.byKey(const ValueKey('identity-name-input')), 'Synthetic A1 profile');
+      await visibleTap(t, find.byKey(const ValueKey('identity-avatar-picker')));
+      await visibleTap(t, find.text('未设置').last);
       await visibleTap(t, find.byKey(const ValueKey('identity-profile-save')));
       await until(
         t,
@@ -427,6 +453,24 @@ void main() {
       final renamed = (await t.runAsync(api.profile))!;
       expect(renamed['revision'], isNot(initial['revision']));
       expect(renamed['displayName'], 'Synthetic A1 profile');
+      expect(renamed['avatarRef'], isNull);
+      await until(t, () {
+        final editButton = find.byKey(const ValueKey('identity-profile-edit'));
+        return editButton.evaluate().isNotEmpty && !find.byType(LinearProgressIndicator).evaluate().isNotEmpty;
+      });
+      await visibleTap(t, find.byKey(const ValueKey('identity-profile-edit')));
+      await visibleTap(t, find.byKey(const ValueKey('identity-avatar-picker')));
+      await visibleTap(t, find.text('内置宠物 · spark').last);
+      await visibleTap(t, find.byKey(const ValueKey('identity-profile-save')));
+      await until(
+        t,
+        () =>
+            find.byKey(const ValueKey('identity-avatar-picker')).evaluate().isEmpty &&
+            !find.byType(LinearProgressIndicator).evaluate().isNotEmpty,
+      );
+      final avatarRestored = (await t.runAsync(api.profile))!;
+      expect(avatarRestored['avatarRef'], {'kind': 'builtin', 'id': 'spark'});
+      expect(avatarRestored['revision'], isNot(renamed['revision']));
       await visibleTap(t, find.byKey(const ValueKey('identity-soul-card')));
       await until(t, () => find.byKey(const ValueKey('identity-markdown')).evaluate().isNotEmpty);
       await capture(t, 'identity-native-soul-320-dark');
