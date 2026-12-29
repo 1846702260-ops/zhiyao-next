@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../pets/pet_prefs.dart';
+import '../../pets/pet_pack.dart';
 import '../../pets/pet_signals.dart';
 import '../features/owner_policy_page.dart';
 import 'pet_hub_data.dart';
@@ -16,7 +17,8 @@ import 'pet_hub_identity_soul.dart';
 import 'pet_hub_tabs.dart';
 
 class HubIdentityTab extends HubHostTab {
-  const HubIdentityTab({super.key, required super.client, required super.boundHost});
+  const HubIdentityTab({super.key, required super.client, required super.boundHost, this.availablePack});
+  final PetPack? availablePack;
   @override
   ConsumerState<HubIdentityTab> createState() => _IdentityHomeState();
 }
@@ -80,7 +82,7 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (_) => _ProfileEditor(profile: p),
+      builder: (_) => _ProfileEditor(profile: p, availablePack: widget.availablePack),
     );
     if (!mounted || !current(g) || draft == null) return;
     setState(() => saving = true);
@@ -154,7 +156,7 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              IdentityAvatar(reference: p['avatarRef'], size: 58),
+              IdentityAvatar(reference: p['avatarRef'], size: 58, availablePack: widget.availablePack),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -252,8 +254,9 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
 }
 
 class _ProfileEditor extends ConsumerStatefulWidget {
-  const _ProfileEditor({required this.profile});
+  const _ProfileEditor({required this.profile, this.availablePack});
   final HubMap profile;
+  final PetPack? availablePack;
   @override
   ConsumerState<_ProfileEditor> createState() => _ProfileEditorState();
 }
@@ -284,7 +287,9 @@ class _ProfileEditorState extends ConsumerState<_ProfileEditor> {
             children: [
               Text(ht('编辑人物设置', 'Edit profile'), style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 18),
-              Center(child: IdentityAvatar(reference: avatar)),
+              Center(
+                child: IdentityAvatar(reference: avatar, availablePack: widget.availablePack),
+              ),
               const SizedBox(height: 14),
               TextFormField(
                 key: const ValueKey('identity-name-input'),

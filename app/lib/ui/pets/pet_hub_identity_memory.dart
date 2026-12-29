@@ -34,11 +34,12 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
     if (saving || !hostCurrent() || generation == null || (more && (next == null || loading))) return;
     final g = generation, ticket = ++serial;
     final requested = select ?? category, cursor = more ? next : null;
+    final clear = !more && (!hasResult || requested != category || !identical(g, loadedGeneration));
     setState(() {
       loading = true;
       error = null;
       category = requested;
-      if (!more) {
+      if (clear) {
         entries = [];
         markdownPages = [];
         next = null;
@@ -50,12 +51,15 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
       final result = await identity.memories(category: requested, cursor: cursor);
       if (!current(g) || ticket != serial) return;
       setState(() {
-        final byId = {for (final row in entries) row['id']: row};
+        final byId = {
+          if (more)
+            for (final row in entries) row['id']: row,
+        };
         for (final row in hubMaps(result['entries'])) {
           byId[row['id']] = row;
         }
         entries = byId.values.toList(growable: false);
-        markdownPages = [...markdownPages, result['markdown'] as String];
+        markdownPages = [if (more) ...markdownPages, result['markdown'] as String];
         next = hubString(result['nextCursor']);
         updatedAt = result['updatedAt'];
         hasResult = true;
@@ -66,6 +70,13 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
         setState(() {
           error = identityError(e);
           loadedGeneration = g;
+          if (!more) {
+            entries = [];
+            markdownPages = [];
+            next = null;
+            hasResult = false;
+            updatedAt = null;
+          }
         });
       }
     } finally {
@@ -74,7 +85,7 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
   }
 
   Future<void> change(HubMap entry, {required bool forget}) async {
-    if (saving || !dataCurrent) return;
+    if (saving || loading || !dataCurrent) return;
     final g = generation, id = hubString(entry['id']), version = entry['version'];
     String? text;
     if (id == null || !validHubRevision(version)) return;
@@ -306,12 +317,12 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
                                 TextButton.icon(
-                                  onPressed: saving ? null : () => unawaited(change(entry, forget: false)),
+                                  onPressed: saving || loading ? null : () => unawaited(change(entry, forget: false)),
                                   icon: const Icon(Icons.edit_outlined, size: 17),
                                   label: Text(ht('编辑', 'Edit')),
                                 ),
                                 TextButton(
-                                  onPressed: saving ? null : () => unawaited(change(entry, forget: true)),
+                                  onPressed: saving || loading ? null : () => unawaited(change(entry, forget: true)),
                                   child: Text(ht('遗忘', 'Forget')),
                                 ),
                               ],

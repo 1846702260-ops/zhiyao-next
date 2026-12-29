@@ -66,30 +66,33 @@ class _PetHubState extends ConsumerState<PetHub> {
               children: [
                 const Align(alignment: AlignmentDirectional.topStart, child: CloseButton()),
                 if (tab == 4)
-                  SizedBox(height: 44, child: Center(child: Text(ht('身份', 'Identity'), style: Theme.of(context).textTheme.titleMedium)))
+                  SizedBox(
+                    height: 44,
+                    child: Center(child: Text(ht('身份', 'Identity'), style: Theme.of(context).textTheme.titleMedium)),
+                  )
                 else
                   Column(
-                  children: [
-                    SizedBox.square(
-                      dimension: 60,
-                      child: FittedBox(
-                        child: PetSprite(pack: widget.pack, anim: widget.pack.animFor(PetStateName.idle), scale: 1),
+                    children: [
+                      SizedBox.square(
+                        dimension: 60,
+                        child: FittedBox(
+                          child: PetSprite(pack: widget.pack, anim: widget.pack.animFor(PetStateName.idle), scale: 1),
+                        ),
                       ),
-                    ),
-                    Text(
-                      widget.pack.name,
-                      style: Theme.of(context).textTheme.titleLarge,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      !ready ? l.navHostNotConnected : connection!.label,
-                      style: Theme.of(context).textTheme.bodySmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
+                      Text(
+                        widget.pack.name,
+                        style: Theme.of(context).textTheme.titleLarge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        !ready ? l.navHostNotConnected : connection!.label,
+                        style: Theme.of(context).textTheme.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
               ],
             ),
             Padding(
@@ -162,7 +165,7 @@ class _PetHubState extends ConsumerState<PetHub> {
                         1 => HubApprovalsTab(client: client, boundHost: host),
                         2 => HubComputerTab(client: client, boundHost: host),
                         3 => HubScheduleTab(client: client, boundHost: host),
-                        4 => HubIdentityTab(client: client, boundHost: host),
+                        4 => HubIdentityTab(client: client, boundHost: host, availablePack: widget.pack),
                         _ => HubActivityTab(client: client, boundHost: host),
                       },
                     ),

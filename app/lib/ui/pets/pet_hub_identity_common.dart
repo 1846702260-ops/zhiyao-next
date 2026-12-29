@@ -104,14 +104,16 @@ Future<bool> confirmIdentity(BuildContext context, String title, String detail, 
 /// Avatar refs name only already installed resources. No network image fetch,
 /// absolute paths or implied cross-device transfer. Missing packs are honest.
 class IdentityAvatar extends ConsumerWidget {
-  const IdentityAvatar({super.key, required this.reference, this.size = 72});
+  const IdentityAvatar({super.key, required this.reference, this.size = 72, this.availablePack});
   final Object? reference;
+  final PetPack? availablePack;
   final double size;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final map = checkedAvatarRef(reference), id = hubString(map?['id']);
-    final state = id == null ? null : ref.watch(petPackProvider(id));
-    final pack = state?.asData?.value;
+    final known = id == availablePack?.id ? availablePack : null;
+    final state = id == null || known != null ? null : ref.watch(petPackProvider(id));
+    final pack = known ?? state?.asData?.value;
     final c = Theme.of(context).colorScheme;
     final label = id == null
         ? ht('未设置头像', 'No avatar selected')

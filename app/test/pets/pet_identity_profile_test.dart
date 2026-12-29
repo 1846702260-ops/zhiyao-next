@@ -338,10 +338,12 @@ void main() {
     await until(t, () => data.entries.any((x) => x['text'] == '合成修改：喜欢实证汇报'));
     await until(t, () => find.text('合成修改：喜欢实证汇报').evaluate().isNotEmpty);
     expect(data.posts.last['expectedVersion'], 'v1');
-    await visibleTap(
-      t,
-      find.descendant(of: find.byKey(const ValueKey('identity-curated-mem-pref-edited')), matching: find.text('遗忘')),
-    );
+    final replacedRow = find.byKey(const ValueKey('identity-curated-mem-pref-edited'));
+    await until(t, () {
+      final button = find.descendant(of: replacedRow, matching: find.widgetWithText(TextButton, '遗忘'));
+      return button.evaluate().isNotEmpty && t.widget<TextButton>(button).onPressed != null;
+    });
+    await visibleTap(t, find.descendant(of: replacedRow, matching: find.text('遗忘')));
     expect(data.entries.length, 3);
     await visibleTap(t, find.text('确认遗忘'));
     await until(t, () => data.entries.length == 2);
@@ -463,6 +465,13 @@ void main() {
       expect(newEntry['id'], isNot(fact['id']));
       expect(newEntry['version'], isNot(fact['version']));
       final newRow = find.byKey(ValueKey('identity-curated-${newEntry['id']}'));
+      await until(t, () {
+        final forget = find.descendant(of: newRow, matching: find.widgetWithText(TextButton, '遗忘'));
+        return forget.evaluate().isNotEmpty &&
+            t.widget<TextButton>(forget).onPressed != null &&
+            find.byType(AlertDialog).evaluate().isEmpty;
+      }, 'native replacement row enabled');
+      await capture(t, 'identity-native-memory-updated-320-dark');
       await visibleTap(t, find.descendant(of: newRow, matching: find.text('遗忘')));
       await visibleTap(t, find.text('确认遗忘'));
       await until(t, () => newRow.evaluate().isEmpty && find.byType(AlertDialog).evaluate().isEmpty, 'native forget');
