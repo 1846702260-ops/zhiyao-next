@@ -353,6 +353,7 @@ class ZyIdeaGenerateResult {
     required this.runId,
     required this.result,
     this.reason,
+    this.zeroOutputReason,
     this.skipped,
     required this.ideas,
     this.deduplicated = false,
@@ -365,6 +366,7 @@ class ZyIdeaGenerateResult {
   final String runId;
   final String result;
   final String? reason;
+  final String? zeroOutputReason;
   final String? skipped;
   final List<ZyIdea> ideas;
   final bool deduplicated;
@@ -382,6 +384,7 @@ class ZyIdeaGenerateResult {
       runId: _textOrNull(run['id']) ?? '',
       result: _textOrNull(run['result']) ?? 'ok',
       reason: _textOrNull(run['reason']),
+      zeroOutputReason: _textOrNull(run['zeroOutputReason']),
       skipped: _textOrNull(m['skipped']),
       ideas: [
         if (rawIdeas is List)
@@ -618,6 +621,7 @@ class ZyExploreRun {
     required this.id,
     required this.result,
     this.reason,
+    this.zeroOutputReason,
     this.produced = 0,
     this.updated = 0,
     this.duplicates = 0,
@@ -629,6 +633,7 @@ class ZyExploreRun {
   /// ok | skipped | failed | rejected-budget | cancelled
   final String result;
   final String? reason;
+  final String? zeroOutputReason;
   final int produced;
   final int updated;
   final int duplicates;
@@ -827,6 +832,7 @@ class ZyLifeApi {
         id: _textOrNull(run?['id']) ?? '',
         result: _textOrNull(run?['result']) ?? 'ok',
         reason: _textOrNull(run?['reason']),
+        zeroOutputReason: _textOrNull(run?['zeroOutputReason']),
         produced: _int(run?['produced']),
         updated: _int(run?['updated']),
         duplicates: _int(run?['duplicates']),

@@ -139,14 +139,15 @@ class _FeedPageState extends ConsumerState<FeedPage> {
             },
           );
       if (!mounted) return;
-      final newCount = result.items.isNotEmpty ? result.items.length : result.run.produced;
+      final newCount = result.run.zeroOutputReason != null && result.run.produced == 0
+          ? 0 : (result.items.isNotEmpty ? result.items.length : result.run.produced);
       final updated = result.run.updated;
       final l = context.l10n;
       final message = switch ((newCount, updated)) {
         (> 0, > 0) => l.zyFeedExploreMixed(newCount, updated),
         (_, > 0) => l.zyFeedExploreUpdated(updated),
         (> 0, _) => l.zyFeedExploreDone(newCount),
-        _ => l.zyFeedExploreEmpty,
+        _ => zyZeroOutputMessage(context, result.run.zeroOutputReason) ?? l.zyFeedExploreEmpty,
       };
       showZySnack(context, message);
     } on ZyLifeException catch (error) {

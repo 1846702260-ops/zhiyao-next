@@ -326,3 +326,20 @@ class GrowthFrame extends StatelessWidget {
     ),
   );
 }
+
+
+/// The absence of a useful proposal is a result, not successful production.
+String? zyZeroOutputMessage(BuildContext context, String? reason) {
+  final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+  final text = switch (reason) {
+    'no-public-query-or-source' => ('暂无可用的公开查询或来源','No usable public query or source'),
+    'search-provider-empty' => ('搜索没有返回可核实的资料','Search returned no verifiable material'),
+    'search-scope-denied' => ('当前主人授权范围未允许此来源','The source is outside the current owner grant'),
+    'no-grounded-item' => ('资料不足以形成可靠成果','Insufficient evidence for a reliable result'),
+    'model-found-no-opportunity' => ('没有发现值得打扰你的新机会','No new opportunity worth your attention'),
+    'already-covered' => ('已有相似内容或相关任务','Similar information or work already exists'),
+    'memos-source-changed' => ('记忆来源已变化，本轮不使用旧证据','Memory sources changed; old evidence was not used'),
+    _ => null,
+  };
+  return text == null ? null : (zh ? text.$1 : text.$2);
+}

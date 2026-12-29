@@ -73,7 +73,10 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
 
   void _showResult(ZyIdeaGenerateResult result) {
     final count = result.ideas.length;
-    if (result.skipped == 'no-new-signal') {
+    final zeroReason = zyZeroOutputMessage(context,result.zeroOutputReason);
+    if (zeroReason != null && result.produced == 0 && result.updated == 0) {
+      showZySnack(context, zeroReason);
+    } else if (result.skipped == 'no-new-signal') {
       showZySnack(context, _t(context, '暂时没有新的机会信号，保持安静', 'No new opportunity signal right now'));
     } else if (count > 0) {
       showZySnack(context, _t(context, '发现了 $count 条可以替你做的事', 'Found $count things I can do for you'));
