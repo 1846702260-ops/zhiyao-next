@@ -62,6 +62,7 @@ class ChatHeader extends ConsumerStatefulWidget {
     super.key,
     required this.title,
     this.workPage = false,
+    this.workSyncHint,
     required this.status,
     this.sessionStatus,
     this.detail,
@@ -77,6 +78,8 @@ class ChatHeader extends ConsumerStatefulWidget {
   });
 
   final bool workPage;
+  /// Lightweight session sync status in Work's existing empty title slot.
+  final Widget? workSyncHint;
   final String title;
   final HeaderStatus status;
 
@@ -213,7 +216,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                           ),
                   ),
                   if (widget.workPage)
-                    const SizedBox.shrink()
+                    widget.workSyncHint ?? const SizedBox.shrink()
                   else
                     Semantics(
                       button: widget.onTitleTap != null,

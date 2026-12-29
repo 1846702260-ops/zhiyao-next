@@ -69,6 +69,7 @@ import '../common/fluid_bits.dart';
 import '../common/ui_trace.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
+import '../common/session_sync_hint.dart';
 import '../common/work_session_source_badge.dart';
 import '../features/all_features_page.dart';
 import '../features/session_export_page.dart';
@@ -1845,6 +1846,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 streamLost: s.streamLost,
                 syncing: s.syncing,
                 resyncing: s.resyncing,
+                loading: s.loading,
+                loadingOlder: s.loadingOlder,
                 controlReady: s.controlReady,
                 connection: s.connection,
                 approval: s.openApproval,
@@ -2122,13 +2125,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     // stay messages even while a question is waiting.
     final answerInComposer =
         (chat?.singleQuestion ?? false) && approval == null && _drafts.isEmpty && quote == null && generate == null;
-    final modelDefaultWarning = sessionId != null && chat?.error == null && (chat?.defaultModelSaveFailed ?? false);
+    final syncPhase = sessionSyncPhase(
+      hasSession: sessionId != null && chat != null,
+      syncing: chat?.syncing ?? false,
+      resyncing: chat?.resyncing ?? false,
+      streamLost: chat?.streamLost ?? false,
+      loading: chat?.loading ?? false,
+      loadingOlder: chat?.loadingOlder ?? false,
+    );
+    // The follow failure belongs to the sync overlay, not a second banner
+    // that changes the composer height. Keep independent action errors.
+    final sessionError = syncPhase != SessionSyncPhase.none ? null : chat?.error;
+    final modelDefaultWarning = sessionId != null && sessionError == null && (chat?.defaultModelSaveFailed ?? false);
     final error = sessionId == null
         ? _localError?.text
-        : chat?.error ?? (modelDefaultWarning ? l10n.engineModelDefaultSaveFailed : null);
+        : sessionError ?? (modelDefaultWarning ? l10n.engineModelDefaultSaveFailed : null);
     final errorDetail = sessionId == null ? _localError?.detail : chat?.errorDetail;
     // An error wins the slot; a notice shows when there is none.
-    final notice = error == null && sessionId != null ? chat?.notice : null;
+    final notice = syncPhase == SessionSyncPhase.none && error == null && sessionId != null ? chat?.notice : null;
     // A phone on its side typing: the header and the dock step aside.
     final typing = ChatChrome.typingOf(context);
     // 「自动允许中」/「完全权限」 ride on the bar right above the composer, not a
@@ -2302,6 +2316,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           ),
                         ChatHeader(
                                 workPage: true,
+                                // Work's title slot is already reserved in
+                                // the fixed-height native header. Never cover a
+                                // message or change composer/history geometry.
+                                workSyncHint: sessionId == null ? null : SessionSyncHint(
+                                  key: ValueKey(('work-sync', host, sessionId)),
+                                  phase: syncPhase,
+                                  reason: chat?.syncError,
+                                  onRetry: connected && !(chat?.resyncing ?? false)
+                                      ? () {
+                                          if (ref.read(activeHostProvider) == host &&
+                                              ref.read(currentSessionProvider) == sessionId) {
+                                            unawaited(ref.read(chatProvider(sessionId).notifier).resync());
+                                          }
+                                        }
+                                      : null,
+                                ),
                                 scrolledUnder: null,
                                 title: title,
                                 status: status,
@@ -2396,26 +2426,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       duration: AppMotion.of(context, AppMotion.standard),
                       curve: AppMotion.std,
                       alignment: Alignment.bottomCenter,
-                      child: connected && sessionId != null && !(chat?.controlReady ?? true)
-                          ? Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: ErrorBanner(
-                                maxLines: null,
-                                info: !(chat?.streamLost ?? false),
-                                message: chat?.streamLost ?? false
-                                    ? chat?.syncError ?? l10n.stateChatSyncInterrupted
-                                    : l10n.stateChatSynchronizing,
-                                action: chat?.resyncing ?? false
-                                    ? null
-                                    : (
-                                        label: l10n.stateChatSyncRetry,
-                                        onPressed: () {
-                                          unawaited(ref.read(chatProvider(sessionId).notifier).resync());
-                                        },
-                                      ),
-                              ),
-                            )
-                          : error == null && notice == null
+                      child: error == null && notice == null
                           ? const SizedBox(width: double.infinity)
                           : notice != null
                           ? Padding(

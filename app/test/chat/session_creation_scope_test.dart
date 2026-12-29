@@ -16,6 +16,7 @@ import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/widgets/notice_row.dart';
+import 'package:dsh_app/ui/common/session_sync_hint.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -267,7 +268,8 @@ void main() {
             await tester.pump();
           }
           expect(c.busy(tester), isTrue);
-          final syncingMessage = next == 'sync' ? tester.widget<ErrorBanner>(find.byType(ErrorBanner)).message : null;
+          if (next == 'sync') await tester.pump(const Duration(milliseconds: 400));
+          final syncComposer = tester.getRect(find.byType(Composer));
           c.sessions.finish(0, fail: fail);
           await pumpFrames(tester);
           c.trace(tester, 'old-${fail ? 'failure' : 'success'}-new-$next');
@@ -278,8 +280,12 @@ void main() {
           expect(c.drafts['S'], isNull);
           expect(fixture.writes(c.h), isEmpty);
           if (next == 'sync') {
-            // The existing informational synchronizing banner is legitimate.
-            expect(tester.widget<ErrorBanner>(find.byType(ErrorBanner)).message, syncingMessage);
+            // Synchronization remains real but never creates a measured composer banner.
+            expect(find.byType(SessionSyncHint), findsOneWidget);
+            expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)), findsOneWidget);
+            expect(find.byType(ErrorBanner), findsNothing);
+            // A new session can still expand its editor to fit the draft; the sync hint cannot move its bottom seat.
+            expect(tester.getRect(find.byType(Composer)).bottom, syncComposer.bottom);
             expect(c.h.container.read(chatProvider('T')).error, isNull);
             expect(c.h.container.read(chatProvider('T')).notice, isNull);
           } else {

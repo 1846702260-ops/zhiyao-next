@@ -27,6 +27,7 @@ import '../chat/composer.dart';
 import 'muse_message.dart';
 import '../theme/app_icons.dart';
 import '../common/header_action.dart';
+import '../common/session_sync_hint.dart';
 import '../common/progressive_blur.dart';
 import '../shell/home_header.dart';
 import '../features/schedules_page.dart';
@@ -1830,7 +1831,20 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final visibleLinks = _control ? const <String>[] : links;
     int? linkPosition(String link) => _control ? null : (positions[link] ?? display.length);
     final running = chatState?.running ?? false;
-    final shownError = error ?? (_restoreMissing ? '原聊天记录已不可用（已保留原记录）；如需继续请点左上角开始新聊天' : null) ?? chatState?.error;
+    final syncId = _dshChat ? _chatSessionId : null;
+    final syncHost = ref.watch(activeHostProvider);
+    final syncPhase = sessionSyncPhase(
+      hasSession: syncId != null && chatState != null,
+      syncing: chatState?.syncing ?? false,
+      resyncing: chatState?.resyncing ?? false,
+      streamLost: chatState?.streamLost ?? false,
+      loading: chatState?.loading ?? false,
+      loadingOlder: chatState?.loadingOlder ?? false,
+    );
+    final nativeSyncError = chatState?.streamLost == true &&
+        (chatState?.error == chatState?.syncError || chatState?.error == l.stateChatSyncInterrupted);
+    final shownError = error ?? (_restoreMissing ? '原聊天记录已不可用（已保留原记录）；如需继续请点左上角开始新聊天' : null) ??
+        (nativeSyncError ? null : chatState?.error);
     ref.listen(homeTabProvider, (_, next) {
       if (next != HomeTab.companion) {
         focus.unfocus();
@@ -1855,9 +1869,25 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                   tooltip: l.companionLogTitle,
                 ),
                 Expanded(
-                  child: showTitle
-                      ? Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium)
-                      : const SizedBox.shrink(),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SessionSyncHint(
+                      key: ValueKey(('chat-sync', syncHost, syncId)),
+                      phase: syncPhase,
+                      reason: chatState?.syncError,
+                      idle: showTitle
+                          ? Center(child: Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium))
+                          : const SizedBox.shrink(),
+                      onRetry: syncId != null && ref.read(activeConnectionProvider).asData?.value != null &&
+                          !(chatState?.resyncing ?? false)
+                          ? () {
+                              if (_chatSessionId == syncId && ref.read(activeHostProvider) == syncHost) {
+                                unawaited(ref.read(chatProvider(syncId).notifier).resync());
+                              }
+                            }
+                          : null,
+                    ),
+                  ),
                 ),
                 HeaderAction(
                   key: const ValueKey('companion-panel-open'),
