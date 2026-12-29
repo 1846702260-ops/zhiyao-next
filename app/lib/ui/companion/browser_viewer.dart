@@ -243,8 +243,9 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
         ],
       ),
     );
-    if (!mounted || confirmed != true || view.readOnly || !view.active || view.id != browser || view.epoch != epoch)
+    if (!mounted || confirmed != true || view.readOnly || !view.active || view.id != browser || view.epoch != epoch) {
       return;
+    }
     await _action('stop');
   }
 
@@ -266,8 +267,9 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
         busy = false;
       });
       if (action == 'stop') {
-        if (!widget.initial.readOnly && next.state != 'completed')
+        if (!widget.initial.readOnly && next.state != 'completed') {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已停止任务，已提交的操作不会撤销')));
+        }
         Navigator.pop(context);
       } else {
         unawaited(_connect());
