@@ -21,6 +21,7 @@ import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'owner_message_search.dart';
 import 'sessions_state.dart';
+import 'work_session_source_state.dart';
 
 /// One Host content hit: the session and a plain-text excerpt around the match.
 typedef ContentHit = ({String sessionId, String snippet});
@@ -691,9 +692,15 @@ class HostContentSearch implements SessionContentSearch {
   static final _ownerUnsupported = Expando<bool>('ownerHistorySearchUnsupported');
 
   bool get prefersOwnerHistory => _ownerUnsupported[client] != true && OwnerMessageSearchApi(client).available;
-  Future<OwnerMessagePage?> searchOwnerHistory(String query, OwnerSearchScope scope, {String? cursor}) async {
+  Future<OwnerMessagePage?> searchOwnerHistory(
+    String query,
+    OwnerSearchScope scope, {
+    String? cursor,
+    List<String> ownerSessionIds = const [],
+  }) async {
     if (!prefersOwnerHistory) return null;
-    final result = await OwnerMessageSearchApi(client).search(query, scope, cursor: cursor);
+    final result = await OwnerMessageSearchApi(client)
+        .search(query, scope, cursor: cursor, ownerSessionIds: ownerSessionIds);
     if (result == null) _ownerUnsupported[client] = true;
     return result;
   }
@@ -984,12 +991,19 @@ class SessionSearchController extends Notifier<SessionSearchState> {
   static const maxContentQueryLength = 500;
 
   Timer? _timer;
+  StreamSubscription<DshConnectionState>? _ownerMux;
+  bool _archiveOnly = false;
   int _generation = 0;
 
   @override
   SessionSearchState build() {
-    ref.onDispose(() => _timer?.cancel());
-    ref.listen(sessionContentSearchProvider, (_, _) {
+    ref.onDispose(() {
+      _timer?.cancel();
+      unawaited(_ownerMux?.cancel());
+    });
+    _watchOwnerMux(ref.read(sessionContentSearchProvider));
+    ref.listen(sessionContentSearchProvider, (_, next) {
+      _watchOwnerMux(next);
       state = state.copyWith(
         content: ContentSearchStatus.idle,
         hits: const [],
@@ -997,7 +1011,7 @@ class SessionSearchController extends Notifier<SessionSearchState> {
         clearOwnerPage: true,
         ownerHistory: false,
         pageFailed: false,
-        scope: OwnerSearchScope.all,
+        scope: _archiveOnly ? OwnerSearchScope.work : OwnerSearchScope.all,
       );
       if (state.composing) {
         // Retire the old Host's answer without submitting unfinished IME text.
@@ -1010,8 +1024,32 @@ class SessionSearchController extends Notifier<SessionSearchState> {
     return const SessionSearchState();
   }
 
+  void _watchOwnerMux(SessionContentSearch? backend) {
+    unawaited(_ownerMux?.cancel());
+    _ownerMux = null;
+    if (backend is! HostContentSearch || !backend.prefersOwnerHistory) return;
+    _ownerMux = backend.client.mux.states.listen((phase) {
+      if (!ref.mounted || !identical(ref.read(sessionContentSearchProvider), backend) || !state.ownerHistory) return;
+      if (phase != DshConnectionState.connected) {
+        _timer?.cancel();
+        ++_generation;
+        state = state.copyWith(
+          content: ContentSearchStatus.failed,
+          clearOwnerPage: true,
+          hasMore: false,
+          pageFailed: false,
+        );
+      } else if (state.content == ContentSearchStatus.failed && !state.composing && state.text.trim().isNotEmpty) {
+        _schedule(state.text.trim(), force: true);
+      }
+    });
+  }
+
   void archivedOnly() {
-    if (state.text.isEmpty) state = state.copyWith(scope: OwnerSearchScope.work);
+    _archiveOnly = true;
+    if (state.text.isEmpty && state.scope != OwnerSearchScope.work) {
+      state = state.copyWith(scope: OwnerSearchScope.work);
+    }
   }
 
   void setScope(OwnerSearchScope scope) {
@@ -1029,13 +1067,16 @@ class SessionSearchController extends Notifier<SessionSearchState> {
         anchor == null ||
         backend is! HostContentSearch ||
         state.content == ContentSearchStatus.pending ||
-        !anchor.matches(ref.read(activeHostProvider), backend.client))
+        !anchor.matches(ref.read(activeHostProvider), backend.client)) {
       return;
+    }
     final generation = ++_generation;
     final query = state.contentQuery, scope = state.scope;
     state = state.copyWith(content: ContentSearchStatus.pending, pageFailed: false);
     try {
-      final next = await backend.searchOwnerHistory(query, scope, cursor: page.cursor).timeout(timeout);
+      final next = await backend
+          .searchOwnerHistory(query, scope, cursor: page.cursor, ownerSessionIds: anchor.ownerSessionIds)
+          .timeout(timeout);
       if (!ref.mounted || generation != _generation) return;
       if (!anchor.matches(ref.read(activeHostProvider), ref.read(activeConnectionProvider).asData?.value?.client)) {
         state = state.copyWith(content: ContentSearchStatus.failed, clearOwnerPage: true, pageFailed: false);
@@ -1066,7 +1107,18 @@ class SessionSearchController extends Notifier<SessionSearchState> {
 
   /// Asks the Host again after a failure.
   void retry() {
-    if (state.content != ContentSearchStatus.failed) return;
+    if (state.content != ContentSearchStatus.failed) {
+      if (state.ownerHistory &&
+          state.ownerPage != null &&
+          state.ownerAnchor?.matches(
+                ref.read(activeHostProvider),
+                ref.read(activeConnectionProvider).asData?.value?.client,
+              ) !=
+              true) {
+        _schedule(state.contentQuery, force: true);
+      }
+      return;
+    }
     if (state.pageFailed) {
       unawaited(loadMore());
     } else {
@@ -1084,7 +1136,11 @@ class SessionSearchController extends Notifier<SessionSearchState> {
       ownerHistory: ownerHistory,
       clearOwnerPage: true,
       pageFailed: false,
-      scope: ownerHistory ? state.scope : OwnerSearchScope.all,
+      scope: _archiveOnly
+          ? OwnerSearchScope.work
+          : ownerHistory
+          ? state.scope
+          : OwnerSearchScope.all,
     );
     if (query.isEmpty || backend == null) {
       state = state.copyWith(contentQuery: query, content: ContentSearchStatus.idle, hits: const [], hasMore: false);
@@ -1119,8 +1175,21 @@ class SessionSearchController extends Notifier<SessionSearchState> {
   Future<void> _run(SessionContentSearch backend, String query, int generation) async {
     try {
       if (backend is HostContentSearch && backend.prefersOwnerHistory) {
-        final anchor = OwnerSearchAnchor(ref.read(activeHostProvider), backend.client, backend.client.mux.generation);
-        final page = await backend.searchOwnerHistory(query, state.scope).timeout(timeout);
+        final host = ref.read(activeHostProvider);
+        final muxGeneration = backend.client.mux.generation;
+        await ref.read(workSessionOriginsProvider.notifier).ready;
+        if (!ref.mounted || generation != _generation || host != ref.read(activeHostProvider)) return;
+        final origins = ref.read(workSessionOriginsProvider);
+        final ownerIds = List<String>.unmodifiable(
+          (origins.entries.where((e) => e.value.source == WorkSessionSource.owner).map((e) => e.key).toList()..sort())
+              .take(512),
+        );
+        final anchor = OwnerSearchAnchor(host, backend.client, muxGeneration, ownerIds);
+        if (!anchor.matches(host, ref.read(activeConnectionProvider).asData?.value?.client)) {
+          state = state.copyWith(content: ContentSearchStatus.failed, clearOwnerPage: true);
+          return;
+        }
+        final page = await backend.searchOwnerHistory(query, state.scope, ownerSessionIds: ownerIds).timeout(timeout);
         if (!ref.mounted || generation != _generation) return;
         if (!anchor.matches(ref.read(activeHostProvider), ref.read(activeConnectionProvider).asData?.value?.client)) {
           state = state.copyWith(content: ContentSearchStatus.failed, clearOwnerPage: true);

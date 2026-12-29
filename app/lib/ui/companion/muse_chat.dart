@@ -2237,6 +2237,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final statusHint = SessionSyncHint(
       key: ValueKey(('chat-status', syncHost, syncId, mainRecovering && !linkRecovering)),
       phase: statusPhase,
+      recoveringLink: linkRecovering,
       syncLabel: linkRecovering ? (reconnecting ? l.museStatusReconnect : l.chatConnecting)
           : mainRecovering ? l.museStatusMainRecover : l.museStatusSync,
       interruptedLabel: mainRecovering ? l.museStatusMainFailed : l.museStatusSyncInterrupted,

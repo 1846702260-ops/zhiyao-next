@@ -149,19 +149,24 @@ class OwnerMessageSearchApi {
   const OwnerMessageSearchApi(this.client);
   final DshClient client;
   bool get available {
+    if (!client.canReachDshGo) return false;
     final c = client.connection;
-    return client.canReachDshGo &&
-        c.hasCookie &&
-        (const ['127.0.0.1', '::1'].contains(c.baseUri.host) || c.baseUri.scheme == 'https');
+    return c.hasCookie && (const ['127.0.0.1', '::1'].contains(c.baseUri.host) || c.baseUri.scheme == 'https');
   }
 
-  Future<OwnerMessagePage?> search(String query, OwnerSearchScope scope, {String? cursor}) async {
+  Future<OwnerMessagePage?> search(
+    String query,
+    OwnerSearchScope scope, {
+    String? cursor,
+    List<String> ownerSessionIds = const [],
+  }) async {
     if (!available) return null;
     final r = await client.connection.searchOwnerMessages({
       'query': query,
       'scope': scope.name,
       'limit': 20,
-      if (cursor != null) 'cursor': cursor,
+      'cursor': ?cursor,
+      if (ownerSessionIds.isNotEmpty) 'ownerSessionIds': ownerSessionIds,
     });
     final raw = jsonDecode(utf8.decode(r.body));
     final code = raw is Map && raw['error'] is Map ? raw['error']['code'] : null;
@@ -181,10 +186,15 @@ class OwnerSearchChanged implements Exception {
 /// Bind every clickable match to the exact Host/client/generation which
 /// returned it. Reconnecting or switching hosts retires visible old hits.
 class OwnerSearchAnchor {
-  const OwnerSearchAnchor(this.host, this.client, this.generation);
+  const OwnerSearchAnchor(this.host, this.client, this.generation, this.ownerSessionIds);
   final HostRef host;
   final DshClient client;
   final MuxGeneration? generation;
+  final List<String> ownerSessionIds;
   bool matches(HostRef h, DshClient? c) =>
-      host == h && identical(client, c) && identical(client.mux.generation, generation);
+      host == h &&
+      generation != null &&
+      identical(client, c) &&
+      client.mux.state == DshConnectionState.connected &&
+      identical(client.mux.generation, generation);
 }

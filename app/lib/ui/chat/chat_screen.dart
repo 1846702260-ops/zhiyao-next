@@ -2311,6 +2311,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   child: SessionSyncHint(
                     key: ValueKey(('work-sync', host, sessionId)),
                     phase: syncPhase,
+                    recoveringLink: chat?.connection == DshConnectionState.reconnecting ||
+                      chat?.connection == DshConnectionState.connecting,
                     reason: chat?.syncError,
                     onRetry: connected && !(chat?.resyncing ?? false)
                         ? () {

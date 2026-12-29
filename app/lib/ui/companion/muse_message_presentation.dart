@@ -8,6 +8,7 @@ import '../../companion/companion_reply.dart';
 import '../../state/chat_state.dart';
 import '../../l10n/l10n.dart';
 import '../common/text_shimmer.dart';
+import '../common/chat_status_palette.dart';
 import '../theme/motion.dart';
 
 enum MuseReplyActivity { none, preparing, typing, processing, waitingOwner }
@@ -97,8 +98,19 @@ MuseReplyActivity museReplyActivity(ChatState? chat, {bool stopped = false, bool
 /// boolean. A pending reply and a visible, native streaming reply are
 /// different stages of one hint, never two indicators.
 enum MuseLiveHint {
-  compacting, sending, preparing, awaitingReply, streamingReply,
-  preparingTool, memory, search, task, tool, afterTool, waitingOwner, waitingAnswer,
+  compacting,
+  sending,
+  preparing,
+  awaitingReply,
+  streamingReply,
+  preparingTool,
+  memory,
+  search,
+  task,
+  tool,
+  afterTool,
+  waitingOwner,
+  waitingAnswer,
 }
 
 bool _liveChatReady(ChatState? chat) =>
@@ -155,14 +167,14 @@ MuseLiveHint? museLiveHint(
     };
     if (seq != null && seq < turn.startSeq) break;
     if (activity == MuseReplyActivity.processing && row is ToolChatItem) {
-      if (seq == null && (row.draftTurn != turn.turn ||
-          (row.draftStartedAfterSeq ?? -1) < turn.startSeq)) {
+      if (seq == null && (row.draftTurn != turn.turn || (row.draftStartedAfterSeq ?? -1) < turn.startSeq)) {
         continue;
       }
       if (row.status == ToolStatus.streaming) return MuseLiveHint.preparingTool;
       if (row.status == ToolStatus.running) return _toolHint(row.name);
     }
-    if (activity == MuseReplyActivity.none && row is AssistantChatItem &&
+    if (activity == MuseReplyActivity.none &&
+        row is AssistantChatItem &&
         row.streaming &&
         row.seq == null &&
         row.draftTurn == turn.turn &&
@@ -213,7 +225,12 @@ class MuseLiveHintPill extends StatelessWidget {
       _ => 'muse-reply-processing',
     };
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final palette = chatStatusPalette(context, switch (hint) {
+      MuseLiveHint.compacting => ChatStatusTone.compression,
+      MuseLiveHint.memory || MuseLiveHint.search => ChatStatusTone.info,
+      MuseLiveHint.waitingOwner || MuseLiveHint.waitingAnswer => ChatStatusTone.warning,
+      _ => ChatStatusTone.reply,
+    });
     return IgnorePointer(
       child: Semantics(
         label: label,
@@ -223,8 +240,8 @@ class MuseLiveHintPill extends StatelessWidget {
             key: ValueKey(value),
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
             decoration: BoxDecoration(
-              color: colors.surfaceContainerHigh.withValues(alpha: 0.97),
-              border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.62), width: 0.7),
+              color: palette.background,
+              border: Border.all(color: palette.accent.withValues(alpha: 0.32), width: 0.7),
               borderRadius: BorderRadius.circular(20),
             ),
             child: TweenAnimationBuilder<double>(
@@ -236,12 +253,9 @@ class MuseLiveHintPill extends StatelessWidget {
                 label,
                 active: TickerMode.valuesOf(context).enabled,
                 exclusive: true,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  letterSpacing: 0.35,
-                ),
-                baseColor: colors.onSurfaceVariant,
-                highlightColor: colors.onSurface,
+                style: theme.textTheme.labelMedium?.copyWith(color: palette.foreground, letterSpacing: 0.35),
+                baseColor: palette.foreground,
+                highlightColor: Color.lerp(palette.foreground, theme.colorScheme.onSurface, 0.55),
                 lead: const Duration(milliseconds: 250),
                 sweep: const Duration(milliseconds: 1300),
                 period: const Duration(milliseconds: 2500),

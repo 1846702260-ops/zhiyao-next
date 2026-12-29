@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/chat_state.dart';
+import '../common/chat_status_palette.dart';
 
 const museReadReceiptType = 'plugin:dsh-go-bridge/chat-read';
 
@@ -108,7 +109,13 @@ class MuseReadReceiptLabel extends StatelessWidget {
       MuseReadStatus.read => en ? 'Read' : '已读',
     };
     final height = MediaQuery.textScalerOf(context).scale(12) + 6;
-    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    final color = chatStatusPalette(context, switch (status) {
+      MuseReadStatus.unsent || MuseReadStatus.queued => ChatStatusTone.warning,
+      MuseReadStatus.failed => ChatStatusTone.failure,
+      MuseReadStatus.sending => ChatStatusTone.info,
+      MuseReadStatus.received => ChatStatusTone.success,
+      MuseReadStatus.read => ChatStatusTone.neutral,
+    }).accent;
     return SizedBox(
       height: height,
       child: Align(

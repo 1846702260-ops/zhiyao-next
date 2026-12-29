@@ -19,6 +19,7 @@ import '../../state/session_search.dart';
 import '../../state/sessions_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../common/app_sheet.dart';
+import '../common/chat_status_palette.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
 import '../common/pressable.dart';
@@ -166,8 +167,11 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.archivedOnly) ref.read(sessionSearchProvider.notifier).archivedOnly();
-    _field.addListener(() => ref.read(sessionSearchProvider.notifier).setInput(_field.value));
+    _field.addListener(() {
+      final controller = ref.read(sessionSearchProvider.notifier);
+      if (widget.archivedOnly) controller.archivedOnly();
+      controller.setInput(_field.value);
+    });
   }
 
   @override
@@ -709,7 +713,7 @@ class _OwnerSearchBody extends ConsumerWidget {
         key: isDesktop && at == selected ? highlightedKey : ValueKey(h.identity),
         hit: h,
         title: h.scope == OwnerSearchScope.chat
-            ? l10n.shellOwnerHistoryChat
+            ? (h.role == 'owner' ? l10n.shellOwnerHistoryOwner : l10n.shellOwnerHistoryAssistant)
             : (h.title?.trim().isNotEmpty == true
                   ? h.title!
                   : directory[h.sessionId] == null
@@ -742,9 +746,9 @@ class _OwnerSearchBody extends ConsumerWidget {
     final showChat = !archivedOnly && view.scope != OwnerSearchScope.work;
     final showWork = view.scope != OwnerSearchScope.chat;
     final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary);
-    Widget note(String text) => Padding(
+    Widget note(String text, {ChatStatusTone tone = ChatStatusTone.neutral}) => Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-      child: Text(text, style: muted),
+      child: Text(text, style: muted?.copyWith(color: chatStatusPalette(context, tone).accent)),
     );
     final rows = <Widget>[
       if (!archivedOnly)
@@ -781,19 +785,24 @@ class _OwnerSearchBody extends ConsumerWidget {
         if (titles.isNotEmpty) ...[note(l10n.shellOwnerHistoryTitleMatches), for (final r in titles) titleTile(r)],
         if (work.isEmpty && titles.isEmpty && complete) note(l10n.shellOwnerHistoryNoMessages),
       ],
-      if (pending) note(l10n.shellOwnerHistorySearching),
+      if (pending) note(l10n.shellOwnerHistorySearching, tone: ChatStatusTone.info),
       if (failed)
         Padding(
           padding: const EdgeInsets.all(8),
           child: Row(
             children: [
-              Expanded(child: Text(l10n.shellOwnerHistoryFailed, style: muted)),
+              Expanded(
+                child: Text(
+                  l10n.shellOwnerHistoryFailed,
+                  style: muted?.copyWith(color: chatStatusPalette(context, ChatStatusTone.failure).accent),
+                ),
+              ),
               TextButton(onPressed: notifier.retry, child: Text(l10n.commonRetry)),
             ],
           ),
         ),
       if (!pending && !failed && page?.hasMore == true) ...[
-        if (page?.partial == true || choices.isEmpty) note(l10n.shellOwnerHistoryPartial),
+        if (page?.partial == true || choices.isEmpty) note(l10n.shellOwnerHistoryPartial, tone: ChatStatusTone.warning),
         TextButton(
           key: const ValueKey('owner-search-more'),
           onPressed: () => unawaited(notifier.loadMore()),
@@ -803,7 +812,10 @@ class _OwnerSearchBody extends ConsumerWidget {
       if (!pending && !failed && page?.partial == true && page?.hasMore == false)
         Padding(
           padding: const EdgeInsets.all(8),
-          child: Text(l10n.shellOwnerHistoryIncomplete, style: muted),
+          child: Text(
+            l10n.shellOwnerHistoryIncomplete,
+            style: muted?.copyWith(color: chatStatusPalette(context, ChatStatusTone.warning).accent),
+          ),
         ),
     ];
     final side = SessionSearchPage.sideFor(MediaQuery.sizeOf(context).width);
@@ -874,14 +886,16 @@ class _OwnerMessageTile extends StatelessWidget {
                   if (highlighted) Icon(AppIcons.enterKey, size: 14, color: muted),
                 ],
               ),
-              const SizedBox(height: 3),
-              Text(
-                [
-                  hit.role == 'owner' ? l10n.shellOwnerHistoryOwner : l10n.shellOwnerHistoryAssistant,
-                  if (hit.archived) l10n.shellArchived,
-                ].join(' · '),
-                style: theme.textTheme.labelSmall?.copyWith(color: muted),
-              ),
+              if (hit.scope == OwnerSearchScope.work) ...[
+                const SizedBox(height: 3),
+                Text(
+                  [
+                    hit.role == 'owner' ? l10n.shellOwnerHistoryOwner : l10n.shellOwnerHistoryAssistant,
+                    if (hit.archived) l10n.shellArchived,
+                  ].join(' · '),
+                  style: theme.textTheme.labelSmall?.copyWith(color: muted),
+                ),
+              ],
               const SizedBox(height: 3),
               HighlightedText(excerpt.text, ranges: excerpt.ranges, style: style, highlight: accent, maxLines: 3),
             ],
