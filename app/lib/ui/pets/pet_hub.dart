@@ -61,43 +61,49 @@ class _PetHubState extends ConsumerState<PetHub> {
       body: SafeArea(
         child: Column(
           children: [
-            Stack(
-              alignment: Alignment.topCenter,
-              children: [
-                const Align(alignment: AlignmentDirectional.topStart, child: CloseButton()),
-                if (tab == 4)
-                  SizedBox(
-                    height: 44,
-                    child: Center(child: Text(ht('身份', 'Identity'), style: Theme.of(context).textTheme.titleMedium)),
-                  )
-                else
-                  Column(
-                    children: [
-                      SizedBox.square(
-                        dimension: 60,
-                        child: FittedBox(
-                          child: PetSprite(pack: widget.pack, anim: widget.pack.animFor(PetStateName.idle), scale: 1),
+            SizedBox(
+              key: const ValueKey('pet-hub-header'),
+              // A single shared header survives all tabs (including Identity).
+              // Scale its two text rows together, not according to the active tab.
+              height: 76 + MediaQuery.textScalerOf(context).scale(46),
+              child: Stack(
+                alignment: Alignment.topCenter,
+                children: [
+                  const Align(alignment: AlignmentDirectional.topStart, child: CloseButton()),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 46),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SizedBox.square(
+                          dimension: 60,
+                          child: FittedBox(
+                            child: PetSprite(pack: widget.pack, anim: widget.pack.animFor(PetStateName.idle), scale: 1),
+                          ),
                         ),
-                      ),
-                      Text(
-                        widget.pack.name,
-                        style: Theme.of(context).textTheme.titleLarge,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        !ready ? l.navHostNotConnected : connection!.label,
-                        style: Theme.of(context).textTheme.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                        const SizedBox(height: 4),
+                        Text(
+                          widget.pack.name,
+                          style: Theme.of(context).textTheme.titleLarge,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          !ready ? l.navHostNotConnected : connection!.label,
+                          style: Theme.of(context).textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
                   ),
-              ],
+                ],
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 5),
               child: Material(
+                key: const ValueKey('pet-hub-tab-strip'),
                 color: colors.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(22),
                 child: Row(
