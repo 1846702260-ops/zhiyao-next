@@ -20,3 +20,25 @@ bundle only after code/host deployment is authorized, verify the actual source
 hash/readback, and retain original owner edits. Synthetic fixture data only is
 committable. Physical devices, real external models, and production rollout
 remain separate acceptance.
+
+### Owner-only second confirmation of Chat forget
+
+Chat forget proposals select one actual owner trace and version, with current
+owner-origin evidence. No fixed forget-keyword is required. The real native
+approval card is memos_owner_forget; reason identifies the precise stored
+memory, ID, version and scope. The owner client must send JSON
+POST /dsh-go/v1/zy/memory-forget-confirm with the same-origin header,
+{sessionId, approvalId, decision: "allow" | "deny"}; approvalId is the actual
+native wire event ID, not the durable audit UUID. HTTP 200 only acknowledges
+the explicit click (accepted:true); then answer the existing native approval
+once. Both signals, durable approval log, same target/version and verified
+native CAS deletion are required. Missing, stale, duplicate or cancelled grants
+do not mutate records; process restart expires all in-flight click witnesses.
+The approval deadline is 120 seconds. Native-only auto-allow is insufficient.
+Direct owner identity-page confirmed edits and ordinary Work capabilities stay
+unchanged. This is an app/tool authorization boundary, not a sandbox against
+an arbitrary process with filesystem/DB access and owner credentials.
+
+The isolated synthetic native harness now opens the actual remote event stream
+and checks native approvals and persisted trace readback. For the real-time
+120-second expiry test add --verify-forget-expiry (slow).
