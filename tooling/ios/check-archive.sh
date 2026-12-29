@@ -152,11 +152,11 @@ cp -R "$app" "$RUNNER_TEMP/ipa/Payload/" || { fail 'cannot stage unsigned IPA'; 
 # BEGIN OWNER THEME SLOT (isolated helper, also exercised with offline tools)
 owner_theme_slot() (
   # Subshell owns temporary files; never leave partial framework in Payload.
-  local ipa_app="$1" source_slot="$2" codesign="$3" temp_root="$4" source_pet="$5"
+  local ipa_app="$1" source_slot="$2" codesign="$3" temp_root="$4" source_pet="$5" source_pet_3d="$6"
   local aot="$ipa_app/Frameworks/App.framework"
   local slot="$aot/flutter_assets/assets/owner/default-theme.zip"
   local display arch_before links_before work candidate backup
-  local marker='DSH_OWNER_DEFAULT_APPEARANCE_READY_V2'
+  local marker='DSH_OWNER_DEFAULT_APPEARANCE_READY_V3'
   # Non-optional public-artifact security gates. Check both input and archive.
   for path in "$source_slot" "$slot"; do
     if [ ! -f "$path" ] || ! printf 'DSH_OWNER_DEFAULT_THEME_PLACEHOLDER_V1\n' | cmp -s - "$path"; then
@@ -166,6 +166,11 @@ owner_theme_slot() (
   for path in "$source_pet" "$aot/flutter_assets/assets/owner/default-pet.zip"; do
     if [ ! -f "$path" ] || ! printf 'DSH_OWNER_DEFAULT_PET_PLACEHOLDER_V1\n' | cmp -s - "$path"; then
       echo 'invalid public owner-pet placeholder' >&2; return 2
+    fi
+  done
+  for path in "$source_pet_3d" "$aot/flutter_assets/assets/owner/default-pet-3d.zip"; do
+    if [ ! -f "$path" ] || ! printf 'DSH_OWNER_DEFAULT_PET_3D_PLACEHOLDER_V1\n' | cmp -s - "$path"; then
+      echo 'invalid public owner-pet-3d placeholder' >&2; return 2
     fi
   done
   if [ -e "$ipa_app/_CodeSignature" ] || [ -e "$ipa_app/embedded.mobileprovision" ]; then
@@ -231,7 +236,7 @@ owner_theme_slot() (
 # END OWNER THEME SLOT
 ipa_app="$RUNNER_TEMP/ipa/Payload/Runner.app"
 python3 tooling/ios/inject-owner-default-theme.py --verify-public-assets-dir   "$ipa_app/Frameworks/App.framework/flutter_assets"   || { fail 'unsafe or unregistered public appearance slots'; exit 1; }
-owner_theme_slot "$ipa_app" app/assets/owner/default-theme.zip /usr/bin/codesign "$RUNNER_TEMP" app/assets/owner/default-pet.zip
+owner_theme_slot "$ipa_app" app/assets/owner/default-theme.zip /usr/bin/codesign "$RUNNER_TEMP" app/assets/owner/default-pet.zip app/assets/owner/default-pet-3d.zip
 slot_status=$?
 case "$slot_status" in
   0) note 'owner default theme slot' 'ownerThemeSlot=ready; private personalization before final signing' ;;
