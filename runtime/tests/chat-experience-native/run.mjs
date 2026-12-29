@@ -83,6 +83,15 @@ function decide(body){
   if(results.length){const marker=textOf(results.at(-1).content).match(/PERF_DIRECT_CONTENT/u)?.[0];return {kind:'direct-result',text:marker?'文件内容是 '+marker:'未读取到内容',id,role:'chat'};}
   return {kind:'direct-tool',calls:[{name:'read',input:{file_path:directFile}}],id,role:'chat'};
  }
+ if(id==='PERF_PAIR_ROUTE_PRESSURE'){
+  const wire=JSON.stringify(body);
+  if(results.some(r=>textOf(r.content).includes('"status":"accepted"')))return {kind:'pressure-ack',text:'资料已核对，后续独立报告交给工作执行。',id,role:'chat'};
+  const one=all.includes('PERF_DIRECT_CONTENT'),two=all.includes('PERF_BETA_CONTENT');
+  if(!one)return {kind:'pressure-tool-1',calls:[{name:'read',input:{file_path:directFile}}],id,role:'chat'};
+  if(!two)return {kind:'pressure-tool-2',calls:[{name:'read',input:{file_path:betaFile}}],id,role:'chat'};
+  if(!wire.includes('主Chat目前已经历'))return {kind:'pressure-missing',text:'未获得当前执行压力提示',id,role:'chat'};
+  return {kind:'pressure-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectiveA,criteria:'给出 alpha 整理结果'}}],id,role:'chat'};
+ }
  if(id==='PERF_PARALLEL'){
   if(results.length)return {kind:'ack',text:'两项工作已分别安排，核实后把结果告诉你。',id,role:'chat'};
   return {kind:'dispatch',calls:[
@@ -389,6 +398,15 @@ try{
   check('B27 native model received real foreground and Work-accepted guidance on actual dispatch follow-up',physicalChat.some(r=>r.orchestrationInstruction&&r.orchestrationAccepted),physicalChat.map(r=>({instruction:r.orchestrationInstruction,accepted:r.orchestrationAccepted})));
  }
  evidence.parallel={during,initialEndMs:ms(initialEnd.t-req.t),ackVisibleMs:ms(ack.deltas[0].at-req.t),taskAcceptVisibleMs:acceptReceived.map(x=>ms(x.t-req.t)),firstWorkerProviderMs:ms(Math.min(a[0].requestAt,b[0].requestAt)-req.t),overlapMs:ms(overlap),workerFirstProviderGapMs:ms(Math.abs(a[0].requestAt-b[0].requestAt)),allResultVisibleMs:ms(Math.max(...reportAttempts.flatMap(r=>r.deltas.map(d=>d.at)))-req.t),workTasks:rows.length,physicalWorkRequests:w.length,reviewPhysicalRequests:requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='review').length};
+ if(ownerDuringWorkers){
+  const pressure=await openFollow(await create('dsh-go-companion'));
+  const pr=await sendPrompt(pressure,'PERF_PAIR_ROUTE_PRESSURE 请读取 direct.txt 与 beta.txt 核对资料；接下来独立整理 alpha 报告。');
+  await waitFor(()=>actualEnd(pressure,pr.t),'native pressure foreground end');
+  const actual=await waitFor(async()=>{const v=(await readIndex()).filter(x=>x.chat.sessionId===pressure.sessionId);return v.length===1&&v[0].review==='delivered'?v[0]:null;},'native pressure independent Work result',60000);
+  const physical=requests.filter(x=>x.sessionId===pressure.sessionId&&x.id==='PERF_PAIR_ROUTE_PRESSURE');
+  check('B27 after two actual direct tools, current native pressure context enables an independent Work instead of another repeated foreground tool',physical.some(x=>x.kind==='pressure-dispatch'&&x.orchestrationInstruction)&&physical.some(x=>x.kind==='pressure-ack'&&x.orchestrationAccepted)&&physical.filter(x=>x.kind==='pressure-tool-1'||x.kind==='pressure-tool-2').length===2&&actual.review==='delivered',physical.map(x=>x.kind));
+ }
+
  }
  evidence.success=true;
 }catch(e){evidence.success=false;evidence.error=String(e.message).slice(0,300);console.error('FAIL',evidence.error);process.exitCode=1;}
