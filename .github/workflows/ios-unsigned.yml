@@ -27,20 +27,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: zhiyao-ios-unsigned
+  group: zhiyao-ios-unsigned-intel
   cancel-in-progress: false
 
 jobs:
   archive:
     name: archive
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      XCODE_BUILD: 17F113
+      EXPECTED_SHA: 77b790dd16c39b809f42fc79c189e809dd927fee
       FLUTTER_VERSION: 3.47.7
-      # Flutter 官方 releases_macos.json 里 3.47.7 的 framework revision。
-      # 不是归档文件的 sha256 —— 拿它校验解压后 SDK 的真实身份。
+      # Flutter 官方 releases_macos.json 里 3.47.7 (x64) 的 revision / 归档 SHA-256。
       FLUTTER_REVISION: abaf9c523780a608bd46686fd5e53740a07077f8
+      FLUTTER_ARCHIVE: flutter_macos_3.47.7-stable.zip
+      FLUTTER_SHA256: 17d39b000a5d0681e3f7b61a105a36f6f31dd41ab9073f625fd466f38035f901
     steps:
       # ref 必须是完整 40 位 SHA：分支名会在排队期间漂移，产物就不可复现。
       - name: Validate ref is a full commit SHA
@@ -50,6 +53,10 @@ jobs:
           set -euo pipefail
           if ! printf '%s' "$REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error title=bad ref::ref 必须是 40 位小写十六进制 commit SHA，收到：$REF"
+            exit 1
+          fi
+          if [ "$REF" != "$EXPECTED_SHA" ]; then
+            echo "::error title=bad ref::此备选只允许固定业务 SHA $EXPECTED_SHA，收到：$REF"
             exit 1
           fi
           echo "ref ok: $REF"
@@ -77,7 +84,10 @@ jobs:
         run: |
           set -euo pipefail
           sw_vers
+          test "$(uname -m)" = "x86_64" || { echo "::error title=runner arch::expected macos-26-intel x86_64, got $(uname -m)"; exit 1; }
           xcodebuild -version
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 26.6" || { echo "::error title=xcode version::expected Xcode 26.6"; exit 1; }
+          test "$(xcodebuild -version | sed -n '2p')" = "Build version $XCODE_BUILD" || { echo "::error title=xcode build::expected Build version $XCODE_BUILD"; exit 1; }
           xcrun --sdk iphoneos --show-sdk-version
 
       # iSH guest 用的工具链：Xcode 不带 ld.lld，也不带 meson/ninja。
@@ -85,12 +95,60 @@ jobs:
       - name: Install the iSH build tools
         run: |
           set -euo pipefail
-          brew install llvm lld
+          # Homebrew has no x86_64 macOS bottles for LLVM 23. Use conda-forge prebuilt binaries pinned to the exact
+          # LLVM 23.1.7 clang + lld used by the verified ARM build, plus the same pinned meson/ninja versions.
+          LLVM_DIR="$RUNNER_TEMP/ish-llvm23"
+          # Exact public conda-forge binary manifest, no latest redirect.
+          mamba_archive="$RUNNER_TEMP/micromamba-2.10.0-1.tar.bz2"
+          curl -fsSL --retry 3 -o "$mamba_archive" https://conda.anaconda.org/conda-forge/osx-64/micromamba-2.10.0-1.tar.bz2
+          echo "535116f6c9ef426f43ca9500615954951fc6f0664f98d43f0d20bc02d6ee8acf  $mamba_archive" | shasum -a 256 -c -
+          tar -xjf "$mamba_archive" -C "$RUNNER_TEMP" bin/micromamba
+          # Exact 32-package osx-64/noarch closure; verified by the official solver before dispatch.
+          cat > "$RUNNER_TEMP/llvm23.explicit" <<'LOCK'
+          @EXPLICIT
+          https://conda.anaconda.org/conda-forge/osx-64/llvm-openmp-23.1.7-h6158462_0.conda#5d2aa5a1731b4606010286a2beaca0eb
+          https://conda.anaconda.org/conda-forge/osx-64/libcxx-23.1.7-h88b51c2_0.conda#861a5551a6e1a001dd18ab02030e7e71
+          https://conda.anaconda.org/conda-forge/osx-64/libzlib-1.3.2-ha1762fc_4.conda#bd2f19182a0e8b2a6635357ac06b0cc6
+          https://conda.anaconda.org/conda-forge/osx-64/libcompiler-rt-23.1.7-h6158462_1.conda#09bf70da6c1e1e11dcccd00763cf73ec
+          https://conda.anaconda.org/conda-forge/osx-64/ncurses-6.6-hcc0dc9a_1.conda#88a79390f87c8f3334b9999a892e78d4
+          https://conda.anaconda.org/conda-forge/osx-64/icu-79.1-py314h75928e5_0.conda#d6d478de8efc8b0db0e4b830859f5323
+          https://conda.anaconda.org/conda-forge/osx-64/liblzma-5.8.5-ha1762fc_0.conda#e82e44424d4b919d1c7f017704ca0180
+          https://conda.anaconda.org/conda-forge/osx-64/libiconv-1.18-h4ae439b_3.conda#9fd2f77288f43e462ccc6b0e5f018c89
+          https://conda.anaconda.org/conda-forge/osx-64/zstd-1.6.0-h7710f1d_0.conda#609255ef7b16e8edcae72ff7005a2aba
+          https://conda.anaconda.org/conda-forge/osx-64/tapi-1600.0.11.8-h44950e2_4.conda#a70697fe1077cb11e33b11d6f6610314
+          https://conda.anaconda.org/conda-forge/osx-64/libxml2-16-2.15.4-h80a421c_2.conda#031f8b43f15a7fe7ea569cf67e284504
+          https://conda.anaconda.org/conda-forge/osx-64/libxml2-2.15.4-h10ed765_2.conda#e6bff0613d7082aefd986307d034d264
+          https://conda.anaconda.org/conda-forge/osx-64/libllvm23-23.1.7-h982e2a9_0.conda#6f618a1caa2d01ef01507cf6b4593b76
+          https://conda.anaconda.org/conda-forge/osx-64/libclang-cpp23.1-23.1.7-default_h1cff6ea_0.conda#530ea138c057f9ef1c4bdc98c832995f
+          https://conda.anaconda.org/conda-forge/osx-64/llvm-tools-23-23.1.7-h58952bc_0.conda#ec65129a428e5effe2a51c05125860ad
+          https://conda.anaconda.org/conda-forge/osx-64/lld-23.1.7-hbb7b7b4_0.conda#bf48d1ca25035f3fbc5638ec54f138fc
+          https://conda.anaconda.org/conda-forge/osx-64/llvm-tools-23.1.7-h6158462_0.conda#efe0827c1da458fc9c048ed8d8d67189
+          https://conda.anaconda.org/conda-forge/noarch/compiler-rt23_osx-64-23.1.7-h8510e58_1.conda#93282f6399d63002714fd3f0838dc81b
+          https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda#05f63e1cbcb57e737619f989a2b8c8b3
+          https://conda.anaconda.org/conda-forge/noarch/compiler-rt_osx-64-23.1.7-h694c41f_1.conda#1ee5714b8744d32677ed5572447ee5ad
+          https://conda.anaconda.org/conda-forge/osx-64/compiler-rt23-23.1.7-h6158462_1.conda#96d67f715f7e0c7347fb62dc6bddb6dc
+          https://conda.anaconda.org/conda-forge/osx-64/openssl-4.1.1-hcf23c39_0.conda#85b010ca4ae7d5f96f3045927e955746
+          https://conda.anaconda.org/conda-forge/osx-64/compiler-rt-23.1.7-h694c41f_1.conda#0d939c901bad0e33890d8ec1cc594688
+          https://conda.anaconda.org/conda-forge/osx-64/clang-23-23.1.7-default_h6e98e1d_0.conda#385cabb4c50529cd47e2de1c0c0b5c39
+          https://conda.anaconda.org/conda-forge/osx-64/libsigtool-0.1.3-h52da363_2.conda#a353194b64ceaac26b250208c89a40e2
+          https://conda.anaconda.org/conda-forge/osx-64/sigtool-codesign-0.1.3-h52da363_2.conda#d74dac69cf867378692abb919e32d2a9
+          https://conda.anaconda.org/conda-forge/osx-64/ld64_osx-64-956.6-llvm23_1_h484b24f_7.conda#769d4769a7f61f92e98444fd895c24fe
+          https://conda.anaconda.org/conda-forge/osx-64/ld64-956.6-llvm23_1_h0b736ef_7.conda#74150d4fe25b41d05079a2591094a211
+          https://conda.anaconda.org/conda-forge/osx-64/cctools_impl_osx-64-1030.6.3-llvm23_1_h3bd330e_7.conda#90495bbedeb408a0ee5369f45e2a5dee
+          https://conda.anaconda.org/conda-forge/osx-64/cctools-1030.6.3-llvm23_1_h254e556_7.conda#a5855ffc7ce00738d8ebbc796760294f
+          https://conda.anaconda.org/conda-forge/osx-64/clang_impl_osx-64-23.1.7-default_h1cff6ea_0.conda#63abae7ec292d0ad15ae84bf476fcb84
+          https://conda.anaconda.org/conda-forge/osx-64/clang-23.1.7-default_nocfg_hd006b69_0.conda#e471f1d20ab822f6b1c0636b117bc618
+          LOCK
+          "$RUNNER_TEMP/bin/micromamba" create -y -p "$LLVM_DIR" --file "$RUNNER_TEMP/llvm23.explicit"
+          if [ ! -e "$LLVM_DIR/bin/ld.lld" ] && [ -e "$LLVM_DIR/bin/lld" ]; then ln -s lld "$LLVM_DIR/bin/ld.lld"; fi
+          "$LLVM_DIR/bin/clang" --version | head -1
+          "$LLVM_DIR/bin/ld.lld" --version | head -1
+          "$LLVM_DIR/bin/clang" --version | grep -q 'clang version 23.1.7' || { echo "::error title=ish clang::expected clang 23.1.7"; exit 1; }
+          "$LLVM_DIR/bin/ld.lld" --version | head -1 | grep -q 'LLD 23.1.7' || { echo "::error title=ish lld::expected LLD 23.1.7"; exit 1; }
           python3 -m venv "$RUNNER_TEMP/ish-tools"
           "$RUNNER_TEMP/ish-tools/bin/pip" install meson==1.7.2 ninja==1.11.1.4
           echo "$RUNNER_TEMP/ish-tools/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          echo "$LLVM_DIR/bin" >> "$GITHUB_PATH"
 
       - name: Restore Flutter SDK
         id: flutter-sdk
@@ -103,9 +161,15 @@ jobs:
         if: steps.flutter-sdk.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          archive="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+          archive="$FLUTTER_ARCHIVE"
           curl -fsSL -o "$RUNNER_TEMP/$archive" \
             "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
+          got="$(shasum -a 256 "$RUNNER_TEMP/$archive" | awk '{print $1}')"
+          if [ "$got" != "$FLUTTER_SHA256" ]; then
+            echo "::error title=flutter archive checksum::expected $FLUTTER_SHA256, got $got"
+            exit 1
+          fi
+          echo "Flutter archive checksum ok: $got"
           mkdir -p ~/flutter-ios-sdk
           unzip -q "$RUNNER_TEMP/$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d ~/flutter-ios-sdk
 
@@ -120,6 +184,7 @@ jobs:
             echo "::error title=flutter identity::期望 $FLUTTER_REVISION，实际 $got"
             exit 1
           fi
+          file "$sdk/bin/cache/dart-sdk/bin/dart" | grep -q 'x86_64' || { echo "::error title=flutter arch::downloaded Dart SDK is not x86_64"; exit 1; }
           "$sdk/bin/flutter" --version
 
       - name: Save Flutter SDK
@@ -146,6 +211,56 @@ jobs:
             tail -n 20 "$log" | cut -c1-600 | sed -e 's/%/%25/g' -e 's/^/::error title=zhiyao-build::/'
             exit 1
           fi
+
+      - name: Verify final IPA architecture and embedded runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          count="$(find build/zhiyao -maxdepth 1 -name '*.ipa' | wc -l | tr -d ' ')"
+          test "$count" = "1" || { echo "::error title=ipa count::expected exactly one IPA, got $count"; exit 1; }
+          ipa="$(find build/zhiyao -maxdepth 1 -name '*.ipa' | head -1)"
+          chk="$(mktemp -d)"
+          trap 'rm -rf "$chk"' EXIT
+          unzip -q "$ipa" -d "$chk"
+          app="$chk/Payload/Runner.app"
+          test -d "$app" || { echo "::error title=ipa payload::missing Payload/Runner.app"; exit 1; }
+          check_arm64() {
+            p="$1"
+            archs="$(lipo -archs "$p")"
+            echo "$p: $archs"
+            case " $archs " in *" arm64 "*|*" arm64e "*) ;; *) echo "::error title=ipa arch::missing arm64 in $p ($archs)"; exit 1 ;; esac
+            case " $archs " in *" x86_64 "*|*" i386 "*) echo "::error title=ipa arch::simulator slice in $p ($archs)"; exit 1 ;; esac
+          }
+          check_arm64 "$app/Runner"
+          check_arm64 "$app/Frameworks/App.framework/App"
+          check_arm64 "$app/Frameworks/NodeMobile.framework/NodeMobile"
+          while IFS= read -r f; do
+            if file "$f" | grep -q 'Mach-O'; then check_arm64 "$f"; fi
+          done < <(find "$app/Frameworks" "$app/PlugIns" -type f)
+          embedded="$app/dsh-runtime/runtime.zip"
+          test -f "$embedded" || { echo "::error title=ipa runtime::missing embedded runtime.zip"; exit 1; }
+          prepared_sha="$(shasum -a 256 app/ios/Engine/runtime.zip | awk '{print $1}')"
+          inside="$(shasum -a 256 "$embedded" | awk '{print $1}')"
+          echo "runtime.zip local=$prepared_sha embedded=$inside"
+          test "$prepared_sha" = "$inside" || { echo "::error title=ipa runtime::embedded runtime.zip differs from local prepare-engine output"; exit 1; }
+          unzip -p "$embedded" manifest.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("dshVersion")=="0.3.0-rc.4"; assert d.get("nodeVersion")=="24.22.1"; print("runtime manifest ok", d.get("runtimeVersion"), len(d.get("files", [])))'
+          echo "IPA architecture + runtime validation passed"
+
+      - name: Record Intel toolchain identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "runner: $(uname -sm)"
+            echo "xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "flutter: $(flutter --version | head -1)"
+            echo "flutter_archive: $FLUTTER_ARCHIVE"
+            echo "flutter_sha256: $FLUTTER_SHA256"
+            echo "ish_clang: $(clang --version | head -1)"
+            echo "ish_lld: $(ld.lld --version | head -1)"
+            echo "expected_sha: $EXPECTED_SHA"
+            echo "actual_sha: $(git rev-parse HEAD)"
+          } | tee build/zhiyao/intel-toolchain.txt
 
       # 上传前先把目录打出来：artifact 里少了什么，日志能直接看见。
       - name: List the build output
