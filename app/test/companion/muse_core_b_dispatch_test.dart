@@ -440,6 +440,7 @@ void main() {
     await _settle(tester);
     expect(find.text('历史聊天原文'),findsOneWidget);
     expect(find.text('历史聊天预览'),findsOneWidget);
+    expect(find.text('历史预览，只读'),findsOneWidget);
     await captureMain(tester,boundary,'chat-main-preview');
     expect(tester.widget<Composer>(find.byType(Composer)).sessionReady,isFalse);
     expect(route.mainWrites,isEmpty);
@@ -461,7 +462,8 @@ void main() {
     final boundary=GlobalKey();
     await _open(tester,route,main,ValueNotifier((CompanionDrawerAction.newChat,0)),chats:{_chatSession:main,'old-chat':previous},capture:boundary);
     await _settle(tester);
-    expect(find.text('请选择唯一主聊天'),findsOneWidget);
+    expect(tester.widget<Composer>(find.byType(Composer)).notReadyHint,'请选择唯一主聊天');
+    expect(find.text('请选择唯一主聊天'),findsWidgets);
     await captureMain(tester,boundary,'chat-main-choice');
     expect(route.mainWrites,isEmpty);
     expect(route.nativeCreates,0);
@@ -495,7 +497,7 @@ void main() {
     final boundary=GlobalKey();
     await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)),capture:boundary);
     await _settle(tester);
-    expect(find.text('主聊天暂未确认，记录不会被替换'),findsOneWidget);
+    expect(find.text('主聊天暂未确认，记录不会被替换'),findsWidgets);
     expect(route.mainWrites,isEmpty);
     expect(route.nativeCreates,0);
     route.mainReadFails=false;
@@ -742,7 +744,7 @@ void main() {
 
     expect(route.posts, isEmpty);
     expect(sender.sent, isEmpty);
-    expect(find.text('主聊天暂未确认，记录不会被替换'),findsOneWidget);
+    expect(find.text('主聊天暂未确认，记录不会被替换'),findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

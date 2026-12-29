@@ -19201,6 +19201,9 @@ class L10nEn extends L10n {
   String get museMainResumeCreate => 'Resume main chat creation';
 
   @override
+  String get museMainPreviewReadOnly => 'Historical preview, read-only';
+
+  @override
   String get navAppearanceEffects => 'Appearance effects';
 
   @override

@@ -5622,6 +5622,7 @@
   "museJumpBottom": "Scroll to bottom",
   "museMainPreviousDevice": "Previous chat on this device",
   "museMainResumeCreate": "Resume main chat creation",
+  "museMainPreviewReadOnly": "Historical preview, read-only",
   "navAppearanceEffects": "Appearance effects",
   "navHeaderBlur": "Progressive header blur",
   "navOverview": "Overview",

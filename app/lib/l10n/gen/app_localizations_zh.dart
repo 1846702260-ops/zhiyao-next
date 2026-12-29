@@ -18349,6 +18349,9 @@ class L10nZh extends L10n {
   String get museMainResumeCreate => '继续上次建立主聊天';
 
   @override
+  String get museMainPreviewReadOnly => '历史预览，只读';
+
+  @override
   String get navAppearanceEffects => '外观效果';
 
   @override
