@@ -43,6 +43,16 @@ abstract class IdentityBoundState<T extends HubHostTab> extends HubHostState<T> 
 
   bool get dataCurrent => current(loadedGeneration) && client.mux.state == DshConnectionState.connected;
 
+  @override
+  void notice(String text) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    // A verified update followed by a verified forget must not leave the
+    // old success message on screen while the new receipt is queued.
+    messenger?.clearSnackBars();
+    messenger?.showSnackBar(SnackBar(content: Text(text)));
+  }
+
   Widget get unavailable => HubMessage(
     ht('当前宿主未连接或已切换。返回后重新读取，不显示旧身份或记忆。', 'Host disconnected or changed. Previous identity and memory are not shown.'),
     icon: Icons.cloud_off,
