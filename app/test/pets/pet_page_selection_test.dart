@@ -100,7 +100,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.byKey(const ValueKey('pet-option-spark'))));
     await tester.pumpAndSettle();
-    expect(c.read(petPrefsProvider).chatPackOverride, defaultPetId);
+    expect(c.read(petPrefsProvider).chatPackOverride, 'spark');
     expect(c.read(petPrefsProvider).workPackOverride, isNull);
     expect(c.read(petPrefsProvider).packId, defaultPetId);
     Navigator.of(tester.element(find.byType(PetSettingsPage))).pop();

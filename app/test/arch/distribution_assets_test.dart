@@ -31,9 +31,11 @@ void main() {
     expect(under('assets/star/'), isEmpty, reason: '鲸娘贴纸不在 AGPL 内，求 Star 插图已改为代码绘制');
   });
 
-  test('the built-in pet is in the bundle and parses', () async {
-    expect(under('assets/pets/spark/'), contains('assets/pets/spark/idle.png'));
-    final pack = await rootBundle.loadString('assets/pets/spark/pack.json');
-    expect(pack, contains('"id": "spark"'));
+  test('both original pets are in the bundle and parse', () async {
+    for (final id in ['spark', 'spark-3d']) {
+      expect(under('assets/pets/$id/'), contains('assets/pets/$id/idle.png'));
+      final pack = await rootBundle.loadString('assets/pets/$id/pack.json');
+      expect(pack, contains('"id": "$id"'));
+    }
   });
 }
