@@ -225,6 +225,9 @@ logging:
             return None
         trace=wait(actual_trace,timeout=45)
         check('pet hub real memory subject trace read',isinstance(trace.get('id'),str))
+        ds,dr=request(base+'/zy-admin/api/memory?detail='+trace['id'])
+        detail=dr.get('data',{}).get('entry') or {}
+        check('pet hub native detail matches list id and real version before UI',ds==200 and detail.get('id')==trace['id'] and isinstance(detail.get('version'),str),{'status':ds,'envelope':dr.get('status'),'idMatch':detail.get('id')==trace['id'],'versionPresent':isinstance(detail.get('version'),str)})
         # Do not print the synthetic login URL or token, even in failure logs.
         ui=subprocess.run([str(a.pet_hub_flutter),'test','--no-pub','-j','1','test/pets/pet_hub_test.dart'],
             cwd=repo/'app',env={**os.environ,'PET_HUB_TEST_MODE':'memory','PET_HUB_LAUNCH_URL':base+'/?token='+token,

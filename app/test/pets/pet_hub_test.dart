@@ -341,13 +341,35 @@ void main() {
         label: 'MemOS list',
       );
       await reveal(tester, row);
+      // The list is loaded asynchronously and its scrolling card can still
+      // be in a transition. Exercise the actual detail endpoint first and
+      // tap only after the row can receive a pointer.
+      final before = (await tester.runAsync(() => PetHubHost(client).memory(query: {'detail': trace})))!;
+      expect(before['status'], 'ok');
+      expect(hubMap(hubMap(before['data'])['entry'])['id'], trace);
+      await waitUntil(tester, () => row.hitTestable().evaluate().isNotEmpty &&
+          tester.widget<ListTile>(row).onTap != null, label: 'native memory card clickable');
       await screenshot(tester, 'identity-real-memos-light');
-      await tester.tap(row);
-      await waitUntil(tester, () => find.text('编辑摘要').evaluate().isNotEmpty, label: 'real MemOS detail');
+      await tester.tap(row.hitTestable());
+      final detailSheet = find.byType(DraggableScrollableSheet);
+      Future<void> detailAction(String label) async {
+        final finder = find.descendant(of: detailSheet, matching: find.text(label));
+        final scrollable = find.descendant(of: detailSheet, matching: find.byType(Scrollable)).first;
+        if (finder.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(finder, 120, scrollable: scrollable, maxScrolls: 30);
+        } else {
+          await tester.ensureVisible(finder);
+        }
+        await tester.pumpAndSettle();
+        expect(finder.hitTestable(), findsOneWidget);
+        await tester.tap(finder);
+      }
+      // Native provenance may add more detail. The sheet itself must open;
+      // actions below the fold need to be reached using its own scroll view.
+      await waitUntil(tester, () => detailSheet.evaluate().isNotEmpty, label: 'real MemOS detail sheet');
       await tester.pump(const Duration(milliseconds: 500));
       await screenshot(tester, 'memory-detail-native-light');
-      await reveal(tester, find.text('编辑摘要'));
-      await tester.tap(find.text('编辑摘要'));
+      await detailAction('编辑摘要');
       await tester.pumpAndSettle();
       final field = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField));
       await tester.enterText(field, 'A1 synthetic edited memory');
@@ -372,10 +394,9 @@ void main() {
       );
       await screenshot(tester, 'memory-edited-native-light');
       await tester.tap(row.hitTestable());
-      await waitUntil(tester, () => find.text('删除这条长期记忆').evaluate().isNotEmpty, label: 'reopen memory');
+      await waitUntil(tester, () => detailSheet.evaluate().isNotEmpty, label: 'reopen native memory sheet');
       await tester.pump(const Duration(milliseconds: 500));
-      await reveal(tester, find.text('删除这条长期记忆'));
-      await tester.tap(find.text('删除这条长期记忆'));
+      await detailAction('删除这条长期记忆');
       await tester.pumpAndSettle();
       await tester.tap(find.text('确认删除'));
       await waitUntil(
