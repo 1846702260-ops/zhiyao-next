@@ -117,12 +117,15 @@ class UserPetsController extends AsyncNotifier<List<PetPack>> {
   Future<void> remove(String id) async {
     if (!isUserPet(id)) return;
     final prefs = ref.read(petPrefsProvider.notifier);
+    await prefs.ready;
+    if (!ref.mounted) return;
+    final fallback = prefs.defaultExcluding(id);
     final chosen = ref.read(petPrefsProvider).packId == id;
-    if (chosen) await prefs.replacePack(defaultPetId);
+    if (chosen) await prefs.replacePack(fallback);
     try {
       await ref.read(petLibraryProvider).remove(id);
     } on Object {
-      if (chosen && ref.mounted && ref.read(petPrefsProvider).packId == defaultPetId) await prefs.replacePack(id);
+      if (chosen && ref.mounted && ref.read(petPrefsProvider).packId == fallback) await prefs.replacePack(id);
       await _relist((was) => was);
       rethrow;
     }
@@ -130,7 +133,7 @@ class UserPetsController extends AsyncNotifier<List<PetPack>> {
     _changed(id);
     // Picked again while it was being deleted: it is gone, the default it is
     // (else no pet would draw, now or after a restart).
-    if (ref.mounted && ref.read(petPrefsProvider).packId == id) await prefs.replacePack(defaultPetId);
+    if (ref.mounted && ref.read(petPrefsProvider).packId == id) await prefs.replacePack(prefs.defaultExcluding(id));
     await _relist((was) => [...was.where((p) => p.id != id)]);
   }
 }

@@ -194,7 +194,23 @@ class PetPrefsController extends Notifier<PetPrefs> {
     await _loaded;
     await _ownerReady;
   }
-  String _preferredDefault = defaultPetId;
+  String? _ownerOriginal, _ownerThreeD;
+  String get _preferredDefault => defaultExcluding(null);
+
+  /// Choose the available private 3D, original, or public fallback without
+  /// ever returning the pet the owner is deleting.
+  String defaultExcluding(String? id) {
+    if (_ownerThreeD != null && _ownerThreeD != id) return _ownerThreeD!;
+    if (_ownerOriginal != null && _ownerOriginal != id) return _ownerOriginal!;
+    return defaultPetId;
+  }
+
+  /// Keep persistent installation markers so deliberate removals do not
+  /// reimport on restart; remove only this in-memory default candidate.
+  void forgetDefault(String id) {
+    if (_ownerOriginal == id) _ownerOriginal = null;
+    if (_ownerThreeD == id) _ownerThreeD = null;
+  }
 
   @override
   PetPrefs build() {
@@ -285,7 +301,8 @@ class PetPrefsController extends Notifier<PetPrefs> {
       assetPath: ownerDefaultPet3dAsset, markerKey: ownerDefaultPet3dInstalledKey);
     final id = threeD ?? original;
     if (!ref.mounted || id == null) return;
-    _preferredDefault = id;
+    _ownerOriginal = original;
+    _ownerThreeD = threeD;
     if (!state.packExplicit && ref.read(performanceDefaultsProvider).petEnabled) {
       state = state.copyWith(packId: id);
     }

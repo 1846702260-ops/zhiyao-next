@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:archive/archive.dart';
 import 'package:dsh_app/pets/owner_default_pet.dart';
 import 'package:dsh_app/pets/pet_library.dart';
+import 'package:dsh_app/pets/pet_pack.dart';
 import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/pets/pet_overlay_bridge.dart';
 import 'package:dsh_app/pets/pet_sheets.dart';
@@ -26,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import 'pet_library_test.dart' show packJson, png;
+import 'support.dart' show FixedPetPrefs;
 
 class _Asset extends CachingAssetBundle {
   _Asset(this.bytes, [this.threeD]);
@@ -124,6 +126,27 @@ void main() {
     expect((await open(original, bundle: again)).packId, defaultPetId);
   });
 
+  test('removing selected 3D chooses installed original; unrelated explicit choice stays intact', () async {
+    final bundle = _Asset(fixture(), fixture(id: 'owner-example-3d'));
+    final c = ProviderContainer(overrides: [
+      petLibraryProvider.overrideWithValue(library),
+      ownerDefaultPetBundleProvider.overrideWithValue(bundle),
+    ]);
+    addTearDown(c.dispose);
+    await c.read(userPetsProvider.future);
+    final prefs = c.read(petPrefsProvider.notifier);
+    expect(c.read(petPrefsProvider).packId, 'user-owner-example-3d');
+    await c.read(userPetsProvider.notifier).remove('user-owner-example-3d');
+    expect(c.read(petPrefsProvider).packId, id);
+    await prefs.setPack(noPetId);
+    await c.read(userPetsProvider.notifier).remove(id);
+    expect(c.read(petPrefsProvider).packId, noPetId);
+    expect(prefs.defaultExcluding(null), defaultPetId);
+    final saved = await SharedPreferences.getInstance();
+    expect(saved.getString(ownerDefaultPet3dInstalledKey), 'user-owner-example-3d');
+    expect(saved.getString(ownerDefaultPetInstalledKey), id);
+  });
+
   test('same-id manually edited pack is preserved and explicit settings never overwritten', () async {
     final manual = File('${temp.path}/manual.zip')..writeAsBytesSync(fixture(name: 'Owner edited'));
     await library.install(manual);
@@ -190,21 +213,23 @@ void main() {
     PetSheets.enabled = true;
     addTearDown(PetSheets.instance.clear);
     final asset = _Asset(File(privatePath!).readAsBytesSync(), use3d ? File(private3dPath!).readAsBytesSync() : null);
-    final c = ProviderContainer(overrides: [
-      petLibraryProvider.overrideWithValue(library),
-      ownerDefaultPetBundleProvider.overrideWithValue(asset),
-    ]);
-    c.listen(petPrefsProvider, (_, _) {});
-    final prefs = (await tester.runAsync(() async {
-      await c.read(petPrefsProvider.notifier).ready;
-      return c.read(petPrefsProvider);
-    }))!;
-    c.dispose();
-    final pack = (await tester.runAsync(() async {
-      final p = await library.load(prefs.packId);
-      final image = await PetSheets.instance.load(p, p.animFor(PetStateName.idle), rootBundle);
-      image.dispose();
-      return p;
+    // Do actual async native library and preference work outside fake time.
+    final (prefs, pack) = (await tester.runAsync(() async {
+      final c = ProviderContainer(overrides: [
+        petLibraryProvider.overrideWithValue(library),
+        ownerDefaultPetBundleProvider.overrideWithValue(asset),
+      ]);
+      try {
+        c.listen(petPrefsProvider, (_, _) {});
+        await c.read(petPrefsProvider.notifier).ready;
+        final prefs = c.read(petPrefsProvider);
+        final pack = await library.load(prefs.packId);
+        final image = await PetSheets.instance.load(pack, pack.animFor(PetStateName.idle), rootBundle);
+        image.dispose();
+        return (prefs, pack);
+      } finally {
+        c.dispose();
+      }
     }))!;
     final drawer = ValueNotifier((CompanionDrawerAction.newChat, 0));
     addTearDown(drawer.dispose);
@@ -218,15 +243,15 @@ void main() {
         activeConnectionProvider.overrideWithValue(const AsyncData(null)),
         petOverlayBridgeProvider.overrideWith((ref) {}),
         petLibraryProvider.overrideWithValue(library),
-        ownerDefaultPetBundleProvider.overrideWithValue(asset),
+        petPrefsProvider.overrideWith(() => FixedPetPrefs(prefs)),
         // Exact native installed pack preloaded above, not a fake drawing.
-        petPackProvider.overrideWith((_, selected) async => pack),
+        petPackProvider.overrideWith((_, selected) async => selected == pack.id ? pack : PetPack.load(selected)),
         petSignalsProvider.overrideWith((ref) => PetSignals(lastInteraction: DateTime.now())),
       ],
     ));
     final scope = ProviderScope.containerOf(tester.element(find.byType(MuseChat)));
-    await tester.runAsync(() => scope.read(petPrefsProvider.notifier).ready);
     await pumpFrames(tester, 12);
+    expect(scope.read(petPrefsProvider).packId, prefs.packId);
     final sprite = tester.widget<PetSprite>(find.byType(PetSprite));
     expect(sprite.pack.id, prefs.packId);
     expect(sprite.scale * sprite.pack.contentBox.height, 54);
