@@ -5,7 +5,6 @@
 import 'package:flutter/material.dart';
 
 import '../../../state/composer_quote.dart' show splitQuote;
-import '../../../state/shell_skin_state.dart' show ShellSkinScope;
 import '../../common/expand_reveal.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -17,6 +16,7 @@ import 'message_actions.dart';
 import 'message_selection.dart';
 import 'quote_chip.dart';
 import 'theme_role_tag.dart';
+import 'theme_message_style.dart';
 
 /// 用户消息:**右对齐的软气泡**,比页面深一档,像"按进去"的。
 ///
@@ -112,16 +112,9 @@ class UserBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surfaces = DshSurfaces.of(context);
     final themeStyle = DshThemeStyle.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final bubbleVariant = themeStyle.components.userBubbleStyle;
-    final textColor = switch (bubbleVariant) {
-      ThemeUserBubbleStyle.accent => scheme.onPrimaryContainer,
-      ThemeUserBubbleStyle.minimal => scheme.onSurface,
-      ThemeUserBubbleStyle.gradient => scheme.onPrimary,
-      _ => surfaces.onUserBubble,
-    };
+    final textColor = themeUserBubbleTextColor(context);
     final style = AppType.chatBody(context, color: textColor);
     // A generation request (generation mode's parameter header on the first
     // line): the description is the bubble, the parameters a small line under
@@ -150,47 +143,7 @@ class UserBubble extends StatelessWidget {
 
     // Its own semantics node, carrying the text; a screen reader's long-press
     // opens the menu.
-    final glassSkin = ShellSkinScope.glassOf(context);
-    final Decoration bubbleDecoration = glassSkin && themeStyle.pack == null
-        ? ShapeDecoration(
-            // 玻璃主题：气泡轻透明并带一圈细边缘高光，仍保持文字对比度。
-            color: surfaces.userBubble.withValues(alpha: 0.62),
-            shape: AppShape.outlined(
-              scheme.onSurface.withValues(alpha: 0.16),
-              radius: AppShape.lg,
-              width: 0.6,
-            ),
-          )
-        : themeStyle.pack == null
-        ? ShapeDecoration(color: surfaces.userBubble, shape: AppShape.bubble)
-        : switch (bubbleVariant) {
-            ThemeUserBubbleStyle.soft => ShapeDecoration(color: surfaces.userBubble, shape: themeStyle.bubbleShape()),
-            ThemeUserBubbleStyle.outlined => ShapeDecoration(
-              color: surfaces.userBubble.withValues(alpha: 0.72),
-              shape: themeStyle.bubbleShape(
-                themeStyle.userBubbleBorder ?? scheme.outlineVariant,
-                themeStyle.borderWidth.clamp(0.8, 2.0),
-              ),
-            ),
-            ThemeUserBubbleStyle.accent => ShapeDecoration(
-              color: scheme.primaryContainer,
-              shape: themeStyle.bubbleShape(),
-            ),
-            ThemeUserBubbleStyle.minimal => BoxDecoration(
-              border: Border(right: BorderSide(color: themeStyle.rule ?? scheme.primary, width: 2.5)),
-            ),
-            ThemeUserBubbleStyle.gradient => ShapeDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  scheme.primary,
-                  Oklch.fromColor(scheme.primary).copyWith(h: (Oklch.fromColor(scheme.primary).h + 24) % 360).toColor(),
-                ],
-              ),
-              shape: themeStyle.bubbleShape(),
-            ),
-          };
+    final bubbleDecoration = themeUserBubbleDecoration(context);
     final bubble = Semantics(
       container: true,
       header: true,

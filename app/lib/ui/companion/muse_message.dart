@@ -7,6 +7,9 @@ import 'package:share_plus/share_plus.dart';
 import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
 import '../chat/widgets/message_actions.dart' show copyMessage;
+import '../chat/widgets/theme_message_style.dart';
+import '../chat/widgets/theme_role_tag.dart';
+import '../../state/shell_skin_state.dart' show ShellSkinScope;
 import '../common/guarded_selectable_text.dart';
 import '../theme/theme.dart';
 import 'muse_message_presentation.dart';
@@ -72,19 +75,50 @@ class MuseMessage extends StatelessWidget {
     ValueChanged<TextSelection>? onSelectionChanged,
   }) {
     final colors = Theme.of(context).colorScheme;
+    final theme = DshThemeStyle.of(context);
+    final themed = theme.pack != null;
+    final glass = ShellSkinScope.glassOf(context);
+    final useNativeUser = mine && (themed || glass);
+    final assistantColor = themed && !mine ? theme.onAssistantBubble ?? colors.onSurface : null;
+    final baseText = themed || useNativeUser
+        ? AppType.chatBody(context, color: useNativeUser ? themeUserBubbleTextColor(context) : assistantColor)
+        : null;
+    final style = baseText != null && !mine && theme.components.useReadingFontForReply
+        ? theme.readingTextStyle(baseText)
+        : baseText;
+    final content = selecting || (isDesktop && !preview)
+        ? GuardedSelectableText(
+            text,
+            key: selecting ? const ValueKey('muse-preview-selectable') : null,
+            style: style,
+            onSelectionChanged: onSelectionChanged,
+          )
+        : Text(text, style: style);
+    if (useNativeUser) {
+      final decoration = themeUserBubbleDecoration(context);
+      final bubble = Container(
+        padding: themed
+            ? EdgeInsets.symmetric(horizontal: theme.shapes.bubblePadH, vertical: theme.shapes.bubblePadV)
+            : const EdgeInsets.all(14),
+        decoration: decoration,
+        child: content,
+      );
+      // The dialog is over a dimmed scene, so even minimal/transparent
+      // themes need a legible copy/select preview.
+      return preview ? ColoredBox(color: colors.surface, child: bubble) : bubble;
+    }
+    if (themed && !mine) {
+      final body = themeAssistantBody(context, content, fullWidth: false);
+      return preview ? Container(color: colors.surface, padding: const EdgeInsets.all(8), child: body) : body;
+    }
+    // Plain, non-pack Chat retains its compact conversation look.
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
         color: mine ? colors.primaryContainer : colors.surfaceContainerHigh,
       ),
-      child: selecting || (isDesktop && !preview)
-          ? GuardedSelectableText(
-              text,
-              key: selecting ? const ValueKey('muse-preview-selectable') : null,
-              onSelectionChanged: onSelectionChanged,
-            )
-          : Text(text),
+      child: content,
     );
   }
 
@@ -344,26 +378,38 @@ class MuseMessage extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 5),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-      children: [
-        GestureDetector(
-          onLongPress: () => _open(context),
-          onSecondaryTap: () => _open(context),
-          child: _bubble(context),
-        ),
-        if (reaction != null)
-          ActionChip(
-            label: Text(reaction!, style: const TextStyle(fontFamilyFallback: _emojiFonts)),
-            onPressed: () => onReact(null),
-            visualDensity: VisualDensity.compact,
+  Widget build(BuildContext context) {
+    final theme = DshThemeStyle.of(context);
+    final roleTag = theme.pack == null ? null : themeRoleTag(context, theme, user: mine);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          if (roleTag != null) roleTag,
+          LayoutBuilder(
+            builder: (context, limits) => ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: mine && theme.pack != null ? limits.maxWidth * theme.shapes.bubbleMaxWidth : limits.maxWidth,
+              ),
+              child: GestureDetector(
+                onLongPress: () => _open(context),
+                onSecondaryTap: () => _open(context),
+                child: _bubble(context),
+              ),
+            ),
           ),
-      ],
-    ),
-  );
+          if (reaction != null)
+            ActionChip(
+              label: Text(reaction!, style: const TextStyle(fontFamilyFallback: _emojiFonts)),
+              onPressed: () => onReact(null),
+              visualDensity: VisualDensity.compact,
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _MenuPosition extends SingleChildLayoutDelegate {
