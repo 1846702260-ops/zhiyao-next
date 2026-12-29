@@ -1,0 +1,63 @@
+--- a/dist/core/retrieval/llm-filter.js
++++ b/dist/core/retrieval/llm-filter.js
+@@ -24,6 +24,9 @@
+ const DEFAULT_CANDIDATE_BODY_CHARS = 500;
+ const MIN_FILTER_OUTPUT_TOKENS = 160;
+ const MAX_FILTER_OUTPUT_TOKENS = 2048;
++// Per-native-client local admission history; never store a prompt, candidate,
++// credential or memory. The normal safe cutoff runs on fresh candidates.
++const boundedFilterHealth = new WeakMap();
+ export async function llmFilterCandidates(input, deps) {
+     const { ranked, query } = input;
+     if (!deps.config.llmFilterEnabled) {
+@@ -47,6 +50,16 @@
+         deps.log.debug("llm_filter.deadline_exceeded", { candidateCount: ranked.length });
+         return safeCutoff(input, deps);
+     }
++    const bounded = Number.isFinite(deps.deadlineAt) && Number.isFinite(deps.timeoutMs);
++    const health = bounded ? boundedFilterHealth.get(deps.llm) : null;
++    if (bounded && (deps.deadlineAt <= Date.now() || (health && (health.nextProbeAt > Date.now() || health.probing)))) {
++        deps.log.debug("llm_filter.bounded_deferred", { candidateCount: ranked.length, reason: health ? "recent-timeout" : "deadline" });
++        return safeCutoff(input, deps);
++    }
++    // One probe after a cooldown; other concurrent readers stay mechanical.
++    if (health) health.probing = true;
++    const localAbort = bounded ? new AbortController() : null;
++    const filterSignal = localAbort ? (deps.signal ? AbortSignal.any([deps.signal, localAbort.signal]) : localAbort.signal) : deps.signal;
+     const bodyChars = deps.config.llmFilterCandidateBodyChars ?? DEFAULT_CANDIDATE_BODY_CHARS;
+     const items = ranked.map((r, i) => ({
+         index: i,
+@@ -70,7 +83,7 @@
+             temperature: 0,
+             timeoutMs: deps.timeoutMs,
+             deadlineAt: deps.deadlineAt,
+-            signal: deps.signal,
++            signal: filterSignal,
+             // Output is only ordered indices + one bool, but the list can
+             // legitimately be as long as the ranked candidates.
+             maxTokens: filterOutputTokenBudget(ranked.length),
+@@ -79,6 +92,7 @@
+         const rsp = deps.deadlineAt === undefined
+             ? await completion
+             : await waitForFilterDeadline(completion, deps);
++        if (bounded) boundedFilterHealth.delete(deps.llm);
+         const raw = (rsp.value?.ranked ?? rsp.value?.selected ?? []);
+         const sufficient = coerceBool(rsp.value?.sufficient);
+         if (!Array.isArray(raw)) {
+@@ -120,8 +134,15 @@
+         };
+     }
+     catch (err) {
++        const timedOut = err?.name === "TimeoutError" || /timeout|timed out|deadline exceeded/i.test(String(err?.code ?? "") + " " + String(err?.message ?? ""));
++        if (bounded && timedOut && !deps.signal?.aborted) {
++            localAbort.abort(new DOMException("foreground filter cutoff", "TimeoutError"));
++            const hits = Math.min(5, (health?.hits ?? 0) + 1);
++            boundedFilterHealth.set(deps.llm, { hits, nextProbeAt: Date.now() + Math.min(120000, 8000 * 2 ** (hits - 1)), probing: false });
++        }
++        else if (health) health.probing = false;
+         deps.log.warn("llm_filter.failed", {
+-            err: err instanceof Error ? err.message : String(err),
++            err: timedOut ? "foreground-timeout" : "filter-unavailable",
+             candidateCount: ranked.length,
+         });
+         return safeCutoff(input, deps);
