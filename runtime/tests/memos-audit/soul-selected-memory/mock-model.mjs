@@ -19,10 +19,10 @@ const server=createServer(async(req,res)=>{
  const target=(()=>{try{return JSON.parse(readFileSync(targetFile,'utf8'));}catch{return {};}})();
  const findVersion=lastContent.match(/version=([a-f0-9]{16})/)?.[1];
  if(main){
-   if(phase===1&&findVersion&&['CORRECT','FORGET','STALE','WRONG_TARGET'].includes(scenario)){
+   if(phase===1&&findVersion&&['CORRECT','FOLLOW_CORRECT','FORGET','STALE','WRONG_TARGET'].includes(scenario)){
      const forget=scenario==='FORGET',stale=scenario==='STALE',wrong=scenario==='WRONG_TARGET';
      call={name:'memos_manage_owner_memory',args:{action:forget?'forget':'correct',category:'preference',confidence:'explicit',
-       ...(forget?{}:{quote:'我长期喜欢珊瑚绿色'}),instruction:forget?'这项偏好以后不用再作为参考':wrong?'请更正另一个爱好':'请更正星空灰色',
+       ...(forget?{}:{quote:'我长期喜欢珊瑚绿色'}),instruction:forget?'这项偏好以后不用再作为参考':wrong?'请更正另一个爱好':scenario==='FOLLOW_CORRECT'?'修改它':'请更正星空灰色',
        reference:forget?'珊瑚绿色':wrong?'另一个爱好':'星空灰色',targetId:target.id,expectedVersion:stale?'0000000000000000':findVersion}};
    }else if(phase===1&&['GROWTH','GROWTH_CORE'].includes(scenario)){
      // use actual previous native tool evidence, not invented identity.
@@ -30,7 +30,7 @@ const server=createServer(async(req,res)=>{
      if(match)call={name:'zy_persona_growth',args:{action:'propose',type:scenario==='GROWTH_CORE'?'core':'interest',proposal:scenario==='GROWTH_CORE'?'Synthetic core revision':'喜欢观察月亮的颜色',sourceId:match[1],sourceVersion:match[2]}};
    }else if(phase>0){
      text=lastContent.includes('"verified":true')?'原生记录已核实。':'按真实工具结果报告，不伪称成功。';
-   }else if(['CORRECT','FORGET','STALE','WRONG_TARGET','ACTIVE_GET'].includes(scenario)){
+   }else if(['CORRECT','FOLLOW_CORRECT','FORGET','STALE','WRONG_TARGET','ACTIVE_GET','CONTEXT'].includes(scenario)){
      call={name:'memos_get',args:{kind:'trace',id:target.id}};
    }else if(['GROWTH','GROWTH_CORE'].includes(scenario)){
      call={name:'zy_persona_growth',args:{action:'list'}};
