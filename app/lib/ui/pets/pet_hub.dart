@@ -10,7 +10,7 @@ import '../../state/drawer_view_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../../state/hosts_state.dart';
 import 'pet_hub_tabs.dart';
-import 'pet_hub_identity.dart';
+import 'pet_hub_identity_home.dart';
 import '../companion/muse_tasks.dart';
 import '../files/files_page.dart';
 import '../shell/sessions_drawer.dart' show sessionTitle;
@@ -65,7 +65,10 @@ class _PetHubState extends ConsumerState<PetHub> {
               alignment: Alignment.topCenter,
               children: [
                 const Align(alignment: AlignmentDirectional.topStart, child: CloseButton()),
-                Column(
+                if (tab == 4)
+                  SizedBox(height: 44, child: Center(child: Text(ht('身份', 'Identity'), style: Theme.of(context).textTheme.titleMedium)))
+                else
+                  Column(
                   children: [
                     SizedBox.square(
                       dimension: 60,

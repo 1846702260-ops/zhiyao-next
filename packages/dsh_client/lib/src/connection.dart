@@ -398,6 +398,24 @@ class DshConnection {
     );
   }
 
+  /// Mutate the authenticated owner's real personality/memory through only
+  /// the two fixed native routes. Never follow a redirect or expose the
+  /// session cookie / private Markdown to a caller-chosen destination.
+  Future<DshHttpResponse> postOwnerIdentityAction(String path, Object? body) {
+    if (!const ['/dsh-go/v1/zy/persona', '/dsh-go/v1/zy/memory'].contains(path) ||
+        !hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner identity needs a trusted fixed route');
+    }
+    return _exchange(
+      'POST', resolve(path), body: utf8.encode(jsonEncode(body)),
+      contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'},
+      followRedirects: false,
+      maxResponseBytes: 512 * 1024,
+      timeout: const Duration(seconds: 25),
+    );
+  }
+
   /// PUT with a JSON body (e.g. `/dsh-go/v1/zy/feed/instruction`).
   Future<DshHttpResponse> putJson(String path, Object? body, {Duration? timeout}) {
     return _exchange(

@@ -297,6 +297,10 @@ void main() {
         );
       }
       await tab(tester, 4);
+      final advanced = find.byKey(const ValueKey('identity-advanced-memory'));
+      await reveal(tester, advanced);
+      await tester.tap(advanced.hitTestable());
+      await tester.pump(const Duration(milliseconds: 500));
       await waitUntil(tester, () => find.textContaining('兼容版本').evaluate().isNotEmpty, label: 'actual active persona');
       await screenshot(tester, 'identity-native-light');
       expect(tester.takeException(), isNull);
@@ -333,6 +337,10 @@ void main() {
         ),
       );
       await tab(tester, 4);
+      final advanced = find.byKey(const ValueKey('identity-advanced-memory'));
+      await reveal(tester, advanced);
+      await tester.tap(advanced.hitTestable());
+      await tester.pump(const Duration(milliseconds: 500));
       final trace = Platform.environment['PET_HUB_MEMORY_ID']!;
       final row = find.byKey(ValueKey('hub-memory-$trace'));
       await waitUntil(

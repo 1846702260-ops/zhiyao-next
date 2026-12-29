@@ -34,6 +34,10 @@ class FakeDsh {
   /// Business handlers: endpoint -> args -> result (`{ok, value|error}`).
   final Map<String, Map<String, Object?> Function(Map<String, Object?> args)> handlers = {};
 
+  /// Opt-in mock owner HTTP routes. Called only after this fixture verifies
+  /// the existing cookie and Origin; tests still use real loopback transport.
+  Future<bool> Function(HttpRequest request)? customOwnerHttp;
+
   /// Raw-byte uploads (`POST /api/session/uploadFileBinary`) in arrival order:
   /// query, body length and content type.
   final List<Map<String, Object?>> binaryUploads = [];
@@ -134,6 +138,7 @@ class FakeDsh {
       sockets.add(socket);
       return;
     }
+    if (customOwnerHttp != null && _cookieOk(request) && await customOwnerHttp!(request)) return;
     if (!request.uri.path.startsWith('/api/')) {
       response.statusCode = 404;
       await response.close();

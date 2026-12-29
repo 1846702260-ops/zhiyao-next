@@ -7,13 +7,13 @@ import '../features/owner_policy_page.dart';
 import 'pet_hub_data.dart';
 import 'pet_hub_tabs.dart';
 
-class HubIdentityTab extends HubHostTab {
-  const HubIdentityTab({super.key, required super.client, required super.boundHost});
+class HubMemoryManagementTab extends HubHostTab {
+  const HubMemoryManagementTab({super.key, required super.client, required super.boundHost});
   @override
-  ConsumerState<HubIdentityTab> createState() => _IdentityState();
+  ConsumerState<HubMemoryManagementTab> createState() => _IdentityState();
 }
 
-class _IdentityState extends HubHostState<HubIdentityTab> {
+class _IdentityState extends HubHostState<HubMemoryManagementTab> {
   HubRead<HubMap>? persona, overview, memory;
   final query = TextEditingController();
   String currentQuery = '';
@@ -406,7 +406,7 @@ class _IdentityState extends HubHostState<HubIdentityTab> {
       padding: const EdgeInsets.only(bottom: 80),
       children: [
         HubSectionTitle(
-          ht('身份', 'Identity'),
+          ht('记忆管理与宿主规则', 'Memory management & owner rules'),
           ht('当前运行人格与实际长期记忆', 'Active persona and actual long-term memory'),
           action: hubRefresh(busy || changing ? null : refresh),
         ),
