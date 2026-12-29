@@ -48,6 +48,9 @@ class _FixtureWorkspace extends WorkspacesController {
 
 void main() {
   test('actual isolated native rc4 history yields exact source message by seq and id', () async {
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = CompanionOfflineHttpOverrides();
+    addTearDown(() => HttpOverrides.global = previous);
     final launch = Platform.environment['PET_HUB_LAUNCH_URL']!;
     expect(Uri.parse(launch).host, '127.0.0.1');
     final fixture = jsonDecode(Platform.environment['PET_HUB_FIXTURE_JSON']!) as Map;
