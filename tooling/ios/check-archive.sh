@@ -152,15 +152,20 @@ cp -R "$app" "$RUNNER_TEMP/ipa/Payload/" || { fail 'cannot stage unsigned IPA'; 
 # BEGIN OWNER THEME SLOT (isolated helper, also exercised with offline tools)
 owner_theme_slot() (
   # Subshell owns temporary files; never leave partial framework in Payload.
-  local ipa_app="$1" source_slot="$2" codesign="$3" temp_root="$4"
+  local ipa_app="$1" source_slot="$2" codesign="$3" temp_root="$4" source_pet="$5"
   local aot="$ipa_app/Frameworks/App.framework"
   local slot="$aot/flutter_assets/assets/owner/default-theme.zip"
   local display arch_before links_before work candidate backup
-  local marker='DSH_OWNER_DEFAULT_THEME_READY_V1'
+  local marker='DSH_OWNER_DEFAULT_APPEARANCE_READY_V2'
   # Non-optional public-artifact security gates. Check both input and archive.
   for path in "$source_slot" "$slot"; do
     if [ ! -f "$path" ] || ! printf 'DSH_OWNER_DEFAULT_THEME_PLACEHOLDER_V1\n' | cmp -s - "$path"; then
       echo 'invalid public owner-theme placeholder' >&2; return 2
+    fi
+  done
+  for path in "$source_pet" "$aot/flutter_assets/assets/owner/default-pet.zip"; do
+    if [ ! -f "$path" ] || ! printf 'DSH_OWNER_DEFAULT_PET_PLACEHOLDER_V1\n' | cmp -s - "$path"; then
+      echo 'invalid public owner-pet placeholder' >&2; return 2
     fi
   done
   if [ -e "$ipa_app/_CodeSignature" ] || [ -e "$ipa_app/embedded.mobileprovision" ]; then
@@ -225,11 +230,12 @@ owner_theme_slot() (
 )
 # END OWNER THEME SLOT
 ipa_app="$RUNNER_TEMP/ipa/Payload/Runner.app"
-owner_theme_slot "$ipa_app" app/assets/owner/default-theme.zip /usr/bin/codesign "$RUNNER_TEMP"
+python3 tooling/ios/inject-owner-default-theme.py --verify-public-assets-dir   "$ipa_app/Frameworks/App.framework/flutter_assets"   || { fail 'unsafe or unregistered public appearance slots'; exit 1; }
+owner_theme_slot "$ipa_app" app/assets/owner/default-theme.zip /usr/bin/codesign "$RUNNER_TEMP" app/assets/owner/default-pet.zip
 slot_status=$?
 case "$slot_status" in
   0) note 'owner default theme slot' 'ownerThemeSlot=ready; private personalization before final signing' ;;
-  1) note 'owner default theme slot' 'ownerThemeSlot=unavailable; original app intact, use manual theme import' ;;
+  1) note 'owner default theme slot' 'ownerThemeSlot=unavailable; original app intact, use manual theme/pet import' ;;
   *) fail 'unsafe unsigned artifact or framework restoration failure'; exit 1 ;;
 esac
 (cd "$RUNNER_TEMP/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$RUNNER_TEMP/ZhiYao-unsigned.ipa")

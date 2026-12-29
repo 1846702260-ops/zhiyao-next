@@ -1,7 +1,7 @@
-# Private owner-default appearance
+# Private owner-default appearance and pet
 
 The public source and public CI ship only the inert, pre-registered
-`assets/owner/default-theme.zip` placeholder. It is not an example theme.
+`assets/owner/default-theme.zip` and `assets/owner/default-pet.zip` placeholders. It is not an example theme.
 Do not place a personal theme archive, fonts, artwork, screenshot or token
 in the public repository, Actions inputs, artifacts or logs.
 
@@ -23,19 +23,29 @@ expected SHA256 values:
 python3 tooling/ios/inject-owner-default-theme.py \
   --source-ipa /private/unsigned.ipa \
   --theme-zip /private/owner-theme.zip \
+  --pet-zip /private/owner-pet.zip \
   --output-ipa /private/final-personalized.ipa \
   --source-sha256 <expected-public-build-sha256> \
-  --theme-sha256 <expected-owner-archive-sha256>
+  --theme-sha256 <expected-owner-theme-sha256> \
+  --pet-sha256 <expected-owner-pet-sha256>
 ```
 
-The macOS unsigned build hard-checks the exact 39-byte public placeholder in
-source and staged archive, and refuses a signed main Runner. It then copies
+Each ZIP and expected SHA pair is optional individually; at least one pair is
+required. A dual injection changes exactly two entries in one operation, a
+single injection exactly one. The existing theme-only CLI remains compatible
+with previously generated single-slot ready archives. The pet ZIP must pass
+the native PetLibrary validation in advance; the injector additionally checks
+manifest, schema/version, referenced sheet bounds, paths, CRC and SHA256.
+
+The macOS unsigned build hard-checks both exact public placeholders in
+source and staged archive, fully decodes AssetManifest.bin for both keys,
+and refuses a signed main Runner. It then copies
 App.framework outside the staged Payload and removes only Flutter's generated
 ad-hoc signature, verifying unsigned status, architecture and linkage. Only
-success creates a readiness marker and replaces that single staged framework.
+success creates a shared version-2 readiness marker and replaces that single staged framework.
 If this optional operation fails or a developer signature is present, the
 original framework is preserved untouched and the archive logs
-`ownerThemeSlot=unavailable`: do not inject; use Settings theme import instead.
+`ownerThemeSlot=unavailable`: do not inject; use Settings theme/pet import instead.
 The actual macOS gate must pass before private personalization. Never remove
 a vendor or developer signature.
 

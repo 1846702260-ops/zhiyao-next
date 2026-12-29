@@ -20,9 +20,13 @@ class InjectionTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.folder = pathlib.Path(self.tmp.name)
         self.theme = self.folder / 'fixture.zip'
+        self.pet = self.folder / 'pet.zip'
         self.source = self.folder / 'source.ipa'
         self.output = self.folder / 'private.ipa'
         self.make_theme()
+        with zipfile.ZipFile(self.pet,'w') as z:
+            z.writestr('pack.json', json.dumps({'schema':1,'id':'test-pet','name':'Fixture','animations':{'idle':{'sheet':'sheet.png'}}}))
+            z.writestr('sheet.png', b'fixture sheet; native image validation remains separate')
         self.make_source()
 
     def tearDown(self):
@@ -34,18 +38,22 @@ class InjectionTests(unittest.TestCase):
             if bad:
                 z.writestr(bad, 'bad')
 
-    def make_source(self, *, registered=True, signed=False, ready=True, placeholder=subject.PLACEHOLDER):
+    def make_source(self, *, registered=True, signed=False, ready=True, placeholder=subject.PLACEHOLDER, pet_slot=False, pet_registered=True, pet_placeholder=subject.PET_PLACEHOLDER):
         manifest = {subject.ASSET: [{'asset': subject.ASSET}]} if registered else {}
+        if pet_slot and pet_registered:
+            manifest[subject.PET_ASSET] = [{'asset': subject.PET_ASSET}]
         codec = subject.CODEC['encode'](manifest, bytearray())
         with zipfile.ZipFile(self.source, 'w') as z:
             z.writestr(assets + 'AssetManifest.bin', codec)
             z.writestr(assets + subject.ASSET, placeholder)
+            if pet_slot:
+                z.writestr(assets + subject.PET_ASSET, pet_placeholder)
             runner = zipfile.ZipInfo(root + 'Runner')
             runner.create_system = 3
             runner.external_attr = 0o100755 << 16
             z.writestr(runner, b'untouched executable fixture')
             if ready:
-                z.writestr(root + 'Frameworks/App.framework/owner-default-theme.ready', subject.READY)
+                z.writestr(root + 'Frameworks/App.framework/owner-default-theme.ready', subject.DUAL_READY if pet_slot else subject.READY)
             if signed:
                 z.writestr(root + '_CodeSignature/CodeResources', b'signature fixture')
 
@@ -79,6 +87,33 @@ class InjectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             subject.inject(self.source, self.theme, self.output, 'f' * 64, subject.digest(self.theme))
 
+    def test_pet_only_both_and_legacy_theme_only(self):
+        self.make_source(pet_slot=True)
+        for theme in (None, self.theme):
+            subject.inject(self.source, theme, self.output, subject.digest(self.source),
+                           subject.digest(theme) if theme else None, pet=self.pet,
+                           pet_sha=subject.digest(self.pet))
+            with zipfile.ZipFile(self.output) as z:
+                self.assertEqual(z.read(assets + subject.PET_ASSET), self.pet.read_bytes())
+                self.assertEqual(z.read(assets + subject.ASSET),
+                                 self.theme.read_bytes() if theme else subject.PLACEHOLDER)
+            self.output.unlink()
+
+    def test_pet_rejects_missing_slot_manifest_or_hash(self):
+        for opts in ({}, {'pet_slot':True,'pet_registered':False},
+                     {'pet_slot':True,'pet_placeholder':b'private'}):
+            self.make_source(**opts)
+            with self.assertRaises(ValueError):
+                subject.inject(self.source, None, self.output, subject.digest(self.source),
+                               None, pet=self.pet, pet_sha=subject.digest(self.pet))
+            self.assertFalse(self.output.exists())
+        self.make_source(pet_slot=True)
+        with self.assertRaises(ValueError):
+            subject.inject(self.source, None, self.output, subject.digest(self.source),
+                           None, pet=self.pet, pet_sha='f'*64)
+
+
+
 
 class OptionalSlotTests(unittest.TestCase):
     def setUp(self):
@@ -89,6 +124,10 @@ class OptionalSlotTests(unittest.TestCase):
         self.slot = self.aot / 'flutter_assets' / subject.ASSET
         self.slot.parent.mkdir(parents=True)
         self.slot.write_bytes(subject.PLACEHOLDER)
+        self.pet_slot = self.aot / 'flutter_assets' / subject.PET_ASSET
+        self.pet_slot.write_bytes(subject.PET_PLACEHOLDER)
+        self.source_pet = self.folder / 'pet-source.zip'
+        self.source_pet.write_bytes(subject.PET_PLACEHOLDER)
         self.source = self.folder / 'source.zip'
         self.source.write_bytes(subject.PLACEHOLDER)
         (self.app / 'Runner').write_text('unsigned')
@@ -134,7 +173,7 @@ if [ "${MOCK_ARCH_FAIL:-0}" = 1 ] && grep -qx unsigned "$2"; then echo x86_64; e
         env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'], **extra)
         return subprocess.run(['bash', '-c', self.helper + '\nowner_theme_slot "$@"',
                                'fixture', str(self.app), str(self.source),
-                               str(self.bin / 'codesign'), str(self.folder)],
+                               str(self.bin / 'codesign'), str(self.folder), str(self.source_pet)],
                               env=env, capture_output=True, text=True)
 
     def tree(self):
@@ -143,7 +182,7 @@ if [ "${MOCK_ARCH_FAIL:-0}" = 1 ] && grep -qx unsigned "$2"; then echo x86_64; e
 
     def test_success_replaces_only_framework_copy(self):
         self.assertEqual(self.run_slot().returncode, 0)
-        self.assertEqual((self.aot / 'owner-default-theme.ready').read_bytes(), subject.READY)
+        self.assertEqual((self.aot / 'owner-default-theme.ready').read_bytes(), subject.DUAL_READY)
         self.assertEqual((self.aot / 'App').read_text().strip(), 'unsigned')
         self.assertFalse((self.aot / '_CodeSignature').exists())
         self.assertEqual(self.slot.read_bytes(), subject.PLACEHOLDER)
@@ -159,12 +198,12 @@ if [ "${MOCK_ARCH_FAIL:-0}" = 1 ] && grep -qx unsigned "$2"; then echo x86_64; e
         self.assertEqual(self.tree(), before)
 
     def test_bad_placeholder_or_signed_runner_hard_fails(self):
-        for path in (self.source, self.slot):
+        for path in (self.source, self.slot, self.source_pet, self.pet_slot):
             path.write_bytes(b'private-data')
             before = self.tree()
             self.assertEqual(self.run_slot().returncode, 2)
             self.assertEqual(self.tree(), before)
-            path.write_bytes(subject.PLACEHOLDER)
+            path.write_bytes(subject.PET_PLACEHOLDER if path in (self.source_pet,self.pet_slot) else subject.PLACEHOLDER)
         (self.app / 'Runner').write_text('developer')
         before = self.tree()
         self.assertEqual(self.run_slot().returncode, 2)
