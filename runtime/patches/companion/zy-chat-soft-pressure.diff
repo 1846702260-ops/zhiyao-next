@@ -1,0 +1,119 @@
+# Optional early Chat pressure, replay-aware native checkpoint with route density and no soft retry loops.
+--- a/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
+@@ -49,6 +49,8 @@
+ /** Fields shared by top-level defaults and exact-target overrides. */
+ const POLICY_CONFIG_KEYS = [
+ 	"thresholdRatio",
++	"softThresholdTokens",
++	"softRetainTokens",
+ 	"headroomTokens",
+ 	"retainRatio",
+ 	"retainTokens",
+@@ -105,6 +107,8 @@
+ 	}
+ 	return deepFreeze({
+ 		thresholdRatio,
++		softThresholdTokens: config.softThresholdTokens,
++		softRetainTokens: config.softRetainTokens,
+ 		headroomTokens,
+ 		...retention,
+ 		summarizationProvider: config.summarizationProvider ?? "",
+@@ -131,6 +135,8 @@
+ 			model: target.model
+ 		},
+ 		thresholdRatio: override?.thresholdRatio ?? config.thresholdRatio,
++		softThresholdTokens: override?.softThresholdTokens ?? config.softThresholdTokens,
++		softRetainTokens: override?.softRetainTokens ?? config.softRetainTokens,
+ 		headroomTokens: override?.headroomTokens ?? config.headroomTokens,
+ 		...resolveRetention(override ?? {}, inheritedRetention),
+ 		summarizationProvider: override?.summarizationProvider ?? config.summarizationProvider,
+@@ -160,14 +166,21 @@
+ 	if (messageBudgetTokens <= 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens of its ${contextWindow}-token context window, leaving no message budget; configure the adapter model's contextWindow above the effective request maxTokens`);
+ 	const pressureBudgetTokens = messageBudgetTokens - policy.headroomTokens;
+ 	if (pressureBudgetTokens <= 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens and ${policy.headroomTokens} headroom tokens of its ${contextWindow}-token context window, leaving no pressure budget; reduce the effective request maxTokens or compaction headroomTokens, or configure a larger adapter model contextWindow`);
+-	const thresholdTokens = Math.floor(Math.min(contextWindow * policy.thresholdRatio, pressureBudgetTokens));
+-	const retainTokens = policy.retainTokens === void 0 ? Math.floor(messageBudgetTokens * policy.retainRatio) : policy.retainTokens;
++	// Earlier pressure is a soft trigger only: the ordinary durable
++	// compaction transaction decides whether a safe range can be summarized.
++	// Never reduce a model's actual capacity or discard original history.
++	const hardThreshold = Math.floor(Math.min(contextWindow * policy.thresholdRatio, pressureBudgetTokens));
++	const thresholdTokens = Math.min(hardThreshold, policy.softThresholdTokens ?? Infinity);
++	const nativeRetainTokens = policy.retainTokens === void 0 ? Math.floor(messageBudgetTokens * policy.retainRatio) : policy.retainTokens;
++	const retainTokens = policy.softThresholdTokens === void 0 ? nativeRetainTokens :
++		Math.max(0, Math.min(nativeRetainTokens, policy.softRetainTokens ?? Infinity, Math.floor(thresholdTokens * .6)));
+ 	if (retainTokens >= thresholdTokens) throw new TargetPressureConfigError(targetKey, `BasicCompactionConfig: ${policy.target.provider}/${policy.target.model} retainTokens (${retainTokens}) must be less than threshold tokens ${thresholdTokens}`);
+ 	return deepFreeze({
+ 		target: { ...policy.target },
+ 		contextWindow,
+ 		thresholdRatio: policy.thresholdRatio,
+ 		thresholdTokens,
++		hardThreshold,
+ 		retainTokens,
+ 		summarizationProvider: policy.summarizationProvider,
+ 		summarizationModel: policy.summarizationModel,
+@@ -217,6 +230,8 @@
+ 	const compactionRetries = config.compactionRetries;
+ 	const maxOverflowRetries = config.maxOverflowRetries;
+ 	if (thresholdRatio !== void 0) assertRatio(`${name}.thresholdRatio`, thresholdRatio);
++	if (config.softThresholdTokens !== void 0) assertPositiveInteger(`${name}.softThresholdTokens`, config.softThresholdTokens);
++	if (config.softRetainTokens !== void 0) assertPositiveInteger(`${name}.softRetainTokens`, config.softRetainTokens);
+ 	if (headroomTokens !== void 0) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens);
+ 	if (retainRatio !== void 0) assertRatio(`${name}.retainRatio`, retainRatio);
+ 	if (retainTokens !== void 0) assertNonNegativeInteger(`${name}.retainTokens`, retainTokens);
+@@ -813,6 +828,8 @@
+ 	provider: z.string().required(),
+ 	model: z.string().required(),
+ 	thresholdRatio: thresholdRatioSchema,
++	softThresholdTokens: maxTokensSchema,
++	softRetainTokens: maxTokensSchema,
+ 	headroomTokens: headroomTokensSchema,
+ 	retainRatio: retainRatioSchema,
+ 	retainTokens: retainTokensSchema,
+@@ -839,6 +856,8 @@
+ 	];
+ 	static Config = z.object({
+ 		thresholdRatio: thresholdRatioSchema,
++		softThresholdTokens: maxTokensSchema,
++		softRetainTokens: maxTokensSchema,
+ 		headroomTokens: headroomTokensSchema,
+ 		retainRatio: retainRatioSchema,
+ 		retainTokens: retainTokensSchema,
+@@ -996,7 +1015,9 @@
+ 		assertNoActiveCompaction(agent.session, "automatic pressure compaction");
+ 		const targetKey = `${target.provider}/${target.model}`;
+ 		if (info.context === void 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: no context capacity for ${targetKey}; configure contextWindow on that adapter model`);
+-		const spec = resolveCompactSpec(policy, info.context.contextWindow, reservedCompletionTokens(header, info.defaultMaxTokens));
++		// Model switches must respect actual capacity, not the Chat soft target.
++		const hardPolicy = requireBelowThreshold ? { ...policy, softThresholdTokens: void 0, softRetainTokens: void 0 } : policy;
++		const spec = resolveCompactSpec(hardPolicy, info.context.contextWindow, reservedCompletionTokens(header, info.defaultMaxTokens));
+ 		if (measurement.totalTokens < spec.thresholdTokens) return null;
+ 		if (prune !== void 0) {
+ 			prune.pruneSession(agent.session);
+@@ -1004,15 +1025,23 @@
+ 		}
+ 		if (measurement.totalTokens < spec.thresholdTokens) return null;
+ 		let result = null;
+-		for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
+-			const range = selectCompactableRange(agent.session, measurement, spec.retainTokens);
++		// Actual provider input/cache usage often exceeds the engine's fixed
++		// four-characters/token estimate (especially multilingual Chat).
++		// Scale the retained tail to the observed route density and permit only
++		// one best-effort checkpoint at soft pressure, preventing summary loops.
++		// Real hard pressure/overflow keeps the native recovery behavior.
++		const softOnly = spec.thresholdTokens < spec.hardThreshold && measurement.totalTokens < spec.hardThreshold;
++		const observedDensity = softOnly ? Math.max(1, measurement.totalTokens / Math.max(1, measurement.surfaceTokens)) : 1;
++		const retainedTail = Math.floor(spec.retainTokens / observedDensity);
++		for (let attempt = 0; attempt <= (softOnly ? 0 : spec.compactionRetries); attempt += 1) {
++			const range = selectCompactableRange(agent.session, measurement, retainedTail);
+ 			if (range === null) {
+ 				if (result === null && !requireBelowThreshold) return null;
+ 				throw new Error(`no safe compaction range can reduce context below threshold (${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`);
+ 			}
+ 			result = await this.compactRegion(range.start, range.end, agent, signal);
+ 			measurement = meter.measure(agent.session, header);
+-			if (measurement.totalTokens < spec.thresholdTokens) return result;
++			if (softOnly || measurement.totalTokens < spec.thresholdTokens) return result;
+ 		}
+ 		throw new Error(`compaction still above threshold after ${spec.compactionRetries + 1} compaction attempts (${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`);
+ 	}

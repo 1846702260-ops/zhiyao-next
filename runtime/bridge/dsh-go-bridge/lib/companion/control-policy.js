@@ -1,6 +1,19 @@
+import {createHash} from 'node:crypto';
 import {checkedStream,receiptStream,transformFor} from './control-check.js';
 import {chatCandidates,selectChatTurn} from './control-model.js';
 import {wrapController,unwrapController} from './history-budget.js';
+
+// The native owning session remains internal routing/budget/checkpoint
+// metadata. Only the OpenCode transport header for the auxiliary memory
+// operation receives a different opaque stable identity. Neither provider
+// tools nor model output can choose this internal purpose.
+export function opencodeTransportSession(request){
+  if(!request?.sessionId)return undefined;
+  if(request.purpose!=='zy-memory-aux')return String(request.sessionId);
+  const id=createHash('sha256').update(JSON.stringify(['zy-memory-aux-v1',request.sessionId,
+    request.provider,request.model])).digest('hex');
+  return 'memos-helper-'+id.slice(0,48);
+}
 
 export function apply(ctx) {
   ctx.on('llm-pi-ai/request-headers',(request,headers,next)=>{
@@ -9,11 +22,11 @@ export function apply(ctx) {
         (request.baseURL?.replace(/\/$/,'')==='https://opencode.ai/inference/go/openai/v1' ||
          (/^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(request.baseURL) &&
           ctx.get('zyResearchBudget')?.localGoEndpoint===request.baseURL)))
-      result.set('x-opencode-session',String(request.sessionId));
+      result.set('x-opencode-session',opencodeTransportSession(request));
     return result;
   });
   ctx.on('llm/stream',(options,next)=>{
-    const transform=options.sessionId && transformFor(options.messages);
+    const transform=options.purpose!=='zy-memory-aux' && options.sessionId && transformFor(options.messages);
     if (typeof transform==='string') return receiptStream(transform);
     return transform ? checkedStream(next(),transform) : next();
   });

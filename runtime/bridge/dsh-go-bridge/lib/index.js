@@ -48,7 +48,8 @@ import { AGENTS_CHANNEL_PATH, AGENTS_ROOT, createAgentRoutes } from './agents/ro
 import { mountAgentHost } from './agents/remote.js';
 import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
-import { createControl } from './companion/control.js';
+import { createControl, includeChatControl } from './companion/control.js';
+import { includeNativePublicTools } from './companion/native-public-tools.js';
 import { createReviewRecovery } from './companion/review-recovery.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
@@ -547,6 +548,8 @@ export function apply(ctx, config) {
   const growthAuthority=mountGrowthFeedbackContext(ctx,()=>currentTasks?.ownerGrowthFeedback);
   ctx.inject(['tools'],scope=>includeChatGrowth(scope,()=>growthAuthority,()=>currentTasks?.ownerGrowthOperation));
   ctx.provide('zyControl', control);
+  ctx.inject(['tools'],scope=>includeChatControl(scope));
+  ctx.inject(['tools'],scope=>includeNativePublicTools(scope,{isPreparation:preparationCwd}));
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (ctx.get('agentPresets')?.presetForSession(agent.session) === 'dsh-go-companion')
       control.claim(agent, message, turn);

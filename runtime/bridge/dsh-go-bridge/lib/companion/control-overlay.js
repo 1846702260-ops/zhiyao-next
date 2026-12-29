@@ -4,12 +4,8 @@ import {join} from 'node:path';
 export function controlOverlay(shared, bridgeDir) {
   if (shared.split('          - id: persona').length < 2 ||
       !shared.includes('id: dsh-go-companion\n')) throw Error('Missing Chat preset');
-  // Keep zy_read as the compatibility entry for asynchronous delegation and
-  // slight legacy callers. Native tools remain on the live registry so the
-  // preset does not add a second filter or bypass native policy/approval.
-  shared = shared.replace('          - id: persona', `          - id: zy-read
-            name: ${join(bridgeDir,'lib','companion','control.js')}
-          - id: persona`);
+  // The bridge itself owns the session-scoped Chat tool. A fixture must
+  // never silently add a production-missing registry entry.
   shared += `
     - id: zy-policy
       name: ${join(bridgeDir,'lib','companion','control-policy.js')}

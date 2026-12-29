@@ -192,6 +192,14 @@
         }
       }
     },
+    "companion/zy-chat-soft-pressure.diff": {
+      "0.3.0-rc.4": {
+        "node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js": {
+          "after": "567c65e3fae2467291635dea49b10492d51364d674a8bf8d7c6856346d4e2f31",
+          "before": "0143e78d128405e72a978dce4fa43a48915829e06c73161d48e14ce1fa070b3a"
+        }
+      }
+    },
     "cordis-plugin-loader.diff": {
       "0.3.0-rc.4": {
         "node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js": {
@@ -1745,6 +1753,7 @@
       "companion/dsh-tools.diff",
       "companion/dsh-tool-bash.diff",
       "companion/dsh-compaction-basic.diff",
+      "companion/zy-chat-soft-pressure.diff",
       "companion/dsh-session-title-llm.diff",
       "companion/dsh-llm-deepseek.diff",
       "companion/dsh-agent-loop.diff",
@@ -1866,6 +1875,7 @@
       "companion/dsh-tools.diff",
       "companion/dsh-tool-bash.diff",
       "companion/dsh-compaction-basic.diff",
+      "companion/zy-chat-soft-pressure.diff",
       "companion/dsh-session-title-llm.diff",
       "companion/dsh-llm-deepseek.diff",
       "companion/dsh-agent-loop.diff",

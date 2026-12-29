@@ -109,6 +109,7 @@ companion/dsh-subagent.diff
 companion/dsh-tools.diff
 companion/dsh-tool-bash.diff
 companion/dsh-compaction-basic.diff
+companion/zy-chat-soft-pressure.diff
 companion/dsh-session-title-llm.diff
 companion/dsh-llm-deepseek.diff
 companion/dsh-agent-loop.diff

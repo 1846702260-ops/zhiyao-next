@@ -1,0 +1,32 @@
+--- a/adapters/deepseek-harness/host-llm.ts
++++ b/adapters/deepseek-harness/host-llm.ts
+@@ -25,6 +25,12 @@
+   HostLlmCompletion,
+ } from "../../core/llm/host-bridge.js";
+ import type { LlmMessage, LlmUsage } from "../../core/llm/types.js";
++
++declare module "@deepseek-ai/dsh-llm" {
++  interface LlmRequestPurposeMap {
++    "zy-memory-aux": true;
++  }
++}
+ 
+ const HOST_LLM_BRIDGE_ID = "deepseek-harness.host.v1";
+ const HOST_LLM_TIMEOUT_CODE = "MEMOS_DSH_HOST_LLM_TIMEOUT";
+@@ -237,11 +243,11 @@
+     ...config,
+     messages,
+     ...(system ? { system } : {}),
+-    // Deliberately omit DSH sessionId. These are auxiliary memory-model calls,
+-    // not conversation turns; binding them to the live session would trigger
+-    // DSH durability checkpoints and project helper traffic into the owning
+-    // agent lifecycle. The per-turn route still selects the exact provider and
+-    // model without coupling the call to session state.
++    // Keep internal ownership for budget accounting, but mark this as an
++    // auxiliary request. The bridge derives a separate transport session for
++    // OpenCode; these calls never append conversation messages.
++    ...(route.sessionId === undefined ? {} : { sessionId: route.sessionId as GenerateOptions["sessionId"] }),
++    purpose: "zy-memory-aux",
+   };
+ }
+ 

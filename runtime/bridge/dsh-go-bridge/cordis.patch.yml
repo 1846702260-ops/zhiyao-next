@@ -8,7 +8,7 @@
     # rtbuild.py copies the rows below this line into that overlay too, so both get them.
     # --- shared rows ---
     # 知遥主对话 keeps the companion persona and the same native tool rows as standard
-    # Work. zy_read is only a compatibility entry mounted by controlOverlay when enabled.
+    # Work. The bridge provides zy_read when the host control policy is enabled.
     # The prefix below is the canonical Chen Zhiyao baseline from companionPersonaCore.
     - id: preset-dsh-go-companion
       name: '@deepseek-ai/dsh-agent-preset'
@@ -92,6 +92,9 @@
             config:
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  softThresholdTokens: 65536
+                  softRetainTokens: 24576
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner
