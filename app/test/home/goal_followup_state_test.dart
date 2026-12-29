@@ -156,6 +156,8 @@ void main() {
       host.goals.single['updatedAt'] = '2026-12-30T03:00:00Z';
       host.goals.single['description'] = '另一设备已修改';
       await t.enterText(find.byKey(const ValueKey('goal-edit-description')), '不可覆盖旧版本');
+      await t.pump();
+      expect(t.widget<FilledButton>(save).onPressed, isNotNull);
       await t.ensureVisible(save);
       await t.tap(save);
       await pumpFrames(t);
