@@ -446,6 +446,8 @@ void main() {
       expect(find.textContaining('合成任务标题'), findsWidgets);
       await capture(t, 'pet-approval-pending-$size');
       final page = find.byKey(const ValueKey('approval-load-more'));
+      await reveal(t, page);
+      await waitUntil(t, () => page.evaluate().isNotEmpty && t.widget<OutlinedButton>(page).onPressed != null);
       expect(page, findsOneWidget);
       expect(find.textContaining('加载更早审批 ·'), findsNothing);
       fixture.failOlder = true;
@@ -453,16 +455,25 @@ void main() {
       await reveal(t, page);
       await capture(t, 'pet-approval-more-single-$size');
       await t.tap(page);
-      await waitUntil(t, () => find.textContaining('部分历史读取失败').evaluate().isNotEmpty);
-      expect(find.byKey(const ValueKey('approval-history-work-1-10')), findsOneWidget);
+      await waitUntil(t, () => fixture.pages.skip(priorReads).where((p) => p.endsWith(':8')).length == 3);
+      await reveal(t, page);
+      await waitUntil(t, () => page.evaluate().isNotEmpty && t.widget<OutlinedButton>(page).onPressed != null);
+      final failure = find.textContaining('部分历史读取失败');
+      await t.drag(find.byType(Scrollable).first, const Offset(0, 180));
+      await t.pump();
+      await reveal(t, failure);
+      expect(failure, findsOneWidget);
+      final history = find.byKey(const ValueKey('approval-history-work-1-10'));
+      await reveal(t, history);
+      expect(history, findsOneWidget);
       expect(fixture.pages.skip(priorReads).where((p) => p.endsWith(':8')).toSet(), {
         'work-1:8',
         'chat-main:8',
         'chat-old:8',
       });
-      expect(page, findsOneWidget);
       fixture.failOlder = false;
       await reveal(t, page);
+      expect(page, findsOneWidget);
       await t.tap(page);
       await waitUntil(t, () => find.textContaining('合成文件核验').evaluate().isNotEmpty);
       expect(find.textContaining('写入文件'), findsWidgets);
