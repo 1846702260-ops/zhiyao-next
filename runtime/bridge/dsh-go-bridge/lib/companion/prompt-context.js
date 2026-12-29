@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { CompanionError, invalid } from './schema.js';
 import { validRecallSessionId } from './recall-schema.js';
 import { createCompanionUsage } from './usage.js';
+import { joinChatObservers } from './chat-read.js';
 
 export const FULL_PRESET = 'dsh-go-companion-full';
 export const CHAT_PRESET = 'dsh-go-companion';
@@ -223,7 +224,7 @@ function withScreenDetails(session, options) {
 // Internal callers pass the actual Agent/Session objects, never just a reused
 // sessionId. A ticket fences a query that was already awaiting storage at bind.
 export function createCompanionPromptContext({ now = Date.now, instanceId = randomUUID(),
-  isCurrent = () => true, allowMemory = () => true, usageLimits, phoneOwnership } = {}) {
+  isCurrent = () => true, allowMemory = () => true, usageLimits, phoneOwnership, chatRead } = {}) {
   const sessions = new Map(), tickets = new WeakMap(), disabledSessions = new WeakSet();
   const phoneArchives = new Map(), phoneRequests = new WeakMap(), retiredPhoneAgents = new WeakSet();
   const usage = createCompanionUsage({ now, instanceId, limits: usageLimits });
@@ -759,15 +760,20 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     // Called only at the marked runtime adapter boundary, with the exact
     // Agent and request copy already verified above. No wire-supplied owner.
     observeUsageRequest(agent, options, observed) {
+      // The native runtime calls this only at the marked main-loop adapter
+      // boundary. Real read proofs must not depend on old phone-memory usage
+      // leases, and the two observers must preserve each other's semantics.
+      let read;
+      try { read = chatRead?.observe(agent, options, observed); } catch { /* read proof cannot alter usage/model */ }
       const request = phoneRequests.get(options);
       if (!request || request.current !== lookup(agent) || !usageSupported(agent) ||
-          !request.usageRequestIds.includes(request.humanRequestId)) return undefined;
+          !request.usageRequestIds.includes(request.humanRequestId)) return read;
       try {
-        return usage.open(request.current.session, agent.id, request.usageRequestIds, request.turn,
-          { provider: options.provider, model: options.model }, observed);
+        return joinChatObservers(usage.open(request.current.session, agent.id, request.usageRequestIds, request.turn,
+          { provider: options.provider, model: options.model }, observed), read);
       } catch {
         usage.failed(request.current.session, agent.id, request.usageRequestIds);
-        return undefined;
+        return read;
       }
     },
     usageSnapshot(query) { return usage.snapshot(query); },

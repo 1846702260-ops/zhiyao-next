@@ -13,6 +13,7 @@ import { createRecallCoordinator } from '../../bridge/dsh-go-bridge/lib/companio
 import { createRecallMarkers } from '../../bridge/dsh-go-bridge/lib/companion/recall-markers.js';
 import { createRecallContexts } from '../../bridge/dsh-go-bridge/lib/companion/recall-context.js';
 import { createCompanionPromptContext } from '../../bridge/dsh-go-bridge/lib/companion/prompt-context.js';
+import { mountChatReadReceipts } from '../../bridge/dsh-go-bridge/lib/companion/chat-read.js';
 import { createCompanionPhoneOwnership } from '../../bridge/dsh-go-bridge/lib/companion/phone-ownership.js';
 import { companionFullDefault, companionFullRules } from '../../bridge/dsh-go-bridge/lib/companion/full-persona.js';
 
@@ -65,7 +66,7 @@ export function textResponse(text = 'Synthetic fixture reply', { model = 'c750-f
 
 export async function createFixture({ prefix, home: existingHome, keepHome = false,
   transport, configureLlm, resolveAgent, permission = 'workspace-write', withRecall = true,
-  now = Date.now, deepseekOptions = {}, deepseekDependencies = {}, rootExecutor = 'native', markerIO } = {}) {
+  now = Date.now, deepseekOptions = {}, deepseekDependencies = {}, rootExecutor = 'native', markerIO, withChatRead = false } = {}) {
   // One Host owns DSH_HOME in a process. Tests of independent Hosts use child
   // processes, rather than pretending a mutable process-global home is scoped.
   if (environmentOwner) throw new Error('Independent recall Hosts require independent fixture processes');
@@ -153,7 +154,8 @@ export async function createFixture({ prefix, home: existingHome, keepHome = fal
     const markers = createRecallMarkers({ directory: join(home, 'companion', 'recall-sessions'), io: markerIO });
     const ready = Promise.withResolvers();
     const phoneOwnership = await createCompanionPhoneOwnership(ctx);
-    const promptContext = createCompanionPromptContext({ now,
+    const chatRead = withChatRead ? mountChatReadReceipts(ctx, withChatRead==='production' ? {} : { appendPluginRecord: engine.session.appendPluginRecord }) : undefined;
+    const promptContext = createCompanionPromptContext({ now, chatRead,
       phoneOwnership,
       isCurrent: agent => ctx.agents.get(agent.id) === agent && ctx.agentPresets.presetForSession(agent.session) === FULL_PRESET,
       allowMemory: agent => coordinator?.allowsQueryContext(agent) === true,
@@ -188,6 +190,10 @@ export async function createFixture({ prefix, home: existingHome, keepHome = fal
     const registerFull = () => ctx.agentPresets.register({ id: FULL_PRESET, plugins: fullPlugins() });
     let unregisterFull = await registerFull();
     await ctx.agentPresets.register({ id: 'ordinary', plugins: [] });
+    if(withChatRead){
+      await ctx.agentPresets.register({ id: 'dsh-go-companion', plugins: [] });
+      await ctx.agentPresets.register({ id: 'standard', plugins: [] });
+    }
     ctx.systemPrompt.context({ name: 'fixture:real-runtime-context', order: 115, required: true,
       interpolate: false, text: 'SYNTHETIC_RUNTIME_CONTEXT' });
 
