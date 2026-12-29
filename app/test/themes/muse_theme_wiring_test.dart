@@ -286,7 +286,7 @@ void main() {
         await _settle(tester);
         final s = DshThemeStyle.of(tester.element(replyText));
         expect(s.packId, privatePack!.id);
-        expect(tester.widget<Text>(replyText).style!.fontFamily, s.readingTextStyle(AppType.chatBody(ctx)).fontFamily);
+        expect(tester.widget<Text>(replyText).style!.fontFamily, s.readingTextStyle(AppType.chatBody(tester.element(replyText))).fontFamily);
         expect(_userDec(tester, userScope).color, DshSurfaces.of(tester.element(replyText)).userBubble);
         await _capture(tester, shot, 'private-paper-$brightness-chat');
       }
