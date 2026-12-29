@@ -40,6 +40,7 @@ import '../../state/attachments.dart';
 import '../../state/artifacts.dart';
 import '../chat/widgets/artifact_card.dart';
 import 'muse_deliverables.dart';
+import 'muse_admission.dart';
 import '../chat/widgets/attachments.dart';
 import '../speech/voice_call_page.dart';
 import 'muse_plus.dart';
@@ -54,6 +55,7 @@ import 'muse_models.dart';
 import 'muse_progress.dart';
 import 'muse_tasks.dart';
 import 'muse_browser_inline.dart';
+import 'browser_viewer.dart' show BrowserState;
 import 'surface_link.dart';
 import 'muse_receipt_projection.dart';
 import 'muse_read_receipt.dart';
@@ -325,6 +327,28 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     return true;
   }
   bool _browserOpening = false;
+  Object? _nativeDeliveryProjectionKey;
+  Map<String,List<MuseDeliveryGroup>> _nativeDeliveryProjection = const {};
+  Map<int,List<String>> _nativeAdmissionProjection = const {};
+  void _refreshNativeDeliveryProjection(ChatState? chatState,List<String> ids,List<(bool,String)> display) {
+    final id = _chatSessionId;
+    if (!_control || id == null || chatState == null || _mainUnavailable || _previewMain) {
+      _nativeDeliveryProjectionKey = null;
+      _nativeDeliveryProjection = const {}; _nativeAdmissionProjection = const {};
+      return;
+    }
+    final events = ref.read(chatProvider(id).notifier).events;
+    final direct = ref.watch(sessionArtifactsProvider(id));
+    final k = (widget.hostKey,id,events,events.epoch,events.newestSeq,
+      ids.length,ids.firstOrNull,ids.lastOrNull,_controlPresentationRevision,
+      direct.map((d)=>(d.turn,d.endSeq,d.files.length)).join('|'));
+    if (k == _nativeDeliveryProjectionKey) return;
+    _nativeDeliveryProjectionKey = k;
+    _nativeDeliveryProjection = museDeliveryGroups(chatId:id,items:chatState.items,turns:chatState.turns,
+      direct:direct,tasks:_controlTasks.values,visible:ids.toSet(),events:events);
+    _nativeAdmissionProjection = museAdmissionReplies(chatId:id,ids:ids,rows:display,
+      events:events,tasks:_controlTasks.values);
+  }
   final _pendingSends = <_QueuedSend>[];
   List<MuseUnconfirmedSend> _sendJournalRows = const [];
   String? _sendJournalSession;
@@ -2396,12 +2420,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
     }
     final outputs = surfaceReplies(_chatSessionId, _controlTasks.values, chatState?.items ?? const []);
-    final deliveryGroups = _control && _chatSessionId != null && chatState != null && !_mainUnavailable && !_previewMain
-      ? museDeliveryGroups(chatId: _chatSessionId!, items: chatState.items, turns: chatState.turns,
-        direct: ref.watch(sessionArtifactsProvider(_chatSessionId!)),
-        tasks: _controlTasks.values, visible: ids.toSet(),
-        events: ref.read(chatProvider(_chatSessionId!).notifier).events)
-      : const <String,List<MuseDeliveryGroup>>{};
+    _refreshNativeDeliveryProjection(chatState, ids, display);
+    final deliveryGroups = _nativeDeliveryProjection;
+    final admissions = _nativeAdmissionProjection;
     final visibleMessageKeys = {
       for (var index = 0; index < display.length; index++)
         if (!receipts.containsKey(index)) (_chatSessionId, chatState == null ? 'local:$index' : ids[index]),
@@ -2841,6 +2862,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                   if (outputs[ids[i - 1]] case final task?)
                                     for (final proof in task.surfaces)
                                       SurfaceLink(task: task, proof: proof, hostKey: widget.hostKey),
+                                if (i > 0 && admissions.containsKey(i-1))
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                    child: Align(alignment: Alignment.centerLeft,
+                                      child: Text(admissions[i-1]!.toSet().join('\n'),
+                                        style: Theme.of(context).textTheme.bodyMedium)),
+                                  ),
                                 if (i > 0 && i <= ids.length)
                                   for (final delivery in deliveryGroups[ids[i-1]] ?? const <MuseDeliveryGroup>[])
                                     ArtifactCard(key: ValueKey((widget.hostKey,delivery.session,delivery.task,delivery.group.endSeq)),
