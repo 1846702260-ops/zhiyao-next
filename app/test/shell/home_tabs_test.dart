@@ -132,7 +132,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(page).hitTestable(), findsOneWidget);
       expect(tester.getRect(key('home-$tab-menu')),left);
-      expect(tester.getRect(key('home-$tab-refresh')),right);
+      // The growth settings action occupies the rightmost header slot in
+      // B25; refresh is immediately beside it, with the same touch geometry.
+      final settings = key('home-$tab-growth-settings');
+      final refresh = key('home-$tab-refresh');
+      expect(settings.hitTestable(), findsOneWidget);
+      expect(refresh.hitTestable(), findsOneWidget);
+      expect(tester.getRect(settings), right);
+      expect(tester.getRect(refresh), right.translate(-right.width, 0));
       expect(find.byType(MuseChat).hitTestable(), findsNothing);
     }
     await tester.tap(key('home-bottom-companion'));

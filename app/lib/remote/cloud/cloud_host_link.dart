@@ -27,7 +27,14 @@ typedef CloudClientConnector = Future<DshClient> Function({
 });
 
 Future<DshClient> _defaultConnector({required Uri baseUri, required String token, required String hostHeader}) =>
-    DshClient.connect(baseUri: baseUri, token: token, hostHeader: hostHeader);
+    DshClient.connect(
+      baseUri: baseUri,
+      token: token,
+      hostHeader: hostHeader,
+      // Direct HTTP (including tunnel-forwarded SSH) uses the existing
+      // bounded worker for list IO/JSON/DTOs, not the UI isolate.
+      backgroundLists: true,
+    );
 
 /// 读取该云主机的一次性启动令牌（从 SecretStore）。
 typedef CloudTokenLoader = Future<String?> Function();

@@ -117,9 +117,12 @@ class _AppPageState extends State<AppPage> {
   static const _maxHeaderHeight = 400.0;
   final _controller = ScrollController();
 
-  /// Scroll offset; the header fade, the bar title and the top fade all follow
-  /// it continuously (no threshold flips).
-  final _offset = ValueNotifier(0.0);
+  /// Each chrome region only listens to its own visual output, not to raw
+  /// scroll offset. After a fade reaches its endpoint, fast scrolling should
+  /// not keep rebuilding an opacity/transform whose values haven't changed.
+  final _headerMotion = ValueNotifier((opacity: 1.0, scale: 1.0));
+  final _veilOpacity = ValueNotifier(0.0);
+  final _barOpacity = ValueNotifier(0.0);
 
   /// The large title or hero, measured so the hand-off to the bar title lands
   /// when the headline is actually under the bar.
@@ -128,10 +131,8 @@ class _AppPageState extends State<AppPage> {
   @override
   void initState() {
     super.initState();
-    // Beyond the tallest header, all three fades have reached their endpoints.
-    _controller.addListener(() {
-      _offset.value = _controller.hasClients ? math.min(_controller.offset, _maxHeaderHeight) : 0.0;
-    });
+    _controller.addListener(_updateChrome);
+    _updateChrome();
     // Opened for one row (a search result, a row link): bring it into view.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(seekSpot(context, _controller));
@@ -141,7 +142,9 @@ class _AppPageState extends State<AppPage> {
   @override
   void dispose() {
     _controller.dispose();
-    _offset.dispose();
+    _headerMotion.dispose();
+    _veilOpacity.dispose();
+    _barOpacity.dispose();
     super.dispose();
   }
 
@@ -153,6 +156,19 @@ class _AppPageState extends State<AppPage> {
   void _measureHeader() {
     final box = _headerKey.currentContext?.findRenderObject();
     if (box is RenderBox && box.hasSize) _headerHeight = box.size.height.clamp(40.0, _maxHeaderHeight);
+    // A late hero measurement/changed text scale also changes the fade
+    // curve at a stationary scroll offset.
+    _updateChrome();
+  }
+
+  void _updateChrome() {
+    final offset = _controller.hasClients ? math.min(_controller.offset, _maxHeaderHeight) : 0.0;
+    _headerMotion.value = (
+      opacity: _headerOpacity(offset),
+      scale: 1 + (-offset / 900).clamp(0.0, 0.1),
+    );
+    _veilOpacity.value = (offset / 24).clamp(0.0, 1.0);
+    _barOpacity.value = _barTitle(offset);
   }
 
   /// Header opacity: gone once ~60% of it has slid under the bar.
@@ -214,18 +230,18 @@ class _AppPageState extends State<AppPage> {
                 SliverPadding(
                   padding: side,
                   sliver: SliverToBoxAdapter(
-                    child: ValueListenableBuilder<double>(
-                      valueListenable: _offset,
+                    child: ValueListenableBuilder<({double opacity, double scale})>(
+                      valueListenable: _headerMotion,
                       // Pulled past the top (only the fluid tier's lists go there), the
                       // headline swells a little with the pull. Faded out, its
                       // animations (the engine's status ring) hold still.
-                      builder: (context, offset, child) => Opacity(
-                        opacity: _headerOpacity(offset),
+                      builder: (context, motion, child) => Opacity(
+                        opacity: motion.opacity,
                         alwaysIncludeSemantics: true,
                         child: TickerMode(
-                          enabled: _headerOpacity(offset) > 0,
+                          enabled: motion.opacity > 0,
                           child: Transform.scale(
-                            scale: 1 + (-offset / 900).clamp(0.0, 0.1),
+                            scale: motion.scale,
                             alignment: AlignmentDirectional.topStart,
                             child: child,
                           ),
@@ -246,10 +262,10 @@ class _AppPageState extends State<AppPage> {
             // The veil paints the page's own backdrop, so it spans the page.
             bottom: widget.solidBar && customBackdrop == null ? 0 : null,
             child: ValueListenableBuilder<double>(
-              valueListenable: _offset,
+              valueListenable: _veilOpacity,
               // Only once content is under the bar: at rest it would just
               // tint the glow.
-              builder: (context, offset, child) => Opacity(opacity: (offset / 24).clamp(0.0, 1.0), child: child),
+              builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
               child: customBackdrop != null
                   ? IgnorePointer(
                       child: SizedBox(
@@ -295,9 +311,8 @@ class _AppPageState extends State<AppPage> {
                               )),
                   ),
                   middle: ValueListenableBuilder<double>(
-                    valueListenable: _offset,
-                    builder: (context, offset, child) {
-                      final t = _barTitle(offset);
+                    valueListenable: _barOpacity,
+                    builder: (context, t, child) {
                       return Opacity(
                         opacity: t,
                         child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child),

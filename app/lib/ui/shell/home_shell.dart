@@ -231,6 +231,15 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   final _deckKey = GlobalKey();
   final _pages = GlobalKey();
 
+  // These pages take only a stable drawer callback. Reuse their widgets on
+  // unrelated Work/session or shell rebuilds; their own providers and inherited
+  // theme/metrics still notify them normally.
+  late final _growthPages = <Widget>[
+    PetStage(page: petPageChat, child: FeedPage(onOpenLeft: _openDrawer)),
+    PetStage(page: petPageChat, child: IdeasPage(onOpenLeft: _openDrawer)),
+    PetStage(page: petPageChat, child: GoalsPage(onOpenLeft: _openDrawer)),
+  ];
+
   Rect? get _deckRect {
     final box = _deckKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return null;
@@ -502,7 +511,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // Keep the phone's cross-device HiveNode mesh link alive while connected to a paired computer.
     if (!desktop) ref.listen<void>(hiveAcrossBridgeProvider, (_, _) {});
 
-    // 五页共用一份 Deck：手机与桌面都从同一组页面挂载，切页不重建。
+    // 五页共用一份 Deck：Chat/Work 常驻，成长页首次访问再挂载，之后切页保留状态。
     final headerHeight = HomeHeader.measure(context, ref);
     final barHeight = desktop ? 0.0 : HomeBottomBar.heightOf(context, glass: ref.watch(glassSkinProvider));
     final deck = HomeHeader(
@@ -514,9 +523,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
         children: [
           MuseChat(onOpenLeft: _openDrawer, onOpenRight: () => _slideOpen(_quickPanel), drawerAction: _companionAction),
           external || widget.chatBuilder != null ? chat : WorkPetStage(sessionId: sessionId, child: chat),
-          PetStage(page: petPageChat, child: FeedPage(onOpenLeft: _openDrawer)),
-          PetStage(page: petPageChat, child: IdeasPage(onOpenLeft: _openDrawer)),
-          PetStage(page: petPageChat, child: GoalsPage(onOpenLeft: _openDrawer)),
+          ..._growthPages,
         ],
       ),
     );
@@ -992,27 +999,44 @@ class _DrawerOverlay extends StatelessWidget {
   }
 }
 
-/// 五页都挂载在同一棵树上；切页只换可见页，草稿、滚动位置与运行中的回复保留。
-class _PageDeck extends StatelessWidget {
+/// Chat and Work remain mounted, including when executing out of view.
+/// Feed/Ideas/Goals are read-only until visited: avoid constructing three hidden
+/// views, their pet stages and their host reads on every cold launch. Once
+/// visited they have the original keep-alive behavior (draft, scroll, in-flight
+/// owner actions). No scheduled server activity depends on these widgets.
+class _PageDeck extends StatefulWidget {
   const _PageDeck({super.key, required this.tab, required this.children});
   final HomeTab tab;
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => IndexedStack(
-    index: tab.index,
-    sizing: StackFit.expand,
-    children: [
-      for (final (i, page) in children.indexed)
-        RepaintBoundary(
-          child: TickerMode(
-            enabled: i == tab.index,
-            child: IgnorePointer(
-              ignoring: i != tab.index,
-              child: ExcludeSemantics(excluding: i != tab.index, child: page),
+  State<_PageDeck> createState() => _PageDeckState();
+}
+
+class _PageDeckState extends State<_PageDeck> {
+  final Set<int> _visited = {HomeTab.companion.index, HomeTab.chat.index};
+
+  @override
+  Widget build(BuildContext context) {
+    _visited.add(widget.tab.index);
+    return IndexedStack(
+      index: widget.tab.index,
+      sizing: StackFit.expand,
+      children: [
+        for (final (i, page) in widget.children.indexed)
+          RepaintBoundary(
+            child: TickerMode(
+              enabled: i == widget.tab.index,
+              child: IgnorePointer(
+                ignoring: i != widget.tab.index,
+                child: ExcludeSemantics(
+                  excluding: i != widget.tab.index,
+                  child: _visited.contains(i) ? page : const SizedBox.shrink(),
+                ),
+              ),
             ),
           ),
-        ),
-    ],
-  );
+      ],
+    );
+  }
 }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/home_tabs_state.dart';
+import '../../state/hosts_state.dart';
 import 'growth_chat.dart';
 import '../../state/work_session_source_state.dart';
 import '../../state/shell_skin_state.dart';
@@ -228,7 +229,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     final l = context.l10n;
     final theme = Theme.of(context);
     final glass = ref.watch(glassSkinProvider);
-    final feedAsync = ref.watch(zyFeedProvider);
+    final feedAsync = zyLifeVisibleList(ref.watch(zyFeedProvider), ref.watch(activeHostProvider));
     final instruction = ref.watch(zyFeedInstructionProvider);
     _scheduleInstructionSync(instruction.value);
     final unavailable = feedAsync.hasError && !feedAsync.hasValue;
