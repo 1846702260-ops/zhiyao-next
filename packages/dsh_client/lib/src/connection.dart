@@ -416,6 +416,19 @@ class DshConnection {
     );
   }
 
+  /// Records one specific decision on the authenticated owner authority. Never
+  /// follows a redirect or passes the cookie / Origin to a caller-provided URL.
+  Future<DshHttpResponse> postOwnerMemoryForgetConfirmation(Map<String, String> body) {
+    if (!hasCookie || (baseUri.scheme != 'https' &&
+        !const ['127.0.0.1', '::1'].contains(baseUri.host))) {
+      throw const DshProtocolException('owner-memory/secure-connection-required');
+    }
+    return _exchange('POST', resolve('/dsh-go/v1/zy/memory-forget-confirm'),
+        body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+        headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
+        maxResponseBytes: 8192, timeout: const Duration(seconds: 12));
+  }
+
   /// Read only the authenticated same-host pointer; no redirect, bounded
   /// response and timeout. Uses the current connected HTTP carrier.
   Future<DshHttpResponse> getOwnerMainChat({String? cursor}) {

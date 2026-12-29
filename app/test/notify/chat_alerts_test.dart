@@ -97,6 +97,19 @@ void main() {
       expect(out.alerts, isEmpty);
     });
 
+    test('private forget reaches the original conversation without previews or background decision buttons', () async {
+      start(skipApproval: (_) => true);
+      source.emit(approval('forget-specific', 's1', tool: 'memos_owner_forget', reason: 'Synthetic private memory target'));
+      await settle();
+      final alert = out.alerts.single;
+      expect(alert.eventId, 'forget-specific');
+      expect(alert.canApprove, isFalse);
+      expect(alert.fullText, isNull);
+      expect(alert.petText, isNull);
+      expect(alert.text, isNot(contains('Synthetic private')));
+      expect(tracker.approvalFor('forget-specific'), isNull);
+    });
+
     test('auto-approved conversations: no approval alert, questions still alert', () async {
       start(skipApproval: (s) => s == 's1');
       source.emit(approval('e1', 's1'));

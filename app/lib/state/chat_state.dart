@@ -1213,7 +1213,7 @@ class ChatController extends Notifier<ChatState> {
   /// answered once.
   void _trackApprovals(DshEvent event) {
     switch (event) {
-      case ApprovalRequestedEvent(:final request) when _autoApprove:
+      case ApprovalRequestedEvent(:final request) when _autoApprove && !request.isOwnerMemoryForget:
         unawaited(_autoAllow(request));
       case HostRequestCancelledEvent(:final eventId) when _autoAnswered.contains(eventId):
         _autoAnswered = Set.unmodifiable({..._autoAnswered}..remove(eventId));
@@ -1224,7 +1224,7 @@ class ChatController extends Notifier<ChatState> {
 
   Future<void> _autoAllow(ApprovalRequest request) async {
     final client = _client;
-    if (client == null || _autoAnswered.contains(request.eventId)) return;
+    if (client == null || request.isOwnerMemoryForget || _autoAnswered.contains(request.eventId)) return;
     // Same-host reconnects retain the pending answer; another host retires it.
     final scope = _approvalScope;
     _autoAnswered = Set.unmodifiable({..._autoAnswered, request.eventId});
@@ -1243,6 +1243,7 @@ class ChatController extends Notifier<ChatState> {
   /// "本对话都允许": allows [request] (and anything else pending) once, then
   /// keeps allowing every new approval of this conversation.
   Future<void> allowAll(ApprovalRequest request) async {
+    if (request.isOwnerMemoryForget) return;
     setAutoApprove(true);
     await _autoAllow(request);
   }
@@ -2406,6 +2407,14 @@ class ChatController extends Notifier<ChatState> {
 
   Future<void> respond(ApprovalRequest request, ApprovalDecision decision) async {
     final scope = _approvalScope;
+    if (request.isOwnerMemoryForget) {
+      final client = _client;
+      if (client == null) throw const DshProtocolException('owner-memory/stale-or-unavailable');
+      // Only the specific approval card calls this path, never setAutoApprove.
+      return client.respondOwnerMemoryCard(request, decision, scopeCurrent: () =>
+          ref.mounted && identical(scope, _approvalScope) && identical(client, _client) &&
+          _transcript.pendingApprovals[request.eventId]?.sessionId == request.sessionId);
+    }
     try {
       await _client?.respondApproval(request, decision);
     } catch (e) {

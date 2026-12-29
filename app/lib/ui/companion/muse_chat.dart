@@ -25,6 +25,7 @@ import '../../state/notify_state.dart' show nativeChatSurfaceProvider, NativeCha
 import '../../state/settings_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../chat/composer.dart';
+import '../chat/widgets/owner_memory_approval.dart';
 import 'muse_message.dart';
 import '../theme/app_icons.dart';
 import '../common/header_action.dart';
@@ -2466,9 +2467,22 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
     }
     final showPlus = _plus && MediaQuery.viewInsetsOf(context).bottom == 0;
+    // Only a live native owner-forget waterfall can surface this card. A
+    // technical receipt, quoted message or historical event cannot create it.
+    final forgetApproval = chatState?.approvals.where((r) => r.isOwnerMemoryForget &&
+        r.sessionId == _chatSessionId && !(chatState.autoAnswered.contains(r.eventId))).firstOrNull;
     final footer = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (!_previewMain && connection != null && current(connection) &&
+            connection.client.mux.state == DshConnectionState.connected && forgetApproval != null)
+          OwnerMemoryApprovalCard(key: ValueKey((connection, forgetApproval.sessionId, forgetApproval.eventId)),
+            request: forgetApproval, onDecision: (request, decision) {
+              if (!mounted || !current(connection) || _previewMain || request.sessionId != _chatSessionId) {
+                throw const DshProtocolException('owner-memory/stale-or-unavailable');
+              }
+              return ref.read(chatProvider(request.sessionId).notifier).respond(request, decision);
+            }),
         if (liveBrowser != null && !showPlus)
           museBrowserButton(context, ref, liveBrowser, key: const ValueKey('chat-live-browser')),
         if (_savedDrafts.any(_draftBelongs) || (_sendJournalSession == _chatSessionId && _sendJournalRows.isNotEmpty))

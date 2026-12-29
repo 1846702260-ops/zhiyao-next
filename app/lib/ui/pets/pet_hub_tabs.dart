@@ -13,6 +13,7 @@ import '../../state/work_session_source_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../../feel/feel.dart';
 import '../companion/browser_viewer.dart';
+import '../chat/widgets/owner_memory_approval.dart';
 import '../companion/muse_tasks.dart';
 import '../features/schedules_page.dart';
 import '../home/feed_settings.dart';
@@ -669,6 +670,19 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     final g = generation;
     setState(() => responding = request.eventId);
     try {
+      if (request.isOwnerMemoryForget) {
+        await showModalBottomSheet<void>(context: context, useSafeArea: true, isScrollControlled: true,
+          builder: (sheet) => _HubScopeSheet(client: client, host: widget.boundHost, generation: g,
+            child: Padding(padding: const EdgeInsets.all(10), child: OwnerMemoryApprovalCard(request: request,
+              onDecision: (req, choice) async {
+                await client.respondOwnerMemoryCard(req, choice,
+                  scopeCurrent: () => sheet.mounted && current(g) && isPending(req));
+                if (sheet.mounted) Navigator.of(sheet).pop();
+                if (current(g)) notice(ht('本次决定已提交，请以宿主记录核实结果。', 'Decision sent; check the host for the final result.'));
+              }))));
+        if (current(g)) await refresh();
+        return;
+      }
       final log = await requestEvidence(request, g);
       if (!mounted || !current(g) || !isPending(request)) return;
       final evidence = hubApprovalContext(request, log);

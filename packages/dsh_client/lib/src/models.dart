@@ -1063,6 +1063,9 @@ class ApprovalRequest {
   final String sessionId;
   final String toolName;
 
+  /// This native action always needs a specific, visible owner confirmation.
+  bool get isOwnerMemoryForget => toolName == 'memos_owner_forget';
+
   /// The exact `tool/call` being decided, when the asker had one.
   final String? callId;
   final String? reason;
