@@ -33726,6 +33726,126 @@ abstract class L10n {
   /// **'引用所选'**
   String get museReplySelected;
 
+  /// No description provided for @musePreparing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在准备'**
+  String get musePreparing;
+
+  /// No description provided for @museMainCreateTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'创建唯一主聊天'**
+  String get museMainCreateTitle;
+
+  /// No description provided for @museMainBind.
+  ///
+  /// In zh, this message translates to:
+  /// **'设为主聊天'**
+  String get museMainBind;
+
+  /// No description provided for @museMainCreateConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'此宿主暂无聊天记录。新建后其他设备将恢复同一个主聊天。'**
+  String get museMainCreateConfirm;
+
+  /// No description provided for @museMainBindConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'所有设备将恢复所选聊天；原聊天及记录保持不变。'**
+  String get museMainBindConfirm;
+
+  /// No description provided for @museMainConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认'**
+  String get museMainConfirm;
+
+  /// No description provided for @museMainUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'未确认本次选择，请检查当前主聊天后重试'**
+  String get museMainUnconfirmed;
+
+  /// No description provided for @museMainUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'主聊天暂未确认，记录不会被替换'**
+  String get museMainUnavailable;
+
+  /// No description provided for @museMainRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试'**
+  String get museMainRetry;
+
+  /// No description provided for @museMainRecover.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在恢复主聊天…'**
+  String get museMainRecover;
+
+  /// No description provided for @museMainPreview.
+  ///
+  /// In zh, this message translates to:
+  /// **'历史聊天预览'**
+  String get museMainPreview;
+
+  /// No description provided for @museMainReturn.
+  ///
+  /// In zh, this message translates to:
+  /// **'返回主聊天'**
+  String get museMainReturn;
+
+  /// No description provided for @museMainMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'原主聊天暂不可用，请选择已存在的聊天'**
+  String get museMainMissing;
+
+  /// No description provided for @museMainChoose.
+  ///
+  /// In zh, this message translates to:
+  /// **'请选择唯一主聊天'**
+  String get museMainChoose;
+
+  /// No description provided for @museMainHistory.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录'**
+  String get museMainHistory;
+
+  /// No description provided for @museMainCandidates.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看并选择已有聊天'**
+  String get museMainCandidates;
+
+  /// No description provided for @museMainCreate.
+  ///
+  /// In zh, this message translates to:
+  /// **'创建主聊天'**
+  String get museMainCreate;
+
+  /// No description provided for @museJumpBottom.
+  ///
+  /// In zh, this message translates to:
+  /// **'回到底部'**
+  String get museJumpBottom;
+
+  /// No description provided for @museMainPreviousDevice.
+  ///
+  /// In zh, this message translates to:
+  /// **'本设备此前的聊天'**
+  String get museMainPreviousDevice;
+
+  /// No description provided for @museMainResumeCreate.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续上次建立主聊天'**
+  String get museMainResumeCreate;
+
   /// No description provided for @navAppearanceEffects.
   ///
   /// In zh, this message translates to:

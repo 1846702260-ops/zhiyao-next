@@ -8,7 +8,7 @@ import '../../companion/companion_reply.dart';
 import '../../state/chat_state.dart';
 import '../../l10n/l10n.dart';
 
-enum MuseReplyActivity { none, typing, processing, waitingOwner }
+enum MuseReplyActivity { none, preparing, typing, processing, waitingOwner }
 
 /// A pending local prompt may be shown immediately, but not a queued/failed
 /// prompt, a synthetic message or unrelated background Work. A running turn
@@ -26,7 +26,7 @@ MuseReplyActivity museReplyActivity(ChatState? chat, {bool stopped = false, bool
       chat.error != null) {
     return MuseReplyActivity.none;
   }
-  final pending = chat.pending.any((p) => p.sourceKind == 'user' && !p.failed && !p.queued);
+  final pending = chat.pending.any((p) => p.sourceKind == 'user' && !p.failed && !p.queued && p.mode == SendMode.now);
   if (!chat.running) return pending ? MuseReplyActivity.typing : MuseReplyActivity.none;
   final turn = chat.runningTurn;
   // The opening of older paged-out turns is not evidence of a human request.
@@ -84,7 +84,10 @@ MuseReplyActivity museReplyActivity(ChatState? chat, {bool stopped = false, bool
   if (human && (worked || spans.any((s) => s.kind == TraceKind.tool))) {
     return MuseReplyActivity.processing;
   }
-  return human ? MuseReplyActivity.typing : MuseReplyActivity.none;
+  // turn/start can precede the human echo by seconds; a concrete nonqueued
+  // human prompt already sent by this controller is sufficient provenance.
+  // Steers and background Work prompts never impersonate a reply.
+  return human || pending ? MuseReplyActivity.typing : MuseReplyActivity.none;
 }
 
 /// The protocol's missing timestamp sentinel (epoch 0) is not a message time.
@@ -155,6 +158,7 @@ class MuseReplyOutlet extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final label = switch (activity) {
       MuseReplyActivity.none => '',
+      MuseReplyActivity.preparing => context.l10n.musePreparing,
       MuseReplyActivity.typing => context.l10n.museTyping,
       MuseReplyActivity.processing => context.l10n.museProcessing,
       MuseReplyActivity.waitingOwner => context.l10n.museWaitingOwner,

@@ -19140,6 +19140,67 @@ class L10nEn extends L10n {
   String get museReplySelected => 'Reply to selection';
 
   @override
+  String get musePreparing => 'Preparing';
+
+  @override
+  String get museMainCreateTitle => 'Create the main chat';
+
+  @override
+  String get museMainBind => 'Set as main chat';
+
+  @override
+  String get museMainCreateConfirm => 'No chats exist on this host. Other devices will restore the new main chat.';
+
+  @override
+  String get museMainBindConfirm =>
+      'All devices will restore this chat. The previous chat and its history remain unchanged.';
+
+  @override
+  String get museMainConfirm => 'Confirm';
+
+  @override
+  String get museMainUnconfirmed => 'Selection not confirmed. Check the current main chat and retry.';
+
+  @override
+  String get museMainUnavailable => 'Main chat not confirmed. Your history will not be replaced.';
+
+  @override
+  String get museMainRetry => 'Retry';
+
+  @override
+  String get museMainRecover => 'Restoring main chat…';
+
+  @override
+  String get museMainPreview => 'Historical chat preview';
+
+  @override
+  String get museMainReturn => 'Return to main chat';
+
+  @override
+  String get museMainMissing => 'The original main chat is unavailable. Select an existing chat.';
+
+  @override
+  String get museMainChoose => 'Choose your main chat';
+
+  @override
+  String get museMainHistory => 'Chat history';
+
+  @override
+  String get museMainCandidates => 'View and select an existing chat';
+
+  @override
+  String get museMainCreate => 'Create main chat';
+
+  @override
+  String get museJumpBottom => 'Scroll to bottom';
+
+  @override
+  String get museMainPreviousDevice => 'Previous chat on this device';
+
+  @override
+  String get museMainResumeCreate => 'Resume main chat creation';
+
+  @override
   String get navAppearanceEffects => 'Appearance effects';
 
   @override

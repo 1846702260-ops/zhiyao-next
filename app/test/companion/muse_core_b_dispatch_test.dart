@@ -19,6 +19,7 @@ import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_app/ui/companion/muse_message.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/companion/muse_message_presentation.dart';
+import 'package:dsh_app/ui/companion/muse_main_chat_api.dart';
 import 'package:flutter/rendering.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -105,6 +106,12 @@ class _CoreBRoute extends HostModelRoute {
   Object? responseWorkCreated = true;
   bool failCapabilities = false;
   bool chatPresetAvailable = true;
+  Map<String,Object?>? mainPointer;
+  int mainReads = 0, nativeCreates = 0;
+  final mainWrites = <Map<String,Object?>>[];
+  bool mainReadFails = false;
+  bool mainConflict = false;
+
 
   ({int status, String contentType, Stream<List<int>> body}) _json(Object value, {int status = 200}) => (
     status: status,
@@ -135,6 +142,7 @@ class _CoreBRoute extends HostModelRoute {
         }));
       }
       if (name == 'session/create') {
+        nativeCreates++;
         final request = args['request'] as Map?;
         return _json(ok({'sessionId': _chatSession, 'agentPreset': request?['agentPreset']}));
       }
@@ -150,6 +158,25 @@ class _CoreBRoute extends HostModelRoute {
     if (method == 'GET' && uri.path == '/dsh-go/v1/capabilities') {
       if (failCapabilities) return _json({'error': 'unavailable'}, status: 500);
       return _json({'v': 1, 'bridge': '0.4.0', 'capabilities': capabilities});
+    }
+    if (uri.path == museMainChatRoute && mainPointer != null) {
+      if (method == 'GET') {
+        mainReads++;
+        if (mainReadFails) return _json({'error':{'code':'offline'}}, status:503);
+        return _json({'v':1,'ok':true,'mainChat':mainPointer});
+      }
+      if (method == 'POST') {
+        final request = Map<String,Object?>.from(body ?? {});
+        mainWrites.add(request);
+        if (mainConflict || request['expectedRevision'] != mainPointer!['revision']) {
+          mainConflict = false;
+          return _json({'v':1,'ok':false,'error':{'code':'revision-conflict'}},status:409);
+        }
+        if (request['confirm'] != true) return _json({'error':{'code':'confirmation-required'}},status:400);
+        mainPointer = {...mainPointer!, 'revision':(mainPointer!['revision'] as int)+1,
+          'status':'bound', 'sessionId':request['sessionId'] ?? _chatSession};
+        return _json({'v':1,'ok':true,'mainChat':mainPointer});
+      }
     }
     if (method == 'POST' && uri.path == '/dsh-go/v1/muse/tasks') {
       final request = Map<String, dynamic>.from(body ?? const {});
@@ -187,7 +214,9 @@ Future<void> _open(
   ValueNotifier<(CompanionDrawerAction, int)> action,
   {Map<String, FakeChatController>? chats, GlobalKey? capture, Brightness brightness = Brightness.light}
 ) async {
-  final client = DshClient(hostModelConnection(route));
+  final client = DshClient(route.mainPointer == null ? hostModelConnection(route) :
+      hostModelConnectionAs(route, Uri.parse('http://127.0.0.1:9'),
+        cookie: const DshCookie(name:'dsh-auth-test',value:'synthetic',authority:'127.0.0.1:9')));
   addTearDown(client.close);
   await tester.pumpWidget(
     RepaintBoundary(key: capture, child: testApp(
@@ -373,6 +402,160 @@ void main() {
     await tester.pump(const Duration(seconds:1));
   });
 
+  Map<String,Object?> pointer({String status = 'bound', String? id = _chatSession, List<Map<String,Object?>>? candidates}) =>
+    {'scopeId':'synthetic-owner','revision':1,'status':status,'sessionId':id,
+      'candidates':candidates ?? [
+        {'sessionId':_chatSession,'title':'本机正式聊天','updatedAt':1792700000000,'blank':false},
+        {'sessionId':'old-chat','title':'历史聊天','updatedAt':1792500000000,'blank':false},
+      ]};
+
+  Future<void> captureMain(WidgetTester tester, GlobalKey key, String name) async {
+    final dir=Platform.environment['MUSE_CHAT_SCREENSHOTS'];
+    if(dir==null)return;
+    final render=tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+    await tester.runAsync(() async {
+      final img=await render.toImage(pixelRatio:2);
+      final bytes=await img.toByteData(format:ui.ImageByteFormat.png);
+      Directory(dir).createSync(recursive:true);
+      File('$dir/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+      img.dispose();
+    });
+  }
+
+  testWidgets('reinstall uses owner main pointer; old Chat preview is nonmutating; explicit return preserves binding', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({});
+    final route = _CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']..mainPointer=pointer();
+    final main = FakeChatController(_chatSession,_chatState(items:[UserChatItem(seq:1,time:DateTime(2026),text:'唯一主聊天原文',images:const [],files:const [])]));
+    final previous = FakeChatController('old-chat',_chatState(items:[UserChatItem(seq:1,time:DateTime(2026),text:'历史聊天原文',images:const [],files:const [])]));
+    final action = ValueNotifier((CompanionDrawerAction.newChat,0));
+    final boundary=GlobalKey();
+    await _open(tester,route,main,action,chats:{_chatSession:main,'old-chat':previous},capture:boundary);
+    await _settle(tester);
+    final c=ProviderScope.containerOf(tester.element(find.byType(MuseChat)));
+    expect(find.text('唯一主聊天原文'),findsOneWidget);
+    expect(route.nativeCreates,0);
+    expect(route.mainWrites,isEmpty);
+    c.read(museChatOpenProvider.notifier).open(MuseChatOpenRequest(hostKey:_hostKey,chatSessionId:'old-chat'));
+    await _settle(tester);
+    expect(find.text('历史聊天原文'),findsOneWidget);
+    expect(find.text('历史聊天预览'),findsOneWidget);
+    await captureMain(tester,boundary,'chat-main-preview');
+    expect(tester.widget<Composer>(find.byType(Composer)).sessionReady,isFalse);
+    expect(route.mainWrites,isEmpty);
+    expect((await SharedPreferences.getInstance()).getString('muse.chat.session.v1.$_hostKey'),_chatSession);
+    c.read(museMainChatReturnProvider.notifier).open();
+    await _settle(tester);
+    expect(find.text('唯一主聊天原文'),findsOneWidget);
+    expect(find.text('历史聊天预览'),findsNothing);
+    expect(route.mainWrites,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('unbound owner must preview and explicitly bind; CAS conflict does not invent or replace a chat', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':'old-chat'});
+    final route = _CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']..mainPointer=pointer(status:'unbound',id:null);
+    final main = FakeChatController(_chatSession,_chatState());
+    final previous = FakeChatController('old-chat',_chatState());
+    final boundary=GlobalKey();
+    await _open(tester,route,main,ValueNotifier((CompanionDrawerAction.newChat,0)),chats:{_chatSession:main,'old-chat':previous},capture:boundary);
+    await _settle(tester);
+    expect(find.text('请选择唯一主聊天'),findsOneWidget);
+    await captureMain(tester,boundary,'chat-main-choice');
+    expect(route.mainWrites,isEmpty);
+    expect(route.nativeCreates,0);
+    expect(tester.widget<Composer>(find.byType(Composer)).sessionReady,isFalse);
+    await tester.tap(find.text('查看并选择已有聊天')); await tester.pumpAndSettle();
+    expect(find.textContaining('本设备此前的聊天'),findsOneWidget);
+    await tester.tap(find.text('历史聊天')); await _settle(tester);
+    route.mainConflict=true;
+    await tester.tap(find.text('设为主聊天')); await tester.pumpAndSettle();
+    await tester.tap(find.text('确认')); await _settle(tester);
+    expect(route.mainWrites.length,1);
+    expect(route.mainPointer!['status'],'unbound');
+    expect(route.nativeCreates,0);
+    expect(find.text('历史聊天预览'),findsOneWidget);
+    await tester.tap(find.text('设为主聊天')); await tester.pumpAndSettle();
+    await tester.tap(find.text('确认')); await _settle(tester);
+    expect(route.mainPointer!['sessionId'],'old-chat');
+    final container=ProviderScope.containerOf(tester.element(find.byType(MuseChat)));
+    expect(container.read(nativeChatSurfaceProvider)?.sessionId,'old-chat');
+    expect(route.mainWrites.length,2);
+    expect(route.nativeCreates,0);
+    expect(tester.widget<Composer>(find.byType(Composer)).sessionReady,isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('empty owner Host never auto-creates; explicit create is one request, retry and reinstall use binding', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({});
+    final route = _CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']
+      ..mainPointer=pointer(status:'unbound',id:null,candidates:[])..mainReadFails=true;
+    final sender=FakeChatController(_chatSession,_chatState());
+    final boundary=GlobalKey();
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)),capture:boundary);
+    await _settle(tester);
+    expect(find.text('主聊天暂未确认，记录不会被替换'),findsOneWidget);
+    expect(route.mainWrites,isEmpty);
+    expect(route.nativeCreates,0);
+    route.mainReadFails=false;
+    await tester.tap(find.text('重试')); await _settle(tester);
+    expect(find.text('创建主聊天'),findsOneWidget);
+    await captureMain(tester,boundary,'chat-main-create');
+    expect(route.mainWrites,isEmpty);
+    await tester.tap(find.text('创建主聊天')); await tester.pumpAndSettle();
+    await tester.tap(find.text('确认')); await _settle(tester);
+    expect(route.mainWrites.length,1);
+    expect(route.mainWrites.single['action'],'create');
+    expect(route.mainWrites.single['requestId'],isA<String>());
+    expect(route.nativeCreates,0);
+    expect(route.mainPointer!['sessionId'],_chatSession);
+    expect(tester.widget<Composer>(find.byType(Composer)).sessionReady,isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    SharedPreferences.setMockInitialValues({});
+    await _open(tester,route,FakeChatController(_chatSession,_chatState()),ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    expect(tester.widget<Composer>(find.byType(Composer)).sessionReady,isTrue);
+    expect(route.mainWrites.length,1);
+    expect(route.nativeCreates,0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Chat scroll-to-bottom taps during ballistic motion without forced follow', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route=_CoreBRoute()..capabilities=['muse-tasks','zy-control-v1'];
+    final sender=FakeChatController(_chatSession,_chatState(items:[
+      for(var i=0;i<45;i++) UserChatItem(seq:i+1,time:DateTime(2026,12,29,8).add(Duration(minutes:i)),text:'合成历史 $i · 长内容用于测试滚动与点击，真实布局非静态示意。',images:const [],files:const []),
+    ]));
+    final boundary=GlobalKey();
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)),capture:boundary);
+    await _settle(tester);
+    final chatList=find.byWidgetPredicate((w)=>w is ListView && w.reverse);
+    final controller=tester.widget<ListView>(chatList).controller!;
+    final arrow=find.byKey(const ValueKey('muse-scroll-bottom'));
+    expect(controller.offset,0);
+    await tester.fling(chatList,const Offset(0,650),1800);
+    await tester.pump(const Duration(milliseconds:100));
+    expect(controller.offset,greaterThan(96));
+    expect(controller.position.isScrollingNotifier.value,isTrue);
+    final out=Platform.environment['MUSE_CHAT_SCREENSHOTS'];
+    if(out!=null) {
+      final box=tester.renderObject<RenderRepaintBoundary>(find.byKey(boundary));
+      await tester.runAsync(() async {
+        final image=await box.toImage(pixelRatio:2);
+        final png=await image.toByteData(format:ui.ImageByteFormat.png);
+        Directory(out).createSync(recursive:true);
+        File('$out/chat-bottom-arrow.png').writeAsBytesSync(png!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+    expect(arrow.hitTestable(),findsOneWidget);
+    await tester.tap(arrow.hitTestable());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:400));
+    expect(controller.offset,closeTo(0,1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('native Muse registers restored Chat for notifications and never borrows Work id', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
@@ -553,12 +736,13 @@ void main() {
     await tester.enterText(find.byType(TextField), _goal);
     tester.widget<Composer>(find.byType(Composer)).onSend();
     await _settle(tester);
-    await tester.tap(find.byKey(const ValueKey('muse-confirm')));
-    await _settle(tester);
+    expect(find.byKey(const ValueKey('muse-confirm')),findsNothing);
+    expect(tester.widget<Composer>(find.byType(Composer)).sessionReady,isFalse);
+    expect(route.nativeCreates,0);
 
     expect(route.posts, isEmpty);
     expect(sender.sent, isEmpty);
-    expect(find.textContaining('未自动重发'), findsOneWidget);
+    expect(find.text('主聊天暂未确认，记录不会被替换'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

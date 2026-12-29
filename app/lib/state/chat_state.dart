@@ -710,7 +710,13 @@ class ChatController extends Notifier<ChatState> {
     // error. What was loaded stays until a new snapshot replaces it.
     _compaction = null;
     _commands.removeWhere((_, command) => command is CompactNotice);
-    if (client == null) return _retained(loading: false);
+    if (client == null) {
+      _transcript.connectionState = null;
+      return _retained(loading: false);
+    }
+    // Mux.states is broadcast, not replayed. A newly mounted Chat can
+    // already have a connected carrier before its first follow.
+    _transcript.connectionState = client.mux.state;
     if (client.carrier case final RemoteTunnelCarrier carrier) {
       _compaction = _RemoteCompaction(ref, carrier, sessionId, (notice) {
         _commands[notice.id] = notice;
@@ -747,6 +753,7 @@ class ChatController extends Notifier<ChatState> {
     final buildOwner = ref;
     _states = client.mux.states.listen((connection) {
       if (!buildOwner.mounted || !identical(client, _client)) return;
+      _transcript.connectionState = connection;
       if (connection != DshConnectionState.connected) {
         _markSyncing();
         _compaction?.disconnected();
@@ -833,6 +840,7 @@ class ChatController extends Notifier<ChatState> {
     conversationContinuation: null,
     hasMoreHistory: _transcript.hasMoreHistory,
     loading: loading,
+    connection: _transcript.connectionState,
     syncing: true,
     commands: _commandList(),
     model: _model,

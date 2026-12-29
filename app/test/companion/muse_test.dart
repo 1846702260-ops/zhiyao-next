@@ -384,12 +384,16 @@ void main() {
     Future<ChatHarness> open(String session, ChatState state) async {
       await tester.pumpWidget(const SizedBox.shrink());
       final h = ChatHarness(session: session, states: {session: state});
+      // This is a legacy Host test; its capability endpoint explicitly returns 404.
+      // The generic no-network harness cannot prove that a main pointer is absent.
+      final client = DshClient(hostModelConnection(_LegacyRoute()));
+      addTearDown(client.close);
       await tester.pumpWidget(
         testApp(
           Scaffold(
             body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action),
           ),
-          overrides: h.overrides,
+          overrides: [activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client:client,isLocal:true))), ...h.overrides.skip(1)],
         ),
       );
       await pumpFrames(tester);

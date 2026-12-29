@@ -18289,6 +18289,66 @@ class L10nZh extends L10n {
   String get museReplySelected => '引用所选';
 
   @override
+  String get musePreparing => '正在准备';
+
+  @override
+  String get museMainCreateTitle => '创建唯一主聊天';
+
+  @override
+  String get museMainBind => '设为主聊天';
+
+  @override
+  String get museMainCreateConfirm => '此宿主暂无聊天记录。新建后其他设备将恢复同一个主聊天。';
+
+  @override
+  String get museMainBindConfirm => '所有设备将恢复所选聊天；原聊天及记录保持不变。';
+
+  @override
+  String get museMainConfirm => '确认';
+
+  @override
+  String get museMainUnconfirmed => '未确认本次选择，请检查当前主聊天后重试';
+
+  @override
+  String get museMainUnavailable => '主聊天暂未确认，记录不会被替换';
+
+  @override
+  String get museMainRetry => '重试';
+
+  @override
+  String get museMainRecover => '正在恢复主聊天…';
+
+  @override
+  String get museMainPreview => '历史聊天预览';
+
+  @override
+  String get museMainReturn => '返回主聊天';
+
+  @override
+  String get museMainMissing => '原主聊天暂不可用，请选择已存在的聊天';
+
+  @override
+  String get museMainChoose => '请选择唯一主聊天';
+
+  @override
+  String get museMainHistory => '聊天记录';
+
+  @override
+  String get museMainCandidates => '查看并选择已有聊天';
+
+  @override
+  String get museMainCreate => '创建主聊天';
+
+  @override
+  String get museJumpBottom => '回到底部';
+
+  @override
+  String get museMainPreviousDevice => '本设备此前的聊天';
+
+  @override
+  String get museMainResumeCreate => '继续上次建立主聊天';
+
+  @override
   String get navAppearanceEffects => '外观效果';
 
   @override
