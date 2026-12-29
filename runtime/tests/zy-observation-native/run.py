@@ -193,7 +193,7 @@ logging:
     overlay=root/'overlay.yml'
     text=overlay.read_text().replace('        appExecHosts: true','        appExecHosts: true\n        legacyCompanionMemory: false')
     shared=(bridge/'cordis.patch.yml').read_text().split('    # --- shared rows ---\n')[1]
-    shared=shared.replace('name: dsh-go-bridge/companion/full-context',f'name: {bridge}/lib/companion/full-context.js')
+    shared=shared.replace('name: dsh-go-bridge/companion/full-context',f'name: {bridge}/lib/companion/full-context.js').replace('name: dsh-go-bridge/companion/live-persona',f'name: {bridge}/lib/companion/live-persona.js')
     # The combined fixture also enables the exact native control overlay and a
     # strictly loopback-only approved synthetic model route; no real API calls.
     if a.growth_control:

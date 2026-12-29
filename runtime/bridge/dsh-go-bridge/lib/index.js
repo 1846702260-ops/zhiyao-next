@@ -63,6 +63,9 @@ import { createWorkspaceDeliverableReader } from './zy-life/deliverable-reader.j
 import { createHostModelInspector } from './zy-life/model-adapter.js';
 import { createMuseWorkAdapter } from './zy-life/work-adapter.js';
 import { activePersona } from '../persona/loader.js';
+import { createPersonaProfile } from '../persona/profile.js';
+import { ownerIdentityRoute } from '../persona/routes.js';
+import { includePersonaGrowth } from '../persona/growth-tool.js';
 
 export const name = "dsh-go-bridge";
 
@@ -383,9 +386,10 @@ export function apply(ctx, config) {
   // One versioned persona for Chat and Work. It is configuration only: owner
   // authentication, tools and approvals remain DSH's permission flow, and
   // preferences/experiences remain the MemOS plugin's single memory store.
-  let persona;
+  let persona,personaProfile;
   try {
     persona = activePersona();
+    personaProfile=createPersonaProfile({baseline:persona});
     if (persona.fallback) {
       ctx.logger?.warn?.(`dsh-go-bridge: persona ${persona.requested} unavailable; using baseline ${persona.id}: ${persona.fallbackReason}`);
     }
@@ -393,15 +397,12 @@ export function apply(ctx, config) {
     ctx.logger?.error?.(`dsh-go-bridge: persona registry cannot be loaded: ${error?.message ?? error}`);
   }
   if (persona) {
-    ctx.provide("dshGoPersona", Object.freeze({
-      id: persona.id,
-      version: persona.version,
-      name: persona.name,
-      identity: persona.identity,
-      chatPrefix: persona.chatPrefix,
-      nativeChatPrefix: persona.nativeChatPrefix,
-      responsibilities: persona.responsibilities,
-    }));
+    const effective=()=>personaProfile.effective();
+    // Existing dsh-persona YAML still has one native prefix; refresh that
+    // exact named section every admitted assembly, including permanent Chat.
+    const live=Object.fromEntries(['id','version','name','identity','chatPrefix','nativeChatPrefix','responsibilities'].map(key=>[key,null]));
+    for(const key of Object.keys(live))Object.defineProperty(live,key,{enumerable:true,get:()=>effective()[key]});
+    ctx.provide("dshGoPersona", Object.freeze(live));
     // Work is the DSH standard agent in this profile. The Chat preset keeps
     // its complete own persona from the same registry; companion-full keeps
     // its app-supplied profile persona. Sharing identity must not widen tools.
@@ -422,7 +423,8 @@ export function apply(ctx, config) {
             if (!agent) return "";
             const preset = ctx.get("agentPresets")?.presetForSession?.(agent.session);
             if (typeof preset !== "string" || !identityPresets.has(preset)) return "";
-            return preset === "standard" ? persona.nativeWorkIdentity : persona.identity;
+            const livePersona=effective();
+            return preset === "standard" ? livePersona.nativeWorkIdentity : livePersona.identity;
           },
         }), "dsh-go-bridge: shared identity");
       });
@@ -547,6 +549,7 @@ export function apply(ctx, config) {
   const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name) });
   const growthAuthority=mountGrowthFeedbackContext(ctx,()=>currentTasks?.ownerGrowthFeedback);
   ctx.inject(['tools'],scope=>includeChatGrowth(scope,()=>growthAuthority,()=>currentTasks?.ownerGrowthOperation));
+  if(personaProfile)ctx.inject(['tools'],scope=>includePersonaGrowth(scope,personaProfile,()=>growthAuthority));
   ctx.provide('zyControl', control);
   ctx.inject(['tools'],scope=>includeChatControl(scope));
   ctx.inject(['tools'],scope=>includeNativePublicTools(scope,{isPreparation:preparationCwd,isManagedWork:async(agent,ids)=>{
@@ -734,7 +737,15 @@ export function apply(ctx, config) {
       ideaGenerator: createIdeaEngine({
         webCtx,
         memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+        personaGrowthEvidence:async()=>{
+          if(!personaProfile?.snapshot()?.growth.enabled||ownerSettings.blocked('memory-search'))return [];
+          return (await webCtx.get('zyCuratedMemory')?.list({limit:3}))?.entries??[];
+        },
       }),
+      personaGrowthCommit:async proposal=>{
+        if(!personaProfile?.snapshot()?.growth.enabled||ownerSettings.blocked('memory-search'))return;
+        await personaProfile.propose(proposal,webCtx.get('zyCuratedMemory'));
+      },
       signalProbe: createIdeaSignalProbe({
         home: process.env.DSH_HOME?.trim() || undefined,
         memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
@@ -920,6 +931,9 @@ export function apply(ctx, config) {
       const url = new URL(req.url ?? "/", "http://dsh-go.invalid");
       const path = url.pathname;
       if(path==='/dsh-go/v1/owner-budget')return ownerBudgetRoute({webCtx,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',send,readBody});
+      if (path === '/dsh-go/v1/zy/persona'||path === '/dsh-go/v1/zy/memory') {
+        return ownerIdentityRoute({path,url,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',profile:personaProfile,ownerPolicy:ownerSettings,getMemory:()=>webCtx.get('zyCuratedMemory'),send,readBody});
+      }
       if (path === '/dsh-go/v1/owner-policy') {
         res.setHeader('Cache-Control','no-store');
         if (requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner') return send(res,403,{error:'denied'});

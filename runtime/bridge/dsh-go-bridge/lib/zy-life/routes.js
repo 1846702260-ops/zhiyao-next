@@ -189,7 +189,7 @@ export function createZyLifeRoutes(webCtx, deps) {
       }:null;
       svc = createZyLife({
         store, now, generator, ideaGenerator: deps.ideaGenerator ?? null, ideaCapabilities: deps.ideaCapabilities ?? null,
-        signalProbe: deps.signalProbe ?? null,
+        signalProbe: deps.signalProbe ?? null, personaGrowthCommit:deps.personaGrowthCommit??null,
         workAdapter, isForegroundBusy, chatValidator, modelInspector: deps.modelInspector ?? null, contextLoader: deps.contextLoader ?? null,
         goalPlanner: deps.goalPlanner ?? null, goalVerifier: deps.goalVerifier ?? null,
         goalPolicy: deps.goalPolicy ?? null, deliverableReader: deps.deliverableReader ?? null,

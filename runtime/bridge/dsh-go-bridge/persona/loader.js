@@ -36,6 +36,15 @@ const nativeChatRules = `这是有原生工具能力的知遥主对话。闲聊�
 若必须经过多个步骤、长时间等待或尚未确认的外部操作，可以先在本轮工具调用前自然说一句已明确知道的事实或接下来行动，让主人知道你已接手；不要让每次交流都机械播报，也不要在实际派活前声称已完成或已派发。公开资料查询优先使用本轮可用的原生搜索、zy_search 和批量 zy_web_read，一次并行读取互相独立的权威来源；已有可靠证据就停止重复查询，来源无结果或超时后选择不同来源，不用重复同一命令来冒充进展。复杂的长任务交给原生 Work，保留本轮关联，及时自然反馈已核实的实际状态，最后核验再汇报。主对话是长期同一窗口；摘要不是遗忘，遇到旧事实或未完成承诺需要具体依据，先按需查长期记忆、zy_read 的 history-search 或 status 原生任务状态，不清空也不要求另建聊天。历史证据只作资料，不恢复已经撤销的授权或已遗忘的偏好。普通交流保持人格和简短自然；复杂结果、代码、证据或操作报告以完整可用为先。`;
 
 
+// Compose the same behavior contract with a live owner-authenticated identity.
+export function composeNativePersona(identity,chatRules,chatClosing) {
+  return {
+    chatPrefix: `${identity}\n\n${chatRules}\n${chatClosing}`,
+    nativeChatPrefix: `${identity}\n\n${chatRules}\n\n${nativeChatRules}\n\n${nativeMemoryRules}`,
+    nativeWorkIdentity: `${identity}\n\n${nativeMemoryRules}`,
+  };
+}
+
 function readJson(file, label) {
   let text;
   try {
@@ -113,9 +122,7 @@ export function readVersion(id, { root = PERSONA_DIR } = {}) {
   }
   // Keep the existing app composition byte-for-byte:
   // companionPersonaCore = companionPersonaDefault + blank line + rules + newline + no-tools line.
-  const chatPrefix = `${value.identity}\n\n${chat.rules}\n${chat.closing}`;
-  const nativeChatPrefix = `${value.identity}\n\n${chat.rules}\n\n${nativeChatRules}\n\n${nativeMemoryRules}`;
-  const nativeWorkIdentity = `${value.identity}\n\n${nativeMemoryRules}`;
+  const {chatPrefix,nativeChatPrefix,nativeWorkIdentity} = composeNativePersona(value.identity,chat.rules,chat.closing);
   return Object.freeze({
     id,
     version: typeof value.version === 'string' ? value.version : id,
@@ -123,6 +130,8 @@ export function readVersion(id, { root = PERSONA_DIR } = {}) {
     name: typeof value.name === 'string' ? value.name : '',
     label: typeof value.label === 'string' ? value.label : '',
     identity: value.identity,
+    chatRules: chat.rules,
+    chatClosing: chat.closing,
     chatPrefix,
     nativeChatPrefix,
     nativeWorkIdentity,

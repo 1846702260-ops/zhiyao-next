@@ -1,0 +1,30 @@
+{
+  "runtimeFiles": [
+    {
+      "path": "dist/core/pipeline/owner-memory.js",
+      "beforeSha256": "8f6a5f36f6ef98ea58bbf58b96afe62de6e6a79b86c3ecb7c8c1303b5dc1cb48",
+      "afterSha256": "d4402d8fc9241fbfd09c7270579f4d6a4a36ee3e33b848ebfb525545daaf8e63"
+    },
+    {
+      "path": "dist/core/storage/repos/traces.js",
+      "beforeSha256": "eaac565bb698f89c454947bb0ea366afdd917a12f52fd05f920c7eba3a7de7b9",
+      "afterSha256": "c6af9c8066468a4529c95d3fa3dc94ce5989f4889db8aec2ca435f11efa4611b"
+    },
+    {
+      "path": "dist/core/pipeline/memory-core.js",
+      "beforeSha256": "643314c45e087dde343dad739f81086085babb3cc4c695c86222322517fde6cd",
+      "afterSha256": "b102d380747844c7145b6e93173de10bd155cbc48ca805a148ae96a66353aecf"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/index.js",
+      "beforeSha256": "4fa586174d619f33893745b3a305e2eb0052d05be1b2a234c63318b658b4fa5a",
+      "afterSha256": "a3332c514b6d358ac1489ef690f16ca80a30d633822c9d23b2408f4a0c0cd9bb"
+    },
+    {
+      "path": "dist/core/capture/summarizer.js",
+      "beforeSha256": "075fcb8d5bff133e5d60834d643ade6de6028cb31a9c2f31a5770b4a38369b57",
+      "afterSha256": "92939ff4dc6591906a958a5d1ba720242d63883498ad5c29b7cbae6ac7e8c059"
+    }
+  ],
+  "description": "Native owner-selected memory projection and CAS editing; continue active-owner-memory stage"
+}

@@ -197,7 +197,7 @@ logging:
     overlay=root/'overlay.yml'
     text=overlay.read_text().replace('        appExecHosts: true','        appExecHosts: true\n        legacyCompanionMemory: false')
     shared=(bridge/'cordis.patch.yml').read_text().split('    # --- shared rows ---\n')[1]
-    shared=shared.replace('name: dsh-go-bridge/companion/full-context',f'name: {bridge}/lib/companion/full-context.js')
+    shared=shared.replace('name: dsh-go-bridge/companion/full-context',f'name: {bridge}/lib/companion/full-context.js').replace('name: dsh-go-bridge/companion/live-persona',f'name: {bridge}/lib/companion/live-persona.js')
     overlay.write_text(text+shared)
     main=launch([a.node,fixtures/'hostllm-mock-server.mjs',f'--port={mport}',f'--out={root}/main.jsonl','--watch-tokens=青蓝色,赤红色'],'mock-main.log')
     aux=launch([a.node,fixtures/'fullmode-mock-llm.mjs',f'--port={aport}',f'--out={root}/aux.jsonl','--expected-key=synthetic-aux-fixture'],'mock-aux.log')

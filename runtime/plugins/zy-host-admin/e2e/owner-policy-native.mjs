@@ -18,7 +18,7 @@ const patch = await readFile(join(bridgeDir, 'cordis.patch.yml'), 'utf8');
 const [, raw] = patch.split('    # --- shared rows ---\n');
 assert(raw, 'shared rows missing');
 const { controlOverlay } = await import(join(bridgeDir, 'lib/companion/control-overlay.js'));
-const shared = controlOverlay(raw.replace('name: dsh-go-bridge/companion/full-context', 'name: ' + join(bridgeDir, 'lib/companion/full-context.js')), bridgeDir);
+const shared = controlOverlay(raw.replace('name: dsh-go-bridge/companion/full-context', 'name: ' + join(bridgeDir, 'lib/companion/full-context.js')).replace('name: dsh-go-bridge/companion/live-persona', 'name: ' + join(bridgeDir, 'lib/companion/live-persona.js')), bridgeDir);
 const overlay = join(root, 'overlay.yml');
 await writeFile(overlay, `- insert:
     - id: dsh-go-bridge

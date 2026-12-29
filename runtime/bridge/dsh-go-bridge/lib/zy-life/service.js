@@ -469,7 +469,7 @@ function withInstruction(view, instruction) {
  * @param {object|null} [opts.workAdapter]
  * @param {() => boolean} [opts.isForegroundBusy]
  */
-export function createZyLife({ store, now = Date.now, generator = null, ideaGenerator = null, ideaCapabilities = null, signalProbe = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null, modelInspector = null, chatValidator = null, goalPlanner = null, goalPolicy = null, deliverableReader = null, goalVerifier = null, preparationSourceVerifier = null, preparationPolicy = null, isPreparationBusy = null } = {}) {
+export function createZyLife({ store, now = Date.now, generator = null, ideaGenerator = null, ideaCapabilities = null, signalProbe = null, workAdapter = null, isForegroundBusy = null, dshHome = process.env.DSH_HOME || null, contextLoader = null, modelInspector = null, chatValidator = null, goalPlanner = null, goalPolicy = null, deliverableReader = null, goalVerifier = null, preparationSourceVerifier = null, preparationPolicy = null, isPreparationBusy = null, personaGrowthCommit = null } = {}) {
   if (!store) throw new Error('createZyLife requires a store');
   const ideasRefreshMinutes = (schedule) => {
     const n = Number(schedule?.ideas?.refreshMinutes);
@@ -2123,7 +2123,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       usageNote = 'unknown usage after failure; conservative reserved upper bound applied';
     }
 
-    return store.mutate((doc) => {
+    const settled=await store.mutate((doc) => {
       const run = doc.runs.find((r) => r.id === pre.run.id);
       if (!run) notFound('运行记录丢失');
       if (run.status !== 'running') {
@@ -2399,6 +2399,16 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (doc.activeRun?.runId === run.id) doc.activeRun = null;
       return { run: copy(run), ideas: [...created, ...updatedIdeas].map(ideaView), updatedIdeas: updatedIdeas.map((i) => i.id) };
     });
+    // Only a real settled success may commit a suggestion; verify its exact
+    // native memory revision again. Cancelling/stopping never triggers it.
+    if(trigger==='schedule'&&settled.run?.result==='ok'&&!controller.signal.aborted&&produced?.personaGrowth&&typeof personaGrowthCommit==='function'){
+      try{
+        const latest=await store.read();
+        if(!latest.schedule?.emergencyStopped&&latest.schedule?.ideas?.enabled===true)
+          await personaGrowthCommit(produced.personaGrowth);
+      }catch{/* Growth is optional; never retry a paid generation. */}
+    }
+    return settled;
   }
 
   async function feedbackIdea(id, { action, scope, reason, chatSessionId, expectedVersion, requestId } = {}) {

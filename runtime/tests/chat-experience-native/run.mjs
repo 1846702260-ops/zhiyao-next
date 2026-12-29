@@ -37,7 +37,7 @@ const patch=join(root,'overlay.yml');
 async function selectBridge(bridgeDir){
  const patchText=await readFile(join(bridgeDir,'cordis.patch.yml'),'utf8');
  let shared=patchText.split('    # --- shared rows ---\n')[1];
- shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+join(bridgeDir,'lib/companion/full-context.js'));
+ shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+join(bridgeDir,'lib/companion/full-context.js')).replace('name: dsh-go-bridge/companion/live-persona','name: '+join(bridgeDir,'lib/companion/live-persona.js'));
  const {controlOverlay}=await import(pathToFileURL(join(bridgeDir,'lib/companion/control-overlay.js')));
  shared=controlOverlay(shared,bridgeDir)+'\n    - id: owner-test-budget\n      name: '+plugin+'\n';
  await writeFile(patch,'- id: llm-deepseek\n  config:\n    retryPolicy:\n      mode: normal\n      maxRetries: 1\n      retryableCodes: [SERVER]\n      backoff: {initialDelayMs: 20, maxDelayMs: 20, jitterRatio: 0}\n- insert:\n    - id: dsh-go-bridge\n      name: '+join(bridgeDir,'lib/index.js')+'\n      config:\n        appExecHosts: true\n'+shared);
