@@ -37,8 +37,13 @@ class BrowserState {
     this.domain,
     this.shareUrl,
     this.previewAvailable = false,
+    this.presentationIntent,
+    this.retainUntil,
+    this.frameAcked = false,
   });
-  final bool readOnly, manual, previewAvailable;
+  final bool readOnly, manual, previewAvailable, frameAcked;
+  final String? presentationIntent;
+  final int? retainUntil;
   final String? mode, requestedMode, modeAuthority, actionLabel, domain;
 
   /// An automatic host/agent decision is not a choice pinned by the owner.
@@ -115,6 +120,11 @@ class BrowserState {
           r'^[0-9.]+$|(^|\.)localhost$|\.(local|internal|lan|home|test|invalid)$',
           caseSensitive: false,
         ).hasMatch(share.host);
+    final presentation = raw['presentation'];
+    final intent = presentation is Map && const {'show','available'}.contains(presentation['intent'])
+        ? presentation['intent'] as String : null;
+    final retain = presentation is Map && presentation['retainUntil'] is int
+        ? presentation['retainUntil'] as int : null;
     return BrowserState(
       raw['browserId'] as String,
       task,
@@ -135,6 +145,9 @@ class BrowserState {
       actionLabel: label,
       previewAvailable: raw['previewAvailable'] == true,
       shareUrl: validShare ? share : null,
+      presentationIntent: intent,
+      retainUntil: retain,
+      frameAcked: presentation is Map && presentation['frameAcked'] == true,
     );
   }
 }
@@ -155,8 +168,11 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
   String? lease, error;
   bool busy = false, ready = false, loaded = false, keyboard = false, background = false;
   bool refreshing = false, loadingScreen = false, screenConfigured = false;
-  Timer? screenTimeout;
+  Timer? screenTimeout, firstFrameTimeout;
   int generation = 0;
+  ({String id, int epoch, int frame})? _frameTicket;
+  bool _frameAcknowledged = false;
+  bool _ackPending = false;
   final input = TextEditingController();
   Timer? timer;
   bool get human => lease != null && view.state == 'human';
@@ -203,9 +219,11 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
 
   void _drop() {
     generation++;
+    firstFrameTimeout?.cancel();
     unawaited(socket?.close());
     socket = null;
     ready = false;
+    _frameTicket = null; _frameAcknowledged = false; _ackPending = false;
     input.clear();
     keyboard = false;
   }
@@ -250,7 +268,12 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
               loaded = true;
               unawaited(_connect());
             } else if (m.message.startsWith('frame:')) {
-              if (m.message == 'frame:$generation' && socket != null && !background) setState(() => ready = true);
+              if (m.message == 'frame:$generation' && socket != null && !background) {
+                firstFrameTimeout?.cancel();
+                setState(() => ready = true);
+                final g = generation;
+                WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_ackFrame(g)));
+              }
             } else if (m.message != 'closed' && m.message.length < 100000) {
               socket?.add(base64Decode(m.message));
             }
@@ -270,6 +293,31 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
       screenTimeout?.cancel();
       loadingScreen = false;
       if (mounted) _fail(tr('观看页面加载失败，请确认客户端与宿主版本一致', 'Viewer load failed. Check host and app versions.'));
+    }
+  }
+
+  Future<void> _ackFrame(int gen) async {
+    final ticket = _frameTicket;
+    if (ticket == null || _ackPending || _frameAcknowledged || !mounted ||
+        background || gen != generation || !ready || socket == null ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _ackPending = true;
+    try {
+      final r = await widget.connection.postOwnerBrowserControl({
+        'action': 'frame_ack', 'taskId': view.task, 'browserId': view.id,
+        'epoch': ticket.epoch, 'viewGeneration': ticket.id, 'frameSeq': ticket.frame,
+      });
+      if (mounted && gen == generation && r.statusCode == 200) {
+        final body = jsonDecode(utf8.decode(r.body));
+        if (body is Map && body['ack'] == 'rendered') {
+          setState(() => _frameAcknowledged = true);
+        }
+      }
+    } catch (_) {
+      // Local drawing is independently true; a failed telemetry acknowledgement
+      // cannot be reported as an accepted server receipt.
+    } finally {
+      if (gen == generation) _ackPending = false;
     }
   }
 
@@ -357,6 +405,11 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
     try {
       final ticket = await _send('ticket');
       if (ticket['input'] != human) throw StateError('lease');
+      final viewGeneration = ticket['viewGeneration'], frame = ticket['frameSeq'];
+      if (gen == generation && viewGeneration is String && viewGeneration.isNotEmpty &&
+          viewGeneration.length <= 128 && frame is int && frame >= 0) {
+        _frameTicket = (id: viewGeneration, epoch: view.epoch, frame: frame);
+      }
       final ws = await widget.connection.connectWebSocket('$_root/live', timeout: const Duration(seconds: 10));
       if (!mounted || gen != generation) {
         await ws.close();
@@ -370,6 +423,12 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
       }
       socket = ws;
       ws.add(ticket['ticket'] as String);
+      firstFrameTimeout?.cancel();
+      firstFrameTimeout = Timer(const Duration(seconds: 15), () {
+        if (mounted && gen == generation && !ready) {
+          _fail(tr('已连接但未收到真实画面，请重试观看', 'Connected but no actual frame. Reload viewer.'));
+        }
+      });
       setState(() => busy = false);
       await for (final data in ws) {
         if (gen != generation || !mounted) return;

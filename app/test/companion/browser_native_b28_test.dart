@@ -184,6 +184,10 @@ void main() {
 
         await t.pumpWidget(const SizedBox());
         await t.pump();
+        var surface = await webkit();
+        processes.add(surface.process);
+        final expectAuto = original.browser.presentationIntent == 'show';
+        if (environment['ZY_B29_EXPECT_AUTOSHOW'] == '1') expect(expectAuto, isTrue);
         await t.pumpWidget(
           RepaintBoundary(
             key: capture,
@@ -195,17 +199,20 @@ void main() {
             ),
           ),
         );
-        await waitReal(t, () => card.evaluate().isNotEmpty, 'canonical main Chat live browser entry', seconds: 25);
-        await waitReal(t, () => decodedPreview(t) != null, 'decoded Chat browser frame');
-        expect(find.byType(MuseTaskCard), findsNothing);
-        await screenshot(t, capture, 'b28-native-chat-preview');
-        debugPrint('B28 PASS canonical main Chat real preview with no technical task card');
-
-        var surface = await webkit();
-        processes.add(surface.process);
-        await t.ensureVisible(card);
-        await t.pump();
-        await t.tap(card);
+        if (expectAuto) {
+          await waitReal(t, () => find.byType(BrowserViewer).evaluate().isNotEmpty,
+            'explicit owner show automatically opens real viewer', seconds: 25);
+          debugPrint('B29 PASS explicit owner show intent opened native viewer without tapping');
+        } else {
+          await waitReal(t, () => card.evaluate().isNotEmpty, 'canonical main Chat live browser entry', seconds: 25);
+          await waitReal(t, () => decodedPreview(t) != null, 'decoded Chat browser frame');
+          expect(find.byType(MuseTaskCard), findsNothing);
+          await screenshot(t, capture, 'b28-native-chat-preview');
+          debugPrint('B28 PASS canonical main Chat real preview with no technical task card');
+          await t.ensureVisible(card);
+          await t.pump();
+          await t.tap(card);
+        }
         Future<void> visibleFrame(String label) async {
           await waitReal(
             t,
@@ -218,7 +225,22 @@ void main() {
           );
         }
 
+        Future<void> requireCurrentFrameAck(String label) async {
+          if (environment['ZY_B29_EXPECT_ACK'] != '1') return;
+          final deadline = DateTime.now().add(const Duration(seconds: 12));
+          while (DateTime.now().isBefore(deadline)) {
+            await t.pump(const Duration(milliseconds: 100));
+            final actual = (await api.get(taskId)).browser;
+            if (actual.id == browserId && actual.frameAcked) {
+              debugPrint('B29 PASS real viewer frame acknowledged: $label epoch=${actual.epoch}');
+              return;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+          fail('No actual native frame acknowledgement: $label');
+        }
         await visibleFrame('authenticated noVNC frame');
+        await requireCurrentFrameAck('initial');
         await screenshot(t, capture, 'b28-native-viewer-initial');
         debugPrint('B28 PASS native WebKit decoded first frame in full viewer');
 
@@ -272,6 +294,7 @@ void main() {
         surface.pixels.value = null;
         await t.tap(control);
         await visibleFrame('owner takeover framebuffer');
+        await requireCurrentFrameAck('takeover');
         expect((await api.get(taskId)).browser.state, 'human');
         final keyboard = find.byKey(const ValueKey('browser-keyboard'));
         await waitReal(
@@ -318,6 +341,7 @@ void main() {
         await t.pump();
         await t.tap(card);
         await visibleFrame('reopen same actual native task');
+        await requireCurrentFrameAck('reopen');
         final before = await api.get(taskId);
         expect(before.browser.id, browserId);
         expect(before.browser.active, isTrue);

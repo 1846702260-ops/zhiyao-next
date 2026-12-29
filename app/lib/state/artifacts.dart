@@ -196,6 +196,8 @@ class Artifact {
     this.seq,
     this.bytes,
     this.snapshotImage = false,
+    this.presentedSha256,
+    this.presentedBytes,
   });
 
   /// Absolute path in the Host's filesystem (as declared when it could not
@@ -207,6 +209,9 @@ class Artifact {
   /// Chat previews keep the first successful read of this turn; workspace
   /// previews continue following the live file.
   final bool snapshotImage;
+  /// Optional native presentation proof. Used only by verified Chat deliveries.
+  final String? presentedSha256;
+  final int? presentedBytes;
 
   Artifact withImageSnapshot() => kind != ArtifactKind.image || snapshotImage
       ? this
@@ -218,6 +223,7 @@ class Artifact {
           seq: seq,
           bytes: bytes,
           snapshotImage: true,
+          presentedSha256: presentedSha256, presentedBytes: presentedBytes,
         );
 
   /// The model's description (deliverables only).

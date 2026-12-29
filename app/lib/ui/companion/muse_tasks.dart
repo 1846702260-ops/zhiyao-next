@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import 'browser_viewer.dart';
+import 'muse_deliverables.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/home_tabs_state.dart';
@@ -168,10 +169,13 @@ class MuseTaskReceipt {
 /// A validated view of one bridge task. Only fields E actually needs are kept.
 class MuseTask {
   final List<SurfaceProof> surfaces;
-  final int? surfaceReplySeq;
+  final List<MuseDeliveredFile> deliverables;
+  final int? surfaceReplySeq, deliverableReplySeq;
   const MuseTask({
     this.surfaces = const [],
+    this.deliverables = const [],
     this.surfaceReplySeq,
+    this.deliverableReplySeq,
     required this.taskId,
     required this.requestId,
     required this.chatSessionId,
@@ -275,7 +279,9 @@ class MuseTask {
     }
     return MuseTask(
       surfaces: surfaces,
+      deliverables: deliverables,
       surfaceReplySeq: surfaceReplySeq,
+      deliverableReplySeq: deliverableReplySeq,
       taskId: taskId,
       requestId: requestId,
       chatSessionId: chatSessionId,
@@ -584,7 +590,9 @@ MuseTask decodeMuseTask(Map<String, dynamic> map) {
   }
   return MuseTask(
     surfaces: SurfaceProof.verified(map['executionEvidence']),
+    deliverables: MuseDeliveredFile.parse(map['deliverables'], nativeTurn, nativeEndSeq),
     surfaceReplySeq: map['surfaceReplySeq'] as int?,
+    deliverableReplySeq: map['deliverableReplySeq'] is int ? map['deliverableReplySeq'] as int : null,
     taskId: taskId,
     requestId: requestId,
     chatSessionId: chatSessionId,

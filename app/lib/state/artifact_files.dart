@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,6 +50,7 @@ String artifactErrorText(Object error) {
     _ => '',
   };
   return switch (code) {
+    'artifact-version-changed' => '文件已改变，不能当作原交付版本打开。',
     'missing' || 'workspace-file/not-found' => appL10n.stateFileMissing,
     'no_app' => appL10n.stateFileNoApp,
     'permission' => appL10n.stateStoragePermission,
@@ -207,12 +209,13 @@ class ArtifactFiles {
     bool asked = false,
   }) async {
     if (!artifact.snapshotImage || artifact.kind != ArtifactKind.image) {
-      return _materializeCurrent(sessionId, artifact, onProgress: onProgress, maxBytes: maxBytes, asked: asked);
+      final file = await _materializeCurrent(sessionId, artifact, onProgress: onProgress, maxBytes: maxBytes, asked: asked);
+      return _checkPresentation(file, artifact);
     }
     final conn = connection;
     if (conn == null) throw const ArtifactError('offline');
     final limit = maxBytes < 20 * 1024 * 1024 ? maxBytes : 20 * 1024 * 1024;
-    return snapshots.get(
+    final file = await snapshots.get(
       host: imageSnapshotHost(conn),
       sessionId: sessionId,
       turn: artifact.turn,
@@ -250,6 +253,18 @@ class ArtifactFiles {
         return bytes.takeBytes();
       },
     );
+    return _checkPresentation(file, artifact);
+  }
+
+  Future<File> _checkPresentation(File file, Artifact artifact) async {
+    if (artifact.presentedBytes != null && await file.length() != artifact.presentedBytes) {
+      throw const ArtifactError('artifact-version-changed');
+    }
+    if (artifact.presentedSha256 != null &&
+        (await sha256.bind(file.openRead()).first).toString() != artifact.presentedSha256) {
+      throw const ArtifactError('artifact-version-changed');
+    }
+    return file;
   }
 
   Future<File> _materializeCurrent(

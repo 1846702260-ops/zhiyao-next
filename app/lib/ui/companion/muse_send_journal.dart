@@ -26,10 +26,11 @@ String museSendDigest(String text, List<DraftAttachment> attachments) => sha256
     .toString();
 
 class MuseUnconfirmedSend {
-  const MuseUnconfirmedSend({required this.id, required this.digest, required this.hasAttachments, this.feedKey});
+  const MuseUnconfirmedSend({required this.id, required this.digest, required this.hasAttachments, this.feedKey, this.steerStartSeq});
   final String id, digest;
   final bool hasAttachments;
   final String? feedKey;
+  final int? steerStartSeq;
 
   Map<String, Object?> toJson() => {
     'v': 1,
@@ -37,6 +38,7 @@ class MuseUnconfirmedSend {
     'digest': digest,
     'hasAttachments': hasAttachments,
     'feedKey': feedKey,
+    if (steerStartSeq != null) 'steerStartSeq': steerStartSeq,
   };
 
   static MuseUnconfirmedSend? parse(Object? value) {
@@ -46,7 +48,8 @@ class MuseUnconfirmedSend {
         !(value['id'] as String).startsWith('muse-send-') ||
         value['digest'] is! String ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(value['digest'] as String) ||
-        value['hasAttachments'] is! bool) {
+        value['hasAttachments'] is! bool ||
+        (value['steerStartSeq'] != null && (value['steerStartSeq'] is! int || (value['steerStartSeq'] as int) < 0))) {
       return null;
     }
     return MuseUnconfirmedSend(
@@ -54,6 +57,7 @@ class MuseUnconfirmedSend {
       digest: value['digest'] as String,
       hasAttachments: value['hasAttachments'] as bool,
       feedKey: value['feedKey'] is String ? value['feedKey'] as String : null,
+      steerStartSeq: value['steerStartSeq'] as int?,
     );
   }
 }
