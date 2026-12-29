@@ -436,6 +436,12 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
     // Only clone rows belonging to this native session. Keep the same
     // durable index and row identity; do not copy unrelated history on an
     // ordinary Chat/Work event.
+    // Search needs only native auto-created Work IDs, not cloned task goals
+    // or artifacts. created:false means a pre-existing session was attached.
+    async autoCreatedWorkSessionIds() {
+      const doc=await ensure();
+      return [...new Set(doc.tasks.filter(t=>t.work?.created===true&&typeof t.work.sessionId==='string').map(t=>t.work.sessionId))];
+    },
     async byChatSession(sessionId) {
       if(typeof sessionId!=='string'||!sessionId)return [];
       const doc=await ensure();
