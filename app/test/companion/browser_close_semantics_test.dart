@@ -6,6 +6,9 @@ import 'package:dsh_app/ui/companion/browser_viewer.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:dsh_app/pets/pet_page_pet.dart';
+import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import '../chat/support/harness.dart';
@@ -25,8 +28,7 @@ class _FixtureConnection extends DshConnection {
   }) async => DshHttpResponse(503, 'text/plain', Uint8List(0));
 
   @override
-  Future<DshHttpResponse> postJson(String path, Object? body, {Duration? timeout}) async {
-    expect(path, '/dsh-go/v1/browser/control');
+  Future<DshHttpResponse> postOwnerBrowserControl(Object? body) async {
     actions.add(Map<String, dynamic>.from(body as Map));
     return DshHttpResponse(
       200,
@@ -54,6 +56,7 @@ void main() {
   final stop = find.byKey(const ValueKey('browser-stop-task'));
   final confirm = find.byKey(const ValueKey('browser-confirm-stop'));
   Future<_FixtureConnection> show(WidgetTester t, {required bool readOnly}) async {
+    SharedPreferences.setMockInitialValues({});
     final conn = _FixtureConnection();
     addTearDown(conn.close);
     WebViewPlatform.instance = FakeWebViewPlatform();
@@ -73,6 +76,7 @@ void main() {
             ),
           ),
         ),
+        overrides: [petPagePackProvider(petPageChat).overrideWithValue(null)],
       ),
     );
     await t.tap(find.text('打开画面'));

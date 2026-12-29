@@ -21,6 +21,7 @@ import 'browser_viewer.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/home_tabs_state.dart';
+import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/surface_snapshot.dart';
 
@@ -213,6 +214,7 @@ class MuseTask {
   final String? detail;
   final String? workSessionId;
   final String? workLink;
+
   /// The bridge's `work.created` value: true proves this handoff created the
   /// Work session; false means it attached an existing session; null means the
   /// bridge did not report it. Never infer a new session from a top-level
@@ -250,7 +252,8 @@ class MuseTask {
   /// newer receipt sequence.
   MuseTask withReceiptEvent(MuseTaskReceipt event) {
     final existing = receipt;
-    if (event.reviewId != 'rcpt-$taskId' || event.reviewMode == 'model' ||
+    if (event.reviewId != 'rcpt-$taskId' ||
+        event.reviewMode == 'model' ||
         (event.resultRefWorkSessionId != null && event.resultRefWorkSessionId != workSessionId) ||
         (event.resultRefLink != null && event.resultRefLink != 'dsh-work://session/$workSessionId') ||
         (control?.reviewId != null && control!.reviewId != event.reviewId)) {
@@ -295,10 +298,10 @@ class MuseTask {
       stateSeq: stateSeq,
       controlState: controlState,
       reviewState: (event.eventSeq != null
-              ? 'delivered'
-              : event.state == 'failed'
-              ? 'failed'
-              : reviewState),
+          ? 'delivered'
+          : event.state == 'failed'
+          ? 'failed'
+          : reviewState),
       deliveredMessageId: deliveredMessageId,
       reviewBlockedReason: reviewBlockedReason ?? event.reviewBlockedReason,
       reviewBlockedMessage: reviewBlockedMessage ?? event.reviewBlockedMessage,
@@ -309,8 +312,7 @@ class MuseTask {
     );
   }
 
-  bool get isTerminal =>
-      status == MuseTaskStatus.completed || status == MuseTaskStatus.failed;
+  bool get isTerminal => status == MuseTaskStatus.completed || status == MuseTaskStatus.failed;
 }
 
 final _requestId = RegExp(r'^[A-Za-z0-9_-]{8,128}$');
@@ -337,13 +339,15 @@ List<MuseReceiptStep> _receiptSteps(Object? raw) {
         if (r is int) refs.add(r);
       }
     }
-    out.add(MuseReceiptStep(
-      proof: _boundedText(item['proof'], max: 40),
-      expect: _boundedText(item['expect'], max: 300),
-      status: _boundedText(item['status'], max: 60),
-      finding: _boundedText(item['finding'], max: 600),
-      refs: refs,
-    ));
+    out.add(
+      MuseReceiptStep(
+        proof: _boundedText(item['proof'], max: 40),
+        expect: _boundedText(item['expect'], max: 300),
+        status: _boundedText(item['status'], max: 60),
+        finding: _boundedText(item['finding'], max: 600),
+        refs: refs,
+      ),
+    );
   }
   return out;
 }
@@ -378,7 +382,9 @@ MuseTaskReceipt? _receiptFromMap(
     eventSeq: eventSeq,
     at: _boundedText(receipt['at'], max: 80),
     verificationLevel: verification is Map ? _boundedText(verification['level'], max: 60) : null,
-    planVerified: verification is Map && verification['planVerified'] is bool ? verification['planVerified'] as bool : null,
+    planVerified: verification is Map && verification['planVerified'] is bool
+        ? verification['planVerified'] as bool
+        : null,
     needsConclusion: verification is Map && verification['needsConclusion'] == true,
     planSteps: plan is Map ? _receiptSteps(plan['steps']) : const [],
     resultRefLink: resultRef is Map ? _boundedText(resultRef['link'], max: 300) : null,
@@ -455,19 +461,13 @@ Future<bool> museTasksAvailable(DshClient client) async =>
     (await museTasksSupport(client)) == MuseTasksSupport.available;
 
 /// What the capability probe learned about `zy-control-v1` on this Host.
-enum MuseControlSupport {
-  available,
-  absent,
-  unknown,
-}
+enum MuseControlSupport { available, absent, unknown }
 
 Future<MuseControlSupport> museControlSupport(DshClient client) async {
   try {
     final caps = await client.readDshGoBridgeCapabilities();
     if (caps == null) return MuseControlSupport.absent;
-    return caps.capabilities.contains('zy-control-v1')
-        ? MuseControlSupport.available
-        : MuseControlSupport.absent;
+    return caps.capabilities.contains('zy-control-v1') ? MuseControlSupport.available : MuseControlSupport.absent;
   } catch (_) {
     return MuseControlSupport.unknown;
   }
@@ -484,10 +484,15 @@ MuseTask decodeMuseTask(Map<String, dynamic> map) {
   final chatSessionId = chat is Map ? chat['sessionId'] as String? : null;
   final goal = map['goal'] as String?;
   final status = _status(map['status'] as String?);
-  if (taskId == null || !_taskId.hasMatch(taskId) ||
-      requestId == null || !_requestId.hasMatch(requestId) ||
-      chatSessionId == null || !_sessionId.hasMatch(chatSessionId) ||
-      goal == null || goal.isEmpty || goal.length > 8000 ||
+  if (taskId == null ||
+      !_taskId.hasMatch(taskId) ||
+      requestId == null ||
+      !_requestId.hasMatch(requestId) ||
+      chatSessionId == null ||
+      !_sessionId.hasMatch(chatSessionId) ||
+      goal == null ||
+      goal.isEmpty ||
+      goal.length > 8000 ||
       status == null) {
     throw const FormatException('invalid task');
   }
@@ -543,9 +548,7 @@ MuseTask decodeMuseTask(Map<String, dynamic> map) {
   };
   const reviewStates = {'waiting', 'pending', 'queued', 'blocked', 'unconfirmed', 'failed', 'delivered'};
   final rawOrigin = map['originChatMessageId'];
-  final originChatMessageId = rawOrigin is String && rawOrigin.isNotEmpty && rawOrigin.length <= 200
-      ? rawOrigin
-      : null;
+  final originChatMessageId = rawOrigin is String && rawOrigin.isNotEmpty && rawOrigin.length <= 200 ? rawOrigin : null;
   final rawSeq = map['stateSeq'];
   final stateSeq = rawSeq is int && rawSeq >= 0 ? rawSeq : null;
   final rawControlState = map['controlState'];
@@ -596,7 +599,7 @@ MuseTask decodeMuseTask(Map<String, dynamic> map) {
     summary: summary,
     pendingApproval: pending,
     control: control,
-    browser: BrowserState.parse(map['browser'],taskId),
+    browser: BrowserState.parse(map['browser'], taskId),
     nativeTurn: nativeTurn,
     nativeEndSeq: nativeEndSeq,
     nativeRunning: nativeRunning,
@@ -636,7 +639,8 @@ Future<MuseTaskSubmit> submitMuseTask(
 }) async {
   if (!_requestId.hasMatch(requestId) ||
       !_sessionId.hasMatch(chatSessionId) ||
-      goal.trim().isEmpty || goal.length > 8000) {
+      goal.trim().isEmpty ||
+      goal.length > 8000) {
     throw const FormatException('invalid submit');
   }
   final chat = <String, Object>{'sessionId': chatSessionId};
@@ -645,20 +649,11 @@ Future<MuseTaskSubmit> submitMuseTask(
   if (workSessionId != null && workSessionId.isNotEmpty) {
     work['sessionId'] = workSessionId;
   }
-  final body = <String, Object>{
-    'v': 1,
-    'requestId': requestId,
-    'chat': chat,
-    'goal': goal,
-    'work': work,
-  };
+  final body = <String, Object>{'v': 1, 'requestId': requestId, 'chat': chat, 'goal': goal, 'work': work};
   if (title != null && title.isNotEmpty) body['title'] = title;
 
-  final response = await _connection(client).postJson(
-    '/dsh-go/v1/muse/tasks',
-    body,
-    timeout: const Duration(seconds: 20),
-  );
+  final response = await _connection(client)
+      .postJson('/dsh-go/v1/muse/tasks', body, timeout: const Duration(seconds: 20));
   if (response.statusCode != 200 && response.statusCode != 201) {
     throw StateError('submit failed: ${response.statusCode}');
   }
@@ -671,10 +666,7 @@ Future<MuseTaskSubmit> submitMuseTask(
 /// caller shows "waiting for host" instead of a stale cached status.
 Future<MuseTask> readMuseTask(DshClient client, String taskId) async {
   if (!_taskId.hasMatch(taskId)) throw const FormatException('bad taskId');
-  final response = await _connection(client).get(
-    '/dsh-go/v1/muse/tasks/$taskId',
-    timeout: const Duration(seconds: 15),
-  );
+  final response = await _connection(client).get('/dsh-go/v1/muse/tasks/$taskId', timeout: const Duration(seconds: 15));
   if (response.statusCode != 200) throw StateError('read failed: ${response.statusCode}');
   final data = _jsonBody(response.body) as Map<String, dynamic>;
   if (data['v'] != 1 || data['task'] is! Map) throw const FormatException('bad task body');
@@ -682,9 +674,8 @@ Future<MuseTask> readMuseTask(DshClient client, String taskId) async {
 }
 
 /// Status questions never submit work or send a prompt.
-bool museStatusQuestion(String raw) => RegExp(
-  r'^(?:查到(?:了)?(?:没(?:有)?|吗)|查得怎么样了?|有结果了?吗|进展如何|做完了?吗|完成了?吗|结果呢|查好了吗)[？?！!。]*$',
-).hasMatch(raw.trim());
+bool museStatusQuestion(String raw) =>
+    RegExp(r'^(?:查到(?:了)?(?:没(?:有)?|吗)|查得怎么样了?|有结果了?吗|进展如何|做完了?吗|完成了?吗|结果呢|查好了吗)[？?！!。]*$').hasMatch(raw.trim());
 
 Future<MuseTask?> latestMuseTask(DshClient client, String chat, {String? scope}) async {
   // The Host orders by creation time, including after reconnect.
@@ -705,20 +696,16 @@ Future<List<MuseTask>> listMuseTasks(
   if (limit < 1 || limit > 50) throw const FormatException('bad limit');
   final query = <String, String>{'chatSessionId': chatSessionId, 'limit': '$limit'};
   if (scope != null && scope.isNotEmpty) query['scope'] = scope;
-  final response = await _connection(client).get(
-    '/dsh-go/v1/muse/tasks',
-    query: query,
-    timeout: const Duration(seconds: 15),
-  );
+  final response = await _connection(client)
+      .get('/dsh-go/v1/muse/tasks', query: query, timeout: const Duration(seconds: 15));
   if (response.statusCode != 200) throw StateError('list failed: ${response.statusCode}');
   final data = _jsonBody(response.body) as Map<String, dynamic>;
   if (data['v'] != 1 || data['tasks'] is! List) throw const FormatException('bad list body');
   final tasks = <MuseTask>[];
   for (final item in data['tasks'] as List) {
     if (item is! Map) throw const FormatException('bad task');
-    final task = decodeMuseTask(Map<String,dynamic>.from(item));
-    if (task.chatSessionId != chatSessionId ||
-        (scope != null && task.chatScope != null && task.chatScope != scope)) {
+    final task = decodeMuseTask(Map<String, dynamic>.from(item));
+    if (task.chatSessionId != chatSessionId || (scope != null && task.chatScope != null && task.chatScope != scope)) {
       throw const FormatException('unrelated task');
     }
     tasks.add(task);
@@ -894,10 +881,7 @@ class _LegacyTaskCardState extends ConsumerState<_LegacyTaskCard> with WidgetsBi
         title: Text(l.commonDetails),
         content: SingleChildScrollView(child: SelectableText(lines.join('\n'))),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(MaterialLocalizations.of(ctx).okButtonLabel)),
         ],
       ),
     );
@@ -937,29 +921,112 @@ class _LegacyTaskCardState extends ConsumerState<_LegacyTaskCard> with WidgetsBi
   }
 }
 
-Widget museBrowserButton(
-  BuildContext context,
-  WidgetRef ref,
-  MuseTask task, {
-  Key? key,
-}) {
+/// Open the existing browser identity only after reading its real current DTO.
+/// Closing this route never creates a new task or sends a stop RPC.
+Future<void> openMuseBrowser(BuildContext context, WidgetRef ref, MuseTask task) async {
+  final host = ref.read(activeHostProvider);
+  final client = ref.read(activeConnectionProvider).asData?.value?.client;
+  final browser = task.browser;
+  if (client == null || browser == null || !browser.active) return;
+  final generation = client.mux.generation;
+  bool current() =>
+      context.mounted &&
+      ref.read(activeHostProvider) == host &&
+      identical(ref.read(activeConnectionProvider).asData?.value?.client, client) &&
+      identical(client.mux.generation, generation);
+  try {
+    final latest = (await readMuseTask(client, task.taskId)).browser;
+    if (!context.mounted) return;
+    if (!current() ||
+        latest == null ||
+        latest.id != browser.id ||
+        !latest.active ||
+        latest.epoch < browser.epoch ||
+        latest.seq < browser.seq) {
+      if (current()) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('当前浏览器画面已变化，请刷新后重开。')));
+      }
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _ScopedMuseBrowser(client: client, host: host, generation: generation, initial: latest),
+      ),
+    );
+  } catch (_) {
+    if (!context.mounted) return;
+    if (current()) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('无法连接原浏览器，请刷新后重开。')));
+    }
+  }
+}
+
+class _ScopedMuseBrowser extends ConsumerStatefulWidget {
+  const _ScopedMuseBrowser({required this.client, required this.host, required this.generation, required this.initial});
+  final DshClient client;
+  final HostRef host;
+  final MuxGeneration? generation;
+  final BrowserState initial;
+  @override
+  ConsumerState<_ScopedMuseBrowser> createState() => _ScopedMuseBrowserState();
+}
+
+class _ScopedMuseBrowserState extends ConsumerState<_ScopedMuseBrowser> {
+  StreamSubscription<DshConnectionState>? changes;
+  bool retired = false;
+  bool get current =>
+      mounted &&
+      !retired &&
+      ref.read(activeHostProvider) == widget.host &&
+      identical(ref.read(activeConnectionProvider).asData?.value?.client, widget.client) &&
+      identical(widget.client.mux.generation, widget.generation);
+  @override
+  void initState() {
+    super.initState();
+    changes = widget.client.mux.states.listen((_) {
+      if (mounted && !current) setState(() => retired = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(changes?.cancel());
+    super.dispose();
+  }
+
+  Future<BrowserState?> latest() async {
+    if (!current) return null;
+    final next = (await readMuseTask(widget.client, widget.initial.task)).browser;
+    return current && next?.id == widget.initial.id ? next : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(activeHostProvider);
+    ref.watch(activeConnectionProvider);
+    if (!current) {
+      return Scaffold(
+        appBar: AppBar(leading: const CloseButton(), title: const Text('应用内浏览器')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('原宿主连接已变化。请关闭画面并重新打开原任务。', textAlign: TextAlign.center),
+          ),
+        ),
+      );
+    }
+    return BrowserViewer(connection: _connection(widget.client), initial: widget.initial, latest: latest);
+  }
+}
+
+Widget museBrowserButton(BuildContext context, WidgetRef ref, MuseTask task, {Key? key}) {
   final browser = task.browser;
   if (browser == null) return const SizedBox.shrink();
   return OutlinedButton.icon(
     key: key,
     icon: const Icon(Icons.language),
-    label: Text('${browser.host} · ${browser.label}${browser.active ? " · 打开浏览器" : ""}'),
-    onPressed: !browser.active ? null : () {
-      final client = ref.read(activeConnectionProvider).asData?.value?.client;
-      if (client == null) return;
-      Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => BrowserViewer(
-          connection: _connection(client),
-          initial: browser,
-          latest: () async => (await readMuseTask(client, task.taskId)).browser,
-        ),
-      ));
-    },
+    label: Text('${browser.displayDomain} · ${browser.label}${browser.active ? " · 打开浏览器" : ""}'),
+    onPressed: !browser.active ? null : () => unawaited(openMuseBrowser(context, ref, task)),
   );
 }
 
@@ -1005,10 +1072,7 @@ class _ControlTaskCard extends ConsumerWidget {
         title: Text(l.commonDetails),
         content: SingleChildScrollView(child: SelectableText(lines.join('\n'))),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(MaterialLocalizations.of(ctx).okButtonLabel),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(MaterialLocalizations.of(ctx).okButtonLabel)),
         ],
       ),
     );
@@ -1018,7 +1082,8 @@ class _ControlTaskCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = context.l10n;
     final task = this.task;
-    final canCancel = task != null &&
+    final canCancel =
+        task != null &&
         task.control != null &&
         task.workCreated == true &&
         task.workSessionId != null &&
@@ -1032,35 +1097,40 @@ class _ControlTaskCard extends ConsumerWidget {
       final target = task.workSessionId ?? task.receipt?.resultRefWorkSessionId;
       final failed = task.status == MuseTaskStatus.failed || task.receipt?.state == 'failed';
       final summary = task.receipt?.summary?.trim();
-      return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-        if (failed)
-          Text(task.outcome == 'aborted' ? l.commonCancelled : l.activityFailRun)
-        else if (summary != null && summary.isNotEmpty)
-          SelectableText(summary)
-        else if (task.pendingApproval)
-          Text(l.activityWaitingApproval),
-        if (target != null && target.isNotEmpty)
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (failed)
+            Text(task.outcome == 'aborted' ? l.commonCancelled : l.activityFailRun)
+          else if (summary != null && summary.isNotEmpty)
+            SelectableText(summary)
+          else if (task.pendingApproval)
+            Text(l.activityWaitingApproval),
+          if (target != null && target.isNotEmpty)
+            IconButton(
+              key: const ValueKey('muse-open-work'),
+              tooltip: l.navChat,
+              icon: const Icon(Icons.open_in_new, size: 18),
+              onPressed: () => openMuseWork(ref, target),
+            ),
+          if (canCancel) _ControlCancelButton(task: task),
           IconButton(
-            key: const ValueKey('muse-open-work'),
-            tooltip: l.navChat,
-            icon: const Icon(Icons.open_in_new, size: 18),
-            onPressed: () => openMuseWork(ref, target),
+            tooltip: l.commonDetails,
+            icon: const Icon(Icons.info_outline, size: 18),
+            onPressed: () => _showDetails(context, l),
           ),
-        if (canCancel) _ControlCancelButton(task: task),
-        IconButton(tooltip: l.commonDetails, icon: const Icon(Icons.info_outline, size: 18),
-          onPressed: () => _showDetails(context, l)),
-      ]);
+        ],
+      );
     }
-    final blockedNote = task != null && review == 'blocked' && (task.reviewBlockedMessage == null && task.receipt == null)
+    final blockedNote =
+        task != null && review == 'blocked' && (task.reviewBlockedMessage == null && task.receipt == null)
         ? 'Chat 未收到最终回报${task.reviewBlockedReason == null ? '' : '（${task.reviewBlockedReason}）'}'
         : null;
     final receipt = task?.receipt;
     String? resultLine;
     String? verifyLine;
     if (task != null && receipt != null) {
-      final text = (receipt.summary ?? '').trim().isNotEmpty
-          ? receipt.summary!.trim()
-          : (receipt.message ?? '').trim();
+      final text = (receipt.summary ?? '').trim().isNotEmpty ? receipt.summary!.trim() : (receipt.message ?? '').trim();
       if (text.isNotEmpty) resultLine = text;
       final mode = receipt.reviewMode ?? task.reviewMode;
       if (mode == 'model' && review == 'delivered') {
@@ -1172,8 +1242,7 @@ class _TaskFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final colors = Theme.of(context).colorScheme;
-    final showStatus = task != null &&
-        (!control || task!.status != MuseTaskStatus.completed);
+    final showStatus = task != null && (!control || task!.status != MuseTaskStatus.completed);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -1194,38 +1263,24 @@ class _TaskFrame extends StatelessWidget {
                 ],
               ),
             if (task != null && !task!.isTerminal)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: LinearProgressIndicator(minHeight: 2),
-              ),
-            if (task == null && loading)
-              Text(l.musePending, style: TextStyle(color: colors.onSurfaceVariant)),
+              const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 2)),
+            if (task == null && loading) Text(l.musePending, style: TextStyle(color: colors.onSurfaceVariant)),
             if (failed) Text(l.museOffline),
             if (note != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(note!, style: TextStyle(color: colors.error)),
               ),
-            if (resultLine != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: SelectableText(resultLine!),
-              ),
+            if (resultLine != null) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(resultLine!)),
             if (verifyLine != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  verifyLine!,
-                  style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
-                ),
+                child: Text(verifyLine!, style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
               ),
             if (!control && task?.summary != null) SelectableText(task!.summary!),
             if (!control && task?.detail != null) SelectableText(task!.detail!),
             const SizedBox(height: 6),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: actions,
-            ),
+            Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: actions),
           ],
         ),
       ),

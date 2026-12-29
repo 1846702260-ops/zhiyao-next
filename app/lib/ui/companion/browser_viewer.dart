@@ -6,14 +6,52 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../pets/pet_page_pet.dart';
+import '../../pets/pet_prefs.dart';
+import '../../pets/pet_signals.dart';
+import '../pets/pet_picker.dart';
 
 const _root = '/dsh-go/v1/browser';
 const _viewerHash = 'b0f95437e31f880b59575228c3b8438281e4e2d2470fb5d6785acd95099b40d1';
 
 class BrowserState {
-  const BrowserState(this.id, this.task, this.host, this.epoch, this.state, this.seq, {this.readOnly = false});
-  final bool readOnly;
+  const BrowserState(
+    this.id,
+    this.task,
+    this.host,
+    this.epoch,
+    this.state,
+    this.seq, {
+    this.readOnly = false,
+    this.manual = false,
+    this.mode,
+    this.requestedMode,
+    this.modeAuthority,
+    this.width,
+    this.height,
+    this.actionLabel,
+    this.domain,
+    this.shareUrl,
+    this.previewAvailable = false,
+  });
+  final bool readOnly, manual, previewAvailable;
+  final String? mode, requestedMode, modeAuthority, actionLabel, domain;
+
+  /// An automatic host/agent decision is not a choice pinned by the owner.
+  String? get ownerMode => (modeAuthority == 'default' || modeAuthority == 'agent') ? 'auto' : requestedMode;
+  final int? width, height;
+  final Uri? shareUrl;
+  bool get supportsModes => mode != null && width != null && height != null;
+  bool get opening => const {'starting', 'handing_over', 'resuming'}.contains(state);
+
+  /// Only the host's actual committed domain is used on the new contract.
+  String get displayDomain => domain ?? (supportsModes ? '域名待确认' : host);
+  bool get viewable => active;
+
   final String id, task, host, state;
   final int epoch, seq;
   static const names = {
@@ -46,6 +84,37 @@ class BrowserState {
         (origin.scheme != 'https' && !(origin.scheme == 'http' && origin.host == '127.0.0.1'))) {
       return null;
     }
+    final effective = ['mobile', 'desktop'].contains(raw['mode']) ? raw['mode'] as String : null;
+    final requested = ['auto', 'mobile', 'desktop'].contains(raw['requestedMode'])
+        ? raw['requestedMode'] as String
+        : null;
+    int? pixels(Object? n) => n is int && n >= 100 && n <= 4096 ? n : null;
+    final w = pixels(raw['width']), h = pixels(raw['height']);
+    final actualDomain = raw['domain'];
+    final domain =
+        actualDomain is String && actualDomain.length <= 253 && RegExp(r'^[A-Za-z0-9.-]+$').hasMatch(actualDomain)
+        ? actualDomain
+        : null;
+    final action = raw['actionLabel'];
+    final label =
+        action is String && action.isNotEmpty && action.length <= 60 && !RegExp(r'[\x00-\x1f\x7f]').hasMatch(action)
+        ? action
+        : null;
+    final link = raw['shareUrl'] ?? raw['shareableUrl'];
+    final share = link is String && link.length <= 2048 ? Uri.tryParse(link) : null;
+    final validShare =
+        share != null &&
+        share.scheme == 'https' &&
+        share.host.contains('.') &&
+        (domain == null || share.host.toLowerCase() == domain.toLowerCase()) &&
+        share.userInfo.isEmpty &&
+        !share.hasPort &&
+        !share.hasQuery &&
+        !share.hasFragment &&
+        !RegExp(
+          r'^[0-9.]+$|(^|\.)localhost$|\.(local|internal|lan|home|test|invalid)$',
+          caseSensitive: false,
+        ).hasMatch(share.host);
     return BrowserState(
       raw['browserId'] as String,
       task,
@@ -54,29 +123,75 @@ class BrowserState {
       raw['state'] as String,
       raw['seq'] as int,
       readOnly: raw['readOnly'] == true,
+      manual: raw['manual'] == true,
+      mode: w != null && h != null ? effective : null,
+      requestedMode: requested,
+      modeAuthority: ['default', 'agent', 'owner'].contains(raw['modeAuthority'])
+          ? raw['modeAuthority'] as String
+          : null,
+      width: w,
+      height: h,
+      domain: domain,
+      actionLabel: label,
+      previewAvailable: raw['previewAvailable'] == true,
+      shareUrl: validShare ? share : null,
     );
   }
 }
 
-class BrowserViewer extends StatefulWidget {
+class BrowserViewer extends ConsumerStatefulWidget {
   const BrowserViewer({super.key, required this.connection, required this.initial, required this.latest});
   final DshConnection connection;
   final BrowserState initial;
   final Future<BrowserState?> Function() latest;
   @override
-  State<BrowserViewer> createState() => _BrowserViewerState();
+  ConsumerState<BrowserViewer> createState() => _BrowserViewerState();
 }
 
-class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserver {
+class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindingObserver {
   late BrowserState view = widget.initial;
   late final WebViewController web;
   WebSocket? socket;
   String? lease, error;
   bool busy = false, ready = false, loaded = false, keyboard = false, background = false;
+  bool refreshing = false, loadingScreen = false, screenConfigured = false;
+  Timer? screenTimeout;
   int generation = 0;
   final input = TextEditingController();
   Timer? timer;
   bool get human => lease != null && view.state == 'human';
+  bool get canMode =>
+      view.supportsModes && view.active && !view.readOnly && !busy && !background && (view.state != 'human' || human);
+  String tr(String zh, String en) => Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
+  String modeName(String mode) => switch (mode) {
+    'mobile' => tr('手机', 'Mobile'),
+    'desktop' => tr('电脑', 'Desktop'),
+    _ => tr('自动', 'Auto'),
+  };
+  String get translatedState => switch (view.state) {
+    'starting' => tr('正在启动', 'Starting'),
+    'agent' => tr('正在浏览', 'Browsing'),
+    'waiting_user' => tr('等待你接管', 'Waiting for you'),
+    'human' => tr('手动控制中', 'Manual control'),
+    'handing_over' => tr('正在交接', 'Handing over'),
+    'resuming' => tr('正在恢复', 'Resuming'),
+    'completed' => tr('已完成', 'Completed'),
+    'stopped' => tr('已停止', 'Stopped'),
+    _ => tr('浏览中断', 'Interrupted'),
+  };
+  String get currentAction =>
+      Localizations.localeOf(context).languageCode == 'zh' ? view.actionLabel ?? translatedState : translatedState;
+
+  String get controllerLabel => switch (view.state) {
+    'agent' => tr('知遥正在使用浏览器', 'ZhiYao is using the browser'),
+    'waiting_user' =>
+      view.manual
+          ? tr('主人手动浏览器 · 等待接管', 'Manual browser · ready to take over')
+          : tr('知遥正在等待你接管', 'ZhiYao is waiting for you'),
+    'human' =>
+      human ? tr('你正在使用浏览器', 'You are using the browser') : tr('手动会话 · 请重新接管', 'Manual session · take over again'),
+    _ => translatedState,
+  };
   @override
   void initState() {
     super.initState();
@@ -110,35 +225,51 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
   }
 
   Future<void> _load() async {
+    if (!mounted || background || loaded || loadingScreen) return;
+    loadingScreen = true;
     try {
       final r = await widget.connection.getBounded('$_root/screen', maxBytes: 400000, autoUncompress: true);
       if (!mounted) return;
       if (r.statusCode != 200 || sha256.convert(r.body).toString() != _viewerHash) throw const FormatException();
-      await web.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await web.setNavigationDelegate(
-        NavigationDelegate(
-          onNavigationRequest: (r) => r.url == 'about:blank' || r.url.startsWith('data:text/html')
-              ? NavigationDecision.navigate
-              : NavigationDecision.prevent,
-        ),
-      );
-      await web.addJavaScriptChannel(
-        'ZyScreen',
-        onMessageReceived: (m) {
-          if (!mounted) return;
-          if (m.message == 'loaded') {
-            loaded = true;
-            unawaited(_connect());
-          } else if (m.message.startsWith('frame:')) {
-            if (m.message == 'frame:$generation' && socket != null && !background) setState(() => ready = true);
-          } else if (m.message != 'closed' && m.message.length < 100000) {
-            socket?.add(base64Decode(m.message));
-          }
-        },
-      );
+      if (!screenConfigured) {
+        await web.setJavaScriptMode(JavaScriptMode.unrestricted);
+        await web.setNavigationDelegate(
+          NavigationDelegate(
+            onNavigationRequest: (r) => r.url == 'about:blank' || r.url.startsWith('data:text/html')
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent,
+          ),
+        );
+        await web.addJavaScriptChannel(
+          'ZyScreen',
+          onMessageReceived: (m) {
+            if (!mounted) return;
+            if (m.message == 'loaded') {
+              screenTimeout?.cancel();
+              loadingScreen = false;
+              loaded = true;
+              unawaited(_connect());
+            } else if (m.message.startsWith('frame:')) {
+              if (m.message == 'frame:$generation' && socket != null && !background) setState(() => ready = true);
+            } else if (m.message != 'closed' && m.message.length < 100000) {
+              socket?.add(base64Decode(m.message));
+            }
+          },
+        );
+        screenConfigured = true;
+      }
+      if (!mounted) return;
+      screenTimeout?.cancel();
+      screenTimeout = Timer(const Duration(seconds: 12), () {
+        if (!mounted || !loadingScreen) return;
+        loadingScreen = false;
+        _fail(tr('真实观看页面未就绪，请重新加载', 'Viewer did not become ready. Reload.'));
+      });
       await web.loadHtmlString(utf8.decode(r.body));
     } catch (_) {
-      _fail('观看页面加载失败，请确认客户端与宿主版本一致');
+      screenTimeout?.cancel();
+      loadingScreen = false;
+      if (mounted) _fail(tr('观看页面加载失败，请确认客户端与宿主版本一致', 'Viewer load failed. Check host and app versions.'));
     }
   }
 
@@ -152,24 +283,44 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
     }
   }
 
-  Future<Map<String, dynamic>> _send(String action) async {
-    final r = await widget.connection.postJson('$_root/control', {
+  Future<Map<String, dynamic>> _send(String action, {String? mode}) async {
+    final r = await widget.connection.postOwnerBrowserControl({
       'taskId': view.task,
       'browserId': view.id,
       'epoch': view.epoch,
       'action': action,
+      'mode': ?mode,
       if (lease != null) 'lease': lease,
-    }, timeout: const Duration(seconds: 25));
-    if (r.statusCode != 200) throw StateError('control');
+    });
+    if (r.statusCode != 200 || r.contentType != 'application/json') throw StateError('control');
     return jsonDecode(utf8.decode(r.body)) as Map<String, dynamic>;
   }
 
   Future<void> _refresh({bool reconnect = false}) async {
-    if (busy || background || !mounted) return;
+    if (busy || background || !mounted || refreshing) return;
+    refreshing = true;
+    final started = view;
     try {
       final latest = await widget.latest();
-      if (!mounted || busy || latest == null || latest.id != view.id || latest.seq < view.seq) return;
-      final changed = latest.epoch != view.epoch || latest.active != view.active;
+      if (!mounted ||
+          busy ||
+          background ||
+          latest == null ||
+          latest.id != started.id ||
+          latest.task != started.task ||
+          latest.seq < view.seq ||
+          latest.epoch < view.epoch) {
+        if (mounted && !busy && !background && reconnect && latest == null) {
+          _fail(tr('原浏览器状态无法确认，请返回后重开。', 'Browser state unavailable. Return and reopen.'));
+        }
+        return;
+      }
+      final changed =
+          latest.epoch != view.epoch ||
+          latest.active != view.active ||
+          latest.mode != view.mode ||
+          latest.width != view.width ||
+          latest.height != view.height;
       setState(() {
         if (changed) {
           lease = null;
@@ -177,9 +328,17 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
         }
         view = latest;
       });
-      if ((reconnect || changed) && loaded) await _connect();
+      if (reconnect || changed || (!ready && socket == null && error == null)) {
+        if (loaded) {
+          unawaited(_connect());
+        } else if (view.active) {
+          unawaited(_load());
+        }
+      }
     } catch (_) {
-      if (reconnect) _fail('暂时无法获取浏览器状态');
+      if (mounted && reconnect) _fail(tr('暂时无法获取浏览器状态', 'Browser state is temporarily unavailable'));
+    } finally {
+      refreshing = false;
     }
   }
 
@@ -203,12 +362,13 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
         await ws.close();
         return;
       }
-      socket = ws;
+      // Clear the previous RFB generation before admitting new socket bytes.
       await web.runJavaScript('window.start($human,$gen)');
       if (!mounted || gen != generation) {
         await ws.close();
         return;
       }
+      socket = ws;
       ws.add(ticket['ticket'] as String);
       setState(() => busy = false);
       await for (final data in ws) {
@@ -249,18 +409,31 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
     await _action('stop');
   }
 
-  Future<void> _action(String action) async {
-    if (busy || (view.readOnly && action != 'ticket')) return;
+  Future<void> _action(String action, {String? mode}) async {
+    if (busy || background || (view.readOnly && action != 'ticket')) return;
+    if (action == 'mode' && (!canMode || !const ['auto', 'mobile', 'desktop'].contains(mode))) return;
+    if (action == 'give' && view.manual) return;
+    final previous = view;
     setState(() {
       busy = true;
       error = null;
       _drop();
     });
     try {
-      final data = await _send(action);
+      final data = await _send(action, mode: mode);
       if (!mounted) return;
-      final next = BrowserState.parse(data['state'], view.task);
-      if (next == null || next.id != view.id) throw const FormatException();
+      final next = BrowserState.parse(data['state'], previous.task);
+      if (next == null || next.id != previous.id || next.seq < previous.seq || next.epoch < previous.epoch) {
+        throw const FormatException();
+      }
+      if (action == 'mode' &&
+          (next.epoch <= previous.epoch ||
+              !next.supportsModes ||
+              next.requestedMode != mode ||
+              (next.modeAuthority != null && next.modeAuthority != (mode == 'auto' ? 'default' : 'owner')) ||
+              (mode != 'auto' && next.mode != mode))) {
+        throw const FormatException('unconfirmed native browser mode');
+      }
       setState(() {
         view = next;
         lease = data['lease'] as String?;
@@ -268,15 +441,61 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
       });
       if (action == 'stop') {
         if (!widget.initial.readOnly && next.state != 'completed') {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已停止任务，已提交的操作不会撤销')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(tr('已停止任务，已提交的操作不会撤销', 'Task stopped. Changes already submitted are not undone.'))),
+          );
         }
         Navigator.pop(context);
-      } else {
+      } else if (loaded) {
         unawaited(_connect());
+      } else {
+        unawaited(_load());
       }
     } catch (_) {
-      _fail('交接未确认，请重新获取状态');
+      _fail(
+        action == 'mode'
+            ? tr('切换未确认，正在重新获取实际模式', 'Mode change unconfirmed; reading actual mode')
+            : tr('交接未确认，请重新获取状态', 'Control change unconfirmed; refresh'),
+      );
       unawaited(_refresh());
+    }
+  }
+
+  Future<void> _sharePublic() async {
+    if (busy || background || view.shareUrl == null) return;
+    final current = view;
+    try {
+      final latest = await widget.latest();
+      if (!mounted ||
+          background ||
+          latest == null ||
+          latest.id != current.id ||
+          latest.task != current.task ||
+          latest.epoch != current.epoch ||
+          latest.seq < current.seq ||
+          latest.shareUrl == null ||
+          latest.shareUrl != current.shareUrl ||
+          view.id != current.id ||
+          view.epoch != current.epoch ||
+          view.shareUrl != current.shareUrl) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(tr('网页已变化，当前没有已核实的可分享公开链接。', 'Page changed; no verified shareable public URL.'))),
+          );
+          unawaited(_refresh());
+        }
+        return;
+      }
+      final box = context.findRenderObject();
+      final rect = box is RenderBox && box.hasSize
+          ? box.localToGlobal(Offset.zero) & box.size
+          : Offset.zero & MediaQuery.sizeOf(context);
+      await SharePlus.instance.share(ShareParams(text: latest.shareUrl.toString(), sharePositionOrigin: rect));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(tr('暂时不能分享此公开链接。', 'Unable to share this public URL right now.'))));
+      }
     }
   }
 
@@ -302,103 +521,317 @@ class _BrowserViewerState extends State<BrowserViewer> with WidgetsBindingObserv
   @override
   void dispose() {
     timer?.cancel();
+    screenTimeout?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _drop();
     input.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      leading: const CloseButton(),
-      title: Text(view.host, overflow: TextOverflow.ellipsis),
-      actions: [
-        if (view.active && !view.readOnly)
-          TextButton(
-            onPressed: busy
-                ? null
-                : () => _action(
-                    human
-                        ? 'give'
-                        : view.state == 'human'
-                        ? 'recover'
-                        : 'take',
-                  ),
-            child: Text(human ? '交还控制' : '接管'),
+  Widget _modeControl() {
+    final effective = view.mode!;
+    final requested = view.ownerMode;
+    final c = Theme.of(context).colorScheme;
+    return PopupMenuButton<String>(
+      key: const ValueKey('browser-mode-menu'),
+      enabled: canMode,
+      onSelected: (mode) {
+        if (mode != view.ownerMode && canMode) {
+          unawaited(_action('mode', mode: mode));
+        }
+      },
+      tooltip: tr('切换实际浏览器模式', 'Change actual browser mode'),
+      itemBuilder: (_) => [
+        for (final mode in ['auto', 'mobile', 'desktop'])
+          PopupMenuItem<String>(
+            key: ValueKey('browser-mode-$mode'),
+            value: mode,
+            child: Row(
+              children: [
+                Icon(switch (mode) {
+                  'auto' => Icons.auto_awesome_outlined,
+                  'mobile' => Icons.smartphone,
+                  _ => Icons.desktop_windows_outlined,
+                }, size: 19),
+                const SizedBox(width: 10),
+                Expanded(child: Text(modeName(mode))),
+                if (requested == mode) Icon(Icons.check, color: c.primary, size: 19),
+              ],
+            ),
           ),
       ],
-    ),
-    body: SafeArea(
-      child: Column(
-        children: [
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                WebViewWidget(controller: web),
-                if (!ready || background)
-                  ColoredBox(
-                    color: Theme.of(context).scaffoldBackgroundColor,
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (error == null && view.active) const CircularProgressIndicator(),
-                          Text(error ?? view.label),
-                          if (error != null && loaded && view.active)
-                            TextButton(onPressed: () => _refresh(reconnect: true), child: const Text('重新连接')),
-                        ],
-                      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        decoration: BoxDecoration(color: c.surfaceContainerHigh, borderRadius: BorderRadius.circular(18)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(effective == 'mobile' ? Icons.smartphone : Icons.desktop_windows_outlined, size: 16),
+            const SizedBox(width: 4),
+            Text(
+              requested == 'auto' ? '${modeName('auto')} · ${modeName(effective)}' : modeName(effective),
+              key: const ValueKey('browser-actual-mode'),
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            const Icon(Icons.expand_more, size: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _controlBar() {
+    final c = Theme.of(context).colorScheme;
+    final pet = ref.watch(petPagePackProvider(petPageChat));
+    final enabled = ref.watch(petPrefsProvider).enabled;
+    final showTake = view.active && !view.readOnly && (!human || !view.manual);
+    final takeAction = human
+        ? 'give'
+        : view.state == 'human'
+        ? 'recover'
+        : 'take';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+      child: Material(
+        color: c.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (pet != null && enabled)
+                    SizedBox.square(dimension: 37, child: PetPreview(pack: pet, side: 37))
+                  else
+                    Icon(view.manual || human ? Icons.person_outline : Icons.public, color: c.primary, size: 27),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      controllerLabel,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
-              ],
-            ),
-          ),
-          if (human && keyboard)
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: input,
-                    autofocus: true,
-                    obscureText: true,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    enableIMEPersonalizedLearning: false,
-                    onChanged: (v) {
-                      if (input.value.composing.isCollapsed) _keys(v);
-                    },
-                    onSubmitted: (_) => _keys('\r'),
-                    decoration: const InputDecoration(hintText: '输入到远程页面'),
+                  if (showTake) ...[
+                    const SizedBox(width: 7),
+                    FilledButton(
+                      key: const ValueKey('browser-take-or-give'),
+                      onPressed: busy || background ? null : () => unawaited(_action(takeAction)),
+                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                      child: Text(human ? tr('交还', 'Return') : tr('接管', 'Take over')),
+                    ),
+                  ],
+                ],
+              ),
+              if (view.supportsModes) ...[
+                const SizedBox(height: 5),
+                LayoutBuilder(
+                  builder: (context, constraints) => Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                        child: Text(
+                          '${view.width} × ${view.height}  ·  ${view.domain ?? tr('域名待确认', 'Domain unverified')}',
+                          key: const ValueKey('browser-actual-viewport'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      _modeControl(),
+                    ],
                   ),
                 ),
-                IconButton(onPressed: () => _keys('\b'), icon: const Icon(Icons.backspace_outlined)),
-                IconButton(onPressed: () => _keys('\r'), icon: const Icon(Icons.keyboard_return)),
               ],
-            ),
-          Row(
-            children: [
-              const SizedBox(width: 16),
-              Expanded(child: Text(human ? '你正在使用' : view.label)),
-              if (human)
-                IconButton(icon: const Icon(Icons.keyboard), onPressed: () => setState(() => keyboard = !keyboard)),
-              if (view.readOnly)
-                TextButton(
-                  key: const ValueKey('browser-close-view'),
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(MaterialLocalizations.of(context).closeButtonTooltip),
-                )
-              else
-                TextButton(
-                  key: const ValueKey('browser-stop-task'),
-                  onPressed: !view.active || busy ? null : _confirmStop,
-                  child: Text('停止任务', style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stopBar() {
+    final c = Theme.of(context).colorScheme;
+    if (view.readOnly || !view.active && !view.opening) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+        child: OutlinedButton(
+          key: const ValueKey('browser-close-view'),
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('关闭画面', 'Close view')),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+      child: Row(
+        children: [
+          if (human) ...[
+            IconButton(
+              key: const ValueKey('browser-keyboard'),
+              tooltip: tr('远程键盘', 'Remote keyboard'),
+              icon: Icon(keyboard ? Icons.keyboard_hide : Icons.keyboard),
+              onPressed: ready && !busy ? () => setState(() => keyboard = !keyboard) : null,
+            ),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('browser-stop-task'),
+              onPressed: !view.active || busy || background ? null : _confirmStop,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: c.error,
+                side: BorderSide(color: c.error.withValues(alpha: .65)),
+              ),
+              icon: const Icon(Icons.stop_circle_outlined),
+              label: Text(tr('停止任务', 'Stop task')),
+            ),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        leading: const CloseButton(key: ValueKey('browser-close-route')),
+        centerTitle: true,
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              tr('应用内浏览器', 'In-app browser'),
+              key: const ValueKey('browser-viewer-title'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            Text(
+              currentAction,
+              key: const ValueKey('browser-current-action'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant),
+            ),
+          ],
+        ),
+        actions: [
+          if (view.shareUrl != null && !background)
+            IconButton(
+              key: const ValueKey('browser-share-public'),
+              tooltip: tr('分享已核实公开链接', 'Share verified public link'),
+              icon: const Icon(Icons.ios_share),
+              onPressed: busy ? null : _sharePublic,
+            )
+          else
+            const SizedBox(width: 48),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // In landscape while the system keyboard is open, preserve an
+            // usable native framebuffer and remote text/stop controls.
+            final cramped = human && keyboard && constraints.maxHeight < 300;
+            return Column(
+              children: [
+                if (!cramped) _controlBar(),
+                Expanded(
+                  child: ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // Native framebuffer dimensions belong to actual Host. noVNC
+                        // scales its complete canvas and preserves coordinate mapping;
+                        // rotating the phone or keyboard never changes the website UA.
+                        WebViewWidget(key: const ValueKey('browser-native-webview'), controller: web),
+                        if (!ready || background)
+                          ColoredBox(
+                            color: Theme.of(context).scaffoldBackgroundColor,
+                            child: Center(
+                              // A landscape/keyboard viewport can be shorter
+                              // than the error and retry controls. Keep them
+                              // reachable rather than overflowing the canvas.
+                              child: SingleChildScrollView(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (error == null && (view.active || view.opening))
+                                        const SizedBox.square(
+                                          dimension: 22,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        error ??
+                                            (view.active && !ready
+                                                ? tr('等待真实画面', 'Waiting for live frame')
+                                                : translatedState),
+                                        key: const ValueKey('browser-screen-status'),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      if (error != null && view.active)
+                                        TextButton(
+                                          onPressed: () => _refresh(reconnect: true),
+                                          child: Text(tr('重新连接', 'Reconnect')),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (human && keyboard)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('browser-remote-text'),
+                            controller: input,
+                            autofocus: true,
+                            obscureText: true,
+                            enableSuggestions: false,
+                            autocorrect: false,
+                            enableIMEPersonalizedLearning: false,
+                            onChanged: (v) {
+                              if (input.value.composing.isCollapsed) _keys(v);
+                            },
+                            onSubmitted: (_) => _keys('\r'),
+                            decoration: InputDecoration(hintText: tr('输入到远程页面', 'Type on remote page')),
+                          ),
+                        ),
+                        IconButton(onPressed: () => _keys('\b'), icon: const Icon(Icons.backspace_outlined)),
+                        IconButton(onPressed: () => _keys('\r'), icon: const Icon(Icons.keyboard_return)),
+                      ],
+                    ),
+                  ),
+                _stopBar(),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
