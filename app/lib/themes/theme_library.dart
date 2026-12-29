@@ -173,6 +173,7 @@ class ThemeLibrary {
     File zip, {
     WorkshopReceipt? workshop,
     bool replaceExisting = false,
+    bool keepExisting = false,
   }) => _exclusive(() async {
     final root = await _root();
     await _tidy(root);
@@ -184,6 +185,7 @@ class ThemeLibrary {
         DateTime.now().microsecondsSinceEpoch,
         workshop == null ? null : jsonEncode(workshop.toJson()),
         replaceExisting,
+        keepExisting,
       ),
     );
     ThemeFonts.instance.forget(id);
@@ -556,9 +558,9 @@ ThemeImportException _mapValidationProblem(ThemeValidationException error) {
 }
 
 Future<({String id, String? backup})> _installThemeArchive(
-  (String, String, int, String?, bool) args,
+  (String, String, int, String?, bool, bool) args,
 ) async {
-  final (zipPath, rootPath, stamp, receiptJson, replaceExisting) = args;
+  final (zipPath, rootPath, stamp, receiptJson, replaceExisting, keepExisting) = args;
   final staging = Directory('$rootPath/.staging-$stamp');
   try {
     final bytes = await _readArchiveBytes(File(zipPath));
@@ -575,6 +577,8 @@ Future<({String id, String? backup})> _installThemeArchive(
       }
     }
     final id = userThemeIdFor(pack.id);
+    final live = Directory('$rootPath/$id');
+    if (keepExisting && await live.exists()) return (id: id, backup: null);
     await staging.create(recursive: true);
     for (final entry in validated.assets.entries) {
       await File('${staging.path}/${entry.key}').writeAsBytes(entry.value, flush: true);
@@ -583,7 +587,6 @@ Future<({String id, String? backup})> _installThemeArchive(
     if (receiptJson != null) {
       await File('${staging.path}/$workshopReceiptName').writeAsString(receiptJson, flush: true);
     }
-    final live = Directory('$rootPath/$id');
     if (receiptJson != null) {
       await workshopCheckReplacement(
         live,
