@@ -4,6 +4,7 @@
 // keep "no host" / "host lacks zy-life/1" / "request failed" distinct so the
 // pages show honest service states instead of fake content.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +16,19 @@ import 'hosts_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final zyLifeApiProvider = Provider<ZyLifeApi>((ref) {
-  final client = ref.watch(activeConnectionProvider).value?.client;
+  // A host rename/path/status update can republish HostConnection with the
+  // same authenticated client. Do not restart catalog + every visited page
+  // for these cosmetic changes. A real Host switch or ready mux generation
+  // still retires the identity so all data and write intentions are fresh.
+  ref.watch(activeHostProvider);
+  final client = ref.watch(activeConnectionProvider.select((connection) => connection.asData?.value?.client));
+  if (client != null) {
+    final generation = client.mux.generation;
+    final sub = client.mux.generations.listen((next) {
+      if (ref.mounted && !identical(next, generation)) ref.invalidateSelf();
+    });
+    ref.onDispose(() => unawaited(sub.cancel()));
+  }
   return ZyLifeApi(client);
 });
 
@@ -26,18 +39,33 @@ final zyLifeCatalogProvider = FutureProvider<ZyLifeCatalog>((ref) async {
 }, retry: (_, _) => null);
 
 final zyFeedInstructionProvider = FutureProvider<ZyFeedInstruction>((ref) async {
-  await ref.watch(zyLifeCatalogProvider.future);
   final api = ref.watch(zyLifeApiProvider);
+  await ref.watch(zyLifeCatalogProvider.future);
+  if (!ref.mounted || !identical(api, ref.read(zyLifeApiProvider))) {
+    throw const ZyLifeException('zy/recovery', '连接已切换，请刷新');
+  }
   return api.readFeedInstruction();
 }, retry: (_, _) => null);
 
 class ZyLifeListState<T> {
-  const ZyLifeListState({required this.items, this.nextCursor, this.loadingMore = false, this.loadMoreError});
+  const ZyLifeListState({
+    required this.items,
+    this.nextCursor,
+    this.loadingMore = false,
+    this.loadMoreError,
+    this.loadedHost,
+  });
 
   final List<T> items;
   final String? nextCursor;
   final bool loadingMore;
   final Object? loadMoreError;
+
+  /// Null is used by pre-existing synthetic/offline DTO fixtures. All genuine
+  /// provider reads stamp the owner. Never present another host's retained
+  /// AsyncValue while a switched host is loading.
+  final HostRef? loadedHost;
+  bool isForHost(HostRef host) => loadedHost == null || loadedHost == host;
 
   bool get hasMore => nextCursor != null;
 
@@ -52,7 +80,19 @@ class ZyLifeListState<T> {
     nextCursor: nextCursor ?? this.nextCursor,
     loadingMore: loadingMore ?? this.loadingMore,
     loadMoreError: clearLoadMoreError ? null : (loadMoreError ?? this.loadMoreError),
+    loadedHost: loadedHost,
   );
+}
+
+/// Riverpod retains previous async data during refresh. Keep it for the same
+/// host (stable list geometry), but never render another host's retained rows.
+AsyncValue<ZyLifeListState<T>> zyLifeVisibleList<T>(
+  AsyncValue<ZyLifeListState<T>> value,
+  HostRef currentHost,
+) {
+  if (value.value?.isForHost(currentHost) != false) return value;
+  if (value.hasError) return AsyncError(value.error!, value.stackTrace ?? StackTrace.empty);
+  return const AsyncLoading();
 }
 
 abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>> {
@@ -60,16 +100,38 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
   String keyOf(T item);
 
   int _generation = 0;
+  ZyLifeApi? _loadedApi;
+  HostRef? _loadedHost;
+
+  /// Writes/pagination may use a retained list only after the current
+  /// authenticated source has actually supplied it. No old cursor or rows
+  /// from another host may be sent to or merged into a new host.
+  bool get loadedApiIsCurrent =>
+      ref.mounted &&
+      identical(_loadedApi, ref.read(zyLifeApiProvider)) &&
+      _loadedHost == ref.read(activeHostProvider) &&
+      !state.isLoading;
 
   @override
   Future<ZyLifeListState<T>> build() async {
-    _generation += 1;
-    // Availability first: a missing host or an older host surfaces as its
-    // own typed error, never as an empty list.
-    await ref.watch(zyLifeCatalogProvider.future);
-    final api = ref.watch(zyLifeApiProvider);
+    final generation = ++_generation;
+    final owner = ref;
+    // Capture both dependencies before the first await. Invalidation during
+    // a pending catalog must not start a page read on a different host.
+    final api = owner.watch(zyLifeApiProvider);
+    final host = owner.watch(activeHostProvider);
+    await owner.watch(zyLifeCatalogProvider.future);
+    bool current() =>
+        owner.mounted &&
+        generation == _generation &&
+        identical(owner.read(zyLifeApiProvider), api) &&
+        owner.read(activeHostProvider) == host;
+    if (!current()) throw const ZyLifeException('zy/recovery', '连接已切换，请刷新');
     final page = await fetchPage(api);
-    return ZyLifeListState<T>(items: page.items, nextCursor: page.nextCursor);
+    if (!current()) throw const ZyLifeException('zy/recovery', '连接已切换，请刷新');
+    _loadedApi = api;
+    _loadedHost = host;
+    return ZyLifeListState<T>(items: page.items, nextCursor: page.nextCursor, loadedHost: host);
   }
 
   Future<void> refresh() async {
@@ -84,14 +146,19 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
 
   Future<void> loadMore() async {
     final current = state.value;
-    if (current == null || current.loadingMore || current.nextCursor == null) return;
+    if (!loadedApiIsCurrent || current == null || current.loadingMore || current.nextCursor == null) return;
     final generation = _generation;
     final api = ref.read(zyLifeApiProvider);
     final cursor = current.nextCursor;
     state = AsyncData(current.copyWith(loadingMore: true, clearLoadMoreError: true));
     try {
       final page = await fetchPage(api, cursor: cursor);
-      if (!ref.mounted || generation != _generation || !identical(ref.read(zyLifeApiProvider), api)) return;
+      if (!ref.mounted ||
+          generation != _generation ||
+          !identical(ref.read(zyLifeApiProvider), api) ||
+          !current.isForHost(ref.read(activeHostProvider))) {
+        return;
+      }
       final latest = state.value;
       if (latest == null || latest.nextCursor != cursor) return;
       final seen = <String>{};
@@ -99,9 +166,14 @@ abstract class ZyLifeListController<T> extends AsyncNotifier<ZyLifeListState<T>>
       for (final item in [...latest.items, ...page.items]) {
         if (seen.add(keyOf(item))) merged.add(item);
       }
-      state = AsyncData(ZyLifeListState<T>(items: merged, nextCursor: page.nextCursor));
+      state = AsyncData(ZyLifeListState<T>(items: merged, nextCursor: page.nextCursor, loadedHost: current.loadedHost));
     } catch (error) {
-      if (!ref.mounted || generation != _generation || !identical(ref.read(zyLifeApiProvider), api)) return;
+      if (!ref.mounted ||
+          generation != _generation ||
+          !identical(ref.read(zyLifeApiProvider), api) ||
+          !current.isForHost(ref.read(activeHostProvider))) {
+        return;
+      }
       final latest = state.value;
       if (latest == null || latest.nextCursor != cursor) return;
       state = AsyncData(latest.copyWith(loadingMore: false, loadMoreError: error));
@@ -117,7 +189,7 @@ class ZyFeedController extends ZyLifeListController<ZyFeedItem> {
 
   void replaceItem(ZyFeedItem item) {
     final current = state.value;
-    if (current == null) return;
+    if (!loadedApiIsCurrent || current == null) return;
     final index = current.items.indexWhere((existing) => existing.id == item.id);
     if (index < 0) return;
     final next = [...current.items];
@@ -141,7 +213,7 @@ class ZyGoalsController extends ZyLifeListController<ZyGoal> {
 
   void replaceItem(ZyGoal goal) {
     final current = state.value;
-    if (current == null) return;
+    if (!loadedApiIsCurrent || current == null) return;
     final index = current.items.indexWhere((existing) => existing.id == goal.id);
     if (index < 0) return;
     final next = [...current.items];

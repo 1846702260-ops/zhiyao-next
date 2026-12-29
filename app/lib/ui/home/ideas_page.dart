@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/home_tabs_state.dart';
+import '../../state/hosts_state.dart';
 import '../../state/work_session_source_state.dart';
 import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
@@ -443,7 +444,7 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
     final l = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
-    final async = ref.watch(zyIdeasProvider);
+    final async = zyLifeVisibleList(ref.watch(zyIdeasProvider), ref.watch(activeHostProvider));
     final unavailable = async.hasError && !async.hasValue;
     return GrowthFrame(
       tab: 'ideas',
