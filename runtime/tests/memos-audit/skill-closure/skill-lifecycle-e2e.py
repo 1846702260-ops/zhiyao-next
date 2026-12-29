@@ -299,7 +299,9 @@ logging:
         before=snapshot()
         (destination/"dist").rename(root/"new-runtime-before-rollback")
         shutil.copytree(cfg.rollback_plugin.resolve(strict=True)/"dist",destination/"dist",symlinks=True)
-        start_host();recovered_wait()
+        # A clean previous runtime legitimately has no stale recovery event.
+        # start_host() already checks native HTTP/namespace/independent configuration.
+        start_host()
         check("prior runtime can reopen synthetic migrated DB without tombstones, retains immutable aggregate and SQLite integrity",snapshot()==before and rows_sql("pragma integrity_check")[0]["integrity_check"]=="ok" and snapshot_file.is_file())
 except Exception as e:
     # Paths contain only synthetic local fixture, but don't expose private path or token.
