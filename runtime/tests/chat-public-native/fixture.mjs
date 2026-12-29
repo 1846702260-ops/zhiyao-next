@@ -1,0 +1,35 @@
+// Test-only loopback fixture. Production registration/readiness remains real.
+// The only mocked network boundary is public search and HTTP response data.
+import {appendFileSync} from 'node:fs';
+export function apply(ctx,config){
+ const endpoint=process.env.SYNTH_MODEL_ENDPOINT;
+ if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint))throw Error('isolated fixture only');
+ const log=(kind,detail)=>appendFileSync(config.log,JSON.stringify({kind,detail,at:Date.now()})+'\n');
+ let installed=false;
+ function ensureHttp(web){
+  if(installed)return;
+  const old=web.fetchProviders.get('http');
+  if(!old)throw Error('actual HTTP provider absent');
+  web.fetchProviders.set('http',{...old,id:'http',async fetch({url}){
+    log('read',url);
+    if(!['https://example.com/orbit','https://example.org/orbit'].includes(url))throw Error('unexpected fixture url');
+    await new Promise(r=>setTimeout(r,80));
+    return {url,statusCode:200,body:{kind:'text',content:'Orbit Fixture public evidence '+(url.includes('.com')?'ALPHA':'BETA')}};
+  }});
+  installed=true;
+ }
+ ctx.provide('zyResearchBudget',{available:true,searchProvider:'bing-rss',search:async(_,id)=>{const web=ctx.get('web');ensureHttp(web);log('readiness',{search:await web.searchReady('custom-go'),fetch:await web.fetchReady('custom-go'),searchId:web.selectSearchProvider('custom-go').id,fetchId:web.selectFetchProvider().id});log('admit',id);return id==='bing-rss';},
+  chatRoutes:[{provider:'custom-go',model:'synthetic-public',free:true,efforts:['default']}],allowChat:()=>true,
+  routes:()=>[{provider:'custom-go',model:'synthetic-public',free:true,efforts:['default']}]});
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async(input,opts)=>{
+   const url=new URL(typeof input==='string'?input:input.url??input.href);
+   if(['cn.bing.com','www.bing.com'].includes(url.hostname)){
+     const q=url.searchParams.get('q')??'';log('search',q);
+     if(q.includes('EmptyFixture'))return new Response('<rss><channel></channel></rss>',{status:200});
+     return new Response('<rss><channel><item><title>Orbit Fixture Observatory</title><link>https://example.com/orbit</link><description>Orbit Fixture Observatory reference</description></item><item><title>Orbit Fixture Instrument</title><link>https://example.org/orbit</link><description>Orbit Fixture Instrument reference</description></item></channel></rss>',{status:200});
+   }
+   if(url.hostname==='127.0.0.1'||url.hostname==='localhost')return originalFetch(input,opts);
+   log('unexpected',url.hostname);throw Error('fixture attempted external network');
+ };
+}

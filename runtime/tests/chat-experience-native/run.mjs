@@ -13,6 +13,7 @@ const here=dirname(fileURLToPath(import.meta.url));
 const bridge=resolve(process.env.ZY_BRIDGE_DIR??join(here,'../../bridge/dsh-go-bridge'));
 const plugin=resolve(process.env.ZY_BUDGET_PLUGIN??join(here,'../../plugins/zy-research-budget/index.mjs'));
 const rulesOnly=process.env.ZY_PERF_RULES_ONLY==='1';
+const pressureOnly=process.env.ZY_PERF_PRESSURE_ONLY==='1';
 const oldBridge=process.env.ZY_PERF_OLD_BRIDGE_DIR?resolve(process.env.ZY_PERF_OLD_BRIDGE_DIR):null;
 const migrating=rulesOnly&&!!oldBridge;
 const oldRuleMarker='SYNTH_OWNER_OLD_RULE_UNIQUE',newRuleMarker='SYNTH_OWNER_NEW_RULE_UNIQUE';
@@ -53,6 +54,7 @@ function decide(body){
  const results=Array.isArray(last?.content)?last.content.filter(c=>c.type==='tool_result'):[];
  const isChat=sys.includes('这是有原生工具能力的知遥主对话。');
  const id=token(user)??token(all);
+ if((sys+'\n'+all).includes('You are performing a CONTEXT CHECKPOINT COMPACTION.'))return {kind:'compaction',text:'SYNTH_PRESSURE_CHECKPOINT: The owner is writing synthetic archival notes. The earlier covered notes are saved. Continue with the newest owner prompt.',id};
  if(/create a concise title|generate a (concise )?title|会话标题/iu.test(sys))return {kind:'title',text:'Synthetic performance session',id};
  const scope=all.match(/本次唯一执行目标：([^\n]+)/u)?.[1];
  if(!isChat&&scope){
@@ -85,6 +87,7 @@ const mock=createServer(async(req,res)=>{
  const bufs=[];for await(const b of req)bufs.push(b);
  const raw=Buffer.concat(bufs),body=JSON.parse(raw),plan=decide(body);
  const rec={requestAt,bodyReadyAt:clock(),sessionId:req.headers['x-deepseek-harness-session-id']??null,id:plan.id,kind:plan.kind,role:plan.role,model:body.model,thinkingType:body.thinking?.type??null,reasoningEffort:body.reasoning_effort??null,reasoningBudget:body.thinking?.budget_tokens??null,totalJsonBytes:raw.length,promptBytes:Buffer.byteLength(JSON.stringify(body.messages??[])),systemBytes:Buffer.byteLength(JSON.stringify(body.system??'')),toolsCount:body.tools?.length??0,toolsBytes:Buffer.byteLength(JSON.stringify(body.tools??[]))};
+ rec.pressureMarkers=[...new Set(JSON.stringify(body.messages??[]).match(/SYNTH_PRESSURE_(?:NOTE_[0-9]+|CHECKPOINT|LATEST)/g)??[])];
  rec.ruleCounts={oldSystem:markerCount(JSON.stringify(body.system??''),oldRuleMarker),newSystem:markerCount(JSON.stringify(body.system??''),newRuleMarker),oldMessages:markerCount(JSON.stringify(body.messages??[]),oldRuleMarker),newMessages:markerCount(JSON.stringify(body.messages??[]),newRuleMarker)};
  requests.push(rec);
  res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
@@ -93,9 +96,12 @@ const mock=createServer(async(req,res)=>{
  // expose parallelism and leave actual time for a natural short acknowledgement.
  await sleep(plan.kind.startsWith('worker-')?firstDelay+120:firstDelay);
  rec.firstSseAt=clock();
- emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:8,output_tokens:1}}});
+ emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:pressureOnly?Math.ceil(raw.length/3):8,output_tokens:1}}});
  if(plan.calls){
-  for(const [index,call] of plan.calls.entries()){
+  const early=plan.kind==='dispatch'?'我先分别处理这两份报告。':null;
+  if(early){emit('content_block_start',{index:0,content_block:{type:'text',text:''}});rec.firstTextAt=clock();emit('content_block_delta',{index:0,delta:{type:'text_delta',text:early}});emit('content_block_stop',{index:0});}
+  for(const [i,call] of plan.calls.entries()){
+   const index=i+(early?1:0);
    emit('content_block_start',{index,content_block:{type:'tool_use',id:'toolu_'+randomUUID(),name:call.name,input:{}}});
    emit('content_block_delta',{index,delta:{type:'input_json_delta',partial_json:JSON.stringify(call.input)}});
    emit('content_block_stop',{index});
@@ -199,7 +205,28 @@ async function simple(obs,id,phase,kind){
 }
 try{
  const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
- if(rulesOnly){
+ if(pressureOnly){
+   const pair=[['chat',await openFollow(await create('dsh-go-companion'))],['work',await openFollow(await create('standard'))]];
+   const rows={};
+   const longText=(i)=>'SYNTH_PRESSURE_NOTE_'+i+' PERF_PAIR_PRESSURE_'+i+' 以下为合成归档记录：\n'+Array.from({length:450},(_,j)=>'归档样本'+i+'-'+j+'：设备测试记录，任务分配，实际观测，核对结果，历史资料完整保留。').join('\n');
+   for(const [kind,obs] of pair){
+     const short=await sendPrompt(obs,'PERF_PAIR_PRESSURE_SHORT 简单问候。');await waitFor(()=>actualEnd(obs,short.t),'short turn');
+     for(let i=0;i<8;i++){
+       const req=await sendPrompt(obs,longText(i));await waitFor(()=>actualEnd(obs,req.t),'long seed '+kind+i,45000);
+     }
+     const probe=await sendPrompt(obs,'PERF_PAIR_PRESSURE_FINAL SYNTH_PRESSURE_LATEST 请自然回答。');const end=await waitFor(()=>actualEnd(obs,probe.t),'final probe');
+     const eventsAfter=await events(obs.sessionId);const all=requests.filter(r=>r.sessionId===obs.sessionId&&r.kind!=='title'),last=all.findLast(r=>r.id==='PERF_PAIR_PRESSURE_FINAL'&&r.kind==='simple');
+     const shortRequest=all.find(r=>r.id==='PERF_PAIR_PRESSURE_SHORT'&&r.kind==='simple');
+     const summaries=all.filter(r=>r.kind==='compaction');
+     const raw=eventsAfter.filter(e=>e.type==='user/message'&&e.data?.source?.kind==='user');
+     rows[kind]={shortBytes:shortRequest?.promptBytes,finalBytes:last?.promptBytes,finalMarkers:last?.pressureMarkers,summaries:summaries.length,rawOriginalNotes:Array.from({length:8},(_,i)=>raw.some(e=>JSON.stringify(e.data).includes('SYNTH_PRESSURE_NOTE_'+i))).filter(Boolean).length,latestVisible:last?.pressureMarkers.includes('SYNTH_PRESSURE_LATEST'),compactionEvents:eventsAfter.filter(e=>e.surfaceOp?.op==='replace').length,success:end.event.data.reason.kind==='completed'};
+     console.log('PRESSURE '+kind,JSON.stringify(rows[kind]));
+     obs.ws.terminate();
+   }
+   evidence.pressure=rows;
+   check('native same-model long and short pressure paths retain all raw notes and latest user prompt',Object.values(rows).every(r=>r.rawOriginalNotes===8&&r.latestVisible&&r.success));
+   check('Chat early soft pressure compacts via true native checkpoint, smaller final request than unmodified Work',rows.chat.summaries>=1&&rows.chat.finalMarkers.includes('SYNTH_PRESSURE_CHECKPOINT')&&rows.chat.compactionEvents>=1&&rows.work.summaries===0&&rows.chat.finalBytes<rows.work.finalBytes*.8,rows);
+ }else if(rulesOnly){
    async function policy(body){
     const origin=new URL(hostUrl).origin,path=origin+'/dsh-go/v1/owner-policy';
     const r=await fetch(path,{method:body?'POST':'GET',headers:{cookie,origin,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
@@ -282,6 +309,9 @@ try{
  check('complex two independent native workers actually read distinct files and report to originating Chat',rows[0].work.sessionId!==rows[1].work.sessionId&&workerEvents.every((e,i)=>e.filter(x=>x.type==='tool/call'&&x.data.name==='read').length===1&&JSON.stringify(e.filter(x=>x.type==='tool/result')).includes(rows[i].goal.includes('本次唯一执行目标：'+objectiveA)?'PERF_ALPHA_CONTENT':'PERF_BETA_CONTENT'))&&reports.every(Boolean)&&JSON.stringify(reports).includes('PERF_ALPHA_CONTENT')&&JSON.stringify(reports).includes('PERF_BETA_CONTENT'));
  const attempts=[...parallel.attempts.values()];
  const ack=attempts.find(a=>a.text.includes('两项工作已分别安排'));
+ const firstResponse=attempts.find(a=>a.text.includes('我先分别处理这两份报告。'));
+ const firstToolStart=parallel.frames.find(f=>f.event.type==='tool/call'&&f.event.data?.name==='zy_read');
+ check('natural first response really streams before dispatch in same native model step',!!firstResponse&&!!firstToolStart&&firstResponse.deltas[0].at<firstToolStart.t);
  const reportAttempts=attempts.filter(a=>a.text.includes('PERF_ALPHA_CONTENT')||a.text.includes('PERF_BETA_CONTENT'));
  const w=requests.filter(r=>['alpha-worker','beta-worker'].includes(r.role));
  const a=w.filter(r=>r.role==='alpha-worker'),b=w.filter(r=>r.role==='beta-worker');

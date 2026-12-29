@@ -28,6 +28,8 @@ export function nativeWeather(web) {
 const SEARCH_FORBIDDEN = /密码|密钥|令牌|身份证|住址|手机号|电话|邮箱|token|secret|password|api[_-]?key|sk-|\d{7}|[a-z0-9_-]{24}|https?:\/\//i;
 const USER_NEGATED_SEARCH = /(?:不要|不用|不许|不准|禁止|不想|无需)(?:(?:再|先|帮我|给我|为我|替我|直接|自己|擅自|偷偷|联网|上网|网上|在线|用|使用|调用|进行|做|开启|继续|随便|去|工具|在|乱|一下)){0,4}(?:搜|查|联网|web search)|(?<!(?:特|区|分|告|类|级|性|识))别(?:(?:再|先|帮我|给我|为我|替我|直接|自己|擅自|偷偷|联网|上网|网上|在线|用|使用|调用|进行|做|开启|继续|随便|去|工具|在|乱|一下)){0,4}(?:搜|查|联网|web search)|do not search|never search|不可公开/i;
 
+export const publicWebDeclined = text => USER_NEGATED_SEARCH.test(text || '') || /(?:不要|不用|不许|禁止)(?:直接)?(?:读取网页|访问外网|访问网站)|(?:do not|never) (?:browse|fetch|open) (?:the web|websites)/i.test(text||'');
+
 function jsonResult(obj) { return JSON.stringify(obj); }
 
 function validQuery(query,limit) {

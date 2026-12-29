@@ -1,0 +1,241 @@
+{
+  "base": "55cac616c379c04b71fe6d34d2b5db141449fe21",
+  "engine": "0.3.0-rc.4",
+  "mode": "isolated native host with synthetic model/fixtures only; no production changes; not iPhone real-life speed",
+  "checks": {
+    "pressure-result.json": {
+      "passed": 2,
+      "total": 2,
+      "names": [
+        "native same-model long and short pressure paths retain all raw notes and latest user prompt",
+        "Chat early soft pressure compacts via true native checkpoint, smaller final request than unmodified Work"
+      ]
+    },
+    "memory-admin-result.json": {
+      "passed": 16,
+      "total": 16,
+      "names": [
+        "actual native namespace equals isolated profile",
+        "canonical installed bundle ownership",
+        "native effective plugin config is false hostLlmEnabled for same namespace",
+        "unauthenticated admin owner page denied",
+        "owner memory learning projection available and route properly verified",
+        "admin config excludes raw credentials or secret placeholders",
+        "full and model change require quota confirmation",
+        "admin native config PATCH saves full independent model with readback",
+        "native GET config confirms full saved and no fallback",
+        "save does not restart or call model automatically",
+        "stale learning version refused",
+        "admin rejects raw native credential parameter",
+        "explicit isolated restart retained native settings",
+        "actual post-restart MemOS learning requests go to independent mock model",
+        "fallback-enabled route cannot enable full learning",
+        "isolated no real provider calls"
+      ]
+    },
+    "memory-helper-result.json": {
+      "passed": 20,
+      "total": 20,
+      "names": [
+        "same pinned native MemOS namespace",
+        "genuine imported fixture memories",
+        "helper requests actually sent to loopback provider with isolated header",
+        "no MissingSessionID error in patched wire",
+        "main native request retains true transport session",
+        "separate helper header corresponds to native route, not live conversation",
+        "native helper carries true internal session and auxiliary purpose only",
+        "main native request retains true transport session",
+        "separate helper header corresponds to native route, not live conversation",
+        "native helper carries true internal session and auxiliary purpose only",
+        "helper IDs are unique per owning session",
+        "recall filter actually traversed helper transport",
+        "native turn terminal and helper requests do not add assistant turns",
+        "helper requests actually sent to loopback provider with isolated header",
+        "no MissingSessionID error in patched wire",
+        "main native request retains true transport session",
+        "separate helper header corresponds to native route, not live conversation",
+        "native helper carries true internal session and auxiliary purpose only",
+        "helper IDs are unique per owning session",
+        "same helper alias retained after isolated restart"
+      ]
+    },
+    "experience-result.json": {
+      "passed": 24,
+      "total": 24,
+      "names": [
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "direct simple native tool, no delegated Work, real natural Chat",
+        "complex two independent native workers actually read distinct files and report to originating Chat",
+        "natural first response really streams before dispatch in same native model step",
+        "parallel worker physical model requests overlap; natural ack genuinely before result"
+      ]
+    },
+    "public-result.json": {
+      "passed": 14,
+      "total": 14,
+      "names": [
+        "chat real physical catalog custom-go: native paid Web absent, public tools available",
+        "chat actual same-turn two search calls reuse one network result",
+        "chat native read batch gets two actual HTTP fixture sources",
+        "chat private target refused, zero network calls",
+        "chat empty response not misrepresented as successful source",
+        "chat fresh accepted turn does not cache an empty result forever",
+        "standard real physical catalog custom-go: native paid Web absent, public tools available",
+        "standard actual same-turn two search calls reuse one network result",
+        "standard native read batch gets two actual HTTP fixture sources",
+        "standard private target refused, zero network calls",
+        "standard empty response not misrepresented as successful source",
+        "standard fresh accepted turn does not cache an empty result forever",
+        "actual configured paid provider readiness false, not altered by mock",
+        "no actual external network request"
+      ]
+    },
+    "parity-final/evidence.json": {
+      "passed": 40,
+      "total": 40,
+      "names": [
+        "both sessions resolved with same cwd/preset",
+        "same model envelope for both tool schemas",
+        "Chat native tool schema equals standard",
+        "Chat keeps zy_read compatibility tool",
+        "only main Chat has the documented five-page growth control tool",
+        "Chat keeps Chen Zhiyao persona",
+        "actual model system envelope removes legacy no-tools sentence only from native Chat composition",
+        "actual native Chat model request keeps host approval and memory correction boundaries",
+        "actual Chat and Work system requests share latest owner correction, historical authorization and conflict verification rules",
+        "native web/fs/bash/skill tools present in Chat",
+        "synthetic MemOS six tools discovered in Chat and Work",
+        "chat native skill tool invoked",
+        "chat native memos_search invoked",
+        "chat native read readback",
+        "chat native pre-execute deny applies",
+        "standard native skill tool invoked",
+        "standard native memos_search invoked",
+        "standard native read readback",
+        "standard native pre-execute deny applies",
+        "dynamic tool appears live in both presets",
+        "dynamic tool disappears live in both presets",
+        "two distinct standard-work subtasks in one turn are both admitted once",
+        "both subtasks returned accepted results to the Chat turn",
+        "two native workers execute only their unique owner-grounded scopes",
+        "both native worker results reach original Chat natural replies with exact native evidence",
+        "owner policy endpoint readable",
+        "owner policy CAS update enables native-tool restrictions",
+        "stale owner policy save refused",
+        "Chat native memos tool denied by owner memory switch",
+        "Chat native web_search denied by owner search switch",
+        "Work native memos tool is not downgraded by Chat owner switch",
+        "owner policy revocation restores native Chat tools",
+        "Chat native memos tool works after owner revocation",
+        "owner rules CAS update saved",
+        "real pending review crash window has no followup notice yet",
+        "real host crash and same Chat attachment recover exactly one native Work result without user-message/model replay",
+        "owner rules survive restart in a fresh Chat session",
+        "owner rules survive restart in a fresh standard Work session",
+        "owner rules clear CAS update saved",
+        "cleared owner rules are absent in new Chat and Work sessions"
+      ]
+    }
+  },
+  "pressure": {
+    "chat": {
+      "shortBytes": 3502,
+      "finalBytes": 108810,
+      "finalMarkers": [
+        "SYNTH_PRESSURE_CHECKPOINT",
+        "SYNTH_PRESSURE_NOTE_6",
+        "SYNTH_PRESSURE_NOTE_7",
+        "SYNTH_PRESSURE_LATEST"
+      ],
+      "summaries": 4,
+      "rawOriginalNotes": 8,
+      "latestVisible": true,
+      "compactionEvents": 17,
+      "success": true
+    },
+    "work": {
+      "shortBytes": 4465,
+      "finalBytes": 430021,
+      "finalMarkers": [
+        "SYNTH_PRESSURE_NOTE_0",
+        "SYNTH_PRESSURE_NOTE_1",
+        "SYNTH_PRESSURE_NOTE_2",
+        "SYNTH_PRESSURE_NOTE_3",
+        "SYNTH_PRESSURE_NOTE_4",
+        "SYNTH_PRESSURE_NOTE_5",
+        "SYNTH_PRESSURE_NOTE_6",
+        "SYNTH_PRESSURE_NOTE_7",
+        "SYNTH_PRESSURE_LATEST"
+      ],
+      "summaries": 0,
+      "rawOriginalNotes": 8,
+      "latestVisible": true,
+      "compactionEvents": 9,
+      "success": true
+    }
+  },
+  "parallel": {
+    "initialEndMs": 519.89,
+    "ackVisibleMs": 450.36,
+    "taskAcceptVisibleMs": [
+      249.1,
+      294.1
+    ],
+    "firstWorkerProviderMs": 359.23,
+    "overlapMs": 188.89,
+    "workerFirstProviderGapMs": 62.07,
+    "allResultVisibleMs": 1463.55,
+    "workTasks": 2,
+    "physicalWorkRequests": 4,
+    "reviewPhysicalRequests": 2
+  },
+  "sameModelVisibleTtftMs": {
+    "cold-session-chat": {
+      "n": 5,
+      "p50": 186.88,
+      "p95": 321.23,
+      "min": 184.98,
+      "max": 321.23
+    },
+    "cold-session-work": {
+      "n": 5,
+      "p50": 191.21,
+      "p95": 211.64,
+      "min": 187.82,
+      "max": 211.64
+    },
+    "warm-session-chat": {
+      "n": 5,
+      "p50": 175.48,
+      "p95": 186.57,
+      "min": 173.13,
+      "max": 186.57
+    },
+    "warm-session-work": {
+      "n": 5,
+      "p50": 176.47,
+      "p95": 187.97,
+      "min": 175.44,
+      "max": 187.97
+    }
+  }
+}
