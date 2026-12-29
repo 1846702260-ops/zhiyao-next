@@ -7,6 +7,7 @@ import 'package:dsh_app/pets/pet_state.dart';
 import 'package:dsh_app/ui/pets/pet_hub_tabs.dart';
 import 'package:flutter/services.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/pets/pet_hub.dart';
 import 'package:dsh_app/ui/pets/pet_hub_data.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -64,6 +65,8 @@ Map<String, Object?> assistant(String text) => {
 };
 
 class Fixture {
+  Fixture({this.emptyApprovals = false});
+  final bool emptyApprovals;
   final identity = IdentityFixture();
   final pages = <String>[];
   final bindingPosts = <Map<String, Object?>>[];
@@ -144,14 +147,14 @@ class Fixture {
     if (r.uri.path == '/dsh-go/v1/zy/approval-history') {
       final q = r.uri.queryParameters, id = q['sessionId']!, before = q['beforeSeq'];
       pages.add('$id:$before');
-      if (id != 'work-1') {
+      if (emptyApprovals || id != 'work-1') {
         return respond({
           'v': 1,
           'ok': true,
           'sessionId': id,
           'cursor': 20,
-          'hasMore': false,
-          'nextBeforeSeq': null,
+          'hasMore': !emptyApprovals && before == null,
+          'nextBeforeSeq': !emptyApprovals && before == null ? 8 : null,
           'records': [],
         });
       }
@@ -237,13 +240,14 @@ class Fixture {
         },
       };
     };
-    host.pendingWaterfalls.add({
-      'type': 'waterfall',
-      'event': 'approval/request',
-      'eventId': 'fixture-pending',
-      'agentId': 'work-1',
-      'request': {'toolName': 'zy_browser', 'callId': 'pending-call', 'reason': '合成浏览核验'},
-    });
+    if (!emptyApprovals)
+      host.pendingWaterfalls.add({
+        'type': 'waterfall',
+        'event': 'approval/request',
+        'eventId': 'fixture-pending',
+        'agentId': 'work-1',
+        'request': {'toolName': 'zy_browser', 'callId': 'pending-call', 'reason': '合成浏览核验'},
+      });
     host.customOwnerHttp = owner;
     host.onOpen = (socket, id, endpoint, payload) {
       if (endpoint == 'session/control') {
@@ -281,6 +285,49 @@ void main() {
     expect(raw, isNot(contains('synthetic-secret')));
     expect(raw, isNot(contains('hidden-inner-text')));
     expect(jsonDecode(raw), isA<Map>());
+  });
+  testWidgets('Empty approvals are compact and do not promise unread history', (t) async {
+    usePhoneView(t);
+    t.view.physicalSize = const Size(640, 1400);
+    t.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    SharedPreferences.setMockInitialValues({});
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = CompanionOfflineHttpOverrides();
+    addTearDown(() => HttpOverrides.global = previous);
+    final host = (await t.runAsync(FakeDsh.start))!;
+    final fixture = Fixture(emptyApprovals: true);
+    fixture.handlers(host);
+    final client = (await t.runAsync(() async {
+      final conn = DshConnection(host.baseUri);
+      await conn.login(FakeDsh.token);
+      final c = DshClient(conn);
+      await c.mux.ready();
+      return c;
+    }))!;
+    await t.pumpWidget(
+      RepaintBoundary(
+        key: imageKey,
+        child: testApp(
+          Scaffold(
+            body: HubApprovalsTab(client: client, boundHost: HostRef.local),
+          ),
+          overrides: [
+            activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
+          ],
+        ),
+      ),
+    );
+    await waitUntil(t, () => find.text('已读范围中暂无已处理审批。').evaluate().isNotEmpty);
+    expect(find.text('当前没有待处理的审批。'), findsOneWidget);
+    expect(find.byKey(const ValueKey('approval-load-more')), findsNothing);
+    expect(t.takeException(), isNull);
+    await capture(t, 'pet-approval-empty-320-scaled');
+    await t.pumpWidget(const SizedBox.shrink());
+    await t.runAsync(() async {
+      await client.close();
+      await host.close();
+    });
   });
   for (final size in ['320', '390', '945']) {
     testWidgets('B25 pet fixed tab geometry, identity cards and explicit activity binding $size', (t) async {
@@ -398,12 +445,22 @@ void main() {
       expect(find.textContaining('合成浏览核验'), findsWidgets);
       expect(find.textContaining('合成任务标题'), findsWidgets);
       await capture(t, 'pet-approval-pending-$size');
-      final page = find.byKey(const ValueKey('approval-older-work-1'));
+      final page = find.byKey(const ValueKey('approval-load-more'));
+      expect(page, findsOneWidget);
+      expect(find.textContaining('加载更早审批 ·'), findsNothing);
       fixture.failOlder = true;
+      final priorReads = fixture.pages.length;
       await reveal(t, page);
+      await capture(t, 'pet-approval-more-single-$size');
       await t.tap(page);
       await waitUntil(t, () => find.textContaining('部分历史读取失败').evaluate().isNotEmpty);
       expect(find.byKey(const ValueKey('approval-history-work-1-10')), findsOneWidget);
+      expect(fixture.pages.skip(priorReads).where((p) => p.endsWith(':8')).toSet(), {
+        'work-1:8',
+        'chat-main:8',
+        'chat-old:8',
+      });
+      expect(page, findsOneWidget);
       fixture.failOlder = false;
       await reveal(t, page);
       await t.tap(page);
@@ -411,6 +468,14 @@ void main() {
       expect(find.textContaining('写入文件'), findsWidgets);
       expect(find.textContaining('synthetic-secret'), findsNothing);
       expect(find.textContaining('synthetic hidden content'), findsNothing);
+      expect(page, findsNothing);
+      expect(find.byKey(const ValueKey('approval-history-work-1-10')), findsOneWidget);
+      t.platformDispatcher.textScaleFactorTestValue = 1.4;
+      await t.pump();
+      expect(t.takeException(), isNull);
+      await capture(t, 'pet-approval-scaled-$size');
+      t.platformDispatcher.clearTextScaleFactorTestValue();
+      await t.pump();
       await capture(t, 'pet-approval-$size');
       await tab(t, 3);
       await waitUntil(t, () => find.text('自动探索已暂停 · 等待确认').evaluate().isNotEmpty);
