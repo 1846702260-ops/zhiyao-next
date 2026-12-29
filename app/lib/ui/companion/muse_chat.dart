@@ -42,7 +42,7 @@ import 'muse_plus.dart';
 
 import 'package:photo_manager/photo_manager.dart' show AssetEntity;
 
-import '../theme/theme.dart' show AppSpace;
+import '../theme/theme.dart' show AppSpace, DshThemeStyle;
 import 'companion_home_page.dart' show CompanionDrawerAction;
 import 'companion_page.dart';
 import 'muse_work_card.dart';
@@ -2446,6 +2446,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final overlap = HomeHeader.overlapOf(context);
     final top = MediaQuery.paddingOf(context).top + HomeHeader.of(context);
     final blur = ref.watch(settingsProvider.select((s) => s.headerBlur));
+    final baseTitle = Theme.of(context).textTheme.titleMedium;
+    final titleStyle = baseTitle == null ? null : DshThemeStyle.of(context).headerTitleTextStyle(baseTitle);
     final header = SafeArea(
       bottom: false,
       child: Column(
@@ -2462,7 +2464,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                 ),
                 Expanded(
                   child: showTitle
-                      ? Center(child: Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium))
+                      ? Center(child: Text('知遥', textAlign: TextAlign.center, style: titleStyle))
                       : const SizedBox.shrink(),
                 ),
                 HeaderAction(
