@@ -33,22 +33,25 @@ test('installed MemOS adapter recalls Chat once, no recall/capture for plugin wo
   assert.match(transformFor([notice(receiptPrefix+'补充已写入'),chat.result.messages.at(-1)]),/已把/);
 });
 
-test('per-turn effort is authorized and restored, including user override',async()=>{
-  const llm={resolveModelInfo:async()=>({reasoning:{efforts:['low','medium','off'].map(id=>({id}))}}),resolveCallConfig:async s=>s};
-  const initial={provider:'host',model:'a'};
+test('manual effort stays exact; explicit automatic effort stays on chosen model and restores safely',async()=>{
+  const llm={resolveModelInfo:async()=>({reasoning:{efforts:['low','medium','off','high'].map(id=>({id}))}}),resolveCallConfig:async s=>s};
+  const initial={provider:'host',model:'a',reasoningEffort:'off'};
   let selected=initial;
   const agent={model:{select:s=>{selected=s;},current:()=>selected}};
-  const routes=await chatCandidates(llm,[{...initial,meteredGrant:true,efforts:['off','low','medium','high']},
+  const routes=await chatCandidates(llm,[{provider:'host',model:'a',meteredGrant:true,efforts:['off','low','medium','high']},
     {provider:'host',model:'b',free:true,efforts:['low','off']}]);
   const run=(text,policy)=>selectChatTurn(agent,{source:{kind:'user',rpcId:'r'},content:[{type:'text',text}]},routes,policy);
   const policy={allowChat:()=>true};
   assert.equal(run('快答',{}),undefined);
-  const restore=run('深入分析',policy);
-  assert.equal(selected.reasoningEffort,'medium');
+  assert.equal(run('深入分析',policy),undefined);
+  assert.deepEqual(selected,initial);
+  const restore=run('深入分析',{...policy,autoReasoning:true});
+  assert.equal(selected.reasoningEffort,'high');
+  assert.equal(selected.model,'a');
   restore();
   assert.deepEqual(selected,initial);
-  const reset=run('快答',{...policy,autoModel:true});
-  assert.deepEqual(selected,{provider:'host',model:'b',reasoningEffort:'off'});
+  const reset=run('快答',{...policy,autoReasoning:true});
+  assert.deepEqual(selected,{provider:'host',model:'a',reasoningEffort:'low'});
   selected={...initial,model:'manual'};
   reset();
   assert.equal(selected.model,'manual');

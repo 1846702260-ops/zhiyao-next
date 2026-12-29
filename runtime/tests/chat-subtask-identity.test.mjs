@@ -66,3 +66,19 @@ test('independent local subtask does not inherit sibling browser requirement, bu
   const again=JSON.parse(await r.run({...base,objective:'请用浏览器打开 https://example.org/'}));
   assert.equal(again.kind,'browser_plan_required');
 });
+
+test('owner quote and safe brief repair keep identity; changed scope conflicts by requestHash',async()=>{
+  const r=rig();
+  r.claim('请整理 alpha.txt 的内容；再整理 beta.txt 的摘要。');
+  const first={action:'standard-work',operation:'workspace',ownerObjective:'整理 alpha.txt 的内容',objective:'整理 alpha.txt'};
+  const repair={...first,objective:'读取 alpha.txt 进行整理',criteria:'核验作者明确目标'};
+  const b={...first,ownerObjective:'整理 beta.txt 的摘要',objective:'整理 beta.txt'};
+  await r.run(first);await r.run(repair);await r.run(b);
+  assert.equal(r.standard.length,3);
+  assert.equal(r.standard[0].requestId,r.standard[1].requestId);
+  assert.notEqual(r.standard[0].requestHash,r.standard[1].requestHash);
+  assert.notEqual(r.standard[0].requestId,r.standard[2].requestId);
+  const denied=JSON.parse(await r.run({...first,ownerObjective:'删除密码文件'}));
+  assert.equal(denied.reason,'owner-source-mismatch');
+  assert.equal(r.standard.length,3);
+});

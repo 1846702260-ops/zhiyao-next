@@ -134,3 +134,13 @@ test('each configurable direct capability is denied before dispatch and reflecte
   }
   assert.equal(downstream,0);
 });
+
+test('automatic Chat effort is a persisted explicit owner choice; legacy updates retain it',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'owner-reasoning-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  let p=ownerPolicy(dir);assert.equal(p.snapshot().chatAutoReasoning,false);
+  p.update({...p.snapshot(),chatAutoReasoning:true});assert.equal(ownerPolicy(dir).snapshot().chatAutoReasoning,true);
+  const {chatAutoReasoning:_omit,...legacy}=p.snapshot();
+  p.update({...legacy,rules:'owner rule'});assert.equal(ownerPolicy(dir).snapshot().chatAutoReasoning,true);
+  assert.throws(()=>p.update({...p.snapshot(),chatAutoReasoning:'yes'}));
+  p.update({...p.snapshot(),chatAutoReasoning:false});assert.equal(ownerPolicy(dir).snapshot().chatAutoReasoning,false);
+});
