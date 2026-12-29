@@ -339,10 +339,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     }
     final events = ref.read(chatProvider(id).notifier).events;
     final direct = ref.watch(sessionArtifactsProvider(id));
-    final k = (widget.hostKey,id,events,events.epoch,events.newestSeq,
+    final eventVersion = events is SessionLogView ? (events.epoch,events.newestSeq) : null;
+    final k = (widget.hostKey,id,events,eventVersion,
       ids.length,ids.firstOrNull,ids.lastOrNull,_controlPresentationRevision,
       direct.map((d)=>(d.turn,d.endSeq,d.files.length)).join('|'));
-    if (k == _nativeDeliveryProjectionKey) return;
+    if (eventVersion != null && k == _nativeDeliveryProjectionKey) return;
     _nativeDeliveryProjectionKey = k;
     _nativeDeliveryProjection = museDeliveryGroups(chatId:id,items:chatState.items,turns:chatState.turns,
       direct:direct,tasks:_controlTasks.values,visible:ids.toSet(),events:events);
