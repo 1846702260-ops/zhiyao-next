@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:dsh_app/ui/companion/muse_message_presentation.dart';
 import 'package:dsh_app/state/run_pulse.dart';
+import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/ui/companion/muse_read_receipt.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -138,12 +140,26 @@ void main() {
         });
         await waitSync(() => h.state.items.whereType<UserChatItem>().any((i) => i.seq == 3), 'human echo received');
         expect(museReplyActivity(h.state), MuseReplyActivity.typing);
+        final user=h.state.items.whereType<UserChatItem>().singleWhere((i)=>i.seq==3);
+        final index=MuseReadReceiptIndex();
+        index.update(sessionId:'S',events:h.chat.events);
+        expect(index.statusFor(user),MuseReadStatus.received,reason:'native echo alone is NOT read');
+        var nativePublished=0;
+        final receiptSub=h.container.listen(chatProvider('S'),(_,_)=>nativePublished++);
+        follow.socket.item(follow.id,{'type':'event','event':{
+          'type':museReadReceiptType,'seq':4,'time':1792700000004,
+          'data':{'v':1,'sessionId':'S','messageIds':[user.messageId!],'turn':2,'step':1},
+        }});
+        await waitSync(()=>nativePublished>0,'native plugin read record publishes UI update');
+        index.update(sessionId:'S',events:h.chat.events);
+        expect(index.statusFor(user),MuseReadStatus.read);
+        receiptSub.close();
         follow.socket.item(follow.id, {
           'type': 'event',
           'event': {
             'type': 'assistant/message',
-            'seq': 4,
-            'time': 1792700000004,
+            'seq': 5,
+            'time': 1792700000005,
             'data': {
               'turn': 2,
               'step': 1,
@@ -159,11 +175,11 @@ void main() {
           },
         });
         await waitSync(
-          () => h.state.items.whereType<AssistantChatItem>().any((i) => i.seq == 4),
+          () => h.state.items.whereType<AssistantChatItem>().any((i) => i.seq == 5),
           'first body committed',
         );
         expect(museReplyActivity(h.state), MuseReplyActivity.none);
-        follow.socket.item(follow.id, syncEvent('turn/end', 5, 2));
+        follow.socket.item(follow.id, syncEvent('turn/end', 6, 2));
         await waitSync(() => !h.state.running, 'turn ended');
         expect(museReplyActivity(h.state), MuseReplyActivity.none);
         expect(h.methods, contains('session/prompt'));
