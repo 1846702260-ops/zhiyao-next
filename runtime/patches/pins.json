@@ -1091,7 +1091,7 @@
     "dsh-system-prompt.diff": {
       "0.3.0-rc.4": {
         "node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js": {
-          "after": "d2f07177bf08949a855ef6a215c6f0ea30101ea771a2833662d3a13053fa0b8e",
+          "after": "5b4766ee8176bdf49dd75db8d519b8c548c65b266593b59e92629e1416025268",
           "before": "8b77eb8261320dcdc956b2e0be7164892bd37a2ea9707df1bb3e731fdb01c16f"
         }
       }

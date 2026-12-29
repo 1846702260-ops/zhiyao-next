@@ -103,9 +103,10 @@ test('native Chat derives tool-capable behavior without changing the app persona
 
 test('the Chat preset reads the unified registry instead of carrying a copied persona', () => {
   const patch = readFileSync(new URL('../bridge/dsh-go-bridge/cordis.patch.yml', import.meta.url), 'utf8');
-  assert.match(patch, /prefix: !!js[\s\S]{0,400}dshGoPersona/);
-  assert.match(patch, /return persona.nativeChatPrefix;/);
-  assert.doesNotMatch(patch, /return persona.chatPrefix;/);
+  assert.match(patch, /name: dsh-go-bridge\/companion\/live-persona/);
+  const live=readFileSync(new URL('../bridge/dsh-go-bridge/lib/companion/live-persona.js',import.meta.url),'utf8');
+  assert.match(live,/return persona.nativeChatPrefix;/);
+  assert.doesNotMatch(live,/return persona.chatPrefix;/);
   assert.doesNotMatch(patch, /你是陈知遥，住在对方手机里的伙伴/);
 });
 

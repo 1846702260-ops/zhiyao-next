@@ -19,22 +19,9 @@
         order: 90
         plugins:
           - id: persona
-            name: '@deepseek-ai/dsh-persona'
-            config:
-              complete: true
-              includeRuntimeContext: false
-              # The unified versioned persona registry (persona/registry.json) is
-              # loaded by the bridge host service. This is the same baseline the app
-              # uses (companionPersonaCore). Native Chat adds tool-capable behavior,
-              # not the legacy pet no-tools closing; identity stays registry-owned.
-              prefix: !!js >-
-                (() => {
-                  const persona = ctx.get('dshGoPersona');
-                  if (typeof persona?.nativeChatPrefix !== 'string' || persona.nativeChatPrefix.length === 0) {
-                    throw new Error('dsh-go persona is unavailable');
-                  }
-                  return persona.nativeChatPrefix;
-                })()
+            name: dsh-go-bridge/companion/live-persona
+            # The same complete native section refreshes its bounded,
+            # versioned identity at each admitted assembly, not host start.
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'

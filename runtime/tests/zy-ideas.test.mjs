@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createZyStore } from '../bridge/dsh-go-bridge/lib/zy-life/store.js';
 import { createZyLife, ROOT } from '../bridge/dsh-go-bridge/lib/zy-life/service.js';
 import { createZyLifeRoutes } from '../bridge/dsh-go-bridge/lib/zy-life/routes.js';
-import { opportunityKeyOf, buildIdeaSignalFingerprint, validateIdeaProposals } from '../bridge/dsh-go-bridge/lib/zy-life/idea-engine.js';
+import { opportunityKeyOf, buildIdeaSignalFingerprint, validateIdeaProposals, createIdeaEngine } from '../bridge/dsh-go-bridge/lib/zy-life/idea-engine.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'zy-ideas-'));
 
@@ -91,13 +91,13 @@ const freeInspector = {
   },
 };
 
-async function makeLife({ ideas, feed = null, adapter = null, inspector = null, budget = 20, nowRef = null, caps = CAPS, signalProbe = null, chatValidator = null } = {}) {
+async function makeLife({ ideas, feed = null, adapter = null, inspector = null, budget = 20, nowRef = null, caps = CAPS, signalProbe = null, chatValidator = null, personaGrowthCommit = null } = {}) {
   const dir = tmp();
   const store = createZyStore({ filePath: join(dir, 'state.json') });
   const clock = nowRef ?? { t: Date.parse('2026-12-28T02:00:00.000Z') };
   const life = createZyLife({
     store, now: () => clock.t, generator: feed, ideaGenerator: ideas, ideaCapabilities: caps,
-    signalProbe, workAdapter: adapter, modelInspector: inspector, chatValidator,
+    signalProbe, workAdapter: adapter, modelInspector: inspector, chatValidator, personaGrowthCommit,
     contextLoader: async () => ({ available: false, items: [], evidenceIds: [], degradedReason: 'unit-no-session' }),
   });
   await life.updateSchedule({ budget: { maxModelUnitsPerDay: budget } });
@@ -1435,3 +1435,29 @@ test('racing creates cannot replace a ledger entry or mutate a second collection
   const doc=await store.read();
   assert.equal(doc.goals.length+doc.ideas.length,1);
  });
+
+test('optional persona growth shares existing scheduled model call and exact evidence only',async()=>{
+ const entry={id:'synthetic-trace',version:'1234567890abcdef',category:'preference',text:'Synthetic preference',observedAt:'2026-12-28T02:00:00Z'};
+ const proposal={type:'interest',proposal:'Synthetic astronomy interest',sourceId:entry.id,sourceVersion:entry.version};
+ const calls=[];
+ const engine=createIdeaEngine({personaGrowthEvidence:async()=>[entry],callModel:async({selection,system,input,state})=>{
+  calls.push({system,input,selection});state.calls++;
+  return JSON.stringify({proposals:[],personaGrowth:proposal});
+ }});
+ const base={modelSelection:{provider:'synthetic',model:'synthetic'},inputProbe:{memory:{available:false,memories:[],refs:[]}}};
+ const scheduled=await engine({...base,trigger:'schedule'});
+ assert.equal(scheduled.budgetUsed,1);assert.deepEqual(scheduled.personaGrowth,proposal);
+ assert.equal(calls.length,1);assert.equal(calls[0].input.personaGrowthEvidence[0].id,entry.id);
+ const manual=await engine({...base,trigger:'manual'});assert.equal(manual.personaGrowth,undefined);assert.equal(calls.length,2);
+ assert.equal(calls[1].input.personaGrowthEvidence,undefined);
+ const fake=createIdeaEngine({personaGrowthEvidence:async()=>[entry],callModel:async({state})=>{state.calls++;return JSON.stringify({proposals:[],personaGrowth:{...proposal,sourceVersion:'not-proven'}});}});
+ assert.equal((await fake({...base,trigger:'schedule'})).personaGrowth,undefined);
+ const commits=[],ideas=mockIdeaGenerator({personaGrowth:proposal});
+ const {life,store,clock}=await makeLife({ideas,personaGrowthCommit:async p=>commits.push(p)});
+ await seedContext(store);
+ await life.updateSchedule({mode:'custom',custom:{intervalMinutes:60,maxRunsPerDay:10,maxItemsPerRun:3},timeWindow:{startHour:0,endHour:24},ideas:{enabled:true}});
+ await store.mutate(doc=>{doc.schedule.nextRunAt=new Date(Date.parse('2026-12-28T01:30:00.000Z')).toISOString();});
+ const result=await life.tick({nowMs:clock.t});
+ assert.equal(result.run.result,'ok');assert.equal(ideas.calls,1);assert.deepEqual(commits,[proposal]);
+ assert.equal((await life.getSchedule()).runsToday.modelUnits,1);
+});

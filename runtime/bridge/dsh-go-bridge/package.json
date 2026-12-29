@@ -8,7 +8,8 @@
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./package.json": "./package.json",
-    "./companion/full-context": "./lib/companion/full-context.js"
+    "./companion/full-context": "./lib/companion/full-context.js",
+    "./companion/live-persona": "./lib/companion/live-persona.js"
   },
   "files": [
     "lib/index.js",

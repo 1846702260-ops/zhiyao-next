@@ -143,7 +143,7 @@ try:
       name: {fixtures}/driver.mjs
 """)
     shared=(bridge/'cordis.patch.yml').read_text().split('    # --- shared rows ---\n',1)[1]
-    shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+str(bridge/'lib/companion/full-context.js'))
+    shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+str(bridge/'lib/companion/full-context.js')).replace('name: dsh-go-bridge/companion/live-persona','name: '+str(bridge/'lib/companion/live-persona.js'))
     with (root/'overlay.yml').open('a') as f:f.write(shared)
     write('fixture.mjs',"""import {appendFileSync} from 'node:fs';
 export function apply(ctx){

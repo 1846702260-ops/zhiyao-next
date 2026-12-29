@@ -28,7 +28,7 @@ async function waitFor(fn,label,ms=40000){const end=Date.now()+ms;while(Date.now
 const textOf=v=>typeof v==='string'?v:Array.isArray(v)?v.map(textOf).join('\n'):v&&typeof v==='object'?(v.type==='text'&&typeof v.text==='string'?v.text:textOf(v.content)):'';
 const patchText=await readFile(join(bridge,'cordis.patch.yml'),'utf8');
 let shared=patchText.split('    # --- shared rows ---\n')[1];
-shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+join(bridge,'lib/companion/full-context.js'));
+shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+join(bridge,'lib/companion/full-context.js')).replace('name: dsh-go-bridge/companion/live-persona','name: '+join(bridge,'lib/companion/live-persona.js'));
 const {controlOverlay}=await import(pathToFileURL(join(bridge,'lib/companion/control-overlay.js')));
 shared=controlOverlay(shared,bridge)+'\n    - id: owner-test-budget\n      name: '+plugin+'\n';
 const patch=join(root,'overlay.yml');

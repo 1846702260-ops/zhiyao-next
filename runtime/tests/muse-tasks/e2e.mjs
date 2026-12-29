@@ -41,7 +41,7 @@ const patchText = await readFile(join(bridgeDir, 'cordis.patch.yml'), 'utf8');
 const [head, sharedRaw] = patchText.split('    # --- shared rows ---\n');
 if (sharedRaw === undefined) throw new Error('cordis.patch.yml: shared rows marker not found');
 let shared = sharedRaw
-  .replace('name: dsh-go-bridge/companion/full-context', `name: ${join(bridgeDir, 'lib', 'companion', 'full-context.js')}`);
+  .replace('name: dsh-go-bridge/companion/full-context', `name: ${join(bridgeDir, 'lib', 'companion', 'full-context.js')}`).replace('name: dsh-go-bridge/companion/live-persona', `name: ${join(bridgeDir, 'lib', 'companion', 'live-persona.js')}`);
 const control = process.env.MUSE_CONTROL_TEST === '1';
 if (control) {
   const {controlOverlay} = await import(join(bridgeDir,'lib','companion','control-overlay.js'));

@@ -40,7 +40,7 @@ await mkdir(dshHome, { recursive: true });
 const patchText = await readFile(join(bridgeDir, 'cordis.patch.yml'), 'utf8');
 const [, sharedRaw] = patchText.split('    # --- shared rows ---\n');
 if (sharedRaw === undefined) throw new Error('shared rows marker missing');
-let shared = sharedRaw.replace('name: dsh-go-bridge/companion/full-context', `name: ${join(bridgeDir, 'lib', 'companion', 'full-context.js')}`);
+let shared = sharedRaw.replace('name: dsh-go-bridge/companion/full-context', `name: ${join(bridgeDir, 'lib', 'companion', 'full-context.js')}`).replace('name: dsh-go-bridge/companion/live-persona', `name: ${join(bridgeDir, 'lib', 'companion', 'live-persona.js')}`);
 const { controlOverlay } = await import(join(bridgeDir, 'lib', 'companion', 'control-overlay.js'));
 shared = controlOverlay(shared, bridgeDir) + `
     - id: public-fixture

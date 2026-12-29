@@ -65,6 +65,10 @@ async function readEvents(controller, sessionId, maxMessages = 300) {
   return Array.isArray(page?.records) ? page.records : [];
 }
 
+// Native history pages retain newest events but cap wire size. Counting
+// visible turn/end rows stops advancing when old rows drop out. Use the
+// actual monotonic native event sequence, never the visible page length.
+const lastEndedSeq=records=>Math.max(-1,...records.filter(r=>(r?.event??r)?.type==='turn/end').map(r=>Number((r?.event??r)?.seq??r?.seq??-1)));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitForTurnEnd(controller, sessionId, beforeEnded, timeoutMs = 40000) {
@@ -74,7 +78,7 @@ async function waitForTurnEnd(controller, sessionId, beforeEnded, timeoutMs = 40
   while (Date.now() < deadline) {
     records = await readEvents(controller, sessionId);
     state = await controller.state({ sessionId }, new AbortController().signal);
-    const ended = records.filter((record) => (record?.event ?? record)?.type === 'turn/end').length;
+    const ended = lastEndedSeq(records);
     const queueEmpty = !state?.queue || state.queue.length === 0;
     if (ended > beforeEnded && state?.running === false && queueEmpty) {
       return { state, events: records.map(summarizeEvent), ended };
@@ -122,7 +126,7 @@ async function handle(webCtx, req, res, peer) {
       }
     }
     const before = await readEvents(controller, sessionId);
-    const beforeEnded = before.filter((record) => (record?.event ?? record)?.type === 'turn/end').length;
+    const beforeEnded = lastEndedSeq(before);
     const requestId = typeof body.requestId === 'string' && body.requestId ? body.requestId : `audit-${randomUUID()}`;
     const started = Date.now();
     try {
@@ -138,7 +142,7 @@ async function handle(webCtx, req, res, peer) {
     if (typeof body.sessionId !== 'string' || !body.sessionId) return send(res, 400, { v: 1, error: { code: 'session-required', message: 'sessionId required' } });
     if (typeof body.prompt !== 'string' || !body.prompt.length) return send(res, 400, { v: 1, error: { code: 'prompt-required', message: 'prompt required' } });
     const before = await readEvents(controller, body.sessionId);
-    const beforeEnded = before.filter((record) => (record?.event ?? record)?.type === 'turn/end').length;
+    const beforeEnded = lastEndedSeq(before);
     const requestId = typeof body.requestId === 'string' && body.requestId ? body.requestId : `audit-${randomUUID()}`;
     const started = Date.now();
     try {
