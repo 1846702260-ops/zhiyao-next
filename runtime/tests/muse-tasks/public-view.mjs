@@ -8,7 +8,8 @@ import {tlsClient} from '../../browser/test-tls.mjs';
 
 export async function liveViewer(repoRoot) {
   const env=process.env;
-  if(env.ZY_GO_INCLUDED!=='1'||!env.ZY_GTK_CAPTURE||env.MUSE_BROWSER_TEST||
+  const surfaces=env.ZY_SURFACES==='1';
+  if(env.ZY_GO_INCLUDED!=='1'||(!surfaces&&!env.ZY_GTK_CAPTURE)||env.MUSE_BROWSER_TEST||
      env.MUSE_E2E_ROOT||env.MUSE_CONTROL_TEST!=='1'||env.MUSE_PUBLIC_TEST!=='1'||process.stdin.isTTY)
     throw Error('Requires isolated public test, confirmed included Go route and input pipe');
   let key='';
@@ -26,7 +27,7 @@ export async function liveViewer(repoRoot) {
       req.setEncoding('utf8');
       for await(const chunk of req){raw+=chunk;if(raw.length>110000)throw Error();}
       const body=JSON.parse(raw);
-      if(body.model!==model||++calls>18)throw Error();
+      if(body.model!==model||++calls>(surfaces?45:18))throw Error();
       delete body.max_completion_tokens;
       body.max_tokens=3600;
       const response=await fetch('https://opencode.ai/inference/go/openai/v1/chat/completions',{
@@ -49,7 +50,7 @@ export async function liveViewer(repoRoot) {
     launcher:'/usr/local/libexec/zy-browser-launch',allowedOrigins:['https://unused.invalid'],
     hostId:'isolated-'+crypto.randomUUID(),ownerId:'test',profileId:'temporary'};
   return {
-    plugin:'    - id: public-browser\n      name: '+join(repoRoot,'runtime/browser/plugin.mjs')+
+    plugin:surfaces?'':'    - id: public-browser\n      name: '+join(repoRoot,'runtime/browser/plugin.mjs')+
       '\n      config: '+JSON.stringify(config)+'\n',
     overlay:`
 - id: agent-default-model
@@ -73,6 +74,7 @@ export async function liveViewer(repoRoot) {
     childEnv:{ZY_ISOLATED_ACCESS:access},
     close(){proxy.close();proxy.closeAllConnections();},
     async run({api,host,workRoot,homeDir,dshHome,check,sleep}){
+      if(surfaces)return (await import('./surfaces.mjs')).exercise({api,workRoot,homeDir,dshHome,check,sleep,setSession:id=>{session=id;}});
       const path='/dsh-go/v1/owner-policy';
       const cfg=(await api.get(path)).body;
       check('dedicated broker configured',cfg.browserAvailable);

@@ -22,6 +22,7 @@ import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/home_tabs_state.dart';
 import '../../state/sessions_state.dart';
+import '../../state/surface_snapshot.dart';
 
 /// Stable task status values from the bridge (D contract §5).
 enum MuseTaskStatus { pending, running, waitingApproval, completed, failed }
@@ -165,7 +166,11 @@ class MuseTaskReceipt {
 
 /// A validated view of one bridge task. Only fields E actually needs are kept.
 class MuseTask {
+  final List<SurfaceProof> surfaces;
+  final int? surfaceReplySeq;
   const MuseTask({
+    this.surfaces = const [],
+    this.surfaceReplySeq,
     required this.taskId,
     required this.requestId,
     required this.chatSessionId,
@@ -266,6 +271,8 @@ class MuseTask {
       return this;
     }
     return MuseTask(
+      surfaces: surfaces,
+      surfaceReplySeq: surfaceReplySeq,
       taskId: taskId,
       requestId: requestId,
       chatSessionId: chatSessionId,
@@ -470,7 +477,7 @@ Future<bool> museControlAvailable(DshClient client) async =>
     (await museControlSupport(client)) == MuseControlSupport.available;
 
 /// Validate one `task` object from the bridge into [MuseTask].
-MuseTask _task(Map<String, dynamic> map) {
+MuseTask decodeMuseTask(Map<String, dynamic> map) {
   final taskId = map['taskId'] as String?;
   final requestId = map['requestId'] as String?;
   final chat = map['chat'];
@@ -573,6 +580,8 @@ MuseTask _task(Map<String, dynamic> map) {
     );
   }
   return MuseTask(
+    surfaces: SurfaceProof.verified(map['executionEvidence']),
+    surfaceReplySeq: map['surfaceReplySeq'] as int?,
     taskId: taskId,
     requestId: requestId,
     chatSessionId: chatSessionId,
@@ -655,7 +664,7 @@ Future<MuseTaskSubmit> submitMuseTask(
   }
   final data = _jsonBody(response.body) as Map<String, dynamic>;
   if (data['v'] != 1 || data['task'] is! Map) throw const FormatException('bad submit body');
-  return MuseTaskSubmit(_task(data['task'] as Map<String, dynamic>), response.statusCode == 201);
+  return MuseTaskSubmit(decodeMuseTask(data['task'] as Map<String, dynamic>), response.statusCode == 201);
 }
 
 /// Read the live state of one task. Throws when the Host is offline so the
@@ -669,7 +678,7 @@ Future<MuseTask> readMuseTask(DshClient client, String taskId) async {
   if (response.statusCode != 200) throw StateError('read failed: ${response.statusCode}');
   final data = _jsonBody(response.body) as Map<String, dynamic>;
   if (data['v'] != 1 || data['task'] is! Map) throw const FormatException('bad task body');
-  return _task(data['task'] as Map<String, dynamic>);
+  return decodeMuseTask(data['task'] as Map<String, dynamic>);
 }
 
 /// Status questions never submit work or send a prompt.
@@ -707,7 +716,7 @@ Future<List<MuseTask>> listMuseTasks(
   final tasks = <MuseTask>[];
   for (final item in data['tasks'] as List) {
     if (item is! Map) throw const FormatException('bad task');
-    final task = _task(Map<String,dynamic>.from(item));
+    final task = decodeMuseTask(Map<String,dynamic>.from(item));
     if (task.chatSessionId != chatSessionId ||
         (scope != null && task.chatScope != null && task.chatScope != scope)) {
       throw const FormatException('unrelated task');

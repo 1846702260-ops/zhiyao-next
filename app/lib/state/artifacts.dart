@@ -50,6 +50,7 @@ final _kinds = <String, ArtifactKind>{
   for (final e in ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'heic', 'heif', 'avif', 'tif', 'tiff', 'ico', 'svg'])
     e: ArtifactKind.image,
   'pdf': ArtifactKind.pdf,
+  'zysurface': ArtifactKind.document,
   for (final e in ['doc', 'docx', 'odt', 'rtf', 'pages', 'wps', 'epub']) e: ArtifactKind.document,
   for (final e in ['xls', 'xlsx', 'ods', 'csv', 'tsv', 'numbers', 'et']) e: ArtifactKind.spreadsheet,
   for (final e in ['ppt', 'pptx', 'odp', 'key', 'dps']) e: ArtifactKind.slides,

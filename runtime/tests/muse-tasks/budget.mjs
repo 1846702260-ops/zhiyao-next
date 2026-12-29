@@ -17,7 +17,7 @@ export function apply(ctx) {
   }
   // The unified restart scenario specifically exercises native receipt recovery without review credit.
   const reviewHold=process.env.MUSE_DISPATCH_TEST==='1' ? process.env.PARITY_REVIEW_HOLD_FILE : null;
-  let remaining = (process.env.MUSE_DISPATCH_TEST==='1' || process.env.MUSE_UNIFIED_TEST ? 2 : 1)+(reviewHold?1:0), reviews = process.env.MUSE_UNIFIED_TEST ? 0 : remaining;
+  let remaining = process.env.ZY_SURFACES==='1'?3:(process.env.MUSE_DISPATCH_TEST==='1' || process.env.MUSE_UNIFIED_TEST ? 2 : 1)+(reviewHold?1:0), reviews = process.env.MUSE_UNIFIED_TEST ? 0 : remaining;
   const route=process.env.ZY_ISOLATED_ACCESS && process.env.ZY_PUBLIC_VIEW==='1'
     ? {provider:'custom-go',model:'deepseek-v4.1-flash'}
     : {provider:'deepseek-official',model:'deepseek-flash'};
