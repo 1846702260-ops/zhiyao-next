@@ -1,3 +1,4 @@
+import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,15 +8,20 @@ import '../../pets/pet_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/drawer_view_state.dart';
 import '../../state/work_session_source_state.dart';
-import '../../state/pet_inbox.dart';
-import 'pet_inbox_page.dart';
-import '../companion/companion_persona_page.dart';
-import '../companion/companion_tasks_page.dart';
+import '../../state/hosts_state.dart';
+import 'pet_hub_tabs.dart';
+import 'pet_hub_identity.dart';
 import '../companion/muse_tasks.dart';
 import '../files/files_page.dart';
-import '../settings/private_memory_page.dart';
 import '../shell/sessions_drawer.dart' show sessionTitle;
 import 'pet_sprite.dart';
+
+// Observe the real mux lifecycle. On loss, retire the visible owner panel
+// immediately, even if the enclosing HostConnection object is still cached.
+final _petHubMuxState = StreamProvider.autoDispose.family<DshConnectionState, DshClient>((ref, client) async* {
+  yield client.mux.state;
+  yield* client.mux.states;
+});
 
 class PetHub extends ConsumerStatefulWidget {
   const PetHub({super.key, required this.pack});
@@ -26,26 +32,30 @@ class PetHub extends ConsumerStatefulWidget {
 
 class _PetHubState extends ConsumerState<PetHub> {
   int tab = 0;
-  void push(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
-
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
     final colors = Theme.of(context).colorScheme;
-    final connected = ref.watch(activeConnectionProvider.select((c) => c.asData?.value != null));
+    final connection = ref.watch(activeConnectionProvider).asData?.value;
+    final host = ref.watch(activeHostProvider);
+    final client = connection?.client;
+    final ready =
+        client != null &&
+        (ref.watch(_petHubMuxState(client)).asData?.value ?? client.mux.state) == DshConnectionState.connected &&
+        client.mux.generation != null;
     final labels = [
-      l.workSourceZhiyao,
-      l.companionTasksTitle,
-      l.hubTabFiles,
-      l.companionMenuPersona,
-      l.featuresPetInbox,
+      ht('活动', 'Activity'),
+      ht('审批', 'Approvals'),
+      ht('电脑', 'Computer'),
+      ht('日程', 'Schedule'),
+      ht('身份', 'Identity'),
     ];
     const icons = [
       Icons.format_list_bulleted,
-      Icons.task_alt,
+      Icons.verified_user_outlined,
       Icons.desktop_windows_outlined,
-      Icons.auto_stories_outlined,
-      Icons.mail_outline,
+      Icons.schedule,
+      Icons.fingerprint,
     ];
     return Scaffold(
       body: SafeArea(
@@ -58,42 +68,75 @@ class _PetHubState extends ConsumerState<PetHub> {
                 Column(
                   children: [
                     SizedBox.square(
-                      dimension: 72,
+                      dimension: 60,
                       child: FittedBox(
                         child: PetSprite(pack: widget.pack, anim: widget.pack.animFor(PetStateName.idle), scale: 1),
                       ),
                     ),
-                    Text(widget.pack.name, style: Theme.of(context).textTheme.titleLarge),
                     Text(
-                      connected ? l.navHostConnected : l.navHostNotConnected,
+                      widget.pack.name,
+                      style: Theme.of(context).textTheme.titleLarge,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      !ready ? l.navHostNotConnected : connection!.label,
                       style: Theme.of(context).textTheme.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ],
             ),
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 5),
               child: Material(
                 color: colors.surfaceContainerLow,
-                shape: const StadiumBorder(),
+                borderRadius: BorderRadius.circular(22),
                 child: Row(
                   children: [
                     for (var i = 0; i < icons.length; i++)
                       Expanded(
-                        child: IconButton(
-                          tooltip: labels[i],
-                          isSelected: tab == i,
-                          style: IconButton.styleFrom(backgroundColor: tab == i ? colors.secondaryContainer : null),
-                          onPressed: () => setState(() => tab = i),
-                          icon: i == 4
-                              ? Badge(
-                                  isLabelVisible: ref.watch(
-                                    hostInboxProvider.select((items) => items.any((e) => e.unread)),
-                                  ),
-                                  child: Icon(icons[i], size: 21),
-                                )
-                              : Icon(icons[i], size: 21),
+                        child: Semantics(
+                          selected: tab == i,
+                          button: true,
+                          child: Tooltip(
+                            message: labels[i],
+                            child: InkWell(
+                              key: ValueKey('pet-hub-tab-$i'),
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () => setState(() => tab = i),
+                              child: Container(
+                                constraints: const BoxConstraints(minHeight: 58),
+                                margin: const EdgeInsets.all(3),
+                                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                                decoration: BoxDecoration(
+                                  color: tab == i ? colors.secondaryContainer : null,
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      icons[i],
+                                      size: 22,
+                                      color: tab == i ? colors.onSecondaryContainer : colors.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      labels[i],
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                        color: tab == i ? colors.onSecondaryContainer : colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                   ],
@@ -101,28 +144,25 @@ class _PetHubState extends ConsumerState<PetHub> {
               ),
             ),
             Expanded(
-              child: switch (tab) {
-                1 => const CompanionTasksPage(allSessions: true),
-                3 => ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    for (final entry in [
-                      (Icons.person_outline, l.companionMenuPersona, const CompanionPersonaPage()),
-                      (Icons.favorite_outline, l.companionMemoryTitle, const PrivateMemoryPage()),
-                    ])
-                      Card(
-                        child: ListTile(
-                          leading: Icon(entry.$1),
-                          title: Text(entry.$2),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => push(entry.$3),
+              child: !ready
+                  ? ListView(
+                      children: [
+                        HubMessage(
+                          ht('请先连接宿主。离线时不显示旧数据为当前状态。', 'Connect to the Host first. Cached data is not shown as live.'),
+                          icon: Icons.cloud_off,
                         ),
-                      ),
-                  ],
-                ),
-                4 => const PetInboxPage(),
-                _ => AssignedSessions(key: ValueKey(tab), files: tab == 2),
-              },
+                      ],
+                    )
+                  : KeyedSubtree(
+                      key: ValueKey((host, client, tab)),
+                      child: switch (tab) {
+                        1 => HubApprovalsTab(client: client, boundHost: host),
+                        2 => HubComputerTab(client: client, boundHost: host),
+                        3 => HubScheduleTab(client: client, boundHost: host),
+                        4 => HubIdentityTab(client: client, boundHost: host),
+                        _ => HubActivityTab(client: client, boundHost: host),
+                      },
+                    ),
             ),
           ],
         ),
@@ -131,6 +171,8 @@ class _PetHubState extends ConsumerState<PetHub> {
   }
 }
 
+/// Legacy drawer helper retained for callers outside the owner dashboard.
+/// The five-column PetHub never uses this workspace-filtered projection.
 class AssignedSessions extends ConsumerWidget {
   const AssignedSessions({super.key, this.files = false});
   final bool files;

@@ -378,6 +378,26 @@ class DshConnection {
     );
   }
 
+  /// Owner admin mutation over the existing authenticated connection. The
+  /// admin server requires a same-origin JSON POST and still checks owner
+  /// principal, action, request identity and version itself. No caller-chosen
+  /// destination or Origin; no redirect may carry the authenticated request.
+  Future<DshHttpResponse> postOwnerAdminAction(Object? body) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner admin needs a trusted connection');
+    }
+    return _exchange(
+      'POST',
+      resolve('/zy-admin/api/actions'),
+      body: utf8.encode(jsonEncode(body)),
+      contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'},
+      followRedirects: false,
+      maxResponseBytes: 256 * 1024,
+      timeout: const Duration(seconds: 25),
+    );
+  }
+
   /// PUT with a JSON body (e.g. `/dsh-go/v1/zy/feed/instruction`).
   Future<DshHttpResponse> putJson(String path, Object? body, {Duration? timeout}) {
     return _exchange(
