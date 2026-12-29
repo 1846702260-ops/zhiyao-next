@@ -174,7 +174,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
           controller: scroll,
           padding: const EdgeInsets.all(20),
           children: [
-            Text(ht('长期记忆', 'Long-term memory'), style: Theme.of(c).textTheme.titleLarge),
+            Text(ht('运行记忆记录', 'Run memory record'), style: Theme.of(c).textTheme.titleLarge),
             const SizedBox(height: 4),
             Text(hubWhen(hubDate(entry['ts']))),
             const SizedBox(height: 12),
@@ -198,21 +198,11 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
             const SizedBox(height: 16),
             Text(
               ht(
-                '预览来自当前 MemOS 主体；修改摘要不会改动原始对话。',
-                'Preview from current MemOS subject. Editing summary does not rewrite the original conversation.',
+                '这是原生运行记录，只读查看；不等于主人长期记忆。长期记忆的修改与永久遗忘请使用「全部主人长期记忆」。',
+                'Read-only native run trace, not an owner durable memory. Manage durable entries from All owner durable memories.',
               ),
             ),
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(c).pop('edit'),
-              icon: const Icon(Icons.edit_outlined),
-              label: Text(ht('编辑摘要', 'Edit summary')),
-            ),
-            TextButton.icon(
-              onPressed: () => Navigator.of(c).pop('delete'),
-              icon: Icon(Icons.delete_outline, color: Theme.of(c).colorScheme.error),
-              label: Text(ht('删除这条长期记忆', 'Delete this memory'), style: TextStyle(color: Theme.of(c).colorScheme.error)),
-            ),
           ],
         ),
       ),
@@ -407,7 +397,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
       children: [
         HubSectionTitle(
           ht('记忆管理与宿主规则', 'Memory management & owner rules'),
-          ht('当前运行人格与实际长期记忆', 'Active persona and actual long-term memory'),
+          ht('当前运行人格与原生运行记录（只读）', 'Active persona and native run traces (read-only)'),
           action: hubRefresh(busy || changing ? null : refresh),
         ),
         if (busy || changing || pageBusy) const LinearProgressIndicator(),
@@ -449,8 +439,8 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
           ),
         ),
         HubSectionTitle(
-          ht('MemOS 长期记忆', 'MemOS memory'),
-          ht('从当前可信宿主直接读取，不使用旧共享记忆', 'Current trusted Host · no legacy shared memory'),
+          ht('MemOS 运行记忆记录', 'MemOS run memory records'),
+          ht('原生会话和任务记录，不等于主人长期记忆', 'Native task/conversation traces, not durable owner memory'),
         ),
         if (overview?.failed == true || status.isEmpty && overview != null)
           HubMessage(ht('记忆概览不可读取。', 'Memory overview unavailable.'), error: true, retry: refresh)
@@ -493,7 +483,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
             onSubmitted: (_) => unawaited(search()),
             decoration: InputDecoration(
               counterText: '',
-              labelText: ht('查找真实记忆', 'Search actual memories'),
+              labelText: ht('查找运行记录', 'Search run records'),
               prefixIcon: const Icon(Icons.search),
               suffixIcon: IconButton(
                 icon: const Icon(Icons.arrow_forward),

@@ -42,10 +42,23 @@ export async function ownerIdentityRoute({path,url,req,res,isOwner,profile,owner
       return send(res,200,{v:1,ok:true,memory:view});
     }
     const input=JSON.parse((await readBody(req,8000)).toString('utf8'));
+    // Private search text and selectors stay in the authenticated POST body,
+    // never in query/access logs. This branch is strictly read-only.
+    if(input?.action==='list.durable'){
+      const {category='all',limit=20,q='',cursor,detailId}=input;
+      if(typeof q!=='string'||q.length>200||(cursor!==undefined&&(typeof cursor!=='string'||cursor.length>1000))||
+         (detailId!==undefined&&(typeof detailId!=='string'||! /^[A-Za-z0-9_-]{6,160}$/.test(detailId))))return send(res,400,error('invalid-query','无效的记忆查询'));
+      const view=await memory.list({view:'durable',category,limit,q,cursor,detailId});
+      if(view?.view!=='durable')return send(res,503,error('native-memory-unavailable','此宿主未提供真实长期记忆列表'));
+      if(detailId&&!view.detail)return send(res,404,error('not-found','此条目已不存在或不属于当前主人'));
+      return send(res,200,{v:1,ok:true,memory:view});
+    }
     if(!['entry.update','entry.forget'].includes(input?.action)||typeof input.id!=='string'||input.id.length>160||
        typeof input.expectedVersion!=='string'||!/^[a-f0-9]{16}$/.test(input.expectedVersion)||input.confirm!==true)
       return send(res,400,error('invalid-memory-edit','需指定原生条目、版本并确认'));
-    const out=await memory.edit(input);
+    if(input.view!==undefined&&input.view!=='durable')return send(res,400,error('invalid-memory-edit','无效的记忆视图'));
+    if(input.view==='durable'&&input.action==='entry.forget'&&typeof memory.forgetExact!=='function')return send(res,503,error('native-memory-unavailable','精确遗忘未就绪'));
+    const out=await (input.view==='durable'&&input.action==='entry.forget'?memory.forgetExact(input):memory.edit(input));
     if(!out?.ok||!out.verified)return send(res,statusFor[out?.kind]??409,error(out?.kind??'unverified',out?.message??'记忆操作尚未回读确认'));
     return send(res,200,{v:1,ok:true,...(input.action==='entry.forget'?{deletedId:out.id}:{entry:out.entry,replacedId:input.id}),verified:true});
   }catch(e){
