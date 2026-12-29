@@ -273,6 +273,17 @@ function normalizeUsage(value) {
   } catch { return null; }
 }
 
+// A permanently rejected request is not a transient failure. Do not let the
+// scheduler automatically spend the same authorization again until the
+// owner changes the selection or deliberately verifies a successful manual run.
+function sameGrowthSelection(a,b){return Boolean(a&&b&&a.provider===b.provider&&a.model===b.model&&(a.reasoningEffort??null)===(b.reasoningEffort??null));}
+function growthRejection(schedule,selection){const f=schedule?.growthRejectedSelection;return f?.diagnostic?.code==='INVALID_REQUEST'&&sameGrowthSelection(f.selection,selection)?f:null;}
+function updateGrowthRejection(doc,selection,usage,result,at){
+  if(!selection)return;
+  if(result==='failed'&&usage?.diagnostic?.code==='INVALID_REQUEST')doc.schedule.growthRejectedSelection={selection:{...selection},diagnostic:copy(usage.diagnostic),at};
+  else if(result==='ok'&&growthRejection(doc.schedule,selection))delete doc.schedule.growthRejectedSelection;
+}
+
 function localParts(ms) {
   const cst = new Date(ms + CST_OFFSET_MS);
   return {
@@ -406,6 +417,7 @@ function scheduleView(schedule, nowMs = Date.now()) {
     enabled: schedule.enabled,
     emergencyStopped: schedule.emergencyStopped,
     growthModelSelection: schedule.growthModelSelection ? copy(schedule.growthModelSelection) : null,
+    growthAutomaticBlock: (()=>{const f=growthRejection(schedule,schedule.growthModelSelection);return f?{reason:'growth-request-invalid-await-owner',at:f.at,diagnostic:copy(f.diagnostic)}:null;})(),
     stopReason: schedule.stopReason,
     timezone: 'Asia/Shanghai',
     scheduled,
@@ -995,6 +1007,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           if (trigger === 'schedule') return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: `growth-model-unavailable:${why}`.slice(0, 120), nowMs });
           fail('zy/model-unavailable', 409, `后台模型不可用：${why}`, { selection: snapshotSelection, reason: why });
         }
+        if(trigger==='schedule'&&growthRejection(s,snapshotSelection))return recordSkippedInDoc(doc,{trigger,requestId,instructionVersion,reason:'growth-request-invalid-await-owner',nowMs});
         if(selectionInspection?.automationAuthorized===false){
           if(trigger==='schedule')return recordSkippedInDoc(doc,{trigger,requestId,instructionVersion,reason:'growth-model-purpose-not-authorized',nowMs});
           fail('zy/model-purpose-not-authorized',409,'后台模型已配置，但未获当前后台用途授权；请在主人模型授权中确认。');
@@ -1308,6 +1321,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         doc.schedule.lastResult = { runId: run.id, result: finalResult, reason: finalReason, produced: created.length, at };
         recordKindResultInDoc(doc, 'feed', { runId: run.id, result: finalResult, reason: finalReason, at });
       }
+      updateGrowthRejection(doc,run.growthModel?.selection,finalUsage,finalResult,at);
       Object.assign(run, {
         status: 'done', result: finalResult, reason: finalReason,
         error: failure ? String(failure?.message ?? failure).slice(0, 300) : null,
@@ -1902,6 +1916,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           if (trigger === 'schedule') return recordSkippedInDoc(doc, { trigger, requestId, instructionVersion, reason: `growth-model-unavailable:${why}`.slice(0, 120), nowMs, runKind: 'ideas', idemKind: 'ideas' });
           fail('zy/model-unavailable', 409, `后台模型不可用：${why}`, { selection: snapshotSelection, reason: why });
         }
+        if(trigger==='schedule'&&growthRejection(s,snapshotSelection))return recordSkippedInDoc(doc,{trigger,requestId,instructionVersion,reason:'growth-request-invalid-await-owner',nowMs,runKind:'ideas',idemKind:'ideas'});
         if(selectionInspection?.automationAuthorized===false){
           if(trigger==='schedule')return recordSkippedInDoc(doc,{trigger,requestId,instructionVersion,reason:'growth-model-purpose-not-authorized',nowMs,runKind:'ideas',idemKind:'ideas'});
           fail('zy/model-purpose-not-authorized',409,'后台模型已配置，但未获当前后台用途授权；请在主人模型授权中确认。');
@@ -2369,6 +2384,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           lastSkipAt: doc.ideaSignal?.lastSkipAt ?? null,
         };
       }
+      updateGrowthRejection(doc,run.growthModel?.selection,finalUsage,finalResult,at);
       Object.assign(run, {
         status: 'done', result: finalResult, reason: finalReason,
         error: failure ? String(failure?.message ?? failure).slice(0, 300) : null,
@@ -2532,6 +2548,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (seen) {
         const goal = doc.goals.find((g) => g.id === seen.id);
         if (goal) return { goal: goalView(goal), deduplicated: true };
+        fail('zy/idempotency-result-missing',409,'该请求已创建过目标，但原记录当前不可读取；请核对原记录，未重新创建。');
       }
       const at = iso(now());
       const goal = buildGoal(doc, {
@@ -3902,6 +3919,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       doc.schedule.lastResult = { runId, kind: 'goals', result: finalResult, reason: reason ?? null, produced, at };
       recordKindResultInDoc(doc, 'goals', { runId, result: finalResult, reason: reason ?? null, at });
     }
+    updateGrowthRejection(doc,run.growthModel?.selection,finalUsage,finalResult,at);
     Object.assign(run, {
       status: 'done', result: finalResult, reason: reason ?? null,
       error: error ? String(error).slice(0, 300) : null,
@@ -4004,6 +4022,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         return { kind: 'skip', reason: 'goal-policy-stale' };
       }
       if (JSON.stringify(s.growthModelSelection ?? null) !== JSON.stringify(snapshotSelection)) return { kind: 'skip', reason: 'growth-model-changed' };
+      if(trigger==='schedule'&&growthRejection(s,snapshotSelection))return {kind:'skip',reason:'growth-request-invalid-await-owner'};
       const ledger = normalizeLedger(s.runsToday, localParts(nowMs).date);
       const quota = modelQuota(s, ledger);
       if (quota.remaining < 1) {
@@ -4098,7 +4117,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         usage = plannerResult && typeof plannerResult === 'object' ? (plannerResult.usage ?? null) : null;
       }
     }
-    const settledUsage = usage && typeof usage === 'object' ? usage : null;
+    const settledUsage = normalizeUsage(plannerError?.zyUsage) ?? (usage && typeof usage === 'object' ? usage : null);
     const usedCalls = settledUsage && Number.isFinite(settledUsage.calls) ? Math.max(0, settledUsage.calls) : 1;
     if (plannerError || !parsedOk) {
       const reason = plannerError ? 'planner-error' : (invalidReason ?? 'planner-failed');
@@ -4106,7 +4125,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const failed = await store.mutate((doc) => {
         const run = settleGoalRunInDoc(doc, {
           runId: pre.runId, trigger, nowMs, finalResult: 'failed', reason: String(reason).slice(0, 100),
-          actualUnits: Math.max(1, usedCalls), finalUsage: settledUsage, produced: 0,
+          actualUnits: usedCalls, finalUsage: settledUsage, produced: 0,
           error: plannerError ? String(plannerError?.message ?? plannerError) : reason,
         });
         const g = doc.goals.find((x) => x.id === pre.goalId);
@@ -4933,6 +4952,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const reserved = await store.mutate((doc) => {
       const s = doc.schedule;
       if (s.emergencyStopped || s.mode === 'off' || !s.enabled) return { kind: 'defer', reason: 'schedule-inactive' };
+      if(growthRejection(s,snapshotSelection))return {kind:'defer',reason:'growth-request-invalid-await-owner'};
       const g = doc.goals.find((x) => x.id === goalId);
       const a = g ? normalizeGoalAutonomy(g) : null;
       const st = a?.steps.find((x) => x && x.id === stepId);
@@ -4998,7 +5018,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       if (!parsed && !invalidReason) invalidReason = 'verifier-invalid-output';
     }
-    const settledUsage = usage && typeof usage === 'object' ? usage : null;
+    const settledUsage = normalizeUsage(verifierError?.zyUsage) ?? (usage && typeof usage === 'object' ? usage : null);
     const usedCalls = settledUsage && Number.isFinite(settledUsage.calls) ? Math.max(0, settledUsage.calls) : 1;
 
     const settled = await store.mutate((doc) => {
@@ -5006,7 +5026,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (!run || run.status !== 'running') return { kind: 'gone' };
       const settleBase = {
         runId: reserved.runId, trigger: 'verify', nowMs,
-        actualUnits: Math.max(1, usedCalls), finalUsage: settledUsage, produced: 0,
+        actualUnits: usedCalls, finalUsage: settledUsage, produced: 0,
       };
       if (verifierError || !parsed) {
         const why = verifierError ? `verifier-error: ${String(verifierError?.message ?? verifierError).slice(0, 120)}` : (invalidReason ?? 'verifier-invalid-output');

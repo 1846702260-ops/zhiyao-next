@@ -2,7 +2,7 @@
 // Validates a saved growthModelSelection against the host LLM registry and classifies
 // its cost using ONLY trusted host sources (zyResearchBudget route/authorization).
 // No price guesswork: without a trusted basis the class is "unknown".
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 const ALLOWED_KEYS = new Set(['provider', 'model', 'reasoningEffort']);
 const ID_RE = /^[A-Za-z0-9._:\/-]{1,120}$/;
 
@@ -245,5 +245,66 @@ export async function admitGrowthModelCall(webCtx,selection,callId){
   if(await budget.authorizeCall({selection,purpose:'growth',callId})!==true){
     const error=new Error('该后台模型没有当前用途授权、授权已撤回或额度已达上限；请在主人模型授权中核对。');
     error.code='growth-model-not-authorized';throw error;
+  }
+}
+
+
+// One shared, non-Agent background inference path. OpenCode Go requires a
+// transport session header; native Work/Chat already supply one. Growth must
+// supply an independently scoped opaque identity, not create a real Session
+// or borrow the owner's permanent Chat ID. Reuse only within this generator.
+export const GROWTH_AUX_PURPOSE = 'zy-growth-aux';
+const TOKEN_KEYS=['inputTokens','outputTokens','totalTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens'];
+function safeGrowthDiagnostic(failure,stage,selection,maxTokens){
+  const code=typeof failure?.code==='string'&&/^[A-Z0-9_-]{1,60}$/.test(failure.code)?failure.code:'UNKNOWN';
+  const message=typeof failure?.message==='string'?failure.message.slice(0,8192):'';
+  const category=/MissingSessionID|missing.{0,40}x-opencode-session|missing.{0,24}session.?id/i.test(message)?'missing-transport-session'
+    :/payload too large|request body too large|length limit exceeded/i.test(message)||failure?.status===413?'request-too-large'
+    :code==='INVALID_REQUEST'?'invalid-request':code==='AUTH'?'authentication':code==='RATE_LIMIT'?'rate-limit'
+    :code==='QUOTA_EXCEEDED'?'quota':/TRANSPORT|TIMEOUT/i.test(code)?'transport':code==='SERVER'?'server':'unknown';
+  return {stage,provider:selection.provider,model:selection.model,reasoningEffort:selection.reasoningEffort??null,maxTokens,code,category,
+    ...(Number.isInteger(failure?.status)&&failure.status>=100&&failure.status<=599?{httpStatus:failure.status}:{}),
+    ...(typeof failure?.requestId==='string'&&failure.requestId?{providerRequestHash:createHash('sha256').update(failure.requestId).digest('hex').slice(0,20)}:{}),
+    ...(Number.isFinite(failure?.providerRetryAfterMs)&&failure.providerRetryAfterMs>=0?{providerRetryAfterMs:Math.min(failure.providerRetryAfterMs,86400000)}:{})};
+}
+function snapshotGrowthUsage(state,selection,extra){
+  if(typeof state.snapshot==='function')return state.snapshot(extra);
+  return {provider:selection.provider,model:selection.model,calls:state.calls??0,...Object.fromEntries(TOKEN_KEYS.map(k=>[k,state[k]||null])),...extra};
+}
+function recordGrowthUsage(state,usage){if(!usage)return;if(typeof state.record==='function')state.record(usage);else for(const k of TOKEN_KEYS)if(typeof usage[k]==='number')state[k]=(state[k]??0)+usage[k];}
+export async function callGrowthModel({webCtx,selection,system,input,maxTokens,signal=null,state,stage,includeOwnerRules=true}){
+  const llm=webCtx?.get?.('llm');let usage=null,finish=null,recorded=false,phase='prepare';
+  try{
+    if(!llm||typeof llm.prepareCall!=='function'){const e=Error('native LLM unavailable');e.code='LLM_UNAVAILABLE';throw e;}
+    signal?.throwIfAborted?.();
+    // Only the request's opaque routing metadata is new; keep the chosen
+    // provider/model, effort and original bounded completion budget.
+    const config={provider:selection.provider,model:selection.model,maxTokens,...(selection.reasoningEffort?{reasoningEffort:selection.reasoningEffort}:{})};
+    if(!state.transportSessionId)Object.defineProperty(state,'transportSessionId',{value:'zy-growth-'+randomUUID(),enumerable:false});
+    const call=await llm.prepareCall(config,signal);
+    const callId=randomUUID();phase='admission';await admitGrowthModelCall(webCtx,selection,callId);state.calls=(state.calls??0)+1;
+    phase='stream';const message={id:callId,role:'user',content:[{type:'text',text:typeof input==='string'?input:JSON.stringify(input)}]};
+    let text='';
+    for await(const chunk of call.stream({...call.config,sessionId:state.transportSessionId,purpose:GROWTH_AUX_PURPOSE,...(signal?{signal}:{}),system:system+(includeOwnerRules?(webCtx?.get?.('zyOwnerPolicy')?.context?.()??''):''),messages:[message]})){
+      signal?.throwIfAborted?.();if(chunk.type==='text-delta'&&typeof chunk.text==='string')text+=chunk.text;
+      else if(chunk.type==='usage'&&chunk.usage)usage=chunk.usage;
+      else if(chunk.type==='finish')finish=chunk.reason;
+    }
+    recordGrowthUsage(state,usage);recorded=true;
+    if(finish?.kind&&finish.kind!=='stop'&&finish.kind!=='max-tokens'){
+      const e=Error('growth-model-finish');e.nativeFailure=finish.failure??{code:String(finish.kind).toUpperCase()};throw e;
+    }
+    return {text,usage,finishKind:finish?.kind??null};
+  }catch(caught){
+    if(!recorded)recordGrowthUsage(state,usage);
+    const aborted=Boolean(signal?.aborted||caught?.name==='AbortError');
+    const source=caught?.nativeFailure??caught;const diagnostic=safeGrowthDiagnostic(source,`${stage??'growth'}.${phase}`,selection,maxTokens);
+    // Do not persist the provider body, prompt, headers, key, endpoint or raw
+    // upstream identifier. INVALID_REQUEST is terminal for this run: there is
+    // no implicit retry, altered reasoning, or provider fallback.
+    const label=diagnostic.category==='missing-transport-session'?'供应商缺少会话路由标识':diagnostic.category==='request-too-large'?'供应商拒绝过大的请求':'模型调用未正常结束';
+    const error=new Error(phase==='admission'&&caught?.code==='growth-model-not-authorized'?'该后台模型没有当前用途授权、授权已撤回或额度已达上限；请在主人模型授权中核对。':`${label}（${diagnostic.code}）`);
+    if(aborted)error.name='AbortError';error.code=phase==='admission'&&caught?.code==='growth-model-not-authorized'?caught.code:diagnostic.code;
+    error.zyUsage=snapshotGrowthUsage(state,selection,{failed:true,finishKind:finish?.kind??null,diagnostic,...(aborted?{aborted:true}:{})});throw error;
   }
 }

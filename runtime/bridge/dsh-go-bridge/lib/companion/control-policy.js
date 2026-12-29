@@ -9,10 +9,10 @@ import {wrapController,unwrapController} from './history-budget.js';
 // tools nor model output can choose this internal purpose.
 export function opencodeTransportSession(request){
   if(!request?.sessionId)return undefined;
-  if(request.purpose!=='zy-memory-aux')return String(request.sessionId);
-  const id=createHash('sha256').update(JSON.stringify(['zy-memory-aux-v1',request.sessionId,
+  if(!['zy-memory-aux','zy-growth-aux'].includes(request.purpose))return String(request.sessionId);
+  const id=createHash('sha256').update(JSON.stringify([request.purpose+'-v1',request.sessionId,
     request.provider,request.model])).digest('hex');
-  return 'memos-helper-'+id.slice(0,48);
+  return (request.purpose==='zy-memory-aux'?'memos-helper-':'growth-helper-')+id.slice(0,48);
 }
 
 export function apply(ctx) {
@@ -26,7 +26,7 @@ export function apply(ctx) {
     return result;
   });
   ctx.on('llm/stream',(options,next)=>{
-    const transform=options.purpose!=='zy-memory-aux' && options.sessionId && transformFor(options.messages);
+    const transform=!['zy-memory-aux','zy-growth-aux'].includes(options.purpose) && options.sessionId && transformFor(options.messages);
     if (typeof transform==='string') return receiptStream(transform);
     return transform ? checkedStream(next(),transform) : next();
   });
