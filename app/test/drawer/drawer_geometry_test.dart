@@ -118,7 +118,6 @@ void main() {
           'drawer-filter-halo-all',
           'drawer-filter-halo-running',
           'drawer-source-filter-owner',
-          'drawer-source-filter-zhiyao',
         ])
           _rect(tester, find.byKey(ValueKey(key))),
       ];

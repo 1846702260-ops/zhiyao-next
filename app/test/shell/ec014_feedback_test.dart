@@ -228,7 +228,7 @@ void main() {
     expect(brand, findsNothing);
   });
 
-  testWidgets('左抽屉四项筛选无重叠，过时筛选不再作为UI入口', (tester) async {
+  testWidgets('左抽屉三项筛选无重叠，过时筛选不再作为UI入口', (tester) async {
     await _pumpShell(tester);
     await tester.dragFrom(const Offset(12, 420), const Offset(220, 0));
     await tester.pump();
@@ -239,7 +239,6 @@ void main() {
         'drawer-filter-halo-all',
         'drawer-filter-halo-running',
         'drawer-source-filter-owner',
-        'drawer-source-filter-zhiyao',
       ])
         tester.getRect(find.byKey(ValueKey(key))),
     ];
@@ -253,6 +252,7 @@ void main() {
     for (final key in [
       'drawer-filter-halo-pending',
       'drawer-filter-halo-unread',
+      'drawer-source-filter-zhiyao',
       'drawer-source-filter-unknown',
       'drawer-source-filter-all',
     ]) {

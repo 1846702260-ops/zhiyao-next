@@ -16,6 +16,7 @@ import '../../state/session_deletion_state.dart';
 import '../../state/session_list_refresh.dart';
 import '../../state/session_search.dart';
 import '../../state/sessions_state.dart';
+import '../../state/work_session_source_state.dart';
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
@@ -484,7 +485,7 @@ class _SearchBody extends ConsumerWidget {
     }
 
     late final archived = ref.read(sessionsProvider.notifier).archivedSessions;
-    final results = !archivedOnly
+    final unfiltered = !archivedOnly
         ? view.results
         : SessionSearchResults(
             terms: view.results.terms,
@@ -493,6 +494,15 @@ class _SearchBody extends ConsumerWidget {
                 : view.results.archived,
             showFolders: view.query.isEmpty ? archived.map((s) => s.cwd).toSet().length > 1 : view.results.showFolders,
           );
+    final origins = ref.watch(workSessionOriginsProvider);
+    bool visible(SessionSearchResult r) =>
+        drawerWorkVisible(resolveWorkSessionOrigin(r.session, origins).source);
+    final results = SessionSearchResults(
+      terms: unfiltered.terms,
+      active: unfiltered.active.where(visible).toList(),
+      archived: unfiltered.archived.where(visible).toList(),
+      showFolders: unfiltered.showFolders,
+    );
     if (archivedOnly && view.query.isEmpty && archived.isEmpty) {
       onResults(const []);
       return _Notice(icon: AppIcons.archive, title: l10n.shellArchived, body: l10n.shellNoChatsYet);

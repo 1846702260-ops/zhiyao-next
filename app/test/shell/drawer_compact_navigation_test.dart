@@ -183,7 +183,7 @@ void main() {
 
       expect(find.text('主聊天'), findsOneWidget);
       expect(by('session-s1'), findsOneWidget);
-      expect(by('session-s2'), findsOneWidget);
+      expect(by('session-s2'), findsNothing);
       expect(by('session-s3'), findsOneWidget);
       await capture(t, 'drawer-${brightness.name}');
       await t.tap(by('identity-host-switcher'));
@@ -193,16 +193,16 @@ void main() {
       await settle(t);
       // Filters never hide the unique chat entry. The selection of the work
       // session is untouched by main navigation, even from another page.
-      await t.tap(by('drawer-source-filter-zhiyao'));
+      await t.tap(by('drawer-source-filter-owner'));
       await settle(t);
-      expect(by('session-s2'), findsOneWidget);
-      expect(by('session-s1'), findsNothing);
+      expect(by('session-s2'), findsNothing);
+      expect(by('session-s1'), findsOneWidget);
       expect(by('session-s3'), findsNothing);
       expect(by('drawer-main-chat'), findsOneWidget);
-      await t.tap(by('session-s2'));
+      await t.tap(by('session-s1'));
       await settle(t);
       expect(c.read(homeTabProvider), HomeTab.chat);
-      expect(c.read(currentSessionProvider), 's2');
+      expect(c.read(currentSessionProvider), 's1');
       expect(by('home-left-drawer').hitTestable(), findsNothing);
       await openDrawer(t);
       final revision = c.read(currentSessionProvider.notifier).selectionRevision;
@@ -211,7 +211,7 @@ void main() {
       await settle(t);
       expect(c.read(homeTabProvider), HomeTab.companion);
       expect(c.read(museMainChatReturnProvider), navigation + 1);
-      expect(c.read(currentSessionProvider), 's2');
+      expect(c.read(currentSessionProvider), 's1');
       expect(c.read(currentSessionProvider.notifier).selectionRevision, revision);
       // New Work remains available independently.
       await openDrawer(t);
@@ -269,11 +269,14 @@ void main() {
     await t.enterText(search, '深色模式');
     await settle(t);
     final result = find.byType(SearchResultTile);
+    expect(result, findsNothing);
+    await t.enterText(search, '修复登录');
+    await settle(t);
     expect(result, findsOneWidget);
     await t.tap(result);
     await settle(t);
     expect(c.read(homeTabProvider), HomeTab.chat);
-    expect(c.read(currentSessionProvider), 's2');
+    expect(c.read(currentSessionProvider), 's1');
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox.shrink());
     await t.pump(const Duration(seconds: 31));
@@ -281,9 +284,9 @@ void main() {
   testWidgets('host sheet changes the active Host and resets both filters', (t) async {
     final c = await mount(t, Brightness.light);
     await openDrawer(t);
-    await t.tap(by('drawer-source-filter-zhiyao'));
+    await t.tap(by('drawer-source-filter-owner'));
     await settle(t);
-    expect(c.read(workSessionSourceFilterProvider), WorkSessionSourceFilter.zhiyao);
+    expect(c.read(workSessionSourceFilterProvider), WorkSessionSourceFilter.owner);
     await t.tap(by('identity-host-switcher'));
     await settle(t);
     expect(find.byType(HostSheet), findsOneWidget);

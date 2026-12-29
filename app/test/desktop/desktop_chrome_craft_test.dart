@@ -211,7 +211,7 @@ void main() {
       expect(sidebarRect.width, closeTo(256.0, 0.5));
 
       final rects = <Rect>[];
-      for (final key in ['drawer-filter-all','drawer-filter-running','drawer-source-filter-owner','drawer-source-filter-zhiyao']) {
+      for (final key in ['drawer-filter-all','drawer-filter-running','drawer-source-filter-owner']) {
         final chip = find.byKey(ValueKey(key));
         expect(chip, findsOneWidget, reason: key);
         final rect = tester.getRect(chip);
