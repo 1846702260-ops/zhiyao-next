@@ -9,6 +9,8 @@ p.add_argument('--keep-lab',action='store_true')
 p.add_argument('--full-independent',action='store_true')
 p.add_argument('--verify-forget-expiry',action='store_true',help='wait real production 120-second approval timeout')
 p.add_argument('--durable-list',action='store_true',help='Stage and independently exercise native owner durable list')
+p.add_argument('--owner-card-flutter-command',help='Run only the synthetic native-owner-card Flutter acceptance')
+p.add_argument('--prebuilt-isolated-package',type=Path,help='Optional pre-staged MemOS code for that focused test only')
 p.add_argument('--flutter-command',help='Authorized isolated synthetic UI test shell command')
 a=p.parse_args();repo=a.repo.resolve();fixtures=repo/'runtime/tests/memos-audit';here=Path(__file__).resolve().parent
 bridge=repo/'runtime/bridge/dsh-go-bridge';root=Path(tempfile.mkdtemp(prefix='memos-soul-native-',dir=a.lab_parent))
@@ -93,7 +95,14 @@ def get_trace(id):
 try:
     for n in ('user-home','workspace','memos-home','home/profiles/lab/node_modules/@memtensor','models-cache'):(root/n).mkdir(parents=True,exist_ok=True)
     dest=root/'home/profiles/lab/node_modules/@memtensor/memos-local-plugin'
-    subprocess.run(['python3',str((here.parent/'owner-durable-list' if a.durable_list else here)/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(dest)],check=True,stdout=subprocess.DEVNULL)
+    if a.prebuilt_isolated_package:
+        if not a.owner_card_flutter_command:raise ValueError('prebuilt code allowed only for the focused fixture')
+        staged=a.prebuilt_isolated_package.resolve(strict=True)
+        if json.loads((staged/'package.json').read_text()).get('version')!='2.0.16-beta.1' or not (staged/'dist/server/owner-write-gate.js').is_file():
+            raise ValueError('expected the verified, protected MemOS package')
+        shutil.copytree(staged,dest,symlinks=True)
+    else:
+        subprocess.run(['python3',str((here.parent/'owner-durable-list' if a.durable_list else here)/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(dest)],check=True,stdout=subprocess.DEVNULL)
     dep=root/'home/profiles/lab/node_modules'
     for item in a.dependency_root.iterdir():
         if item.name.startswith('.') or item.name in ('@memtensor','@deepseek-ai') or item.name.startswith('dsh'):continue
@@ -200,6 +209,38 @@ logging:
     wait(lambda:connect(mp));start()
     health=request(viewer+'/api/v1/health',viewerOnly=True)
     check('same pinned native MemOS owner namespace',health.get('namespace',{}).get('profileId')=='synthetic-helper-native')
+    if a.owner_card_flutter_command:
+        import sqlite3
+        first=prompt('OWNER_CASE_ACTIVE_REMEMBER 请记住，我长期喜欢星空灰色。')
+        sid=first['sessionId'];wait(lambda:len(managed())==1)
+        row=managed()[0];write('target.json',json.dumps({'id':row['id']}))
+        prompt('OWNER_CASE_CORRECT 请更正星空灰色，我长期喜欢珊瑚绿色。',sid)
+        wait(lambda:any(r['summary']=='我长期喜欢珊瑚绿色' for r in managed()))
+        target=next(r for r in managed() if r['summary']=='我长期喜欢珊瑚绿色')['id']
+        write('target.json',json.dumps({'id':target}))
+        prompt('OWNER_CASE_CONTEXT 我说的是珊瑚绿色这条偏好，先看看。',sid)
+        check('real native record present before Flutter consent',get_trace(target) is not None)
+        marker=root/'flutter-card.ready'
+        uienv={**os.environ,'ZY_MEMORY_APPROVAL_TEST':'isolated-synthetic-v1','ZY_MEMORY_APPROVAL_BASE':base,
+            'ZY_MEMORY_APPROVAL_TOKEN':token,'ZY_MEMORY_APPROVAL_SESSION':sid,'ZY_MEMORY_APPROVAL_TARGET':target,
+            'ZY_MEMORY_APPROVAL_READY':str(marker)}
+        with (root/'flutter-card.log').open('wb') as out:
+            ui=subprocess.Popen(a.owner_card_flutter_command,shell=True,env=uienv,stdout=out,stderr=subprocess.STDOUT)
+            procs.append(ui)
+            def client_ready():
+                if ui.poll() is not None:raise RuntimeError('isolated Flutter exited before subscribing (see synthetic test log)')
+                return marker.is_file()
+            wait(client_ready,timeout=150)
+            check('Flutter subscribed to the same isolated native host before request',True)
+            answer=prompt('OWNER_CASE_FORGET 这项偏好以后不用再作为参考。',sid)
+            check('Flutter real card tap succeeded',ui.wait(timeout=40)==0)
+        check('native tool reports actual verified forget','"verified":true' in tool_result(answer) and get_trace(target) is None)
+        with sqlite3.connect('file:'+str(root/'memos-home/data/memos.db')+'?mode=ro',uri=True) as db:
+            count=db.execute('SELECT COUNT(*) FROM zy_owner_forget WHERE owner_agent_kind=? AND owner_profile_id=? AND target_id=?',
+                   ('deepseek-harness','synthetic-helper-native',target)).fetchone()[0]
+        check('exact SQLite record removed and its native provenance exclusion exists',count>0)
+        raise SystemExit(0)
+
     first=prompt('OWNER_CASE_ACTIVE_REMEMBER 请记住，我长期喜欢星空灰色。')
     sid=first['sessionId'];time.sleep(.6)
     print('first result',tool_result(first)[-900:],flush=True)
