@@ -2,6 +2,7 @@
 // no shell execution, no environment dump, no credentials, no private network queries.
 import os from 'node:os';
 import fs from 'node:fs';
+import path from 'node:path';
 
 function readTrim(path, max = 256) {
   try {
@@ -44,7 +45,34 @@ function distroPretty() {
   return m ? m[1].slice(0, 80) : os.platform();
 }
 
-export function envInfo() {
+function availableCommand(name){
+  for(const dir of String(process.env.PATH??'').split(path.delimiter)){
+    if(!dir||!path.isAbsolute(dir))continue;
+    try{const file=path.join(dir,name);fs.accessSync(file,fs.constants.X_OK);if(fs.statSync(file).isFile())return true;}catch{}
+  }
+  return false;
+}
+export function pythonEnvironment(workspace){
+  const python3=availableCommand('python3'),uv=availableCommand('uv');
+  let externallyManaged=false,venvModule=false,ensurepip=false,workspaceWritable=null;
+  // Linux distribution's marker is intentionally detected without executing
+  // a process or dumping its environment. User-specific interpreter setup
+  // may differ: existence is not proof of successful package installation.
+  if(process.platform==='linux')try{
+    const dirs=fs.readdirSync('/usr/lib').filter(x=>/^python3\.\d+$/.test(x));
+    for(const d of dirs){
+      externallyManaged ||= fs.existsSync(path.join('/usr/lib',d,'EXTERNALLY-MANAGED'));
+      venvModule ||= fs.existsSync(path.join('/usr/lib',d,'venv','__init__.py'));
+      ensurepip ||= fs.existsSync(path.join('/usr/lib',d,'ensurepip','__init__.py'));
+    }
+  }catch{}
+  if(typeof workspace==='string'&&path.isAbsolute(workspace))try{
+    fs.accessSync(workspace,fs.constants.W_OK);workspaceWritable=fs.statSync(workspace).isDirectory();
+  }catch{workspaceWritable=false;}
+  return {python3,uv,systemExternallyManaged:externallyManaged,systemVenvModuleDetected:venvModule,systemEnsurepipDetected:ensurepip,workspaceFilesystemWritable:workspaceWritable,
+    instruction:'系统 Python 的 PEP 668 外部管理标记不等于整个文件系统只读。可在当前已授权可写工作区使用 python3 -m venv .venv 或已安装的 uv venv .venv，调用 .venv/bin/python（Windows 对应 Scripts/python.exe）；先实际验证解释器与权限。依赖仅在主人授权范围内使用本地已有缓存或明确允许的网络；不得使用 --break-system-packages、sudo 或自动扩大权限。文件系统可写检测不代表 native 审批许可。'};
+}
+export function envInfo(workspace) {
   const cpus = os.cpus();
   const totalMem = os.totalmem();
   const availMem = memAvailableBytes();
@@ -75,6 +103,7 @@ export function envInfo() {
       note: '仅按 PCI 显示设备类别与厂商列出，不含型号细节；未检测到 NVIDIA/AMD 时通常表示核显或无独立显卡。',
     },
     disk,
+    python:pythonEnvironment(workspace),
     uptimeHours: round1(os.uptime() / 3600),
     privacyNote: '只读系统资源概况，不含账号、密钥、令牌、环境变量或文件内容。',
     boundaryNote: '以上是当前后端 Linux 主机的真实资源数据，可用于判断这台主机能否部署软件；不得把它当作主人手机或另一台未连接电脑的配置，也不要建议使用 Windows 任务管理器查看这台 Linux 主机。',

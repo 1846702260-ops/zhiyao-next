@@ -273,7 +273,7 @@ function snapshotGrowthUsage(state,selection,extra){
 }
 function recordGrowthUsage(state,usage){if(!usage)return;if(typeof state.record==='function')state.record(usage);else for(const k of TOKEN_KEYS)if(typeof usage[k]==='number')state[k]=(state[k]??0)+usage[k];}
 export async function callGrowthModel({webCtx,selection,system,input,maxTokens,signal=null,state,stage,includeOwnerRules=true}){
-  const llm=webCtx?.get?.('llm');let usage=null,finish=null,recorded=false,phase='prepare';
+  const llm=webCtx?.get?.('llm');let usage=null,finish=null,recorded=false,phase='prepare',chunks=0,textChars=0,physicalAdmission=false;const started=Date.now();
   try{
     if(!llm||typeof llm.prepareCall!=='function'){const e=Error('native LLM unavailable');e.code='LLM_UNAVAILABLE';throw e;}
     signal?.throwIfAborted?.();
@@ -282,23 +282,31 @@ export async function callGrowthModel({webCtx,selection,system,input,maxTokens,s
     const config={provider:selection.provider,model:selection.model,maxTokens,...(selection.reasoningEffort?{reasoningEffort:selection.reasoningEffort}:{})};
     if(!state.transportSessionId)Object.defineProperty(state,'transportSessionId',{value:'zy-growth-'+randomUUID(),enumerable:false});
     const call=await llm.prepareCall(config,signal);
-    const callId=randomUUID();phase='admission';await admitGrowthModelCall(webCtx,selection,callId);state.calls=(state.calls??0)+1;
+    const callId=randomUUID();phase='admission';await admitGrowthModelCall(webCtx,selection,callId);state.calls=(state.calls??0)+1;physicalAdmission=true;
     phase='stream';const message={id:callId,role:'user',content:[{type:'text',text:typeof input==='string'?input:JSON.stringify(input)}]};
     let text='';
     for await(const chunk of call.stream({...call.config,sessionId:state.transportSessionId,purpose:GROWTH_AUX_PURPOSE,...(signal?{signal}:{}),system:system+(includeOwnerRules?(webCtx?.get?.('zyOwnerPolicy')?.context?.()??''):''),messages:[message]})){
-      signal?.throwIfAborted?.();if(chunk.type==='text-delta'&&typeof chunk.text==='string')text+=chunk.text;
+      signal?.throwIfAborted?.();chunks++;if(chunk.type==='text-delta'&&typeof chunk.text==='string'){text+=chunk.text;textChars+=chunk.text.length;}
       else if(chunk.type==='usage'&&chunk.usage)usage=chunk.usage;
       else if(chunk.type==='finish')finish=chunk.reason;
     }
     recordGrowthUsage(state,usage);recorded=true;
-    if(finish?.kind&&finish.kind!=='stop'&&finish.kind!=='max-tokens'){
+    if(!finish?.kind){
+      const e=Error('growth-stream-truncated');e.nativeFailure={code:'TRANSPORT',message:'missing terminal stream event'};e.truncated=true;throw e;
+    }
+    if(finish.kind!=='stop'&&finish.kind!=='max-tokens'){
       const e=Error('growth-model-finish');e.nativeFailure=finish.failure??{code:String(finish.kind).toUpperCase()};throw e;
     }
     return {text,usage,finishKind:finish?.kind??null};
   }catch(caught){
     if(!recorded)recordGrowthUsage(state,usage);
     const aborted=Boolean(signal?.aborted||caught?.name==='AbortError');
-    const source=caught?.nativeFailure??caught;const diagnostic=safeGrowthDiagnostic(source,`${stage??'growth'}.${phase}`,selection,maxTokens);
+    const source=caught?.nativeFailure??caught;const diagnostic={...safeGrowthDiagnostic(source,`${stage??'growth'}.${phase}`,selection,maxTokens),
+      chunks,textChars,usagePresent:!!usage,elapsedMs:Math.max(0,Date.now()-started),physicalAdmission,
+      ...(caught?.truncated?{category:'stream-truncated'}:{}),
+      recovery:physicalAdmission?'no-automatic-retry-possible-charge':'not-admitted'};
+    // Transport may terminate even after syntactically complete JSON.
+    // Until native reports a terminal completion, do not publish it.
     // Do not persist the provider body, prompt, headers, key, endpoint or raw
     // upstream identifier. INVALID_REQUEST is terminal for this run: there is
     // no implicit retry, altered reasoning, or provider fallback.

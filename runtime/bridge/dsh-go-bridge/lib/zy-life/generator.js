@@ -16,6 +16,7 @@ import { publicSearch } from '../companion/public-search.js';
 import { readPublic, strictPublicHttp, htmlToText, publication } from '../companion/control-web.js';
 import {privateAddress,confirmedDate} from './feed-evidence.js';
 import { queryLeakViolation } from './chat-context.js';
+import {containsPrivateReference,safePublicValue,hasPublicTopicAnchor} from '../companion/public-web-policy.js';
 import { probeOwnerMemory, recallOwnerMemory } from './owner-memory.js';
 
 const MODEL_TIMEOUT_MS = 120_000;
@@ -25,6 +26,40 @@ const MAX_CHECKS = 2;
 const MAX_READS = 3;
 const MAX_SOURCES_FOR_MODEL = 6;
 const EXCERPT_CHARS = 1400;
+// Only a configured, positive public-search direction can permit copied
+// topical words or serve as an empty-plan fallback. Memories and goals
+// remain private data, even if a model calls them public.
+export function configuredPublicTopics(instruction) {
+  const result=[];
+  for(const clause of String(instruction??'').split(/[。！？；;\n]/u)){
+    const line=clause.trim();
+    if(!line||containsPrivateReference(line)||!safePublicValue(line)||/禁止|不要|不许|避免|除外|不要联网|仅限|只看|不得|不关注|\b(?:never|avoid|exclude|without|do not|only)\b/i.test(line))continue;
+    const match=line.match(/^(?:请)?(?:持续关注|重点关注|主动探索|主动关注|联网搜索|搜索|检索|关注|跟踪|调查|查找|探索|研究|了解|查询|寻找|查看|follow|track|monitor|search for|research|explore)\s*[:：]?\s*(.+)$/iu);
+    const topic=match?.[1]?.trim();
+    if(!topic||topic.length<2||topic.length>60||/https?:|[\/\\@]/i.test(topic)||queryLeakViolation(topic,[]))continue;
+    result.push(topic);if(result.length>=3)break;
+  }
+  return result;
+}
+export function scopedFeedQueryViolation(query,privateContext,instruction,topics=configuredPublicTopics(instruction)){
+  const violation=queryLeakViolation(query,privateContext);
+  if(violation)return violation;
+  if(!safePublicValue(query)||containsPrivateReference(query))return 'private';
+  const instructionViolation=queryLeakViolation(query,[{text:instruction}]);
+  if(instructionViolation==='verbatim-recent-chat'&&topics.some(t=>hasPublicTopicAnchor(query,t)))return null;
+  return instructionViolation;
+}
+function researchSummary(trace,candidates,sourceOps,exclusive){
+  const queries=trace.filter(t=>['search','refineSearch','fallbackSearch'].includes(t.step));
+  const byReason={},byProvider={};
+  for(const t of queries){
+    const reason=t.blocked?'scope-denied':t.ok?(t.count>0?'results':'empty'):t.kind==='rate_limited'?'budget-denied':'provider-unavailable';
+    byReason[reason]=(byReason[reason]??0)+1;
+    if(['bing-rss','searxng','auto','bing-rss-public'].includes(t.provider))byProvider[t.provider]=(byProvider[t.provider]??0)+1;
+  }
+  return {exclusive:Boolean(exclusive),planQueries:trace.find(t=>t.step==='plan')?.queryCount??0,refineQueries:trace.find(t=>t.step==='refine')?.queryCount??0,queryAttempts:queries.length,byReason,byProvider,candidates:candidates.length,sourceChecks:sourceOps.checks.filter(c=>!c.pending).length};
+}
+
 
 export const GENERATOR_SYSTEM = [
   '你是知遥的动态编辑。只输出一个 JSON 数组，不要 Markdown 代码块或任何解释。',
@@ -469,6 +504,8 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         if (exclusive && !supplied.size) throw Error('指定来源不在允许的公开路径内或包含敏感信息，未执行搜索');
       };
       refreshScope();
+      const publicTopics=configuredPublicTopics(instruction);
+      const queryViolation=q=>scopedFeedQueryViolation(q,contextInputs,protectedText,publicTopics);
       const allow=href=>supplied.has(href) || (!exclusive && !!validPublicUrl(href) &&
         !privateAddress(href,privateInputs,indexed.has(href)));
       if(signal.aborted)throw abortError('pre-plan');
@@ -541,7 +578,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         planQueries.push({ q: clean, purpose: compact(q?.purpose ?? '', 80), engine: q?.engine === 'bing-rss' ? 'bing-rss' : 'auto' });
         if (planQueries.length >= Math.min(queryCap,MAX_QUERIES)) break;
       }
-      trace.push({ step: 'plan', ms: Date.now() - planStarted, goal: compact(planObj.goal ?? '', 80), queries: planQueries.map((q) => queryLeakViolation(q.q,privateInputs)?'[blocked]':q.q) });
+      trace.push({ step: 'plan', ms: Date.now() - planStarted, goal: compact(planObj.goal ?? '', 80), queryCount:planQueries.length, queries: planQueries.map((q) => queryViolation(q.q)?'[blocked]':q.q) });
 
       const pushChecksAndControls = (obj, originLabel) => {
         for (const c of Array.isArray(obj?.checks) ? obj.checks : []) {
@@ -570,7 +607,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
           if (signal.aborted) break;
           if (signal.aborted) throw abortError(stepLabel);
           // Program-side PII/leak gate: recent chat content must never reach public search verbatim.
-          const leak = queryLeakViolation(item.q, privateInputs);
+          const leak = queryViolation(item.q);
           if (leak) {
             trace.push({ step: stepLabel, query: '[blocked]', blocked: true, reason: leak, ok: false, count: 0, ms: 0 });
             continue;
@@ -581,7 +618,9 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
           if (wait > 0) await sleep(wait);
           const startedAt = Date.now();
           let result = await searchWithProvider(item.q, signal, item.engine);
-          if (!result.ok && String(result.error ?? '').includes('budget denied')) {
+          // An explicit denied budget is not proof of a transient rate
+          // limit; don't blindly reattempt a denied authorization.
+          if (!result.ok && result.kind==='rate_limited' && String(result.error??'').includes('min-gap')) {
             await sleep(1700);
             result = await searchWithProvider(item.q, signal, item.engine);
           }
@@ -593,7 +632,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
             addCandidate(src, { origin: 'search', query: item.q, provider: result.provider ?? 'auto' });
           }
           trace.push({
-            step: stepLabel, query: item.q, provider: result.provider, ok: result.ok,
+            step: stepLabel, query: item.q, provider: result.provider, kind:result.kind, ok: result.ok,
             count: result.sources.length, ms: Date.now() - startedAt,
             enginesUsed: result.enginesUsed ?? undefined,
             unresponsive: result.unresponsive ? result.unresponsive.map((u) => (Array.isArray(u) ? u[0] : u)).slice(0, 4) : undefined,
@@ -658,7 +697,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
           if (nextQueries.length >= digest.remainingQueryBudget) break;
         }
         if (refineObj) pushChecksAndControls(refineObj, 'subscribed');
-        trace.push({ step: 'refine', ms: Date.now() - refineStarted, stop: refineObj?.stop !== false, nextQueries: nextQueries.map((q) => queryLeakViolation(q.q,privateInputs)?'[blocked]':q.q) });
+        trace.push({ step: 'refine', ms: Date.now() - refineStarted, stop: refineObj?.stop !== false, queryCount:nextQueries.length, nextQueries: nextQueries.map((q) => queryViolation(q.q)?'[blocked]':q.q) });
         if (digest.remainingQueryBudget > 0 && nextQueries.length > 0 && refineObj?.stop !== true) {
           await executeSearches(nextQueries, 'refineSearch');
         }
@@ -666,15 +705,23 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       await planChecksPromise;
       await executeChecks().catch(() => {});
 
+      // An empty or entirely blocked PLAN can still use a bounded exact
+      // owner-configured public topic. Do not invent a topic from private
+      // memories or consume a third model call merely to fill an empty plan.
+      if(!exclusive&&!candidates.length&&searchesDone.size<queryCap){
+        const fallback=publicTopics.find(q=>!searchesDone.has(q)&&!queryViolation(q));
+        if(fallback){searchesDone.add(fallback);await executeSearches([{q:fallback,engine:'auto',purpose:'owner-configured public topic'}],'fallbackSearch');}
+      }
+
       // ---- Step 3: bounded page reads (prefer source-check items & article-like hits)
       if (candidates.length === 0) {
         const err = new Error('自主检索未获得可用来源（未生成任何动态，诚实无结果）');
-        err.zyUsage = modelState.snapshot({ stage: 'post-search', failed: true });
+        err.zyUsage = modelState.snapshot({ stage: 'post-search', failed: true,researchDiagnostic:researchSummary(trace,candidates,sourceOps,exclusive) });
         throw err;
       }
       const ranked = rankArticles(candidates,{
         preferred, officialPaths,
-        queries: trace.filter(t=>t.step==='search'||t.step==='refineSearch').filter(t=>!t.blocked).map(t=>t.query)
+        queries: trace.filter(t=>['search','refineSearch','fallbackSearch'].includes(t.step)).filter(t=>!t.blocked).map(t=>t.query)
       });
       const toRead = [];
       for (const c of ranked) {
@@ -795,7 +842,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         });
       }
 
-      const searches = trace.filter((t) => t.step === 'search' || t.step === 'refineSearch');
+      const searches = trace.filter((t) => ['search','refineSearch','fallbackSearch'].includes(t.step));
       const usage = {
         provider: selection.provider,
         model: selection.model,
@@ -821,6 +868,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         contextEvidenceIds: [...evidenceIdSet],
         contextItemsUsed: safeContext.length,
         trace,
+        researchDiagnostic:researchSummary(trace,candidates,sourceOps,exclusive),
         trigger,
         budgetUnits: budgetUnits ?? null,
         elapsedMs: Date.now() - started,

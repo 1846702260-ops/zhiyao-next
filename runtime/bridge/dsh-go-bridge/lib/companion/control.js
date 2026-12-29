@@ -557,7 +557,7 @@ export function createControl(getRoutes, controlOptions = {}) {
         }
         if (args.action === 'clock') return JSON.stringify(hostClock());
         if (args.action === 'env') {
-          const snapshot=envInfo();
+          const snapshot=envInfo(exec.agent?.session?.header?.cwd);
           origin.sample=snapshot.sampledAt;
           return JSON.stringify(snapshot);
         }
