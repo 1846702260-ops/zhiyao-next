@@ -9016,8 +9016,8 @@ abstract class L10n {
 
   /// No description provided for @botsPetSpark3d.
   ///
-  /// In en, this message translates to:
-  /// **'Spark · 3D'**
+  /// In zh, this message translates to:
+  /// **'小星 · 3D'**
   String get botsPetSpark3d;
 
   /// No description provided for @botsPetDeepy.

@@ -299,6 +299,10 @@ void main() {
       final c = await page(tester);
       await tester.tap(find.text('小星'));
       await tester.pump();
+      expect(c.read(petPrefsProvider).packId, 'spark');
+      await tester.ensureVisible(find.text('小星 · 3D'));
+      await tester.tap(find.text('小星 · 3D'));
+      await tester.pump();
       expect(c.read(petPrefsProvider).packId, defaultPetId);
       await tester.ensureVisible(find.text('大'));
       await tester.tap(find.text('大'));
@@ -319,12 +323,17 @@ void main() {
 
     testWidgets('自定义: a slider under the sizes, saved on release, the pet at that height', (tester) async {
       final c = await page(tester);
+      expect(find.byKey(const ValueKey('pet-custom-size')), findsOneWidget);
+      expect(find.text('180%'), findsOneWidget);
+      await tester.ensureVisible(find.text('标准'));
+      await tester.tap(find.text('标准'));
+      await tester.pump(const Duration(milliseconds:500));
       expect(find.byKey(const ValueKey('pet-custom-size')), findsNothing);
       await tester.tap(find.text('自定义'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(c.read(petPrefsProvider).size, PetSize.custom);
-      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('180%'), findsOneWidget);
       final slider = find.byKey(const ValueKey('pet-custom-size'));
       await tester.ensureVisible(slider);
       await tester.pumpAndSettle();
