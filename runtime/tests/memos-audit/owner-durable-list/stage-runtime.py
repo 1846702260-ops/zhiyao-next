@@ -15,6 +15,10 @@ pins={}
 for layer in ['active-owner-memory','soul-selected-memory']:
  for row in json.loads((HERE.parent/layer/'manifest.json').read_text())['runtimeFiles']:
   pins[row['path']]=row['afterSha256']
+manifest=json.loads((HERE/'manifest.json').read_text())
+files={r['path']:r for r in manifest['runtimeFiles']}
+for path,row in files.items():
+ if row['beforeSha256'] is not None and pins.get(path)!=row['beforeSha256']:raise SystemExit('pinned predecessor changed: '+path)
 def change(stage,path,edits):
  target=stage/path
  if not target.is_file() or target.is_symlink() or hashlib.sha256(target.read_bytes()).hexdigest()!=pins.get(path):raise SystemExit('prior pin mismatch: '+path)
@@ -39,6 +43,9 @@ with tempfile.TemporaryDirectory(prefix='.memos-durable-stage-',dir=out.parent) 
   ('if(config.captureEnabled)registrations.push(registerOwnerMemoryTool(ctx,{bridge,core,forgetApproval}));','if(config.captureEnabled)registrations.push(registerOwnerMemoryTool(ctx,{bridge,core,forgetApproval}));\n            registrations.push(registerOwnerMemoryListTool(ctx,{bridge,core}));')])
  change(stage,'dist/adapters/deepseek-harness/bridge.js',[
   ('"memos_manage_owner_memory","memos_search","memos_get","memos_timeline","memos_environment"','"memos_manage_owner_memory","memos_list_owner_memory","memos_search","memos_get","memos_timeline","memos_environment"')])
+ for path,row in files.items():
+  target=stage/path
+  if not target.is_file() or target.is_symlink() or hashlib.sha256(target.read_bytes()).hexdigest()!=row['afterSha256']:raise SystemExit('final pin mismatch: '+path)
  if out.exists() or out.is_symlink():raise SystemExit('output appeared during staging')
  stage.rename(out)
 print('Verified owner-durable native projection stage; original source and databases untouched.')

@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "package": "@memtensor/memos-local-plugin",
+  "version": "2.0.16-beta.1",
+  "afterStage": "soul-selected-memory",
+  "runtimeFiles": [
+    {
+      "path": "dist/core/pipeline/memory-core.js",
+      "beforeSha256": "bc8107047416b76fb35b0a7805ebb2412cc91e60b1251d46eb3ea399d750336b",
+      "afterSha256": "44a15484bfa87e66323157172c91407465d83c4af803f3030bc4d9f78091f99e"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/index.js",
+      "beforeSha256": "8bc5f037d34599f604ddcd2503cdbf8ceec2052f0a2ea3f9972552bdb7f5a586",
+      "afterSha256": "a83a4295cf27c4e609d434240e5523cd1e506f31ad9c54853e992006bc77fd93"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/bridge.js",
+      "beforeSha256": "f4958c93ac153e46169326a541206323973796c47ce01ae06d5854538d058b18",
+      "afterSha256": "ecf991fced3d644f8697a97b49f26edeb4ab0196d92ca68bfb7eeca134a23704"
+    },
+    {
+      "path": "dist/core/pipeline/owner-durable-list.js",
+      "beforeSha256": null,
+      "afterSha256": "10a804ce74c93fce326806aaf320ab717ebc72c734e006567c225220612f02d6"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/owner-durable-tool.js",
+      "beforeSha256": null,
+      "afterSha256": "8a10941a5c74333a42401494981851b26157778f7a7e0dcf25ee7f9fe126ee31"
+    }
+  ]
+}
