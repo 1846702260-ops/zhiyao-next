@@ -60,6 +60,7 @@ class Composer extends StatefulWidget {
     this.busy = false,
     this.stopping = false,
     this.sessionReady = true,
+    this.notReadyHint,
     this.accessory,
     this.leading,
     this.tray,
@@ -104,6 +105,9 @@ class Composer extends StatefulWidget {
 
   /// Ordinary send/stop controls require an applied session snapshot.
   final bool sessionReady;
+  /// Optional explanation for a surface deliberately disabling submission.
+  /// Work and other callers retain their native synchronization hint.
+  final String? notReadyHint;
   final VoidCallback onSend;
   final VoidCallback onStop;
 
@@ -563,7 +567,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                 !widget.connected
                     ? l10n.chatConnectToSend
                     : !widget.sessionReady
-                    ? l10n.stateChatSynchronizing
+                    ? widget.notReadyHint ?? l10n.stateChatSynchronizing
                     : widget.waitHint ??
                           (widget.running && !waiting
                               ? widget.runningHint ?? l10n.chatGeneratingSteerHint

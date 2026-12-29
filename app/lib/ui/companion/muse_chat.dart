@@ -2323,6 +2323,12 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                     running: running,
                     busy: busy && !_control && !_dshChat,
                     sessionReady: ready && !_mainUnavailable,
+                    notReadyHint: connection == null ? l.museOffline :
+                        _previewMain ? l.museMainPreviewReadOnly :
+                        _mainFailed ? l.museMainUnavailable :
+                        _mainPointer != null && _mainPointer!.status != MuseMainChatStatus.bound
+                            ? l.museMainChoose :
+                        !_mainKnown ? l.museMainRecover : null,
                     leading: AttachButton(
                       key: const ValueKey('muse-plus'),
                       open: _plus,

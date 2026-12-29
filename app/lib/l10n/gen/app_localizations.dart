@@ -33846,6 +33846,12 @@ abstract class L10n {
   /// **'继续上次建立主聊天'**
   String get museMainResumeCreate;
 
+  /// No description provided for @museMainPreviewReadOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'历史预览，只读'**
+  String get museMainPreviewReadOnly;
+
   /// No description provided for @navAppearanceEffects.
   ///
   /// In zh, this message translates to:
