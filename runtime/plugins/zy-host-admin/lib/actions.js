@@ -1,7 +1,7 @@
 import { OWNER_BUDGET_PATH, OWNER_BUDGET_ACTIONS, OWNER_BUDGET_GRANT, OWNER_BUDGET_REVOKE, readOwnerBudget, normalizeOwnerBudgetInput, listedBudgetSelection, ownerBudgetPlan, reconcileOwnerBudget } from './owner-budget.js';
 import { readOwnerPolicy, publicOwnerPolicy, normalizeOwnerPolicyInput, ownerPolicyValue, OWNER_POLICY_PATH } from './owner-policy.js';
 import { LEARNING_ACTION, readMemoryLearning, memoryLearningVersion, memoryLearningPlan, validLearningRequest } from './memory-learning.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { join } from 'node:path';
 import {
   BACKUP_KINDS, appendAudit, BackupError, createBackup, preflightRestore,
@@ -636,11 +636,17 @@ async function executeAction(ctx, action, body, state) {
     }
     if (traceVersion(got.trace) !== body.expectedVersion) return fail(409, 'version-conflict', '记忆已变化，请刷新后重试');
     const encoded = encodeURIComponent(id);
+    // Match the native owner-memory CAS for precisely the trace the owner saw,
+    // in addition to the existing Web Admin optimistic-concurrency version.
+    const row=got.trace;
+    const nativeVersion=createHash('sha256').update(JSON.stringify([row.id,row.summary??null,
+      row.userText??'',row.agentText??'',row.tags??[]])).digest('hex').slice(0,16);
+    const grant={scope:{agentKind:subject.agentKind,profileId:subject.profileId},nativeVersion,expectedVersion:body.expectedVersion};
 
     if (action === 'memory.delete') {
       if (body.confirm !== true) return fail(400, 'confirmation-required', '删除记忆需要 confirm=true');
       await state.setPlan({ id, expectedVersion: body.expectedVersion });
-      const deleted = await ctx.memos.del(`/api/v1/traces/${encoded}`, { timeoutMs: 6000 });
+      const deleted = await ctx.memos.del(`/api/v1/traces/${encoded}`, { timeoutMs: 6000, grant:{...grant,confirm:true} });
       if (!deleted.ok) {
         if (deleted.status === 401 || deleted.status === 403) return fail(503, 'memory-auth-required', 'MemOS 已启用认证，宿主侧没有会话');
         return fail(502, 'memory-delete-failed', deleted.error ?? 'MemOS 删除失败');
@@ -664,7 +670,7 @@ async function executeAction(ctx, action, body, state) {
     if (Array.isArray(normalized.tags)) normalized.tags = normalizeTags(normalized.tags);
     const targetHashes = Object.fromEntries(Object.entries(normalized).map(([key, value]) => [key, valueHash(memoryField(key, value))]));
     await state.setPlan({ id, expectedVersion: body.expectedVersion, targetHashes });
-    const updated = await ctx.memos.patch(`/api/v1/traces/${encoded}`, normalized, { timeoutMs: 8000 });
+    const updated = await ctx.memos.patch(`/api/v1/traces/${encoded}`, normalized, { timeoutMs: 8000, grant });
     if (!updated.ok) {
       if (updated.status === 401 || updated.status === 403) return fail(503, 'memory-auth-required', 'MemOS 已启用认证，宿主侧没有会话');
       return fail(502, 'memory-update-failed', updated.error ?? 'MemOS 修改失败');
@@ -698,7 +704,7 @@ async function executeAction(ctx, action, body, state) {
     if(!latest.ok)return fail(503,'memory-config-unavailable','操作前原生记忆配置不可用，未写入');
     if(memoryLearningVersion(latest.setting)!==baseHash)return fail(409,'version-conflict','原生记忆设置已变化，未写入，请刷新');
     let response;
-    try { response=await ctx.memos.patch('/api/v1/config',plan.patch,{timeoutMs:8000}); }
+    try { response=await ctx.memos.patch('/api/v1/config',plan.patch,{timeoutMs:8000,grant:{}}); }
     catch { return fail(502,'memory-config-uncertain','原生保存结果未知，请用相同请求核对；不盲目重复'); }
     if(!response.ok){
       if(response.status>=400&&response.status<500)return fail(response.status,'memory-config-rejected','原生配置拒绝该设置');

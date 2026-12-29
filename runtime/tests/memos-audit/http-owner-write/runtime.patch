@@ -1,0 +1,195 @@
+--- /dev/null
++++ b/dist/server/owner-write-gate.js
+@@ -0,0 +1,55 @@
++// Native DSH/MemOS viewer boundary. All grant material is ephemeral and private
++// to this Node process. Nothing is persisted, logged, given to a browser, or
++// accepted from a query string. Other MemOS adapters use their own policy.
++import {randomBytes,createHash} from 'node:crypto';
++const KEY=Symbol.for('zhiyao.memos.owner-write.v1');
++const FOR_REQ=new WeakMap();
++const map=()=>globalThis[KEY]??(globalThis[KEY]=new Map());
++const digest=s=>createHash('sha256').update(s).digest('hex');
++const tracePath=p=>/^\/api\/v1\/traces\/[^/]+$/.test(p)&&p!=='/api/v1/traces/delete';
++const pathClass=(m,p)=> m==='DELETE'&&tracePath(p)?'delete':m==='PATCH'&&tracePath(p)?'edit':
++  m==='PATCH'&&p==='/api/v1/config'?'config':m==='GET'&&p==='/api/v1/owner-memory/forgotten'?'tombstones':null;
++const keyFor=(url)=>{try{const u=new URL(url);if(u.protocol==='http:'&&['127.0.0.1','[::1]'].includes(u.hostname)&&!u.username&&!u.password)return u.origin;}catch{}return '';};
++export function registerOwnerWriteGate(server,host,port){
++  const base=keyFor('http://'+(host==='::1'?'[::1]':host)+':'+port);
++  if(!base)return;
++  const grants=new Map();
++  function issue({method,path,body,scope,expectedVersion,nativeVersion,confirm}={}){
++    const kind=pathClass(method,path);
++    if(!kind||(['edit','delete'].includes(kind)&&(!scope?.agentKind||!scope?.profileId))||
++       ['edit','delete'].includes(kind)&&(!/^[a-f0-9]{8}$/.test(expectedVersion||'')||!/^[a-f0-9]{16}$/.test(nativeVersion||''))||
++       kind==='delete'&&confirm!==true)return null;
++    for(const [id,item] of grants)if(item.until<=Date.now())grants.delete(id);
++    if(grants.size>=128)return null;
++    const id=randomBytes(24).toString('hex');
++    grants.set(id,{method,path,kind,scope:scope?{agentKind:scope.agentKind,profileId:scope.profileId}:null,expectedVersion,nativeVersion,
++      bodyDigest:digest(body===undefined?'':JSON.stringify(body)),until:Date.now()+8000});
++    return id;
++  }
++  const entry=Object.freeze({issue,consume(req,method,path){
++    const grantId=req.headers['x-zy-owner-operation'];if(typeof grantId!=='string')return false;
++    const g=grants.get(grantId);grants.delete(grantId);
++    if(!g||Date.now()>=g.until||g.method!==method||g.path!==path||req.headers.origin)return false;
++    FOR_REQ.set(req,g);return true;
++  }});
++  map().set(base,entry);server.once('close',()=>{grants.clear();if(map().get(base)===entry)map().delete(base);});
++}
++export function nativeGrant(req){return FOR_REQ.get(req);}
++export function exactBody(req,body){const g=nativeGrant(req);return !g||g.bodyDigest===digest(body==null?'':Buffer.from(body));}
++export function checkWrite(req,method,path,{keyAuthenticated=false,viewerAuthenticated=false}={}){
++  if(!path.startsWith('/api/'))return true;
++  const host=req.socket?.localAddress;
++  const base=keyFor('http://'+(host==='::1'?'[::1]':host)+':'+req.socket?.localPort);
++  if(base&&map().get(base)?.consume(req,method,path))return true;
++  if(path==='/api/v1/owner-memory/forgotten')return false;
++  if(['GET','HEAD','OPTIONS'].includes(method))return true;
++  // This read-only POST is also used by authenticated Chat; it does not mutate
++  // a trace. Login itself still verifies the pre-existing viewer password.
++  if(method==='POST'&&['/api/v1/memory/search','/api/v1/auth/login','/api/v1/auth/logout'].includes(path))return true;
++  // No authenticated-but-unscoped legacy viewer operation can erase memories.
++  // Owner admin provides the exact/versioned one-item route; the trusted
++  // in-process adapter handles RPC. Never promote a viewer session into one.
++  if(method==='DELETE'||path.startsWith('/api/v1/traces/')||path==='/api/v1/rpc'||path==='/api/v1/admin/clear-data')return false;
++  if(viewerAuthenticated && req.headers.origin && req.headers.origin!==base)return false;
++  return keyAuthenticated||viewerAuthenticated;
++}
+--- a/dist/server/routes/auth.js
++++ b/dist/server/routes/auth.js
+@@ -336,6 +336,14 @@
+  * doesn't collide with another agent's session sharing the same
+  * `localhost` cookie jar (see file header).
+  */
++// The original requireSession is deliberately permissive when protection
++// has not been configured. A modifying API needs actual authentication.
++export function verifiedViewerSession(req, homeDir, agent) {
++    if (!homeDir) return false;
++    const state = readAuthState(homeDir);
++    const cookie = state && readSessionCookie(req.headers.cookie, agent);
++    return Boolean(cookie && verifySession(cookie, state));
++}
+ export function requireSession(req, res, homeDir, pathname, agent) {
+     // Public: auth endpoints + health (so the viewer can tell whether
+     // the backend is up BEFORE unlocking). RPC endpoint is exempt for
+--- a/dist/server/http.js
++++ b/dist/server/http.js
+@@ -1,3 +1,4 @@
++import { registerOwnerWriteGate, checkWrite, nativeGrant, exactBody } from "./owner-write-gate.js";
+ /**
+  * HTTP server entry point.
+  *
+@@ -28,7 +29,7 @@
+ import { buildRoutes } from "./routes/registry.js";
+ import { readBody, writeJson, writeNotFound, writeMethodNotAllowed } from "./middleware/io.js";
+ import { enforceApiKey } from "./middleware/auth.js";
+-import { requireSession } from "./routes/auth.js";
++import { requireSession, verifiedViewerSession } from "./routes/auth.js";
+ import { serveStatic } from "./middleware/static.js";
+ const AGENT_PREFIXES = ["openclaw", "hermes", "memos"];
+ /**
+@@ -115,6 +116,7 @@
+     const url = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${actualPort}`;
+     let closed = false;
+     let closePromise = null;
++    if (runtimeOptions.agent === "deepseek-harness") registerOwnerWriteGate(server,host,actualPort);
+     log.info("server.started", { url, port: actualPort });
+     return {
+         url,
+@@ -216,11 +218,18 @@
+         if (!allowed)
+             return;
+     }
++    if (options.agent === "deepseek-harness" && !checkWrite(req,method,pathname,{
++        keyAuthenticated:Boolean(options.apiKey),viewerAuthenticated: !["GET","HEAD","OPTIONS"].includes(method) &&
++          verifiedViewerSession(req,deps.home?.root && String(deps.home.root),selfAgent)
++    })) {
++        writeJson(res, 403, {error:{code:"owner-operation-required",message:"Use the authenticated owner interface for this operation."}});
++        return;
++    }
+     // Session-cookie gating — applies only when the operator has
+     // enabled password protection (i.e. `~/.../memos-plugin/.auth.json`
+     // exists). Auth endpoints + `/health` are explicitly allowed so
+     // the viewer can complete login even from a locked state.
+-    if (pathname.startsWith("/api/") && deps.home?.root) {
++    if (pathname.startsWith("/api/") && deps.home?.root && !nativeGrant(req)) {
+         const ok = requireSession(req, res, String(deps.home.root), pathname, selfAgent);
+         if (!ok)
+             return;
+@@ -230,6 +239,7 @@
+     const exact = routes.getExact(key);
+     if (exact) {
+         const body = await readBody(req, bodyLimitForPath(pathname, options.maxBodyBytes));
++        if (!exactBody(req,body)) {writeJson(res,403,{error:{code:"owner-operation-body-changed",message:"Operation changed."}});return;}
+         const result = await exact({ req, res, url, body, deps, params: {} });
+         if (!res.headersSent && result !== undefined) {
+             writeJson(res, 200, result);
+@@ -240,6 +250,7 @@
+     const pattern = routes.matchPattern(method, pathname);
+     if (pattern) {
+         const body = await readBody(req, bodyLimitForPath(pathname, options.maxBodyBytes));
++        if (!exactBody(req,body)) {writeJson(res,403,{error:{code:"owner-operation-body-changed",message:"Operation changed."}});return;}
+         const result = await pattern.handler({
+             req,
+             res,
+--- a/dist/server/routes/trace.js
++++ b/dist/server/routes/trace.js
+@@ -1,5 +1,29 @@
++import { nativeGrant } from "../owner-write-gate.js";
++import { ownerMemoryVersion } from "../../core/pipeline/owner-memory.js";
+ import { parseJson, writeError } from "./registry.js";
++async function exactTarget(ctx,deps,id,grant){
++    const ns=(await deps.core.health())?.namespace;
++    if(!ns || ns.agentKind!==grant.scope.agentKind||ns.profileId!==grant.scope.profileId){writeError(ctx,403,"owner-scope-changed","Owner scope changed");return null;}
++    const current=await deps.core.getTrace(id);
++    if(!current||current.ownerAgentKind!==grant.scope.agentKind||current.ownerProfileId!==grant.scope.profileId){
++        writeError(ctx,404,"not_found","No such owner record");return null;
++    }
++    const snapshot=JSON.stringify([current.id??'',current.ts??null,current.summary??null,current.userText??null,current.agentText??null,current.tags??null]);
++    let version=0x811c9dc5;for(let i=0;i<snapshot.length;i++)version=Math.imul(version^snapshot.charCodeAt(i),0x01000193)>>>0;
++    if(version.toString(16).padStart(8,'0')!==grant.expectedVersion||ownerMemoryVersion(current)!==grant.nativeVersion){writeError(ctx,409,"version-conflict","Record changed");return null;}
++    return current;
++}
+ export function registerTraceRoutes(routes, deps) {
++    routes.set("GET /api/v1/owner-memory/forgotten",async(ctx)=>{
++        if(nativeGrant(ctx.req)?.kind!=="tombstones"){writeError(ctx,403,"owner-required","Owner access required");return;}
++        const ns=(await deps.core.health())?.namespace;
++        if(!ns?.agentKind || !ns.profileId || typeof deps.core.ownerForgetTombstones!=="function"){
++            writeError(ctx,503,"owner-memory-not-ready","Cannot verify native owner exclusions");return;
++        }
++        const rows=await deps.core.ownerForgetTombstones(ns);
++        if(!Array.isArray(rows)){writeError(ctx,503,"owner-memory-unverified","Invalid native exclusion receipt");return;}
++        return {tombstones:rows};
++    });
+     /**
+      * GET /api/v1/traces
+      *   ?limit=50         (max 500)
+@@ -97,6 +121,8 @@
+             return;
+         }
+         const body = parseJson(ctx);
++        const grant=nativeGrant(ctx.req);
++        if(grant && !await exactTarget(ctx,deps,id,grant))return;
+         const updated = await deps.core.updateTrace(id, body);
+         if (!updated) {
+             writeError(ctx, 404, "not_found", `trace not found: ${id}`);
+@@ -113,6 +139,18 @@
+         if (!id) {
+             writeError(ctx, 400, "invalid_argument", "id is required");
+             return;
++        }
++        const grant=nativeGrant(ctx.req);
++        if (grant) {
++            const row=await exactTarget(ctx,deps,id,grant);if(!row)return;
++            // Never bypass provenance deletion for curated / source-grounded
++            // memories. This is the very same tombstone-writing MemOS method.
++            if (row.tags?.some(t=>t==="zy:src:owner"||t==="zy:scope:durable")) {
++                if(typeof deps.core.forgetOwnerExact!=="function"){writeError(ctx,503,"owner-memory-not-ready","Native verified forget required");return;}
++                const receipt=await deps.core.forgetOwnerExact(grant.scope,{id,expectedVersion:grant.nativeVersion,confirm:true});
++                if(!receipt?.ok||receipt.verified!==true){writeError(ctx,receipt?.kind==="not-found"?404:409,"owner-memory-rejected","Native target did not verify");return;}
++                return {deleted:true};
++            }
+         }
+         return await deps.core.deleteTrace(id);
+     });

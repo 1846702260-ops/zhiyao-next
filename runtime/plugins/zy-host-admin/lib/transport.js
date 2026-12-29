@@ -72,16 +72,27 @@ export function createBridge(webCtx, req, { prefix = '/dsh-go' } = {}) {
 }
 
 /** Minimal MemOS viewer REST client; runs on the Host and never exposes a MemOS session to the browser. */
-export function createMemos(baseUrl) {
+export function createMemos(baseUrl,{ownerVerified=false}={}) {
   let base;
   try { base = new URL(baseUrl); } catch { base = null; }
 
-  async function call(method, path, { body, timeoutMs = 6000 } = {}) {
+  async function call(method, path, { body, timeoutMs = 6000, grant } = {}) {
     if (base === null) {
       return { ok: false, status: 0, code: 'not-configured', error: 'MemOS 地址未配置' };
     }
     const headers = { accept: 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
+    if (grant || path === '/api/v1/owner-memory/forgotten') {
+      const target=new URL(path,base);
+      if(!ownerVerified || target.origin!==base.origin || target.search || target.hash ||
+          target.protocol!=='http:' || !['127.0.0.1','[::1]'].includes(target.hostname)) {
+        return {ok:false,status:403,code:'owner-operation-required',error:'Owner operation unavailable'};
+      }
+      const gate=globalThis[Symbol.for('zhiyao.memos.owner-write.v1')]?.get(base.origin);
+      const token=gate?.issue({...grant,method,path,body});
+      if(!token)return {ok:false,status:503,code:'owner-operation-unavailable',error:'Protected MemOS adapter unavailable'};
+      headers['x-zy-owner-operation']=token;
+    }
     try {
       const response = await fetch(new URL(path, base), {
         method,

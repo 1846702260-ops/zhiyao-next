@@ -1,0 +1,25 @@
+{
+  "layer": "http-owner-write",
+  "runtimeFiles": [
+    {
+      "path": "dist/server/owner-write-gate.js",
+      "beforeSha256": null,
+      "afterSha256": "c57cb9f7e79b70ab31998b694b1a6f06bcf213883a1538f795726618d24f2d44"
+    },
+    {
+      "path": "dist/server/routes/auth.js",
+      "beforeSha256": "e1c46ffc60da9cead632c8b32fc3b0e51f1a5d4fe987768e3054909453a51fb1",
+      "afterSha256": "2e72a2257bee4f5f351886522f0a4b215deb9bca2c9d6e445a516c7542756a7a"
+    },
+    {
+      "path": "dist/server/http.js",
+      "beforeSha256": "fa2fe9f98d03fa309b91e900a6ee1865e172f71b7c69823d4c3321999fc3f2c4",
+      "afterSha256": "9064ff578bce7afee0e2dc3d6b7ebbfb7a059e98f919c3d047326b33f20f9a4c"
+    },
+    {
+      "path": "dist/server/routes/trace.js",
+      "beforeSha256": "2c09679110f6d16da00a05d7a4ce272bf808ed3af307f8d30bdc1ba8014a0356",
+      "afterSha256": "b89f1476066199f255105250885cd1bc006402b6460939795b2c55c98e6d95d5"
+    }
+  ]
+}
