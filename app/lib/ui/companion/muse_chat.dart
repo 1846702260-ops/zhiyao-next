@@ -46,6 +46,7 @@ import 'muse_work_card.dart';
 import 'muse_models.dart';
 import 'muse_progress.dart';
 import 'muse_tasks.dart';
+import 'surface_link.dart';
 import 'muse_receipt_projection.dart';
 import 'muse_chat_session.dart';
 import 'muse_model_route.dart';
@@ -685,7 +686,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       task.taskId, task.requestId, task.chatSessionId, task.chatScope,
       task.originChatMessageId, task.workSessionId, task.status,
       task.reviewState ?? task.control?.review, task.reviewMode,
-      task.deliveredMessageId, task.receiptEventSeq,
+      task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq,
       browser == null ? null : (browser.id, browser.task, browser.host, browser.epoch, browser.state, browser.seq, browser.readOnly),
       receipt == null ? null : (receipt.state, receipt.verified, receipt.summary, receipt.needsConclusion,
         receipt.reviewMode, receipt.reviewId, receipt.resultRefWorkSessionId, receipt.resultRefLink, receipt.eventSeq),
@@ -1766,6 +1767,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final media = <int, Widget>{};
     final receipts = <int, MuseReceiptFallback>{};
     final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts);
+    final outputs = surfaceReplies(_chatSessionId, _controlTasks.values, chatState?.items ?? const []);
     final visibleMessageKeys = {
       for (var index = 0; index < display.length; index++)
         if (!receipts.containsKey(index)) (_chatSessionId, chatState == null ? 'local:$index' : ids[index]),
@@ -2083,6 +2085,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                 if (media[i - 1] case final tray?) Align(alignment: Alignment.centerRight, child: tray),
                                 if (i > 0 && (!media.containsKey(i - 1) || display[i - 1].$2.isNotEmpty))
                                   message(i - 1),
+                                if (i > 0 && i <= ids.length)
+                                  if (outputs[ids[i - 1]] case final task?)
+                                    for (final proof in task.surfaces)
+                                      SurfaceLink(task: task, proof: proof, hostKey: widget.hostKey),
                               ],
                             ],
                           ),

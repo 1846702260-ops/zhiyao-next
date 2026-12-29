@@ -142,3 +142,15 @@ test('anchor-to-start hole or conflicting exact event sequence cannot prove orig
   assert.equal(duplicate.coverage,'unknown');assert.equal(duplicate.facts.length,0);
 });
 function resultFixture(seq,c){return result(seq,c,rendered(row.cwd+'/safe','1: safe'));}
+test('surface link requires matched bytes in a complete ordinary Work window',async()=>{
+  const content='{}';
+  for(const [name,coverage,same] of [['报价.zysurface',true,true],['报价.zysurface',true,false],['报价.zysurface',false,true],['sub/a.zysurface',true,true]]){
+    const path=row.cwd+'/'+name;
+    const write=call(3,'write',{file_path:path,content});
+    const proof=await run([write,result(4,write,rendered(path,'Created file'))],{coverage,
+      verifyFile:async()=>({exists:true,bytes:2,sha256:digest(same?content:'[]')})});
+    const expected=coverage&&same&&!name.includes('/');
+    assert.equal(proof.facts[0]?.readback?.artifactPath,expected?name:undefined);
+    assert.equal(proof.facts[0]?.readback?.sha256,expected?digest(content):undefined);
+  }
+});

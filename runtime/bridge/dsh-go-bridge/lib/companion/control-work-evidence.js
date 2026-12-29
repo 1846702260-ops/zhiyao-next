@@ -212,6 +212,9 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       }
       const match=w.expectedHash&&typeof metadata.sha256==='string'&&SHA.test(metadata.sha256)?metadata.sha256===w.expectedHash:null;
       w.fact.readback={status:match===true?'matches-write':match===false?'differs-from-write':'exists-now',bytes:metadata.bytes,
+        ...(!row.preparation && row.standardWork && out.coverage==='complete' && match===true &&
+          /^[\p{L}\p{N}_-]{1,80}\.zysurface$/u.test(relativePath)
+          ? {artifactPath:relativePath,sha256:metadata.sha256}:{}),
         ...(row.preparation?{hashVerified:typeof metadata.sha256==='string'&&SHA.test(metadata.sha256),
           ...(typeof metadata.sha256==='string'&&SHA.test(metadata.sha256)&&preparationArtifactPath(relativePath)?
             {artifactPath:relativePath,sha256:metadata.sha256}:{})}:{})};

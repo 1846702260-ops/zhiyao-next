@@ -1,7 +1,14 @@
 // Every file a session delivered or generated, on the 对话详情 「文件」 tab and its own
 // page (the chat shows them turn by turn).
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+
+import '../../state/artifact_files.dart';
+import '../../state/hosts_state.dart';
+import '../chat/render/surface_preview.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
@@ -34,9 +41,52 @@ class SessionArtifactsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n;
     final groups = ref.watch(sessionArtifactsProvider(sessionId));
     final files = latestArtifacts(groups);
+    final store = ref.watch(artifactFilesProvider);
+    if (store.connection != null) return _files(context, files);
+    final host = ref.watch(activeHostProvider);
+    final key = jsonEncode([host.kind.name, host.id]);
+    return FutureBuilder(
+      key: ValueKey((key, sessionId)),
+      future: store.surfaceCache.local(key, sessionId),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData || snapshot.data!.isEmpty) return _files(context, files);
+        return Column(
+          children: [
+            _files(context, files),
+            for (final entry in snapshot.data!)
+              ListTile(
+                title: Text(baseName(entry.proof.path)),
+                subtitle: const Text('离线 · 已缓存版本'),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: Text(baseName(entry.proof.path))),
+                        body: SafeArea(
+                          child: SurfacePreview(
+                            session: sessionId,
+                            path: entry.proof.path,
+                            task: entry.task,
+                            host: key,
+                            proof: entry.proof,
+                            cacheOnly: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _files(BuildContext context, List<Artifact> files) {
+    final l10n = context.l10n;
     if (files.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final colors = theme.colorScheme;

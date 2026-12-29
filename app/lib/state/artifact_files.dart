@@ -18,6 +18,7 @@ import 'android_features.dart' show operatingSystemProvider;
 import 'artifacts.dart';
 import 'connection_state.dart';
 import 'image_snapshots.dart';
+import 'surface_snapshot.dart';
 
 /// Largest file fetched from a remote Host for open / share / save.
 const maxRemoteArtifactBytes = 300 * 1024 * 1024;
@@ -105,6 +106,37 @@ class ArtifactFiles {
 
   static Future<void> _systemShare(ShareParams params) async {
     await SharePlus.instance.share(params);
+  }
+
+  SurfaceCache get surfaceCache => SurfaceCache(_cacheRoot);
+
+  Future<SurfaceSnapshot> surfaceSnapshot(String host, String session, String task, String path, SurfaceProof? proof) {
+    final conn = connection;
+    if (conn != null && jsonEncode([conn.kind.name, conn.hostId ?? (conn.isLocal ? 'local' : null)]) != host) {
+      throw const FormatException('请切回原宿主');
+    }
+    return surfaceCache.load(
+      host: host,
+      session: session,
+      task: task,
+      path: path,
+      proof: proof,
+      read: conn == null
+          ? null
+          : () async {
+              final bytes = BytesBuilder();
+              await conn.client.readFile(
+                session,
+                path,
+                maxBytes: surfaceLimit,
+                onChunk: (chunk) async {
+                  if (bytes.length + chunk.length > surfaceLimit) throw const FormatException('文件超过 128 KiB');
+                  bytes.add(chunk);
+                },
+              );
+              return bytes.takeBytes();
+            },
+    );
   }
 
   bool get isLocal => connection?.isLocal ?? false;

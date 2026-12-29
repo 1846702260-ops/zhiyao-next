@@ -25,6 +25,7 @@ import '../../state/artifact_files.dart';
 import '../../state/artifacts.dart';
 import '../../state/image_snapshots.dart';
 import '../../state/sheet_files.dart';
+import '../../state/surface_snapshot.dart';
 import '../../state/workspace_state.dart';
 import '../common/breadcrumb_row.dart';
 import '../common/capsule_chip.dart';
@@ -41,6 +42,7 @@ import '../theme/theme.dart';
 import 'render/code_block.dart';
 import 'render/markdown_body.dart';
 import 'render/markdown_image.dart' show MarkdownImageScope;
+import 'render/surface_preview.dart';
 import 'widgets/artifact_card.dart' show ArtifactAction, showArtifactMenu;
 import 'widgets/change_card.dart' show copyPath;
 import 'widgets/image_actions.dart' show GallerySaveButton;
@@ -84,6 +86,7 @@ String _extensionOf(String path) {
 
 /// How a file is shown.
 enum PreviewMode {
+  surface,
   image,
   pdf,
 
@@ -115,6 +118,7 @@ enum PreviewMode {
 /// Unknown types try text: a binary file then says it can't be previewed.
 PreviewMode previewModeOf(String path, {bool officeToPdf = false}) {
   final ext = _extensionOf(path);
+  if (ext == 'zysurface') return PreviewMode.surface;
   if (ext == 'xlsx' || ext == 'xlsm') return PreviewMode.workbook;
   if (ext == 'csv' || ext == 'tsv') return PreviewMode.table;
   if (ext == 'zip') return PreviewMode.archive;
@@ -286,7 +290,13 @@ Future<void> openPreview(BuildContext context, Widget page) async {
 }
 
 class ArtifactPreviewPage extends ConsumerStatefulWidget {
+  final String? surfaceHost;
+  final SurfaceProof? proof;
+  final String task;
   const ArtifactPreviewPage({
+    this.surfaceHost,
+    this.proof,
+    this.task = '',
     super.key,
     required this.sessionId,
     required this.artifact,
@@ -387,6 +397,7 @@ class _ArtifactPreviewPageState extends ConsumerState<ArtifactPreviewPage> {
 
   /// Watches the file: a new version reloads, deletion says so.
   void _follow() {
+    if (_artifact.path.toLowerCase().endsWith('.zysurface')) return;
     if (_artifact.snapshotImage) return;
     final epoch = _watchEpoch;
     final source = ref.read(workspaceSourceProvider(widget.sessionId));
@@ -474,6 +485,20 @@ class _ArtifactPreviewPageState extends ConsumerState<ArtifactPreviewPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (previewModeOf(_artifact.path, officeToPdf: false) == PreviewMode.surface) {
+      return Scaffold(
+        appBar: AppBar(title: Text(_artifact.name), actions: widget.proof == null ? _actions : null),
+        body: SafeArea(
+          child: SurfacePreview(
+            session: widget.sessionId,
+            path: _artifact.path,
+            task: widget.task,
+            host: widget.surfaceHost,
+            proof: widget.proof,
+          ),
+        ),
+      );
+    }
     ref.listen(workspaceSourceProvider(widget.sessionId), (_, _) {
       // Keep a pending refresh for the selected file.
       _stopWatch();

@@ -5,6 +5,7 @@
 - App 内「设置 › 开源许可」页随 APK 分发同样的声明（`app/lib/ui/common/third_party_licenses.dart`，字体在 `app/lib/ui/settings/font_licenses.dart`）。
 - Dart / Flutter 依赖应按 `app/pubspec.lock`（以及本地包的 lock）核对直接与传递依赖；Flutter 从包根 `LICENSE` 收集许可并显示在许可证页。这里不逐包重复，发行前仍须核验实际 APK 的许可资产，不能仅凭依赖声明认定已收录。
 - 许可证全文见文末「许可证全文」。
+- 本地交互成果使用 a2ui_flutter 0.8.0、a2ui_core 0.12.0（Apache-2.0）。新增传递依赖与许可核对方法见[交互成果说明](runtime/tests/muse-tasks/surfaces.md)。
 - 本项目自己的许可见 `LICENSE`（AGPL-3.0）；品牌标识和吉祥物美术不属于第三方，也不在 AGPL 授权范围内，见 `ASSETS.md`。
 
 ## 一、复制或改写进源码的代码
