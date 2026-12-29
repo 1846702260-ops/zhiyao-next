@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'dart:ui' as ui;
 import 'dart:collection';
 import 'dart:convert';
 
@@ -17,6 +19,9 @@ import 'package:dsh_app/ui/companion/muse_message.dart';
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:dsh_app/ui/common/session_sync_hint.dart';
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -94,8 +99,9 @@ class _Peer extends HostModelRoute {
 ChatState _state({List<ChatItem> items = const [], bool running = false, List<PendingPrompt> pending = const []}) =>
     ChatState(loading: false, connection: DshConnectionState.connected, items: items, running: running, pending: pending);
 
-Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bool legacyLinks = false}) async {
+Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bool legacyLinks = false, GlobalKey? capture, Brightness brightness = Brightness.light, bool small = false}) async {
   usePhoneView(tester);
+  if(small) tester.view.physicalSize = const Size(640, 1136);
   final scope = jsonEncode([HostRef.local.kind.name, HostRef.local.id, _work]);
   SharedPreferences.setMockInitialValues({
     'muse.chat.session.v1.$_hostKey': _chat,
@@ -105,8 +111,9 @@ Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bo
   addTearDown(client.close);
   final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
   addTearDown(action.dispose);
-  await tester.pumpWidget(testApp(
+  await tester.pumpWidget(RepaintBoundary(key: capture, child: testApp(
     Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+    brightness: brightness,
     overrides: [
       settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
       activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
@@ -115,7 +122,7 @@ Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bo
       currentSessionProvider.overrideWith(() => FixedSession(_work)),
       chatProvider.overrideWith2((id) => id == _chat ? chat : FakeChatController(id, _state())),
     ],
-  ));
+  )));
   await _settle(tester);
   return ProviderScope.containerOf(tester.element(find.byType(MuseChat)));
 }
@@ -135,6 +142,51 @@ SessionLogEvent _receipt(int seq, String text, {String state = 'unverified', boo
         'resultRef': {'workSessionId': _receiptWork, 'link': 'dsh-work://session/$_receiptWork'}}});
 
 void main() {
+  testWidgets('native Chat shows shared delayed sync without moving history/composer; small dark', (tester) async {
+    final peer=_Peer();
+    final chat=_Chat(_state(items:[
+      UserChatItem(seq:1,time:DateTime(2026),text:'实际聊天历史',images:const[],files:const[]),
+    ]));
+    final capture=GlobalKey();
+    await _open(tester,peer,chat,capture:capture,brightness:Brightness.dark,small:true);
+    final composer = find.byType(Composer), message=find.text('实际聊天历史');
+    final base= tester.getRect(composer), item=tester.getRect(message);
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)),findsNothing);
+    // Stream generation is not synchronization.
+    chat.emit(_state(items:chat.state.items,running:true));
+    await tester.pump(const Duration(milliseconds:600));
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)),findsNothing);
+    chat.emit(_state(items:chat.state.items).copyWith(syncing:true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:100));
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)),findsNothing);
+    await tester.pump(const Duration(milliseconds:400));
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)),findsOneWidget);
+    expect(tester.getRect(composer),base);
+    expect(tester.getRect(message),item);
+    final out=Platform.environment['SESSION_SYNC_SCREENSHOTS'];
+    if(out!=null){
+      final boundary=capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final data=await tester.runAsync(()async{
+        final image=await boundary.toImage(pixelRatio:2);final bytes=await image.toByteData(format:ui.ImageByteFormat.png);image.dispose();return bytes!;
+      });
+      File('$out/chat-sync-small-dark.png').writeAsBytesSync(data!.buffer.asUint8List());
+    }
+    chat.emit(chat.state.copyWith(syncing:false,streamLost:true,syncError:'实际同步错误',error:'实际同步错误'));
+    await tester.pump();
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSyncInterrupted)),findsOneWidget);
+    expect(find.byTooltip('实际同步错误'),findsOneWidget);
+    expect(tester.getRect(composer),base);
+    expect(tester.getRect(message),item);
+    chat.emit(chat.state.copyWith(streamLost:false,clearSyncError:true,clearError:true));
+    await tester.pump();
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSyncInterrupted)),findsNothing);
+    expect(tester.getRect(composer),base);
+    expect(tester.getRect(message),item);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   setUpAll(loadTestFonts);
   testWidgets('native natural words hide reasoning, partial marks, internal prompts and legacy cards; committed receipt stays ordinary and links to exact Work', (tester) async {
     final peer = _Peer();

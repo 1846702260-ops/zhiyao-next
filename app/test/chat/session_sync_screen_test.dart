@@ -12,10 +12,10 @@ import 'package:dsh_app/state/plugins_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/common/session_sync_hint.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,6 +112,10 @@ void main() {
         expect(composer.connected, isTrue);
         expect(composer.running, isTrue);
         expect(composer.sessionReady, isFalse);
+        if (scenario.phase == 'new-mux-ready-snapshot-held') {
+          // A healthy short follow is silent. A held one offers the real retry.
+          await tester.pump(const Duration(seconds: 4));
+        }
         expect(find.text('重新同步'), findsOneWidget);
         final size = tester.getSize(find.widgetWithText(TextButton, '重新同步'));
         expect(size.width, greaterThanOrEqualTo(48));
@@ -161,15 +165,19 @@ void main() {
         await _pumpUntil(tester, () => h.state.streamLost);
         await pumpFrames(tester);
         expect(h.state.error, reason);
+        final initialComposer = tester.getRect(find.byType(Composer));
+        expect(find.byTooltip(reason), findsOneWidget);
+        await tester.tap(find.text(appL10n.stateChatSyncInterrupted));
+        await tester.pumpAndSettle();
         expect(find.text(reason), findsOneWidget);
-        final paragraph = tester.renderObject<RenderParagraph>(find.text(reason));
-        expect(paragraph.didExceedMaxLines, isFalse, reason: 'the entire format reason must be readable');
-        expect(tester.getRect(find.text(reason)).top, greaterThanOrEqualTo(0));
-        expect(tester.getRect(find.text(reason)).bottom, lessThan(tester.getRect(find.byType(Composer)).top));
+        expect(find.widgetWithText(SelectableText, reason), findsOneWidget, reason: 'the entire format reason must be readable');
+        Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+        await tester.pumpAndSettle();
+        expect(tester.getRect(find.byType(Composer)), initialComposer);
         h.chat.reportError('synthetic late action error');
         await pumpFrames(tester);
         expect(h.state.error, 'synthetic late action error');
-        expect(find.text(reason), findsOneWidget, reason: 'an unrelated action cannot replace the follow cause');
+        expect(find.byTooltip(reason), findsOneWidget, reason: 'an unrelated action cannot replace the follow cause');
         expect(find.text('synthetic late action error'), findsNothing);
         expect(tester.widget<Composer>(find.byType(Composer)).sessionReady, isFalse);
         expect(h.follows, hasLength(1), reason: 'a format refusal does not repeatedly reopen the same history');
@@ -182,8 +190,8 @@ void main() {
         await tester.tap(retryButton);
         await _pumpUntil(tester, () => h.follows.length == 2);
         await pumpFrames(tester);
-        expect(find.text(appL10n.stateChatSyncInterrupted), findsOneWidget);
-        expect(find.text(reason), findsNothing, reason: 'a new follow no longer claims the old failure');
+        expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)), findsOneWidget);
+        expect(find.byTooltip(reason), findsNothing, reason: 'a new follow no longer claims the old failure');
         expect(tester.takeException(), isNull, reason: 'waiting for the replacement snapshot remains laid out');
         await tester.runAsync(() async {
           h.follows.last.socket.item(h.follows.last.id, {
@@ -200,7 +208,7 @@ void main() {
         });
         await _pumpUntil(tester, () => h.state.controlReady && !h.state.resyncing);
         await pumpFrames(tester);
-        expect(find.text(reason), findsNothing);
+        expect(find.byTooltip(reason), findsNothing);
         expect(tester.takeException(), isNull);
       } finally {
         await _close(tester, h);
@@ -256,13 +264,13 @@ void main() {
       await _pumpUntil(tester, () => h.state.streamLost);
       await pumpFrames(tester);
       const reason = '对话同步中断：当前引擎不兼容此对话格式，请导出诊断包排查';
-      expect(find.text(reason), findsOneWidget);
+      expect(find.byTooltip(reason), findsOneWidget);
       release.complete();
       await _pumpUntil(tester, () => accepted != null);
       await pumpFrames(tester);
       expect(accepted, isFalse);
       expect(h.state.error, appL10n.stateChatModelSwitchFailed);
-      expect(find.text(reason), findsOneWidget);
+      expect(find.byTooltip(reason), findsOneWidget);
       expect(find.text(appL10n.stateChatModelSwitchFailed), findsNothing);
       expect(tester.takeException(), isNull);
     } finally {
