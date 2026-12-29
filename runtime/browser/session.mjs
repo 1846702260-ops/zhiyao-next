@@ -182,6 +182,13 @@ export class Session{
       return this.lease;
     });
   }
+  freeze(scope,epoch){
+    this.match(scope,epoch);
+    // Completion may race a human handoff. Preserve the real page/profile
+    // but retire every input lease, pending action and stale controller.
+    this.lease=null;this.epoch++;this.invalidate();this.clearPreview();
+    this.actionLabel='任务已结束，仅供查看';this.emit('agent');return this.stateView();
+  }
   recover(scope,epoch){
     this.match(scope,epoch);
     if(this.state!=='human')throw Error('not_controller');

@@ -218,3 +218,24 @@ test('a real scoped page gets only its allowed query; fragments stay client-side
   assert.equal((await s.act(scope,0,{action:'open',url:search})).status,'observed');
   assert.equal(s.stateView().previewAvailable,false);assert.equal(s.stateView().shareUrl,null);
 });
+
+test('finishing while the owner holds input retires that exact lease but preserves the same read-only browser',async t=>{
+  const {manager}=await import('./broker.mjs'),{viewer}=await import('./viewer.mjs');
+  const root=await mkdtemp(join(tmpdir(),'zy-hold-'));const server=createServer((req,res)=>{
+    res.setHeader('content-type','text/html; charset=UTF-8');res.end('<h1>Fixture page</h1>');});
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));const origin='http://127.0.0.1:'+server.address().port;
+  const m=manager({hostId:'h',ownerId:'o',profileId:'p',root,fixture:origin,allowedOrigins:[origin]});
+  const v=viewer(m,()=>{throw Error('completed task must not be cancelled');});
+  t.after(async()=>{v.dispose();await m.close('t','stopped');server.close();await rm(root,{recursive:true,force:true});});
+  const b=await m.open({taskId:'t',plan:{urls:[origin+'/'],browserId:'b',browserMode:'mobile',presentationIntent:'show'},browser:{seq:0,state:'starting'}},()=>{});
+  const cmd=(action,more={})=>v.handle({taskId:'t',browserId:'b',epoch:b.view.controlEpoch,action,...more});
+  await b.act({action:'open',url:origin+'/'},new AbortController().signal,0);
+  const {lease}=await cmd('take');const old=b.view.controlEpoch;assert.equal(b.view.state,'human');
+  assert.equal(await m.finishForView('t','insufficient'),true);
+  assert.equal(m.get(),b);assert.ok(b.view.controlEpoch>old);assert.equal(b.view.presentation.verification,'insufficient');
+  assert.equal((await cmd('ticket')).input,false);await assert.rejects(cmd('recover'));await assert.rejects(cmd('take'));
+  await assert.rejects(cmd('give',{lease,epoch:old}));await assert.rejects(b.act({action:'snapshot'},new AbortController().signal,b.view.controlEpoch));
+  assert.equal(m.capacity().active,1);await assert.rejects(m.open({taskId:'t2',plan:{urls:[origin+'/'],browserId:'c'},browser:{seq:0,state:'starting'}},()=>{}));
+  const done=await cmd('stop');assert.equal(done.state.state,'failed');assert.equal(done.state.presentation.verification,'insufficient');
+  assert.equal(done.state.presentation.viewers,0);assert.equal(done.state.presentation.retainUntil,null);
+});

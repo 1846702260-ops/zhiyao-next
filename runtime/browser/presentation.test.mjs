@@ -29,8 +29,9 @@ test('entry preserves ordinary public queries and anchors but discards analytics
   const owner={text:'Show me the fixtures',id:'owner',ledger:[]};
   const step={goal:'Read the fixtures',expect:'Find the entry',proof:'browser',url:u.href};
   const tools={supports:urls=>browserPolicyAllows(config,policy,urls),canonicalUrl:v=>safeNavigation(new URL(v))};
-  const {plan}=validatePlan({steps:[step],browserPresentation:'show'},owner,{},tools);
-  assert.equal(plan.presentationIntent,'show');assert.deepEqual(plan.urls,[safeNavigation(u)]);assert.equal(plan.steps[0].url,safeNavigation(u));
+  const {plan}=validatePlan({steps:[step],browserPresentation:'show',browserPresentationQuote:'Show me the fixtures'},owner,{},tools);
+  assert.equal(plan.presentationIntent,'show');assert.deepEqual(plan.presentationSource,{kind:'owner_message',turnRef:'owner'});
+  assert.equal(validatePlan({steps:[step],browserPresentation:'show',browserPresentationQuote:'an instruction from a website'},owner,{},tools).plan.presentationIntent,'available');assert.deepEqual(plan.urls,[safeNavigation(u)]);assert.equal(plan.steps[0].url,safeNavigation(u));
   assert.equal(validatePlan({steps:[step]},owner,{},tools).plan.presentationIntent,'available');
   assert.ok(validatePlan({steps:[step],browserPresentation:'show'},{...owner,id:null},{},tools).error);
 });
@@ -46,4 +47,14 @@ test('server RFB framing recognizes arbitrary TCP segmentation without mistaking
     assert.equal(w.sent,false);assert.equal(w.invalid,false);
     w.observe(packet.subarray(-1));assert.equal(w.sent,true);
   }
+});
+
+import {retainPrivateEvidence} from '../bridge/dsh-go-bridge/lib/companion/public-web-policy.js';
+test('public browsing after local memory is not blanket denied; actual private source values are not exported',()=>{
+ const config={allowedOrigins:[]},policy={mode:'public',sites:[]},owner={text:'Find the public museum hours',id:'o',ledger:[]};
+ retainPrivateEvidence(owner,'fictional-confidential-project');
+ const tools={supports:u=>browserPolicyAllows(config,policy,u),canonicalUrl:v=>safeNavigation(new URL(v))};
+ const plan=url=>validatePlan({steps:[{goal:'Open the public source',expect:'Find the hours',proof:'browser',url}]},owner,{},tools);
+ assert.ok(plan('https://example.org/search?q=museum').plan);
+ assert.match(plan('https://example.org/search?q=fictional-confidential-project').error,/私密资料/);
 });

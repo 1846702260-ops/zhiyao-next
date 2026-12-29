@@ -98,6 +98,12 @@ export function validatePlan(args,origin,budget={},browser=null) {
     return {error:'browserMode 仅用于浏览器计划，允许 auto/mobile/desktop。'};
   if(args.browserPresentation!==undefined&&(!hasBrowser||!origin.id||!['show','available'].includes(args.browserPresentation)))
     return {error:'browserPresentation 只限主人发起的浏览器任务，可选 show 或 available；不是授权或验收凭证。'};
+  // The model can interpret the owner's request in any language, but a webpage
+  // or its own generated task title cannot itself initiate automatic presentation.
+  // Missing evidence degrades to a manual entry, never cancels the underlying work.
+  const quote=typeof args.browserPresentationQuote==='string'?args.browserPresentationQuote.trim():'';
+  const show=hasBrowser&&args.browserPresentation==='show'&&quote.length>=2&&quote.length<=180&&
+    typeof origin.text==='string'&&origin.text.includes(quote);
   const stepUrls=steps.filter(s=>s.proof==='browser'&&s.url).map(s=>s.url);
   let urls=hasBrowser?[...new Set([...ownerUrls,...stepUrls])]:ownerUrls;
   if(hasBrowser){
@@ -111,6 +117,8 @@ export function validatePlan(args,origin,budget={},browser=null) {
         .some(text=>typeof text==='string'&&links(text).includes(step.url));
       // Only the live browser policy (owner-allowed origins or explicit public-web mode)
       // can authorize a model-selected site. The model never grants itself a destination.
+      if(!ownerScoped && browser?.supports?.(urls)!==true)
+        return {error:'模型选择的站点未获当前浏览器权限允许。'};
       if(!ownerScoped){
         const target=new URL(step.url);
         let outgoing;
@@ -122,8 +130,7 @@ export function validatePlan(args,origin,budget={},browser=null) {
         if(outgoing.some(v=>!safePublicValue(v)||usesPrivateEvidence(origin,v,owner)))
           return {error:'浏览器目的地不能包含私密资料或敏感标识。'};
       }
-      if(!ownerScoped && browser?.supports?.(urls)!==true)
-        return {error:'模型选择的站点未获当前浏览器权限允许。'};
+
     }
   }
   if(hasBrowser&&browser?.canonicalUrl){
@@ -138,7 +145,7 @@ export function validatePlan(args,origin,budget={},browser=null) {
   const pair=/(?:复制|拷贝|\bcopy\b)\s+([\w][\w.-]*)\s+(?:为|到|成|to)\s+([\w][\w.-]*)(?=[\s，。；,;]|$)/iu.exec(origin.text);
   const copy=pair && pair[1]!==pair[2] && steps.some(s=>s.proof==='artifact')
     ? {source:pair[1],destination:pair[2]} : undefined;
-  return {plan:{version:2,steps,urls,remaining,...(hasBrowser?{browserMode:args.browserMode??'auto',presentationIntent:args.browserPresentation??'available'}:{}),...(copy?{copy}:{}),ownerTurnRef:origin.id,
+  return {plan:{version:2,steps,urls,remaining,...(hasBrowser?{browserMode:args.browserMode??'auto',presentationIntent:show?'show':'available',...(show?{presentationSource:{kind:'owner_message',turnRef:origin.id}}:{})}:{}),...(copy?{copy}:{}),ownerTurnRef:origin.id,
     inputs:origin.ledger.map(({action,visibility,ref,ok,ownerSpan})=>({action,visibility,ref,ok,ownerSpan}))}};
 }
 

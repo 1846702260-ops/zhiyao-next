@@ -61,7 +61,7 @@ export function viewer(service,cancel){
     busy=true;
     try{
       if(q.action==='ticket'){
-        const input=b.view.state==='human';
+        const input=b.view.state==='human'&&!b.viewTimer;
         if(input&&(!b.lease||q.lease!==b.lease))throw Error();
         if(tickets.size>=32)throw Error();
         const ticket=key(),viewGeneration=key(),frameSeq=b.view.frameSeq??0;
@@ -80,7 +80,7 @@ export function viewer(service,cancel){
         b.lease=await b.request('take',null,q.epoch);
         return {lease:b.lease,state:b.view};
       }
-      if(q.action==='recover'&&b.view.state==='human'){
+      if(q.action==='recover'&&!b.viewTimer&&b.view.state==='human'){
         // The peer may already have received our close frame while TCP teardown
         // is pending. Retire that input path before rotating its lease.
         for(const client of clients)if(client.closing())client.close();
@@ -149,7 +149,7 @@ export function viewer(service,cancel){
           rfb.destroy();ws.terminate();
         }};
         function check(){
-          if(b.view.controlEpoch!==grant.epoch||!['agent','waiting_user','human'].includes(b.view.state))client.close();
+          if(b.view.controlEpoch!==grant.epoch||grant.input&&b.viewTimer||!['agent','waiting_user','human'].includes(b.view.state))client.close();
         }
         b.on('change',check);clients.add(client);
         generations.set(grant.viewGeneration,grant);b.presentation.join(grant);b.displayChanged();

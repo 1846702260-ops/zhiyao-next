@@ -80,7 +80,7 @@ function decide(body) {
       }
       return call('zy_read',{action:'standard-work',target:'current',operation:'workspace',objective:'帮我查星河用量和更新时间',criteria:'显示额度及时间',
         ...(process.env.MUSE_B28_BROWSER?{browserMode:'mobile'}:{}),
-        ...(process.env.MUSE_B29_BROWSER?{browserPresentation:'show'}:{}),
+        ...(process.env.MUSE_B29_BROWSER?{browserPresentation:'show',browserPresentationQuote:'让我看实时画面'}:{}),
         steps:[{proof:'browser',goal:'找到用量页',expect:'有数值和更新时间'}]});
     }
     const count=messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(c=>c.type==='tool_result').length;

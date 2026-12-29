@@ -152,7 +152,7 @@ export function manager(config){
   // Unwatched optional results may yield our single native browser slot to new
   // work. Never evict an active owner socket, a requested presentation or an
   // acknowledged/recently viewed result within its advertised retention.
-  const canYield=b=>!!b?.viewTimer&&b.view.state!=='human'&&!b.lease&&b.presentation.intent!=='show'&&
+  const canYield=b=>!!b?.viewTimer&&b.view.state!=='human'&&!b.lease&&!b.view.handoffs&&b.presentation.intent!=='show'&&
     b.presentation.firstFrameAt===null&&!b.presentation.views.size;
   return {
     get enabled(){return policy.mode!=='off';},
@@ -175,7 +175,7 @@ export function manager(config){
       return browserPolicyAllows(config, policy, urls);
     },
     get:()=>active,
-    finishForView(id,verification){
+    async finishForView(id,verification){
       const b=active;
       if(!b||b.scope.taskId!==id||ended(b.view.state))return false;
       if(b.presentation.finishAt!==null)return true;
@@ -187,10 +187,19 @@ export function manager(config){
         const ms=Math.max(0,b.presentation.deadline()-Date.now());
         b.viewTimer=setTimeout(close,ms);b.viewTimer.unref();
       };
-      b.refreshRetention();b.displayChanged();return true;
+      b.refreshRetention();b.displayChanged();
+      if(b.view.state==='human'||b.view.state==='handing_over'){
+        b.lease=null;
+        try{await b.request('freeze',null,b.view.controlEpoch);}
+        catch{await this.close(id,'failed');}
+      }
+      return true;
     },
     // Compatibility when paired with the old bridge. New bridge supplies the real verdict.
-    holdForView(id){return this.finishForView(id,'verified');},
+    holdForView(id){
+      if(!active||active.scope.taskId!==id||ended(active.view.state))return false;
+      void this.finishForView(id,'verified');return true;
+    },
     async open(row,publish){
       if((row.plan.browserRevision??0)!==policy.revision||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
       if(active&&(ended(active.view.state)||canYield(active)))await this.close(active.scope.taskId,ended(active.view.state)?active.view.state:active.presentation.verification==='verified'?'completed':'failed');

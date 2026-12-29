@@ -22,10 +22,15 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
     check('anonymous socket denied',await new Promise(resolve=>{
       anon.once('error',()=>resolve(true));anon.once('open',()=>{anon.terminate();resolve(false);});
     }));
+    let lastGrant;
     const draw=async lease=>{
       const {body,status}=await command('ticket',{lease});
       check('short ticket',status===200&&!!body.ticket&&body.input===!!lease);
       const ack=extra=>command('frame_ack',{viewGeneration:body.viewGeneration,frameSeq:body.frameSeq,...extra});
+      if(process.env.MUSE_B29_BROWSER&&lastGrant){
+        const stale=await command('frame_ack',lastGrant);check('B29 closed previous renderer generation cannot ACK a new viewer',stale.status===409);
+      }
+      if(process.env.MUSE_B29_BROWSER)lastGrant={viewGeneration:body.viewGeneration,frameSeq:body.frameSeq};
       if(process.env.MUSE_B29_BROWSER)check('B29 issued ticket is not a rendered frame',(await ack({})).status===409);
       const page=await runtime.context.newPage();
       let loaded=false,ready=false,bytes=0;
