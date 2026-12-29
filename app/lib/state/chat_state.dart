@@ -571,6 +571,31 @@ class ChatController extends Notifier<ChatState> {
   /// Retrying its draft reuses the request id, which DSH dedups; on iOS a
   /// replacement attachment is a new submission even with the same name.
   ({String content, String requestId})? _unsettled;
+  final _echoedPromptIds = <String>{};
+  SessionLogView? _echoView;
+  int? _echoEpoch, _echoCursor;
+
+  void _indexPromptEchoes() {
+    final view = _transcript.events as SessionLogView;
+    final same = identical(_echoView, view) && _echoEpoch == view.epoch;
+    final cursor = view.newestSeq;
+    if (same && cursor == _echoCursor) return;
+    final append = same && _echoCursor != null && cursor != null && cursor > _echoCursor!;
+    if (!append) _echoedPromptIds.clear();
+    final rows = append ? view.eventsAfter(_echoCursor!) : view;
+    for (final event in rows.whereType<UserMessageEvent>()) {
+      if (event.isHumanPrompt && event.requestId != null) _echoedPromptIds.add(event.requestId!);
+    }
+    _echoView = view;
+    _echoEpoch = view.epoch;
+    _echoCursor = cursor;
+  }
+
+  /// Genuine durable admission evidence, never a matching string.
+  bool promptAccepted(String id) {
+    _indexPromptEchoes();
+    return _echoedPromptIds.contains(id) || _inboxIds().contains(id) || _claimedAt.containsKey(id);
+  }
 
   /// Device minus Host clock; null until a live event was seen (and always
   /// null on the on-device engine, which shares the clock).
@@ -1437,21 +1462,26 @@ class ChatController extends Notifier<ChatState> {
   /// is left out: it is not anyone's message waiting to be sent, and nothing
   /// here may move it.
   List<PendingPrompt> _placePending() {
-    final inbox = _transcript.inbox;
+    _indexPromptEchoes();
+    final inbox = _transcript.inbox.where((q) => q.requestId == null || !_echoedPromptIds.contains(q.requestId)).toList();
     final inboxIds = {for (final q in inbox) q.id};
     _inboxSeen.removeWhere((id, _) => !inboxIds.contains(id));
-    if (inbox.isEmpty && _moving.isEmpty) return _pending;
+    if (inbox.isEmpty && _moving.isEmpty) {
+      if (!_pending.any((p) => _echoedPromptIds.contains(p.requestId))) return _pending;
+      return _pending.where((p) => !_echoedPromptIds.contains(p.requestId)).toList();
+    }
     final byRequest = {for (final q in inbox) ?q.requestId: q};
     final ours = {for (final p in _pending) p.requestId};
     InboxSlot slotOf(QueuedPrompt q) => q.steering ? InboxSlot.nextStep : InboxSlot.nextTurn;
     final placed = [
       for (final p in _pending)
-        if (_isMoving(p.requestId))
-          p.withMode(SendMode.now)
-        else if (byRequest[p.requestId] case final q?)
-          p.placed(q.id, slotOf(q), source: q.message.source)
-        else
-          p,
+        if (!_echoedPromptIds.contains(p.requestId))
+          if (_isMoving(p.requestId))
+            p.withMode(SendMode.now)
+          else if (byRequest[p.requestId] case final q?)
+            p.placed(q.id, slotOf(q), source: q.message.source)
+          else
+            p,
       for (final q in inbox)
         if (!ours.contains(q.requestId))
           PendingPrompt(
@@ -1528,6 +1558,12 @@ class ChatController extends Notifier<ChatState> {
     final retrying = originalRequestId != null || _unsettled?.content == content;
     final requestId = originalRequestId ?? (retrying ? _unsettled!.requestId : _requestId());
     _unsettled = null;
+    if (retrying && promptAccepted(requestId)) {
+      _retireSend(requestId);
+      _sent();
+      return true;
+    }
+    if (_delivering.contains(requestId)) return false;
     // Retired on the same Host: the text comes back. A send that may have landed (or a retry of
     // one) keeps its request id for the next try, so the Host takes it once.
     bool retire({bool uncertain = false}) {
@@ -1551,8 +1587,8 @@ class ChatController extends Notifier<ChatState> {
       ),
     ]);
     _delivering.add(requestId);
-    // A retried request can already be in the log; the Host will not echo it twice.
-    if (retrying) _dropEchoed(_transcript.events);
+    // Retried requests with durable echoes have already been settled above;
+    // no full-log scan is needed for a fresh explicit intent ID.
     state = state.copyWith(
       pending: _placePending(),
       // A lost stream keeps saying so.

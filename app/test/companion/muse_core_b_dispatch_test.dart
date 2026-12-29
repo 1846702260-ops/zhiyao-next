@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/notify_state.dart' show nativeChatSurfaceProvider, viewedChatProvider;
@@ -93,6 +95,17 @@ class _ReceiptSender extends FakeChatController {
         'reviewMode':'receipt','state':'completed','verified':false,'summary':text}
     }));
     emit(_chatState());
+  }
+}
+
+class _IntentSender extends FakeChatController {
+  _IntentSender():super(_chatSession,_chatState());
+  final ids=<String?>[];
+  @override Future<bool> send(String text,{List<DraftAttachment> attachments=const [], SendMode mode=SendMode.now,
+    bool verbatim=false,String? originalRequestId,Future<bool> Function(String)? beforeDeliver,bool Function()? deliveryAllowed}) {
+    ids.add(originalRequestId);
+    return super.send(text,attachments:attachments,mode:mode,verbatim:verbatim,
+      originalRequestId:originalRequestId,beforeDeliver:beforeDeliver,deliveryAllowed:deliveryAllowed);
   }
 }
 
@@ -431,6 +444,36 @@ void main() {
       img.dispose();
     });
   }
+
+  testWidgets('one tap intent survives a lost acceptance while identical new input has a new ID', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route=_CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']..mainPointer=pointer();
+    final sender=_IntentSender();
+    final gate=Completer<bool>();
+    sender.sendResult=gate.future;
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField),'same intent');
+    final onSend=tester.widget<Composer>(find.byType(Composer)).onSend;
+    onSend(); onSend();
+    await _settle(tester);
+    expect(sender.sent,['same intent']);
+    expect(sender.ids.single,isNotNull);
+    gate.complete(false);
+    await _settle(tester);
+    expect(find.text('待确认 · 重试原消息'),findsOneWidget);
+    sender.sendResult=Future.value(true);
+    await tester.tap(find.text('待确认 · 重试原消息'));
+    await _settle(tester);
+    expect(sender.ids,[sender.ids.first,sender.ids.first]);
+    await tester.enterText(find.byType(TextField),'same intent');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    expect(sender.ids.length,3);
+    expect(sender.ids.last,isNot(sender.ids.first));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('reinstall uses owner main pointer; old Chat preview is nonmutating; explicit return preserves binding', (tester) async {
     usePhoneView(tester);

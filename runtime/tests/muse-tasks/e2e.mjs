@@ -674,6 +674,29 @@ try {
 
   }
 
+  // Optional native prompt idempotency probe: isolated synthetic model only.
+  let intentSession=null;
+  const intentId='muse-send-native-loss-fixture';
+  const intentText='Synthetic native reconnect receipt test';
+  const issueIntent=(id)=>api.rpc('session/prompt',{request:{sessionId:intentSession,requestId:id,
+    mode:'queue',content:[{type:'text',text:intentText}]}});
+  const intentEvents=async()=> (await api.rpc('session/events',{request:{
+      address:{kind:'session',sessionId:intentSession},maxMessages:30}})).records.map(r=>r.event);
+  const intentEchoes=async id=>(await intentEvents()).filter(e=>e.type==='user/message'&&e.data?.source?.rpcId===id);
+  if(process.env.MUSE_PROMPT_INTENT_TEST==='1'){
+    const created=await api.rpc('session/create',{request:{agentPreset:'dsh-go-companion',cwd:workRoot}});
+    intentSession=created.sessionId;
+    // Lose the first reply at the caller; retry the identical native ID.
+    await issueIntent(intentId);
+    await issueIntent(intentId);
+    await waitFor(async()=> (await intentEvents()).some(e=>e.type==='turn/end'),'first intent completed',25000);
+    check('same native intent twice has one user echo',(await intentEchoes(intentId)).length===1);
+    await issueIntent(intentId+'-distinct');
+    await waitFor(async()=> (await intentEchoes(intentId+'-distinct')).length===1,'distinct equal text accepted',25000);
+    await waitFor(async()=> (await intentEvents()).filter(e=>e.type==='turn/end').length>=2,'second intent completed',25000);
+    check('distinct native IDs with equal text each consumed',(await intentEchoes(intentId)).length===1&&(await intentEchoes(intentId+'-distinct')).length===1);
+  }
+
   // ---- E. 宿主停机：接口不可达（诚实显示未连接），重启后冷读 ----
   const downUrl = host.url;
   await stopHost(host);
@@ -686,6 +709,12 @@ try {
   cookie = await login(host.url);
   api = client(host.url, cookie);
   evidence.hostRestarted = { url: host.url.replace(/token=.*/, 'token=<redacted>') };
+  if(intentSession){
+    await issueIntent(intentId);
+    await sleep(1800);
+    check('same native intent after host restart still has one echo and two total turns',(await intentEchoes(intentId)).length===1&&(await intentEvents()).filter(e=>e.type==='turn/end').length===2);
+  }
+
   const coldA = await api.get(`${TASKS}/${taskA.taskId}`);
   check('重启后冷读 A：仍 completed 且回执摘要保持', coldA.status === 200 && coldA.body.task.status === 'completed' && coldA.body.task.receipt?.summary === polledA.task.receipt.summary && coldA.body.task.native.active === false, { status: coldA.body.task.status, active: coldA.body.task.native.active, summary: coldA.body.task.receipt?.summary });
   const coldB = await api.get(`${TASKS}/${taskB.taskId}`);
