@@ -456,10 +456,18 @@ void main() {
       expect(renamed['avatarRef'], isNull);
       await until(t, () {
         final editButton = find.byKey(const ValueKey('identity-profile-edit'));
-        return editButton.evaluate().isNotEmpty && !find.byType(LinearProgressIndicator).evaluate().isNotEmpty;
+        return editButton.hitTestable().evaluate().isNotEmpty &&
+            t.widget<OutlinedButton>(editButton).onPressed != null &&
+            find.byType(BottomSheet).evaluate().isEmpty;
       });
       await visibleTap(t, find.byKey(const ValueKey('identity-profile-edit')));
+      await until(
+        t,
+        () => find.byKey(const ValueKey('identity-avatar-picker')).evaluate().isNotEmpty,
+        'profile editor reopened',
+      );
       await visibleTap(t, find.byKey(const ValueKey('identity-avatar-picker')));
+      await until(t, () => find.text('内置宠物 · spark').hitTestable().evaluate().isNotEmpty);
       await visibleTap(t, find.text('内置宠物 · spark').last);
       await visibleTap(t, find.byKey(const ValueKey('identity-profile-save')));
       await until(
