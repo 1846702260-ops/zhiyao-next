@@ -181,7 +181,7 @@ Future<bool> openSearchMessageLocation(
                     child: ListView(
                       padding: const EdgeInsets.all(16),
                       children: [
-                        for (final e in location.context) ...[
+                        for (final e in location.context.reversed) ...[
                           Card(
                             key: ValueKey('search-location-message-${e.seq}'),
                             color: e.seq == seq ? Theme.of(ctx).colorScheme.primaryContainer : null,
@@ -194,8 +194,8 @@ Future<bool> openSearchMessageLocation(
                                     e.seq == seq
                                         ? t('匹配的原消息', 'Exact matching message')
                                         : e is UserMessageEvent
-                                        ? t('主人', 'You')
-                                        : t('回复', 'Reply'),
+                                        ? t('更早 · 主人', 'Earlier · You')
+                                        : t('更早 · 回复', 'Earlier · Reply'),
                                     style: Theme.of(ctx).textTheme.labelMedium,
                                   ),
                                   Text(e.time.toLocal().toString()),
