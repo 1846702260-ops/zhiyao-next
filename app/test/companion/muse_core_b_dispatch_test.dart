@@ -476,6 +476,30 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('queued native composer intent is durable before delivery', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route=_CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']..mainPointer=pointer();
+    final sender=_IntentSender();
+    final gate=Completer<bool>(); sender.sendResult=gate.future;
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField),'first');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField),'queued');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    expect(sender.sent,['first']);
+    final entries=await MuseSendJournal('another-alias','synthetic-owner',_chatSession).read();
+    expect(entries.map((e)=>e.digest), contains(museSendDigest('queued',[])));
+    gate.complete(true);
+    await _settle(tester);
+    expect(sender.sent,['first','queued']);
+    expect(sender.ids.first,isNot(sender.ids.last));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('cold start only retries the explicit persisted intent with identical payload', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
