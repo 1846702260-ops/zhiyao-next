@@ -4,6 +4,7 @@
 import 'dart:io';
 
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/zy_life_state.dart';
 import 'package:dsh_app/ui/home/goals_page.dart';
 import 'package:dsh_app/zy_life/zy_life_api.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -59,14 +60,32 @@ void main() {
       final field = find.byKey(const ValueKey('home-goals-title'));
       final create = find.byKey(const ValueKey('home-goals-create'));
       await waitFor(t, field);
+      // The catalog may make the create form visible one frame before the
+      // independently loaded native list settles. Let the original native
+      // snapshot finish before performing real coordinate taps.
+      final container = ProviderScope.containerOf(t.element(find.byType(GoalsPage)));
+      for (var i = 0; i < 150 && container.read(zyGoalsProvider).isLoading; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      }
+      expect(container.read(zyGoalsProvider).hasValue, isTrue);
+      expect(container.read(zyGoalsProvider).value!.items.map((g) => g.id), containsAll(before.items.map((g) => g.id)));
+      Future<void> tapCreate() async {
+        await t.ensureVisible(create);
+        await t.pump(const Duration(milliseconds: 350));
+        expect(create.hitTestable(), findsOneWidget);
+        expect(t.widget<ButtonStyleButton>(create).onPressed, isNotNull);
+        await t.tap(create);
+        await t.pump(const Duration(milliseconds: 350));
+      }
+
       // Empty creation stays a local validation. No model or native mutation.
-      await t.ensureVisible(create);
-      await t.tap(create);
-      await t.pump();
-      expect(find.text('请输入目标标题'), findsOneWidget);
+      expect(t.widget<TextField>(field).controller!.text, isEmpty);
+      await tapCreate();
+      expect(t.widget<TextField>(field).decoration!.errorText, '请输入目标标题');
       await t.enterText(field, known);
-      await t.ensureVisible(create);
-      await t.tap(create);
+      await t.pump(const Duration(milliseconds: 400));
+      await tapCreate();
       await waitFor(t, find.text('已创建目标'), description: 'actual HTTP create and getGoal verification');
       final after = (await t.runAsync(api.listGoals))!;
       final matches = after.items.where((g) => g.title == known).toList();
