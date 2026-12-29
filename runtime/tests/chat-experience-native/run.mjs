@@ -22,6 +22,8 @@ const markerCount=(text,key)=>String(text).split(key).length-1;
 const samples=Number(process.env.ZY_PERF_SAMPLES??6);assert.ok(Number.isInteger(samples)&&samples<=(10)&&samples>=(process.env.ZY_PERF_INSTRUMENTED==='1'?1:5));
 const firstDelay=130,chunkDelay=30;
 const ownerDuringWorkers=process.env.ZY_PERF_B27_FOLLOWUP==='1';
+const workerGate=Promise.withResolvers();
+let holdWorkers=ownerDuringWorkers;
 const prefix=resolve(process.env.DSH_PREFIX??'');
 assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
 const root=await mkdtemp(join(tmpdir(),'zy-chat-experience-native-')), home=join(root,'home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
@@ -57,6 +59,7 @@ function decide(body){
  const isChat=sys.includes('这是有原生工具能力的知遥主对话。');
  const ownerUserText=textOf([...m].reverse().find(x=>x.role==='user'&&!x.content?.some?.(c=>c.type==='tool_result'))?.content);
  const id=token(ownerUserText)??token(user)??token(all);
+ const activeOwnerMarker=[...m].reverse().map(x=>textOf(x.content)).find(t=>t.includes('PERF_PAIR_DURING_WORK 现在回答一个简单的问候'));
  if((sys+'\n'+all).includes('You are performing a CONTEXT CHECKPOINT COMPACTION.'))return {kind:failureOnly?'compaction-fail':'compaction',text:'SYNTH_PRESSURE_CHECKPOINT: The owner is writing synthetic archival notes. The earlier covered notes are saved. Continue with the newest owner prompt.',id};
  if(/create a concise title|generate a (concise )?title|会话标题/iu.test(sys))return {kind:'title',text:'Synthetic performance session',id};
  const scope=all.match(/本次唯一执行目标：([^\n]+)/u)?.[1];
@@ -71,6 +74,8 @@ function decide(body){
    const markers=[...new Set(user.match(/PERF_(?:ALPHA|BETA)_CONTENT/gu)??[])];
    return {kind:'review',text:markers.length?'我核对了实际结果：'+markers.join(' '):'尚未取得可确认的结果。',id,role:'chat'};
  }
+ if(isChat&&activeOwnerMarker&&id!=='PERF_PAIR_ROUTE_PRESSURE')
+   return {kind:'simple',text:'你好，今天可以轻松一点。',id:'PERF_PAIR_DURING_WORK',role:'chat'};
  if(id==='PERF_PAIR_PRESSURE_HISTORY'){
   if(results.length){const out=textOf(results.at(-1).content);return {kind:'history-result',text:out.includes('SYNTH_PRESSURE_NOTE_0')?'我找到了原始历史记录：SYNTH_PRESSURE_NOTE_0。':'未查到原始历史。',id,role:'chat'};}
   return {kind:'history-tool',calls:[{name:'zy_read',input:{action:'history-search',query:'SYNTH_PRESSURE_NOTE_0',role:'owner'}}],id,role:'chat'};
@@ -114,7 +119,8 @@ const mock=createServer(async(req,res)=>{
  const emit=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify({type:event,...data})+'\n\n');
  // Same delay for both simple Chat and Work; longer workers intentionally
  // expose parallelism and leave actual time for a natural short acknowledgement.
- await sleep(plan.kind.startsWith('worker-')?(ownerDuringWorkers?firstDelay+1450:firstDelay+120):firstDelay);
+ await sleep(plan.kind.startsWith('worker-')?firstDelay+120:firstDelay);
+ if(holdWorkers&&plan.kind==='worker-result')await Promise.race([workerGate.promise,sleep(20000)]);
  rec.firstSseAt=clock();
  emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:(pressureOnly||failureOnly)?Math.ceil(raw.length/3):8,output_tokens:1}}});
  if(plan.calls){
@@ -369,12 +375,17 @@ try{
  if(ownerDuringWorkers){
    const held=await readIndex();
    check('B27 foreground native Chat ended while two assigned child tasks remain in flight',held.filter(x=>x.chat.sessionId===parallel.sessionId&&x.review!=='delivered').length===2);
+   const admissions=await events(parallel.sessionId);
+   evidence.admissionDebug={nativeRows:held.filter(x=>x.chat.sessionId===parallel.sessionId).map(x=>({phase:x.phase,anchor: x.anchorSeq,durable:x.nativePromptDurable,eventSeq:x.admissionEventSeq,origin:!!x.originChatMessageId,reportPhase:x.admissionReportPhase})),admissionEvents:admissions.filter(e=>e.type==='plugin:dsh-go-bridge/task-admission').length,turnEnd:initialEnd.event.data};
    const next=await sendPrompt(parallel,'PERF_PAIR_DURING_WORK 现在回答一个简单的问候，不要打断或取消刚才两个任务。');
-   const done=await waitFor(()=>actualEnd(parallel,next.t),'new owner Chat while Work runs');
+   const ownerEvent=await waitFor(async()=>{const history=await events(parallel.sessionId);return history.find(e=>e.type==='user/message'&&e.data?.source?.rpcId===next.requestId)||history.find(e=>e.type==='agent/inbox/spliced'&&e.data?.inserted?.some(m=>m.source?.rpcId===next.requestId));},'next owner prompt native event');
+   const nextTurn=await waitFor(()=>parallel.frames.find(f=>f.event.type==='turn/start'&&f.event.seq>=ownerEvent.seq&&f.event.data.turn!==initialEnd.event.data.turn),'separate new owner turn');
+   const done=await waitFor(()=>actualEnd(parallel,next.t,nextTurn.event.data.turn),'new owner Chat while Work runs');
    const seen=[...parallel.attempts.values()].filter(a=>a.turn===done.event.data.turn&&a.text.includes('你好，今天可以轻松一点。'));
    const heldAfter=(await readIndex()).filter(x=>x.chat.sessionId===parallel.sessionId);
-   check('B27 subsequent owner message gets actual separate native Chat reply before children finish',seen.length===1&&heldAfter.length===2&&heldAfter.every(x=>x.review!=='delivered'));
+   check('B27 subsequent owner message gets actual separate native Chat reply before children finish',seen.length===1&&heldAfter.length===2&&heldAfter.every(x=>x.review!=='delivered'),{separateTurn:nextTurn.event.data.turn,terminal:done.event.data,events:(await events(parallel.sessionId)).filter(e=>e.seq>=ownerEvent.seq).map(e=>({type:e.type,seq:e.seq,reason:e.type==='turn/end'?e.data?.reason:null,text:e.type==='assistant/message'?textOf(e.data?.message?.content):undefined})),seen:seen.length,nativeRows:heldAfter.map(x=>({phase:x.phase,status:x.lastStatus,review:x.review}))});
    during={replyMs:ms(seen[0].deltas[0].at-next.t),endMs:ms(done.t-next.t),ongoingWork:heldAfter.length};
+   holdWorkers=false;workerGate.resolve();
  }
  const rows=await waitFor(async()=>{const r=(await readIndex()).filter(x=>x.chat.sessionId===parallel.sessionId);return r.length===2&&r.every(x=>x.review==='delivered')?r:null;},'parallel original Chat actual result received',60000);
  ev=await events(parallel.sessionId);
@@ -383,6 +394,9 @@ try{
  check('complex two independent native workers actually read distinct files and report to originating Chat',rows[0].work.sessionId!==rows[1].work.sessionId&&workerEvents.every((e,i)=>e.filter(x=>x.type==='tool/call'&&x.data.name==='read').length===1&&JSON.stringify(e.filter(x=>x.type==='tool/result')).includes(rows[i].goal.includes('本次唯一执行目标：'+objectiveA)?'PERF_ALPHA_CONTENT':'PERF_BETA_CONTENT'))&&reports.every(Boolean)&&JSON.stringify(reports).includes('PERF_ALPHA_CONTENT')&&JSON.stringify(reports).includes('PERF_BETA_CONTENT'));
  const attempts=[...parallel.attempts.values()];
  const ack=attempts.find(a=>a.text.includes('两项工作已分别安排'));
+ const admissions=ev.filter(e=>e.type==='plugin:dsh-go-bridge/task-admission');
+ const durableAck=admissions.length===2&&rows.every(r=>admissions.some(e=>e.data.taskId===r.taskId&&e.data.requestId===r.requestId&&e.data.originChatMessageId===r.originChatMessageId&&e.data.workSessionId===r.work.sessionId&&e.seq===r.admissionEventSeq&&Number.isInteger(e.data.acceptedWorkEventSeq)));
+ const ackFrame=parallel.frames.find(f=>admissions.some(e=>e.seq===f.event.seq));
  const firstResponse=attempts.find(a=>a.text.includes('我先分别处理这两份报告。'));
  const firstToolStart=parallel.frames.find(f=>f.event.type==='tool/call'&&f.event.data?.name==='zy_read');
  check('natural first response really streams before dispatch in same native model step',!!firstResponse&&!!firstToolStart&&firstResponse.deltas[0].at<firstToolStart.t);
@@ -390,21 +404,21 @@ try{
  const w=requests.filter(r=>['alpha-worker','beta-worker'].includes(r.role));
  const a=w.filter(r=>r.role==='alpha-worker'),b=w.filter(r=>r.role==='beta-worker');
  const overlap=Math.min(a[0].endAt,b[0].endAt)-Math.max(a[0].requestAt,b[0].requestAt);
- check('parallel worker physical model requests overlap; natural ack genuinely before result',overlap>0&&!!ack&&reportAttempts.length>=1&&ack.deltas[0].at<Math.min(...reportAttempts.map(r=>r.deltas[0].at)),{overlapMs:ms(overlap),ack:!!ack,reports:reportAttempts.length});
+ check('parallel worker physical model requests overlap; actual durable admission or natural ack before report',overlap>0&&(durableAck&&ackFrame||ack)&&reportAttempts.length>=1&&(ackFrame?.t??ack.deltas[0].at)<Math.min(...reportAttempts.map(r=>r.deltas[0].at)),{overlapMs:ms(overlap),nativeAdmissions:admissions.length,durableAck,modelAck:!!ack,reports:reportAttempts.length});
  const accepts=ev.filter(e=>e.type==='tool/result'&&e.data.message?.content?.some(c=>c.type==='text'&&String(c.text).includes('"status":"accepted"')));
  const acceptReceived=parallel.frames.filter(f=>accepts.some(e=>e.seq===f.event.seq));
  if(ownerDuringWorkers){
   const physicalChat=requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='ack');
-  check('B27 native model received real foreground and Work-accepted guidance on actual dispatch follow-up',physicalChat.some(r=>r.orchestrationInstruction&&r.orchestrationAccepted),physicalChat.map(r=>({instruction:r.orchestrationInstruction,accepted:r.orchestrationAccepted})));
+  check('B29 native Work admission is durable and foreground yields without an extra model acknowledgement',durableAck&&physicalChat.length===0&&initialEnd.event.data.reason.kind==='completed',{nativeAdmissions:admissions.length,extraModelAck:physicalChat.length});
  }
- evidence.parallel={during,initialEndMs:ms(initialEnd.t-req.t),ackVisibleMs:ms(ack.deltas[0].at-req.t),taskAcceptVisibleMs:acceptReceived.map(x=>ms(x.t-req.t)),firstWorkerProviderMs:ms(Math.min(a[0].requestAt,b[0].requestAt)-req.t),overlapMs:ms(overlap),workerFirstProviderGapMs:ms(Math.abs(a[0].requestAt-b[0].requestAt)),allResultVisibleMs:ms(Math.max(...reportAttempts.flatMap(r=>r.deltas.map(d=>d.at)))-req.t),workTasks:rows.length,physicalWorkRequests:w.length,reviewPhysicalRequests:requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='review').length};
+ evidence.parallel={during,initialEndMs:ms(initialEnd.t-req.t),ackVisibleMs:ms((ackFrame?.t??ack?.deltas[0]?.at)-req.t),taskAcceptVisibleMs:acceptReceived.map(x=>ms(x.t-req.t)),firstWorkerProviderMs:ms(Math.min(a[0].requestAt,b[0].requestAt)-req.t),overlapMs:ms(overlap),workerFirstProviderGapMs:ms(Math.abs(a[0].requestAt-b[0].requestAt)),allResultVisibleMs:ms(Math.max(...reportAttempts.flatMap(r=>r.deltas.map(d=>d.at)))-req.t),workTasks:rows.length,physicalWorkRequests:w.length,reviewPhysicalRequests:requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='review').length};
  if(ownerDuringWorkers){
   const pressure=await openFollow(await create('dsh-go-companion'));
   const pr=await sendPrompt(pressure,'PERF_PAIR_ROUTE_PRESSURE 请读取 direct.txt 与 beta.txt 核对资料；接下来独立整理 alpha 报告。');
   await waitFor(()=>actualEnd(pressure,pr.t),'native pressure foreground end');
   const actual=await waitFor(async()=>{const v=(await readIndex()).filter(x=>x.chat.sessionId===pressure.sessionId);return v.length===1&&v[0].review==='delivered'?v[0]:null;},'native pressure independent Work result',60000);
   const physical=requests.filter(x=>x.sessionId===pressure.sessionId&&x.id==='PERF_PAIR_ROUTE_PRESSURE');
-  check('B27 after two actual direct tools, current native pressure context enables an independent Work instead of another repeated foreground tool',physical.some(x=>x.kind==='pressure-dispatch'&&x.orchestrationInstruction)&&physical.some(x=>x.kind==='pressure-ack'&&x.orchestrationAccepted)&&physical.filter(x=>x.kind==='pressure-tool-1'||x.kind==='pressure-tool-2').length===2&&actual.review==='delivered',physical.map(x=>x.kind));
+  check('B27 after two actual direct tools, current native pressure context enables an independent Work instead of another repeated foreground tool',physical.some(x=>x.kind==='pressure-dispatch'&&x.orchestrationInstruction)&&(physical.some(x=>x.kind==='pressure-ack'&&x.orchestrationAccepted)||Number.isInteger(actual.admissionEventSeq))&&physical.filter(x=>x.kind==='pressure-tool-1'||x.kind==='pressure-tool-2').length===2&&actual.review==='delivered',physical.map(x=>x.kind));
  }
 
  }
