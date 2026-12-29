@@ -456,7 +456,7 @@ try {
         const [task]=await rows();
         const required=process.env.MUSE_B29_INSUFFICIENT?'insufficient':'verified';
         check('real browser proof',task.plan.stopReason===required&&task.plan.evidence.some(e=>e.kind==='browser')
-          &&(task.browser.state===(required==='verified'?'completed':'failed')||task.browser.readOnly&&task.browser.presentation.verification===required),[task.plan.stopReason,task.plan.evidence,task.browser.state]);
+          &&(task.browser.state===(required==='verified'?'completed':'failed')||task.browser.presentation?.retainUntil&&task.browser.presentation.verification===required),[task.plan.stopReason,task.plan.evidence,task.browser.state]);
         const reports=(await events()).filter(e=>e.type==='assistant/message' &&
           e.data.message.content.some(c=>c.text?.includes('37GB')));
         if(process.env.MUSE_B29_INSUFFICIENT)check('insufficient evidence never marked accepted',task.plan.steps.every(s=>s.status!=='verified')&&task.browser.presentation.verification==='insufficient');

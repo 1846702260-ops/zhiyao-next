@@ -4,6 +4,7 @@ import {lstatSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {browserTool,browserEvidence} from './control-browser.js';
 import {credential,links} from './control-scope.js';
+import {usesPrivateEvidence,safePublicValue} from './public-web-policy.js';
 
 // Only a digest lives in the plan. Descriptions are not part of the operation.
 export function operationKey(tool,args,cwd) {
@@ -110,6 +111,17 @@ export function validatePlan(args,origin,budget={},browser=null) {
         .some(text=>typeof text==='string'&&links(text).includes(step.url));
       // Only the live browser policy (owner-allowed origins or explicit public-web mode)
       // can authorize a model-selected site. The model never grants itself a destination.
+      if(!ownerScoped){
+        const target=new URL(step.url);
+        let outgoing;
+        try{outgoing=[target.hostname,decodeURIComponent(target.pathname),...target.searchParams.values(),decodeURIComponent(target.hash.slice(1))].filter(Boolean);}
+        catch{return {error:'浏览器目的地含不能解码的内容。'};}
+        // The same native provenance ledger used for public search prevents a
+        // private memory/attachment from becoming a model-authored URL.
+        const owner=origin.authText??origin.text??'';
+        if(outgoing.some(v=>!safePublicValue(v)||usesPrivateEvidence(origin,v,owner)))
+          return {error:'浏览器目的地不能包含私密资料或敏感标识。'};
+      }
       if(!ownerScoped && browser?.supports?.(urls)!==true)
         return {error:'模型选择的站点未获当前浏览器权限允许。'};
     }

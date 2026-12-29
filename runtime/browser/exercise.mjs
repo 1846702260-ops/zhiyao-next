@@ -54,7 +54,7 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
         const wrong=await ack({frameSeq:body.frameSeq+1});
         const seen=await ack({});const twice=await ack({});
         check('B29 actual noVNC rendered frame acknowledged only for exact scope',wrong.status===409&&seen.status===200&&
-          seen.body.ack==='rendered'&&seen.body.presentation.frameAcked&&seen.body.presentation.viewers===1);
+          seen.body.ack==='rendered'&&seen.body.presentation.frameAcked&&seen.body.presentation.viewers===1,{wrong:wrong.status,ack:seen.status,viewer:seen.body.presentation?.viewers??null});
         check('B29 live ACK is idempotent',twice.body.presentation.firstFrameAt===seen.body.presentation.firstFrameAt);
       }
       if(process.env.MUSE_B28_BROWSER){
@@ -112,13 +112,15 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
     check('resume',(await command('give',{lease:leaseNow})).status===200);
     await human.close();
     if(process.env.MUSE_B29_BROWSER&&process.env.MUSE_HOLD_TEST){
-      const held=await waitFor(async()=>{const [r]=await rows();return r?.review==='delivered'&&r.browser?.readOnly&&r;},'B29 retained real Work',45000);
+      const projection=async()=> (await api.get('/dsh-go/v1/browser/tasks/'+view.taskId)).body.browser;
+      const held=await waitFor(async()=>{const [r]=await rows();if(r?.review!=='delivered')return false;
+        const browser=await projection();return browser?.readOnly&&{...r,browser};},'B29 retained real Work',45000);
       Object.assign(view,held.browser);
       const verdict=process.env.MUSE_B29_INSUFFICIENT?'insufficient':'verified';
       check('B29 execution verdict is independent of real screen and handoff',view.presentation.verification===verdict&&view.presentation.firstFrameAt>0&&
         held.plan.stopReason===verdict&&view.handoffs>0);
       const rew=await draw();
-      const live=(await rows())[0].browser;
+      const live=await projection();
       check('B29 retained viewer uses same task, a fresh actual RFB generation and no input',live.readOnly&&live.presentation.frameAcked&&live.presentation.viewers===1&&live.presentation.retainUntil>Date.now());
       check('B29 retained view cannot perform work or take control',(await command('take')).status===409);
       ws.close();await once(ws,'close');await rew.close();

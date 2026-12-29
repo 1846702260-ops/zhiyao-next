@@ -18,3 +18,10 @@ export function safeNavigation(url){
   if(hash&&(!/^[\p{L}\d_.:~-]{1,96}$/u.test(hash)||opaque.test(hash)))return null;
   return out.href;
 }
+
+// An owner may navigate more pages than are eligible for an inline background
+// screenshot. Free-text search/form values remain fullscreen-only.
+export function previewNavigation(url){
+  return !!safeNavigation(url)&&[...url.searchParams].every(([k,v])=>
+    /^(page|lang|locale|sort|order|tab|view)$/i.test(k)&&/^[a-z0-9_-]{1,24}$/i.test(v));
+}

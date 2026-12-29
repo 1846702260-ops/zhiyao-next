@@ -34,3 +34,16 @@ test('entry preserves ordinary public queries and anchors but discards analytics
   assert.equal(validatePlan({steps:[step]},owner,{},tools).plan.presentationIntent,'available');
   assert.ok(validatePlan({steps:[step],browserPresentation:'show'},{...owner,id:null},{},tools).error);
 });
+import {FirstFramebuffer} from './frame-wire.mjs';
+test('server RFB framing recognizes arbitrary TCP segmentation without mistaking the greeting for display',()=>{
+  const init=Buffer.alloc(24);init.writeUInt16BE(480);init.writeUInt16BE(840,2);init.writeUInt32BE(4,20);
+  const packet=Buffer.concat([Buffer.from('RFB 003.008\n'),Buffer.from([1,1,0,0,0,0]),init,Buffer.from('demo'),
+    Buffer.from([150,2,0,0,0,0,248,0,0,0,0,0,0,1,3,1,2,3,0,0,0,1])]);
+  for(const size of [1,2,3,7,64]){
+    const w=new FirstFramebuffer();
+    const header=packet.subarray(0,-1);
+    for(let i=0;i<header.length;i+=size)w.observe(header.subarray(i,i+size));
+    assert.equal(w.sent,false);assert.equal(w.invalid,false);
+    w.observe(packet.subarray(-1));assert.equal(w.sent,true);
+  }
+});

@@ -1,4 +1,5 @@
 import {randomBytes} from 'node:crypto';
+import {FirstFramebuffer} from './frame-wire.mjs';
 import {WebSocketServer} from 'ws';
 
 export const channel='/dsh-go/v1/browser/live';
@@ -70,7 +71,7 @@ export function viewer(service,cancel){
       }
       if(q.action==='frame_ack'){
         const g=generations.get(q.viewGeneration);
-        if(!g||g.b!==b||g.epoch!==q.epoch||g.frameSeq!==q.frameSeq||!g.frameDelivered)throw Error('stale_frame');
+        if(!g||g.b!==b||g.epoch!==q.epoch||g.frameSeq!==q.frameSeq||(!g.wire?.sent||!g.requested))throw Error('stale_frame');
         if(b.presentation.seen(g))b.displayChanged();
         return {ok:true,ack:'rendered',presentation:b.presentation.snapshot()};
       }
@@ -138,6 +139,7 @@ export function viewer(service,cancel){
           rfb?.destroy();return ws.terminate();
         }
         const filter=new ClientFilter(grant.input);
+        grant.wire=new FirstFramebuffer();
         const client={closing:()=>ws.readyState!==ws.OPEN,close(){
           if(!clients.delete(client))return;
           b.off('change',check);
@@ -159,8 +161,7 @@ export function viewer(service,cancel){
           // A renderer ACK is an owner's client observation, not evidence that
           // the workflow succeeded. Require a transmitted framebuffer response
           // after a genuine shared RFB request, never a ticket/HTTP handshake.
-          if(grant.requested && data.length>=4 && data[0]===0 && data.readUInt16BE(2)>0)
-            grant.frameDelivered=true;
+          grant.wire.observe(data);
           ws.send(data,{binary:true});
         });
         rfb.resume();

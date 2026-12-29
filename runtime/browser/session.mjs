@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {rm,stat,writeFile} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {display,capacity,effectiveMode,allowedModes,geometry} from './display.mjs';
-import {network,publicTarget,safeNavigation} from './network.mjs';
+import {network,publicTarget,safeNavigation,previewNavigation} from './network.mjs';
 
 const sensitive='input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"],input[type=file]';
 const danger=/password|otp|secret|token|credit card|login|sign in|purchase|submit|send|delete|支付|购买|提交|删除|密码|验证码|登录|发送|转账|上传|授权/i;
@@ -85,7 +85,7 @@ export class Session{
   async previewSafe(page=this.page){
     if(!page||page.isClosed()||!['agent','waiting_user','starting'].includes(this.state)||this.handoffs>0||this.previewTainted||this.profilePrivate)return false;
     const url=new URL(page.url());
-    if(url.origin!==this.scope.origin||!this.scope.urls.includes(url.href)||url.search||url.hash||!this.network?.publicDocument(url.href)||
+    if(url.origin!==this.scope.origin||!this.scope.urls.some(v=>safeNavigation(new URL(v))===url.href)||!previewNavigation(url)||!this.network?.publicDocument(url.href)||
        !(this.config.fixture===url.origin||publicTarget(url))||await this.gated())return false;
     if((await this.runtime.context.cookies()).length)return false;
     // Only uncredentialed, declared public read contexts get background thumbnails.
@@ -107,7 +107,7 @@ export class Session{
       this.previewAvailable=true;
       // A share action may only use the actual checked public URL, never a
       // guessed reconstruction, private test destination or authenticated URL.
-      if(!this.config.fixture&&publicTarget(url)&&
+      if(!this.config.fixture&&!url.search&&!url.hash&&publicTarget(url)&&
          /^\/(?:[a-z0-9._~-]{1,24}\/?)*$/i.test(url.pathname)&&url.pathname.length<100&&
          !danger.test(url.pathname))this.shareUrl=url.href;
     }

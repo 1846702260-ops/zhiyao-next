@@ -1,5 +1,5 @@
-import {safeNavigation} from './public-navigation.mjs';
-export {safeNavigation} from './public-navigation.mjs';
+import {safeNavigation,previewNavigation} from './public-navigation.mjs';
+export {safeNavigation,previewNavigation} from './public-navigation.mjs';
 import {request} from 'node:https';
 import {request as local} from 'node:http';
 import {lookup} from 'node:dns/promises';
@@ -52,7 +52,7 @@ export async function network(context,origin,human,fixture,publicRead=false){
       if(resource==='document'&&!human() && !safeNavigation(url))throw Error();
       const target=resource==='document'&&!human()?new URL(safeNavigation(url)):url;
       const cleanDocument=resource==='document'&&req.method()==='GET'&&!external&&
-        !headers.cookie&&!headers.authorization&&!human()&&!url.search&&!url.hash;
+        !headers.cookie&&!headers.authorization&&!human()&&previewNavigation(url);
       if(resource==='document')recordDocument(url.href,false);
       for(const h of ['connection','proxy-authorization','authorization','accept-encoding','transfer-encoding'])delete headers[h];
       if(external)for(const key of Object.keys(headers))if(!['accept','accept-language','user-agent'].includes(key))delete headers[key];
@@ -93,7 +93,8 @@ export async function network(context,origin,human,fixture,publicRead=false){
     }catch{await route.abort('blockedbyclient').catch(()=>{});}
   });
   return {publicDocument(url){
-    const at=uncredentialedDocuments.get(url);
+    const target=new URL(url);target.hash='';
+    const at=uncredentialedDocuments.get(target.href);
     return at!==undefined&&Date.now()-at<15*60*1000;
   }};
 }
