@@ -52,3 +52,13 @@ node runtime/tests/muse-tasks/check-browser-recovery.mjs "$ISOLATED_DSH_HOME"
 ```
 
 两轮均在 Work 19 获取旧按钮，25 点击返回 stale_ref，31 自主重新获取结构，37 用新引用点击取得数据，43 验收，原 Chat 单次给出 36 GB、剩余 61 GB 和更新时间。第五轮 50.276 秒，15 请求，53052 输入、3641 输出。该轮出现漏填步骤及目标改写导致的重复派活尝试。修正工具说明和拒绝反馈，保持原授权判定。第六轮 28.823 秒，2 次连接超时，8 次有用量记录的响应，35247 输入、1866 输出。Chat 19 首次派活即提交两步，32 回报并说明人工登录。两次样本不能推断稳定性能。仍为桌面模拟人工输入，尚未完成真机验收。
+
+
+## B28 双模式与浏览器任务入口（隔离候选）
+
+适用功能基线 46240d6d，B28候选未授权生产发行。依然使用一套宿主Chromium、TigerVNC/Unix RFB、Playwright 与原生 Work；保留原有浏览器 Profile、owner policy 和同一任务索引。新增系统依赖为 `/usr/bin/xrandr`（Mint/Debian x11-xserver-utils）。实际部署应预验二进制、专用UID、沙箱、原浏览器screen.html SHA及两种屏幕mode；生成screen.html与B27哈希一致，不修改原VNC客户端。
+- 初始模式由原生 browser 计划 `browserMode` 显式选择 auto/mobile/desktop（auto默认desktop），后续 `zy_browser action=mode` 可调整实际设备布局。主人直接选择固定模式时优先于模型；auto解除固定。xrandr切换同虚拟显示，CDP同步实际CSS设备屏幕、touch和UA/UA client hints。移动480×840、桌面1024×768。不能声称是操作用户iPhone。切模式不重载原网页、不重放导航或表单，服务端定制HTML要靠下一次获授权的安全GET；旧引用/票据/输入lease失效后按真实回执恢复。
+- owner-only `GET/POST /dsh-go/v1/browser/tasks`，`GET /dsh-go/v1/browser/tasks/:taskId`：真实原生浏览器或纯手动浏览列表、详情和创建。手动仅合法显式URL（生产HTTPS及既有授权范围），同requestId重放复读，不虚构Work会话或模型费用。真实单容量1，忙时不创建新工作、不预留模型预算；已完成保留画面不占正在执行的容量。不是两个同时运行的浏览器。
+- `POST /dsh-go/v1/browser/control` 的 mode 操作由owner、当前task/browser/epoch、当前输入lease共同决定；成功轮换代次，只有真实已确认的票据才获得画面/输入。重新进入同任务不新建或重复执行。收起viewer不取消任务；显式停止才终止该原生任务；只读完成留屏可关闭，不改已完成Work结果。
+- `GET /dsh-go/v1/browser/preview?taskId=...&browserId=...&epoch=...` 返回真正页面生成的JPEG、实际编码尺寸和采集时刻（最长边320px、base64不超过100KiB、每活跃会话最多约2秒一次）。204=no safe frame；403=非owner，409=控制代次不再有效或当前状态不可用。有效缩图限已授权、未经凭据的实际文档响应、无已知私人Profile或敏感表单/存储，已知接管/登录/敏感态不提供。Profile曾经人工接管的空标记跨任务保护，缩略图不落盘、不送模型；无缩略不代表完整主人viewer不可用。该检查为保守边界，非对任意页面隐私的完美判定。
+- 原生隔离复现：`node --test --test-concurrency=1 runtime/browser/session.test.mjs runtime/browser/viewer.test.mjs`；`cd runtime/browser && node build.mjs`后从仓库根在已打同版本补丁的DSH_PREFIX/独立HOME运行 `MUSE_CONTROL_TEST=1 MUSE_BROWSER_TEST=1 MUSE_VIEWER_TEST=1 MUSE_VIEWER_CAPTURE=1 MUSE_B28_BROWSER=1 node runtime/tests/muse-tasks/e2e.mjs`。仅合成回环站与模型，不连接真实账户、真实生产宿主或付费模型。后端候选5a46889实测10+51项通过（真实CSS、HTTP UA、noVNC像素、物理点击、认证、原生接管/交还、手动任务、停止、冷启动、原Chat一次回执）；iPhone真实画面、真实公开HTTPS网站的手动创建及实际网络仍待主人实测。
