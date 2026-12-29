@@ -17,7 +17,12 @@ void main() {
     final journal = MuseSendJournal('h1', 'scope1', 's1');
     await journal.record(MuseUnconfirmedSend(id: id, digest: digest, hasAttachments: true));
     expect((await MuseSendJournal('h1', 'scope1', 's1').read()).single.id, id);
-    expect(await MuseSendJournal('h2', 'scope1', 's1').read(), isEmpty);
+    expect((await MuseSendJournal('h2', 'scope1', 's1').read()).single.id, id);
+    final legacy = MuseSendJournal('h1', '', 's1');
+    final legacyId = newMuseSendId();
+    await legacy.record(MuseUnconfirmedSend(id: legacyId, digest: digest, hasAttachments: true));
+    expect(await MuseSendJournal('h2', '', 's1').read(), isEmpty);
+    expect((await legacy.read()).single.id, legacyId);
     expect(await MuseSendJournal('h1', 'scope2', 's1').read(), isEmpty);
     expect(await MuseSendJournal('h1', 'scope1', 's2').read(), isEmpty);
     final prefs = await SharedPreferences.getInstance();

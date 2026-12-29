@@ -60,7 +60,7 @@ class MuseUnconfirmedSend {
 
 class MuseSendJournal {
   MuseSendJournal(String hostKey, String ownerScope, String sessionId)
-    : _prefix = 'muse.send.intent.v1.${base64UrlEncode(utf8.encode(jsonEncode([hostKey, ownerScope, sessionId])))}.';
+    : _prefix = 'muse.send.intent.v1.${base64UrlEncode(utf8.encode(jsonEncode(ownerScope.isNotEmpty ? ['owner', ownerScope, sessionId] : ['legacy-host', hostKey, sessionId])))}.';
   final String _prefix;
   String _key(String id) => '$_prefix$id';
 
