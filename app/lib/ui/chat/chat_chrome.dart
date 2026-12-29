@@ -61,6 +61,7 @@ class ChatChrome extends StatelessWidget {
     this.pluginOverlay = const SizedBox.shrink(),
     required this.header,
     required this.palette,
+    this.floatingHint,
     required this.composer,
     this.composerMinimumInset = const EdgeInsets.only(bottom: 8),
     this.composerPadding = const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -89,6 +90,9 @@ class ChatChrome extends StatelessWidget {
   /// What rises above the composer (the slash palette, the `@` picker), as
   /// wide as the composer.
   final Widget palette;
+
+  /// Optional Work sync overlay; never affects history, header or composer measurements.
+  final Widget? floatingHint;
 
   /// The column above the page's bottom edge, top to bottom: the banners,
   /// the bars, the composer.
@@ -187,6 +191,11 @@ class ChatChrome extends StatelessWidget {
             ),
           ),
         ),
+        if (floatingHint != null)
+          LayoutId(
+            id: _Slot.floatingHint,
+            child: ClipRect(child: Center(heightFactor: 1, child: floatingHint)),
+          ),
         LayoutId(
           id: _Slot.composer,
           child: SafeArea(
@@ -444,7 +453,7 @@ class _HeaderAside extends StatelessWidget {
   }
 }
 
-enum _Slot { body, pluginOverlay, veilBlur, veil, header, palette, composer }
+enum _Slot { body, pluginOverlay, veilBlur, veil, header, palette, floatingHint, composer }
 
 /// Passes the measured chrome height into the list's top padding in the same
 /// layout pass. When the header grows (pet headroom, activity strip) the list
@@ -527,6 +536,15 @@ class ChatLayout extends MultiChildLayoutDelegate {
     final paletteWidth = math.max(0.0, width - 2 * _side);
     final palette = layoutChild(_Slot.palette, BoxConstraints(minWidth: paletteWidth, maxWidth: paletteWidth));
     positionChild(_Slot.palette, Offset(_side, top - _gap - palette.height));
+    if (hasChild(_Slot.floatingHint)) {
+      final hintBottom = top - _gap - palette.height - (palette.height > 0 ? _gap : 0);
+      final available = math.max(0.0, hintBottom - header.height - _gap);
+      final hint = layoutChild(
+        _Slot.floatingHint,
+        BoxConstraints(minWidth: paletteWidth, maxWidth: paletteWidth, maxHeight: available),
+      );
+      positionChild(_Slot.floatingHint, Offset(_side, hintBottom - hint.height));
+    }
     if (uiTraceEnabled) {
       uiTrace('chat', 'slots', {
         'width': size.width,
