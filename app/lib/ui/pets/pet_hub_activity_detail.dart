@@ -343,10 +343,14 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
                               avatar: const Icon(Icons.check, size: 16),
                               label: Text(ht('当前主聊天', 'Current main Chat')),
                             ),
+                          // Bound GET omits the potentially large candidate
+                          // directory. This row comes from native session/list;
+                          // authenticated CAS validates the exact eligible Chat.
                           if (c != null &&
+                              !c.isSubagent &&
+                              c.parentSessionId == null &&
                               pointer != null &&
-                              pointer!.sessionId != c.sessionId &&
-                              pointer!.candidates.any((x) => x.sessionId == c.sessionId))
+                              pointer!.sessionId != c.sessionId)
                             FilledButton.tonal(
                               key: const ValueKey('pet-hub-set-main-chat'),
                               onPressed: changing ? null : setMain,
