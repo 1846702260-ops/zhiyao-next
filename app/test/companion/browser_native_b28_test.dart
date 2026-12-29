@@ -232,7 +232,7 @@ void main() {
             await t.pump(const Duration(milliseconds: 100));
             final actual = (await api.get(taskId)).browser;
             final paint = find.byKey(const ValueKey('browser-native-paint-receipt')).evaluate();
-            final localAck = paint.any((e) => (e.widget as Semantics).properties.label == 'confirmed-native-frame');
+            final localAck = paint.any((e) => const {'已确认真实画面','Browser frame displayed'}.contains((e.widget as Semantics).properties.label));
             if (actual.id == browserId && actual.frameAcked && localAck) {
               debugPrint('B29 PASS real viewer frame acknowledged: $label epoch=${actual.epoch}');
               return;

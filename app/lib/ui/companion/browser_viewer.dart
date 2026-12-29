@@ -819,7 +819,7 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
                         // rotating the phone or keyboard never changes the website UA.
                         Semantics(
                           key: const ValueKey('browser-native-paint-receipt'),
-                          label: _frameAcknowledged ? 'confirmed-native-frame' : (ready ? 'local-native-frame' : 'waiting-native-frame'),
+                          label: _frameAcknowledged ? tr('已确认真实画面','Browser frame displayed') : (ready ? tr('当前浏览画面','Current browser frame') : tr('正在等待画面','Waiting for browser frame')),
                           child: WebViewWidget(key: const ValueKey('browser-native-webview'), controller: web),
                         ),
                         if (!ready || background)
