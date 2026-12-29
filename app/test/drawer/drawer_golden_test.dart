@@ -4,6 +4,8 @@
 //   flutter test --update-goldens test/drawer/drawer_golden_test.dart
 
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/pets/pet_prefs.dart';
+import 'package:dsh_app/pets/pet_state.dart' show noPetId;
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/session_attention_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
@@ -17,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../shell/golden_harness.dart';
+import '../pets/support.dart' show FixedPetPrefs;
 import '../support/english_preview.dart';
 import '../workspace/support.dart';
 import 'support.dart';
@@ -48,6 +51,10 @@ List<Override> _drawer({
   }
   host.seedWorkspace('/root/workspace', title: 'default-workspace');
   return [
+    // Drawer goldens test drawer chrome, not an asynchronously loaded pet or
+    // the new default's larger header. Real default size is tested separately
+    // with the actual bundled pet in the Chat layout.
+    petPrefsProvider.overrideWith(() => FixedPetPrefs(const PetPrefs(packId: noPetId, loaded: true))),
     ...workspaceOverrides(host, prefs: const WorkspacePrefs(loaded: true), current: 's2'),
     pendingInteractionsProvider.overrideWith(() => FixedPending(pending)),
     unreadSessionIdsProvider.overrideWithValue(unread),

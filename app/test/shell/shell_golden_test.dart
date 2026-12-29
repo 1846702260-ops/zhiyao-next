@@ -6,6 +6,8 @@
 // native runtime, secure storage or the network is replaced by a fake.
 
 import 'package:dsh_app/runtime/runtime_bridge.dart';
+import 'package:dsh_app/pets/pet_prefs.dart';
+import 'package:dsh_app/pets/pet_state.dart' show noPetId;
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -24,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'golden_harness.dart';
+import '../pets/support.dart' show FixedPetPrefs;
 
 const _key = 'sk-4c1f0e7b9a2d4e6f8a1b3c5d7e9fa3f9';
 
@@ -80,6 +83,7 @@ void main() {
     'drawer',
     () => HomeShell(chatBuilder: (_) => const _FakeChat(), initiallyOpen: true),
     overrides: () => [
+      petPrefsProvider.overrideWith(() => FixedPetPrefs(const PetPrefs(packId: noPetId, loaded: true))),
       localRuntimeProvider.overrideWith(
         () => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus)),
       ),
@@ -169,6 +173,7 @@ void main() {
     'drawer_stopped',
     () => HomeShell(chatBuilder: (_) => const _FakeChat(), initiallyOpen: true),
     overrides: () => [
+      petPrefsProvider.overrideWith(() => FixedPetPrefs(const PetPrefs(packId: noPetId, loaded: true))),
       localRuntimeProvider.overrideWith(
         () => FakeRuntime(
           LocalRuntimeState(

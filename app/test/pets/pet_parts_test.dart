@@ -230,8 +230,10 @@ void main() {
 
     for (final brightness in Brightness.values) {
       testWidgets('golden (${brightness.name})', (tester) async {
-        await warmSheets(tester, deepy, [deepy.animFor(PetStateName.idle)]);
-        await warmSheets(tester, girl, [girl.animFor(PetStateName.idle)]);
+        for (final id in builtInPets) {
+          final pack = diskPack(id);
+          await warmSheets(tester, pack, [pack.animFor(PetStateName.idle)]);
+        }
         usePhoneView(tester);
         await tester.pumpWidget(
           testApp(
@@ -258,8 +260,10 @@ void main() {
     // English smoke golden (i18n), light.
     testWidgets('golden (en)', (tester) async {
       useEnglish();
-      await warmSheets(tester, deepy, [deepy.animFor(PetStateName.idle)]);
-      await warmSheets(tester, girl, [girl.animFor(PetStateName.idle)]);
+      for (final id in builtInPets) {
+        final pack = diskPack(id);
+        await warmSheets(tester, pack, [pack.animFor(PetStateName.idle)]);
+      }
       usePhoneView(tester);
       await tester.pumpWidget(
         testApp(
@@ -281,41 +285,55 @@ void main() {
       image!.dispose();
     });
 
+    // This production page deliberately uses a lazy scroll list. The old
+    // tests assumed all settings fitted above the fold, before independent
+    // Chat/Work choices and a second mascot existed. Exercise real visible
+    // controls rather than silently tapping a widget hidden under the bar.
+    Future<void> reveal(WidgetTester tester, Finder finder, {bool up = false}) async {
+      final scrolling = find.byType(Scrollable).first;
+      if (finder.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(finder, up ? -180 : 180, scrollable: scrolling);
+      }
+      await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 650));
+      expect(finder.hitTestable(), findsOneWidget);
+    }
+
+    Future<void> press(WidgetTester tester, Finder finder, {bool up = false}) async {
+      await reveal(tester, finder, up: up);
+      await tester.tap(finder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pump();
+    }
+
     testWidgets('the built-in pet by name, the source line, size and quiet mode', (tester) async {
       await page(tester);
       expect(find.text('小星'), findsOneWidget);
-      expect(find.text('不显示'), findsOneWidget);
-      // Who made it comes from the pack now, not the upstream mascot source.
+      expect(find.byKey(const ValueKey('pet-setting-chat')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pet-setting-work')), findsOneWidget);
+      expect(find.byKey(ValueKey('pet-option-$noPetId')), findsOneWidget);
       expect(find.textContaining('1846702260-ops'), findsOneWidget);
-      expect(find.text('大小'), findsOneWidget);
-      for (final s in ['小', '标准', '大', '自定义']) {
-        expect(find.text(s), findsOneWidget);
+      await reveal(tester, find.text('大小'));
+      for (final label in ['小', '标准', '大', '自定义']) {
+        expect(find.text(label), findsOneWidget);
       }
-      expect(find.text('安静模式'), findsOneWidget);
+      await reveal(tester, find.text('安静模式'));
       expect(find.text('只做动作，不冒气泡'), findsOneWidget);
     });
 
     testWidgets('choosing: the pet, its size, quiet; 不显示 folds the rest away', (tester) async {
       final c = await page(tester);
-      await tester.tap(find.text('小星'));
-      await tester.pump();
+      await press(tester, find.text('小星'));
       expect(c.read(petPrefsProvider).packId, 'spark');
-      await tester.ensureVisible(find.text('小星 · 3D'));
-      await tester.tap(find.text('小星 · 3D'));
-      await tester.pump();
-      expect(c.read(petPrefsProvider).packId, defaultPetId);
-      await tester.ensureVisible(find.text('大'));
-      await tester.tap(find.text('大'));
-      await tester.pump();
+      await press(tester, find.text('小星 · 3D'));
+      expect(c.read(petPrefsProvider).packId, 'spark-3d');
+      await press(tester, find.text('大'));
       expect(c.read(petPrefsProvider).size, PetSize.large);
-      await tester.ensureVisible(find.text('安静模式'));
-      await tester.tap(find.text('安静模式'));
-      await tester.pump();
+      await press(tester, find.text('安静模式'));
       expect(c.read(petPrefsProvider).quiet, isTrue);
-      await tester.ensureVisible(find.text('不显示'));
-      await tester.tap(find.text('不显示'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+      await press(tester, find.text('不显示'), up: true);
       expect(c.read(petPrefsProvider).packId, noPetId);
       expect(find.text('安静模式'), findsNothing);
       expect(find.byType(PetPreview), findsNWidgets(builtInPets.length + 1));
@@ -323,27 +341,22 @@ void main() {
 
     testWidgets('自定义: a slider under the sizes, saved on release, the pet at that height', (tester) async {
       final c = await page(tester);
-      expect(find.byKey(const ValueKey('pet-custom-size')), findsOneWidget);
-      expect(find.text('180%'), findsOneWidget);
-      await tester.ensureVisible(find.text('标准'));
-      await tester.tap(find.text('标准'));
-      await tester.pump(const Duration(milliseconds:500));
-      expect(find.byKey(const ValueKey('pet-custom-size')), findsNothing);
-      await tester.tap(find.text('自定义'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(c.read(petPrefsProvider).size, PetSize.custom);
-      expect(find.text('180%'), findsOneWidget);
       final slider = find.byKey(const ValueKey('pet-custom-size'));
-      await tester.ensureVisible(slider);
-      await tester.pumpAndSettle();
+      await reveal(tester, slider);
+      expect(find.text('180%'), findsOneWidget);
+      await press(tester, find.text('标准'), up: true);
+      expect(c.read(petPrefsProvider).size, PetSize.medium);
+      expect(find.byKey(const ValueKey('pet-custom-size')), findsNothing);
+      await press(tester, find.text('自定义'));
+      expect(c.read(petPrefsProvider).size, PetSize.custom);
+      await reveal(tester, slider);
+      expect(find.text('180%'), findsOneWidget);
       await tester.drag(slider, Offset(tester.getSize(slider).width, 0));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(c.read(petPrefsProvider).customHeight, PetSize.customMax);
       expect(c.read(petPrefsProvider).bodyHeight, PetSize.customMax);
       expect(find.text('300%'), findsOneWidget);
-      await tester.tap(find.text('标准'));
-      await tester.pump();
+      await press(tester, find.text('标准'), up: true);
       expect(c.read(petPrefsProvider).bodyHeight, 30);
       expect(c.read(petPrefsProvider).customHeight, PetSize.customMax, reason: 'kept for the next 自定义');
     });
