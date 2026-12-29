@@ -1,3 +1,5 @@
+import {safeNavigation} from './public-navigation.mjs';
+export {safeNavigation} from './public-navigation.mjs';
 import {request} from 'node:https';
 import {request as local} from 'node:http';
 import {lookup} from 'node:dns/promises';
@@ -45,6 +47,10 @@ export async function network(context,origin,human,fixture,publicRead=false){
       if((external&&!allowedExternal)||url.username||url.password||!['GET','HEAD',...(!external&&human()?['POST']:[])].includes(req.method()))
         throw Error();
       const headers=await req.allHeaders();
+      // Revalidate document navigation on each hop; don't attach original query values
+      // to a redirect. Human control is separately authenticated and scoped.
+      if(resource==='document'&&!human() && !safeNavigation(url))throw Error();
+      const target=resource==='document'&&!human()?new URL(safeNavigation(url)):url;
       const cleanDocument=resource==='document'&&req.method()==='GET'&&!external&&
         !headers.cookie&&!headers.authorization&&!human()&&!url.search&&!url.hash;
       if(resource==='document')recordDocument(url.href,false);
@@ -55,7 +61,7 @@ export async function network(context,origin,human,fixture,publicRead=false){
       const body=req.postDataBuffer();
       if(body && (external||body.length>65536)) throw Error();
       const response=await new Promise((ok,fail)=>{
-        const upstream=(test?local:request)(url,{method:req.method(),headers,agent:false,
+        const upstream=(test?local:request)(target,{method:req.method(),headers,agent:false,
           signal:AbortSignal.timeout(12000),family:4,lookup:(_h,_o,cb)=>cb(null,address,4)},res=>{
           const data=[];let size=0;
           res.on('error',fail);
@@ -67,6 +73,7 @@ export async function network(context,origin,human,fixture,publicRead=false){
       });
       if(response.headers.location){
         const next=new URL(response.headers.location,url);
+        if(resource==='document'&&!human()){const safe=safeNavigation(next);if(!safe)throw Error();response.headers.location=safe;}
         if(next.origin!==origin){
           if(!publicRead || test || req.method()==='POST')throw Error();
           await publicAddress(next);

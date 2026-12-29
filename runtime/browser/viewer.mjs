@@ -46,6 +46,7 @@ export function viewer(service,cancel){
   const wss=new WebSocketServer({noServer:true,maxPayload:65536,perMessageDeflate:false});
   const tickets=new Map();
   const clients=new Set();
+  const generations=new Map();
   let busy=false;
   function revoke(){
     tickets.clear();
@@ -62,10 +63,16 @@ export function viewer(service,cancel){
         const input=b.view.state==='human';
         if(input&&(!b.lease||q.lease!==b.lease))throw Error();
         if(tickets.size>=32)throw Error();
-        const ticket=key();
-        tickets.set(ticket,{b,epoch:q.epoch,input,until:Date.now()+15000});
+        const ticket=key(),viewGeneration=key(),frameSeq=b.view.frameSeq??0;
+        tickets.set(ticket,{b,epoch:q.epoch,input,viewGeneration,frameSeq,acked:false,until:Date.now()+15000});
         setTimeout(()=>tickets.delete(ticket),15000).unref();
-        return {ticket,input};
+        return {ticket,input,viewGeneration,frameSeq};
+      }
+      if(q.action==='frame_ack'){
+        const g=generations.get(q.viewGeneration);
+        if(!g||g.b!==b||g.epoch!==q.epoch||g.frameSeq!==q.frameSeq||!g.frameDelivered)throw Error('stale_frame');
+        if(b.presentation.seen(g))b.displayChanged();
+        return {ok:true,ack:'rendered',presentation:b.presentation.snapshot()};
       }
       if(q.action==='take'&&!b.viewTimer&&b.view.state!=='human'){
         revoke();
@@ -99,7 +106,7 @@ export function viewer(service,cancel){
       if(q.action==='stop'){
         revoke();
         if(b.viewTimer){
-          await service.close(b.scope.taskId,'completed');
+          await service.close(b.scope.taskId,b.presentation.verification==='verified'?'completed':'failed');
           return {state:b.view};
         }
         const done=b.end('stopped');
@@ -135,23 +142,31 @@ export function viewer(service,cancel){
           if(!clients.delete(client))return;
           b.off('change',check);
           peer.signal.removeEventListener('abort',client.close);
+          generations.delete(grant.viewGeneration);
+          b.presentation.leave(grant);b.displayChanged();
           rfb.destroy();ws.terminate();
         }};
         function check(){
           if(b.view.controlEpoch!==grant.epoch||!['agent','waiting_user','human'].includes(b.view.state))client.close();
         }
         b.on('change',check);clients.add(client);
+        generations.set(grant.viewGeneration,grant);b.presentation.join(grant);b.displayChanged();
         peer.signal.addEventListener('abort',client.close,{once:true});
         ws.once('close',client.close);
         rfb.once('error',client.close);rfb.once('close',client.close);
         rfb.on('data',data=>{
           if(ws.bufferedAmount>4e6)return client.close();
+          // A renderer ACK is an owner's client observation, not evidence that
+          // the workflow succeeded. Require a transmitted framebuffer response
+          // after a genuine shared RFB request, never a ticket/HTTP handshake.
+          if(grant.requested && data.length>=4 && data[0]===0 && data.readUInt16BE(2)>0)
+            grant.frameDelivered=true;
           ws.send(data,{binary:true});
         });
         rfb.resume();
         ws.on('message',(data,bin)=>{
           if(!bin||rfb.writableLength>65536||!clients.has(client))return client.close();
-          try{filter.feed(data,m=>rfb.write(m));}catch{client.close();}
+          try{filter.feed(data,m=>{if(filter.phase>=3&&m[0]===3)grant.requested=true;rfb.write(m);});}catch{client.close();}
         });
       });
     });
@@ -159,10 +174,10 @@ export function viewer(service,cancel){
   async function preview(q){
     const b=service.get();
     if(!valid(b,q)||busy)throw Error('stale');
-    if(b.viewTimer||!b.view.previewAvailable||b.view.state==='human')return null;
+    if(!b.view.previewAvailable||b.view.state==='human')return null;
     const shot=await b.request('preview',null,q.epoch);
-    if(!valid(b,q)||service.get()!==b||shot&&shot.seq!==b.view.seq)throw Error('stale');
-    return shot;
+    if(!valid(b,q)||service.get()!==b||shot&&shot.seq!==b.wireSeq)throw Error('stale');
+    return shot?{...shot,seq:b.view.seq}:null;
   }
   return {handle,preview,upgrade,dispose(){revoke();wss.close();}};
 }

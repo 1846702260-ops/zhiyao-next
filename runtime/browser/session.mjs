@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {rm,stat,writeFile} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {display,capacity,effectiveMode,allowedModes,geometry} from './display.mjs';
-import {network,publicTarget} from './network.mjs';
+import {network,publicTarget,safeNavigation} from './network.mjs';
 
 const sensitive='input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"],input[type=file]';
 const danger=/password|otp|secret|token|credit card|login|sign in|purchase|submit|send|delete|支付|购买|提交|删除|密码|验证码|登录|发送|转账|上传|授权/i;
@@ -60,7 +60,7 @@ export class Session{
     context.on('page',p=>{if(this.state==='human')this.page=p;this.watch(p);void this.runtime.configure(p).catch(()=>this.stop('failed'));});
     if(this.manual){
       this.actionLabel='打开网页';
-      await this.page.goto(this.scope.urls[0],{waitUntil:'domcontentloaded',timeout:12000});
+      await this.page.goto(safeNavigation(new URL(this.scope.urls[0])),{waitUntil:'domcontentloaded',timeout:12000});
       this.entry=this.scope.urls[0];
       await this.pageFacts();
       this.actionLabel='等待你接管';this.emit('waiting_user');
@@ -274,7 +274,7 @@ export class Session{
           // Repeated opens after the owner signs in must not reset the site to the login route.
           if(this.entry!==args.url||new URL(page.url()).origin!==scope.origin){
             this.entry=null;
-            await page.goto(args.url,{waitUntil:'domcontentloaded',timeout:12000});
+            await page.goto(safeNavigation(new URL(args.url)),{waitUntil:'domcontentloaded',timeout:12000});
             this.entry=args.url;
           }
         }else if(args.action==='tab'){

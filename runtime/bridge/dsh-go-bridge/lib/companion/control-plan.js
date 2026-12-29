@@ -59,7 +59,7 @@ const validText=v=>typeof v==='string' && !!v.trim() && v.length<=220 && !creden
 const limit=(value,fallback)=>Number.isSafeInteger(value)?Math.max(0,Math.min(64,value)):fallback;
 
 export function validatePlan(args,origin,budget={},browser=null) {
-  if(args.steps===undefined) return args.browserMode===undefined?{reason:'single_dispatch'}:{error:'browserMode 仅用于浏览器计划。'};
+  if(args.steps===undefined) return args.browserMode===undefined&&args.browserPresentation===undefined?{reason:'single_dispatch'}:{error:'browserMode 仅用于浏览器计划。'};
   const max=limit(budget.maxPlanSteps,12);
   if(!Array.isArray(args.steps)||!args.steps.length||args.steps.length>max)
     return {error:'steps 须含 1 到 '+max+' 项，不能超过宿主预算。'};
@@ -87,7 +87,7 @@ export function validatePlan(args,origin,budget={},browser=null) {
     // the real owner text (current turn, or bounded previous owner messages for continuations).
     const ownerAll=typeof origin.authText==='string'&&origin.authText?origin.authText:(typeof origin.ownerCorpus==='string'&&origin.ownerCorpus?origin.ownerCorpus:(origin.text??''));
     for(const ref of (s.goal+' '+s.expect).match(/https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+|[\w.+-]+@[\w.-]+\.[a-z]+/gi)??[])
-      if(!ownerAll.includes(ref) && !(origin.text??'').includes(ref)) return error('不得新增外部目标。');
+      if(!ownerAll.includes(ref) && !(origin.text??'').includes(ref) && !(proof==='browser'&&ref===url&&browser?.supports?.([ref])===true)) return error('不得新增外部目标。');
     steps.push({goal:s.goal,expect:s.expect,proof,dependsOn:deps,...(url?{url}:{})});
   }
   // Owner targets resolved from this turn or (for a short continuation) recent owner turns.
@@ -95,8 +95,10 @@ export function validatePlan(args,origin,budget={},browser=null) {
   const hasBrowser=steps.some(s=>s.proof==='browser');
   if(args.browserMode!==undefined&&(!hasBrowser||!['auto','desktop','mobile'].includes(args.browserMode)))
     return {error:'browserMode 仅用于浏览器计划，允许 auto/mobile/desktop。'};
+  if(args.browserPresentation!==undefined&&(!hasBrowser||!origin.id||!['show','available'].includes(args.browserPresentation)))
+    return {error:'browserPresentation 只限主人发起的浏览器任务，可选 show 或 available；不是授权或验收凭证。'};
   const stepUrls=steps.filter(s=>s.proof==='browser'&&s.url).map(s=>s.url);
-  const urls=hasBrowser?[...new Set([...ownerUrls,...stepUrls])]:ownerUrls;
+  let urls=hasBrowser?[...new Set([...ownerUrls,...stepUrls])]:ownerUrls;
   if(hasBrowser){
     if(steps.some(s=>s.proof!=='browser'))
       return {error:'浏览器任务的步骤全部使用 browser 证据，不能混入文件工具。'};
@@ -112,6 +114,11 @@ export function validatePlan(args,origin,budget={},browser=null) {
         return {error:'模型选择的站点未获当前浏览器权限允许。'};
     }
   }
+  if(hasBrowser&&browser?.canonicalUrl){
+    urls=urls.map(u=>browser.canonicalUrl(u));
+    if(urls.some(u=>!u))return {error:'浏览器入口包含凭据、不安全参数或无法解析。'};
+    urls=[...new Set(urls)];for(const s of steps)if(s.url)s.url=browser.canonicalUrl(s.url);
+  }
   if(steps.some(s=>s.proof==='web')&&!urls.length) return {error:'网页核验需要主人提供网址，公开检索请先使用研究能力。'};
   const remaining=limit(budget.maxPlanRounds,16);
   if(!remaining) return {error:'当前计划预算为零，未派活。'};
@@ -119,7 +126,7 @@ export function validatePlan(args,origin,budget={},browser=null) {
   const pair=/(?:复制|拷贝|\bcopy\b)\s+([\w][\w.-]*)\s+(?:为|到|成|to)\s+([\w][\w.-]*)(?=[\s，。；,;]|$)/iu.exec(origin.text);
   const copy=pair && pair[1]!==pair[2] && steps.some(s=>s.proof==='artifact')
     ? {source:pair[1],destination:pair[2]} : undefined;
-  return {plan:{version:2,steps,urls,remaining,...(hasBrowser?{browserMode:args.browserMode??'auto'}:{}),...(copy?{copy}:{}),ownerTurnRef:origin.id,
+  return {plan:{version:2,steps,urls,remaining,...(hasBrowser?{browserMode:args.browserMode??'auto',presentationIntent:args.browserPresentation??'available'}:{}),...(copy?{copy}:{}),ownerTurnRef:origin.id,
     inputs:origin.ledger.map(({action,visibility,ref,ok,ownerSpan})=>({action,visibility,ref,ok,ownerSpan}))}};
 }
 

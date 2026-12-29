@@ -86,6 +86,7 @@ function decide(body) {
     if(!count)return call('zy_browser',{action:'open',url:process.env.ZY_FIXTURE+'/'});
     if(process.env.MUSE_B28_FLUTTER&&count>=1)return {kind:'hold'};
     if(count===1)return call('zy_browser',{action:'click',ref:all.match(/查看用量.{0,15}?\[(\d+-(?:f\d+)?e\d+)\]/)?.[1]});
+    if(process.env.MUSE_B29_INSUFFICIENT&&count===2)return call('zy_verify',{decision:'insufficient'});
     if(count===2&&all.includes('37GB'))return call('zy_verify',{decision:'accept',checks:[
       {step:1,refs:[Number([...all.matchAll(/\[(\d+),"browser"/g)].at(-1)?.[1])],finding:'37GB，10:15'}]});
     return {kind:'text',text:all.includes('37GB')?'37GB，10:15':'失败'};

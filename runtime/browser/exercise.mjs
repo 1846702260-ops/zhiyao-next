@@ -25,6 +25,8 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
     const draw=async lease=>{
       const {body,status}=await command('ticket',{lease});
       check('short ticket',status===200&&!!body.ticket&&body.input===!!lease);
+      const ack=extra=>command('frame_ack',{viewGeneration:body.viewGeneration,frameSeq:body.frameSeq,...extra});
+      if(process.env.MUSE_B29_BROWSER)check('B29 issued ticket is not a rendered frame',(await ack({})).status===409);
       const page=await runtime.context.newPage();
       let loaded=false,ready=false,bytes=0;
       page.on('pageerror',e=>console.log('viewer error',e.name,e.message.slice(0,100)));
@@ -48,6 +50,13 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
       ws.send(body.ticket);
       await waitFor(()=>ready&&bytes>2000,'viewer connected',6000);
       check('live noVNC',true,{bytes,ms:Date.now()-start});
+      if(process.env.MUSE_B29_BROWSER){
+        const wrong=await ack({frameSeq:body.frameSeq+1});
+        const seen=await ack({});const twice=await ack({});
+        check('B29 actual noVNC rendered frame acknowledged only for exact scope',wrong.status===409&&seen.status===200&&
+          seen.body.ack==='rendered'&&seen.body.presentation.frameAcked&&seen.body.presentation.viewers===1);
+        check('B29 live ACK is idempotent',twice.body.presentation.firstFrameAt===seen.body.presentation.firstFrameAt);
+      }
       if(process.env.MUSE_B28_BROWSER){
         const shape=await page.locator('canvas').first().evaluate(c=>[c.width,c.height]);
         check('B28 real decoded noVNC dimensions',shape[0]===view.width&&shape[1]===view.height,shape);
@@ -102,6 +111,21 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
     check('wrong lease rejected',(await command('give',{lease:'x'})).status===409);
     check('resume',(await command('give',{lease:leaseNow})).status===200);
     await human.close();
+    if(process.env.MUSE_B29_BROWSER&&process.env.MUSE_HOLD_TEST){
+      const held=await waitFor(async()=>{const [r]=await rows();return r?.review==='delivered'&&r.browser?.readOnly&&r;},'B29 retained real Work',45000);
+      Object.assign(view,held.browser);
+      const verdict=process.env.MUSE_B29_INSUFFICIENT?'insufficient':'verified';
+      check('B29 execution verdict is independent of real screen and handoff',view.presentation.verification===verdict&&view.presentation.firstFrameAt>0&&
+        held.plan.stopReason===verdict&&view.handoffs>0);
+      const rew=await draw();
+      const live=(await rows())[0].browser;
+      check('B29 retained viewer uses same task, a fresh actual RFB generation and no input',live.readOnly&&live.presentation.frameAcked&&live.presentation.viewers===1&&live.presentation.retainUntil>Date.now());
+      check('B29 retained view cannot perform work or take control',(await command('take')).status===409);
+      ws.close();await once(ws,'close');await rew.close();
+      const reopened=await draw();
+      check('B29 close and reopen never stops or upgrades task',(await rows())[0].browser.presentation.verification===verdict);
+      await reopened.close();
+    }
   }finally{ws?.terminate();await runtime.close();}
 }
 

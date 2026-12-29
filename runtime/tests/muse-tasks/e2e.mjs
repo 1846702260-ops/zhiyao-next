@@ -450,15 +450,17 @@ try {
             const settings=(await api.get(route)).body;
             check('revoke held browser via owner settings',(await api.post(route,{...settings,mode:'off'})).status===200);
             check('closed browser rejects previous epoch',(await command('ticket')).status!==200);
-          }else check('close without cancelling Work',(await command('stop')).body.state.state==='completed');
-          await waitFor(async()=> (await rows())[0].browser.state==='completed','release',4000);
+          }else check('close without cancelling Work',(await command('stop')).body.state.state===(process.env.MUSE_B29_INSUFFICIENT?'failed':'completed'));
+          await waitFor(async()=> (await rows())[0].browser.state===(process.env.MUSE_B29_INSUFFICIENT?'failed':'completed'),'release',4000);
         }
         const [task]=await rows();
-        check('real browser proof',task.plan.stopReason==='verified'&&task.plan.evidence.some(e=>e.kind==='browser')
-          &&task.browser.state==='completed',[task.plan.stopReason,task.plan.evidence,task.browser.state]);
+        const required=process.env.MUSE_B29_INSUFFICIENT?'insufficient':'verified';
+        check('real browser proof',task.plan.stopReason===required&&task.plan.evidence.some(e=>e.kind==='browser')
+          &&(task.browser.state===(required==='verified'?'completed':'failed')||task.browser.readOnly&&task.browser.presentation.verification===required),[task.plan.stopReason,task.plan.evidence,task.browser.state]);
         const reports=(await events()).filter(e=>e.type==='assistant/message' &&
           e.data.message.content.some(c=>c.text?.includes('37GB')));
-        check('one original chat model report',task.reviewMode==='model' && reports.length===1 &&
+        if(process.env.MUSE_B29_INSUFFICIENT)check('insufficient evidence never marked accepted',task.plan.steps.every(s=>s.status!=='verified')&&task.browser.presentation.verification==='insufficient');
+        else check('one original chat model report',task.reviewMode==='model' && reports.length===1 &&
           reports[0].data.message.id===task.deliveredMessageId && !(await receiptFor(task,'37GB')));
       }
     }else if(process.env.MUSE_PLAN_TEST) {
