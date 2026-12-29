@@ -92,8 +92,9 @@ Uri? manualBrowserUrl(String input) {
         caseSensitive: false,
       ).hasMatch(uri.host) ||
       uri.host.endsWith('.') ||
-      uri.host.contains('..'))
+      uri.host.contains('..')) {
     return null;
+  }
   return uri;
 }
 
@@ -112,13 +113,19 @@ class BrowserTasksApi {
     } catch (_) {}
     if (!allowed.contains(response.statusCode)) {
       final error = body?['error'];
-      final c = error is Map ? error['code'] : error is String ? error : body?['code'];
+      final c = error is Map
+          ? error['code']
+          : error is String
+          ? error
+          : body?['code'];
       throw BrowserTasksError(
         response.statusCode,
         c is String && c.length <= 100 && RegExp(r'^[A-Za-z0-9_./:-]+$').hasMatch(c) ? c : '',
       );
     }
-    if (response.contentType != 'application/json' || body == null || body['ok'] == false ||
+    if (response.contentType != 'application/json' ||
+        body == null ||
+        body['ok'] == false ||
         (body.containsKey('v') && body['v'] != 1)) {
       throw const FormatException('invalid browser response');
     }
@@ -128,7 +135,12 @@ class BrowserTasksApi {
   Future<BrowserTaskList> list() async {
     _trusted();
     final body = _decode(
-      await connection.getBounded(_path, maxBytes: 1024 * 1024, autoUncompress: true, timeout: const Duration(seconds: 12)),
+      await connection.getBounded(
+        _path,
+        maxBytes: 1024 * 1024,
+        autoUncompress: true,
+        timeout: const Duration(seconds: 12),
+      ),
       {200},
     );
     final items = body['items'], capacity = body['capacity'];
@@ -139,21 +151,32 @@ class BrowserTasksApi {
         capacity['max'] is! int ||
         capacity['active'] < 0 ||
         capacity['max'] < 1 ||
-        capacity['max'] > 100 || (capacity.containsKey('enabled') && capacity['enabled'] is! bool)) {
+        capacity['max'] > 100 ||
+        (capacity.containsKey('enabled') && capacity['enabled'] is! bool)) {
       throw const FormatException('invalid browser directory');
     }
     final parsed = items.map(BrowserTaskItem.parse).toList();
     if (parsed.map((t) => t.taskId).toSet().length != parsed.length) {
       throw const FormatException('duplicate browser task identity');
     }
-    return BrowserTaskList(List.unmodifiable(parsed), active: capacity['active'] as int, max: capacity['max'] as int, enabled: capacity['enabled'] != false);
+    return BrowserTaskList(
+      List.unmodifiable(parsed),
+      active: capacity['active'] as int,
+      max: capacity['max'] as int,
+      enabled: capacity['enabled'] != false,
+    );
   }
 
   Future<BrowserTaskItem> get(String taskId) async {
     _trusted();
     if (!_validId(taskId)) throw const FormatException('invalid task id');
     final body = _decode(
-      await connection.getBounded('$_path/$taskId', maxBytes: 256 * 1024, autoUncompress: true, timeout: const Duration(seconds: 12)),
+      await connection.getBounded(
+        '$_path/$taskId',
+        maxBytes: 256 * 1024,
+        autoUncompress: true,
+        timeout: const Duration(seconds: 12),
+      ),
       {200},
     );
     final item = BrowserTaskItem.parse(body['item'] ?? body);

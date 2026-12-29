@@ -4,7 +4,6 @@
 // launch URL. No production host or Internet calls.
 // ignore_for_file: depend_on_referenced_packages
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
@@ -135,8 +134,14 @@ void main() {
       try {
         // Keep diagnostics to transport metadata, not contents or credentials.
         final plain = await client.connection.getBounded('/dsh-go/v1/browser/tasks', maxBytes: 1024 * 1024);
-        final decoded = await client.connection.getBounded('/dsh-go/v1/browser/tasks', maxBytes: 1024 * 1024, autoUncompress: true);
-        debugPrint('B28 native directory transport: status=${plain.statusCode}, type=${plain.contentType}, rawGzip=${plain.body.length>2 && plain.body[0]==31 && plain.body[1]==139}, decodedJson=${decoded.body.isNotEmpty && decoded.body[0]==123}');
+        final decoded = await client.connection.getBounded(
+          '/dsh-go/v1/browser/tasks',
+          maxBytes: 1024 * 1024,
+          autoUncompress: true,
+        );
+        debugPrint(
+          'B28 native directory transport: status=${plain.statusCode}, type=${plain.contentType}, rawGzip=${plain.body.length > 2 && plain.body[0] == 31 && plain.body[1] == 139}, decodedJson=${decoded.body.isNotEmpty && decoded.body[0] == 123}',
+        );
         final list = await api.list();
         expect(list.items.where((x) => x.taskId == taskId), hasLength(1));
         final original = await api.get(taskId);
