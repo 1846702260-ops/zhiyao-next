@@ -27,6 +27,13 @@ Object? norm(dynamic v) {
   }
   // Records covered by the frozen full-build oracle predate the host phone-run field.
   if (v is oracle.ToolChatItem) out['phoneRunId'] = null;
+  // The frozen oracle predates these two UI-only provenance fields. All
+  // original fields remain compared on every prefix; transcript_test asserts
+  // these exact native stream-start values and their removal on commit.
+  if (v is AssistantChatItem || v is ToolChatItem) {
+    out.remove('draftTurn');
+    out.remove('draftStartedAfterSeq');
+  }
   return out;
 }
 

@@ -48,6 +48,7 @@ import 'muse_progress.dart';
 import 'muse_tasks.dart';
 import 'surface_link.dart';
 import 'muse_receipt_projection.dart';
+import 'muse_message_presentation.dart';
 import 'muse_chat_session.dart';
 import 'muse_model_route.dart';
 import 'muse_intent.dart';
@@ -92,13 +93,16 @@ final _savedDraftsProvider = Provider((ref) => <_QueuedSend>[]);
 /// A derived copy of the native immutable durable prefix. Retain only while
 /// LiveChatItems proves prefix identity and the receipt projection is unchanged.
 class _MuseDisplayPrefix {
-  const _MuseDisplayPrefix(this.items, this.fallbacks, this.rows, this.ids, this.media, this.receipts, this.cursor);
+  const _MuseDisplayPrefix(this.items, this.fallbacks, this.rows, this.ids, this.media, this.receipts, this.times, this.timeGroups, this.lastKnownTime, this.cursor);
   final LiveChatItems items;
   final List<MuseReceiptFallback> fallbacks;
   final List<(bool, String)> rows;
   final List<String> ids;
   final Map<int, Widget> media;
   final Map<int, MuseReceiptFallback> receipts;
+  final List<DateTime?> times;
+  final Set<int> timeGroups;
+  final DateTime? lastKnownTime;
   final int cursor;
 }
 
@@ -212,6 +216,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   final links = <String>[];
   final positions = <String, int>{};
   bool busy = false, ready = false;
+  (String, int?)? _stoppedActivity;
+  Object? _legacyAwaitingGeneration;
   String? error;
   // One persisted idempotency key per confirmed work offer; reused on retry.
   String? pendingRequestId;
@@ -270,7 +276,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   _MuseDisplayPrefix? _displayPrefix;
   // Reuse the exact immutable message widget for unchanged history, even
   // when the streaming tail or an unrelated task update rebuilds this page.
-  final _messageWidgets = <(String?, String), ({String text, bool mine, String? reaction, Widget widget})>{};
+  final _messageWidgets = <(String?, String), ({String text, bool mine, String? reaction, DateTime? time, Widget widget})>{};
   // zy-control-v1: Chat is the master controller and never routes a Muse
   // message into a Work dialog or a legacy submit.
   bool _control = false;
@@ -568,6 +574,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     _lastTaskRefreshSignal = null;
     _chatSub?.close();
     _chatSub = ref.listenManual(chatProvider(sessionId), (previous, next) {
+      if (_stoppedActivity != null &&
+          (_stoppedActivity?.$1 != sessionId ||
+              (next.controlReady && !next.loading && !next.resyncing &&
+                  next.connection == DshConnectionState.connected &&
+                  (!next.running || (next.runningTurn != null && _stoppedActivity?.$2 != next.runningTurn?.startSeq))))) {
+        _stoppedActivity = null;
+      }
       if (!mounted || !_control || _chatSessionId != sessionId) return;
       final connection = ref.read(activeConnectionProvider).asData?.value;
       if (connection == null) return;
@@ -867,11 +880,12 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   /// Plain text bubbles; persona marks must not leak into the conversation.
-  List<(bool, String)> _dshDisplay(ChatState state, [List<String>? ids, Map<int, Widget>? media, Map<int, MuseReceiptFallback>? receipts]) {
+  List<(bool, String)> _dshDisplay(ChatState state, [List<String>? ids, Map<int, Widget>? media, Map<int, MuseReceiptFallback>? receipts, List<DateTime?>? times, Set<int>? timeGroups]) {
     final out = <(bool, String)>[];
     final fallbacks = _currentReceipts(state);
     var cursor = 0;
     var start = 0;
+    DateTime? previousTime;
     final items = state.items;
     final prefix = _displayPrefix;
     if (items is! LiveChatItems) _displayPrefix = null;
@@ -881,20 +895,32 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       ids?.addAll(prefix.ids);
       media?.addAll(prefix.media);
       receipts?.addAll(prefix.receipts);
+      times?.addAll(prefix.times);
+      timeGroups?.addAll(prefix.timeGroups);
+      previousTime = prefix.lastKnownTime;
       cursor = prefix.cursor;
       start = items.durableLength;
     }
     void rememberPrefix() {
-      if (!_control || items is! LiveChatItems || ids == null || media == null || receipts == null) return;
+      if (!_control || items is! LiveChatItems || ids == null || media == null || receipts == null || times == null || timeGroups == null) return;
       _displayPrefix = _MuseDisplayPrefix(
-        items, fallbacks, List.of(out), List.of(ids), Map.of(media), Map.of(receipts), cursor,
+        items, fallbacks, List.of(out), List.of(ids), Map.of(media), Map.of(receipts), List.of(times), Set.of(timeGroups), previousTime, cursor,
       );
+    }
+    void appendTime(DateTime? source) {
+      final time = validMuseTime(source);
+      if (times != null && time != null) {
+        if (museTimeStartsGroup(time, previousTime)) timeGroups?.add(times.length);
+        previousTime = time;
+      }
+      times?.add(time);
     }
     void insertReceiptsBefore(int? seq) {
       while (cursor < fallbacks.length && (seq == null || fallbacks[cursor].seq < seq)) {
         final fallback = fallbacks[cursor++];
         ids?.add('receipt:${fallback.taskId}');
         receipts?[out.length] = fallback;
+        appendTime(fallback.time);
         out.add((false, fallback.text(english: AppLocale.isEnglish)));
       }
     }
@@ -915,11 +941,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             files: item.files,
           );
         }
+        appendTime(item.time);
         out.add((true, item.text));
       } else if (item is AssistantChatItem) {
         final text = companionWithoutMarks(item.text, streaming: item.streaming);
         if (text.isNotEmpty) {
           ids?.add('a:${item.rowKey ?? item.id}');
+          appendTime(item.time);
           out.add((false, text));
         }
       }
@@ -931,6 +959,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       if (media != null && pending.attachments.isNotEmpty) {
         media[out.length] = SentAttachments.pending(pending.attachments);
       }
+      appendTime(null); // Optimistic device time is not a durable Host timestamp.
       out.add((true, pending.text));
     }
     return out;
@@ -1176,7 +1205,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   void _finishSend() {
     if (!mounted) return;
-    setState(() => busy = false);
+    setState(() { busy = false; _legacyAwaitingGeneration = null; });
     _flushQueuedSend();
   }
 
@@ -1199,6 +1228,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   void _retireSends() {
+    _legacyAwaitingGeneration = null;
     _sendEpoch++;
     _savedDrafts.addAll(_pendingSends.map((d) => d.asDraft()));
     _pendingSends.clear();
@@ -1726,9 +1756,15 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       maxTokens: 1600,
       abort: abort,
       onDispatchUncertain: () {},
-      onSent: () {},
+      onSent: () {
+        if (mounted && currentChat()) setState(() => _legacyAwaitingGeneration = generation);
+      },
       onUsage: (_) {},
-      onText: (_) {},
+      onText: (fragment) {
+        if (fragment.trim().isNotEmpty && _legacyAwaitingGeneration != null && mounted && currentChat()) {
+          setState(() => _legacyAwaitingGeneration = null);
+        }
+      },
     );
     if (!currentChat()) throw StateError('retired Chat');
     final message = result.message;
@@ -1745,14 +1781,19 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   Future<void> _stopChat() async {
-    setState(_retireSends);
     final connection = ref.read(activeConnectionProvider).asData?.value;
     final id = _chatSessionId;
+    setState(() {
+      _retireSends();
+      if (id != null) _stoppedActivity = (id, ref.read(chatProvider(id)).runningTurn?.startSeq);
+    });
     if (connection == null || id == null) return;
     try {
       await connection.client.cancel(id);
     } on Object {
-      // The next state refresh shows the real turn status.
+      if (mounted && _chatSessionId == id && current(connection)) {
+        setState(() => error = context.l10n.stateChatStopFailed);
+      }
     }
   }
 
@@ -1766,7 +1807,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final ids = <String>[];
     final media = <int, Widget>{};
     final receipts = <int, MuseReceiptFallback>{};
-    final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts);
+    final times = <DateTime?>[];
+    final timeGroups = <int>{};
+    final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts, times, timeGroups);
+    if (chatState == null) times.addAll(List<DateTime?>.filled(display.length, null));
+    final connection = ref.watch(activeConnectionProvider).asData?.value;
+    final activity = chatState != null
+        ? museReplyActivity(chatState,
+            stopped: _stoppedActivity == (_chatSessionId, chatState.runningTurn?.startSeq),
+            connected: connection != null && current(connection) && error == null)
+        : (_legacyAwaitingGeneration != null && connection != null && current(connection) &&
+            identical(_legacyAwaitingGeneration, connection.client.mux.generation) && error == null
+            ? MuseReplyActivity.typing : MuseReplyActivity.none);
     final outputs = surfaceReplies(_chatSessionId, _controlTasks.values, chatState?.items ?? const []);
     final visibleMessageKeys = {
       for (var index = 0; index < display.length; index++)
@@ -1786,10 +1838,14 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SelectableText(text),
-                TextButton(
-                  key: ValueKey('muse-fallback-work-${fallback.taskId}'),
-                  onPressed: () => openMuseWork(ref, fallback.workSessionId),
-                  child: Text(l.navChat),
+                Tooltip(
+                  message: times[index] == null
+                      ? l.navChat : museTimeLabel(times[index]!, now: DateTime.now(), full: true),
+                  child: TextButton(
+                    key: ValueKey('muse-fallback-work-${fallback.taskId}'),
+                    onPressed: () => openMuseWork(ref, fallback.workSessionId),
+                    child: Text(l.navChat),
+                  ),
                 ),
               ],
             ),
@@ -1798,7 +1854,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
       final reaction = _reactions[id];
       final cached = _messageWidgets[id];
-      if (cached != null && cached.text == text && cached.mine == mine && cached.reaction == reaction) {
+      if (cached != null && cached.text == text && cached.mine == mine && cached.reaction == reaction && cached.time == times[index]) {
         return cached.widget;
       }
       final bubble = MuseMessage(
@@ -1806,6 +1862,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         text: text,
         mine: mine,
         reaction: reaction,
+        time: times[index],
         onReact: (emoji) => setState(() {
           if (emoji == null) {
             _reactions.remove(id);
@@ -1823,7 +1880,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           focus.requestFocus();
         },
       );
-      _messageWidgets[id] = (text: text, mine: mine, reaction: reaction, widget: bubble);
+      _messageWidgets[id] = (text: text, mine: mine, reaction: reaction, time: times[index], widget: bubble);
       return bubble;
     }
 
@@ -1946,7 +2003,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             },
           ),
         if (shownError != null) Text(shownError, style: TextStyle(color: colors.error)),
-        if (busy || running) const LinearProgressIndicator(),
         Wrap(
           alignment: WrapAlignment.center,
           children: [
@@ -2047,7 +2103,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                   children: [
                     chatState?.loading == true && display.isEmpty && visibleLinks.isEmpty
                         ? const Center(child: CircularProgressIndicator())
-                        : display.isEmpty && visibleLinks.isEmpty
+                        : display.isEmpty && visibleLinks.isEmpty && activity == MuseReplyActivity.none
                         ? _control
                               ? const SizedBox.shrink()
                               : Center(
@@ -2060,6 +2116,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                             reverse: true,
                             padding: EdgeInsets.fromLTRB(12, top + 12, 12, bottom + 12),
                             children: [
+                              MuseReplyOutlet(activity: activity),
                               for (var i = display.length; i >= 0; i--) ...[
                                 for (final link in visibleLinks.reversed)
                                   if (linkPosition(link) == i)
@@ -2082,13 +2139,17 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                           request: link.substring(1),
                                           dispatched: link.startsWith('W'),
                                         ),
-                                if (media[i - 1] case final tray?) Align(alignment: Alignment.centerRight, child: tray),
+                                if (media[i - 1] case final tray?)
+                                  Align(alignment: Alignment.centerRight, child: times[i - 1] == null
+                                    ? tray : Tooltip(message: museTimeLabel(times[i - 1]!, now: DateTime.now(), full: true), child: tray)),
                                 if (i > 0 && (!media.containsKey(i - 1) || display[i - 1].$2.isNotEmpty))
                                   message(i - 1),
                                 if (i > 0 && i <= ids.length)
                                   if (outputs[ids[i - 1]] case final task?)
                                     for (final proof in task.surfaces)
                                       SurfaceLink(task: task, proof: proof, hostKey: widget.hostKey),
+                                if (i > 0 && timeGroups.contains(i - 1) && times[i - 1] != null)
+                                  MuseTimeDivider(key: ValueKey(('muse-time', chatState == null ? i : ids[i - 1])), time: times[i - 1]!),
                               ],
                             ],
                           ),

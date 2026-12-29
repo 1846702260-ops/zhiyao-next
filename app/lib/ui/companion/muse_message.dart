@@ -7,11 +7,17 @@ import 'package:share_plus/share_plus.dart';
 import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
 import '../chat/widgets/message_actions.dart' show copyMessage;
-import '../chat/widgets/message_menu.dart' show showSelectTextSheet;
 import '../common/guarded_selectable_text.dart';
 import '../theme/theme.dart';
+import 'muse_message_presentation.dart';
 
 enum _Action { reply, copy, select, share, more }
+
+class _PartialAction {
+  const _PartialAction(this.text, {required this.quote});
+  final String text;
+  final bool quote;
+}
 
 const _emojiFonts = ['Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Emoji'];
 const _quick = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉'];
@@ -50,14 +56,21 @@ class MuseMessage extends StatelessWidget {
     required this.reaction,
     required this.onReact,
     required this.onReply,
+    this.time,
   });
   final String text;
   final bool mine;
   final String? reaction;
   final ValueChanged<String?> onReact;
   final ValueChanged<String> onReply;
+  final DateTime? time;
 
-  Widget _bubble(BuildContext context, {bool preview = false}) {
+  Widget _bubble(
+    BuildContext context, {
+    bool preview = false,
+    bool selecting = false,
+    ValueChanged<TextSelection>? onSelectionChanged,
+  }) {
     final colors = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(14),
@@ -65,7 +78,13 @@ class MuseMessage extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         color: mine ? colors.primaryContainer : colors.surfaceContainerHigh,
       ),
-      child: isDesktop && !preview ? GuardedSelectableText(text) : Text(text),
+      child: selecting || (isDesktop && !preview)
+          ? GuardedSelectableText(
+              text,
+              key: selecting ? const ValueKey('muse-preview-selectable') : null,
+              onSelectionChanged: onSelectionChanged,
+            )
+          : Text(text),
     );
   }
 
@@ -75,110 +94,204 @@ class MuseMessage extends StatelessWidget {
     final l = context.l10n;
     HapticFeedback.selectionClick();
     FocusScope.of(context).unfocus();
-    final result = await showGeneralDialog<Object>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: Colors.black54,
-      transitionDuration: AppMotion.of(context, const Duration(milliseconds: 160)),
-      pageBuilder: (ctx, _, _) => SafeArea(
-        child: Material(
-          type: MaterialType.transparency,
-          child: CustomSingleChildLayout(
-            delegate: _MenuPosition(anchor.top - MediaQuery.paddingOf(ctx).top, mine),
-            child: LayoutBuilder(
-              builder: (context, limits) {
-                final narrow = limits.maxHeight < 340;
-                final edge = mine ? CrossAxisAlignment.end : CrossAxisAlignment.start;
-                void pick(Object value) => Navigator.pop(ctx, value);
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: edge,
-                  children: [
-                    GlassSurface(
-                      tier: GlassTier.chrome,
-                      stadium: true,
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Row(
-                        children: [
-                          for (final emoji in _quick)
-                            Expanded(
-                              child: InkWell(
-                                onTap: () => pick(emoji),
-                                child: Container(
-                                  height: 50,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: reaction == emoji ? Theme.of(ctx).colorScheme.primaryContainer : null,
-                                  ),
-                                  child: FittedBox(
-                                    child: Text(
-                                      emoji,
-                                      style: const TextStyle(fontSize: 23, fontFamilyFallback: _emojiFonts),
+    var selecting = false;
+    var menuClosed = false;
+    final selectedText = ValueNotifier('');
+    Object? result;
+    try {
+      result = await showGeneralDialog<Object>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+        barrierColor: Colors.black54,
+        transitionDuration: AppMotion.of(context, const Duration(milliseconds: 160)),
+        pageBuilder: (ctx, _, _) => StatefulBuilder(
+          builder: (ctx, setMenu) => SafeArea(
+            child: Material(
+              type: MaterialType.transparency,
+              child: CustomSingleChildLayout(
+                delegate: _MenuPosition(anchor.top - MediaQuery.paddingOf(ctx).top, mine),
+                child: LayoutBuilder(
+                  builder: (context, limits) {
+                    final narrow = limits.maxHeight < 340;
+                    final edge = mine ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+                    void pick(Object value) => Navigator.pop(ctx, value);
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: edge,
+                      children: [
+                        if (!selecting || !narrow)
+                          GlassSurface(
+                            tier: GlassTier.chrome,
+                            stadium: true,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Row(
+                              children: [
+                                for (final emoji in _quick)
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: () => pick(emoji),
+                                      child: Container(
+                                        height: 50,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: reaction == emoji ? Theme.of(ctx).colorScheme.primaryContainer : null,
+                                        ),
+                                        child: FittedBox(
+                                          child: Text(
+                                            emoji,
+                                            style: const TextStyle(fontSize: 23, fontFamilyFallback: _emojiFonts),
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
+                                IconButton(
+                                  tooltip: l.commonMore,
+                                  icon: const Icon(Icons.add_circle_outline),
+                                  onPressed: () => pick(_Action.more),
+                                ),
+                              ],
+                            ),
+                          ),
+                        const SizedBox(height: 8),
+                        if (time != null)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                            child: Text(
+                              '${l.museMessageTime} · ${museTimeLabel(time!, now: DateTime.now(), full: true)}',
+                              key: const ValueKey('muse-message-exact-time'),
+                              style: Theme.of(ctx).textTheme.labelSmall
+                                  ?.copyWith(color: Colors.white.withValues(alpha: .92)),
+                            ),
+                          ),
+                        if (!narrow || selecting) ...[
+                          Flexible(
+                            child: SingleChildScrollView(
+                              key: const ValueKey('muse-message-preview'),
+                              child: _bubble(
+                                ctx,
+                                preview: true,
+                                selecting: selecting,
+                                onSelectionChanged: (range) {
+                                  if (menuClosed) return;
+                                  selectedText.value =
+                                      range.isValid &&
+                                          !range.isCollapsed &&
+                                          range.start >= 0 &&
+                                          range.end <= text.length
+                                      ? range.textInside(text)
+                                      : '';
+                                },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (selecting)
+                          GlassSurface(
+                            tier: GlassTier.chrome,
+                            borderRadius: BorderRadius.circular(18),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            child: ValueListenableBuilder<String>(
+                              valueListenable: selectedText,
+                              builder: (context, selection, _) => Wrap(
+                                spacing: 4,
+                                alignment: WrapAlignment.end,
+                                children: [
+                                  TextButton(
+                                    key: const ValueKey('muse-selection-exit'),
+                                    onPressed: () {
+                                      selectedText.value = '';
+                                      setMenu(() => selecting = false);
+                                    },
+                                    child: Text(l.museSelectionDone),
+                                  ),
+                                  TextButton(
+                                    key: const ValueKey('muse-selection-reply'),
+                                    onPressed: selection.isEmpty
+                                        ? null
+                                        : () => pick(_PartialAction(selection, quote: true)),
+                                    child: Text(l.museReplySelected),
+                                  ),
+                                  TextButton(
+                                    key: const ValueKey('muse-selection-copy'),
+                                    onPressed: selection.isEmpty
+                                        ? null
+                                        : () => pick(_PartialAction(selection, quote: false)),
+                                    child: Text(l.museCopySelected),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: 250,
+                              maxHeight: math.max(0, math.min(210, limits.maxHeight - (narrow ? 60 : 120))),
+                            ),
+                            child: GlassSurface(
+                              tier: GlassTier.chrome,
+                              borderRadius: BorderRadius.circular(24),
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    for (final (action, icon, label) in [
+                                      (_Action.reply, Icons.reply_rounded, l.commonReply),
+                                      (_Action.copy, Icons.copy_rounded, l.commonCopy),
+                                      (_Action.select, Icons.select_all, l.chatSelectText),
+                                      (_Action.share, Icons.ios_share, l.commonShare),
+                                    ])
+                                      InkWell(
+                                        onTap: () {
+                                          if (action == _Action.select) {
+                                            selectedText.value = '';
+                                            setMenu(() => selecting = true);
+                                          } else {
+                                            pick(action);
+                                          }
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                                          child: Row(
+                                            children: [
+                                              Icon(icon, size: 20),
+                                              const SizedBox(width: 12),
+                                              Expanded(child: Text(label)),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
                             ),
-                          IconButton(
-                            tooltip: l.commonMore,
-                            icon: const Icon(Icons.add_circle_outline),
-                            onPressed: () => pick(_Action.more),
                           ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (!narrow) ...[
-                      Flexible(child: SingleChildScrollView(child: _bubble(ctx, preview: true))),
-                      const SizedBox(height: 8),
-                    ],
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: 250,
-                        maxHeight: math.max(0, math.min(210, limits.maxHeight - (narrow ? 60 : 120))),
-                      ),
-                      child: GlassSurface(
-                        tier: GlassTier.chrome,
-                        borderRadius: BorderRadius.circular(24),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final (action, icon, label) in [
-                                (_Action.reply, Icons.reply_rounded, l.commonReply),
-                                (_Action.copy, Icons.copy_rounded, l.commonCopy),
-                                (_Action.select, Icons.select_all, l.chatSelectText),
-                                (_Action.share, Icons.ios_share, l.commonShare),
-                              ])
-                                InkWell(
-                                  onTap: () => pick(action),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                                    child: Row(
-                                      children: [
-                                        Icon(icon, size: 20),
-                                        const SizedBox(width: 12),
-                                        Expanded(child: Text(label)),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
+                      ],
+                    );
+                  },
+                ),
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    } finally {
+      menuClosed = true;
+      selectedText.dispose();
+    }
     if (!context.mounted) return;
+    if (result is _PartialAction) {
+      if (result.quote) {
+        onReply(result.text);
+      } else {
+        await copyMessage(context, result.text);
+      }
+      return;
+    }
     if (result is String) {
       onReact(result == reaction ? null : result);
       return;
@@ -189,7 +302,8 @@ class MuseMessage extends StatelessWidget {
       case _Action.copy:
         await copyMessage(context, text);
       case _Action.select:
-        await showSelectTextSheet(context, text, onQuote: onReply);
+        // Selection is handled inside the original dialog, never a sheet.
+        break;
       case _Action.share:
         try {
           final screen = Offset.zero & MediaQuery.sizeOf(context);
