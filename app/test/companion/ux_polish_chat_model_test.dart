@@ -192,4 +192,49 @@ void main() {
     expect(find.textContaining('默认'), findsOneWidget, reason: 'fallback shows it is the default');
     expect(tester.takeException(), isNull);
   });
+  testWidgets('only an actual effort touch marks a Chat model choice as a manual override', (tester) async {
+    usePhoneView(tester);
+    final active=_SwitchHost(HostRef.local);
+    final harness=ChatHarness(catalog:_catalog, extra:[activeHostProvider.overrideWith(()=>active)]);
+    final received=<(ModelSelection,bool)>[];
+    await tester.pumpWidget(testApp(
+      Scaffold(body:Center(child:ComposerModelPill(
+        selection:_catalog.defaultSelection, confirmSelection:true,allowAccountSetup:false,
+        onSelected:(_)=>fail('Detailed selection should be delivered instead'),
+        onSelectedWithEffort:(selection,touched)=>received.add((selection,touched)),
+      ))),overrides:harness.overrides));
+    await pumpFrames(tester,8);
+    await tester.tap(find.byKey(const ValueKey('composer-model')));
+    await pumpFrames(tester,8);
+    await tester.tap(find.text('V41 Flash'));
+    await pumpFrames(tester,6);
+    await tester.tap(find.text('保存'));
+    await pumpFrames(tester,10);
+    expect(received.single.$1.model,'deepseek-flash');
+    expect(received.single.$1.reasoningEffort,isNotNull);
+    expect(received.single.$2,isFalse,reason:'starting/default effort is not an explicit touch');
+    await tester.tap(find.byKey(const ValueKey('composer-model')));
+    await pumpFrames(tester,8);
+    await tester.tap(find.text('低'));
+    await pumpFrames(tester,6);
+    await tester.tap(find.text('保存'));
+    await pumpFrames(tester,10);
+    expect(received.last.$1.reasoningEffort,'low');
+    expect(received.last.$2,isTrue);
+  });
+
+  testWidgets('explicit effort remains saved when an older or unavailable owner policy cannot be confirmed', (tester) async {
+    final active=_SwitchHost(HostRef.local);
+    await _pumpMuseChat(tester,active,isolatedPill:true);
+    await tester.tap(find.byKey(const ValueKey('composer-model')));
+    await pumpFrames(tester,8);
+    await tester.tap(find.text('低'));
+    await pumpFrames(tester,6);
+    await tester.tap(find.text('保存'));
+    await pumpFrames(tester,10);
+    final saved=(await SharedPreferences.getInstance()).getString('muse.model.v1.${museModelHostKey(HostRef.local)}');
+    expect(saved,isNotNull);
+    expect(ModelSelection.fromJson(jsonDecode(saved!))?.reasoningEffort,'low');
+  });
+
 }
