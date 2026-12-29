@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:dsh_app/pets/pet_overlay_bridge.dart';
+import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/pets/pet_page_pet.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/state/artifacts.dart';
