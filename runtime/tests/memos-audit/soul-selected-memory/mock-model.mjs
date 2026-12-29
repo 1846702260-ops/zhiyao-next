@@ -22,7 +22,7 @@ const server=createServer(async(req,res)=>{
    if(phase===1&&findVersion&&['CORRECT','FORGET','STALE','WRONG_TARGET'].includes(scenario)){
      const forget=scenario==='FORGET',stale=scenario==='STALE',wrong=scenario==='WRONG_TARGET';
      call={name:'memos_manage_owner_memory',args:{action:forget?'forget':'correct',category:'preference',confidence:'explicit',
-       ...(forget?{}:{quote:'我长期喜欢珊瑚绿色'}),instruction:forget?'请忘记珊瑚绿色':wrong?'请更正另一个爱好':'请更正星空灰色',
+       ...(forget?{}:{quote:'我长期喜欢珊瑚绿色'}),instruction:forget?'这项偏好以后不用再作为参考':wrong?'请更正另一个爱好':'请更正星空灰色',
        reference:forget?'珊瑚绿色':wrong?'另一个爱好':'星空灰色',targetId:target.id,expectedVersion:stale?'0000000000000000':findVersion}};
    }else if(phase===1&&['GROWTH','GROWTH_CORE'].includes(scenario)){
      // use actual previous native tool evidence, not invented identity.

@@ -15,6 +15,27 @@ export async function ownerIdentityRoute({path,url,req,res,isOwner,profile,owner
     }
     const memory=getMemory();
     if(!memory)return send(res,503,error('native-memory-unavailable','原生记忆服务未就绪'));
+    if(path.endsWith('/memory-forget-confirm')){
+      if(req.method!=='POST')return send(res,405,error('method-not-allowed','仅支持 POST'));
+      // The owner endpoint is a distinct interactive click witness, not a
+      // model tool. No cross-origin browser can stage a destructive decision.
+      let origin;
+      try{origin=new URL(req.headers.origin??'');}catch{return send(res,403,error('origin-denied','需要同源主人确认'));}
+      if(!['http:','https:'].includes(origin.protocol)||origin.username||origin.password||
+         origin.origin!==req.headers.origin||origin.host.toLowerCase()!==String(req.headers.host??'').toLowerCase()||
+         req.headers['sec-fetch-site']==='cross-site')
+        return send(res,403,error('origin-denied','需要同源主人确认'));
+      const input=JSON.parse((await readBody(req,2000)).toString('utf8'));
+      if(!input||Object.keys(input).some(k=>!['sessionId','approvalId','decision'].includes(k))||
+         typeof input.sessionId!=='string'||!input.sessionId||input.sessionId.length>160||
+         typeof input.approvalId!=='string'||!/^[a-f0-9-]{36}$/i.test(input.approvalId)||
+         !['allow','deny'].includes(input.decision))
+        return send(res,400,error('invalid-confirmation','需要原生审批 ID 与明确决定'));
+      if(typeof memory.confirmForget!=='function')return send(res,503,error('native-memory-unavailable','审批服务未就绪'));
+      const result=memory.confirmForget(input);
+      if(!result?.ok)return send(res,result?.status??409,error(result?.code??'unverified','审批未生效，记忆未删除'));
+      return send(res,200,{v:1,...result});
+    }
     if(req.method==='GET'){
       const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):20;
       const view=await memory.list({category:url.searchParams.get('category')??'all',limit,cursor:url.searchParams.get('cursor')??undefined});

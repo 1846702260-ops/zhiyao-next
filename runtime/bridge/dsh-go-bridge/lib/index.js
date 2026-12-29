@@ -939,7 +939,7 @@ export function apply(ctx, config) {
       if(path==='/dsh-go/v1/owner-budget')return ownerBudgetRoute({webCtx,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',send,readBody});
       if(path==='/dsh-go/v1/zy/main-chat')return ownerMainChatRoute({req,res,url,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',service:mainChat,send,readBody});
       if(path==='/dsh-go/v1/zy/approval-history')return ownerApprovalHistoryRoute({req,res,url,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',controller:webCtx.get('sessionController'),send});
-      if (path === '/dsh-go/v1/zy/persona'||path === '/dsh-go/v1/zy/memory') {
+      if (path === '/dsh-go/v1/zy/persona'||path === '/dsh-go/v1/zy/memory'||path === '/dsh-go/v1/zy/memory-forget-confirm') {
         return ownerIdentityRoute({path,url,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',profile:personaProfile,ownerPolicy:ownerSettings,getMemory:()=>webCtx.get('zyCuratedMemory'),send,readBody});
       }
       if (path === '/dsh-go/v1/owner-policy') {
