@@ -320,7 +320,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final owner = _mainPointer?.scopeId;
     final connection = ref.read(activeConnectionProvider).asData?.value;
     final generation = connection?.client.mux.generation;
-    if (connection == null || generation == null) return;
+    // A verified owner pointer can be read over HTTP before the WS mux
+    // creates its generation. The local journal may already be displayed;
+    // its retry still requires the current native connection.
+    if (connection == null) return;
     final controller = ref.read(chatProvider(sessionId).notifier);
     final events = controller.events;
     final signal = events is SessionLogView
