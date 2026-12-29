@@ -89,7 +89,14 @@ class Fixture {
       req.response.persistentConnection = false;
       if (body != null) {
         req.response.headers.contentType = ContentType.json;
-        req.response.write(jsonEncode(body));
+        // The native DSH HTTP wrapper actually gzips these JSON GETs. Prove
+        // both the capped directory and cancellable JPEG envelope decode it.
+        if (req.method == 'GET' && req.uri.path.startsWith('/dsh-go/v1/browser/')) {
+          req.response.headers.set(HttpHeaders.contentEncodingHeader,'gzip');
+          req.response.add(gzip.encode(utf8.encode(jsonEncode(body))));
+        } else {
+          req.response.write(jsonEncode(body));
+        }
       }
       await req.response.close();
       return true;
@@ -147,7 +154,7 @@ class Fixture {
       if (lostAck) {
         lostAck = false;
         return send({
-          'error': {'code': 'ack-lost'},
+          'error': 'ack-lost',
         }, 503);
       }
       expect(requests.first['requestId'], body['requestId']);

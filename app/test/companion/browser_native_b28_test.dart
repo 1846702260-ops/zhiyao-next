@@ -225,6 +225,10 @@ void main() {
           await t.tap(menu);
           final choice = find.byKey(ValueKey('browser-mode-$mode'));
           await waitReal(t, () => choice.evaluate().isNotEmpty, 'mode menu $mode');
+          // A PopupMenuItem can be mounted before its real animated menu can
+          // receive a tap. Wait for the physical hit target.
+          await t.pump(const Duration(milliseconds: 420));
+          await waitReal(t, () => choice.hitTestable().evaluate().isNotEmpty, 'mode menu hit target $mode');
           await t.tap(choice);
           await waitReal(
             t,
