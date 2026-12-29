@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dsh_app/ui/companion/muse_message_presentation.dart';
+import 'package:dsh_app/state/run_pulse.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -39,6 +40,68 @@ void main() {
         });
         await waitSync(() => h.state.items.whereType<UserChatItem>().any((i) => i.seq == 3), 'reconnected echo');
         expect(museReplyActivity(h.state), MuseReplyActivity.typing);
+      } finally {
+        await h.close();
+      }
+    }, RealSyncHttp());
+  });
+  test('existing native follow provides compaction/reply priority, failure and reconnect recovery', () async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final h = await SyncHarness.start();
+      try {
+        final pulse = h.container.read(runPulseProvider('S'));
+        MuseLiveHint? status() => museLiveHint(h.state,
+          compacting:pulse.compactingSince!=null, activity:museReplyActivity(h.state),
+          connected:h.client.mux.state==DshConnectionState.connected);
+        final follow=h.follows.last;
+        follow.socket.item(follow.id,{'type':'event','event':{
+          'seq':1,'time':1792700000001,'type':'user/message','data':syncItem('synthetic prompt')}});
+        await waitSync(()=>status()==MuseLiveHint.awaitingReply,'real user echo');
+        void comp(String type,int seq,{Map<String,Object?> data=const {}}) =>
+          follow.socket.item(follow.id,{'type':'event','event':{
+            'type':type,'seq':seq,'time':1792700000000+seq,'data':data}});
+        comp('compaction/start',2,data:{'trigger':'auto'});
+        await waitSync(()=>status()==MuseLiveHint.compacting,'actual compaction start');
+        comp('compaction/end',3,data:{'ok':false,'preTokens':9000,'postTokens':9000});
+        await waitSync(()=>status()==MuseLiveHint.awaitingReply,'compaction failure restores reply');
+        follow.socket.item(follow.id,{'type':'assistant-stream','frame':{
+          'type':'start','attemptId':'synthetic-reply','revision':1,'turn':1,'step':1,'startedAfterSeq':3}});
+        follow.socket.item(follow.id,{'type':'assistant-stream','frame':{
+          'type':'chunk','attemptId':'synthetic-reply','revision':2,'index':0,'time':1792700000004,
+          'chunk':{'type':'block-start','index':0,'blockType':'text'}}});
+        follow.socket.item(follow.id,{'type':'assistant-stream','frame':{
+          'type':'chunk','attemptId':'synthetic-reply','revision':3,'index':1,'time':1792700000005,
+          'chunk':{'type':'text-delta','index':0,'text':'合成正文片段'}}});
+        await waitSync(()=>status()==MuseLiveHint.streamingReply,'real native assistant delta');
+        comp('compaction/start',4,data:{'trigger':'auto'});
+        await waitSync(()=>status()==MuseLiveHint.compacting,'compaction wins over reply');
+        await h.enter('new-mux-ready-snapshot-held');
+        expect(status(),isNull,reason:'connected transport alone is not a fresh snapshot');
+        final next=h.follows.last;
+        h.followMode='snapshot';
+        Map<String,Object?> logged(String type,int seq,Map<String,Object?> data) =>
+          {'type':'event','event':{'type':type,'seq':seq,'time':1792700000000+seq,'data':data}};
+        final base=syncSnapshot(2);
+        next.socket.item(next.id,{
+          ...base,'cursor':7,
+          'records':[
+            syncEvent('turn/start',0,1),
+            logged('user/message',1,syncItem('synthetic prompt')),
+            logged('compaction/start',2,{'trigger':'auto'}),
+            logged('compaction/end',3,{'ok':false}),
+            logged('compaction/start',4,{'trigger':'auto'}),
+            logged('compaction/end',5,{'ok':true}),
+            syncEvent('turn/end',6,1),
+            syncEvent('turn/start',7,2),
+          ],
+          'projections':{...(base['projections'] as Map),'asOfSeq':7},
+        });
+        await waitSync(()=>h.state.controlReady,'new native baseline');
+        expect(status(),isNull,reason:'stale compaction/reply not restored from completed history');
+        next.socket.item(next.id,logged('compaction/start',8,{'trigger':'manual'}));
+        await waitSync(()=>status()==MuseLiveHint.compacting,'current generation compaction');
+        next.socket.item(next.id,syncEvent('turn/end',9,2));
+        await waitSync(()=>status()==null&&!h.state.running,'actual end clears');
       } finally {
         await h.close();
       }

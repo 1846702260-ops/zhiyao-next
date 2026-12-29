@@ -49,6 +49,7 @@ import 'muse_progress.dart';
 import 'muse_tasks.dart';
 import 'surface_link.dart';
 import 'muse_receipt_projection.dart';
+import 'muse_read_receipt.dart';
 import 'muse_message_presentation.dart';
 import 'muse_chat_session.dart';
 import 'muse_main_chat_api.dart';
@@ -295,6 +296,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   Object? _receiptProjectionKey;
   List<MuseReceiptFallback> _receiptProjection = const [];
   _MuseDisplayPrefix? _displayPrefix;
+  MuseReadReceiptIndex _readReceipts = MuseReadReceiptIndex();
   // Reuse the exact immutable message widget for unchanged history, even
   // when the streaming tail or an unrelated task update rebuilds this page.
   final _messageWidgets = <(String?, String), ({String text, bool mine, String? reaction, DateTime? time, Widget widget})>{};
@@ -538,15 +540,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   Widget _mainChatBanner(HostConnection connection) {
     final pointer = _mainPointer;
-    if (_mainFailed) {
-      return ListTile(
-        title: Text(context.l10n.museMainUnavailable),
-        trailing: TextButton(onPressed: _mainLoading ? null : () => _retryMain(connection), child: Text(context.l10n.museMainRetry)),
-      );
-    }
-    if (!_mainKnown || _mainLoading && pointer == null) {
-      return ListTile(title: Text(context.l10n.museMainRecover));
-    }
+    // Temporary connectivity/recovery belongs to the compact status overlay;
+    // this measured footer contains only explicit owner choices.
+    if (_mainFailed || !_mainKnown || _mainLoading && pointer == null) return const SizedBox.shrink();
     if (pointer == null) return const SizedBox.shrink();
     if (_previewMain) {
       return Wrap(alignment: WrapAlignment.center, children: [
@@ -932,6 +928,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     _receiptProjectionKey = null;
     _receiptProjection = const [];
     _displayPrefix = null;
+    _readReceipts = MuseReadReceiptIndex();
     _messageWidgets.clear();
   }
 
@@ -2099,6 +2096,45 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         preparing && (nativeActivity == MuseReplyActivity.none || nativeActivity == MuseReplyActivity.typing) &&
           !(chatState?.running ?? false)
           ? MuseReplyActivity.preparing : nativeActivity;
+    final liveHint = _previewMain || _mainUnavailable
+        ? null
+        : museLiveHint(
+            chatState,
+            compacting: _dshChat && _chatSessionId != null
+                ? ref.watch(petCompactingProvider(_chatSessionId!))
+                : false,
+            activity: activity,
+            connected: connection != null && current(connection) && error == null,
+            stopped: _stoppedActivity == (_chatSessionId, chatState?.runningTurn?.startSeq),
+          );
+    // Only the latest actual human bubble/group gets the small receipt line.
+    // It is a sibling of text and attachment rows so an attachment-only
+    // message has exactly the same treatment. The row's height stays fixed
+    // when pending -> accepted -> read (no device-time guessing).
+    final latestHuman = chatState == null ? -1 : display.lastIndexWhere((row) => row.$1);
+    MuseReadStatus? readStatus;
+    if (latestHuman >= 0 && _chatSessionId != null && chatState != null) {
+      final latestId = ids[latestHuman];
+      _readReceipts.update(
+        sessionId: _chatSessionId!,
+        events: ref.read(chatProvider(_chatSessionId!).notifier).events,
+      );
+      for (final prompt in chatState.pending.reversed) {
+        if (prompt.sourceKind == 'user' && latestId == 'u:${prompt.requestId}') {
+          readStatus = MuseReadReceiptIndex.pendingStatus(prompt);
+          break;
+        }
+      }
+      if (readStatus == null) {
+        for (final item in chatState.items.reversed) {
+          if (item is UserChatItem && item.sourceKind == 'user' &&
+              latestId == 'u:${item.messageId ?? item.requestId ?? item.seq}') {
+            readStatus = _readReceipts.statusFor(item);
+            break;
+          }
+        }
+      }
+    }
     final outputs = surfaceReplies(_chatSessionId, _controlTasks.values, chatState?.items ?? const []);
     final visibleMessageKeys = {
       for (var index = 0; index < display.length; index++)
@@ -2180,6 +2216,38 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       loading: chatState?.loading ?? false,
       loadingOlder: chatState?.loadingOlder ?? false,
     );
+    // One connection/recovery hint, whichever actually has priority. A bound
+    // pointer refresh by itself isn't a reason to hide otherwise-live Chat.
+    final mainRecovering = connection != null && (_mainFailed || !_mainKnown || _mainLoading && _mainPointer == null);
+    final muxState = connection?.client.mux.state;
+    final reconnecting = muxState == DshConnectionState.reconnecting ||
+        chatState?.connection == DshConnectionState.reconnecting;
+    final connecting = !reconnecting && muxState == DshConnectionState.connecting;
+    final linkRecovering = connection != null && (reconnecting || connecting);
+    final statusPhase = linkRecovering
+        ? SessionSyncPhase.syncing
+        : mainRecovering
+            ? (_mainFailed ? SessionSyncPhase.interrupted : SessionSyncPhase.syncing)
+            : syncPhase;
+    final statusHint = SessionSyncHint(
+      key: ValueKey(('chat-status', syncHost, syncId, mainRecovering && !linkRecovering)),
+      phase: statusPhase,
+      syncLabel: linkRecovering ? (reconnecting ? l.chatReconnecting : l.chatConnecting)
+          : mainRecovering ? l.museMainRecover : null,
+      interruptedLabel: mainRecovering ? l.museMainUnavailable : null,
+      retryLabel: mainRecovering ? l.museMainRetry : null,
+      reason: mainRecovering ? null : chatState?.syncError,
+      onRetry: connection == null ? null :
+          mainRecovering && !linkRecovering
+              ? (!_mainLoading ? () { if (current(connection)) unawaited(_retryMain(connection)); } : null)
+              : syncId != null && !(chatState?.resyncing ?? false)
+                  ? () {
+                      if (_chatSessionId == syncId && ref.read(activeHostProvider) == syncHost && current(connection)) {
+                        unawaited(ref.read(chatProvider(syncId).notifier).resync());
+                      }
+                    }
+                  : linkRecovering ? () { if (current(connection)) connection.client.mux.reconnect(); } : null,
+    );
     final nativeSyncError = chatState?.streamLost == true &&
         (chatState?.error == chatState?.syncError || chatState?.error == l.stateChatSyncInterrupted);
     final shownError = error ?? (_restoreMissing ? '原聊天记录已不可用（已保留原记录）；如需继续请点左上角开始新聊天' : null) ??
@@ -2208,25 +2276,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                   tooltip: l.companionLogTitle,
                 ),
                 Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: SessionSyncHint(
-                      key: ValueKey(('chat-sync', syncHost, syncId)),
-                      phase: syncPhase,
-                      reason: chatState?.syncError,
-                      idle: showTitle
-                          ? Center(child: Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium))
-                          : const SizedBox.shrink(),
-                      onRetry: syncId != null && ref.read(activeConnectionProvider).asData?.value != null &&
-                          !(chatState?.resyncing ?? false)
-                          ? () {
-                              if (_chatSessionId == syncId && ref.read(activeHostProvider) == syncHost) {
-                                unawaited(ref.read(chatProvider(syncId).notifier).resync());
-                              }
-                            }
-                          : null,
-                    ),
-                  ),
+                  child: showTitle
+                      ? Center(child: Text('知遥', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium))
+                      : const SizedBox.shrink(),
                 ),
                 HeaderAction(
                   key: const ValueKey('companion-panel-open'),
@@ -2282,7 +2334,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
               if (!busy) setState(() => _drafts = [..._drafts]..remove(a));
             },
           ),
-        if (connection != null && (!_mainKnown || _mainFailed || _mainPointer?.status != MuseMainChatStatus.bound && _mainPointer != null || _previewMain))
+        if (connection != null && !mainRecovering && (_mainPointer?.status != MuseMainChatStatus.bound && _mainPointer != null || _previewMain))
           _mainChatBanner(connection),
         if (shownError != null) Text(shownError, style: TextStyle(color: colors.error)),
         Wrap(
@@ -2327,12 +2379,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                     running: running,
                     busy: busy && !_control && !_dshChat,
                     sessionReady: ready && !_mainUnavailable,
+                    // The retry/status overlay explains recovery exactly
+                    // once; the original sessionReady lock is unchanged.
                     notReadyHint: connection == null ? l.museOffline :
+                        mainRecovering || linkRecovering ? '' :
                         _previewMain ? l.museMainPreviewReadOnly :
-                        _mainFailed ? l.museMainUnavailable :
                         _mainPointer != null && _mainPointer!.status != MuseMainChatStatus.bound
-                            ? l.museMainChoose :
-                        !_mainKnown ? l.museMainRecover : null,
+                            ? l.museMainChoose : null,
                     leading: AttachButton(
                       key: const ValueKey('muse-plus'),
                       open: _plus,
@@ -2405,7 +2458,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                             reverse: true,
                             padding: EdgeInsets.fromLTRB(12, top + 12, 12, bottom + 12),
                             children: [
-                              MuseReplyOutlet(activity: activity),
+                              MuseReplyOutlet(activity: liveHint == null ? activity : MuseReplyActivity.none),
                               for (var i = display.length; i >= 0; i--) ...[
                                 for (final link in visibleLinks.reversed)
                                   if (linkPosition(link) == i)
@@ -2428,6 +2481,12 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                           request: link.substring(1),
                                           dispatched: link.startsWith('W'),
                                         ),
+                                if (i - 1 == latestHuman && readStatus != null)
+                                  MuseReadReceiptLabel(
+                                    key: const ValueKey('muse-latest-read-status'),
+                                    status: readStatus,
+                                    reserveSpace: true,
+                                  ),
                                 if (media[i - 1] case final tray?)
                                   Align(alignment: Alignment.centerRight, child: times[i - 1] == null
                                     ? tray : Tooltip(message: museTimeLabel(times[i - 1]!, now: DateTime.now(), full: true), child: tray)),
@@ -2461,6 +2520,29 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                           protectText: !_control || shownError != null,
                         ),
                       ),
+                    // Scaffold supplies the measured footer in its body
+                    // padding when extendBody is on. Place the hint above it
+                    // in the existing bottom glass; it never changes history,
+                    // footer, keyboard or scroll geometry.
+                    Positioned(
+                      left: 56,
+                      right: 56,
+                      bottom: bottom + 12,
+                      child: Center(
+                        child: Wrap(
+                          key: const ValueKey('muse-composer-status'),
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (statusPhase != SessionSyncPhase.none) statusHint,
+                            if (liveHint != null && !mainRecovering && !linkRecovering)
+                              MuseLiveHintPill(hint: liveHint),
+                          ],
+                        ),
+                      ),
+                    ),
                     Positioned(
                       right: 16, bottom: bottom + 12,
                       child: ValueListenableBuilder<bool>(

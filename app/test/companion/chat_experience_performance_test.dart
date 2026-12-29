@@ -7,12 +7,16 @@ import 'package:dsh_app/pets/pet_overlay_bridge.dart';
 import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/run_pulse.dart';
+import 'package:dsh_app/ui/theme/motion.dart';
+import 'package:dsh_app/ui/common/text_shimmer.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/home_tabs_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/shell/home_header.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/companion/muse_message.dart';
@@ -99,7 +103,7 @@ class _Peer extends HostModelRoute {
 ChatState _state({List<ChatItem> items = const [], bool running = false, List<PendingPrompt> pending = const []}) =>
     ChatState(loading: false, connection: DshConnectionState.connected, items: items, running: running, pending: pending);
 
-Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bool legacyLinks = false, GlobalKey? capture, Brightness brightness = Brightness.light, bool small = false}) async {
+Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bool legacyLinks = false, GlobalKey? capture, Brightness brightness = Brightness.light, bool small = false, bool shimmer = false}) async {
   usePhoneView(tester);
   if(small) tester.view.physicalSize = const Size(640, 1136);
   final scope = jsonEncode([HostRef.local.kind.name, HostRef.local.id, _work]);
@@ -112,7 +116,8 @@ Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bo
   final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
   addTearDown(action.dispose);
   await tester.pumpWidget(RepaintBoundary(key: capture, child: testApp(
-    Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+    AppMotionScope(fluid: false, textShimmer: shimmer,
+      child: Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action))),
     brightness: brightness,
     overrides: [
       settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
@@ -142,6 +147,181 @@ SessionLogEvent _receipt(int seq, String text, {String state = 'unverified', boo
         'resultRef': {'workSessionId': _receiptWork, 'link': 'dsh-work://session/$_receiptWork'}}});
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets('real compaction pulse gives one centered shimmer without footer/history movement: ${brightness.name}', (tester) async {
+      final peer = _Peer();
+      final at = DateTime(2026, 12, 29, 12, 30);
+      final human = UserChatItem(seq:1,time:at,text:'合成聊天内容',images:const[],files:const[]);
+      final chat = _Chat(_state(items:[human]));
+      final capture = GlobalKey();
+      final container = await _open(tester, peer, chat, capture:capture, brightness:brightness, small:true, shimmer:true);
+      final pulse = container.read(runPulseProvider(_chat));
+      final composer = find.byType(Composer);
+      final message = find.text('合成聊天内容');
+      final compact = find.byKey(const ValueKey('muse-context-compacting'));
+      final typing = find.byKey(const ValueKey('muse-reply-typing'));
+      final streaming = find.byKey(const ValueKey('muse-reply-streaming'));
+      final outlet = find.byKey(const ValueKey('muse-reply-outlet'));
+      final initial = tester.getRect(composer);
+      final outletInitial = tester.getSize(outlet);
+      expect(compact,findsNothing);
+      void event(String type,int seq,{Map<String,Object?> data=const {}}) =>
+        pulse.observe(SessionLogEvent.fromJson({'seq':seq,'time':at.millisecondsSinceEpoch+seq,'type':type,'data':data}));
+      void geometry(Finder f) {
+        final c = tester.getRect(composer), h = tester.getRect(f);
+        expect(h.center.dx,closeTo(c.center.dx,1));
+        expect(h.bottom,lessThanOrEqualTo(c.top));
+        expect(c.top-h.bottom,inInclusiveRange(0,36));
+        expect(tester.getSize(outlet),outletInitial);
+      }
+      Future<void> screenshot(String name) async {
+        final out=Platform.environment['MUSE_SHIMMER_SCREENSHOTS'];
+        if(out==null) return;
+        final boundary=capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final data=await tester.runAsync(() async {
+          final image=await boundary.toImage(pixelRatio:2);
+          final bytes=await image.toByteData(format:ui.ImageByteFormat.png);
+          image.dispose();
+          return bytes!;
+        });
+        Directory(out).createSync(recursive:true);
+        File('$out/$name-${brightness.name}.png').writeAsBytesSync(data!.buffer.asUint8List());
+      }
+      chat.emit(_state(items:[human],pending:[PendingPrompt(requestId:'explicit',text:'合成请求',time:at)]));
+      await tester.pump();
+      expect(typing,findsOneWidget);
+      geometry(typing);
+      expect(tester.getRect(composer),initial);
+      final messageBeforeCompaction = tester.getRect(message);
+      event('compaction/start',2,data:{'trigger':'auto'});
+      await tester.pump();
+      expect(compact,findsOneWidget);
+      expect(typing,findsNothing);
+      expect(streaming,findsNothing);
+      geometry(compact);
+      expect(tester.getRect(composer),initial);
+      expect(tester.getRect(message),messageBeforeCompaction);
+      expect(find.descendant(of:compact,matching:find.byType(TextShimmer)),findsOneWidget);
+      await tester.pump(const Duration(milliseconds:300));
+      await tester.pump(const Duration(milliseconds:600));
+      expect(find.descendant(of:compact,matching:find.byType(ShaderMask)),findsOneWidget);
+      await screenshot('context-compacting');
+
+      // Keyboard/caret layout follows the existing footer, not this overlay.
+      tester.view.viewInsets=const FakeViewPadding(bottom:600);
+      await tester.pump();
+      geometry(compact);
+      final keyboardComposer=tester.getRect(composer);
+      expect(keyboardComposer.bottom,lessThan(initial.bottom));
+      await screenshot('context-keyboard');
+      // Shutting off animations preserves the current real status.
+      tester.platformDispatcher.accessibilityFeaturesTestValue=const FakeAccessibilityFeatures(disableAnimations:true);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await tester.pump();
+      expect(compact,findsOneWidget);
+      expect(find.descendant(of:compact,matching:find.byType(ShaderMask)),findsNothing);
+      tester.platformDispatcher.accessibilityFeaturesTestValue=const FakeAccessibilityFeatures();
+      await tester.pump();
+      event('compaction/end',3,data:{'ok':true});
+      await tester.pump();
+      expect(compact,findsNothing);
+      expect(typing,findsOneWidget);
+      geometry(typing);
+      expect(tester.getRect(composer),keyboardComposer);
+      await screenshot('context-reply');
+      // A native reply currently streaming is still 'replying'; no duplicate
+      // three-dot status. The actual user content remains visible.
+      final turn=TurnTrace(turn:2,startSeq:4,start:at,spans:const[]);
+      final current=UserChatItem(seq:5,time:at,text:'第二条合成内容',images:const[],files:const[]);
+      const draft=AssistantChatItem(id:'d-true',text:'正在流出的合成回复',reasoning:'',streaming:true,draftTurn:2,draftStartedAfterSeq:5);
+      chat.emit(ChatState(loading:false,connection:DshConnectionState.connected,
+        items:[human,current,draft],running:true,turns:[turn]));
+      await tester.pump();
+      expect(typing,findsNothing);
+      expect(streaming,findsOneWidget);
+      geometry(streaming);
+      expect(find.text('正在流出的合成回复'),findsOneWidget);
+      // A disconnected or syncing follow cannot advertise stale compaction.
+      event('compaction/start',6,data:{'trigger':'auto'});
+      await tester.pump();
+      expect(compact,findsOneWidget);
+      expect(streaming,findsNothing);
+      chat.emit(chat.state.copyWith(syncing:true));
+      await tester.pump();
+      expect(compact,findsNothing);
+      expect(streaming,findsNothing);
+      chat.emit(chat.state.copyWith(syncing:false));
+      await tester.pump();
+      expect(compact,findsOneWidget); // authoritative baseline restored
+      event('compaction/end',7,data:{'ok':false});
+      await tester.pump();
+      expect(compact,findsNothing);
+      expect(streaming,findsOneWidget);
+      chat.emit(_state(items:[human,current]));
+      await tester.pump();
+      expect(compact,findsNothing);
+      expect(streaming,findsNothing);
+      expect(typing,findsNothing);
+      expect(tester.takeException(),isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  }
+
+  for(final view in [(const Size(640,1136),2.0), (const Size(780,1688),2.0), (const Size(945,2048),3.0)]) {
+    testWidgets('composer status wraps with sync and reply; geometry ${view.$1}', (tester) async {
+      final peer=_Peer();
+      final at=DateTime(2026,12,29,12);
+      final human=UserChatItem(seq:1,time:at,text:'合成历史',images:const[],files:const[]);
+      final chat=_Chat(_state(items:[human],pending:[PendingPrompt(requestId:'next',text:'合成请求',time:at)]));
+      await _open(tester,peer,chat,small:false);
+      tester.view.devicePixelRatio=view.$2;
+      tester.view.physicalSize=view.$1;
+      final safe=FakeViewPadding(top:59*view.$2,bottom:34*view.$2);
+      tester.view.padding=safe;
+      tester.view.viewPadding=safe;
+      await tester.pump();
+      final composer=find.byType(Composer), m=find.text('合成历史');
+      final c0=tester.getRect(composer), m0=tester.getRect(m);
+      final progress=find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing));
+      final retry=find.text(appL10n.stateChatSyncRetry);
+      expect(find.byKey(const ValueKey('muse-reply-typing')),findsOneWidget);
+      chat.emit(chat.state.copyWith(loadingOlder:true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds:450));
+      expect(progress,findsOneWidget);
+      expect(find.byKey(const ValueKey('muse-reply-typing')),findsOneWidget);
+      final hint=find.byKey(const ValueKey('muse-composer-status'));
+      final h=tester.getRect(hint);
+      expect(h.bottom,lessThanOrEqualTo(c0.top));
+      expect(h.center.dx,closeTo(c0.center.dx,1));
+      expect(tester.getRect(composer),c0);
+      expect(tester.getRect(m),m0);
+      expect(find.descendant(of:find.byType(HomePetBar),matching:find.byType(SessionSyncHint)),findsNothing);
+      await tester.pump(const Duration(seconds:5));
+      expect(retry,findsOneWidget);
+      expect(retry.hitTestable(),findsOneWidget);
+      expect(tester.getRect(composer),c0);
+      tester.view.viewInsets=FakeViewPadding(bottom:300*view.$2);
+      await tester.pump();
+      final kb=tester.getRect(composer);
+      expect(kb.bottom,lessThan(c0.bottom));
+      expect(tester.getRect(hint).bottom,lessThanOrEqualTo(kb.top));
+      expect(retry.hitTestable(),findsOneWidget);
+      chat.emit(chat.state.copyWith(loadingOlder:false,syncing:true));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('muse-reply-typing')),findsNothing);
+      chat.emit(chat.state.copyWith(syncing:false));
+      await tester.pump();
+      expect(progress,findsNothing);
+      expect(find.byKey(const ValueKey('muse-reply-typing')),findsOneWidget);
+      expect(tester.getRect(composer),kb);
+      expect(tester.takeException(),isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  }
+
   testWidgets('native Chat shows shared delayed sync without moving history/composer; small dark', (tester) async {
     final peer=_Peer();
     final chat=_Chat(_state(items:[

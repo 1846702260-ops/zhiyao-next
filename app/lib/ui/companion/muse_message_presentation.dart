@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../companion/companion_reply.dart';
 import '../../state/chat_state.dart';
 import '../../l10n/l10n.dart';
+import '../common/text_shimmer.dart';
 
 enum MuseReplyActivity { none, preparing, typing, processing, waitingOwner }
 
@@ -88,6 +89,127 @@ MuseReplyActivity museReplyActivity(ChatState? chat, {bool stopped = false, bool
   // human prompt already sent by this controller is sufficient provenance.
   // Steers and background Work prompts never impersonate a reply.
   return human || pending ? MuseReplyActivity.typing : MuseReplyActivity.none;
+}
+
+/// The one non-layout live hint above the Chat composer. Work already uses
+/// RunPulse for actual compaction; the same session's pulse supplies this
+/// boolean. A pending reply and a visible, native streaming reply are
+/// different stages of one hint, never two indicators.
+enum MuseLiveHint { compacting, awaitingReply, streamingReply }
+
+bool _liveChatReady(ChatState? chat) =>
+    chat != null &&
+    chat.connection == DshConnectionState.connected &&
+    !chat.loading &&
+    !chat.syncing &&
+    !chat.resyncing &&
+    !chat.streamLost;
+
+MuseLiveHint? museLiveHint(
+  ChatState? chat, {
+  required bool compacting,
+  required MuseReplyActivity activity,
+  required bool connected,
+  bool stopped = false,
+}) {
+  if (!connected) return null;
+  // Compaction may also be manual, with no running conversation turn.
+  // Only the authoritative current follow can advertise its live state.
+  if (compacting && _liveChatReady(chat)) return MuseLiveHint.compacting;
+  if (stopped) return null;
+  // Legacy Chat has no native ChatState but still uses the guarded
+  // generation-based awaiting signal from MuseChat.
+  if (activity == MuseReplyActivity.typing &&
+      (chat == null || _liveChatReady(chat))) {
+    return MuseLiveHint.awaitingReply;
+  }
+  if (activity != MuseReplyActivity.none ||
+      !_liveChatReady(chat) ||
+      !chat!.running ||
+      chat.stopping ||
+      chat.error != null) {
+    return null;
+  }
+  final turn = chat.runningTurn;
+  if (turn == null) return null;
+  // A visible current-turn native draft is proof of streaming, not merely
+  // 'running' (which may be an unrelated tool or approval). Inspect only
+  // the live tail, never the permanent conversation's complete history.
+  for (var i = chat.items.length - 1; i >= 0; i--) {
+    final row = chat.items[i];
+    final seq = switch (row) {
+      UserChatItem() => row.seq,
+      AssistantChatItem() => row.seq,
+      ToolChatItem() => row.callSeq ?? row.seq,
+      NoticeChatItem() => row.seq,
+    };
+    if (seq != null && seq < turn.startSeq) break;
+    if (row is AssistantChatItem &&
+        row.streaming &&
+        row.seq == null &&
+        row.draftTurn == turn.turn &&
+        (row.draftStartedAfterSeq ?? -1) >= turn.startSeq &&
+        companionWithoutMarks(row.text, streaming: true).trim().isNotEmpty) {
+      return MuseLiveHint.streamingReply;
+    }
+  }
+  return null;
+}
+
+/// Theme-aware, accessible and non-interactive. TextShimmer already respects
+/// the display's performance/reduced-motion policy and stops when disposed.
+/// The animation is decorative only: it never decides the live state.
+class MuseLiveHintPill extends StatelessWidget {
+  const MuseLiveHintPill({super.key, required this.hint});
+  final MuseLiveHint hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final isCompacting = hint == MuseLiveHint.compacting;
+    final label = isCompacting ? context.l10n.liveSweeping : context.l10n.museTyping;
+    final value = switch (hint) {
+      MuseLiveHint.compacting => 'muse-context-compacting',
+      MuseLiveHint.awaitingReply => 'muse-reply-typing',
+      MuseLiveHint.streamingReply => 'muse-reply-streaming',
+    };
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return IgnorePointer(
+      child: Semantics(
+        label: label,
+        liveRegion: true,
+        child: ExcludeSemantics(
+          child: Container(
+            key: ValueKey(value),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHigh.withValues(alpha: 0.97),
+              border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.62), width: 0.7),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: TextShimmer(
+              isCompacting ? label : '$label…',
+              key: ValueKey(isCompacting),
+              active: TickerMode.valuesOf(context).enabled,
+              exclusive: true,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                letterSpacing: 0.35,
+              ),
+              baseColor: colors.onSurfaceVariant,
+              highlightColor: colors.onSurface,
+              lead: const Duration(milliseconds: 250),
+              sweep: const Duration(milliseconds: 1300),
+              period: const Duration(milliseconds: 2500),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The protocol's missing timestamp sentinel (epoch 0) is not a message time.

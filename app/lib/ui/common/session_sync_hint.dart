@@ -24,8 +24,8 @@ SessionSyncPhase sessionSyncPhase({
   return SessionSyncPhase.none;
 }
 
-/// Both Chat and Work mount this in an existing fixed-height header slot,
-/// never a composer banner or a new measured layout row. A short ordinary follow is silent;
+/// Hosts mount this in a fixed chrome slot or a non-layout composer overlay.
+/// A short ordinary follow is silent;
 /// only incomplete or interrupted history has a visible badge.
 class SessionSyncHint extends StatefulWidget {
   const SessionSyncHint({
@@ -34,6 +34,9 @@ class SessionSyncHint extends StatefulWidget {
     this.onRetry,
     this.reason,
     this.idle,
+    this.syncLabel,
+    this.interruptedLabel,
+    this.retryLabel,
     this.delay = const Duration(milliseconds: 350),
     this.retryDelay = const Duration(seconds: 4),
   });
@@ -41,6 +44,8 @@ class SessionSyncHint extends StatefulWidget {
   final VoidCallback? onRetry;
   final String? reason;
   final Widget? idle;
+  /// Optional host/main-chat recovery wording; the timer/state contract is shared.
+  final String? syncLabel, interruptedLabel, retryLabel;
   final Duration delay;
   final Duration retryDelay;
 
@@ -109,7 +114,9 @@ class _SessionSyncHintState extends State<SessionSyncHint> {
     final l = context.l10n;
     final colors = Theme.of(context).colorScheme;
     final failed = _visible == SessionSyncPhase.interrupted;
-    final label = failed ? l.stateChatSyncInterrupted : l.stateChatSynchronizing;
+    final label = failed
+        ? widget.interruptedLabel ?? l.stateChatSyncInterrupted
+        : widget.syncLabel ?? l.stateChatSynchronizing;
     final foreground = failed ? colors.onErrorContainer : colors.onSurfaceVariant;
     final retry = (failed || _slow) ? widget.onRetry : null;
     void explain() {
@@ -168,7 +175,7 @@ class _SessionSyncHintState extends State<SessionSyncHint> {
                   foregroundColor: foreground,
                 ),
                 onPressed: retry,
-                child: Text(l.stateChatSyncRetry, style: Theme.of(context).textTheme.labelSmall),
+                child: Text(widget.retryLabel ?? l.stateChatSyncRetry, style: Theme.of(context).textTheme.labelSmall),
               )
             else
               const SizedBox(width: 10),
