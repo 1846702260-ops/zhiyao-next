@@ -217,7 +217,7 @@ class ZyGoalsController extends ZyLifeListController<ZyGoal> {
   /// invalidation of the visible list (and loss of already loaded pages).
   void insertVerifiedGoal(ZyGoal goal) {
     final current = state.value;
-    if (current == null || state.isLoading || state.hasError) {
+    if (!loadedApiIsCurrent || current == null || state.isLoading || state.hasError) {
       ref.invalidateSelf();
       return;
     }

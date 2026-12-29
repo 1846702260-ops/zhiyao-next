@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/ui/companion/muse_main_chat_api.dart';
 import 'package:dsh_app/ui/shell/session_search_page.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
@@ -205,9 +206,11 @@ void main() {
       expect(by('home-left-drawer').hitTestable(), findsNothing);
       await openDrawer(t);
       final revision = c.read(currentSessionProvider.notifier).selectionRevision;
+      final navigation = c.read(museMainChatReturnProvider);
       await t.tap(by('drawer-main-chat'));
       await settle(t);
       expect(c.read(homeTabProvider), HomeTab.companion);
+      expect(c.read(museMainChatReturnProvider), navigation + 1);
       expect(c.read(currentSessionProvider), 's2');
       expect(c.read(currentSessionProvider.notifier).selectionRevision, revision);
       // New Work remains available independently.

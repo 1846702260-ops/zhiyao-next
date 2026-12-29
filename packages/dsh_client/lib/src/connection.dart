@@ -418,11 +418,14 @@ class DshConnection {
 
   /// Read only the authenticated same-host pointer; no redirect, bounded
   /// response and timeout. Uses the current connected HTTP carrier.
-  Future<DshHttpResponse> getOwnerMainChat() {
+  Future<DshHttpResponse> getOwnerMainChat({String? cursor}) {
     if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
       throw const DshProtocolException('owner main Chat needs a trusted connection');
     }
-    return _exchange('GET', resolve('/dsh-go/v1/zy/main-chat'),
+    if (cursor != null && !RegExp(r'^[A-Za-z0-9._:-]{1,180}$').hasMatch(cursor)) {
+      throw const DshProtocolException('invalid main Chat cursor');
+    }
+    return _exchange('GET', resolve('/dsh-go/v1/zy/main-chat', cursor == null ? null : {'cursor': cursor}),
       followRedirects: false, maxResponseBytes: 512 * 1024,
       timeout: const Duration(seconds: 18));
   }

@@ -272,7 +272,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
         _createUnconfirmed = false;
       });
     });
-    final async = ref.watch(zyGoalsProvider);
+    final async = zyLifeVisibleList(ref.watch(zyGoalsProvider), ref.watch(activeHostProvider));
     final catalog = ref.watch(zyLifeCatalogProvider);
     // Manual creation is an independent native store write. A failed or
     // slow list read is not a reason to hide the form once the Host has

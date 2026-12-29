@@ -111,6 +111,9 @@ class _CoreBRoute extends HostModelRoute {
   final mainWrites = <Map<String,Object?>>[];
   bool mainReadFails = false;
   bool mainConflict = false;
+  Map<String, Object?>? mainPage;
+  int mainPageReads = 0;
+  bool mainPageFails = false;
 
 
   ({int status, String contentType, Stream<List<int>> body}) _json(Object value, {int status = 200}) => (
@@ -163,6 +166,13 @@ class _CoreBRoute extends HostModelRoute {
       if (method == 'GET') {
         mainReads++;
         if (mainReadFails) return _json({'error':{'code':'offline'}}, status:503);
+        if (uri.queryParameters['cursor'] != null) {
+          mainPageReads++;
+          if (mainPageFails || uri.queryParameters['cursor'] != mainPointer!['nextCursor']) {
+            return _json({'v':1,'ok':false,'error':{'code':'page-unavailable'}},status:503);
+          }
+          return _json({'v':1,'ok':true,'mainChat':mainPage});
+        }
         return _json({'v':1,'ok':true,'mainChat':mainPointer});
       }
       if (method == 'POST') {
@@ -488,6 +498,47 @@ void main() {
     expect(tester.widget<Composer>(find.byType(Composer)).sessionReady,isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('native paged old Chat directory allows retry and explicit older preview without creating', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':'old-chat'});
+    final route = _CoreBRoute()
+      ..capabilities = ['muse-tasks', 'zy-control-v1', 'zy-main-chat-v1']
+      ..mainPointer = {
+        ...pointer(status:'unbound',id:null,candidates:[
+          {'sessionId':_chatSession,'title':'本机正式聊天','updatedAt':1792700000000,'blank':false},
+        ]),
+        'candidateCount':2, 'nextCursor':_chatSession,
+      }
+      ..mainPage = {
+        ...pointer(status:'unbound',id:null,candidates:[
+          {'sessionId':'old-chat','title':'分页中的历史聊天','updatedAt':1792500000000,'blank':false},
+        ]),
+        'candidateCount':2, 'nextCursor':null,
+      }
+      ..mainPageFails = true;
+    final main = FakeChatController(_chatSession, _chatState());
+    final old = FakeChatController('old-chat', _chatState());
+    await _open(tester, route, main, ValueNotifier((CompanionDrawerAction.newChat,0)),
+      chats:{_chatSession:main,'old-chat':old});
+    await _settle(tester);
+    expect(find.text('创建主聊天'), findsNothing);
+    await tester.tap(find.text('查看并选择已有聊天')); await tester.pumpAndSettle();
+    final more = find.byKey(const ValueKey('muse-main-candidate-more'));
+    await tester.tap(more); await tester.pumpAndSettle();
+    expect(find.text('加载更多失败，点击重试'), findsOneWidget);
+    expect(find.text('本机正式聊天'), findsOneWidget);
+    route.mainPageFails = false;
+    await tester.tap(more); await tester.pumpAndSettle();
+    expect(route.mainPageReads, 2);
+    expect(find.text('分页中的历史聊天'), findsOneWidget);
+    expect(find.textContaining('本设备此前的聊天'), findsOneWidget);
+    await tester.tap(find.text('分页中的历史聊天')); await _settle(tester);
+    expect(find.text('历史聊天预览'), findsOneWidget);
+    expect(route.mainWrites, isEmpty);
+    expect(route.nativeCreates, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('empty owner Host never auto-creates; explicit create is one request, retry and reinstall use binding', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({});

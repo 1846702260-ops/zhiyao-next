@@ -559,21 +559,25 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     if (pointer.status == MuseMainChatStatus.bound) return const SizedBox.shrink();
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Text(pointer.status == MuseMainChatStatus.missing ? context.l10n.museMainMissing : context.l10n.museMainChoose),
-      if (pointer.candidates.isNotEmpty)
+      if (pointer.hasCandidates)
         TextButton(onPressed: _mainMutating ? null : () async {
-          final selected = await showModalBottomSheet<String>(context: context, builder: (ctx) => SafeArea(
-            child: ListView(shrinkWrap: true, children: [
-              for (final item in pointer.candidates)
-                ListTile(title: Text(item.title ?? context.l10n.museMainHistory), subtitle: Text([if (item.sessionId == _localMigrationId) context.l10n.museMainPreviousDevice, if (item.updatedAt != null) item.updatedAt!].join(' · ')),
-                  onTap: () => Navigator.pop(ctx, item.sessionId)),
-            ]),
-          ));
-          if (selected != null && mounted && _mainPointer == pointer) {
+          final generation = connection.client.mux.generation;
+          final selected = await showModalBottomSheet<String>(
+            context: context,
+            isScrollControlled: true,
+            builder: (_) => _MainChatCandidatesSheet(
+              pointer: pointer,
+              api: MuseMainChatApi(connection.client),
+              localMigrationId: _localMigrationId,
+              isCurrent: () => _mainOwns(connection, generation) && _mainPointer == pointer,
+            ),
+          );
+          if (selected != null && _mainOwns(connection, generation) && _mainPointer == pointer) {
             setState(() => _previewMain = true);
             _attachChatSession(selected);
           }
         }, child: Text(context.l10n.museMainCandidates)),
-      if (pointer.pendingCreate || (pointer.status != MuseMainChatStatus.bound && pointer.candidates.isEmpty))
+      if (pointer.pendingCreate || (pointer.status != MuseMainChatStatus.bound && !pointer.hasCandidates))
         TextButton(onPressed: _mainMutating ? null : () => _setMain(connection, create: true), child: Text(pointer.pendingCreate ? context.l10n.museMainResumeCreate : context.l10n.museMainCreate)),
     ]);
   }
@@ -2524,6 +2528,95 @@ class _EdgeGlass extends StatelessWidget {
               stops: protectText ? [0, 1 - 20 / height, 1] : const [0, 0.6, 1],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// This read-only picker pages the actual Host directory as requested by the
+/// owner. Selecting any row is still a history preview, never a binding.
+class _MainChatCandidatesSheet extends StatefulWidget {
+  const _MainChatCandidatesSheet({
+    required this.pointer,
+    required this.api,
+    required this.localMigrationId,
+    required this.isCurrent,
+  });
+
+  final MuseMainChat pointer;
+  final MuseMainChatApi api;
+  final String? localMigrationId;
+  final bool Function() isCurrent;
+
+  @override
+  State<_MainChatCandidatesSheet> createState() => _MainChatCandidatesSheetState();
+}
+
+class _MainChatCandidatesSheetState extends State<_MainChatCandidatesSheet> {
+  late final _items = [...widget.pointer.candidates];
+  late String? _cursor = widget.pointer.nextCursor;
+  bool _loading = false;
+  bool _failed = false;
+
+  Future<void> _more() async {
+    final cursor = _cursor;
+    if (_loading || cursor == null || !widget.isCurrent()) return;
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final page = await widget.api.readPage(widget.pointer, cursor);
+      if (!mounted) return;
+      if (!widget.isCurrent()) throw const MuseMainChatConflict();
+      setState(() {
+        final ids = _items.map((item) => item.sessionId).toSet();
+        _items.addAll(page.candidates.where((item) => ids.add(item.sessionId)));
+        _cursor = page.nextCursor;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.70),
+        child: ListView.builder(
+          key: const ValueKey('muse-main-candidate-list'),
+          shrinkWrap: true,
+          itemCount: _items.length + (_cursor == null ? 0 : 1),
+          itemBuilder: (ctx, index) {
+            if (index < _items.length) {
+              final item = _items[index];
+              return ListTile(
+                title: Text(item.title ?? l.museMainHistory),
+                subtitle: Text([
+                  if (item.sessionId == widget.localMigrationId) l.museMainPreviousDevice,
+                  if (item.updatedAt != null) item.updatedAt!,
+                ].join(' · ')),
+                onTap: () {
+                  if (widget.isCurrent()) Navigator.pop(ctx, item.sessionId);
+                },
+              );
+            }
+            return ListTile(
+              title: _failed ? Text(l.zyLoadMoreFailed) : null,
+              trailing: _loading
+                  ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : TextButton(
+                      key: const ValueKey('muse-main-candidate-more'),
+                      onPressed: widget.isCurrent() ? _more : null,
+                      child: Text(_failed ? l.commonRetry : l.zyLoadMore),
+                    ),
+            );
+          },
         ),
       ),
     );

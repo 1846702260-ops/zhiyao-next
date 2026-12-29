@@ -24,6 +24,8 @@ class MuseMainChat {
     this.sessionId,
     this.candidates, {
     this.pendingCreate = false,
+    this.nextCursor,
+    this.candidateCount,
   });
   final String scopeId;
   final Object revision;
@@ -31,6 +33,9 @@ class MuseMainChat {
   final String? sessionId;
   final List<MuseMainChatCandidate> candidates;
   final bool pendingCreate;
+  final String? nextCursor;
+  final int? candidateCount;
+  bool get hasCandidates => (candidateCount ?? candidates.length) > 0;
   factory MuseMainChat.decode(Object? raw) {
     if (raw is! Map ||
         raw['scopeId'] is! String ||
@@ -65,6 +70,12 @@ class MuseMainChat {
         ),
       );
     }
+    final cursor = raw['nextCursor'];
+    final count = raw['candidateCount'];
+    if (cursor != null && (cursor is! String || cursor.isEmpty || candidates.isEmpty || cursor != candidates.last.sessionId) ||
+        count != null && (count is! int || count < candidates.length)) {
+      throw const FormatException('invalid Chat directory cursor');
+    }
     return MuseMainChat(
       raw['scopeId'] as String,
       raw['revision'] as Object,
@@ -72,6 +83,8 @@ class MuseMainChat {
       id as String?,
       List.unmodifiable(candidates),
       pendingCreate: raw['pendingCreate'] == true,
+      nextCursor: cursor as String?,
+      candidateCount: count as int?,
     );
   }
 }
@@ -125,6 +138,16 @@ class MuseMainChatApi {
     return _decode(response);
   }
 
+  Future<MuseMainChat> readPage(MuseMainChat pointer, String cursor) async {
+    final result = _decode(await _connection.getOwnerMainChat(cursor: cursor));
+    if (result.scopeId != pointer.scopeId || result.revision != pointer.revision ||
+        result.status != pointer.status || result.sessionId != pointer.sessionId ||
+        result.pendingCreate != pointer.pendingCreate || result.nextCursor == cursor) {
+      throw const MuseMainChatConflict();
+    }
+    return result;
+  }
+
   Future<MuseMainChat> bind(MuseMainChat pointer, String sessionId) async {
     final result = _decode(
       await _connection.postOwnerMainChatAction({
@@ -143,7 +166,7 @@ class MuseMainChatApi {
   }
 
   Future<MuseMainChat> create(MuseMainChat pointer, String requestId) async {
-    if (!pointer.pendingCreate && (pointer.status == MuseMainChatStatus.bound || pointer.candidates.isNotEmpty)) {
+    if (!pointer.pendingCreate && (pointer.status == MuseMainChatStatus.bound || pointer.hasCandidates)) {
       throw StateError('existing Chat candidates');
     }
     final result = _decode(

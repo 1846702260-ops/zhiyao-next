@@ -607,6 +607,7 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
     if (!active) return '连接待核实';
     if (d['emergencyStopped'] == true) return '紧急停止中';
     if (savedModel == null) return '尚未选择后台模型';
+    if (d['growthAutomaticBlock'] is Map) return '后台模型自动运行已暂停，需确认请求配置';
     if (status?['available'] != true) return '后台模型不可用';
     if (status?['automationAuthorized'] == false) return '后台授权未生效';
     if (status?['automationAuthorized'] != true) return '授权状态待核实';
@@ -647,6 +648,15 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
         ),
       ),
       if (reason != null && enabled) subtext(reason),
+      if (active && d['growthAutomaticBlock'] is Map)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(
+            '后台请求未通过，系统已暂停自动重试以免消耗额度。请检查或重新选择后台模型，或在授权和额度允许时手动验证；成功后自动恢复。',
+            key: const ValueKey('growth-automatic-block'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
       subtext(
         '今日已用 ${ledger?['modelUnits'] ?? 0} 次 · 预留 ${ledger?['reservedUnits'] ?? 0} 次 · 剩余 ${remainingUnits(d)} 次',
       ),

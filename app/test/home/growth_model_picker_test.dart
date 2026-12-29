@@ -181,6 +181,27 @@ void main() {
     expect(host.growthSchedule['growthModelSelection'], isNull);
   });
 
+  testWidgets('native automatic invalid-request block is visible but never changes or calls the model', (tester) async {
+    final host = await FakeZyHost.inMemory();
+    addTearDown(host.close);
+    host.growthSchedule['growthModelSelection'] = _selected.toJson();
+    host.growthSchedule['enabled'] = true;
+    host.growthSchedule['mode'] = 'balanced';
+    host.growthSchedule['growthAutomaticBlock'] = {
+      'reason': 'growth-request-invalid-await-owner',
+      'diagnostic': {'httpStatus':400, 'providerRequestHash':'synthetic-diagnostic-secret'},
+    };
+    await _open(tester, host);
+    expect(find.text('自动探索已开启 · 尚不能运行'), findsOneWidget);
+    expect(find.byKey(const ValueKey('growth-automatic-block')), findsOneWidget);
+    expect(find.textContaining('synthetic-diagnostic-secret'), findsNothing);
+    expect(host.calls.where((c)=>c.method=='POST'||c.method=='PUT'), isEmpty);
+    host.growthSchedule['growthAutomaticBlock'] = null;
+    await tester.tap(find.byTooltip('刷新状态'));
+    await _settle(tester);
+    expect(find.byKey(const ValueKey('growth-automatic-block')), findsNothing);
+  });
+
   testWidgets('configured but unauthorized growth model offers owner budget link without saving the growth draft', (tester) async {
     final host=await FakeZyHost.inMemory();addTearDown(host.close);
     host.growthSchedule['growthModelSelection']=_selected.toJson();
