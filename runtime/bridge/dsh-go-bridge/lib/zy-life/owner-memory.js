@@ -1,5 +1,6 @@
-// A single read-only projection of the already installed local MemOS viewer.
-// The owner namespace is discovered from native health, never from model input.
+// One read-only projection of native owner MemOS. Production resolves the in-process
+// service at call time; explicit local-viewer injection is only for legacy callers.
+// The owner scope is host-selected, never a model-supplied namespace.
 // The scheduler signal reads local trace metadata only, not semantic recall (which
 // in full MemOS mode may invoke its separately configured learning model).
 import { createHash } from 'node:crypto';
@@ -17,6 +18,7 @@ const agent = 'deepseek-harness';
 const kinds=new Set(['skill','trace','episode','experience','world-model']);
 const bytesCap=2*1024*1024;
 const fail = (reason) => ({available:false,reason,hits:[],memoryFingerprint:'unavailable'});
+const nativeReason=e=>['owner-memory-disabled','native-memos-not-ready','memos-subject-unverified'].includes(e?.message)?e.message:'memos-unavailable';
 function viewer(memosUrl) {
   if(!memosUrl)return null;
   try {
@@ -80,7 +82,11 @@ async function verifyHit(base,row,owner,opts){
 }
 
 /** Native traces list does not perform semantic retrieval, embedding or model calls. */
-export async function probeOwnerMemory({memosUrl,signal,fetchImpl=fetch}={}){
+export async function probeOwnerMemory({growthMemory,memosUrl,signal,fetchImpl=fetch}={}){
+  if(growthMemory){
+    try{return await growthMemory({op:'probe'},signal);}
+    catch(e){if(signal?.aborted)signal.throwIfAborted();return fail(nativeReason(e));}
+  }
   const base=viewer(memosUrl);
   if(!base)return fail(memosUrl?'memos-url-not-local':'memos-not-configured');
   const opts={signal,fetchImpl};let owner=null;
@@ -107,8 +113,29 @@ export async function probeOwnerMemory({memosUrl,signal,fetchImpl=fetch}={}){
   }catch(e){if(signal?.aborted)signal.throwIfAborted();return {...fail(e.message==='memos-subject-unverified'?e.message:'memos-unavailable'),owner,mode:'signal'};}
 }
 
-/** Real native semantic recall only for admitted generation; never for scheduler probing. */
-export async function recallOwnerMemory({memosUrl,query,signal,limit=4,expectedProbe,fetchImpl=fetch}={}){
+export async function growthEvidenceCurrent(growthMemory,witnesses,signal){
+  if(!growthMemory||!witnesses?.length)return true;
+  try{return (await growthMemory({op:'verify',refs:witnesses},signal))?.ok===true;}
+  catch{if(signal?.aborted)signal.throwIfAborted();return false;}
+}
+/** Local native keyword/ranked recall on admitted generation, separate from cheap probes. */
+export async function recallOwnerMemory({growthMemory,memosUrl,query,signal,limit=4,expectedProbe,fetchImpl=fetch}={}){
+  if(growthMemory){
+    try{
+      const before=await growthMemory({op:'probe'},signal);
+      if(expectedProbe&&(!expectedProbe.available||!sameSubject(expectedProbe.owner,before.owner)||expectedProbe.memoryFingerprint!==before.memoryFingerprint))return fail('memos-signal-changed');
+      const result=await growthMemory({op:'recall',query:text(query,160),limit},signal);
+      const after=await growthMemory({op:'probe'},signal);
+      if(!sameSubject(before.owner,result.owner)||!sameSubject(result.owner,after.owner)||before.memoryFingerprint!==after.memoryFingerprint)return fail('memos-signal-changed');
+      const hits=[];
+      for(const row of result.rows){
+        const snippet=text(row.snippet,140);if(!snippet||!idOkay(row.refId)||row.scope!=='durable-owner')continue;
+        hits.push({id:'mem-trace-'+row.refId,refKind:'trace',scope:row.scope,score:Number.isFinite(row.score)?row.score:null,snippet,at:new Date(row.ts).toISOString(),version:digest(['trace',row.refId,row.scope,snippet]).slice(0,16)});
+      }
+      return {available:true,reason:null,hits,mode:'native-owner-local',memoryFingerprint:after.memoryFingerprint,
+        witnesses:result.rows.map(r=>({id:r.refId,version:r.version}))};
+    }catch(e){if(signal?.aborted)signal.throwIfAborted();return fail(nativeReason(e));}
+  }
   const base=viewer(memosUrl);
   if(!base)return fail(memosUrl?'memos-url-not-local':'memos-not-configured');
   const q=text(query,160);
@@ -200,7 +227,16 @@ function canonicalNeeds(records){
  * Called only after the existing growth authorization admits a preparation
  * evaluation; final execution independently verifies the actual native event.
  */
-export async function readOwnerNeeds({memosUrl,signal,fetchImpl=fetch}={}){
+export async function readOwnerNeeds({growthMemory,memosUrl,signal,fetchImpl=fetch}={}){
+  if(growthMemory){
+    try{
+      const result=await growthMemory({op:'needs'},signal);
+      const rows=result.records.filter(n=>[n.sourceId,n.sessionId,n.messageId].every(idOkay)&&n.evidence===text(n.evidence,140)&&Number.isFinite(n.at))
+        .map(n=>({...n,observedAt:new Date(n.at).toISOString()}));
+      const scoped=canonicalNeeds(rows),active=scoped.latest.filter(r=>r.state==='open');
+      return {available:true,owner:result.owner,open:active.slice(0,6),active,history:scoped.history};
+    }catch(e){if(signal?.aborted)signal.throwIfAborted();return {available:false,reason:nativeReason(e),open:[],history:[]};}
+  }
   const base=viewer(memosUrl);if(!base)return {available:false,reason:'memos-not-configured',open:[],history:[]};
   const opts={signal,fetchImpl};
   try{
@@ -242,9 +278,9 @@ export async function readOwnerNeeds({memosUrl,signal,fetchImpl=fetch}={}){
   }catch(e){if(signal?.aborted)signal.throwIfAborted();return {available:false,reason:'owner-or-memory-unavailable',open:[],history:[]};}
 }
 /** Exact current open source guard. Does not imply authority or allocate funds. */
-export async function verifyProactivePreparationSource({memosUrl,origin,signal,fetchImpl=fetch}={}){
+export async function verifyProactivePreparationSource({growthMemory,memosUrl,origin,signal,fetchImpl=fetch}={}){
   if(!origin||!['sessionId','messageId','sourceId','rootSourceId'].every(k=>idOkay(origin[k])))return {ok:false,reason:'source-mismatch'};
-  const current=await readOwnerNeeds({memosUrl,signal,fetchImpl});
+  const current=await readOwnerNeeds({growthMemory,memosUrl,signal,fetchImpl});
   if(!current.available)return {ok:false,reason:current.reason??'owner-or-memory-unavailable'};
   const active=current.active.find(r=>r.sourceId===origin.sourceId&&r.rootSourceId===origin.rootSourceId);
   if(!active)return {ok:false,reason:current.history.some(r=>r.rootSourceId===origin.rootSourceId)?'source-no-longer-open':'source-missing'};

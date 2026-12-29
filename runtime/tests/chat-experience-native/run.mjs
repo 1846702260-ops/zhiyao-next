@@ -14,6 +14,9 @@ const bridge=resolve(process.env.ZY_BRIDGE_DIR??join(here,'../../bridge/dsh-go-b
 const plugin=resolve(process.env.ZY_BUDGET_PLUGIN??join(here,'../../plugins/zy-research-budget/index.mjs'));
 const rulesOnly=process.env.ZY_PERF_RULES_ONLY==='1';
 const pressureOnly=process.env.ZY_PERF_PRESSURE_ONLY==='1';
+const idleCancel=process.env.ZY_PERF_IDLE_CANCEL==='1';
+const forgetRace=idleCancel&&process.env.ZY_PERF_FORGET_RACE==='1';
+const forgetPressure=(pressureOnly&&process.env.ZY_PERF_FORGET_WITNESS==='1')||forgetRace;
 const failureOnly=process.env.ZY_PERF_SOFT_FAILURE_TEST==='1';
 const oldBridge=process.env.ZY_PERF_OLD_BRIDGE_DIR?resolve(process.env.ZY_PERF_OLD_BRIDGE_DIR):null;
 const migrating=rulesOnly&&!!oldBridge;
@@ -43,6 +46,7 @@ async function selectBridge(bridgeDir){
  shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+join(bridgeDir,'lib/companion/full-context.js')).replace('name: dsh-go-bridge/companion/live-persona','name: '+join(bridgeDir,'lib/companion/live-persona.js'));
  const {controlOverlay}=await import(pathToFileURL(join(bridgeDir,'lib/companion/control-overlay.js')));
  shared=controlOverlay(shared,bridgeDir)+'\n    - id: owner-test-budget\n      name: '+plugin+'\n';
+ if(forgetPressure)shared+='\n    - id: test-compaction-forget-witness\n      name: '+join(here,'forget-witness-fixture.mjs')+'\n';
  await writeFile(patch,'- id: llm-deepseek\n  config:\n    retryPolicy:\n      mode: normal\n      maxRetries: 1\n      retryableCodes: [SERVER]\n      backoff: {initialDelayMs: 20, maxDelayMs: 20, jitterRatio: 0}\n- insert:\n    - id: dsh-go-bridge\n      name: '+join(bridgeDir,'lib/index.js')+'\n      config:\n        appExecHosts: true\n'+shared);
 }
 await selectBridge(migrating?oldBridge:bridge);
@@ -119,10 +123,10 @@ const mock=createServer(async(req,res)=>{
  const emit=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify({type:event,...data})+'\n\n');
  // Same delay for both simple Chat and Work; longer workers intentionally
  // expose parallelism and leave actual time for a natural short acknowledgement.
- await sleep(plan.kind.startsWith('worker-')?firstDelay+120:firstDelay);
+ await sleep(idleCancel&&plan.kind==='compaction'?2500:plan.kind.startsWith('worker-')?firstDelay+120:firstDelay);
  if(holdWorkers&&plan.kind==='worker-result')await Promise.race([workerGate.promise,sleep(20000)]);
  rec.firstSseAt=clock();
- emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:(pressureOnly||failureOnly)?Math.ceil(raw.length/3):8,output_tokens:1}}});
+ emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:(pressureOnly||failureOnly||idleCancel)?Math.ceil(raw.length/3):8,output_tokens:1}}});
  if(plan.calls){
   const early=plan.kind==='dispatch'?'我先分别处理这两份报告。':null;
   if(early){emit('content_block_start',{index:0,content_block:{type:'text',text:''}});rec.firstTextAt=clock();emit('content_block_delta',{index:0,delta:{type:'text_delta',text:early}});emit('content_block_stop',{index:0});}
@@ -148,7 +152,7 @@ const mock=createServer(async(req,res)=>{
 await new Promise(r=>mock.listen(0,'127.0.0.1',r));const mockPort=mock.address().port;
 let child,hostUrl,cookie;
 async function boot(){
- const env={HOME:home,DSH_HOME:dshHome,PATH:process.env.PATH,LANG:'C.UTF-8',TZ:'Asia/Shanghai',DSH_TELEMETRY_DISABLED:'1',DEEPSEEK_API_KEY:'synthetic-only',DEEPSEEK_BASE_URL:'http://127.0.0.1:'+mockPort,ZY_BUDGET_DIR:stateDir,ZY_BUDGET_PROVIDER:'deepseek-official',ZY_BUDGET_MODEL:'deepseek-flash'};
+ const env={...(forgetPressure?{ZY_TEST_FORGET_WITNESS:join(root,'test-forget-id')}:{}),HOME:home,DSH_HOME:dshHome,PATH:process.env.PATH,LANG:'C.UTF-8',TZ:'Asia/Shanghai',DSH_TELEMETRY_DISABLED:'1',DEEPSEEK_API_KEY:'synthetic-only',DEEPSEEK_BASE_URL:'http://127.0.0.1:'+mockPort,ZY_BUDGET_DIR:stateDir,ZY_BUDGET_PROVIDER:'deepseek-official',ZY_BUDGET_MODEL:'deepseek-flash'};
  child=spawn(process.execPath,[join(prefix,'node_modules/@deepseek-ai/dsh/lib/bin.js'),'web','--patch',patch,'--host','127.0.0.1','--port','0','--no-open'],{env,cwd:root,stdio:['ignore','pipe','pipe']});
  let log='';
  const capture=c=>{log+=String(c);hostUrl=log.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+)/)?.[1];};
@@ -231,17 +235,46 @@ async function simple(obs,id,phase,kind){
 }
 try{
  const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
- if(failureOnly){
+ if(idleCancel){
+   const chat=await openFollow(await create('dsh-go-companion'));
+   let slow;
+   for(let i=0;i<12&&!slow;i++){
+     const t=await sendPrompt(chat,'PERF_PAIR_IDLE_CANCEL_'+i+' '+('synthetic notes retain full history. '.repeat(1250)));
+     await waitFor(()=>actualEnd(chat,t.t),'foreground seed while under pressure');
+     await sleep(35);slow=requests.find(r=>r.kind==='compaction');
+   }
+   check('native soft compaction reached real synthetic provider after foreground yield',!!slow);
+   if(forgetRace){
+     const es=await events(chat.sessionId),first=es.find(e=>e.type==='user/message'&&e.data.source?.kind==='user'&&JSON.stringify(e.data).includes('PERF_PAIR_IDLE_CANCEL_0'));
+     assert(first?.data.id);await writeFile(join(root,'test-forget-id'),first.data.id);
+     await waitFor(async()=>(await events(chat.sessionId)).some(e=>e.type==='compaction/end'&&JSON.stringify(e.data.error??{}).includes('forget scope changed')),'forget CAS rejection');
+     const current=await events(chat.sessionId);
+     check('forget committed while summarizer is in flight rejects late replacement and retains original journal',!current.some(e=>e.type==='compaction/summary')&&current.some(e=>e.data?.id===first.data.id));
+   }else{
+   const input=await sendPrompt(chat,'PERF_PAIR_IDLE_INTERRUPT synthetic new owner message');
+   const end=await waitFor(()=>actualEnd(chat,input.t),'owner reply while slow idle provider');
+   const raw=await events(chat.sessionId);
+   check('new owner turn finishes before noncooperative 2500ms summary; earlier native turn not cancelled',
+     end.t-slow.requestAt<2_300&&end.event.data.reason.kind==='completed'&&
+     raw.filter(e=>e.type==='user/message'&&JSON.stringify(e.data).includes('PERF_PAIR_IDLE_INTERRUPT')&&e.data.source?.kind==='user').length===1,
+     {ownerElapsedMs:ms(end.t-input.t),modelElapsedMs:ms(end.t-slow.requestAt)});
+   await sleep(2600);
+   const after=await events(chat.sessionId);
+   check('cancelled late summary produces no replacement, but original sequence remains',
+     !after.some(e=>e.type==='compaction/summary')&&after.some(e=>e.type==='compaction/end'&&e.data.error)&&
+     after.some(e=>e.type==='user/message'&&JSON.stringify(e.data).includes('PERF_PAIR_IDLE_CANCEL_0')));
+   }
+ }else if(failureOnly){
    const permanent=await openFollow(await create('dsh-go-companion'));
    for(let i=0;i<6;i++){
      const req=await sendPrompt(permanent,'PERF_PAIR_FAIL_SEED_'+i+' '+('合成旧历史，原始资料完整保留，继续处理。'.repeat(1500)));
-     await waitFor(()=>actualEnd(permanent,req.t),'large fail seed');
+     await waitFor(()=>actualEnd(permanent,req.t),'large fail seed');await sleep(300);
    }
    const req=await sendPrompt(permanent,'PERF_DIRECT 请直接读取 direct.txt 的内容后告诉我。');
    const end=await waitFor(()=>actualEnd(permanent,req.t),'native work with failed soft summary');
    const physical=requests.filter(r=>r.sessionId===permanent.sessionId&&r.requestAt>=req.t&&r.requestAt<=end.t);
    const raw=await events(permanent.sessionId);
-   check('failed soft summary attempts at most once in multi-step native turn, direct tool still completes',physical.filter(r=>r.kind==='compaction-fail').length===1&&physical.some(r=>r.kind==='direct-tool')&&physical.some(r=>r.kind==='direct-result')&&end.event.data.reason.kind==='completed'&&raw.filter(e=>e.type==='user/message'&&e.data?.source?.kind==='user'&&JSON.stringify(e.data).includes('PERF_PAIR_FAIL_SEED_')).length===6,{kinds:physical.map(r=>r.kind)});
+   check('failed soft summary attempts at most once in multi-step native turn, direct tool still completes',requests.filter(r=>r.kind==='compaction-fail').length===1&&physical.some(r=>r.kind==='direct-tool')&&physical.some(r=>r.kind==='direct-result')&&end.event.data.reason.kind==='completed'&&raw.filter(e=>e.type==='user/message'&&e.data?.source?.kind==='user'&&JSON.stringify(e.data).includes('PERF_PAIR_FAIL_SEED_')).length===6,{kinds:physical.map(r=>r.kind)});
  }else if(pressureOnly){
    async function policy(body){
      const origin=new URL(hostUrl).origin;
@@ -261,6 +294,12 @@ try{
      const short=await sendPrompt(obs,'PERF_PAIR_PRESSURE_SHORT 简单问候。');await waitFor(()=>actualEnd(obs,short.t),'short turn');
      for(let i=0;i<8;i++){
        const req=await sendPrompt(obs,longText(i));await waitFor(()=>actualEnd(obs,req.t),'long seed '+kind+i,45000);
+       if(forgetPressure&&kind==='chat'&&i===0){
+         const m=(await events(obs.sessionId)).find(e=>e.type==='user/message'&&e.data.source?.kind==='user'&&JSON.stringify(e.data).includes('SYNTH_PRESSURE_NOTE_0'));
+         assert(m?.data.id);await writeFile(join(root,'test-forget-id'),m.data.id);
+       }
+       // A genuine ratified idle gap: rapid owner input is separately tested to cancel maintenance.
+       await sleep(420);
      }
      const probe=await sendPrompt(obs,'PERF_PAIR_PRESSURE_FINAL SYNTH_PRESSURE_LATEST 请自然回答。');const end=await waitFor(()=>actualEnd(obs,probe.t),'final probe');
      const eventsAfter=await events(obs.sessionId);const all=requests.filter(r=>r.sessionId===obs.sessionId&&r.kind!=='title'),last=all.findLast(r=>r.id==='PERF_PAIR_PRESSURE_FINAL'&&r.kind==='simple');
@@ -273,6 +312,7 @@ try{
    }
    evidence.pressure=rows;
    const compactRequests=requests.filter(r=>r.kind==='compaction');
+   if(forgetPressure)check('known forgotten source omitted from native physical summaries, neighbouring notes still qualify and primary journal remains',compactRequests.length>0&&compactRequests.every(r=>!r.pressureMarkers.includes('SYNTH_PRESSURE_NOTE_0'))&&compactRequests.some(r=>r.pressureMarkers.some(x=>/^SYNTH_PRESSURE_NOTE_[1-7]$/.test(x)))&&rows.chat.rawOriginalNotes===8);
    check('native summary requests contain no stale or current private dynamic owner rules',compactRequests.length>0&&compactRequests.every(r=>r.ruleCounts.oldMessages+r.ruleCounts.oldSystem===0));
    check('native same-model long and short pressure paths retain all raw notes and latest user prompt',Object.values(rows).every(r=>r.rawOriginalNotes===8&&r.latestVisible&&r.success));
    check('Chat early soft pressure compacts via true native checkpoint, smaller final request than unmodified Work',rows.chat.summaries>=1&&rows.chat.finalMarkers.includes('SYNTH_PRESSURE_CHECKPOINT')&&rows.chat.compactionEvents>=1&&rows.work.summaries===0&&rows.chat.finalBytes<rows.work.finalBytes*.8,rows);

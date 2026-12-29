@@ -737,17 +737,26 @@ export function apply(ctx, config) {
       }
     }),'dsh-go-bridge: browser viewer');
     const workAdapter = createMuseWorkAdapter({ webCtx, museTaskRoutes });
+    // Resolve the live plugin and owner switch on every read, including
+    // after recall / immediately before preparation. Never accept a caller's
+    // namespace, or silently read a legacy viewer after permission revocation.
+    const growthMemory=(input,signal)=>{
+      if(ownerSettings.blocked('memory-search'))throw Error('owner-memory-disabled');
+      const svc=webCtx.get('zyCuratedMemory');
+      if(typeof svc?.growth!=='function')throw Error('native-memos-not-ready');
+      return svc.growth(input,signal);
+    };
     const zyLifeRoutes = createZyLifeRoutes(webCtx, {
       send,
       readBody,
       generator: createZyLifeGenerator({
         webCtx,
         officialPaths: (process.env.ZY_LIFE_OFFICIAL_PATHS??"").split(",").map(x=>x.trim()),
-        memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+        growthMemory,
       }),
       ideaGenerator: createIdeaEngine({
         webCtx,
-        memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+        growthMemory,
         personaGrowthEvidence:async()=>{
           if(!personaProfile?.snapshot()?.growth.enabled||ownerSettings.blocked('memory-search'))return [];
           return (await webCtx.get('zyCuratedMemory')?.list({limit:3}))?.entries??[];
@@ -759,7 +768,7 @@ export function apply(ctx, config) {
       },
       signalProbe: createIdeaSignalProbe({
         home: process.env.DSH_HOME?.trim() || undefined,
-        memosUrl: process.env.ZY_LIFE_MEMOS_URL?.trim() || undefined,
+        growthMemory,
       }),
       ideaCapabilities: () => defaultIdeaCapabilities({ webCtx, workAdapter }),
       workAdapter,
@@ -771,7 +780,7 @@ export function apply(ctx, config) {
       preparationSourceVerifier:async origin=>{
         const {verifyProactivePreparationSource}=await import('./zy-life/owner-memory.js');
         if(typeof verifyProactivePreparationSource!=='function')return {ok:false};
-        return verifyProactivePreparationSource({memosUrl:process.env.ZY_LIFE_MEMOS_URL?.trim()||undefined,origin,signal:AbortSignal.timeout(4000)});
+        return verifyProactivePreparationSource({growthMemory,origin,signal:AbortSignal.timeout(4000)});
       },
       preparationPolicy:()=>!ownerSettings.blocked('memory-search')&&!ownerSettings.blocked('standard-work'),
       isPreparationBusy:()=>{

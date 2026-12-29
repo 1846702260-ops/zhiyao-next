@@ -140,7 +140,7 @@ test('scheduled unchanged Feed recheck with native memory configured never invok
   // A real change opens actual semantic lookup and then the normal model
   // preparation path; this fixture deliberately has no generation model.
   state.rows[0]=row('trace-1',corrected);
-  await assert.rejects(gen(args),/prepareCall/);assert.equal(searchCount(state),1);
+  await assert.rejects(gen(args),e=>e.code==='LLM_UNAVAILABLE'&&e.zyUsage?.diagnostic?.physicalAdmission===false);assert.equal(searchCount(state),1);
 });
 
 

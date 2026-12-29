@@ -61,3 +61,132 @@
              candidateCount: ranked.length,
          });
          return safeCutoff(input, deps);
+# Native owner-scoped in-process growth projection and existing retrieval lanes.
+--- a/dist/adapters/deepseek-harness/index.js
++++ b/dist/adapters/deepseek-harness/index.js
+@@ -219,6 +219,7 @@
+         const curatedNamespace={agentKind:DEEPSEEK_HARNESS_AGENT,profileId:config.profileId};
+         const forgetApproval=createForgetApproval(ctx,core);
+         ctx.provide("zyCuratedMemory",Object.freeze({
++            growth:(input,signal)=>core.ownerGrowthRead(curatedNamespace,input,signal),
+             confirmForget:input=>forgetApproval.confirm(input),
+             forgetExact:(input,signal)=>core.forgetOwnerExact(curatedNamespace,input,signal),
+             forgetTombstones:()=>core.ownerForgetTombstones(curatedNamespace),
+--- a/dist/core/pipeline/memory-core.js
++++ b/dist/core/pipeline/memory-core.js
+@@ -23,6 +23,7 @@
+  *     minimal `{ agent, home?, config? }` input. Used by adapters.
+  */
+ import { mutateOwnerMemory as mutateNativeOwnerMemory,listOwnerSelected,ownerSelectedEvidence,editOwnerSelected,ownerForgetEvidence,forgetOwnerExact } from "./owner-memory.js";
++import { ownerGrowthRead } from "./owner-growth.js";
+ import { listOwnerDurable, editOwnerDurable } from "./owner-durable-list.js";
+ import { importMemoryBundle } from "./bundle-import.js";
+ import { randomUUID } from "node:crypto";
+@@ -4116,6 +4117,7 @@
+         getTrace,
+         updateTrace,
+         mutateOwnerMemory:(namespace,input,signal)=>{ensureLive();return mutateNativeOwnerMemory(handle,namespace,input,signal);},
++        ownerGrowthRead:(namespace,input,signal)=>{ensureLive();return ownerGrowthRead(handle,namespace,input,signal);},
+         listOwnerSelected:(namespace,input)=>{ensureLive();return listOwnerSelected(handle,namespace,input);},
+         listOwnerDurable:(namespace,input)=>{ensureLive();return listOwnerDurable(handle,namespace,input);},
+         editOwnerDurable:(namespace,input,signal)=>{ensureLive();return editOwnerDurable(handle,namespace,input,signal);},
+--- a/dist/core/retrieval/retrieve.js
++++ b/dist/core/retrieval/retrieve.js
+@@ -149,11 +149,11 @@
+     });
+     try {
+         const embeddingStats = {
+-            attempted: compiled.text.length > 0,
++            attempted: compiled.text.length > 0 && !opts.keywordOnly,
+             ok: false,
+             degraded: false,
+         };
+-        const queryVec = compiled.text
++        const queryVec = compiled.text && !opts.keywordOnly
+             ? await deps.embedder
+                 .embed(compiled.text, "query", {
+                 signal: opts.signal,
+--- /dev/null
++++ b/dist/core/pipeline/owner-growth.js
+@@ -0,0 +1,81 @@
++// In-process read projection for the configured, single native owner. No
++// bearer token, viewer port, writable handle or model-selected namespace.
++import {createHash} from "node:crypto";
++import {wrapRetrievalRepos} from "./retrieval-repos.js";
++import {toolDrivenRetrieve} from "../retrieval/retrieve.js";
++import {durableOwnerEntry} from "./owner-durable-list.js";
++import {prepareFtsMatch,extractExactIdentifiers} from "../storage/keyword.js";
++import {nativeNeedSource} from "../../adapters/deepseek-harness/provenance.js";
++const digest=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
++const validId=x=>typeof x==="string"&&/^[A-Za-z0-9._:-]{1,160}$/.test(x);
++export async function ownerGrowthRead(handle,ns,input={},signal){
++  signal?.throwIfAborted();
++  if(ns?.agentKind!=="deepseek-harness"||(typeof ns.profileId!=="string"||!ns.profileId.trim()||ns.profileId.length>160||/[\x00-\x1f\x7f]/u.test(ns.profileId)))throw Error("growth-memory-unverified");
++  const owner={ownerAgentKind:ns.agentKind,ownerProfileId:ns.profileId},t=handle.repos.traces;
++  const visible=r=>r&&r.ownerAgentKind===ns.agentKind&&r.ownerProfileId===ns.profileId&&r.share?.scope!=="hub"&&!t.isOwnerForgotten(r);
++  const scoped={agent:ns.agentKind,profile:ns.profileId};
++  if(input.op==="probe"){
++    // Compact metadata ONLY; no raw prompts, tool artifacts, model, embed,
++    // hub or semantic retrieval. Count covers deletions outside recent page.
++    const scope="owner_agent_kind=@agent AND owner_profile_id=@profile AND (share_scope IS NULL OR share_scope!='hub') AND EXISTS(SELECT 1 FROM json_each(tags_json) WHERE value='zy:src:owner')";
++    const {n}=handle.db.prepare("SELECT COUNT(*) n FROM traces WHERE "+scope).get(scoped);
++    const last=handle.db.prepare("SELECT id,ts,substr(summary,1,140) s,tags_json FROM traces WHERE "+scope+" ORDER BY ts DESC,id DESC LIMIT 12").all(scoped);
++    const forget=handle.db.prepare("SELECT count(*) n,max(created_at) at FROM zy_owner_forget WHERE owner_agent_kind=@agent AND owner_profile_id=@profile").get(scoped);
++    return {owner:ns,memoryFingerprint:digest([ns,n,last,forget]),mode:"signal",available:true,reason:null,hits:[]};
++  }
++  if(input.op==="needs"){
++    // Query the need tag before limiting, rather than loading unrelated
++    // recent Work transcripts or interpreting a newer unrelated turn as a need.
++    const ids=handle.db.prepare("SELECT id FROM traces WHERE owner_agent_kind=@agent AND owner_profile_id=@profile AND (share_scope IS NULL OR share_scope!='hub') AND EXISTS(SELECT 1 FROM json_each(tags_json) WHERE value LIKE 'zy:need:state:%') ORDER BY ts DESC,id DESC LIMIT 96").all(scoped);
++    const rows=new Map();
++    const get=id=>{if(!validId(id))return;const r=t.getById(id);if(!visible(r))return;const n=nativeNeedSource(r);if(n&&n.sourceId===id)rows.set(id,n);};
++    for(const {id} of ids)get(id);
++    for(let depth=0;depth<4;depth++){const more=[...new Set([...rows.values()].map(n=>n.relatedSourceId).filter(x=>x&&!rows.has(x)))].slice(0,10);if(!more.length)break;for(const id of more)get(id);}
++    return {owner:ns,records:[...rows.values()]};
++  }
++  if(input.op==="verify"){
++    const refs=input.refs;
++    if(!Array.isArray(refs)||refs.length>5)return {ok:false};
++    return {ok:refs.every(ref=>{
++      if(!validId(ref?.id)||typeof ref.version!=="string")return false;
++      const r=t.getById(ref.id);return visible(r)&&durableOwnerEntry(r,owner)?.version===ref.version;
++    })};
++  }
++  if(input.op!=="recall")throw Error("growth-memory-invalid-operation");
++  const query=typeof input.query==="string"?input.query.trim().slice(0,160):"",limit=Math.max(1,Math.min(5,Number(input.limit)||4));
++  if(!query)return {owner:ns,rows:[]};
++  const deps=handle.retrievalDeps();
++  const packet=await toolDrivenRetrieve({...deps,llm:null,namespace:ns,repos:wrapRetrievalRepos(handle.repos,ns)},{
++      reason:"tool_driven",agent:ns.agentKind,namespace:ns,sessionId:"zy-growth-local-read",tool:"memos_search",args:{query},ts:Date.now()},
++      {keywordOnly:true,skipLlmFilter:true,signal,deadlineAt:Date.now()+2000,limit:24});
++  signal?.throwIfAborted();
++  const rows=[];
++  for(const hit of packet.packet?.snippets??[]){
++    if(!["trace","preference","anti-pattern"].includes(hit.refKind)||!validId(hit.refId))continue;
++    const r=t.getById(hit.refId);if(!visible(r))continue;
++    const entry=durableOwnerEntry(r,owner);
++    if(!entry||r.summary.length>140||rows.some(x=>x.refId===r.id))continue;
++    rows.push({refId:r.id,refKind:"trace",scope:"durable-owner",version:entry.version,snippet:entry.text,ts:r.ts,score:hit.score??null});
++    if(rows.length===limit)break;
++  }
++  // A topic + unrelated active goal naturally fail the default all-term AND.
++  // One bounded FTS lookup over native quoted terms, with at least two
++  // terms in the verified owner excerpt. Never relax an exact identifier.
++  if(!rows.length&&!extractExactIdentifiers(query).length){
++    const phrases=prepareFtsMatch(query,{tokenizer:deps.config.ftsTokenizer})?.match(/"[^"]+"/g)??[];
++    if(phrases.length>=2){
++      const repos=wrapRetrievalRepos(handle.repos,ns),tokens=phrases.map(x=>x.slice(1,-1).toLowerCase());
++      const hits=repos.traces.searchByText(phrases.join(" OR "),24);
++      for(const hit of hits){
++        signal?.throwIfAborted();
++        const r=t.getById(hit.id);if(!visible(r))continue;
++        const e=durableOwnerEntry(r,owner);if(!e||e.text.length>140)continue;
++        const lc=e.text.toLowerCase();
++        if(tokens.filter(x=>lc.includes(x)).length<2)continue;
++        rows.push({refId:r.id,refKind:"trace",scope:"durable-owner",version:e.version,snippet:e.text,ts:r.ts,score:hit.score});
++        if(rows.length===limit)break;
++      }
++    }
++  }
++  return {owner:ns,rows};
++}

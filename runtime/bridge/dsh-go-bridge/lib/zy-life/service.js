@@ -264,6 +264,18 @@ function freshnessOf({ eventAt, publishedAt }, nowMs) {
   return { freshness: 'fresh', timeNotice: `时间 ${dateOnly(eventMs)}（约 ${Math.max(0, ageDays)} 天内）。`, eventMs };
 }
 
+// Fine-grained zero-output receipts supplement rather than replace legacy
+// result/reason. Only stable codes are exposed, not queries or model prose.
+function zeroGrowthReason(usage,legacy,stats={}) {
+  const safe=new Set(['search-budget-denied','search-scope-denied','search-provider-unavailable','search-provider-empty','no-acceptable-source','source-check-empty','no-public-query-or-source','memos-source-changed','source-no-longer-open','no-editorial-item','no-grounded-item','model-found-no-opportunity','no-owner-needs','no-eligible-evidence','owner-memory-disabled','native-memos-not-ready','budget<2','model-not-configured','invalid-json']);
+  for(const code of [usage?.reason,usage?.emptyReason])if(safe.has(code))return code;
+  if(legacy&&legacy!=='no-opportunities')return legacy;
+  if(stats.duplicate)return 'already-covered';
+  if(stats.suppressed)return 'suppressed-by-current-policy';
+  if(stats.invalid)return 'candidate-not-admissible';
+  if(stats.limited)return 'publication-limit';
+  return legacy??'no-editorial-item';
+}
 function normalizeUsage(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   try {
@@ -1368,6 +1380,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       updateGrowthRejection(doc,run.growthModel?.selection,finalUsage,finalResult,at);
       Object.assign(run, {
         status: 'done', result: finalResult, reason: finalReason,
+        zeroOutputReason:created.length+progressUpdated?null:zeroGrowthReason(finalUsage,finalReason,{duplicate:duplicates,invalid:invalidCount,suppressed:dislikedSkipped,limited:overLimit}),
         error: failure ? String(failure?.message ?? failure).slice(0, 300) : null,
         finishedAt: at, reservedUnits: run.reservedUnits, budgetUsed: finalUnits, actualUnits: finalUnits,
         produced: created.length, duplicates, invalid: invalidCount, overLimit, dislikedSkipped, filtered,
@@ -2431,6 +2444,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       updateGrowthRejection(doc,run.growthModel?.selection,finalUsage,finalResult,at);
       Object.assign(run, {
         status: 'done', result: finalResult, reason: finalReason,
+        zeroOutputReason:created.length+updatedIdeas.length?null:zeroGrowthReason(finalUsage,finalReason,{duplicate:duplicates,invalid:rejected.length,suppressed,limited:overLimit}),
         error: failure ? String(failure?.message ?? failure).slice(0, 300) : null,
         finishedAt: at, budgetUsed: finalUnits, actualUnits: finalUnits,
         produced: created.length, updated: updatedIdeas.length, duplicates, invalid: rejected.length, suppressed, overLimit,

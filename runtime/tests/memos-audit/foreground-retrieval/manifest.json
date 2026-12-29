@@ -4,6 +4,26 @@
       "path": "dist/core/retrieval/llm-filter.js",
       "beforeSha256": "e570a240f67b1f94fc85e768c2c7b2bd6fd035618bfead4f835c198519a16548",
       "afterSha256": "8a97a4498855149e12663d1b37542b849c9ebf53a900ee8dba9f4c97384cf5fe"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/index.js",
+      "beforeSha256": "a83a4295cf27c4e609d434240e5523cd1e506f31ad9c54853e992006bc77fd93",
+      "afterSha256": "fbe40bfff714378525f1da202b6a895e54bde1c4d78208977fc3a79dbdd02c7f"
+    },
+    {
+      "path": "dist/core/pipeline/memory-core.js",
+      "beforeSha256": "44a15484bfa87e66323157172c91407465d83c4af803f3030bc4d9f78091f99e",
+      "afterSha256": "37c71e3fc6daeacb11f44a7bbb93382d8bda11862f995effe475da6a7e439c8c"
+    },
+    {
+      "path": "dist/core/retrieval/retrieve.js",
+      "beforeSha256": "0760212e26d5cb54a0c88c4bc77cdd88dc29a0d3e4172109fe304c4576d94415",
+      "afterSha256": "126cfacc891f4d1bc020379797c15a26b2cf51fc119f433da429a29ce61be97f"
+    },
+    {
+      "path": "dist/core/pipeline/owner-growth.js",
+      "beforeSha256": null,
+      "afterSha256": "dd606019a9da6fdbdce5bc91951934cc80e020859238f54b567f78645b2d1f03"
     }
   ]
 }
