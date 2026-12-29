@@ -116,6 +116,9 @@ final testSignalsProvider = NotifierProvider<TestSignals, PetSignals>(
 
 /// Prefs that start as given and keep changes in memory.
 class FixedPetPrefs extends PetPrefsController {
+  @override
+  Future<void> get ready async {}
+
   FixedPetPrefs(this.initial);
 
   final PetPrefs initial;

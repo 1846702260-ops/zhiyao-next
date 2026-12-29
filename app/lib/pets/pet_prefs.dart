@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../performance/performance_state.dart';
 import 'pet_library.dart';
+import 'owner_default_pet.dart';
 import 'pet_state.dart';
 
 /// Two original packs, newest first. The old pixel Spark remains selectable;
@@ -187,12 +188,18 @@ class PetPrefsController extends Notifier<PetPrefs> {
     workPack: 'pet.work_pack',
   );
 
-  late Future<void> _loaded;
+  Future<void>? _loaded;
+  Future<void>? _ownerReady;
+  Future<void> get ready async {
+    await _loaded;
+    await _ownerReady;
+  }
+  String _preferredDefault = defaultPetId;
 
   @override
   PetPrefs build() {
     ref.listen(performanceDefaultsProvider.select((p) => p.petEnabled), (_, next) {
-      if (!state.packExplicit) state = state.copyWith(packId: next ? defaultPetId : noPetId);
+      if (!state.packExplicit) state = state.copyWith(packId: next ? _preferredDefault : noPetId);
     });
     _loaded = _load();
     return const PetPrefs(packExplicit: false);
@@ -244,7 +251,7 @@ class PetPrefsController extends Notifier<PetPrefs> {
         packId: explicit
             ? pack!
             : ref.read(performanceDefaultsProvider).petEnabled
-            ? defaultPetId
+            ? _preferredDefault
             : noPetId,
         packExplicit: explicit,
         size: size,
@@ -260,9 +267,27 @@ class PetPrefsController extends Notifier<PetPrefs> {
         chatPackOverride: chatPackOverride,
         workPackOverride: workPackOverride,
       );
+      // Keep the first page usable: asset verification/native installation
+      // runs separately and never undoes an explicit choice made meanwhile.
+      _ownerReady = _loadPrivateDefault(prefs);
     } catch (_) {
       // No preferences backend (tests): defaults.
       if (ref.mounted) state = state.copyWith(loaded: true);
+    }
+  }
+
+  Future<void> _loadPrivateDefault(SharedPreferences prefs) async {
+    final bundle = ref.read(ownerDefaultPetBundleProvider), library = ref.read(petLibraryProvider);
+    // Install both, keeping the original freely selectable. Independent
+    // markers and default precedence: 3D owner pack → original → public Spark.
+    final original = await loadOwnerDefaultPet(bundle, library, prefs);
+    final threeD = await loadOwnerDefaultPet(bundle, library, prefs,
+      assetPath: ownerDefaultPet3dAsset, markerKey: ownerDefaultPet3dInstalledKey);
+    final id = threeD ?? original;
+    if (!ref.mounted || id == null) return;
+    _preferredDefault = id;
+    if (!state.packExplicit && ref.read(performanceDefaultsProvider).petEnabled) {
+      state = state.copyWith(packId: id);
     }
   }
 
@@ -309,9 +334,9 @@ class PetPrefsController extends Notifier<PetPrefs> {
   /// (or 「不显示」) was chosen already. Without it a light phone, whose
   /// default is no pet, would turn on 「App 外显示」 with nothing to show.
   Future<void> adoptDefault() async {
-    await _loaded;
+    await ready;
     if (!ref.mounted || state.packExplicit) return;
-    await setPack(defaultPetId);
+    await setPack(_preferredDefault);
   }
 
   Future<void> setSize(PetSize v) => _save((s) => s.copyWith(size: v), (p) => p.setString(keys.size, v.name));
