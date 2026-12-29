@@ -894,7 +894,7 @@ class _BoundBrowserState extends ConsumerState<_BoundBrowserViewer> {
   Widget build(BuildContext context) {
     ref.watch(activeHostProvider);
     ref.watch(activeConnectionProvider);
-    if (retired || !current)
+    if (retired || !current) {
       return Scaffold(
         appBar: AppBar(title: Text(ht('电脑', 'Computer'))),
         body: SafeArea(
@@ -908,6 +908,7 @@ class _BoundBrowserState extends ConsumerState<_BoundBrowserViewer> {
           ),
         ),
       );
+    }
     return BrowserViewer(connection: PetHubHost(widget.client).connection, initial: widget.initial, latest: latest);
   }
 }

@@ -161,7 +161,9 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 120));
-    for (final label in ['活动', '审批', '电脑', '日程', '身份']) expect(find.text(label), findsOneWidget);
+    for (final label in ['活动', '审批', '电脑', '日程', '身份']) {
+      expect(find.text(label), findsOneWidget);
+    }
     for (var i = 0; i < 5; i++) {
       await tab(tester, i);
       expect(find.textContaining('请先连接宿主'), findsOneWidget);
