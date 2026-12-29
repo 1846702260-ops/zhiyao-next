@@ -1,7 +1,8 @@
 # Private owner-default appearance and pet
 
 The public source and public CI ship only the inert, pre-registered
-`assets/owner/default-theme.zip` and `assets/owner/default-pet.zip` placeholders. It is not an example theme.
+`assets/owner/default-theme.zip`, `assets/owner/default-pet.zip` and
+`assets/owner/default-pet-3d.zip` placeholders. It is not an example theme.
 Do not place a personal theme archive, fonts, artwork, screenshot or token
 in the public repository, Actions inputs, artifacts or logs.
 
@@ -24,25 +25,28 @@ python3 tooling/ios/inject-owner-default-theme.py \
   --source-ipa /private/unsigned.ipa \
   --theme-zip /private/owner-theme.zip \
   --pet-zip /private/owner-pet.zip \
+  --pet-3d-zip /private/owner-pet-3d.zip \
   --output-ipa /private/final-personalized.ipa \
   --source-sha256 <expected-public-build-sha256> \
   --theme-sha256 <expected-owner-theme-sha256> \
-  --pet-sha256 <expected-owner-pet-sha256>
+  --pet-sha256 <expected-owner-pet-sha256> \
+  --pet-3d-sha256 <expected-owner-pet-3d-sha256>
 ```
 
 Each ZIP and expected SHA pair is optional individually; at least one pair is
-required. A dual injection changes exactly two entries in one operation, a
-single injection exactly one. The existing theme-only CLI remains compatible
-with previously generated single-slot ready archives. The pet ZIP must pass
+required. An injection changes exactly the declared one, two or three entries
+in one operation. Both pet archives must have distinct native library IDs. The existing theme-only CLI remains compatible
+with previously generated single-slot ready archives; V2 dual-slot archives
+remain compatible, but a 3D pet requires a verified V3 source. The pet ZIP must pass
 the native PetLibrary validation in advance; the injector additionally checks
 manifest, schema/version, referenced sheet bounds, paths, CRC and SHA256.
 
-The macOS unsigned build hard-checks both exact public placeholders in
-source and staged archive, fully decodes AssetManifest.bin for both keys,
+The macOS unsigned build hard-checks all three exact public placeholders in
+source and staged archive, fully decodes AssetManifest.bin for all three keys,
 and refuses a signed main Runner. It then copies
 App.framework outside the staged Payload and removes only Flutter's generated
 ad-hoc signature, verifying unsigned status, architecture and linkage. Only
-success creates a shared version-2 readiness marker and replaces that single staged framework.
+success creates a shared version-3 readiness marker and replaces that single staged framework.
 If this optional operation fails or a developer signature is present, the
 original framework is preserved untouched and the archive logs
 `ownerThemeSlot=unavailable`: do not inject; use Settings theme/pet import instead.

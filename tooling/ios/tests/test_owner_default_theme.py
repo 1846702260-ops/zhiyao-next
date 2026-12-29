@@ -21,13 +21,20 @@ class InjectionTests(unittest.TestCase):
         self.folder = pathlib.Path(self.tmp.name)
         self.theme = self.folder / 'fixture.zip'
         self.pet = self.folder / 'pet.zip'
+        self.pet3d = self.folder / 'pet3d.zip'
         self.source = self.folder / 'source.ipa'
         self.output = self.folder / 'private.ipa'
         self.make_theme()
         with zipfile.ZipFile(self.pet,'w') as z:
             z.writestr('pack.json', json.dumps({'schema':1,'id':'test-pet','name':'Fixture','animations':{'idle':{'sheet':'sheet.png'}}}))
             z.writestr('sheet.png', b'fixture sheet; native image validation remains separate')
+        self.make_3d()
         self.make_source()
+
+    def make_3d(self, pet_id='test-pet-3d'):
+        with zipfile.ZipFile(self.pet3d,'w') as z:
+            z.writestr('pack.json', json.dumps({'schema':1,'id':pet_id,'name':'Fixture 3D','animations':{'idle':{'sheet':'sheet.png'}}}))
+            z.writestr('sheet.png', b'fixture 3D sheet; native image validation remains separate')
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -38,8 +45,11 @@ class InjectionTests(unittest.TestCase):
             if bad:
                 z.writestr(bad, 'bad')
 
-    def make_source(self, *, registered=True, signed=False, ready=True, placeholder=subject.PLACEHOLDER, pet_slot=False, pet_registered=True, pet_placeholder=subject.PET_PLACEHOLDER):
+    def make_source(self, *, registered=True, signed=False, ready=True, placeholder=subject.PLACEHOLDER, pet_slot=False, pet_registered=True, pet_placeholder=subject.PET_PLACEHOLDER, triple=False, third_registered=True, third_placeholder=subject.PET_3D_PLACEHOLDER):
         manifest = {subject.ASSET: [{'asset': subject.ASSET}]} if registered else {}
+        pet_slot = pet_slot or triple
+        if triple and third_registered:
+            manifest[subject.PET_3D_ASSET] = [{'asset': subject.PET_3D_ASSET}]
         if pet_slot and pet_registered:
             manifest[subject.PET_ASSET] = [{'asset': subject.PET_ASSET}]
         codec = subject.CODEC['encode'](manifest, bytearray())
@@ -48,12 +58,14 @@ class InjectionTests(unittest.TestCase):
             z.writestr(assets + subject.ASSET, placeholder)
             if pet_slot:
                 z.writestr(assets + subject.PET_ASSET, pet_placeholder)
+            if triple:
+                z.writestr(assets + subject.PET_3D_ASSET, third_placeholder)
             runner = zipfile.ZipInfo(root + 'Runner')
             runner.create_system = 3
             runner.external_attr = 0o100755 << 16
             z.writestr(runner, b'untouched executable fixture')
             if ready:
-                z.writestr(root + 'Frameworks/App.framework/owner-default-theme.ready', subject.DUAL_READY if pet_slot else subject.READY)
+                z.writestr(root + 'Frameworks/App.framework/owner-default-theme.ready', subject.TRIPLE_READY if triple else subject.DUAL_READY if pet_slot else subject.READY)
             if signed:
                 z.writestr(root + '_CodeSignature/CodeResources', b'signature fixture')
 
@@ -114,6 +126,40 @@ class InjectionTests(unittest.TestCase):
 
 
 
+    def test_triple_v3_and_only_3d(self):
+        self.make_source(triple=True)
+        for all_three in (False, True):
+            subject.inject(self.source, self.theme if all_three else None, self.output,
+                           subject.digest(self.source), subject.digest(self.theme) if all_three else None,
+                           pet=self.pet if all_three else None,
+                           pet_sha=subject.digest(self.pet) if all_three else None,
+                           pet_3d=self.pet3d, pet_3d_sha=subject.digest(self.pet3d))
+            with zipfile.ZipFile(self.output) as z:
+                self.assertEqual(z.read(assets + subject.PET_3D_ASSET), self.pet3d.read_bytes())
+                self.assertEqual(z.read(assets + subject.PET_ASSET),
+                                 self.pet.read_bytes() if all_three else subject.PET_PLACEHOLDER)
+                self.assertEqual(z.read(assets + subject.ASSET),
+                                 self.theme.read_bytes() if all_three else subject.PLACEHOLDER)
+            self.output.unlink()
+
+    def test_3d_requires_v3_and_all_verified_slots(self):
+        for opts in ({}, {'pet_slot':True}, {'triple':True,'third_registered':False},
+                     {'triple':True,'third_placeholder':b'private'}):
+            self.make_source(**opts)
+            with self.assertRaises(ValueError):
+                subject.inject(self.source, None, self.output, subject.digest(self.source),
+                               None, pet_3d=self.pet3d, pet_3d_sha=subject.digest(self.pet3d))
+            self.assertFalse(self.output.exists())
+        # Native aliases must not collide, even if source metadata strings differ.
+        self.make_source(triple=True)
+        self.make_3d('user-test-pet')
+        with self.assertRaises(ValueError):
+            subject.inject(self.source, None, self.output, subject.digest(self.source),
+                           None, pet=self.pet, pet_sha=subject.digest(self.pet),
+                           pet_3d=self.pet3d, pet_3d_sha=subject.digest(self.pet3d))
+        self.assertFalse(self.output.exists())
+
+
 
 class OptionalSlotTests(unittest.TestCase):
     def setUp(self):
@@ -128,6 +174,10 @@ class OptionalSlotTests(unittest.TestCase):
         self.pet_slot.write_bytes(subject.PET_PLACEHOLDER)
         self.source_pet = self.folder / 'pet-source.zip'
         self.source_pet.write_bytes(subject.PET_PLACEHOLDER)
+        self.pet_3d_slot = self.aot / 'flutter_assets' / subject.PET_3D_ASSET
+        self.pet_3d_slot.write_bytes(subject.PET_3D_PLACEHOLDER)
+        self.source_pet_3d = self.folder / 'pet-3d-source.zip'
+        self.source_pet_3d.write_bytes(subject.PET_3D_PLACEHOLDER)
         self.source = self.folder / 'source.zip'
         self.source.write_bytes(subject.PLACEHOLDER)
         (self.app / 'Runner').write_text('unsigned')
@@ -173,7 +223,7 @@ if [ "${MOCK_ARCH_FAIL:-0}" = 1 ] && grep -qx unsigned "$2"; then echo x86_64; e
         env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'], **extra)
         return subprocess.run(['bash', '-c', self.helper + '\nowner_theme_slot "$@"',
                                'fixture', str(self.app), str(self.source),
-                               str(self.bin / 'codesign'), str(self.folder), str(self.source_pet)],
+                               str(self.bin / 'codesign'), str(self.folder), str(self.source_pet), str(self.source_pet_3d)],
                               env=env, capture_output=True, text=True)
 
     def tree(self):
@@ -182,7 +232,7 @@ if [ "${MOCK_ARCH_FAIL:-0}" = 1 ] && grep -qx unsigned "$2"; then echo x86_64; e
 
     def test_success_replaces_only_framework_copy(self):
         self.assertEqual(self.run_slot().returncode, 0)
-        self.assertEqual((self.aot / 'owner-default-theme.ready').read_bytes(), subject.DUAL_READY)
+        self.assertEqual((self.aot / 'owner-default-theme.ready').read_bytes(), subject.TRIPLE_READY)
         self.assertEqual((self.aot / 'App').read_text().strip(), 'unsigned')
         self.assertFalse((self.aot / '_CodeSignature').exists())
         self.assertEqual(self.slot.read_bytes(), subject.PLACEHOLDER)
@@ -198,12 +248,12 @@ if [ "${MOCK_ARCH_FAIL:-0}" = 1 ] && grep -qx unsigned "$2"; then echo x86_64; e
         self.assertEqual(self.tree(), before)
 
     def test_bad_placeholder_or_signed_runner_hard_fails(self):
-        for path in (self.source, self.slot, self.source_pet, self.pet_slot):
+        for path in (self.source, self.slot, self.source_pet, self.pet_slot, self.source_pet_3d, self.pet_3d_slot):
             path.write_bytes(b'private-data')
             before = self.tree()
             self.assertEqual(self.run_slot().returncode, 2)
             self.assertEqual(self.tree(), before)
-            path.write_bytes(subject.PET_PLACEHOLDER if path in (self.source_pet,self.pet_slot) else subject.PLACEHOLDER)
+            path.write_bytes(subject.PET_3D_PLACEHOLDER if path in (self.source_pet_3d,self.pet_3d_slot) else subject.PET_PLACEHOLDER if path in (self.source_pet,self.pet_slot) else subject.PLACEHOLDER)
         (self.app / 'Runner').write_text('developer')
         before = self.tree()
         self.assertEqual(self.run_slot().returncode, 2)
