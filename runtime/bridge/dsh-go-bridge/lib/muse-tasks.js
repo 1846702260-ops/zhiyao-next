@@ -19,7 +19,7 @@ import {normalizePreparation,samePreparation,nativePreparationOrigin,createPrepa
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
 import {selectAnalysis,applyApprovedSelection,routeAllowsSelection,canonicalDispatchSelection,dispatchRoute,resolveDispatchSelection} from './companion/control-model.js';
-import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS,appendNativeAdmissionRecord,TASK_ADMISSION_EVENT} from './companion/control-review.js';
+import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS,appendNativeAdmissionRecord,TASK_ADMISSION_EVENT,appendNativeReceiptRecord,RECEIPT_EVENT_TYPE} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {bindRecoveryAuthorization,nativeFailureProof,ownerProof,alternativeSelections,recoveryRequestId} from './companion/control-recovery.js';
 import { homedir } from 'node:os';
@@ -2022,6 +2022,63 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return false;
   }
 
+  // A model-reviewed result already has its natural assistant message. Its
+  // immutable native present references must outlive the bounded task index
+  // as well. Use the existing original Chat receipt type (model mode), not a
+  // second text bubble or attachment store. Publish only after exact actual
+  // assistant review evidence, with a durable, idempotent read-back.
+  const manifestInflight=new Set();
+  const needsManifest=r=>r?.review==='delivered'&&r.reviewMode==='model'&&
+    r.executionEvidence?.deliverables?.length>0&&Number.isSafeInteger(r.deliverableReplySeq)&&
+    typeof r.deliveredMessageId==='string'&&!Number.isSafeInteger(r.deliveryManifestSeq);
+  async function publishDeliveryManifest(row){
+    if(!needsManifest(row)||manifestInflight.has(row.key))return false;
+    manifestInflight.add(row.key);
+    try{
+      const agent=webCtx.get('agents')?.get(row.chat.sessionId);
+      if(!agent||webCtx.get('agentPresets')?.presetForSession(agent.session)!=='dsh-go-companion')return false;
+      const sessions=webCtx.get('sessions');
+      if(typeof sessions?.flush!=='function')return false;
+      const proof=await readNativeHistoryWindow(row.chat.sessionId,row.deliverableReplySeq);
+      const reply=proof.events.find(e=>e.seq===row.deliverableReplySeq&&e.type==='assistant/message'&&e.data?.message?.id===row.deliveredMessageId);
+      if(!reply||!proof.integrity)return false;
+      const candidates=proof.events.filter(e=>e.type===RECEIPT_EVENT_TYPE&&e.data?.taskId===row.taskId);
+      const exact=candidates.find(e=>e.data?.reviewMode==='model'&&e.data?.reviewId==='rcpt-'+row.taskId&&
+        e.data?.requestId===row.requestId&&e.data?.originChatMessageId===row.originChatMessageId&&
+        e.data?.resultRef?.workSessionId===row.work.sessionId&&e.data?.deliverableReplySeq===row.deliverableReplySeq&&
+        e.data?.deliveredMessageId===row.deliveredMessageId);
+      if(candidates.length&&!exact)return false; // unknown/conflicting native record
+      const persist=async seq=>index.mutate(doc=>{
+        const t=doc.tasks.find(r=>r.key===row.key);
+        if(!needsManifest(t)||t.deliveredMessageId!==row.deliveredMessageId)return false;
+        t.deliveryManifestSeq=seq;bumpStateSeq(t);return true;
+      });
+      if(exact)return await sessions.flush(agent.session)===true&&await persist(exact.seq);
+      if(!proof.complete&&!(Number.isSafeInteger(proof.earliest)&&proof.earliest<=row.deliverableReplySeq&&proof.cursor>=row.deliverableReplySeq))return false;
+      const admitted=await index.mutate(doc=>{
+        const t=doc.tasks.find(r=>r.key===row.key);
+        if(!needsManifest(t)||t.deliveredMessageId!==row.deliveredMessageId)return false;
+        // A failed write can be retried only after the complete preceding
+        // native log range proved the exact receipt is absent.
+        t.deliveryManifestAnchorSeq=row.deliverableReplySeq;return true;
+      });
+      if(!admitted)return false;
+      const e=row.executionEvidence;
+      const seq=await appendNativeReceiptRecord(webCtx,agent.session,{
+        v:1,kind:'task-receipt',reviewId:'rcpt-'+row.taskId,reviewMode:'model',
+        taskId:row.taskId,requestId:row.requestId,chatSessionId:row.chat.sessionId,
+        originChatMessageId:row.originChatMessageId,state:'completed',verified:false,
+        summary:'',message:'原生交付文件引用；自然结果已另行回报。',reportText:null,
+        nativeTurn:e.turn,nativeEndSeq:e.endSeq,deliverables:e.deliverables,
+        deliverableReplySeq:row.deliverableReplySeq,deliveredMessageId:row.deliveredMessageId,
+        resultRef:{kind:'receipt',workSessionId:row.work.sessionId,link:'dsh-work://session/'+row.work.sessionId,receiptSeq:null},
+        originStateSeq:row.stateSeq??0,at:new Date().toISOString(),
+      });
+      if(await sessions.flush(agent.session)!==true)return false;
+      return await persist(seq);
+    }catch{return false;}finally{manifestInflight.delete(row.key);}
+  }
+
   /** Reconcile positive native proof before considering retries. A model
    * admission persists pending before followup; after a crash it may have been
    * queued, recorded, delivered, or lost. Never blindly spend another model
@@ -2031,6 +2088,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const rows=(await index.byChatSession(chatSessionId)).filter(r=>r&&(r.research||r.standardWork)&&['pending','queued','unconfirmed','delivered'].includes(r.review));
     // The common Chat path has no outstanding review: avoid history I/O at
     // every new turn merely because older delivered rows are retained.
+    for(const row of rows.filter(needsManifest))await publishDeliveryManifest(row);
     if(!rows.some(r=>r.review!=='delivered'))return {checked:0,delivered:0,readmitted:0};
     let proof={events:[],cursor:null,earliest:null,complete:false};
     try {proof=await readReviewEvents(chatSessionId,rows);}catch{/* positive/absence evidence unavailable */}
@@ -2054,7 +2112,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           if(t.executionEvidence?.deliverables?.length)t.deliverableReplySeq=assistantAfter.seq;
           t.reportSeq=assistantAfter.seq;bumpStateSeq(t);return true;
         });
-        if(changed)summary.delivered++;
+        if(changed){summary.delivered++;const current=await index.byId(row.taskId);if(needsManifest(current))await publishDeliveryManifest(current);}
         continue;
       }
       // Only the native turn's terminal proof can retire a notice already
@@ -2127,7 +2185,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const rows=await scopedRows();
       if(!rows.length)return {checked:retried,reconciled};
       await reconcileRecoveryAttempts(rows);
-      const chatIds = [...new Set(rows.filter((r) => r && (r.research || r.standardWork) && ['pending', 'queued', 'unconfirmed'].includes(r.review)).map((r) => r.chat?.sessionId).filter(Boolean))];
+      const chatIds = [...new Set(rows.filter((r) => r && (r.research || r.standardWork) && (['pending', 'queued', 'unconfirmed'].includes(r.review)||needsManifest(r))).map((r) => r.chat?.sessionId).filter(Boolean))];
       for (const cid of chatIds) {
         try {
           const r = await reconcileChatReviews(cid);
