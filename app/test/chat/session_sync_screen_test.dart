@@ -12,6 +12,7 @@ import 'package:dsh_app/state/plugins_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/widgets/permission_pill.dart' show StripRiskChip;
 import 'package:dsh_app/ui/common/session_sync_hint.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -226,6 +227,60 @@ void main() {
       expect(find.text('synthetic late action error'), findsNothing);
       expect(tester.widget<Composer>(find.byType(Composer)).sessionReady, isFalse);
       expect(_writes(h), isEmpty);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await _close(tester, h);
+    }
+  });
+
+  testWidgets('running Work revoke disables automatic native answers; next approval needs explicit owner action', (tester) async {
+    final h = await _start(tester, runtime: _RuntimeSpy());
+    final receipts = <Map<String, Object?>>[];
+    h.host.handlers[r'$events/result'] = (args) {
+      receipts.add(args);
+      return {'ok': true};
+    };
+    Future<void> ask(String id) async {
+      await tester.runAsync(() async {
+        h.host.sockets.last.event({
+          'type': 'waterfall',
+          'event': 'approval/request',
+          'eventId': id,
+          'agentId': 'S',
+          'request': {'toolName': 'bash', 'callId': 'call-$id', 'reason': 'synthetic approval $id'},
+        });
+      });
+    }
+    try {
+      await ask('before-revoke');
+      await _pumpUntil(tester, () => h.state.openApproval?.eventId == 'before-revoke' &&
+          find.text('本对话都允许').hitTestable().evaluate().isNotEmpty);
+      await tester.tap(find.text('本对话都允许'));
+      await _pumpUntil(tester, () => find.byKey(const ValueKey('risk-confirm')).hitTestable().evaluate().isNotEmpty);
+      await tester.tap(find.byKey(const ValueKey('risk-confirm')));
+      await _pumpUntil(tester, () => h.state.autoApprove && receipts.length == 1);
+      expect(receipts.single['eventId'], 'before-revoke');
+      expect(receipts.single['outcome'], {'kind': 'result', 'value': 'allowed-once'});
+      await pumpFrames(tester);
+      final revoke = find.byType(StripRiskChip);
+      expect(revoke.hitTestable(), findsOneWidget);
+      await tester.tap(revoke);
+      await pumpFrames(tester);
+      expect(h.state.autoApprove, isFalse);
+      expect(revoke, findsNothing);
+      await ask('after-revoke');
+      await _pumpUntil(tester, () => h.state.openApproval?.eventId == 'after-revoke' &&
+          find.text('允许本次').hitTestable().evaluate().isNotEmpty);
+      // The original host protocol has not received a second decision, even
+      // though the native turn is still running and the same connection lives.
+      expect(h.state.running, isTrue);
+      expect(receipts.map((e) => e['eventId']), ['before-revoke']);
+      expect(find.text('允许本次').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('允许本次'));
+      await _pumpUntil(tester, () => receipts.length == 2);
+      expect(receipts.last['eventId'], 'after-revoke');
+      expect(receipts.last['outcome'], {'kind': 'result', 'value': 'allowed-once'});
+      expect(h.state.autoApprove, isFalse);
       expect(tester.takeException(), isNull);
     } finally {
       await _close(tester, h);

@@ -2145,12 +2145,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final notice = syncPhase == SessionSyncPhase.none && error == null && sessionId != null ? chat?.notice : null;
     // A phone on its side typing: the header and the dock step aside.
     final typing = ChatChrome.typingOf(context);
-    // 「自动允许中」/「完全权限」 ride on the bar right above the composer, not a
-    // row of their own: beside the activity strip while a reply generates, at
-    // the start of the capsule row otherwise. Their own row only where neither
-    // shows (read only; a phone on its side typing folds both away).
+    // The current Work activity strip is in the header. While running,
+    // keep the live auto-approval revoke control beside that visible strip,
+    // never in a bottom dock that can legitimately have zero height. Idle
+    // sessions retain the original composer capsule. No approval path changes.
     final running = chat?.running ?? false;
-    final pillsBesideStrip = sessionId != null && running && !typing;
+    final pillsBesideStrip = sessionId != null && chat?.activity != null && running && !typing;
     final pillsInCapsules = !readOnly && !running && !typing;
     final composerPills = _composerPills(
       sessionId,
@@ -2158,6 +2158,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       generate: readOnly ? null : generate,
       risk: !pillsBesideStrip,
     );
+    final activityRisk = pillsBesideStrip
+        ? _stripRisk(sessionId, autoApprove: chat?.autoApprove ?? false)
+        : null;
     Widget backdrop(Widget child) {
       final framed = widget.backdrop ? WallpaperBackdrop(child: child) : child;
       return _toTop == null ? framed : PrimaryScrollController(controller: _toTop, child: framed);
@@ -2362,12 +2365,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: BackdropGroup(
-                          child: ActivityStripSlot(
-                            key: ValueKey(sessionId),
-                            sessionId: sessionId,
-                            safeTitle: chat!.activity,
-                            onTap: () => _openRunningTrajectory(sessionId),
-                            todoProgress: ref.watch(dockFoldedProvider),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: ActivityStripSlot(
+                                  key: ValueKey(sessionId),
+                                  sessionId: sessionId,
+                                  safeTitle: chat!.activity,
+                                  onTap: () => _openRunningTrajectory(sessionId),
+                                  todoProgress: ref.watch(dockFoldedProvider),
+                                ),
+                              ),
+                              if (activityRisk != null) ...[
+                                const SizedBox(width: DockStackMetrics.accessoryGap),
+                                Padding(padding: const EdgeInsets.only(bottom: 6), child: activityRisk),
+                              ],
+                            ],
                           ),
                         ),
                       ),
@@ -2527,9 +2540,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           if (!readOnly)
                             ComposerStripSlot(sessionId: sessionId, visible: !running, hideMemory: true),
                         ],
-                        accessory: pillsBesideStrip
-                            ? _stripRisk(sessionId, autoApprove: chat?.autoApprove ?? false)
-                            : null,
                       ),
                     ),
                   ),

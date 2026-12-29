@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui show ImageByteFormat;
 import 'dart:ui' show SemanticsAction;
 
 import 'package:dsh_app/l10n/l10n.dart';
@@ -21,6 +22,7 @@ import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/empty_actions.dart';
 import 'package:dsh_app/ui/chat/empty_state.dart';
 import 'package:dsh_app/ui/chat/widgets/activity_strip.dart';
+import 'package:dsh_app/ui/common/session_sync_hint.dart';
 import 'package:dsh_app/ui/chat/widgets/attachments.dart';
 import 'package:dsh_app/ui/chat/dock/dock_stack.dart' show DockStackMetrics;
 import 'package:dsh_app/ui/chat/widgets/auto_approve_pill.dart';
@@ -29,6 +31,7 @@ import 'package:dsh_app/ui/shell/sessions_drawer.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -154,7 +157,7 @@ void main() {
     expect(chat.allowed.last(), isFalse);
   });
 
-  testWidgets('a lost stream is announced as disconnected', (tester) async {
+  testWidgets('a lost session stream is announced separately from the host link and offers retry', (tester) async {
     await pumpScreen(
       tester,
       ChatHarness(
@@ -162,11 +165,14 @@ void main() {
         states: {'s1': const ChatState(loading: false, streamLost: true, error: '对话同步中断')},
       ),
     );
-    expect(find.text('连接已断开'), findsOneWidget);
-    expect(find.text('对话同步中断'), findsOneWidget);
+    expect(find.byType(SessionSyncHint), findsOneWidget);
+    expect(find.text(appL10n.stateChatSyncInterrupted), findsOneWidget);
+    expect(find.text(appL10n.stateChatSyncRetry).hitTestable(), findsOneWidget);
+    expect(tester.widget<ChatHeader>(find.byType(ChatHeader)).status.label, '连接已断开');
   });
 
   testWidgets('header and drawer recover the same remote host independently of chat sync', (tester) async {
+    final semantics = tester.ensureSemantics();
     final changes = StreamController<HostLinkStatus>.broadcast(sync: true);
     addTearDown(changes.close);
     final harness = ChatHarness(
@@ -197,7 +203,8 @@ void main() {
     ChatHeader header() => tester.widget<ChatHeader>(headerFinder);
     void expectLinkLabel(String label) {
       expect(header().status.label, label);
-      expect(find.descendant(of: find.byType(IdentityBar), matching: find.text(label)), findsOneWidget);
+      expect(find.bySemanticsLabel(appL10n.shellCurrentHostLabel('Workstation', label)), findsOneWidget);
+      expect(find.byKey(const ValueKey('identity-host-details')).hitTestable(), findsOneWidget);
     }
 
     changes.add(const HostLinkStatus(HostLinkPhase.connected, path: RelayPath.p2p));
@@ -207,7 +214,7 @@ void main() {
     changes.add(const HostLinkStatus(HostLinkPhase.reconnecting, path: RelayPath.p2p));
     await pumpFrames(tester);
     expectLinkLabel(appL10n.remoteReconnecting);
-    expect(find.text(RelayPath.p2p.label), findsNothing);
+    expect(find.bySemanticsLabel(appL10n.shellCurrentHostLabel('Workstation', RelayPath.p2p.label)), findsNothing);
 
     final chat = harness.controllers['s1']!;
     chat.emit(chat.state.copyWith(streamLost: true));
@@ -216,7 +223,7 @@ void main() {
     expectLinkLabel(appL10n.remoteConnected);
     expect(header().sessionStatus?.label, appL10n.stateChatSyncInterrupted);
     expect(
-      find.descendant(of: headerFinder, matching: find.text(' · ${appL10n.stateChatSyncInterrupted}')),
+      find.descendant(of: headerFinder, matching: find.text(appL10n.stateChatSyncInterrupted)),
       findsOneWidget,
     );
 
@@ -224,11 +231,16 @@ void main() {
     await pumpFrames(tester);
     expectLinkLabel(appL10n.remoteConnected);
     expect(header().sessionStatus?.label, appL10n.stateChatSynchronizing);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.descendant(of: headerFinder, matching: find.text(appL10n.stateChatSynchronizing)), findsOneWidget);
 
     chat.emit(chat.state.copyWith(syncing: false));
     await pumpFrames(tester);
     expectLinkLabel(appL10n.remoteConnected);
     expect(header().sessionStatus, isNull);
+    expect(find.text(appL10n.stateChatSynchronizing), findsNothing);
+    expect(find.text(appL10n.stateChatSyncInterrupted), findsNothing);
+    semantics.dispose();
   });
 
   testWidgets('local startup has its own header and empty-state copy', (tester) async {
@@ -236,7 +248,7 @@ void main() {
     final harness = ChatHarness(connected: false, runtime: _StartingRuntime.new);
     await tester.pumpWidget(testApp(const ChatScreen(), overrides: [...harness.overrides]));
     await pumpFrames(tester);
-    expect(find.text('正在启动'), findsOneWidget);
+    expect(tester.widget<ChatHeader>(find.byType(ChatHeader)).status.label, '正在启动');
     expect(find.text('正在启动引擎…'), findsOneWidget);
     expect(find.text('未连接'), findsNothing);
   });
@@ -483,6 +495,8 @@ void main() {
     expect(chip.height, strip.height);
     expect(chip.left - strip.right, DockStackMetrics.accessoryGap);
     expect(chip.right, moreOrLessEquals(composer.right, epsilon: 0.01));
+    expect(chip.bottom, lessThan(composer.top));
+    expect(find.byType(StripRiskChip).hitTestable(), findsOneWidget);
     // Its words first, then only its icons; read out whole all along.
     expect(find.text('自动允许中'), findsOneWidget);
     await tester.pump(StripRiskChip.wordsFor);
@@ -493,17 +507,62 @@ void main() {
     final activity = tester.getSemantics(find.byType(ActivityStrip)).getSemanticsData();
     expect(activity.hasAction(SemanticsAction.tap), isTrue);
     // One tap turns it off.
+    expect(find.byType(StripRiskChip).hitTestable(), findsOneWidget);
     await tester.tap(find.byType(StripRiskChip));
     await pumpFrames(tester, 4);
     expect(harness.controllers['s1']!.autoApproveToggles, [false]);
+    expect(harness.controllers['s1']!.state.autoApprove, isFalse);
+    expect(find.byType(StripRiskChip), findsNothing);
     semantics.dispose();
+  });
+
+  testWidgets('running revoke is visible, hit-testable and independent of the bottom dock at 320dp', (tester) async {
+    usePhoneView(tester);
+    tester.view.physicalSize = const Size(640, 1400);
+    final harness = ChatHarness(
+      session: 's1',
+      states: {'s1': const ChatState(running: true, autoApprove: true, loading: false)},
+    );
+    final key = GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(
+      key: key,
+      child: testApp(const ChatScreen(), brightness: Brightness.dark, overrides: harness.overrides),
+    ));
+    await pumpFrames(tester);
+    final chipFinder = find.byType(StripRiskChip);
+    expect(chipFinder.hitTestable(), findsOneWidget);
+    expect(tester.getRect(chipFinder).bottom, lessThan(tester.getRect(find.byType(Composer)).top));
+    final directory = Platform.environment['A1_JOINT_SCREEN_DIR'];
+    Future<void> capture(String name) async {
+      if (directory == null) return;
+      await tester.runAsync(() async {
+        final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final image = await boundary.toImage(pixelRatio: 2);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        File('$directory/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+    await capture('work-auto-approve-running-320-dark');
+    // The icon must remain usable after the timed text-to-icon transition.
+    await tester.pump(StripRiskChip.wordsFor);
+    await pumpFrames(tester);
+    expect(chipFinder.hitTestable(), findsOneWidget);
+    await tester.tap(chipFinder);
+    await pumpFrames(tester);
+    expect(harness.controllers['s1']!.autoApproveToggles, [false]);
+    expect(harness.controllers['s1']!.state.autoApprove, isFalse);
+    expect(chipFinder, findsNothing);
+    await capture('work-auto-approve-revoked-320-dark');
+    expect(tester.takeException(), isNull);
   });
 
   group('new chat', () {
     testWidgets('greets and fills the composer from a suggestion', (tester) async {
       await pumpScreen(tester, ChatHarness());
       expect(find.text('早上好'), findsOneWidget);
-      expect(find.text('新对话'), findsOneWidget);
+      expect(tester.widget<ChatHeader>(find.byType(ChatHeader)).title, '新对话');
+      expect(tester.widget<ChatEmptyState>(find.byType(ChatEmptyState)).connected, isTrue);
 
       await tester.tap(find.text(defaultSuggestions.first.label));
       await tester.pump();
@@ -579,8 +638,10 @@ void main() {
     testWidgets('approval card answers through the controller', (tester) async {
       final harness = ChatHarness(session: 's1', states: {'s1': conversationState()});
       await pumpScreen(tester, harness);
-      expect(find.text('修复登录重复提交'), findsOneWidget);
-      expect(find.descendant(of: find.byType(ChatHeader), matching: find.text('等你确认')), findsOneWidget);
+      final header = tester.widget<ChatHeader>(find.byType(ChatHeader));
+      expect(header.title, '修复登录重复提交');
+      expect(header.status.label, '等你确认');
+      expect(find.text('等待确认'), findsWidgets);
       expect(find.text('允许运行这条命令？'), findsOneWidget);
 
       await tester.tap(find.text('允许本次'));
@@ -621,7 +682,8 @@ void main() {
       expect(find.text('自动允许中'), findsOneWidget);
 
       // One tap on the pill turns it off.
-      await tester.tap(find.text('自动允许中'));
+      expect(find.byType(StripRiskChip).hitTestable(), findsOneWidget);
+      await tester.tap(find.byType(StripRiskChip));
       await pumpFrames(tester, 4);
       expect(chat.autoApproveToggles, [true, false]);
       expect(find.text('自动允许中'), findsNothing);
@@ -667,7 +729,8 @@ void main() {
       expect(find.text('自动允许中'), findsOneWidget);
       // Nothing is waiting on the person any more.
       expect(find.descendant(of: find.byType(ChatHeader), matching: find.text('等你确认')), findsNothing);
-      expect(find.text('生成中'), findsOneWidget);
+      expect(find.text('正在回复'), findsOneWidget);
+      expect(find.byType(StripRiskChip).hitTestable(), findsOneWidget);
     });
 
     testWidgets('sandbox refusal reads as a neutral authorisation step', (tester) async {
@@ -851,7 +914,7 @@ void main() {
         },
       );
       await pumpScreen(tester, harness);
-      expect(find.text(transcript.title!), findsOneWidget);
+      expect(tester.widget<ChatHeader>(find.byType(ChatHeader)).title, transcript.title);
       expect(find.text('echo hi'), findsOneWidget);
     });
   });

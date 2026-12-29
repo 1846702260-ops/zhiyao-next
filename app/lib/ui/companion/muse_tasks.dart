@@ -746,7 +746,7 @@ Future<List<MuseTask>> listOwnerMuseTasks(DshClient client) async {
   return [
     for (final item in data['tasks'] as List)
       if (item is Map)
-        _task(Map<String, dynamic>.from(item))
+        decodeMuseTask(Map<String, dynamic>.from(item))
       else
         throw const FormatException('invalid owner task'),
   ].where((task) => seen.add(task.taskId)).toList(growable: false);
