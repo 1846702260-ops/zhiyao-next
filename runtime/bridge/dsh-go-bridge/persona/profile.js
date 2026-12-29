@@ -21,7 +21,7 @@ function cleanText(x,max,{trim=true}={}){
 function avatar(x){
   if(x===null)return null;
   if(!plain(x)||Object.keys(x).some(k=>!['kind','id'].includes(k))||
-    !(x.kind==='builtin'&&x.id==='spark'||x.kind==='pet'&&typeof x.id==='string'&&/^user-[a-zA-Z0-9_-]{1,100}$/.test(x.id)))fail('invalid_avatar');
+    !(x.kind==='builtin'&&['spark','spark-3d'].includes(x.id)||x.kind==='pet'&&typeof x.id==='string'&&/^user-[a-zA-Z0-9_-]{1,100}$/.test(x.id)))fail('invalid_avatar');
   return {kind:x.kind,id:x.id};
 }
 function verifiedImport(source,soul){

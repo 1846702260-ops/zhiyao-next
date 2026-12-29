@@ -2367,3 +2367,17 @@ test('Feed/Ideas/Goals pagination is stable across front insertion, deletion and
   assert.deepEqual(empty.items, []);
   assert.equal(empty.nextCursor, null);
 });
+
+test('manual goal lost-result intent stays idempotent and missing recorded goal is not silently recreated', async () => {
+  const store=createZyStore({home:tmp(),owner:'owner'});
+  const life=createZyLife({store});
+  const input={title:'Synthetic durable intent',requestId:'synthetic-durable-goal-intent'};
+  const replies=await Promise.all([life.createGoal(input),life.createGoal(input)]);
+  assert.equal(replies[0].goal.id,replies[1].goal.id);
+  assert.equal((await life.listGoals()).items.length,1);
+  await assert.rejects(()=>life.createGoal({...input,title:'Other payload'}),e=>e.code==='zy/idempotency-conflict');
+  assert.equal((await createZyLife({store}).createGoal(input)).goal.id,replies[0].goal.id);
+  await store.mutate(d=>{d.goals=[];});
+  await assert.rejects(()=>createZyLife({store}).createGoal(input),e=>e.code==='zy/idempotency-result-missing');
+  assert.equal((await life.listGoals()).items.length,0);
+});

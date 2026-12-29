@@ -52,3 +52,10 @@ test('growth source must be current verified native evidence; low risk revocable
  assert.equal(rejected.growth.traits.length,0);
  assert.equal(rejected.growth.proposals.find(x=>x.id===applied.proposal.id).status,'rejected');
 });
+
+test('both original and new builtin pet references remain owner-selected',t=>{
+ const {p}=fixture(t);assert.equal(p.snapshot().avatarRef,null);
+ let v=p.update({action:'profile.save',expectedRevision:0,avatarRef:{kind:'builtin',id:'spark'}});assert.equal(v.avatarRef.id,'spark');
+ v=p.update({action:'profile.save',expectedRevision:v.revision,avatarRef:{kind:'builtin',id:'spark-3d'}});assert.equal(v.avatarRef.id,'spark-3d');
+ assert.throws(()=>p.update({action:'profile.save',expectedRevision:v.revision,avatarRef:{kind:'builtin',id:'unknown'}}),/invalid_avatar/);
+});

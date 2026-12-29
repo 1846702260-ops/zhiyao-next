@@ -657,3 +657,15 @@ test('backup manifest marks opaque binary files as unscanned instead of claiming
   const summary = await backupSummary({ dshHome: home, memos: fakeMemos({ traces: [] }), config: {} });
   assert.equal(summary.data.categories.find((category) => category.id === 'sessions').note.includes('opaque-binary'), true);
 });
+
+test('ordinary config backup restores exact owner main Chat and immutable persona revisions without credentials',async t=>{
+  const {createHash}=await import('node:crypto');const home=await fixtureHome();t.after(()=>rmSync(home,{recursive:true,force:true}));
+  const identity={'dsh-go/owner-main-chat.json':JSON.stringify({v:1,scopeId:'7a0dc770-cbf2-46c1-9ced-49e75c303e4f',revision:1,sessionId:'session-synthetic-old',updatedAt:'2026-12-29T10:00:00Z',pending:null})+'\n','zy-owner-policy.json':JSON.stringify({revision:1,rules:'Only the synthetic owner may make decisions.'}),'zy-persona-profile/profile.json':JSON.stringify({revision:1,soulMarkdown:'Synthetic personality',avatarRef:null})};
+  const previous=JSON.stringify({revision:0,soulMarkdown:'Synthetic earlier identity'}),sha=createHash('sha256').update(previous).digest('hex');identity[`zy-persona-profile/versions/0-${sha}.json`]=previous;
+  for(const [rel,bytes] of Object.entries(identity)){const target=path.join(home,rel);await mkdir(path.dirname(target),{recursive:true});await writeFile(target,bytes);}
+  const ctx={dshHome:home,config:{}},created=await createBackup(ctx,{kinds:['config']});const dir=path.join(backupRoot(home),created.id);const manifest=JSON.parse(readFileSync(path.join(dir,'manifest.json'),'utf8'));
+  const restored=await restoreIsolated(ctx,created.id);assert.equal(restored.ok,true);
+  for(const [rel,bytes] of Object.entries(identity)){const row=manifest.files.find(f=>f.path===`files/config/${rel}`);assert.ok(row?.ownerIdentity);assert.equal(row.redacted,false);assert.equal(readFileSync(path.join(restored.dshHome,rel),'utf8'),bytes);}
+  assert.ok(!manifest.files.some(f=>f.path.includes('credentials')||f.path.includes('launch.env')));
+  await writeFile(path.join(home,'zy-persona-profile/profile.json'),JSON.stringify({revision:2,soulMarkdown:'Bearer sk-testSENSITIVE12345678'}));await assert.rejects(()=>createBackup(ctx,{kinds:['config']}),e=>e.code==='identity-redaction-conflict');
+});

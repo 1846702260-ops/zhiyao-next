@@ -9,7 +9,7 @@
 //   3) optionally reflects on the first results and issues follow-up queries/checks;
 //   4) reads a bounded number of public pages and composes feed items from retrieved sources.
 // Every step is recorded in `usage.trace`; every model call contributes to token usage.
-import {admitGrowthModelCall} from './model-adapter.js';
+import {callGrowthModel} from './model-adapter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { terms } from '../companion/search-relevance.js';
 import { publicSearch } from '../companion/public-search.js';
@@ -366,39 +366,9 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
     }
   }
 
-  async function callModel({ selection, system, input, maxTokens = 1600, signal, modelState }) {
-    const llm = webCtx?.get?.('llm');
-    if (!llm || typeof llm.prepareCall !== 'function') throw new Error('宿主 LLM 运行时或 prepareCall 不可用');
-    // Reasoning and structured output share a completion window on some providers.
+  async function callModel({ selection, system, input, maxTokens = 1600, signal, modelState, stage }) {
     const headroom=({low:512,medium:1280,high:2048})[selection.reasoningEffort]??0;
-    const config = { provider: selection.provider, model: selection.model, maxTokens:Math.min(8192,maxTokens+headroom), ...(selection.reasoningEffort ? {reasoningEffort:selection.reasoningEffort} : {}) };
-    let usage = null;
-    let finish = null;
-    let text = '';
-    try {
-      const call = await llm.prepareCall(config, signal);
-      const callId=randomUUID();
-      await admitGrowthModelCall(webCtx,selection,callId);
-      modelState.calls += 1;
-      const message = { id: callId, role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
-      for await (const chunk of call.stream({ ...call.config, system: system + (webCtx?.get?.('zyOwnerPolicy')?.context?.() ?? ''), messages: [message] })) {
-        signal.throwIfAborted();
-        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
-        else if (chunk.type === 'usage' && chunk.usage) usage = chunk.usage;
-        else if (chunk.type === 'finish') finish = chunk.reason;
-      }
-    } catch (error) {
-      const aborted = Boolean(signal.aborted || error?.name === 'AbortError');
-      if (!error?.zyUsage) error.zyUsage = modelState.snapshot({ failed: true, finishKind: finish?.kind ?? null, ...(aborted ? { aborted: true } : {}) });
-      throw error;
-    }
-    modelState.record(usage);
-    if (finish && finish.kind && finish.kind !== 'stop' && finish.kind !== 'max-tokens') {
-      const err = new Error(`模型调用未正常结束（${finish.failure?.code ?? finish.kind}）`);
-      err.zyUsage = modelState.snapshot({ failed: true, finishKind: finish?.kind ?? null });
-      throw err;
-    }
-    return { text, usage, finishKind: finish?.kind ?? null };
+    return callGrowthModel({webCtx,selection,system,input,maxTokens:Math.min(8192,maxTokens+headroom),signal,state:modelState,stage});
   }
 
   const generator = async ({ instruction, previousDiscovery, researchBudget={}, previousEvents=[], existingKeys = [], existingTitles = [], goals = [], feedback = { liked: [], disliked: [] }, sources = [], recentContext = [], contextAvailable = false, memoriesQuery = null, modelSelection = null, maxItems = 5, budgetUnits, trigger = 'manual', nowIso, signal: externalSignal = null } = {}) => {
@@ -554,7 +524,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       };
       if (signal.aborted) throw abortError('plan');
       const planStarted = Date.now();
-      const planRes = await callModel({ selection, system: PLAN_SYSTEM, input: planInput, maxTokens: 1400, signal, modelState });
+      const planRes = await callModel({ selection, system: PLAN_SYSTEM, input: planInput, maxTokens: 1400, signal, modelState, stage: 'feed.plan' });
       const planObj = parseJsonObject(planRes.text);
       if (!planObj) {
         const err = new Error('模型未返回可解析的检索计划');
@@ -669,7 +639,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         };
         const refineStarted = Date.now();
         if (signal.aborted) throw abortError('refine');
-        const refineRes = await callModel({ selection, system: REFINE_SYSTEM, input: { instruction: cleanInstruction, recentContext: safeContext, recentContextAvailable: contextAvailable === true && safeContext.length > 0, ...digest }, maxTokens: 1200, signal, modelState });
+        const refineRes = await callModel({ selection, system: REFINE_SYSTEM, input: { instruction: cleanInstruction, recentContext: safeContext, recentContextAvailable: contextAvailable === true && safeContext.length > 0, ...digest }, maxTokens: 1200, signal, modelState, stage: 'feed.refine' });
         const refineObj = parseJsonObject(refineRes.text);
         if (Array.isArray(refineObj?.readIds)) {
           for (const id of refineObj.readIds.slice(0,MAX_READS)) {
@@ -762,7 +732,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       };
       if (signal.aborted) throw abortError('read/compose');
       const composeStarted = Date.now();
-      const composeRes = await callModel({ selection, system: GENERATOR_SYSTEM, input: composeInput, maxTokens: 3200+Math.min(5,maxItems)*800, signal, modelState });
+      const composeRes = await callModel({ selection, system: GENERATOR_SYSTEM, input: composeInput, maxTokens: 3200+Math.min(5,maxItems)*800, signal, modelState, stage: 'feed.compose' });
       const parsed = parseJsonArray(composeRes.text);
       if (!parsed) {
         const err = new Error('模型未返回可解析的动态 JSON 数组');

@@ -8,7 +8,7 @@
 //    outcomes deterministically, and decides scheduling due-ness / fairness inputs.
 // It never dispatches Work itself and never grants permissions. All side effects and
 // persistence stay in service.js through the existing native Work adapter.
-import {admitGrowthModelCall} from './model-adapter.js';
+import {callGrowthModel} from './model-adapter.js';
 import { randomUUID } from 'node:crypto';
 import { normalizeIdeaTargetUrls } from './idea-engine.js';
 import { DEFAULT_GOAL_LIMITS, normalizeGoalLimits, goalRiskHints, goalRequiresOwnerApproval, authorizeGoalTargets } from './goal-policy.js';
@@ -639,36 +639,10 @@ export function nextAutonomyEvaluateAt(goals = []) {
  * (never the host default). Tests can inject `callModel`.
  */
 export function createGoalPlanner({ webCtx, callModel = null, now = Date.now } = {}) {
-  async function hostCallModel({ selection, system, input, maxTokens = 1600, signal, state }) {
-    if (typeof callModel === 'function') {
-      return callModel({ selection, system, input, maxTokens, signal, state });
-    }
-    const llm = webCtx?.get?.('llm');
-    if (!llm || typeof llm.prepareCall !== 'function') throw new Error('宿主 LLM 运行时或 prepareCall 不可用');
-    const headroom = ({ low: 512, medium: 1280, high: 2048 })[selection.reasoningEffort] ?? 0;
-    const config = {
-      provider: selection.provider, model: selection.model,
-      maxTokens: Math.min(4096, maxTokens + headroom),
-      ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
-    };
-    const call = await llm.prepareCall(config, signal);
-    const callId=randomUUID();
-    await admitGrowthModelCall(webCtx,selection,callId);
-    state.calls += 1;
-    const message = { id: callId, role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
-    let text = '';
-    for await (const chunk of call.stream({ ...call.config, system, messages: [message] })) {
-      signal?.throwIfAborted?.();
-      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
-      else if (chunk.type === 'usage' && chunk.usage) {
-        for (const key of ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens']) {
-          if (typeof chunk.usage[key] === 'number') state[key] += chunk.usage[key];
-        }
-      } else if (chunk.type === 'finish' && chunk.reason?.kind && chunk.reason.kind !== 'stop' && chunk.reason.kind !== 'max-tokens') {
-        throw new Error(`模型调用未正常结束（${chunk.reason.failure?.code ?? chunk.reason.kind}）`);
-      }
-    }
-    return text;
+  async function hostCallModel({ selection, system, input, maxTokens = 1600, signal, state, stage }) {
+    if(typeof callModel==='function')return callModel({selection,system,input,maxTokens,signal,state});
+    const headroom=({low:512,medium:1280,high:2048})[selection.reasoningEffort]??0;
+    return (await callGrowthModel({webCtx,selection,system,input,maxTokens:Math.min(4096,maxTokens+headroom),signal,state,stage,includeOwnerRules:false})).text;
   }
 
   return {
@@ -681,7 +655,7 @@ export function createGoalPlanner({ webCtx, callModel = null, now = Date.now } =
       }
       const state = { calls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 };
       const startedAt = now();
-      const text = await hostCallModel({ selection, system: GOAL_PLANNER_SYSTEM, input: payload, maxTokens, signal, state });
+      const text = await hostCallModel({ selection, system: GOAL_PLANNER_SYSTEM, input: payload, maxTokens, signal, state, stage: 'goals.plan' });
       const parsed = parseGoalPlannerOutput(text);
       const usage = {
         provider: selection.provider, model: selection.model, calls: state.calls,
@@ -701,7 +675,7 @@ export function createGoalPlanner({ webCtx, callModel = null, now = Date.now } =
       }
       const state = { calls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 };
       const startedAt = now();
-      const text = await hostCallModel({ selection, system: GOAL_VERIFIER_SYSTEM, input: payload, maxTokens, signal, state });
+      const text = await hostCallModel({ selection, system: GOAL_VERIFIER_SYSTEM, input: payload, maxTokens, signal, state, stage: 'goals.verify' });
       const parsed = parseGoalPlannerOutput(text);
       const usage = {
         provider: selection.provider, model: selection.model, calls: state.calls,

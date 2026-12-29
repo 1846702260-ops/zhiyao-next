@@ -7,7 +7,7 @@
 // permissions, never writes MemOS facts, and never invents evidence: every
 // returned proposal must cite refs supplied by the service, which validates them
 // deterministically (see validateIdeaProposals).
-import {admitGrowthModelCall} from './model-adapter.js';
+import {callGrowthModel} from './model-adapter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { redactSensitive, loadRecentChatContext } from './chat-context.js';
 import { probeOwnerMemory, recallOwnerMemory, readOwnerNeeds } from './owner-memory.js';
@@ -558,33 +558,8 @@ function parseProposals(text) {
  */
 export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = Date.now, warn = () => {}, callModel = null, personaGrowthEvidence = null } = {}) {
   async function hostCallModel({ selection, system, input, maxTokens = 2400, signal, state }) {
-    const llm = webCtx?.get?.('llm');
-    if (!llm || typeof llm.prepareCall !== 'function') throw new Error('宿主 LLM 运行时或 prepareCall 不可用');
-    const headroom = ({ low: 512, medium: 1280, high: 2048 })[selection.reasoningEffort] ?? 0;
-    const config = {
-      provider: selection.provider, model: selection.model,
-      maxTokens: Math.min(8192, maxTokens + headroom),
-      ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
-    };
-    const call = await llm.prepareCall(config, signal);
-    const callId=randomUUID();
-    await admitGrowthModelCall(webCtx,selection,callId);
-    state.calls += 1;
-    const message = { id: callId, role: 'user', content: [{ type: 'text', text: typeof input === 'string' ? input : JSON.stringify(input) }] };
-    let text = '';
-    for await (const chunk of call.stream({ ...call.config, system: system + (webCtx?.get?.('zyOwnerPolicy')?.context?.() ?? ''), messages: [message] })) {
-      signal?.throwIfAborted?.();
-      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
-      else if (chunk.type === 'usage' && chunk.usage) {
-        const u = chunk.usage;
-        for (const key of ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens']) {
-          if (typeof u[key] === 'number') state[key] += u[key];
-        }
-      } else if (chunk.type === 'finish' && chunk.reason?.kind && chunk.reason.kind !== 'stop' && chunk.reason.kind !== 'max-tokens') {
-        throw new Error(`模型调用未正常结束（${chunk.reason.failure?.code ?? chunk.reason.kind}）`);
-      }
-    }
-    return text;
+    const headroom=({low:512,medium:1280,high:2048})[selection.reasoningEffort]??0;
+    return (await callGrowthModel({webCtx,selection,system,input,maxTokens:Math.min(8192,maxTokens+headroom),signal,state,stage:'ideas.compose'})).text;
   }
 
   const engine = async (input) => {

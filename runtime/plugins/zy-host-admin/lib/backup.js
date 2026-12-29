@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, lstat, statfs, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import os from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -124,6 +124,24 @@ async function configSources(dshHome) {
     const info = await stat(homePatch);
     if (info.isFile()) sources.push({ source: 'cordis.patch.yml', full: homePatch, rel: 'cordis.patch.yml', size: info.size });
   } catch { /* optional */ }
+  // The owner-only main Chat pointer and persona revisions are configuration,
+  // not a new memory database. Preserve exact bytes so archived SHA-based
+  // version names and stable host identity survive a restore. Only allowlist
+  // regular files; never follow symlinks or include credentials/other state.
+  const identityPaths=['dsh-go/owner-main-chat.json','zy-owner-policy.json','zy-persona-profile/profile.json'];
+  try{
+    const versions=join(dshHome,'zy-persona-profile','versions'),rootStat=await lstat(versions),profileDirStat=await lstat(join(dshHome,'zy-persona-profile'));
+    if(rootStat.isDirectory()&&!rootStat.isSymbolicLink()&&profileDirStat.isDirectory()&&!profileDirStat.isSymbolicLink()){
+      for(const name of await readdir(versions,{withFileTypes:true}))if(name.isFile()&&/^\d+-[a-f0-9]{64}\.json$/.test(name.name))identityPaths.push(`zy-persona-profile/versions/${name.name}`);
+    }
+  }catch(e){if(e?.code!=='ENOENT')throw e;}
+  for(const rel of identityPaths){
+    const full=safeJoin(dshHome,rel);
+    try{
+      const info=await lstat(full),parent=await lstat(dirname(full));
+      if(info.isFile()&&!info.isSymbolicLink()&&parent.isDirectory()&&!parent.isSymbolicLink())sources.push({source:rel,rel,full,size:info.size,mtimeMs:info.mtimeMs,identity:true});
+    }catch(e){if(e?.code!=='ENOENT')throw e;}
+  }
   return sources;
 }
 
@@ -282,7 +300,7 @@ export function backupSummary(ctx) {
       };
     }
     const categories = [
-      { id: 'config', title: '宿主配置（脱敏白名单）', kind: 'host', exists: configFiles.length > 0, files: configFiles.length, bytes: configBytes, note: '仅 profiles/*/{package.json,cordis.patch.yml,cordis.yml} 与首页 cordis.patch.yml；文本内容按密钥模式尽力脱敏；排除 .credentials.yaml、launch.env、MemOS 凭据。' },
+      { id: 'config', title: '宿主配置（脱敏白名单）', kind: 'host', exists: configFiles.length > 0, files: configFiles.length, bytes: configBytes, note: 'profiles配置与首页配置、主人主Chat指针、人格当前/明确归档版本与主人规则；身份档案精确校验，若发现需脱敏敏感值则拒绝不一致备份。排除凭据；恢复聊天历史须同时选择会话。' },
       { id: 'sessions', title: '宿主任务/会话（尽力脱敏）', kind: 'host', ...(await directorySummary(join(ctx.dshHome, 'sessions'))), note: '文本会话内容按密钥模式尽力脱敏后写入；二进制文件原样保留并标记 opaque-binary（未扫描，不保证脱敏）。' },
       { id: 'zy-life', title: '成长数据（脱敏）', kind: 'host', ...(await directorySummary(join(ctx.dshHome, 'zy-life'))), note: '仅当前宿主数据，不含其他主体记忆。' },
       { id: 'memory', title: 'MemOS 当前主体记忆（原生分页导出）', kind: 'memos', available: memosState.available, files: null, bytes: dbInfo?.bytes ?? null, scope: subject.ok ? { agentKind: subject.agentKind, profileId: subject.profileId } : null, note: memosState.available ? '按当前可信主体分页导出轨迹（不导出全宿主其他主体）；写入备份前按文本模式尽力脱敏。' : `不可用：${memosState.reason}` },
@@ -349,7 +367,7 @@ export async function createBackup(ctx, input = {}) {
   // 2. Snapshot host file metadata and enforce limits BEFORE writing anything.
   const hostFiles = [];
   if (kinds.includes('config')) {
-    for (const source of await configSources(ctx.dshHome)) hostFiles.push({ kind: 'config', rel: source.rel, full: source.full, size: source.size });
+    for (const source of await configSources(ctx.dshHome)) hostFiles.push({ kind: 'config', rel: source.rel, full: source.full, size: source.size, identity:source.identity===true, mtimeMs:source.mtimeMs });
   }
   for (const kind of ['sessions', 'zy-life']) {
     if (!kinds.includes(kind)) continue;
@@ -403,9 +421,21 @@ export async function createBackup(ctx, input = {}) {
       const destRel = `files/${file.kind}/${file.rel}`;
       const dest = safeJoin(staging, destRel);
       const result = await copyRedacted(file.full, dest, { mode: 0o600, signal, maxBytes: MAX_BYTES - total.bytes });
-      track({ path: destRel, kind: file.kind, bytes: result.bytes, sha256: result.sha256, sourceBytes: result.sourceBytes, scan: result.scan, redacted: result.redacted });
+      if(file.identity){
+        const original=await hashFile(file.full,signal);
+        // Identity snapshots must be both private and restorable. Never
+        // silently alter a persona/archive or export a detected raw secret.
+        if(original.sha256!==result.sha256||original.size!==result.bytes)throw new BackupError(409,'identity-redaction-conflict','人格或主聊天配置含需脱敏值，不能生成不可恢复的身份备份；请主人检查。',true);
+        const archive=/^zy-persona-profile\/versions\/\d+-([a-f0-9]{64})\.json$/.exec(file.rel);if(archive&&archive[1]!==original.sha256)throw new BackupError(409,'identity-archive-mismatch','人格历史版本校验失败，未生成备份。',true);
+      }
+      track({ path: destRel, kind: file.kind, bytes: result.bytes, sha256: result.sha256, sourceBytes: result.sourceBytes, scan: result.scan, redacted: file.identity?false:result.redacted,...(file.identity?{ownerIdentity:true}: {}) });
     }
 
+    if(kinds.includes('config')){
+      const before=hostFiles.filter(f=>f.identity).map(f=>`${f.rel}:${f.size}:${f.mtimeMs}`).sort();
+      const after=(await configSources(ctx.dshHome)).filter(f=>f.identity).map(f=>`${f.rel}:${f.size}:${f.mtimeMs}`).sort();
+      if(JSON.stringify(before)!==JSON.stringify(after))throw new BackupError(409,'identity-snapshot-changed','主人资料或主聊天绑定在备份期间改变，请重新备份。',true);
+    }
     if (kinds.includes('memory')) {
       throwIfAborted(signal);
       const rawPath = safeJoin(staging, '.raw-memory-export.json');
