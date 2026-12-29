@@ -43,7 +43,7 @@ Map<String, Object?> state(
   'height': mode == 'desktop' ? 768 : 840,
   'manual': manual,
   'domain': 'example.com',
-  'previewAvailable': phase == 'agent' && !manual,
+  'previewAvailable': const {'agent', 'waiting_user'}.contains(phase),
 };
 Map<String, Object?> item(String id, {String mode = 'desktop', String phase = 'agent', bool manual = false}) => {
   'taskId': id,
@@ -92,7 +92,7 @@ class Fixture {
         // The native DSH HTTP wrapper actually gzips these JSON GETs. Prove
         // both the capped directory and cancellable JPEG envelope decode it.
         if (req.method == 'GET' && req.uri.path.startsWith('/dsh-go/v1/browser/')) {
-          req.response.headers.set(HttpHeaders.contentEncodingHeader,'gzip');
+          req.response.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
           req.response.add(gzip.encode(utf8.encode(jsonEncode(body))));
         } else {
           req.response.write(jsonEncode(body));
@@ -153,9 +153,7 @@ class Fixture {
       created = true;
       if (lostAck) {
         lostAck = false;
-        return send({
-          'error': 'ack-lost',
-        }, 503);
+        return send({'error': 'ack-lost'}, 503);
       }
       expect(requests.first['requestId'], body['requestId']);
       return send(item('manual-1', mode: 'mobile', phase: 'starting', manual: true), 201);
@@ -360,6 +358,38 @@ void main() {
     final hidden = fixture.previews;
     await t.pump(const Duration(seconds: 5));
     expect(fixture.previews, hidden);
+    await closeFixture(t, fixture, host, client);
+  });
+
+  testWidgets('safe manual public waiting preview clears immediately on takeover', (t) async {
+    usePhoneView(t);
+    final fixture = Fixture();
+    final (host, connection, client) = await setup(t, fixture);
+    final browser = ValueNotifier(BrowserState.parse(state('work-1', phase: 'waiting_user', manual: true), 'work-1')!);
+    addTearDown(browser.dispose);
+    await t.pumpWidget(
+      testApp(
+        Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 180,
+              child: ValueListenableBuilder<BrowserState>(
+                valueListenable: browser,
+                builder: (_, b, _) => BrowserPreview(connection: connection, browser: b, current: true),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await waitUntil(t, hasDecodedFrame, label: 'native-approved manual public preview');
+    final count = fixture.previews;
+    expect(count, 1);
+    browser.value = BrowserState.parse(state('work-1', phase: 'human', manual: true, epoch: 3, seq: 7), 'work-1')!;
+    await t.pump();
+    expect(find.byType(Image), findsNothing);
+    await t.pump(const Duration(seconds: 5));
+    expect(fixture.previews, count);
     await closeFixture(t, fixture, host, client);
   });
 

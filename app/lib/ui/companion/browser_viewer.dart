@@ -40,6 +40,7 @@ class BrowserState {
   });
   final bool readOnly, manual, previewAvailable;
   final String? mode, requestedMode, modeAuthority, actionLabel, domain;
+
   /// An automatic host/agent decision is not a choice pinned by the owner.
   String? get ownerMode => (modeAuthority == 'default' || modeAuthority == 'agent') ? 'auto' : requestedMode;
   final int? width, height;
@@ -125,7 +126,9 @@ class BrowserState {
       manual: raw['manual'] == true,
       mode: w != null && h != null ? effective : null,
       requestedMode: requested,
-      modeAuthority: ['default', 'agent', 'owner'].contains(raw['modeAuthority']) ? raw['modeAuthority'] as String : null,
+      modeAuthority: ['default', 'agent', 'owner'].contains(raw['modeAuthority'])
+          ? raw['modeAuthority'] as String
+          : null,
       width: w,
       height: h,
       domain: domain,
@@ -759,31 +762,36 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
                           ColoredBox(
                             color: Theme.of(context).scaffoldBackgroundColor,
                             child: Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (error == null && (view.active || view.opening))
-                                      const SizedBox.square(
-                                        dimension: 22,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
+                              // A landscape/keyboard viewport can be shorter
+                              // than the error and retry controls. Keep them
+                              // reachable rather than overflowing the canvas.
+                              child: SingleChildScrollView(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (error == null && (view.active || view.opening))
+                                        const SizedBox.square(
+                                          dimension: 22,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        error ??
+                                            (view.active && !ready
+                                                ? tr('等待真实画面', 'Waiting for live frame')
+                                                : translatedState),
+                                        key: const ValueKey('browser-screen-status'),
+                                        textAlign: TextAlign.center,
                                       ),
-                                    const SizedBox(height: 10),
-                                    Text(
-                                      error ??
-                                          (view.active && !ready
-                                              ? tr('等待真实画面', 'Waiting for live frame')
-                                              : translatedState),
-                                      key: const ValueKey('browser-screen-status'),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    if (error != null && view.active)
-                                      TextButton(
-                                        onPressed: () => _refresh(reconnect: true),
-                                        child: Text(tr('重新连接', 'Reconnect')),
-                                      ),
-                                  ],
+                                      if (error != null && view.active)
+                                        TextButton(
+                                          onPressed: () => _refresh(reconnect: true),
+                                          child: Text(tr('重新连接', 'Reconnect')),
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),

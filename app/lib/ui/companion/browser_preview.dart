@@ -133,9 +133,8 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
       _foreground &&
       browserTrustedConnection(widget.connection) &&
       widget.browser.previewAvailable &&
-      !widget.browser.manual &&
-      !widget.browser.opening &&
-      widget.browser.state == 'agent' &&
+      !widget.browser.readOnly &&
+      const {'agent', 'waiting_user'}.contains(widget.browser.state) &&
       widget.browser.supportsModes;
 
   @override
