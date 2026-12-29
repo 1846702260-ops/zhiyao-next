@@ -43,7 +43,8 @@ import 'chat_card.dart';
 /// 点一行:图片 / Markdown / 文本在 App 里预览,其余交给手机上的应用打开;
 /// ⋯ 或长按:打开、用其他应用打开、分享、存到「下载」、复制路径。
 class ArtifactCard extends StatefulWidget {
-  const ArtifactCard({super.key, required this.sessionId, required this.group});
+  const ArtifactCard({super.key, required this.sessionId, required this.group, this.scoped = false});
+  final bool scoped;
 
   final String sessionId;
   final TurnArtifacts group;
@@ -70,7 +71,7 @@ class _ArtifactCardState extends State<ArtifactCard> {
         : l10n.chatGeneratedFiles(files.length);
 
     ArtifactTile tile(Artifact file) =>
-        ArtifactTile(key: ValueKey(file.path), sessionId: widget.sessionId, artifact: file.withImageSnapshot());
+        ArtifactTile(key: ValueKey(file.path), sessionId: widget.sessionId, artifact: file.withImageSnapshot(), scoped: widget.scoped);
 
     return ChatCard(
       icon: widget.group.delivered ? AppIcons.artifacts : AppIcons.generating,
@@ -111,7 +112,8 @@ enum _Busy { fetching, opening, saving }
 /// 动作的进度和结果写在说明那一行:成功的提示停 5 秒后恢复(官方同款),
 /// 失败的留到下一次尝试。
 class ArtifactTile extends ConsumerStatefulWidget {
-  const ArtifactTile({super.key, required this.sessionId, required this.artifact, this.dense = false});
+  const ArtifactTile({super.key, required this.sessionId, required this.artifact, this.dense = false, this.scoped = false});
+  final bool scoped;
 
   final String sessionId;
   final Artifact artifact;
@@ -209,10 +211,39 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
   void _tap() {
     final files = ref.read(artifactFilesProvider);
     if (artifactPreviewable(_artifact, officeToPdf: files.canConvertOffice)) {
-      unawaited(openPreview(context, ArtifactPreviewPage(sessionId: widget.sessionId, artifact: _artifact)));
+      if (widget.scoped) {
+        unawaited(_scopedPreview(files));
+      } else {
+        unawaited(openPreview(context, ArtifactPreviewPage(sessionId: widget.sessionId, artifact: _artifact)));
+      }
     } else {
       _open();
     }
+  }
+
+  Future<void> _scopedPreview(ArtifactFiles files) async {
+    final connection = files.connection;
+    if (connection == null) return;
+    final artifact = _artifact, session = widget.sessionId;
+    final generation = connection.client.mux.generation;
+    await _run(_Busy.opening, (current) async {
+      if (!identical(current.connection, connection)) throw const ArtifactError('offline');
+      // A delegated present proof must describe the actual file we fetch.
+      // Normal native presentation remains a live preview.
+      if (artifact.presentedBytes != null || artifact.presentedSha256 != null) {
+        await current.materialize(session, artifact, onProgress: _onProgress);
+      }
+      if (!mounted || !identical(ref.read(artifactFilesProvider).connection,connection) ||
+          !identical(connection.client.mux.generation,generation)) return null;
+      await openPreview(context, Consumer(builder: (ctx, reader, _) {
+        final selected = reader.watch(artifactFilesProvider).connection;
+        if (!identical(selected, connection) || !identical(connection.client.mux.generation, generation)) {
+          return Scaffold(appBar: AppBar(), body: const Center(child: Text('连接已切换，请回到原会话重新打开该文件。')));
+        }
+        return ArtifactPreviewPage(sessionId: session, artifact: artifact);
+      }));
+      return null;
+    });
   }
 
   Future<void> _menu() async {
@@ -358,7 +389,7 @@ class ArtifactThumb extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final image = artifact.kind == ArtifactKind.image
+    final image = artifact.kind == ArtifactKind.image && artifact.presentedBytes == null
         ? artifact.snapshotImage
               ? ref.watch(turnArtifactThumbnailProvider((sessionId, artifact.path, artifact.turn))).value
               : ref.watch(artifactThumbnailProvider((sessionId, artifact.path))).value

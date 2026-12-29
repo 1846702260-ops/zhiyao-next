@@ -15,6 +15,52 @@ import '../../state/models_state.dart';
 import '../../state/sessions_state.dart';
 import '../chat/model_sheet.dart';
 
+// Explicit owner effort selection pins manual mode, rather than letting an
+// earlier auto switch silently override that choice. Preserve every other
+// owner-policy field through its existing revision CAS.
+Future<void> pinMuseManualEffort(
+  DshClient? client,
+  ModelSelection? selection,
+  bool Function() current,
+) async {
+  if (selection?.reasoningEffort == null || client == null || !client.canReachDshGo) return;
+  final c = client.connection;
+  if (!['127.0.0.1','::1'].contains(c.baseUri.host) &&
+      (c.baseUri.scheme != 'https' || !c.hasCookie)) {
+    throw StateError('owner policy scope');
+  }
+  const route = '/dsh-go/v1/owner-policy';
+  for (var attempt=0; attempt<2; attempt++) {
+    if (!current()) throw StateError('owner scope changed');
+    final response = await c.get(route, timeout: const Duration(seconds:10));
+    if (!current()) throw StateError('owner scope changed');
+    if (response.statusCode == 404 || response.statusCode == 501) return; // legacy host
+    if (response.statusCode != 200) throw StateError('owner policy read failed');
+    final data = jsonDecode(utf8.decode(response.body));
+    if (data is! Map) throw const FormatException('owner policy');
+    if (!data.containsKey('chatAutoReasoning')) return; // legacy host
+    if (data['chatAutoReasoning'] == false) return;
+    if (data['chatAutoReasoning'] != true || data['revision'] is! int ||
+        data['mode'] is! String || data['rules'] is! String ||
+        data['disabled'] is! List || data['sites'] is! List) {
+      throw const FormatException('owner policy');
+    }
+    final saved = await c.postJson(route, {
+      for (final key in ['revision','mode','rules','disabled','sites']) key:data[key],
+      'chatAutoReasoning':false,
+    }, timeout: const Duration(seconds:10));
+    if (!current()) throw StateError('owner scope changed');
+    if (saved.statusCode == 409) continue;
+    if (saved.statusCode != 200) throw StateError('manual effort pin failed');
+    final readback = await c.get(route, timeout: const Duration(seconds:10));
+    if (!current() || readback.statusCode != 200) throw StateError('manual effort not confirmed');
+    final finalPolicy = jsonDecode(utf8.decode(readback.body));
+    if (finalPolicy is Map && finalPolicy['chatAutoReasoning'] == false) return;
+    throw StateError('manual effort not confirmed');
+  }
+  throw StateError('owner policy conflict');
+}
+
 String museModelHostKey(HostRef host) => jsonEncode([host.kind.name, host.id]);
 
 String _modelKey(ModelSelection selection) => jsonEncode(selection.toJson());
@@ -149,6 +195,13 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
       _failed = false;
     });
     try {
+      final client = ref.read(activeConnectionProvider).asData?.value?.client;
+      bool current() => mounted &&
+        museModelHostKey(ref.read(activeHostProvider)) == host &&
+        identical(scope,ref.read(modelSelectionScopeProvider)) &&
+        identical(client,ref.read(activeConnectionProvider).asData?.value?.client);
+      await pinMuseManualEffort(client,selection,current);
+      if (!current()) throw StateError('owner scope changed');
       await saveMuseModelPreference(host, selection);
       if (mounted) ref.invalidate(museModelPreferenceProvider(host));
     } on Object {
@@ -170,6 +223,12 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
     final explicit = preference.value;
     final effective = explicit ?? museModelDefault(catalog, work);
     final name = effective == null ? null : modelShortName(effective, catalog);
+    final effort = effective?.reasoningEffort;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final effortHint = effort == null ? '' : '\n' +
+      (effort == 'off' || effort == 'none' || effort == 'disabled'
+        ? (zh ? '已选择关闭请求，实际关闭由供应商协议决定' : 'Off requested; actual effect depends on provider')
+        : (zh ? '所选请求档：$effort（以实际模型请求为准）' : 'Selected request effort: $effort'));
     return ListTile(
       key: const ValueKey('muse-chat-model'),
       leading: const Icon(Icons.auto_awesome_outlined),
@@ -178,10 +237,10 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
         _failed || preference.hasError
             ? l.commonSaveFailedRetry
             : explicit != null
-            ? name!
+            ? '${name!}$effortHint'
             : name == null
             ? l.commonDefault
-            : '${l.commonDefault} · $name',
+            : '${l.commonDefault} · $name$effortHint',
       ),
       trailing: _saving || preference.isLoading
           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
@@ -225,6 +284,13 @@ class _MuseChatModelPillState extends ConsumerState<MuseChatModelPill> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
+      final client = ref.read(activeConnectionProvider).asData?.value?.client;
+      bool current() => mounted &&
+        museModelHostKey(ref.read(activeHostProvider)) == host &&
+        identical(scope,ref.read(modelSelectionScopeProvider)) &&
+        identical(client,ref.read(activeConnectionProvider).asData?.value?.client);
+      await pinMuseManualEffort(client,selection,current);
+      if (!current()) throw StateError('owner scope changed');
       await saveMuseModelPreference(host, selection);
       if (mounted) ref.invalidate(museModelPreferenceProvider(host));
     } on Object {

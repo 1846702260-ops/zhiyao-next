@@ -85,6 +85,7 @@ class MarkdownBody extends StatefulWidget {
     this.secondary = false,
     this.repairBareViews = false,
     this.replyTypography = false,
+    this.passive = false,
   });
 
   final String text;
@@ -107,6 +108,9 @@ class MarkdownBody extends StatefulWidget {
 
   /// 助手回复正文:当主题包声明启用阅读字体/行高时应用阅读排版。
   final bool replyTypography;
+  /// Conversational assistant text: format, but do not instantiate model
+  /// authored apps, embedded media, or workspace reads from plaintext links.
+  final bool passive;
 
   /// 表格单列最宽多少;更长的单元格在列内换行,而不是把整表拉得很长。
   static const _maxColumnWidth = 260.0;
@@ -710,13 +714,13 @@ class _MarkdownBodyState extends State<MarkdownBody> {
     final modeChanged =
         oldWidget.streaming != widget.streaming ||
         oldWidget.reveal != widget.reveal ||
-        oldWidget.repairBareViews != widget.repairBareViews;
+        oldWidget.repairBareViews != widget.repairBareViews || oldWidget.passive != widget.passive;
     if (modeChanged) _preparation = null;
     if (oldWidget.text != widget.text || modeChanged) {
       _source = _prepare();
     }
     _blocked = _blocked || _wantsBlocks();
-    if (oldWidget.reveal != widget.reveal) {
+    if (oldWidget.reveal != widget.reveal || oldWidget.passive != widget.passive) {
       _built.clear();
       _blocks.clear();
     }
@@ -740,14 +744,26 @@ class _MarkdownBodyState extends State<MarkdownBody> {
       charactersPerSecond: MarkdownBody._revealPace,
       revealFadeSeconds: MarkdownBody._revealFade,
       inlinePatterns: patterns,
-      onLinkTap: (url, title) => MarkdownBody._onLinkTap(context, url, title),
-      codeBuilder: MarkdownBody._codeBuilder,
+      onLinkTap: (url, title) {
+        if (!widget.passive) return MarkdownBody._onLinkTap(context, url, title);
+        final uri = MarkdownBody.linkToOpen(url);
+        if (context.mounted && uri != null &&
+            const {'http','https'}.contains(uri.scheme) && uri.userInfo.isEmpty) {
+          unawaited(openConfirmedLink(context, uri));
+        }
+      },
+      codeBuilder: (ctx, name, code, closed) => widget.passive &&
+          const {'dsh-ui', 'dsh-app'}.contains(name.trim().split(RegExp(r'\s+')).first)
+        ? Text(code, style: AppType.chatBody(ctx))
+        : MarkdownBody._codeBuilder(ctx, name, code, closed),
       inlineCodeBuilder: MarkdownBody._inlineCodeBuilder,
       checkboxBuilder: MarkdownBody._checkboxBuilder,
       headingBuilder: MarkdownBody._headingBuilder,
       inlineLatexBuilder: MarkdownMath.inline,
       blockLatexBuilder: MarkdownMath.block,
-      imageBuilder: markdownImageBuilder,
+      imageBuilder: widget.passive
+        ? (ctx, url, width, height) => const Text('🖼')
+        : markdownImageBuilder,
       orderedListBuilder: MarkdownLists.ordered,
       unOrderedListBuilder: MarkdownLists.unordered,
     );

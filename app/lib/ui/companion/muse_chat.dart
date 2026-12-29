@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:io' show Platform;
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -36,6 +37,10 @@ import '../features/schedules_page.dart';
 import '../pets/pet_stage.dart';
 import '../pets/pet_perch.dart';
 import '../../state/attachments.dart';
+import '../../state/artifacts.dart';
+import '../chat/widgets/artifact_card.dart';
+import 'muse_deliverables.dart';
+import 'muse_admission.dart';
 import '../chat/widgets/attachments.dart';
 import '../speech/voice_call_page.dart';
 import 'muse_plus.dart';
@@ -50,6 +55,7 @@ import 'muse_models.dart';
 import 'muse_progress.dart';
 import 'muse_tasks.dart';
 import 'muse_browser_inline.dart';
+import 'browser_viewer.dart' show BrowserState;
 import 'surface_link.dart';
 import 'muse_receipt_projection.dart';
 import 'muse_read_receipt.dart';
@@ -75,8 +81,10 @@ class _QueuedSend {
     this.feed,
     this.requestId,
     this.ownerScope,
+    this.steerStartSeq,
   });
   final String? requestId, ownerScope;
+  final int? steerStartSeq;
   final HostConnection? connection;
   _QueuedSend asDraft() => _QueuedSend(
     raw: raw,
@@ -88,12 +96,12 @@ class _QueuedSend {
     connection: null,
     feed: feed,
     requestId: requestId,
-    ownerScope: ownerScope,
+    ownerScope: ownerScope, steerStartSeq: steerStartSeq,
   );
   _QueuedSend rebound(HostConnection next, String currentScope) => _QueuedSend(
     raw: raw, drafts: drafts, hostKey: hostKey, chatId: chatId,
     connection: next, generation: next.client.mux.generation, scope: currentScope,
-    feed: feed, requestId: requestId, ownerScope: ownerScope,
+    feed: feed, requestId: requestId, ownerScope: ownerScope, steerStartSeq: steerStartSeq,
   );
   final ({String session, String key})? feed;
   final String raw;
@@ -106,6 +114,8 @@ class _QueuedSend {
 
 // In-memory only. Retired sends can be edited, never replayed automatically.
 final _savedDraftsProvider = Provider((ref) => <_QueuedSend>[]);
+const _browserAutoHistory = 'muse.browser.auto-opened.v1';
+final _browserAutoKeysProvider = Provider((ref) => <String>{});
 
 /// A derived copy of the native immutable durable prefix. Retain only while
 /// LiveChatItems proves prefix identity and the receipt projection is unchanged.
@@ -298,6 +308,48 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   DateTime? _controlCatchUpUntil;
   bool _controlRefreshInFlight = false;
   bool _controlRefreshQueued = false;
+  String _browserAutoKey(MuseTask task, BrowserState browser) =>
+    sha256.convert(utf8.encode(jsonEncode([widget.hostKey,_chatSessionId,task.taskId,browser.id]))).toString();
+
+  Future<bool> _reserveAutoBrowser(String key) async {
+    final seen = ref.read(_browserAutoKeysProvider);
+    if (seen.contains(key)) return false;
+    seen.add(key);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_browserAutoHistory) ?? [];
+      if (list.contains(key)) return false;
+      final next = [...list, key];
+      await prefs.setStringList(_browserAutoHistory, next.length > 128 ? next.sublist(next.length - 128) : next);
+    } catch (_) {
+      // At most one attempt in this app session, even if prefs unavailable.
+    }
+    return true;
+  }
+  bool _browserOpening = false;
+  Object? _nativeDeliveryProjectionKey;
+  Map<String,List<MuseDeliveryGroup>> _nativeDeliveryProjection = const {};
+  Map<int,List<String>> _nativeAdmissionProjection = const {};
+  void _refreshNativeDeliveryProjection(ChatState? chatState,List<String> ids,List<(bool,String)> display) {
+    final id = _chatSessionId;
+    if (!_control || id == null || chatState == null || _mainUnavailable || _previewMain) {
+      _nativeDeliveryProjectionKey = null;
+      _nativeDeliveryProjection = const {}; _nativeAdmissionProjection = const {};
+      return;
+    }
+    final events = ref.read(chatProvider(id).notifier).events;
+    final direct = ref.watch(sessionArtifactsProvider(id));
+    final eventVersion = events is SessionLogView ? (events.epoch,events.newestSeq) : null;
+    final k = (widget.hostKey,id,events,eventVersion,
+      ids.length,ids.firstOrNull,ids.lastOrNull,_controlPresentationRevision,
+      direct.map((d)=>(d.turn,d.endSeq,d.files.length)).join('|'));
+    if (eventVersion != null && k == _nativeDeliveryProjectionKey) return;
+    _nativeDeliveryProjectionKey = k;
+    _nativeDeliveryProjection = museDeliveryGroups(chatId:id,items:chatState.items,turns:chatState.turns,
+      direct:direct,tasks:_controlTasks.values,visible:ids.toSet(),events:events);
+    _nativeAdmissionProjection = museAdmissionReplies(chatId:id,ids:ids,rows:display,
+      events:events,tasks:_controlTasks.values);
+  }
   final _pendingSends = <_QueuedSend>[];
   List<MuseUnconfirmedSend> _sendJournalRows = const [];
   String? _sendJournalSession;
@@ -1026,10 +1078,12 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       task.taskId, task.requestId, task.chatSessionId, task.chatScope,
       task.originChatMessageId, task.workSessionId, task.status,
       task.reviewState ?? task.control?.review, task.reviewMode,
-      task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq,
+      task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq, task.deliverableReplySeq,
+      task.deliverables.map((d)=>d.identity.toString()).join("|"),
       browser == null ? null : (browser.id, browser.task, browser.host, browser.epoch, browser.state, browser.seq,
         browser.readOnly, browser.manual, browser.mode, browser.requestedMode, browser.modeAuthority, browser.width, browser.height,
-        browser.domain, browser.actionLabel, browser.previewAvailable, browser.shareUrl),
+        browser.domain, browser.actionLabel, browser.previewAvailable, browser.shareUrl,
+        browser.presentationIntent,browser.retainUntil,browser.frameAcked),
       receipt == null ? null : (receipt.state, receipt.verified, receipt.summary, receipt.needsConclusion,
         receipt.reviewMode, receipt.reviewId, receipt.resultRefWorkSessionId, receipt.resultRefLink, receipt.eventSeq),
     );
@@ -1611,7 +1665,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     });
   }
 
-  Future<void> send({bool query = false, _QueuedSend? snapshot}) async {
+  Future<void> send({bool query = false, _QueuedSend? snapshot, int? steerStartSeq}) async {
     // Native main Chat owns an explicit send intent from the instant of the
     // tap, before model probing or host I/O. A second tap of the emptied
     // composer is inert; independently typed text is a new intent.
@@ -1626,7 +1680,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       snapshot = _QueuedSend(raw: raw, drafts: List.unmodifiable(drafts),
           hostKey: widget.hostKey, chatId: session, connection: connection,
           generation: connection.client.mux.generation, scope: widget.scope,
-          feed: _feedDraft, requestId: newMuseSendId(), ownerScope: _mainPointer?.scopeId);
+          feed: _feedDraft, requestId: newMuseSendId(), ownerScope: _mainPointer?.scopeId,
+          steerStartSeq: steerStartSeq);
       input.clear();
       setState(() => _drafts = const []);
       final intent = snapshot;
@@ -1635,7 +1690,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       try {
         await _sendJournal(session, intent.ownerScope).record(MuseUnconfirmedSend(
           id: intent.requestId!, digest: museSendDigest(intent.raw, intent.drafts),
-          hasAttachments: intent.drafts.isNotEmpty, feedKey: intent.feed?.key));
+          hasAttachments: intent.drafts.isNotEmpty, feedKey: intent.feed?.key, steerStartSeq: intent.steerStartSeq));
       } catch (_) {
         if (mounted) setState(() { _saveUnconfirmed(intent); error = '无法保存发送记录，消息未发送。请重试原消息。'; });
         return;
@@ -2122,13 +2177,22 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       if (id != null) {
         await journal!.record(MuseUnconfirmedSend(id: id,
           digest: museSendDigest(snapshot!.raw, snapshot.drafts), hasAttachments: attachments.isNotEmpty,
-          feedKey: feed?.key));
+          feedKey: feed?.key, steerStartSeq: snapshot.steerStartSeq));
         if (!currentChat()) throw StateError('retired Chat');
+      }
+      final steer = snapshot?.steerStartSeq;
+      bool sameTurn() => steer == null || ref.read(chatProvider(sessionId)).runningTurn?.startSeq == steer;
+      // Ordinary chat always queues a NEW native turn; only an explicit owner
+      // supplement to the exact current turn may use steer.
+      if (!sameTurn() && (id == null || !ref.read(chatProvider(sessionId).notifier).promptAccepted(id))) {
+        throw StateError('original supplement turn no longer active');
       }
       final ok = await ref
           .read(chatProvider(sessionId).notifier)
-          .send(message, attachments: attachments, verbatim: true, originalRequestId: id, deliveryAllowed: () {
-              final allowed = currentChat();
+          .send(message, attachments: attachments, verbatim: true,
+            mode: steer == null ? SendMode.queue : SendMode.steer,
+            originalRequestId: id, deliveryAllowed: () {
+              final allowed = currentChat() && sameTurn();
               if (allowed && mounted && _preparingGeneration != null) {
                 setState(() { _preparingGeneration = null; _preparingSession = null; });
               }
@@ -2239,10 +2303,30 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final draft = _QueuedSend(raw: raw, drafts: List.unmodifiable(drafts),
       hostKey: widget.hostKey, chatId: session, generation: connection.client.mux.generation,
       scope: widget.scope, connection: connection, requestId: row.id, ownerScope: _mainPointer?.scopeId,
-      feed: row.feedKey == null ? null : (session: session, key: row.feedKey!));
+      feed: row.feedKey == null ? null : (session: session, key: row.feedKey!),
+      steerStartSeq: row.steerStartSeq);
     input.clear();
     setState(() => _drafts = const []);
     unawaited(send(snapshot: draft));
+  }
+
+  Future<void> _chooseSupplement() async {
+    final id = _chatSessionId;
+    if (id == null || !_control) return;
+    final turn = ref.read(chatProvider(id)).runningTurn?.startSeq;
+    if (turn == null) return;
+    final chosen = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('发送到当前对话？'),
+      content: const Text('普通发送会开启独立的新一轮。仅在这里选择补充时才交给当前正在处理的对话；不会自动发送给其他任务。'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('补充当前对话')),
+      ],
+    ));
+    if (chosen == true && mounted && _chatSessionId == id &&
+        ref.read(chatProvider(id)).runningTurn?.startSeq == turn) {
+      unawaited(send(steerStartSeq: turn));
+    }
   }
 
   Future<void> _stopChat() async {
@@ -2337,6 +2421,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
     }
     final outputs = surfaceReplies(_chatSessionId, _controlTasks.values, chatState?.items ?? const []);
+    _refreshNativeDeliveryProjection(chatState, ids, display);
+    final deliveryGroups = _nativeDeliveryProjection;
+    final admissions = _nativeAdmissionProjection;
     final visibleMessageKeys = {
       for (var index = 0; index < display.length; index++)
         if (!receipts.containsKey(index)) (_chatSessionId, chatState == null ? 'local:$index' : ids[index]),
@@ -2361,7 +2448,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                   child: TextButton(
                     key: ValueKey('muse-fallback-work-${fallback.taskId}'),
                     onPressed: () => openMuseWork(ref, fallback.workSessionId),
-                    child: Text(l.navChat),
+                    child: Text(Localizations.localeOf(context).languageCode == 'zh' ? '查看工作' : 'View work'),
                   ),
                 ),
               ],
@@ -2521,6 +2608,31 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     Widget? browserPreview;
     final browser = browserTask?.browser;
     if (browserTask != null && browser != null && connection != null) {
+      final auto = _browserAutoKey(browserTask,browser);
+      final autoSeen = ref.read(_browserAutoKeysProvider);
+      if (browser.presentationIntent == 'show' && browser.active &&
+          !autoSeen.contains(auto) && !_browserOpening &&
+          input.text.isEmpty && _drafts.isEmpty && !focus.hasFocus &&
+          browserAnchor != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!mounted || _browserOpening || autoSeen.contains(auto) ||
+              !current(connection) || _chatSessionId != browserTask.chatSessionId ||
+              ref.read(homeTabProvider) != HomeTab.companion || input.text.isNotEmpty ||
+              _drafts.isNotEmpty || focus.hasFocus || !(ModalRoute.of(context)?.isCurrent ?? true) ||
+              (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) != AppLifecycleState.resumed) return;
+          final latest = _controlTasks['T${browserTask.taskId}'];
+          if (latest?.browser?.id != browser.id || latest?.browser?.active != true) return;
+          _browserOpening = true;
+          try {
+            if (!await _reserveAutoBrowser(auto) || !mounted || !current(connection) ||
+                _chatSessionId != browserTask.chatSessionId || focus.hasFocus || input.text.isNotEmpty ||
+                !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+            await openMuseBrowser(context, ref, latest!);
+          } finally {
+            _browserOpening = false;
+          }
+        });
+      }
       browserPreview = MuseBrowserInline(
         key: ValueKey(('chat-browser', _chatSessionId, browser.id)),
         connection: connection.client.connection,
@@ -2529,6 +2641,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         onOpen: () {
           if (mounted && current(connection) && _chatSessionId == browserTask.chatSessionId && !_previewMain) {
             focus.unfocus();
+            unawaited(_reserveAutoBrowser(auto));
             unawaited(openMuseBrowser(context, ref, browserTask));
           }
         },
@@ -2646,6 +2759,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                     ),
                     hasAttachments: _drafts.isNotEmpty,
                     onSend: send,
+                    runningHint: _control && running ? '正在处理 · 新消息会独立排队，长按发送可补充本轮' : null,
+                    onSendOptions: _control && running ? _chooseSupplement : null,
                     onStop: running ? () => unawaited(_stopChat()) : () {},
                     sendSound: false,
                     maxLines: Composer.linesFor(context),
@@ -2748,6 +2863,17 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                   if (outputs[ids[i - 1]] case final task?)
                                     for (final proof in task.surfaces)
                                       SurfaceLink(task: task, proof: proof, hostKey: widget.hostKey),
+                                if (i > 0 && admissions.containsKey(i-1))
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                    child: Align(alignment: Alignment.centerLeft,
+                                      child: Text(admissions[i-1]!.toSet().join('\n'),
+                                        style: Theme.of(context).textTheme.bodyMedium)),
+                                  ),
+                                if (i > 0 && i <= ids.length)
+                                  for (final delivery in deliveryGroups[ids[i-1]] ?? const <MuseDeliveryGroup>[])
+                                    ArtifactCard(key: ValueKey((widget.hostKey,delivery.session,delivery.task,delivery.group.endSeq)),
+                                      sessionId: delivery.session, group: delivery.group, scoped: true),
                                 if (i > 0 && timeGroups.contains(i - 1) && times[i - 1] != null)
                                   MuseTimeDivider(key: ValueKey(('muse-time', chatState == null ? i : ids[i - 1])), time: times[i - 1]!),
                               ],

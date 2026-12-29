@@ -37,8 +37,13 @@ class BrowserState {
     this.domain,
     this.shareUrl,
     this.previewAvailable = false,
+    this.presentationIntent,
+    this.retainUntil,
+    this.frameAcked = false,
   });
-  final bool readOnly, manual, previewAvailable;
+  final bool readOnly, manual, previewAvailable, frameAcked;
+  final String? presentationIntent;
+  final int? retainUntil;
   final String? mode, requestedMode, modeAuthority, actionLabel, domain;
 
   /// An automatic host/agent decision is not a choice pinned by the owner.
@@ -65,7 +70,7 @@ class BrowserState {
     'stopped': '已停止',
     'failed': '浏览中断',
   };
-  String get label => names[state]!;
+  String get label => readOnly && active ? '已结束 · 暂时可观看' : names[state]!;
   bool get active => const {'agent', 'human', 'waiting_user'}.contains(state);
   static BrowserState? parse(Object? raw, String task) {
     if (raw is! Map ||
@@ -115,6 +120,11 @@ class BrowserState {
           r'^[0-9.]+$|(^|\.)localhost$|\.(local|internal|lan|home|test|invalid)$',
           caseSensitive: false,
         ).hasMatch(share.host);
+    final presentation = raw['presentation'];
+    final intent = presentation is Map && const {'show','available'}.contains(presentation['intent'])
+        ? presentation['intent'] as String : null;
+    final retain = presentation is Map && presentation['retainUntil'] is int
+        ? presentation['retainUntil'] as int : null;
     return BrowserState(
       raw['browserId'] as String,
       task,
@@ -135,6 +145,9 @@ class BrowserState {
       actionLabel: label,
       previewAvailable: raw['previewAvailable'] == true,
       shareUrl: validShare ? share : null,
+      presentationIntent: intent,
+      retainUntil: retain,
+      frameAcked: presentation is Map && presentation['frameAcked'] == true,
     );
   }
 }
@@ -155,8 +168,11 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
   String? lease, error;
   bool busy = false, ready = false, loaded = false, keyboard = false, background = false;
   bool refreshing = false, loadingScreen = false, screenConfigured = false;
-  Timer? screenTimeout;
+  Timer? screenTimeout, firstFrameTimeout;
   int generation = 0;
+  ({String id, int epoch, int frame})? _frameTicket;
+  bool _frameAcknowledged = false;
+  bool _ackPending = false;
   final input = TextEditingController();
   Timer? timer;
   bool get human => lease != null && view.state == 'human';
@@ -168,7 +184,8 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
     'desktop' => tr('电脑', 'Desktop'),
     _ => tr('自动', 'Auto'),
   };
-  String get translatedState => switch (view.state) {
+  String get translatedState => view.readOnly && view.active
+    ? tr('已结束 · 暂时可观看', 'Completed · temporarily viewable') : switch (view.state) {
     'starting' => tr('正在启动', 'Starting'),
     'agent' => tr('正在浏览', 'Browsing'),
     'waiting_user' => tr('等待你接管', 'Waiting for you'),
@@ -203,9 +220,11 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
 
   void _drop() {
     generation++;
+    firstFrameTimeout?.cancel();
     unawaited(socket?.close());
     socket = null;
     ready = false;
+    _frameTicket = null; _frameAcknowledged = false; _ackPending = false;
     input.clear();
     keyboard = false;
   }
@@ -250,7 +269,12 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
               loaded = true;
               unawaited(_connect());
             } else if (m.message.startsWith('frame:')) {
-              if (m.message == 'frame:$generation' && socket != null && !background) setState(() => ready = true);
+              if (m.message == 'frame:$generation' && socket != null && !background) {
+                firstFrameTimeout?.cancel();
+                setState(() => ready = true);
+                final g = generation;
+                WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_ackFrame(g)));
+              }
             } else if (m.message != 'closed' && m.message.length < 100000) {
               socket?.add(base64Decode(m.message));
             }
@@ -270,6 +294,31 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
       screenTimeout?.cancel();
       loadingScreen = false;
       if (mounted) _fail(tr('观看页面加载失败，请确认客户端与宿主版本一致', 'Viewer load failed. Check host and app versions.'));
+    }
+  }
+
+  Future<void> _ackFrame(int gen) async {
+    final ticket = _frameTicket;
+    if (ticket == null || _ackPending || _frameAcknowledged || !mounted ||
+        background || gen != generation || !ready || socket == null ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _ackPending = true;
+    try {
+      final r = await widget.connection.postOwnerBrowserControl({
+        'action': 'frame_ack', 'taskId': view.task, 'browserId': view.id,
+        'epoch': ticket.epoch, 'viewGeneration': ticket.id, 'frameSeq': ticket.frame,
+      });
+      if (mounted && gen == generation && r.statusCode == 200) {
+        final body = jsonDecode(utf8.decode(r.body));
+        if (body is Map && body['ack'] == 'rendered') {
+          setState(() => _frameAcknowledged = true);
+        }
+      }
+    } catch (_) {
+      // Local drawing is independently true; a failed telemetry acknowledgement
+      // cannot be reported as an accepted server receipt.
+    } finally {
+      if (gen == generation) _ackPending = false;
     }
   }
 
@@ -357,6 +406,11 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
     try {
       final ticket = await _send('ticket');
       if (ticket['input'] != human) throw StateError('lease');
+      final viewGeneration = ticket['viewGeneration'], frame = ticket['frameSeq'];
+      if (gen == generation && viewGeneration is String && viewGeneration.isNotEmpty &&
+          viewGeneration.length <= 128 && frame is int && frame >= 0) {
+        _frameTicket = (id: viewGeneration, epoch: view.epoch, frame: frame);
+      }
       final ws = await widget.connection.connectWebSocket('$_root/live', timeout: const Duration(seconds: 10));
       if (!mounted || gen != generation) {
         await ws.close();
@@ -370,6 +424,12 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
       }
       socket = ws;
       ws.add(ticket['ticket'] as String);
+      firstFrameTimeout?.cancel();
+      firstFrameTimeout = Timer(const Duration(seconds: 15), () {
+        if (mounted && gen == generation && !ready) {
+          _fail(tr('已连接但未收到真实画面，请重试观看', 'Connected but no actual frame. Reload viewer.'));
+        }
+      });
       setState(() => busy = false);
       await for (final data in ws) {
         if (gen != generation || !mounted) return;
@@ -757,7 +817,11 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
                         // Native framebuffer dimensions belong to actual Host. noVNC
                         // scales its complete canvas and preserves coordinate mapping;
                         // rotating the phone or keyboard never changes the website UA.
-                        WebViewWidget(key: const ValueKey('browser-native-webview'), controller: web),
+                        Semantics(
+                          key: const ValueKey('browser-native-paint-receipt'),
+                          label: _frameAcknowledged ? tr('已确认真实画面','Browser frame displayed') : (ready ? tr('当前浏览画面','Current browser frame') : tr('正在等待画面','Waiting for browser frame')),
+                          child: WebViewWidget(key: const ValueKey('browser-native-webview'), controller: web),
+                        ),
                         if (!ready || background)
                           ColoredBox(
                             color: Theme.of(context).scaffoldBackgroundColor,

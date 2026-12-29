@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
+import '../chat/render/markdown_body.dart';
 import '../chat/widgets/message_actions.dart' show copyMessage;
 import '../chat/widgets/theme_message_style.dart';
 import '../chat/widgets/theme_role_tag.dart';
@@ -22,6 +23,9 @@ class _PartialAction {
   final bool quote;
 }
 
+final _richSyntax = RegExp(
+  r'(^|\n)\s*(#{1,6} |[-*+] |\d+\. |>|\x60{3}|\|)|\*\*|__|\x60|\[[^\]]+\]\(|!\[|\*[^*\n]+\*|~~|<details>',
+);
 const _emojiFonts = ['Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Emoji'];
 const _quick = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🎉'];
 const _extra = [
@@ -86,7 +90,9 @@ class MuseMessage extends StatelessWidget {
     final style = baseText != null && !mine && theme.components.useReadingFontForReply
         ? theme.readingTextStyle(baseText)
         : baseText;
-    final content = selecting || (isDesktop && !preview)
+    final content = !mine && !selecting && !preview && _richSyntax.hasMatch(text)
+        ? MarkdownBody(text: text, passive: true, replyTypography: true, selectable: false)
+        : selecting || (isDesktop && !preview)
         ? GuardedSelectableText(
             text,
             key: selecting ? const ValueKey('muse-preview-selectable') : null,

@@ -50,6 +50,7 @@ class _EditorState extends State<_Editor> {
   String mode = 'configured';
   int? revision;
   bool busy = false, available = false, failed = false, stale = false;
+  bool? chatAutoReasoning;
 
   @override
   void initState() {
@@ -79,6 +80,7 @@ class _EditorState extends State<_Editor> {
       final response = save
           ? await c.postJson(_path, {
               'revision': revision,
+              if (chatAutoReasoning != null) 'chatAutoReasoning': chatAutoReasoning,
               'mode': mode,
               'rules': rules.text,
               'disabled': disabled.toList(),
@@ -94,6 +96,7 @@ class _EditorState extends State<_Editor> {
       final data = jsonDecode(utf8.decode(response.body)) as Map<String, dynamic>;
       revision = data['revision'] as int;
       mode = data['mode'] as String;
+      chatAutoReasoning = data['chatAutoReasoning'] is bool ? data['chatAutoReasoning'] as bool : null;
       disabled = (data['disabled'] as List).cast<String>().toSet();
       available = data['browserAvailable'] == true;
       sites.text = (data['sites'] as List).join('\n');
@@ -172,6 +175,14 @@ class _EditorState extends State<_Editor> {
                           disabled.add(a.key);
                         }
                       }),
+                    ),
+                  if (chatAutoReasoning != null)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Chat 自动思考档位'),
+                      subtitle: const Text('关闭时主人手动档位优先；开启只在已选模型支持的档位内自主选择。实际档位以宿主请求为准。'),
+                      value: chatAutoReasoning!,
+                      onChanged: busy ? null : (v) => setState(() => chatAutoReasoning = v),
                     ),
                   Text(l.featuresOwnerRules, style: title),
                   Text(l.featuresOwnerPrivacy, style: Theme.of(context).textTheme.bodySmall),
