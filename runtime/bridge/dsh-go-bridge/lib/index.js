@@ -34,6 +34,7 @@ import { createUsage } from "./usage.js";
 import { createCompanionScreenLines } from "./companion/screen-lines.js";
 import { mountOwnerContext } from './companion/owner-context.js';
 import { createCompanionPromptContext, CHAT_PRESET, FULL_PRESET, contextId } from './companion/prompt-context.js';
+import { mountChatReadReceipts } from './companion/chat-read.js';
 import { mountCompanionPhoneOwnership } from './companion/phone-ownership.js';
 import { createCompanionStore } from "./companion/store.js";
 import { createRecallCoordinator } from "./companion/recall.js";
@@ -474,8 +475,9 @@ export function apply(ctx, config) {
   ctx.provide("dshGo", native.service);
   let companionRecall;
   const phoneOwnership = mountCompanionPhoneOwnership(ctx);
+  const chatRead = mountChatReadReceipts(ctx);
   const companionPrompt = createCompanionPromptContext({
-    phoneOwnership,
+    chatRead, phoneOwnership,
     isCurrent: agent => ctx.get('agents')?.get(agent.id) === agent &&
       ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET,
     allowMemory: agent => legacyCompanionMemory && companionRecall?.allowsQueryContext(agent) === true,
