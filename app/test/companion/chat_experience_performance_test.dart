@@ -21,6 +21,7 @@ import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/shell/home_header.dart';
+import 'package:dsh_app/ui/pets/pet_sprite.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/companion/muse_message.dart';
@@ -405,7 +406,8 @@ void main() {
       final pet=find.byKey(const ValueKey('pet-body'));
       expect(pet,findsOneWidget);
       expect(tester.getRect(pet).overlaps(h),isFalse);
-      expect(tester.getRect(pet).height,closeTo(54,1));
+      final sprite=tester.widget<PetSprite>(find.byType(PetSprite));
+      expect(sprite.pack.contentBox.height*sprite.scale,closeTo(54,1));
       final out=Platform.environment['MUSE_SHIMMER_SCREENSHOTS'];
       if(out!=null){
         final box=capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
