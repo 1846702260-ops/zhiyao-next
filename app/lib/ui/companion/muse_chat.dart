@@ -1612,6 +1612,24 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           feed: _feedDraft, requestId: newMuseSendId(), ownerScope: _mainPointer?.scopeId);
       input.clear();
       setState(() => _drafts = const []);
+      final intent = snapshot;
+      // Commit the accepted composer intent before the busy queue or any
+      // potentially long model probe. No native delivery if persistence fails.
+      try {
+        await _sendJournal(session, intent.ownerScope).record(MuseUnconfirmedSend(
+          id: intent.requestId!, digest: museSendDigest(intent.raw, intent.drafts),
+          hasAttachments: intent.drafts.isNotEmpty, feedKey: intent.feed?.key));
+      } catch (_) {
+        if (mounted) setState(() { _saveUnconfirmed(intent); error = '无法保存发送记录，消息未发送。请重试原消息。'; });
+        return;
+      }
+      if (!mounted) return;
+      if (!identical(connection, ref.read(activeConnectionProvider).asData?.value) ||
+          !identical(intent.generation, connection.client.mux.generation) ||
+          intent.chatId != _chatSessionId || intent.ownerScope != _mainPointer?.scopeId) {
+        setState(() => _saveUnconfirmed(intent));
+        return;
+      }
     }
     final raw = snapshot?.raw ?? input.text.trim();
     final attachments = snapshot?.drafts ?? _drafts;
