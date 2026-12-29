@@ -7,6 +7,7 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/work_session_source_state.dart';
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
+import 'package:dsh_app/ui/companion/muse_main_chat_api.dart';
 import 'package:dsh_app/ui/pets/pet_hub.dart';
 import 'package:dsh_app/ui/pets/pet_hub_data.dart';
 import 'package:dsh_app/ui/pets/pet_hub_tabs.dart';
@@ -205,8 +206,55 @@ void main() {
       final target = 'activity-task-${fixture['taskId']}';
       await waitUntil(tester, () => find.textContaining('条主控索引').evaluate().isNotEmpty, label: 'actual all-host index');
       await reveal(tester, find.byKey(ValueKey(target)));
-      expect(find.textContaining('条主控索引'), findsOneWidget);
+      expect(find.byKey(ValueKey(target)).hitTestable(), findsOneWidget);
       await screenshot(tester, 'activity-native-light');
+      if (fixture['petB25'] == true) {
+        final taskRow = find.byKey(ValueKey(target));
+        await tester.tap(taskRow.hitTestable());
+        final detail = find.byKey(const ValueKey('pet-hub-activity-detail'));
+        await waitUntil(tester, () => detail.evaluate().isNotEmpty, label: 'actual activity detail remains in PetHub');
+        await waitUntil(
+          tester,
+          () => find.text(fixture['taskReceipt'] as String).evaluate().isNotEmpty,
+          label: 'actual task receipt',
+        );
+        await screenshot(tester, 'b25-activity-native-detail');
+        final pointerApi = MuseMainChatApi(client);
+        final chats = (fixture['chatIds'] as List).cast<String>();
+        final initial = (await tester.runAsync(pointerApi.read))!;
+        expect(initial.sessionId, chats.first);
+        await tester.tap(find.byKey(const ValueKey('pet-hub-activity-close')));
+        await waitUntil(tester, () => detail.evaluate().isEmpty, label: 'activity sheet dismissed');
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(0);
+        await tester.pump();
+        final older = find.byKey(ValueKey('activity-session-${chats.last}'));
+        await reveal(tester, older);
+        await tester.tap(older.hitTestable());
+        await waitUntil(tester, () => find.text('Synthetic PetHub Chat older').evaluate().isNotEmpty);
+        expect((await tester.runAsync(pointerApi.read))!.sessionId, chats.first);
+        final main = find.byKey(const ValueKey('pet-hub-set-main-chat'));
+        await tester.pump(const Duration(milliseconds: 350));
+        await waitUntil(
+          tester,
+          () => main.evaluate().isNotEmpty || find.text('主聊天状态未核实，不能切换。').evaluate().isNotEmpty,
+          label: 'host pointer available in activity detail',
+        );
+        expect(main, findsOneWidget);
+        await tester.ensureVisible(main);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(main.hitTestable());
+        await waitUntil(tester, () => find.text('确认设为主聊天').evaluate().isNotEmpty);
+        expect((await tester.runAsync(pointerApi.read))!.sessionId, chats.first);
+        await tester.tap(find.text('确认设为主聊天'));
+        await waitUntil(tester, () => find.text('当前主聊天').evaluate().isNotEmpty);
+        final changed = (await tester.runAsync(pointerApi.read))!;
+        expect(changed.sessionId, chats.last);
+        expect(changed.revision, isNot(initial.revision));
+        await screenshot(tester, 'b25-activity-native-binding');
+        await tester.tap(find.byKey(const ValueKey('pet-hub-activity-close')));
+        await waitUntil(tester, () => detail.evaluate().isEmpty, label: 'canonical bind sheet dismissed');
+      }
+
       await tab(tester, 1);
       final rows = fixture['approvalSessions'] as List;
       for (var i = 0; i < rows.length; i++) {
@@ -242,6 +290,18 @@ void main() {
           label: 'native approval exact call $i',
         );
         await tester.pump(const Duration(milliseconds: 500));
+        if (fixture['petB25'] == true) {
+          final nativePage = (await tester.runAsync(() => PetHubHost(client).approvalPage(id as String)))!;
+          expect(nativePage.legacy, isFalse);
+          final evidence = hubApprovalContext(request, nativePage.events);
+          expect(evidence.asked, isNotNull);
+          expect(evidence.call, isNotNull);
+          expect(find.textContaining('执行命令'), findsWidgets);
+          expect(find.textContaining('会话:'), findsWidgets);
+          expect(find.textContaining('任务: 审批探针'), findsWidgets);
+          expect(find.textContaining('理由:'), findsWidgets);
+          expect(find.textContaining('echo approval-probe-ok'), findsWidgets);
+        }
         await screenshot(tester, 'approval-exact-native-$i');
         final choice = find.text(i == 0 ? '拒绝' : '允许本次');
         await reveal(tester, choice);

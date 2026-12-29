@@ -626,13 +626,52 @@ try {
     const schedule=await api.rpc('schedule/create',{request:{title:'Pet Hub synthetic reminder',prompt:'Never triggered by this test',
       timing:{kind:'after',after_seconds:86400},target:{kind:'session',sessionId:manual.sessionId}}});
     check('pet hub native schedule created',typeof schedule.id==='string');
+    const petB25 = process.env.PET_HUB_B25_NATIVE === '1';
+    let chatIds=[];
+    if(petB25){
+      const pointerRoute='/dsh-go/v1/zy/main-chat';
+      const historyRoute='/dsh-go/v1/zy/approval-history';
+      const guest=await fetch(api.base+historyRoute+'?sessionId='+approvals[0]);
+      check('native owner approval history rejects unauthenticated reads',[401,403].includes(guest.status),guest.status);
+      for(const name of ['original','older']){
+        const chat=await api.rpc('session/create',{request:{agentPreset:'dsh-go-companion',cwd:workRoot}});
+        chatIds.push(chat.sessionId);
+        await api.rpc('session/prompt',{request:{sessionId:chat.sessionId,requestId:crypto.randomUUID(),mode:'queue',content:[{type:'text',text:'Synthetic PetHub Chat '+name}]}});
+        await waitFor(async()=> (await api.rpc('session/events',{request:{address:{kind:'session',sessionId:chat.sessionId},maxMessages:20}})).records.some(r=>r.event.type==='turn/end'),'synthetic Chat completed',20000);
+      }
+      const before=await api.get(pointerRoute);
+      check('native main pointer read available',before.status===200);
+      const bound=await api.post(pointerRoute,{action:'bind',sessionId:chatIds[0],expectedRevision:before.body.mainChat.revision,confirm:true});
+      check('isolated initial main Chat bound',bound.status===200&&bound.body.mainChat.sessionId===chatIds[0]);
+      const stale=await api.post(pointerRoute,{action:'bind',sessionId:chatIds[1],expectedRevision:before.body.mainChat.revision,confirm:true});
+      check('native stale Chat pointer CAS denied',stale.status===409);
+    }
     const ui=spawn(process.env.PET_HUB_FLUTTER,['test','--no-pub','-j','1','test/pets/pet_hub_test.dart'],{
       cwd:join(repoRoot,'app'),env:{...process.env,PET_HUB_TEST_MODE:'tasks',PET_HUB_LAUNCH_URL:host.url,
         PET_HUB_FIXTURE_JSON:JSON.stringify({taskId:taskA.taskId,manualId:manual.sessionId,
-          scheduleId:schedule.id,approvalSessions:approvals})},stdio:'inherit',
+          scheduleId:schedule.id,approvalSessions:approvals,chatIds,petB25,taskReceipt:polledA.task.receipt.summary})},stdio:'inherit',
     });
     const exit=await new Promise(resolve=>ui.on('exit',resolve));
     check('actual Flutter PetHub native task/approval/schedule flows',exit===0,{exit});
+    if(petB25){
+      const pointer=await api.get('/dsh-go/v1/zy/main-chat');
+      check('Flutter explicit pointer change really reached native durable state',pointer.body.mainChat.sessionId===chatIds[1]);
+      for(const [index,id] of approvals.entries()){
+        const path='/dsh-go/v1/zy/approval-history?sessionId='+id+'&limit=1';
+        let next=null,cursor=null,pages=0,records=[];
+        do{
+          const response=await api.get(path+(cursor===null?'':'&throughSeq='+cursor)+(next===null?'':'&beforeSeq='+next));
+          if(response.status!==200||response.body.ok!==true)throw new Error('native approval page unavailable');
+          const page=response.body;
+          if(cursor!==null&&page.cursor!==cursor)throw new Error('native cursor changed');
+          if(next!==null&&page.hasMore&&page.nextBeforeSeq>=next)throw new Error('native cursor did not advance');
+          cursor=page.cursor;next=page.hasMore?page.nextBeforeSeq:null;records.push(...page.records);
+          if(++pages>120)throw new Error('native pagination failed to terminate');
+        }while(next!==null);
+        check('native pagination finds exact approval ask/decision '+index,pages>1&&records.some(r=>r.event.type==='approval/asked')&&records.some(r=>r.event.type==='approval/decided'),{pages,records:records.length});
+      }
+    }
+
   }
 
   // ---- E. 宿主停机：接口不可达（诚实显示未连接），重启后冷读 ----
