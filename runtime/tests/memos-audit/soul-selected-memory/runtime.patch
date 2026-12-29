@@ -660,3 +660,62 @@
 +) STRICT;
 +CREATE INDEX IF NOT EXISTS idx_zy_owner_forget_source
 + ON zy_owner_forget(owner_agent_kind,owner_profile_id,source_id);
+--- a/dist/core/pipeline/retrieval-repos.js
++++ b/dist/core/pipeline/retrieval-repos.js
+@@ -8,6 +8,19 @@
+  */
+ import { isVisibleTo, visibilityWhere } from "../runtime/namespace.js";
+ export function wrapRetrievalRepos(repos, namespace) {
++    // Retrieval only: keep owner-inspectable L2/L3 rows intact. Exact
++    // native provenance is the only grounds for hiding a derived row;
++    // do not guess from words or unrelated sources. Read current witnesses
++    // per hydration, since a wrapped repo may outlive a forget operation.
++    const forgottenIds = () => new Set(repos.traces.forgetTombstones()
++        .filter(w => w.owner_agent_kind === namespace.agentKind && w.owner_profile_id === namespace.profileId)
++        .map(w => w.target_id));
++    const policyBlocked = (row, ids) => (row?.sourceTraceIds ?? []).some(id => ids.has(id));
++    const policiesBlocked = (policyIds, ids) => ids.size > 0 &&
++        (policyIds ?? []).some(id => policyBlocked(repos.policies.getById(id), ids));
++    const worldBlocked = (row, ids) => policiesBlocked(row?.policyIds, ids);
++    const skillBlocked = (row, ids) => policiesBlocked(row?.sourcePolicyIds, ids) ||
++        (ids.size > 0 && (row?.sourceWorldModelIds ?? []).some(id => worldBlocked(repos.worldModel.getById(id), ids)));
+     return {
+         skills: {
+             searchByVector(query, k, opts) {
+@@ -21,7 +34,7 @@
+             },
+             getById(id) {
+                 const row = repos.skills.getById(id);
+-                if (!row || !isVisibleTo(row, namespace))
++                if (!row || !isVisibleTo(row, namespace) || skillBlocked(row, forgottenIds()))
+                     return null;
+                 return {
+                     id: row.id,
+@@ -93,7 +106,7 @@
+             },
+             getById(id) {
+                 const row = repos.worldModel.getById(id);
+-                if (!row || !isVisibleTo(row, namespace))
++                if (!row || !isVisibleTo(row, namespace) || worldBlocked(row, forgottenIds()))
+                     return null;
+                 return {
+                     id: row.id,
+@@ -113,7 +126,8 @@
+             },
+             list(filter) {
+                 const rows = repos.policies.list(filter && filter.status ? { status: filter.status } : {});
+-                return rows.filter((r) => isVisibleTo(r, namespace)).map((r) => ({
++                const ids = forgottenIds();
++                return rows.filter((r) => isVisibleTo(r, namespace) && !policyBlocked(r, ids)).map((r) => ({
+                     id: r.id,
+                     title: r.title,
+                     trigger: r.trigger,
+@@ -138,7 +152,7 @@
+             },
+             getById(id) {
+                 const row = repos.policies.getById(id);
+-                if (!row || !isVisibleTo(row, namespace))
++                if (!row || !isVisibleTo(row, namespace) || policyBlocked(row, forgottenIds()))
+                     return null;
+                 return {
+                     id: row.id,

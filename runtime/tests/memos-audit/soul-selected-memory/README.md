@@ -42,3 +42,19 @@ an arbitrary process with filesystem/DB access and owner credentials.
 The isolated synthetic native harness now opens the actual remote event stream
 and checks native approvals and persisted trace readback. For the real-time
 120-second expiry test add --verify-forget-expiry (slow).
+
+### Exact derived-source recall boundary
+
+The retrieval adapter omits hydrated experience/policy rows whose native source
+trace IDs match an owner-scoped forget witness. It also omits skills and world
+model rows linked through those exact policy IDs (including skill→world→policy).
+The stored derived rows remain inspectable by the owner; unrelated rows with
+identical language are not removed by a text heuristic. A former trace ID that
+is later reused can conservatively keep its older derivative hidden, because
+the native policy provenance does not distinguish the two epochs. This does not
+claim to erase derivations without exact provenance, raw conversation history,
+or unrelated background learning consumers.
+
+Run the isolated real SQLite/retrieval adapter test against the fully staged
+package with its pinned dependencies: `node forgotten-derived-retrieval.mjs
+/absolute/path/to/staged-package`.

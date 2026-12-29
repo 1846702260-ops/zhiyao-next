@@ -44,6 +44,11 @@
       "path": "dist/core/storage/migrations/020-zy-owner-forget.sql",
       "beforeSha256": null,
       "afterSha256": "5d04046133cfd94adaa57bc67fab8ce59d82a388b272268ee6753cab3724f498"
+    },
+    {
+      "path": "dist/core/pipeline/retrieval-repos.js",
+      "beforeSha256": "8595c415da7c52b35a05da7cff2aafe58b242251bc87fc57d2f2c552cd6c8759",
+      "afterSha256": "ee96315a3b1caf1f6e2c64d4a728439e309796ba4a09559e25367a06755d8937"
     }
   ],
   "description": "Native owner-selected memory projection and CAS editing; continue active-owner-memory stage"
