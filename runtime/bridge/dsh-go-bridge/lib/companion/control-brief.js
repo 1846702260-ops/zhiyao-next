@@ -29,7 +29,7 @@ export function repairWorkBrief(args,origin,browser) {
   if(!publicGoal||!canonicalPublicDestination(candidate)||usesPrivateEvidence(origin,candidate,effectiveScope))return {args,selected,changed};
   // Existing browser policy is the actual permission boundary. A candidate
   // that isn't allowed is never repaired into an ordinary shell task.
-  if(browser?.supports?.([candidate])!==true)return {args,selected,changed,error:'所选公开网站未获当前可视化浏览器权限允许；未提交。请使用本轮真实公开检索证据的其他合法来源，或按主人设置核对浏览器权限。'};
+  if(browser?.supports?.([candidate])!==true)return {args,selected,changed,error:'所选公开网站未获当前浏览器权限允许（可视化模式）；未提交。请使用本轮真实公开检索证据的其他合法来源，或按主人设置核对浏览器权限。'};
   selected=candidate;
   const injected=(value)=>typeof value==='string'&&links(value).some(u=>u===candidate&&!links(ownerText).includes(u));
   const strip=value=>typeof value==='string'?value.replaceAll(candidate,'该已选择的公开页面').trim():value;
