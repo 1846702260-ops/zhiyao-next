@@ -63,6 +63,8 @@ final class AssistantChatItem extends ChatItem {
     this.usage,
     this.model,
     this.rowKey,
+    this.draftTurn,
+    this.draftStartedAfterSeq,
   });
 
   /// `a<seq>` for durable messages, `d<attemptId>` for live drafts.
@@ -71,6 +73,9 @@ final class AssistantChatItem extends ChatItem {
   /// `m<turn>.<step>`, shared by a draft and the message it commits to, so the row keeps its widget state.
   final String? rowKey;
   final int? seq;
+  /// Native stream-start provenance, only for a live draft without a durable seq.
+  final int? draftTurn;
+  final int? draftStartedAfterSeq;
   final DateTime? time;
   final String text;
   final String reasoning;
@@ -126,6 +131,8 @@ final class ToolChatItem extends ChatItem {
     this.approvalOutcome,
     this.pendingApproval,
     this.meta,
+    this.draftTurn,
+    this.draftStartedAfterSeq,
   });
 
   final String callId;
@@ -139,6 +146,9 @@ final class ToolChatItem extends ChatItem {
   /// The actual `tool/call` event, distinct even when the provider reuses an ID.
   /// Null before dispatch or when an item is constructed without a call event.
   final int? callSeq;
+  /// Streamed tool arguments carry their originating native turn and cursor.
+  final int? draftTurn;
+  final int? draftStartedAfterSeq;
   final String? phoneRunId;
   final List<Part> resultParts;
   final ToolFailure? failure;
@@ -913,6 +923,8 @@ class _Draft {
               name: finished.name,
               arguments: finished.arguments,
               status: ToolStatus.running,
+              draftTurn: turn,
+              draftStartedAfterSeq: startedAfterSeq,
             ),
           );
           continue;
@@ -931,6 +943,8 @@ class _Draft {
               name: block.toolName ?? '',
               arguments: block.text.toString(),
               status: ToolStatus.streaming,
+              draftTurn: turn,
+              draftStartedAfterSeq: startedAfterSeq,
             ),
           );
       }
@@ -943,6 +957,8 @@ class _Draft {
           text: text.toString(),
           reasoning: reasoning.toString(),
           streaming: streaming,
+          draftTurn: turn,
+          draftStartedAfterSeq: startedAfterSeq,
         ),
       ...tools,
     ];

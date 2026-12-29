@@ -83,6 +83,8 @@ void main() {
     );
     expect(rows, hasLength(1));
     expect(rows.single.seq, 10);
+    expect(rows.single.time?.millisecondsSinceEpoch, 1000);
+    expect(project(tasks: [task()]).single.time, isNull);
     expect(rows.single.text(english: false), contains('尚未核实'));
   });
   test('loaded native event wins over stale DTO; model delivery eliminates duplicate', () {

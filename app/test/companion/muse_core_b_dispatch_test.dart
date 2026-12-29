@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -14,6 +16,10 @@ import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
+import 'package:dsh_app/ui/companion/muse_message.dart';
+import 'package:dsh_app/ui/theme/app_icons.dart';
+import 'package:dsh_app/ui/companion/muse_message_presentation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -179,13 +185,14 @@ Future<void> _open(
   _CoreBRoute route,
   FakeChatController sender,
   ValueNotifier<(CompanionDrawerAction, int)> action,
-  {Map<String, FakeChatController>? chats}
+  {Map<String, FakeChatController>? chats, GlobalKey? capture, Brightness brightness = Brightness.light}
 ) async {
   final client = DshClient(hostModelConnection(route));
   addTearDown(client.close);
   await tester.pumpWidget(
-    testApp(
+    RepaintBoundary(key: capture, child: testApp(
       Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action)),
+      brightness: brightness,
       overrides: [
         settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
         activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
@@ -194,7 +201,7 @@ Future<void> _open(
         currentSessionProvider.overrideWith(() => FixedSession('project-A')),
         chatProvider.overrideWith2((id) => chats?[id] ?? sender),
       ],
-    ),
+    )),
   );
   await pumpFrames(tester);
 }
@@ -229,6 +236,143 @@ TurnTrace _turn(int turn) => TurnTrace(
 );
 
 void main() {
+  test('current native turn excludes old/unscoped drafts and autonomous Work', () {
+    final at = DateTime(2026,12,29,9);
+    const unscoped = AssistantChatItem(id:'d-unknown', text:'old reply', reasoning:'');
+    const oldTool = ToolChatItem(callId:'stale',name:'inspect',arguments:'{}',status:ToolStatus.running,draftTurn:1,draftStartedAfterSeq:5);
+    final human=UserChatItem(seq:11,time:at,text:'current',images:const [],files:const []);
+    final turn=TurnTrace(turn:2,startSeq:10,start:at,spans:const []);
+    ChatState state(List<ChatItem> rows) => _chatState(running:true,items:rows,turns:[turn]);
+    expect(museReplyActivity(state([human,unscoped,oldTool])),MuseReplyActivity.typing);
+    final live=const AssistantChatItem(id:'d-current',text:'new reply',reasoning:'',streaming:true,draftTurn:2,draftStartedAfterSeq:11);
+    expect(museReplyActivity(state([human,live])),MuseReplyActivity.none);
+    const tool=ToolChatItem(callId:'current',name:'inspect',arguments:'{}',status:ToolStatus.running,draftTurn:2,draftStartedAfterSeq:11);
+    expect(museReplyActivity(state([human,live,tool])),MuseReplyActivity.processing);
+    const done=ToolChatItem(callId:'current',name:'inspect',arguments:'{}',status:ToolStatus.succeeded,seq:13,callSeq:12);
+    expect(museReplyActivity(state([human,live,done])),MuseReplyActivity.none);
+    expect(museReplyActivity(state([unscoped,oldTool])),MuseReplyActivity.none);
+    expect(museReplyActivity(_chatState(pending:[PendingPrompt(requestId:'auto',text:'internal',time:at,sourceKind:'tool-jobs')])),MuseReplyActivity.none);
+  });
+
+  testWidgets('real transcript pending, tools, first reply, disconnect, cancel and stable times', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route = _CoreBRoute()..capabilities = const ['muse-tasks', 'zy-control-v1'];
+    final transcript = ChatTranscript();
+    final yesterday = DateTime(2026,12,28,21,10);
+    final today = DateTime.now();
+    final t = DateTime(today.year,today.month,today.day,9,31);
+    SessionLogEvent event(int seq, DateTime? time, String type, Map<String,Object?> data) => SessionLogEvent.fromJson({
+      'seq':seq, if(time != null) 'time': time.millisecondsSinceEpoch, 'type':type, 'data':data,
+    });
+    Map<String,Object?> user(String id,String text) => {
+      'id':id,'role':'user','content':[{'type':'text','text':text}], 'source':{'kind':'user','rpcId':'req-$id'},
+    };
+    Map<String,Object?> assistant(int turn,String text) => {
+      'turn':turn,'step':turn == 2 ? 2 : 1,'message':{'role':'assistant','id':'answer-$turn','source':{'kind':'model','model':'synthetic'},'content':[{'type':'text','text':text}]}
+    };
+    transcript.apply(event(1,yesterday,'turn/start',{'turn':1}));
+    transcript.apply(event(2,yesterday,'user/message',user('old','昨天的合成消息')));
+    transcript.apply(event(3,yesterday.add(const Duration(seconds:20)),'assistant/message',assistant(1,'已经记录。')));
+    transcript.apply(event(4,yesterday.add(const Duration(seconds:21)),'turn/end',{'turn':1,'reason':{'kind':'completed'}}));
+    final sender = FakeChatController(_chatSession,_chatState(items:transcript.items,turns:transcript.turns));
+    final action = ValueNotifier((CompanionDrawerAction.newChat,0));
+    final boundary = GlobalKey();
+    await _open(tester,route,sender,action,capture: boundary,brightness:Brightness.dark);
+    await _settle(tester);
+    final composer = find.byKey(const ValueKey('companion-composer'));
+    final original = tester.getRect(composer);
+    Finder activity(String kind) => find.byKey(ValueKey('muse-reply-$kind'));
+    Future<void> screenshot(String filename) async {
+      final out = Platform.environment['MUSE_CHAT_SCREENSHOTS'];
+      if(out==null)return;
+      final box = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundary));
+      await tester.runAsync(() async {
+        final image = await box.toImage(pixelRatio:2);
+        final png = await image.toByteData(format:ui.ImageByteFormat.png);
+        Directory(out).createSync(recursive:true);
+        File('$out/$filename.png').writeAsBytesSync(png!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+    void emit({List<PendingPrompt> pending=const [], DshConnectionState connection=DshConnectionState.connected, bool streamLost=false, bool syncing=false, bool stopping=false}) {
+      sender.emit(ChatState(loading:false,connection:connection,running:transcript.running,items:transcript.items,turns:transcript.turns,pending:pending,streamLost:streamLost,syncing:syncing,stopping:stopping));
+    }
+    expect(find.text(museTimeLabel(yesterday,now:today)),findsOneWidget);
+    expect(find.byKey(const ValueKey('muse-session')), findsNothing); // Production control path.
+    expect(activity('typing'),findsNothing);
+    emit(pending:[PendingPrompt(requestId:'new',text:'帮我处理这份合成资料',time:DateTime.now())]);
+    await tester.pump(); await tester.pump(const Duration(milliseconds:200));
+    expect(activity('typing'),findsOneWidget);
+    expect(tester.getRect(composer),original);
+    await screenshot('chat-typing');
+    transcript.apply(event(5,t,'turn/start',{'turn':2}));
+    transcript.apply(event(6,t,'user/message',user('new','帮我处理这份合成资料')));
+    emit(); await tester.pump();
+    expect(activity('typing'),findsOneWidget);
+    expect(find.text(museTimeLabel(t,now:today)),findsOneWidget);
+    final outlet = find.byKey(const ValueKey('muse-reply-outlet'));
+    final outletHeight = tester.getSize(outlet).height;
+    transcript.apply(event(7,t.add(const Duration(seconds:1)),'tool/call',{'turn':2,'step':1,'callId':'synthetic','name':'inspect','arguments':'{}'}));
+    emit(); await tester.pump();
+    expect(activity('typing'),findsNothing);
+    expect(activity('processing'),findsOneWidget);
+    expect(tester.getSize(outlet).height,outletHeight);
+    expect(tester.getRect(composer),original);
+    await tester.pump(const Duration(milliseconds:300));
+    expect(find.byIcon(AppIcons.stopGenerating), findsOneWidget);
+    await screenshot('chat-processing');
+    transcript.apply(event(8,t.add(const Duration(seconds:2)),'tool/result',{'turn':2,'step':1,'message':{'role':'tool','source':{'kind':'tool','callId':'synthetic'},'toolCallId':'synthetic','content':[{'type':'text','text':'done'}],'id':'result'}}));
+    transcript.apply(const AssistantStreamStarted('reply',1,turn:2,step:2,startedAfterSeq:8));
+    transcript.apply(AssistantChunkEvent('reply',2,index:0,time:t.add(const Duration(seconds:3)),chunk:const TextDeltaChunk(0,' ')));
+    emit(); await tester.pump();
+    expect(activity('processing'),findsOneWidget);
+    transcript.apply(AssistantChunkEvent('reply',3,index:1,time:t.add(const Duration(seconds:4)),chunk:const TextDeltaChunk(0,'这是实际回复的第一个片段。')));
+    emit(); await tester.pump();
+    expect(activity('typing'),findsNothing);
+    expect(activity('processing'),findsNothing);
+    expect(tester.getSize(outlet).height,outletHeight);
+    expect(tester.getRect(composer),original);
+    await screenshot('chat-first-fragment');
+    transcript.apply(event(9,t.add(const Duration(seconds:6)),'assistant/message',assistant(2,'这是已经保存的合成回复。')));
+    transcript.apply(event(10,t.add(const Duration(seconds:7)),'turn/end',{'turn':2,'reason':{'kind':'completed'}}));
+    // Durable unsupported/absent time never becomes the phone's current time.
+    transcript.apply(event(11,null,'assistant/message',assistant(3,'没有宿主时间的历史消息')));
+    emit(); await tester.pump();
+    expect(activity('typing'),findsNothing);
+    final missing = tester.widget<MuseMessage>(find.byWidgetPredicate((w)=>w is MuseMessage && w.text=='没有宿主时间的历史消息'));
+    expect(missing.time,isNull);
+    final saved = tester.widget<MuseMessage>(find.byWidgetPredicate((w)=>w is MuseMessage && w.text=='这是已经保存的合成回复。'));
+    expect(saved.time?.millisecondsSinceEpoch,t.add(const Duration(seconds:6)).millisecondsSinceEpoch);
+    await screenshot('chat-complete-time');
+    transcript.apply(event(12,t.add(const Duration(minutes:20)),'turn/start',{'turn':4}));
+    transcript.apply(event(13,t.add(const Duration(minutes:20)),'user/message',user('next','再试一个合成任务')));
+    emit(); await tester.pump();
+    expect(activity('typing'),findsOneWidget);
+    emit(connection:DshConnectionState.reconnecting,streamLost:true,syncing:true); await tester.pump();
+    expect(activity('typing'),findsNothing);
+    await screenshot('chat-disconnect');
+    emit(syncing:true); await tester.pump(); expect(activity('typing'),findsNothing);
+    emit(); await tester.pump(); expect(activity('typing'),findsOneWidget);
+    await tester.pump(const Duration(milliseconds:300));
+    expect(find.byIcon(AppIcons.stopGenerating), findsOneWidget);
+    await tester.tap(find.byIcon(AppIcons.stopGenerating));
+    await _settle(tester);
+    expect(route.cancels, contains(_chatSession));
+    expect(activity('typing'),findsNothing);
+    emit(connection:DshConnectionState.reconnecting,streamLost:true,syncing:true); await tester.pump();
+    emit(); await tester.pump();
+    expect(activity('typing'),findsNothing,reason:'cancelled turn does not regain typing on reconnect');
+    await screenshot('chat-cancel');
+    transcript.apply(event(14,t.add(const Duration(minutes:20,seconds:3)),'turn/end',{'turn':4,'reason':{'kind':'aborted'}}));
+    emit(); await tester.pump();
+    expect(activity('typing'),findsNothing);
+    expect(tester.getRect(composer),original);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds:1));
+  });
+
   testWidgets('native Muse registers restored Chat for notifications and never borrows Work id', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});

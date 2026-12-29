@@ -71,9 +71,26 @@ void main() {
     expect(draft.id, startsWith('d'));
     expect(draft.text, 'OK');
     expect(draft.key, 'm1.1');
+    expect(draft.draftTurn, 1);
+    final start = events.take(durableIndex).whereType<AssistantStreamStarted>().last;
+    expect(draft.draftStartedAfterSeq, start.startedAfterSeq);
+    expect(draft.time, isNull); // Not a durable message yet.
     events.skip(durableIndex).forEach(transcript.apply);
     expect(transcript.items.whereType<AssistantChatItem>().single.id, 'a16');
     expect(transcript.items.whereType<AssistantChatItem>().single.key, draft.key);
+    expect(transcript.items.whereType<AssistantChatItem>().single.draftTurn, isNull);
+    expect(transcript.items.whereType<AssistantChatItem>().single.draftStartedAfterSeq, isNull);
+  });
+
+  test('live tool draft carries the original native turn and stream cursor', () {
+    final t = ChatTranscript();
+    t.apply(const AssistantStreamStarted('tool-attempt', 1, turn: 4, step: 2, startedAfterSeq: 16));
+    t.apply(AssistantChunkEvent('tool-attempt', 2, index: 0, time: DateTime(2026),
+        chunk: const ToolCallDeltaChunk(0, id: 'tool-fixture', name: 'inspect', argumentsDelta: '{}')));
+    final tool = t.items.whereType<ToolChatItem>().single;
+    expect(tool.seq, isNull);
+    expect(tool.draftTurn, 4);
+    expect(tool.draftStartedAfterSeq, 16);
   });
 
   test('only the latest draft for a step owns its shared row key', () {

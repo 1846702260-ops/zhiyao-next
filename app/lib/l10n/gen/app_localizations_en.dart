@@ -19119,6 +19119,27 @@ class L10nEn extends L10n {
   String get museKeepChat => 'Keep in Chat';
 
   @override
+  String get museTyping => 'ZhiYao is replying';
+
+  @override
+  String get museProcessing => 'Working on it';
+
+  @override
+  String get museWaitingOwner => 'Waiting for your confirmation';
+
+  @override
+  String get museMessageTime => 'Message time';
+
+  @override
+  String get museSelectionDone => 'Done selecting';
+
+  @override
+  String get museCopySelected => 'Copy selection';
+
+  @override
+  String get museReplySelected => 'Reply to selection';
+
+  @override
   String get navAppearanceEffects => 'Appearance effects';
 
   @override

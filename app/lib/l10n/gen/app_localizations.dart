@@ -33684,6 +33684,48 @@ abstract class L10n {
   /// **'留在 Chat'**
   String get museKeepChat;
 
+  /// No description provided for @museTyping.
+  ///
+  /// In zh, this message translates to:
+  /// **'知遥正在回复'**
+  String get museTyping;
+
+  /// No description provided for @museProcessing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在处理'**
+  String get museProcessing;
+
+  /// No description provided for @museWaitingOwner.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待你确认'**
+  String get museWaitingOwner;
+
+  /// No description provided for @museMessageTime.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息时间'**
+  String get museMessageTime;
+
+  /// No description provided for @museSelectionDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出选择'**
+  String get museSelectionDone;
+
+  /// No description provided for @museCopySelected.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制所选'**
+  String get museCopySelected;
+
+  /// No description provided for @museReplySelected.
+  ///
+  /// In zh, this message translates to:
+  /// **'引用所选'**
+  String get museReplySelected;
+
   /// No description provided for @navAppearanceEffects.
   ///
   /// In zh, this message translates to:

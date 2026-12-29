@@ -6,11 +6,14 @@ import '../../companion/companion_reply.dart';
 import 'muse_tasks.dart';
 
 class MuseReceiptFallback {
-  const MuseReceiptFallback(this.taskId, this.seq, this.workSessionId, this.receipt);
+  const MuseReceiptFallback(this.taskId, this.seq, this.workSessionId, this.receipt, {this.time});
   final String taskId;
   final int seq;
   final String workSessionId;
   final MuseTaskReceipt receipt;
+
+  /// Only the timestamp of the committed Chat event, never a task poll time.
+  final DateTime? time;
 
   String text({required bool english}) {
     final verified = receipt.state == 'verified' && receipt.verified && !receipt.needsConclusion;
@@ -48,7 +51,7 @@ List<MuseReceiptFallback> projectMuseReceipts({
           task.deliveredMessageId != null)
         task.taskId,
   };
-  void add(String id, int seq, MuseTaskReceipt receipt) {
+  void add(String id, int seq, MuseTaskReceipt receipt, {DateTime? time}) {
     if (seq < 0 ||
         deliveredModels.contains(id) ||
         foreignIds.contains(id) ||
@@ -66,7 +69,7 @@ List<MuseReceiptFallback> projectMuseReceipts({
       return;
     }
     if ((byTask[id]?.seq ?? -1) >= seq) return;
-    byTask[id] = MuseReceiptFallback(id, seq, work, receipt);
+    byTask[id] = MuseReceiptFallback(id, seq, work, receipt, time: time);
   }
 
   // Prefer the actual committed event, including receipts older than the
@@ -88,7 +91,7 @@ List<MuseReceiptFallback> projectMuseReceipts({
       continue;
     }
     final receipt = parseTaskReceiptEvent(data, eventSeq: event.seq);
-    if (receipt != null) add(id, event.seq, receipt);
+    if (receipt != null) add(id, event.seq, receipt, time: event.time);
   }
 
   // Confirmed native delivery can arrive through the task projection just

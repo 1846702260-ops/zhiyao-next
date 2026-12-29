@@ -18268,6 +18268,27 @@ class L10nZh extends L10n {
   String get museKeepChat => '留在 Chat';
 
   @override
+  String get museTyping => '知遥正在回复';
+
+  @override
+  String get museProcessing => '正在处理';
+
+  @override
+  String get museWaitingOwner => '等待你确认';
+
+  @override
+  String get museMessageTime => '消息时间';
+
+  @override
+  String get museSelectionDone => '退出选择';
+
+  @override
+  String get museCopySelected => '复制所选';
+
+  @override
+  String get museReplySelected => '引用所选';
+
+  @override
   String get navAppearanceEffects => '外观效果';
 
   @override

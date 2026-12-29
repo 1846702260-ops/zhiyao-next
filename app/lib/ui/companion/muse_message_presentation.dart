@@ -1,0 +1,247 @@
+// Presentation only: the native Chat state and durable log remain authoritative.
+import 'dart:math' as math;
+
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+
+import '../../companion/companion_reply.dart';
+import '../../state/chat_state.dart';
+import '../../l10n/l10n.dart';
+
+enum MuseReplyActivity { none, typing, processing, waitingOwner }
+
+/// A pending local prompt may be shown immediately, but not a queued/failed
+/// prompt, a synthetic message or unrelated background Work. A running turn
+/// must contain a human prompt before it can claim to be replying.
+MuseReplyActivity museReplyActivity(ChatState? chat, {bool stopped = false, bool connected = true}) {
+  if (!connected ||
+      stopped ||
+      chat == null ||
+      chat.connection != DshConnectionState.connected ||
+      chat.loading ||
+      chat.syncing ||
+      chat.resyncing ||
+      chat.streamLost ||
+      chat.stopping ||
+      chat.error != null) {
+    return MuseReplyActivity.none;
+  }
+  final pending = chat.pending.any((p) => p.sourceKind == 'user' && !p.failed && !p.queued);
+  if (!chat.running) return pending ? MuseReplyActivity.typing : MuseReplyActivity.none;
+  final turn = chat.runningTurn;
+  // The opening of older paged-out turns is not evidence of a human request.
+  if (turn == null) return MuseReplyActivity.none;
+  final spans = turn.spans;
+  if (chat.approvals.isNotEmpty ||
+      chat.questions.isNotEmpty ||
+      spans.any((s) => s.open && (s.kind == TraceKind.approval || s.kind == TraceKind.question))) {
+    return MuseReplyActivity.waitingOwner;
+  }
+  var human = false, replied = false, worked = false, toolActive = false, waitingOnTool = false;
+  // Native rows preserve event order. Only inspect the current turn's tail,
+  // not the full permanent-chat history on every streaming token.
+  for (var i = chat.items.length - 1; i >= 0; i--) {
+    final row = chat.items[i];
+    final seq = switch (row) {
+      UserChatItem() => row.seq,
+      AssistantChatItem() => row.seq,
+      ToolChatItem() => row.callSeq ?? row.seq,
+      NoticeChatItem() => row.seq,
+    };
+    if (seq != null && seq < turn.startSeq) break;
+    if (seq == null) {
+      final origin = switch (row) {
+        AssistantChatItem() => (row.draftTurn, row.draftStartedAfterSeq),
+        ToolChatItem() => (row.draftTurn, row.draftStartedAfterSeq),
+        _ => (null, null),
+      };
+      // A live frame has the actual turn/cursor of AssistantStreamStarted.
+      // Old unscoped synthetic/historical rows cannot suppress typing or
+      // invent a tool state for this turn.
+      if (origin.$1 != turn.turn || origin.$2 == null || origin.$2! < turn.startSeq) continue;
+    }
+    switch (row) {
+      case UserChatItem():
+        human = human || row.sourceKind == 'user';
+      case AssistantChatItem():
+        replied = replied || companionWithoutMarks(row.text, streaming: row.streaming).trim().isNotEmpty;
+      case ToolChatItem():
+        worked = true;
+        waitingOnTool = waitingOnTool || row.status == ToolStatus.awaitingApproval;
+        toolActive = toolActive || row.status == ToolStatus.streaming || row.status == ToolStatus.running;
+      case NoticeChatItem():
+        break;
+    }
+  }
+  if (waitingOnTool) return MuseReplyActivity.waitingOwner;
+  if (toolActive || spans.any((s) => s.open && s.kind == TraceKind.tool)) {
+    return MuseReplyActivity.processing;
+  }
+  // The first visible body fragment is the end of typing, even if another
+  // model step follows in this same turn. A real tool can still show its own
+  // processing status when it starts.
+  if (replied) return MuseReplyActivity.none;
+  if (human && (worked || spans.any((s) => s.kind == TraceKind.tool))) {
+    return MuseReplyActivity.processing;
+  }
+  return human ? MuseReplyActivity.typing : MuseReplyActivity.none;
+}
+
+/// The protocol's missing timestamp sentinel (epoch 0) is not a message time.
+/// The device's receipt/reconnect time is never substituted.
+DateTime? validMuseTime(DateTime? time) => time != null && time.millisecondsSinceEpoch > 0 ? time : null;
+
+bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+
+/// Times remain chronological in transcript order, not sorted by time. A
+/// missing time cannot manufacture a group. A backwards clock/date change is
+/// a visible boundary instead of silently moving a message.
+bool museTimeStartsGroup(DateTime time, DateTime? prior, {Duration interval = const Duration(minutes: 5)}) {
+  final at = time.toLocal(), previous = prior?.toLocal();
+  if (previous == null || !_sameDay(at, previous)) return true;
+  final gap = at.difference(previous);
+  return gap.isNegative || gap >= interval;
+}
+
+Set<int> museTimeGroups(List<DateTime?> times, {Duration interval = const Duration(minutes: 5)}) {
+  final groups = <int>{};
+  DateTime? previous;
+  for (var i = 0; i < times.length; i++) {
+    final at = validMuseTime(times[i]);
+    if (at == null) continue;
+    if (museTimeStartsGroup(at, previous, interval: interval)) groups.add(i);
+    previous = at;
+  }
+  return groups;
+}
+
+String _pad(int n) => n.toString().padLeft(2, '0');
+
+String museTimeLabel(DateTime time, {required DateTime now, bool full = false}) {
+  final at = time.toLocal(), today = now.toLocal();
+  final clock = '${_pad(at.hour)}:${_pad(at.minute)}';
+  if (!full && _sameDay(at, today)) return clock;
+  final date = '${at.year}-${_pad(at.month)}-${_pad(at.day)}';
+  return full ? '$date $clock:${_pad(at.second)}' : '$date $clock';
+}
+
+class MuseTimeDivider extends StatelessWidget {
+  const MuseTimeDivider({super.key, required this.time});
+  final DateTime time;
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 13, 4, 5),
+        child: Text(
+          museTimeLabel(time, now: DateTime.now()),
+          style: Theme.of(context).textTheme.labelSmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
+}
+
+/// This outlet always has the same height, so typing/processing/first token
+/// cannot resize the composer or change the scroll position. It is at the
+/// newest end of the existing reverse list, and scrolls out with the messages.
+class MuseReplyOutlet extends StatelessWidget {
+  const MuseReplyOutlet({super.key, required this.activity});
+  final MuseReplyActivity activity;
+  static const height = 32.0;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final label = switch (activity) {
+      MuseReplyActivity.none => '',
+      MuseReplyActivity.typing => context.l10n.museTyping,
+      MuseReplyActivity.processing => context.l10n.museProcessing,
+      MuseReplyActivity.waitingOwner => context.l10n.museWaitingOwner,
+    };
+    return SizedBox(
+      key: const ValueKey('muse-reply-outlet'),
+      height: math.max(height, MediaQuery.textScalerOf(context).scale(14) + 14),
+      child: activity == MuseReplyActivity.none
+          ? null
+          : Align(
+              alignment: Alignment.centerLeft,
+              child: Semantics(
+                label: label,
+                liveRegion: true,
+                child: Container(
+                  key: ValueKey('muse-reply-${activity.name}'),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: ExcludeSemantics(
+                    child: activity == MuseReplyActivity.typing
+                        ? const _TypingDots()
+                        : Text(
+                            label,
+                            style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 960));
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (TickerMode.valuesOf(context).enabled && !MediaQuery.disableAnimationsOf(context)) {
+      if (!_pulse.isAnimating) _pulse.repeat();
+    } else {
+      _pulse.stop();
+      _pulse.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return AnimatedBuilder(
+      animation: _pulse,
+      builder: (_, _) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < 3; i++) ...[
+            if (i > 0) const SizedBox(width: 5),
+            Opacity(
+              opacity: MediaQuery.disableAnimationsOf(context) || !TickerMode.valuesOf(context).enabled
+                  ? .9
+                  : .35 + .65 * (1 - (((_pulse.value - i / 3) % 1) * 2 - 1).abs()),
+              child: SizedBox.square(
+                dimension: 6,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
