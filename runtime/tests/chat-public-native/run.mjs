@@ -87,8 +87,10 @@ function decide(body) {
  const nonce=[...JSON.stringify(messages).matchAll(/nonce=([0-9a-f-]{36})/g)].at(-1)?.[1];
  if((nonce&&dispatched.has(nonce))||JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'Public fixture completed'};
  if(nonce)dispatched.add(nonce);
- const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS)/g)].at(-1)?.[1];
+ const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS|HANDBOOK|ENVBOOK)/g)].at(-1)?.[1];
  if(scenario==='READ')return {kind:'tool',name:'zy_web_read',input:{urls:['https://example.com/orbit','https://example.org/orbit']}};
+ if(scenario==='HANDBOOK')return {kind:'tool',name:'zy_handbook',input:{section:'orchestration'}};
+ if(scenario==='ENVBOOK')return {kind:'tool',name:'zy_handbook',input:{section:'environment'}};
  if(scenario==='PRIVATE')return {kind:'tool',name:'zy_web_read',input:{url:'http://127.0.0.1'}};
  if(scenario==='DATE')return {kind:'tool',name:'zy_search',input:{query:'2027年春节 日期'}};
  if(scenario==='TRANSLATE')return {kind:'tool',name:'zy_search',input:{query:'Chinese New Year 2027',purpose:'请查询2027年春节是哪天'}};
@@ -279,6 +281,15 @@ try {
   const vet=await ask('chat','PUBLIC_VETO 不要联网，查询2027年春节日期');
   const secret=await ask('chat','PUBLIC_SECRETS 请查询2027年春节是哪天');
   check('B27 explicit no-web and credential queries do not leave host',vet.toolResults.some(x=>x.text.includes('user_declined'))&&secret.toolResults.some(x=>x.text.includes('private_context'))&&(await network()).filter(x=>x.kind==='search').length===beforeDenied);
+  for(const key of ['chat','standard']){
+    const oldNet=(await network()).length;
+    const handbook=await ask(key,'PUBLIC_HANDBOOK 查看知遥自身如何安排复杂任务。');
+    const response=handbook.toolResults.find(x=>x.text.includes('标准')||x.text.includes('standard-work'));
+    let parsed=null;try{parsed=JSON.parse(response?.text??'')}catch{}
+    check('B27 actual native '+key+' reads only requested handbook section',handbook.toolCalls.some(x=>x.name==='zy_handbook')&&parsed?.ok===true&&parsed.section==='orchestration'&&parsed.text.includes('standard-work')&&!parsed.text.includes('主人界面：宠物五栏')&&(await network()).length===oldNet);
+    const env=await ask(key,'PUBLIC_ENVBOOK 核对当前环境能否创建Python隔离环境。');
+    check('B27 actual native '+key+' reads live environment without extra network',env.toolResults.some(x=>x.text.includes('workspaceFilesystemWritable')&&x.text.includes('PEP 668'))&&(await network()).length===oldNet);
+  }
   const changed=await fetch(ownerRoute,{method:'POST',headers:{cookie,origin:api.base,'content-type':'application/json'},body:JSON.stringify({...current,disabled:['search','read']})});
   check('Chat owner switch saved in isolated host',changed.status===200);
   const netBefore=(await network()).filter(x=>x.kind==='search').length;

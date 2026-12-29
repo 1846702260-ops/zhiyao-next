@@ -46,11 +46,14 @@ try{
 
  const configured=await web('zy/schedule',{mode:'custom',timeWindow:{startHour:0,endHour:24},custom:{intervalMinutes:5,maxRunsPerDay:20},budget:{maxRunsPerDay:20,maxModelUnitsPerDay:20},approvals:{paidModel:true,unattendedRun:true},goals:{enabled:true},ideas:{enabled:false}},'PUT');
  check('owner explicitly enables isolated goal scheduling and paid fixture grant',configured.status===200);
+ const manualView=await web('zy/goals/'+goalId);
+ check('B27 true goal manual is clearly not autonomous or scheduled',manualView.body.goal.followup?.state==='manual'&&!manualView.body.goal.followup?.enabled&&manualView.body.goal.followup?.nextEvaluateAt===null);
  const enabled=await web('zy/goals/'+goalId+'/autonomy',{action:'enable',expectedPolicyVersion:0,autoComplete:false});check('actual goal autonomy raises policy revision',enabled.status===200&&enabled.body.autonomy.enabled===true);
  await dueIsolated('ideas');const gt=await web('zy/schedule/tick',{});
  const evaluated=await web('zy/goals/'+goalId);const gw=evidence.wire.filter(w=>w.type==='goal.plan');
  check('actual scheduler chooses existing goal and persistent planner wait',gt.status===200&&evaluated.body.goal.autonomy?.state==='waiting'&&gw.length===1,{status:gt.status,reason:gt.body?.reason,action:gt.body?.goalAction,actual:evaluated.body.goal.autonomy?.state,plannerRequests:gw.length});
  check('real Goal native call uses separate GO helper and same authorized model',gw.length===1&&gw[0].session==='growth-helper'&&gw[0].model===selection.model&&gw[0].sessionId!==fw[0].sessionId&&gw[0].sessionId!==iw[0].sessionId);
+ check('B27 real evaluated goal shows waiting reason, no fake planned Work and next check',evaluated.body.goal.followup?.state==='scheduled'&&!!evaluated.body.goal.followup?.nextEvaluateAt&&typeof evaluated.body.goal.followup?.lastReason==='string'&&evaluated.body.goal.followup?.plan===null,evaluated.body.goal.followup);
  check('same goal wait is not mistaken for completion',evaluated.body.goal.phase==='active'&&evaluated.body.goal.autonomy.steps.length===0);
  rejectNextGrowth=true;const beforeReject=evidence.wire.length;const reject=await grow('ideas/generate','patched-go-error-01',1);check('provider INVALID terminal once, safe normalized diagnostics',reject.status===502&&evidence.wire.length===beforeReject+1,{status:reject.status,code:reject.body?.error?.code});const runs=(await web('zy/schedule/runs?limit=10')).body.items;const failed=runs.find(r=>r.requestId==='patched-go-error-01');check('actual HTTP status and safe error classification persisted',failed?.usage?.diagnostic?.httpStatus===400&&failed.usage.diagnostic.category==='missing-transport-session'&&failed.usage.diagnostic.providerRequestHash&&failed.actualUnits===1&&!JSON.stringify(failed.usage).includes('fixture-request-no-secret'));
 

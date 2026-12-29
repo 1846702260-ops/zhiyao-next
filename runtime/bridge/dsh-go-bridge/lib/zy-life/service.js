@@ -412,7 +412,9 @@ export function goalFollowupView(goal, schedule, inspection, plannerAvailable, n
   const budgetRemaining = Math.max(0, Math.floor(modelQuota(schedule,
     normalizeLedger(schedule.runsToday, localParts(nowMs).date)).remaining));
   const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
-  const base = { enabled, globalEnabled, nextEvaluateAt: date(autonomy?.nextEvaluateAt),
+  const step=[...(autonomy?.steps??[])].reverse().find(s=>s&& !['completed','superseded','cancelled'].includes(s.status) && typeof s.objective==='string'&&s.objective.trim());
+  const plan=step?{objective:step.objective,criteria:typeof step.criteria==='string'?step.criteria:'',status:typeof step.status==='string'?step.status:'unknown'}:null;
+  const base = { enabled, globalEnabled, plan,lastReason:typeof autonomy?.lastReason==='string'?autonomy.lastReason.slice(0,500):null,nextEvaluateAt: date(autonomy?.nextEvaluateAt),
     nextSchedulerAt: masterEnabled && globalEnabled ? date(schedule.nextRunAt) : null,
     budgetRemaining,
     modelCostClass: ['free','paid','unknown'].includes(inspection?.costClass) ? inspection.costClass : null };

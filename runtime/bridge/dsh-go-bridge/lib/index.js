@@ -50,6 +50,7 @@ import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
 import { createControl, includeChatControl } from './companion/control.js';
 import {mountChatOrchestration} from './companion/chat-orchestration.js';
+import { includeHandbook } from './companion/handbook.js';
 import { includeNativePublicTools } from './companion/native-public-tools.js';
 import { createReviewRecovery } from './companion/review-recovery.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
@@ -557,6 +558,7 @@ export function apply(ctx, config) {
   if(personaProfile)ctx.inject(['tools'],scope=>includePersonaGrowth(scope,personaProfile,()=>growthAuthority));
   ctx.provide('zyControl', control);
   ctx.inject(['tools'],scope=>includeChatControl(scope));
+  ctx.inject(['tools'],scope=>includeHandbook(scope));
   ctx.inject(['tools'],scope=>includeNativePublicTools(scope,{isPreparation:preparationCwd,isManagedWork:async(agent,ids)=>{
     try{return !!currentTasks&&ids.length>0&&(await currentTasks.index.byNativeWorkPrompts(agent.id,ids)).length>0;}catch{return false;}
   }}));
