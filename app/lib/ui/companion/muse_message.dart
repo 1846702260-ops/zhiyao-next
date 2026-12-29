@@ -387,7 +387,7 @@ class MuseMessage extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
-          if (roleTag != null) roleTag,
+          ?roleTag,
           LayoutBuilder(
             builder: (context, limits) => ConstrainedBox(
               constraints: BoxConstraints(
