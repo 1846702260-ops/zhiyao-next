@@ -14,6 +14,7 @@ const bridge=resolve(process.env.ZY_BRIDGE_DIR??join(here,'../../bridge/dsh-go-b
 const plugin=resolve(process.env.ZY_BUDGET_PLUGIN??join(here,'../../plugins/zy-research-budget/index.mjs'));
 const rulesOnly=process.env.ZY_PERF_RULES_ONLY==='1';
 const pressureOnly=process.env.ZY_PERF_PRESSURE_ONLY==='1';
+const failureOnly=process.env.ZY_PERF_SOFT_FAILURE_TEST==='1';
 const oldBridge=process.env.ZY_PERF_OLD_BRIDGE_DIR?resolve(process.env.ZY_PERF_OLD_BRIDGE_DIR):null;
 const migrating=rulesOnly&&!!oldBridge;
 const oldRuleMarker='SYNTH_OWNER_OLD_RULE_UNIQUE',newRuleMarker='SYNTH_OWNER_NEW_RULE_UNIQUE';
@@ -53,8 +54,9 @@ function decide(body){
  const sys=textOf(body.system),m=body.messages??[],last=m.at(-1),user=textOf([...m].reverse().find(x=>x.role==='user')?.content),all=m.map(x=>textOf(x.content)).join('\n');
  const results=Array.isArray(last?.content)?last.content.filter(c=>c.type==='tool_result'):[];
  const isChat=sys.includes('这是有原生工具能力的知遥主对话。');
- const id=token(user)??token(all);
- if((sys+'\n'+all).includes('You are performing a CONTEXT CHECKPOINT COMPACTION.'))return {kind:'compaction',text:'SYNTH_PRESSURE_CHECKPOINT: The owner is writing synthetic archival notes. The earlier covered notes are saved. Continue with the newest owner prompt.',id};
+ const ownerUserText=textOf([...m].reverse().find(x=>x.role==='user'&&!x.content?.some?.(c=>c.type==='tool_result'))?.content);
+ const id=token(ownerUserText)??token(user)??token(all);
+ if((sys+'\n'+all).includes('You are performing a CONTEXT CHECKPOINT COMPACTION.'))return {kind:failureOnly?'compaction-fail':'compaction',text:'SYNTH_PRESSURE_CHECKPOINT: The owner is writing synthetic archival notes. The earlier covered notes are saved. Continue with the newest owner prompt.',id};
  if(/create a concise title|generate a (concise )?title|会话标题/iu.test(sys))return {kind:'title',text:'Synthetic performance session',id};
  const scope=all.match(/本次唯一执行目标：([^\n]+)/u)?.[1];
  if(!isChat&&scope){
@@ -67,6 +69,14 @@ function decide(body){
  if(isChat&&(user.includes('请复核原对话中')||user.includes('以下执行资料'))){
    const markers=[...new Set(user.match(/PERF_(?:ALPHA|BETA)_CONTENT/gu)??[])];
    return {kind:'review',text:markers.length?'我核对了实际结果：'+markers.join(' '):'尚未取得可确认的结果。',id,role:'chat'};
+ }
+ if(id==='PERF_PAIR_PRESSURE_HISTORY'){
+  if(results.length){const out=textOf(results.at(-1).content);return {kind:'history-result',text:out.includes('SYNTH_PRESSURE_NOTE_0')?'我找到了原始历史记录：SYNTH_PRESSURE_NOTE_0。':'未查到原始历史。',id,role:'chat'};}
+  return {kind:'history-tool',calls:[{name:'zy_read',input:{action:'history-search',query:'SYNTH_PRESSURE_NOTE_0',role:'owner'}}],id,role:'chat'};
+ }
+ if(id==='PERF_PAIR_PRESSURE_STATUS'){
+  if(results.length){const out=textOf(results.at(-1).content);return {kind:'status-result',text:out.includes('completed')||out.includes('delivered')||out.includes('已完成')?'我核对了原任务记录。':'未确认之前任务已完成。',id,role:'chat'};}
+  return {kind:'status-tool',calls:[{name:'zy_read',input:{action:'status'}}],id,role:'chat'};
  }
  if(id==='PERF_DIRECT'){
   if(results.length){const marker=textOf(results.at(-1).content).match(/PERF_DIRECT_CONTENT/u)?.[0];return {kind:'direct-result',text:marker?'文件内容是 '+marker:'未读取到内容',id,role:'chat'};}
@@ -96,7 +106,7 @@ const mock=createServer(async(req,res)=>{
  // expose parallelism and leave actual time for a natural short acknowledgement.
  await sleep(plan.kind.startsWith('worker-')?firstDelay+120:firstDelay);
  rec.firstSseAt=clock();
- emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:pressureOnly?Math.ceil(raw.length/3):8,output_tokens:1}}});
+ emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:(pressureOnly||failureOnly)?Math.ceil(raw.length/3):8,output_tokens:1}}});
  if(plan.calls){
   const early=plan.kind==='dispatch'?'我先分别处理这两份报告。':null;
   if(early){emit('content_block_start',{index:0,content_block:{type:'text',text:''}});rec.firstTextAt=clock();emit('content_block_delta',{index:0,delta:{type:'text_delta',text:early}});emit('content_block_stop',{index:0});}
@@ -116,7 +126,7 @@ const mock=createServer(async(req,res)=>{
   }
   emit('content_block_stop',{index:0});
  }
- emit('message_delta',{delta:{stop_reason:plan.calls?'tool_use':'end_turn',stop_sequence:null},usage:{output_tokens:4}});
+ emit('message_delta',{delta:{stop_reason:plan.calls?'tool_use':plan.kind==='compaction-fail'?'max_tokens':'end_turn',stop_sequence:null},usage:{output_tokens:4}});
  emit('message_stop',{});rec.endAt=clock();res.end();
 });
 await new Promise(r=>mock.listen(0,'127.0.0.1',r));const mockPort=mock.address().port;
@@ -205,9 +215,31 @@ async function simple(obs,id,phase,kind){
 }
 try{
  const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
- if(pressureOnly){
+ if(failureOnly){
+   const permanent=await openFollow(await create('dsh-go-companion'));
+   for(let i=0;i<6;i++){
+     const req=await sendPrompt(permanent,'PERF_PAIR_FAIL_SEED_'+i+' '+('合成旧历史，原始资料完整保留，继续处理。'.repeat(1500)));
+     await waitFor(()=>actualEnd(permanent,req.t),'large fail seed');
+   }
+   const req=await sendPrompt(permanent,'PERF_DIRECT 请直接读取 direct.txt 的内容后告诉我。');
+   const end=await waitFor(()=>actualEnd(permanent,req.t),'native work with failed soft summary');
+   const physical=requests.filter(r=>r.sessionId===permanent.sessionId&&r.requestAt>=req.t&&r.requestAt<=end.t);
+   const raw=await events(permanent.sessionId);
+   check('failed soft summary attempts at most once in multi-step native turn, direct tool still completes',physical.filter(r=>r.kind==='compaction-fail').length===1&&physical.some(r=>r.kind==='direct-tool')&&physical.some(r=>r.kind==='direct-result')&&end.event.data.reason.kind==='completed'&&raw.filter(e=>e.type==='user/message'&&e.data?.source?.kind==='user'&&JSON.stringify(e.data).includes('PERF_PAIR_FAIL_SEED_')).length===6,{kinds:physical.map(r=>r.kind)});
+ }else if(pressureOnly){
+   async function policy(body){
+     const origin=new URL(hostUrl).origin;
+     const res=await fetch(origin+'/dsh-go/v1/owner-policy',{method:body?'POST':'GET',headers:{cookie,origin,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+     return {status:res.status,body:await res.json()};
+   }
+   let setting=await policy();check('confirmed synthetic owner rules saved before long Chat pressure',(await policy({...setting.body,rules:oldRuleMarker+' 主人偏好合成测试。'})).status===200);
    const pair=[['chat',await openFollow(await create('dsh-go-companion'))],['work',await openFollow(await create('standard'))]];
    const rows={};
+   const permanentChat=pair[0][1];
+   const taskReq=await sendPrompt(permanentChat,'PERF_PARALLEL 请独立整理 alpha 报告；另独立整理 beta 报告。');
+   await waitFor(()=>actualEnd(permanentChat,taskReq.t),'permanent original dispatch');
+   const tasksBefore=await waitFor(async()=>{const r=(await readIndex()).filter(t=>t.chat.sessionId===permanentChat.sessionId);return r.length===2&&r.every(t=>t.review==='delivered')?r:null;},'durable two original tasks delivered',60000);
+   const baselineTaskIds=tasksBefore.map(t=>t.taskId).sort();
    const longText=(i)=>'SYNTH_PRESSURE_NOTE_'+i+' PERF_PAIR_PRESSURE_'+i+' 以下为合成归档记录：\n'+Array.from({length:450},(_,j)=>'归档样本'+i+'-'+j+'：设备测试记录，任务分配，实际观测，核对结果，历史资料完整保留。').join('\n');
    for(const [kind,obs] of pair){
      const short=await sendPrompt(obs,'PERF_PAIR_PRESSURE_SHORT 简单问候。');await waitFor(()=>actualEnd(obs,short.t),'short turn');
@@ -224,8 +256,29 @@ try{
      obs.ws.terminate();
    }
    evidence.pressure=rows;
+   const compactRequests=requests.filter(r=>r.kind==='compaction');
+   check('native summary requests contain no stale or current private dynamic owner rules',compactRequests.length>0&&compactRequests.every(r=>r.ruleCounts.oldMessages+r.ruleCounts.oldSystem===0));
    check('native same-model long and short pressure paths retain all raw notes and latest user prompt',Object.values(rows).every(r=>r.rawOriginalNotes===8&&r.latestVisible&&r.success));
    check('Chat early soft pressure compacts via true native checkpoint, smaller final request than unmodified Work',rows.chat.summaries>=1&&rows.chat.finalMarkers.includes('SYNTH_PRESSURE_CHECKPOINT')&&rows.chat.compactionEvents>=1&&rows.work.summaries===0&&rows.chat.finalBytes<rows.work.finalBytes*.8,rows);
+   const savedSession=permanentChat.sessionId;await stop();await boot();
+   const restored=await openFollow(savedSession);check('same permanent Chat resumes after native host restart',restored.sessionId===savedSession);
+   setting=await policy();check('owner rules persisted across restart',setting.body.rules.includes(oldRuleMarker));
+   const hist=await sendPrompt(restored,'PERF_PAIR_PRESSURE_HISTORY 请查找我之前的历史第一个归档记录 SYNTH_PRESSURE_NOTE_0，并告诉我。');const histEnd=await waitFor(()=>actualEnd(restored,hist.t),'precise old owner event recall');
+   const restoredEvents=await events(savedSession);const histCalls=restoredEvents.filter(e=>e.type==='tool/call'&&e.data.name==='zy_read'&&JSON.stringify(e.data).includes('history-search'));
+   const histReply=[...restored.attempts.values()].filter(a=>a.turn===histEnd.event.data.turn).map(a=>a.text).join('');
+   check('after multiple summaries and restart precise original owner record is read through actual native tool then naturally reported',histCalls.length===1&&histReply.includes('SYNTH_PRESSURE_NOTE_0'),{calls:histCalls.length,reply:histReply,results:restoredEvents.filter(e=>e.type==='tool/result').slice(-2).map(e=>textOf(e.data?.message?.content).slice(0,900))});
+   const status=await sendPrompt(restored,'PERF_PAIR_PRESSURE_STATUS 查一下之前两份报告完成情况');const statusEnd=await waitFor(()=>actualEnd(restored,status.t),'original task status lookup');
+   const statusReply=[...restored.attempts.values()].filter(a=>a.turn===statusEnd.event.data.turn).map(a=>a.text).join('');
+   const taskRows=(await readIndex()).filter(t=>t.chat.sessionId===savedSession);
+   check('task identities and durable completion retained across summary and restart, no duplicate Work',JSON.stringify(taskRows.map(t=>t.taskId).sort())===JSON.stringify(baselineTaskIds)&&taskRows.every(t=>t.review==='delivered')&&statusReply.includes('原任务记录'));
+   setting=await policy();check('owner correction saves in same restored permanent Chat',(await policy({...setting.body,rules:newRuleMarker+' 最新合成测试。'})).status===200);
+   const updated=await sendPrompt(restored,'PERF_PAIR_PRESSURE_RULE_NEW 问候我。');await waitFor(()=>actualEnd(restored,updated.t),'new rule turn');
+   const actualNew=requests.findLast(r=>r.sessionId===savedSession&&r.id==='PERF_PAIR_PRESSURE_RULE_NEW'&&r.kind==='simple');
+   check('current rule physically appears exactly once, old rule absent after compaction/restart/replacement',actualNew&&actualNew.ruleCounts.newSystem+actualNew.ruleCounts.newMessages===1&&actualNew.ruleCounts.oldSystem+actualNew.ruleCounts.oldMessages===0,actualNew?.ruleCounts);
+   setting=await policy();check('owner can withdraw rules without new session',(await policy({...setting.body,rules:''})).status===200);
+   const cleared=await sendPrompt(restored,'PERF_PAIR_PRESSURE_RULE_CLEAR 问候我。');await waitFor(()=>actualEnd(restored,cleared.t),'clear rule turn');
+   const actualClear=requests.findLast(r=>r.sessionId===savedSession&&r.id==='PERF_PAIR_PRESSURE_RULE_CLEAR'&&r.kind==='simple');
+   check('withdrawn rule physically absent from later request',actualClear&&Object.values(actualClear.ruleCounts).every(v=>v===0),actualClear?.ruleCounts);
  }else if(rulesOnly){
    async function policy(body){
     const origin=new URL(hostUrl).origin,path=origin+'/dsh-go/v1/owner-policy';

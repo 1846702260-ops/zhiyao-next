@@ -218,7 +218,7 @@ export function authorize(origin,args) {
 }
 
 export async function record(origin,args,execute) {
-  const visibility=({applications:'local-read',env:'local-read','memory-search':'private-memory',
+  const visibility=({applications:'local-read',env:'local-read','memory-search':'private-memory','history-search':'private-memory',
     search:'public',read:'public',weather:'public'})[args.operation==='applications'?'applications':args.action];
   if (!visibility) return execute();
   const quote=purpose(origin,args);
