@@ -81,6 +81,39 @@ export function classifySelectionCost(budget, selection) {
   return { costClass: 'unknown', costSource: 'route-without-cost-basis' };
 }
 
+// Descriptive owner-only metadata, not a new admission gate. The existing
+// isAuthorized check always remains authoritative, including legacy routes.
+function describeGrowthAuthorization(budget, selection, authorized, available) {
+  if (!available) return { authorizationReason: 'model-unavailable' };
+  if (authorized === null) return {};
+  try {
+    const snapshot = budget?.snapshot?.();
+    if (snapshot?.available === false) return { authorizationReason: 'ledger-unavailable' };
+    if (snapshot?.stopped === true) return { authorizationReason: 'budget-stopped' };
+    const same = (g) => g?.selection?.provider === selection.provider && g.selection.model === selection.model;
+    const related = (Array.isArray(snapshot?.grants) ? snapshot.grants : []).filter(g => g.purpose === 'growth' && same(g));
+    const exact = related.find(g => g.selection.reasoningEffort === selection.reasoningEffort);
+    const grant = exact && ['approved','revoked','expired'].includes(exact.status) &&
+      Number.isSafeInteger(exact.maxCallsPerDay) && Number.isSafeInteger(exact.callsToday) &&
+      Number.isSafeInteger(exact.expiresAt)
+      ? { status: exact.status, maxCallsPerDay: exact.maxCallsPerDay, callsToday: exact.callsToday, expiresAt: exact.expiresAt }
+      : null;
+    const otherEfforts = related.filter(g => g !== exact && g.status === 'approved' &&
+      g.callsToday < g.maxCallsPerDay).map(g => g.selection.reasoningEffort ?? null);
+    let reason = authorized ? 'authorized' : 'not-authorized';
+    if (!authorized) {
+      if (grant?.status === 'revoked') reason = 'revoked';
+      else if (grant?.status === 'expired') reason = 'expired';
+      else if (grant?.status === 'approved' && grant.callsToday >= grant.maxCallsPerDay) reason = 'daily-grant-exhausted';
+      else if (!grant && otherEfforts.length) reason = 'effort-mismatch';
+    }
+    return { authorizationReason: reason, ...(grant ? { authorizationGrant: grant } : {}),
+      ...(otherEfforts.length ? { authorizedOtherEfforts: otherEfforts } : {}) };
+  } catch {
+    return { authorizationReason: authorized ? 'authorized' : 'not-authorized' };
+  }
+}
+
 /**
  * @param {{webCtx: object, now?: () => number}} deps
  */
@@ -147,6 +180,7 @@ export function createHostModelInspector({ webCtx, now = Date.now } = {}) {
       selection,
       available,
       automationAuthorized,
+      ...describeGrowthAuthorization(budget, selection, automationAuthorized, available),
       ...(automationAuthorized===null?{}:{authorizationSource:'owner-model-budget'}),
       costClass: cost.costClass,
       costSource: cost.costSource,

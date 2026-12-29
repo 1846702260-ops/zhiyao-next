@@ -48,3 +48,45 @@ test('legacy native implicit default is retained; an owner-granted default or ex
  assert.equal(routeAllowsSelection({...legacy,grantId:'default-only',efforts:['default']},{provider:'p',model:'m'}),true);
  assert.equal(routeAllowsSelection({...legacy,grantId:'default-only',efforts:['default']},{provider:'p',model:'m',reasoningEffort:'high'}),false);
 });
+
+test('growth status explains actual ledger mismatch, approval, exhaustion, expiry and revocation without admitting any extra calls',async t=>{
+ const {createBudget}=await import('../plugins/zy-research-budget/index.mjs');
+ const fs=await import('node:fs'),os=await import('node:os'),path=await import('node:path');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'zy-growth-status-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let stamp=Date.UTC(2026,11,29,6);
+ const budget=createBudget({dir,env:{ZY_BUDGET_PROVIDER:'legacy-fixture',ZY_BUDGET_MODEL:'legacy-fixture-model'},now:()=>stamp});
+ const ctx={get:k=>k==='zyResearchBudget'?budget:k==='llm'?native().llm:null};
+ const inspector=createHostModelInspector({webCtx:ctx,now:()=>stamp});
+ const off={...model,reasoningEffort:'off'};
+ const grant=(selection,purpose='growth',maxCallsPerDay=2)=>budget.update({
+   revision:budget.snapshot().revision,action:'grant',selection,purpose,maxCallsPerDay,expiresInDays:1,confirmProviderCap:true
+ },async()=>true);
+ await grant(model,'work'); await grant(off);
+ const initial=await inspector.inspect(model);
+ assert.equal(initial.automationAuthorized,false);assert.equal(initial.authorizationReason,'effort-mismatch');
+ assert.deepEqual(initial.authorizedOtherEfforts,['off']);assert.equal(initial.authorizationGrant,undefined);
+ assert.equal(budget.snapshot().grants.every(g=>g.callsToday===0),true);
+ await grant(model);
+ const good=await inspector.inspect(model);
+ assert.equal(good.automationAuthorized,true);assert.equal(good.authorizationReason,'authorized');
+ assert.equal(good.authorizationGrant.maxCallsPerDay,2);assert.equal(good.authorizationGrant.callsToday,0);
+ assert.equal(good.costClass,'paid');
+ assert.equal(budget.authorizeCall({selection:model,purpose:'growth',callId:'test-growth-call-1'}),true);
+ assert.equal(budget.authorizeCall({selection:model,purpose:'growth',callId:'test-growth-call-2'}),true);
+ const exhausted=await inspector.inspect(model);
+ assert.equal(exhausted.automationAuthorized,false);assert.equal(exhausted.authorizationReason,'daily-grant-exhausted');
+ assert.equal(exhausted.authorizationGrant.callsToday,2);
+ const g=budget.snapshot().grants.find(g=>g.purpose==='growth'&&g.selection.reasoningEffort==='high');
+ await budget.update({revision:budget.snapshot().revision,action:'revoke',grantId:g.id});
+ const revoked=await inspector.inspect(model);
+ assert.equal(revoked.automationAuthorized,false);assert.equal(revoked.authorizationReason,'revoked');
+ await grant(model);
+ stamp+=86_400_000;
+ const expired=await inspector.inspect(model);
+ assert.equal(expired.automationAuthorized,false);assert.equal(expired.authorizationReason,'expired');
+ const work=budget.snapshot().grants.find(g=>g.purpose==='work');assert.equal(work.callsToday,0);
+ assert.doesNotMatch(JSON.stringify([initial,good,exhausted,revoked,expired]),/SYNTHETIC_CREDENTIAL|callIds|providerCapConfirmed|grantId/);
+ fs.writeFileSync(path.join(dir,'STOP'),'');
+ assert.equal((await inspector.inspect(model)).authorizationReason,'budget-stopped');
+});

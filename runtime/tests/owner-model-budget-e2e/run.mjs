@@ -167,7 +167,7 @@ try{
    const fallback=await budgetRequest(grantInput(initial.revision,'work-fallback'));
    check('only fallback approval initially exists',fallback.status===200&&grantFor(fallback.body,'work-fallback')?.status==='approved'&&!grantFor(fallback.body,'growth'));
    let config=await webJson(life+'/schedule',{growthModelSelection:fallbackSelection,budget:{maxModelUnitsPerDay:4}},'PUT');
-   check('configured native growth model is available but not automation-authorized by fallback grant',config.status===200&&config.body.schedule?.growthModelStatus?.available===true&&config.body.schedule?.growthModelStatus?.automationAuthorized===false);
+   check('configured native growth model is available but not automation-authorized by fallback grant',config.status===200&&config.body.schedule?.growthModelStatus?.available===true&&config.body.schedule?.growthModelStatus?.automationAuthorized===false&&config.body.schedule?.growthModelStatus?.authorizationReason==='not-authorized');
    const goal=await webJson(life+'/goals',{title:'合成文件验收目标',nextStep:'生成并回读验收文件',requestId:'owner-budget-growth-goal'});
    check('real native Goals entry created',goal.status===201);
    sid=(await rpc('session/create',{request:{cwd,agentPreset:'dsh-go-companion'}})).sessionId;
@@ -182,7 +182,7 @@ try{
    check('explicit growth approval saved separately',approved.status===200&&grantFor(approved.body,'growth')?.status==='approved');
    config=await webJson(life+'/schedule');
    const authorized=config.body.schedule.growthModelStatus;
-   check('native growth preflight recognizes owner grant',authorized.automationAuthorized===true&&authorized.available===true);
+   check('native growth preflight recognizes owner grant',authorized.automationAuthorized===true&&authorized.available===true&&authorized.authorizationReason==='authorized'&&authorized.authorizationGrant?.maxCallsPerDay===10);
    const generated=await generate('owner-budget-growth-approved',authorized),idea=generated.body.ideas?.[0];
    check('actual native Ideas model generates one proposal with real goal reference',generated.status===201&&generated.body.run?.actualUnits===1&&
      idea?.evidenceRefs?.some(r=>r.kind==='goal')&&growthRequests.length===1&&growthRequests[0].model==='deepseek-v4-pro'&&!!growthRequests[0].goalRef,
@@ -192,7 +192,7 @@ try{
    const revoke=await budgetRequest({revision:counted.revision,action:'revoke',grantId:grantFor(counted,'growth').id});
    check('owner revokes only growth grant',revoke.status===200&&grantFor(revoke.body,'growth')?.status==='revoked'&&grantFor(revoke.body,'work-fallback')?.status==='approved');
    config=await webJson(life+'/schedule');const denied=config.body.schedule.growthModelStatus;
-   check('native growth preflight recognizes revocation',denied.automationAuthorized===false);
+   check('native growth preflight recognizes revocation',denied.automationAuthorized===false&&denied.authorizationReason==='revoked'&&denied.authorizationGrant?.callsToday===1);
    const next=await generate('owner-budget-growth-revoked',denied);
    check('revoked growth next actual Ideas request denied before upstream call',next.status===409&&next.body.error?.code==='zy/model-purpose-not-authorized'&&growthRequests.length===1&&grantFor(await snapshot(),'growth')?.callsToday===1,{status:next.status,code:next.body.error?.code});
    evidence.growth={physicalRequests:growthRequests.length,nativeGoalReference:!!growthRequests[0]?.goalRef,independentPurpose:true,revocationDenied:true};

@@ -89,7 +89,10 @@ class _Snapshot {
 /// Host discards the previous draft; switching Host cannot silently retarget
 /// a form or a pending write.
 class OwnerModelBudgetPage extends ConsumerStatefulWidget {
-  const OwnerModelBudgetPage({super.key});
+  const OwnerModelBudgetPage({super.key, this.initialSelection, this.initialPurpose, this.expectedHost});
+  final ModelSelection? initialSelection;
+  final String? initialPurpose;
+  final HostRef? expectedHost;
   @override
   ConsumerState<OwnerModelBudgetPage> createState() => _OwnerModelBudgetPageState();
 }
@@ -101,7 +104,7 @@ class _OwnerModelBudgetPageState extends ConsumerState<OwnerModelBudgetPage> {
   void initState() {
     super.initState();
     // Bind before the first async connection/model list refresh.
-    _host = ref.read(activeHostProvider);
+    _host = widget.expectedHost ?? ref.read(activeHostProvider);
   }
 
   @override
@@ -122,17 +125,20 @@ class _OwnerModelBudgetPageState extends ConsumerState<OwnerModelBudgetPage> {
                   child: Text(_s('宿主未连接或已切换，请返回后重新打开模型授权。', 'Host disconnected or changed. Reopen model access.')),
                 ),
               )
-            : _BudgetEditor(key: ObjectKey(scope), client: client, host: _host, scope: scope),
+            : _BudgetEditor(key: ObjectKey(scope), client: client, host: _host, scope: scope,
+                initialSelection: widget.initialSelection, initialPurpose: widget.initialPurpose),
       ),
     );
   }
 }
 
 class _BudgetEditor extends ConsumerStatefulWidget {
-  const _BudgetEditor({super.key, required this.client, required this.host, required this.scope});
+  const _BudgetEditor({super.key, required this.client, required this.host, required this.scope, this.initialSelection, this.initialPurpose});
   final DshClient client;
   final HostRef host;
   final Object scope;
+  final ModelSelection? initialSelection;
+  final String? initialPurpose;
 
   @override
   ConsumerState<_BudgetEditor> createState() => _BudgetEditorState();
@@ -177,6 +183,9 @@ class _BudgetEditorState extends ConsumerState<_BudgetEditor> {
   void initState() {
     super.initState();
     _generation = widget.client.mux.generation;
+    // Just a draft: no implicit checkbox, authorization or model request.
+    _selected = widget.initialSelection;
+    if (_purposes.contains(widget.initialPurpose)) _purposeValue = widget.initialPurpose!;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _refresh();
     });

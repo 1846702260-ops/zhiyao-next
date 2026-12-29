@@ -78,6 +78,7 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
     await tester.scrollUntilVisible(finder, 180, scrollable: find.byType(Scrollable).first);
   }
   await tester.ensureVisible(finder);
+  await _settle(tester);
   await tester.tap(finder);
   await _settle(tester);
 }
@@ -102,6 +103,23 @@ class _UnauthorizedGrowthApi extends ZyLifeApi {
   Future<Map<String,Object?>> schedule({String? action, Map<String,Object?>? patch}) async {
     final result=await super.schedule(action:action,patch:patch);
     return {...result,'growthModelStatus':{...result['growthModelStatus'] as Map,'automationAuthorized':false}};
+  }
+}
+
+class _GrowthStatusApi extends ZyLifeApi {
+  _GrowthStatusApi(super.client);
+  Map<String,Object?> metadata = {'automationAuthorized': false, 'authorizationReason': 'effort-mismatch',
+    'authorizedOtherEfforts': ['off']};
+  int reads = 0;
+  bool failRead = false;
+  @override
+  Future<Map<String,Object?>> schedule({String? action, Map<String,Object?>? patch}) async {
+    final result=await super.schedule(action:action,patch:patch);
+    if (patch == null && action == null) {
+      reads++;
+      if (failRead) throw const ZyLifeException('zy/unavailable','fixture response unavailable');
+    }
+    return {...result,'growthModelStatus':{...result['growthModelStatus'] as Map,...metadata}};
   }
 }
 
@@ -170,13 +188,16 @@ void main() {
     await tester.pumpWidget(testApp(FeedSettings(api:_UnauthorizedGrowthApi(host.client)),overrides:_overrides(host)));
     await _settle(tester);
     final link=find.byKey(const ValueKey('growth-model-purpose-authorization'));
-    expect(find.text('后台模型已配置，但未批准后台用途'),findsOneWidget);
+    expect(find.textContaining('后台模型已配置，但未批准后台用途'),findsOneWidget);
     await _tapVisible(tester,find.text('关闭'));
     await _tapVisible(tester,find.text('节省').last);
     await tester.fling(find.byType(Scrollable).first,const Offset(0,1500),2200);
     await _settle(tester);
     await _tapVisible(tester,link);
     expect(find.byType(OwnerModelBudgetPage),findsOneWidget);
+    final page = tester.widget<OwnerModelBudgetPage>(find.byType(OwnerModelBudgetPage));
+    expect(page.initialSelection?.toJson(), _selected.toJson());
+    expect(page.initialPurpose, 'growth');
     expect(_puts(host),isEmpty);
     Navigator.of(tester.element(find.byType(OwnerModelBudgetPage))).pop();
     await _settle(tester);
@@ -282,4 +303,113 @@ void main() {
     }
     expect(_puts(host), isEmpty);
   });
+  testWidgets('blocked state and precise grant reason, auto refresh after authorization route without writing draft', (tester) async {
+    final host=await FakeZyHost.inMemory();addTearDown(host.close);
+    host.growthSchedule['growthModelSelection']=_selected.toJson();
+    host.growthSchedule['mode']='balanced';host.growthSchedule['enabled']=true;
+    host.growthSchedule['budget']={'maxModelUnitsPerDay':0,'maxRunsPerDay':6,'maxItemsPerRun':5};
+    final api=_GrowthStatusApi(host.client);
+    usePhoneView(tester);
+    await tester.pumpWidget(testApp(RepaintBoundary(key:_boundaryKey,child:FeedSettings(api:api)),overrides:_overrides(host)));
+    await _settle(tester);
+    expect(find.text('自动探索已开启 · 尚不能运行'),findsOneWidget);
+    expect(find.textContaining('并非不限额'),findsOneWidget);
+    expect(find.textContaining('同一模型已授权：不思考'),findsOneWidget);
+    await _capture(tester,'a1-growth-settings-blocked');
+    final link=find.byKey(const ValueKey('growth-model-purpose-authorization'));
+    await _tapVisible(tester,link);
+    expect(api.reads,1);
+    api.metadata={'automationAuthorized':true,'authorizationReason':'authorized',
+      'authorizationGrant':{'status':'approved','callsToday':0,'maxCallsPerDay':5},'costClass':'paid'};
+    Navigator.of(tester.element(find.byType(OwnerModelBudgetPage))).pop();
+    await _settle(tester);
+    expect(api.reads,2);
+    expect(find.textContaining('已获后台用途授权 · 今日已用 0/5 次'),findsOneWidget);
+    await tester.fling(find.byType(Scrollable).first,const Offset(0,1400),2200);
+    await _settle(tester);
+    expect(find.textContaining('探索额度不足'),findsOneWidget);
+    expect(_puts(host),isEmpty);
+    final grantStatuses = {
+      'revoked':'已撤销','expired':'已过期','daily-grant-exhausted':'今日次数已用完','budget-stopped':'预算已停止',
+    };
+    for(final entry in grantStatuses.entries){
+      api.metadata={'automationAuthorized':false,'authorizationReason':entry.key,
+        'authorizationGrant':{'status':'approved','callsToday':5,'maxCallsPerDay':5}};
+      await tester.tap(find.byTooltip('刷新状态'));await _settle(tester);
+      expect(find.textContaining(entry.value),findsOneWidget);
+    }
+    expect(_puts(host),isEmpty);
+  });
+
+  testWidgets('compact small dark display, keyboard and safe footer: accepted settings are saved, no hidden permission', (tester) async {
+    final host=await FakeZyHost.inMemory();addTearDown(host.close);
+    host.growthSchedule['growthModelSelection']=_selected.toJson();
+    host.growthSchedule['mode']='balanced';host.growthSchedule['enabled']=true;
+    host.growthSchedule['budget']={'maxModelUnitsPerDay':5,'maxRunsPerDay':6,'maxItemsPerRun':5};
+    host.growthSchedule['approvals']={'paidModel':true,'unknownCost':false,'unattendedRun':true};
+    final api=_GrowthStatusApi(host.client)..metadata={'automationAuthorized':true,'costClass':'paid',
+      'authorizationReason':'authorized','authorizationGrant':{'status':'approved','callsToday':0,'maxCallsPerDay':5}};
+    usePhoneView(tester);
+    tester.view.physicalSize=const Size(640,1136);
+    await tester.pumpWidget(testApp(RepaintBoundary(key:_boundaryKey,child:FeedSettings(api:api)),
+      brightness:Brightness.dark,overrides:_overrides(host)));
+    await _settle(tester);
+    expect(find.text('已开启自动探索'),findsOneWidget);
+    await _capture(tester,'a1-growth-settings-small-dark');
+    final amount=find.byWidgetPredicate((w)=>w is TextFormField && (w.key?.toString().contains('budget.maxModelUnitsPerDay')??false));
+    await _tapVisible(tester,amount);
+    await tester.enterText(amount,'8');
+    tester.view.viewInsets=const FakeViewPadding(bottom:440);
+    await _settle(tester);
+    expect(tester.getBottomRight(find.byKey(_saveKey)).dy,lessThanOrEqualTo(568-220));
+    expect(tester.takeException(),isNull);
+    await _capture(tester,'a1-growth-settings-small-keyboard');
+    tester.view.viewInsets=const FakeViewPadding();
+    await _settle(tester);
+    await _tapVisible(tester,find.byKey(_saveKey));
+    expect(_puts(host).single.body!['budget']['maxModelUnitsPerDay'],8);
+    expect(_puts(host).single.body!['approvals']['paidModel'],true);
+    expect(_puts(host).single.body!['approvals']['unattendedRun'],true);
+    expect(_puts(host).single.body!.containsKey('growthModelSelection'),isFalse);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('exploration failure opens relevant settings without retry or implicit authorization', (tester) async {
+    final host=await FakeZyHost.inMemory();addTearDown(host.close);
+    host.exploreBlockedCode='zy/model-purpose-not-authorized';
+    usePhoneView(tester);
+    await tester.pumpWidget(testApp(const FeedPage(),overrides:_overrides(host)));
+    await _settle(tester);
+    await _tapVisible(tester,find.byKey(const ValueKey('home-feed-explore')));
+    expect(find.textContaining('后台用途授权未生效'),findsOneWidget);
+    await _tapVisible(tester,find.text('去设置'));
+    expect(find.byType(FeedSettings),findsOneWidget);
+    expect(host.calls.where((c)=>c.method=='POST'&&c.path.endsWith('/feed/explore')),hasLength(1));
+    expect(_puts(host),isEmpty);
+  });
+
+  testWidgets('failed authorization readback never displays an earlier approval as current', (tester) async {
+    final host=await FakeZyHost.inMemory();addTearDown(host.close);
+    host.growthSchedule['growthModelSelection']=_selected.toJson();
+    host.growthSchedule['enabled']=true;host.growthSchedule['mode']='balanced';
+    final api=_GrowthStatusApi(host.client)..metadata={'automationAuthorized':true,'costClass':'paid'};
+    usePhoneView(tester);
+    await tester.pumpWidget(testApp(FeedSettings(api:api),overrides:_overrides(host)));
+    await _settle(tester);
+    await _tapVisible(tester, find.byKey(const ValueKey('growth-model-purpose-authorization')));
+    api.failRead=true;
+    Navigator.of(tester.element(find.byType(OwnerModelBudgetPage))).pop();
+    await _settle(tester);
+    expect(find.text('授权状态待核实，请刷新'),findsOneWidget);
+    expect(find.text('已获后台用途授权'),findsNothing);
+    expect(tester.widget<FilledButton>(find.byKey(_saveKey)).onPressed,isNull);
+    expect(_puts(host),isEmpty);
+    api.failRead=false;
+    api.metadata={'automationAuthorized':false,'authorizationReason':'revoked'};
+    await tester.tap(find.byTooltip('刷新状态'));
+    await _settle(tester);
+    expect(find.textContaining('已撤销'),findsOneWidget);
+    expect(tester.widget<FilledButton>(find.byKey(_saveKey)).onPressed,isNotNull);
+  });
+
 }

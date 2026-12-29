@@ -173,6 +173,7 @@ class FakeZyHost {
   int? feedListErrorStatus;
   int exploreUpdated = 0;
   bool exploreConflict = false;
+  String? exploreBlockedCode;
   bool exploreFail = false;
   bool saveInstructionConflict = false;
   int newItemsOnExplore = 0;
@@ -322,6 +323,12 @@ class FakeZyHost {
     }
     if (sub == '/feed/explore' && method == 'POST') {
       if (exploreDelay != null) await Future<void>.delayed(exploreDelay!);
+      if (exploreBlockedCode != null) {
+        return _json(request, 409, {
+          'v': 1,
+          'error': {'code': exploreBlockedCode, 'message': 'fixture blocked'},
+        });
+      }
       if (exploreConflict) {
         return _json(request, 409, {
           'v': 1,

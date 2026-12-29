@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../state/hosts_state.dart';
 import '../../state/models_state.dart';
 import '../../state/read_list_cache.dart';
 import '../../state/read_list_identity.dart';
@@ -23,7 +27,9 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
   Map<String, Object?>? data;
   String? error;
   bool busy = false;
+  bool _scheduleUncertain = false;
   int revision = 0;
+  final _scroll = ScrollController();
   Object? _scope;
   ModelSelection? savedModel;
   ModelSelection? selectedModel;
@@ -51,7 +57,32 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
     load();
   }
 
-  Future<void> load({String? action, Map<String, Object?>? patch}) async {
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  // Compare only saved owner choices. Runtime counters and authorization
+  // readbacks may legitimately change while the separate grant page is open.
+  String settingsFingerprint(Map<String, Object?>? value) => jsonEncode({
+    for (final key in [
+      'mode',
+      'timeWindow',
+      'budget',
+      'custom',
+      'approvals',
+      'growthModelSelection',
+      'proactivePreparation',
+      'emergencyStopped',
+    ])
+      key: value?[key],
+    'ideasEnabled': (value?['ideas'] as Map?)?['enabled'],
+    'ideasRefresh': (value?['ideas'] as Map?)?['refreshMinutes'],
+    'goalsEnabled': (value?['goals'] as Map?)?['enabled'],
+  });
+
+  Future<void> load({String? action, Map<String, Object?>? patch, bool preserveDraft = false}) async {
     if (busy) return;
     // Never write a retained page into the previous host or an earlier connection generation.
     if (!sameClient || ((patch != null || action == 'resume') && !currentScope)) {
@@ -72,6 +103,15 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
       if (!currentScope || !identical(scope, _scope)) {
         setState(() => error = '宿主连接已变化，请重新读取后台设置');
         return;
+      }
+      _scheduleUncertain = false;
+      if (preserveDraft && settingsFingerprint(data) == settingsFingerprint(result)) {
+        data = result;
+        _readPreparation(result);
+        return;
+      }
+      if (preserveDraft) {
+        error = '宿主设置已在别处变更，已读取最新设置，请核对后再保存。';
       }
       values.clear();
       data = result;
@@ -98,7 +138,15 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
       ideasRefreshMinutes = ideas?['refreshMinutes'] is num ? (ideas?['refreshMinutes'] as num).round() : 360;
       revision++;
       if (patch != null) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('后台设置已保存')));
+      if (patch != null || action != null) {
+        // Verify the saved state immediately instead of leaving the owner
+        // looking at the old settings deep in the scroller.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+        });
+      }
     } catch (e) {
+      _scheduleUncertain = true;
       if (_preparationEnabled != null) _preparationUncertain = true;
       error = e is ZyLifeException ? e.message : '暂时无法读取或更新后台设置，请刷新确认';
     } finally {
@@ -126,8 +174,13 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
   Future<void> _changePreparation(bool enabled) async {
     final version = _preparationVersion;
     final scope = _scope;
-    if (busy || !currentScope || _preparationUncertain || version == null ||
-        _preparationEnabled == null || _preparationEnabled == enabled ||
+    if (busy ||
+        !currentScope ||
+        _scheduleUncertain ||
+        _preparationUncertain ||
+        version == null ||
+        _preparationEnabled == null ||
+        _preparationEnabled == enabled ||
         (enabled && data?['emergencyStopped'] == true)) {
       return;
     }
@@ -139,9 +192,13 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
     try {
       // A switch changes only this setting. In particular it cannot enable
       // the global scheduler, approve a model, or save another form draft.
-      final admitted = _preparationOf(await widget.api.schedule(
-        patch: {'proactivePreparation': {'enabled': enabled, 'expectedVersion': version}},
-      ));
+      final admitted = _preparationOf(
+        await widget.api.schedule(
+          patch: {
+            'proactivePreparation': {'enabled': enabled, 'expectedVersion': version},
+          },
+        ),
+      );
       if (!owns()) {
         if (mounted) {
           setState(() {
@@ -168,16 +225,18 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
         _readPreparation(readback);
         data = {...?data, 'proactivePreparation': readback['proactivePreparation']};
       }
-      if (admitted == null || admitted.version <= version || admitted.enabled != enabled ||
-          actual == null || actual.enabled != enabled || actual.version < admitted.version) {
+      if (admitted == null ||
+          admitted.version <= version ||
+          admitted.enabled != enabled ||
+          actual == null ||
+          actual.enabled != enabled ||
+          actual.version < admitted.version) {
         _preparationUncertain = true;
         error = '闲时主动准备保存结果未确认，请刷新；不会自动重试';
         return;
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(enabled ? '闲时主动准备已开启并核实' : '闲时主动准备已关闭并核实'),
-      ));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(enabled ? '闲时主动准备已开启并核实' : '闲时主动准备已关闭并核实')));
     } catch (_) {
       if (mounted) {
         _preparationUncertain = true;
@@ -230,7 +289,7 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
   }
 
   void save() {
-    if (!currentScope) {
+    if (!currentScope || _scheduleUncertain) {
       setState(() => error = '请先刷新当前宿主的后台设置');
       return;
     }
@@ -244,6 +303,30 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
       setState(() => error = '模型目录尚未确认或选择已失效，请重新选择');
       return;
     }
+    final ranges = <String, (String, int, int?)>{
+      'budget.maxModelUnitsPerDay': ('每日模型调用上限', 0, null),
+      'budget.maxRunsPerDay': ('每日探索上限', 1, 96),
+      'budget.maxItemsPerRun': ('每轮动态上限', 1, 20),
+      'budget.maxReads': ('每轮正文上限', 1, 6),
+      'budget.maxQueries': ('每轮搜索上限', 1, 6),
+      'budget.maxRemindersPerDay': ('每日标记上限', 0, 24),
+      'timeWindow.startHour': ('开始时间', 0, 23),
+      'timeWindow.endHour': ('结束时间', 1, 24),
+      if (mode == 'custom') 'custom.intervalMinutes': ('探索间隔', 5, 1440),
+    };
+    for (final entry in ranges.entries) {
+      final (label, min, max) = entry.value;
+      final value = number(entry.key);
+      if (value < min || (max != null && value > max)) {
+        setState(() => error = '$label须为${max == null ? '不小于 $min 的整数' : '$min–$max'}');
+        return;
+      }
+    }
+    if (number('timeWindow.startHour') >= number('timeWindow.endHour')) {
+      setState(() => error = '开始时间必须早于结束时间');
+      return;
+    }
+    FocusScope.of(context).unfocus();
     load(
       patch: {
         'mode': mode,
@@ -284,17 +367,124 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
     );
   }
 
-  Widget input(String key, String label) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 5),
-    child: TextFormField(
-      key: ValueKey('$revision.$key'),
-      initialValue: field(key),
-      autocorrect: false,
-      keyboardType: TextInputType.number,
-      decoration: InputDecoration(labelText: label),
-      onChanged: (v) => values[key] = v,
+  Future<void> openAuthorization() async {
+    if (!currentScope || busy || _scheduleUncertain || selectedModel == null) return;
+    final scope = _scope;
+    final host = ref.read(activeHostProvider);
+    final selection = selectedModel;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => OwnerModelBudgetPage(initialSelection: selection, initialPurpose: 'growth', expectedHost: host),
+      ),
+    );
+    if (!mounted) return;
+    if (!currentScope || !identical(scope, _scope)) {
+      setState(() => error = '宿主连接已变化，请刷新后确认授权');
+      return;
+    }
+    // Independent authoritative GET on return; do not silently apply draft
+    // settings or erase unrelated local inputs.
+    await load(preserveDraft: true);
+  }
+
+  Widget input(String key, String label, String range) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label),
+              Text(range, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 98,
+          child: Semantics(
+            label: label,
+            child: TextFormField(
+              key: ValueKey('$revision.$key'),
+              initialValue: field(key),
+              autocorrect: false,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              textAlign: TextAlign.center,
+              decoration: InputDecoration(
+                isDense: true,
+                constraints: const BoxConstraints(minHeight: 44),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                semanticCounterText: label,
+              ),
+              onChanged: (v) => values[key] = v,
+            ),
+          ),
+        ),
+      ],
     ),
   );
+
+  Widget subtext(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+    child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+  );
+
+  Widget section(String title, IconData icon, List<Widget> children) => Card(
+    margin: const EdgeInsets.only(bottom: 12),
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 3, 12, 9),
+            child: Row(
+              children: [
+                Icon(icon, size: 19, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
+              ],
+            ),
+          ),
+          AbsorbPointer(
+            absorbing: busy || !currentScope || _scheduleUncertain,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  String authorizationText(Map? status) {
+    if (selectedModel == null) return '选择模型后才能确认后台授权';
+    if (modelChanged) return '模型选择待保存；可先管理该模型的授权，保存后核实运行状态';
+    if (status?['available'] != true) return '模型不可用，授权状态无法确认';
+    final grant = status?['authorizationGrant'] as Map?;
+    if (status?['automationAuthorized'] == true) {
+      return grant == null ? '已获后台用途授权' : '已获后台用途授权 · 今日已用 ${grant['callsToday']}/${grant['maxCallsPerDay']} 次';
+    }
+    if (status?['automationAuthorized'] != false) return '宿主尚未提供可核实的授权状态';
+    final efforts = status?['authorizedOtherEfforts'];
+    return switch (status?['authorizationReason']) {
+      'effort-mismatch' when efforts is List =>
+        '所选档位未授权；同一模型已授权：${efforts.map((e) => e is String ? effortLabel(e) : '默认档位').join('、')}。可更换档位或授权当前档位。',
+      'revoked' => '当前模型与档位的后台授权已撤销',
+      'expired' => '当前模型与档位的后台授权已过期',
+      'daily-grant-exhausted' => '当前档位授权的今日次数已用完（${grant?['callsToday'] ?? '—'}/${grant?['maxCallsPerDay'] ?? '—'}）',
+      'budget-stopped' => '宿主模型预算已停止，可查看或撤销授权',
+      'ledger-unavailable' => '宿主授权账本暂不可用，请刷新核实',
+      _ => '后台模型已配置，但未批准后台用途。模型和思考档位须完全匹配。',
+    };
+  }
+
   Widget modelEditor(Map? status, ReadListView<ModelCatalog>? view, bool online, bool active) {
     final selected = selectedModel;
     final model = findModel(view?.value, selected);
@@ -314,63 +504,191 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
       state = '已保存模型可用 · ${{'free': '免费', 'paid': '计量'}[status?['costClass']] ?? '费率未知'}';
     }
     final effort = selected?.reasoningEffort;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('独立后台模型', style: Theme.of(context).textTheme.titleMedium),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 6),
-          child: Text('动态、点子、自主目标共用此后台模型；不改变 Chat / Work 当前选择，也不自动启用。'),
+    final colors = Theme.of(context).colorScheme;
+    return section('独立后台模型', Icons.smart_toy_outlined, [
+      subtext('动态、点子与目标共用。不改变聊天或工作的模型。'),
+      ListTile(
+        key: const ValueKey('growth-model-picker'),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        enabled: active && !busy,
+        onTap: active && !busy ? chooseModel : null,
+        title: Text(
+          selected == null ? '选择独立后台模型' : model?.name ?? selected.model,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
         ),
-        Text(state, key: const ValueKey('growth-model-status')),
-        if (online && active && view?.readOnly == true) const Text('模型目录尚未实时确认，缓存仅供查看；可打开选择器刷新。'),
-        Card(
-          margin: const EdgeInsets.symmetric(vertical: 10),
-          child: ListTile(
-            key: const ValueKey('growth-model-picker'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            enabled: active && !busy,
-            onTap: active && !busy ? chooseModel : null,
-            leading: const Icon(Icons.smart_toy_outlined),
-            title: Text(
-              selected == null ? '选择独立后台模型' : model?.name ?? selected.model,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: selected == null
-                ? const Text('使用当前宿主的真实模型目录')
-                : Text('${selected.provider} / ${selected.model}\n思考：${effort == null ? '默认档位' : effortLabel(effort)}'),
-            trailing: const Icon(Icons.chevron_right),
-          ),
-        ),
-        if (model != null)
-          Text(
+        subtitle: selected == null
+            ? const Text('从当前宿主目录选择')
+            : Text('${selected.provider} / ${selected.model}\n思考：${effort == null ? '默认档位' : effortLabel(effort)}'),
+        trailing: const Icon(Icons.chevron_right),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Text(state, key: const ValueKey('growth-model-status'), style: Theme.of(context).textTheme.bodySmall),
+      ),
+      if (online && active && view?.readOnly == true) subtext('模型目录缓存仅供查看，可打开选择器刷新。'),
+      if (model != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+          child: Text(
             model.efforts.isEmpty
                 ? '当前模型没有独立思考档位'
                 : '支持档位：${model.efforts.map((e) => effortLabel(e.id, e.name)).join('、')}',
             key: const ValueKey('growth-model-efforts'),
+            style: Theme.of(context).textTheme.bodySmall,
           ),
-        if (selected != null)
-          TextButton(
-            key: const ValueKey('growth-model-clear'),
-            onPressed: active && !busy ? clearModel : null,
-            child: const Text('清除后台模型选择'),
+        ),
+      if (selected != null) ...[
+        const Divider(height: 16),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    active && !modelChanged && status?['automationAuthorized'] == true
+                        ? Icons.verified_user_outlined
+                        : Icons.shield_outlined,
+                    size: 19,
+                    color: active && !modelChanged && status?['automationAuthorized'] == true
+                        ? colors.primary
+                        : colors.tertiary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      active ? authorizationText(status) : '授权状态待核实，请刷新',
+                      key: const ValueKey('growth-authorization-status'),
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('growth-model-purpose-authorization'),
+                    onPressed: active && !busy ? openAuthorization : null,
+                    icon: const Icon(Icons.shield_outlined, size: 17),
+                    label: Text(!modelChanged && status?['automationAuthorized'] == true ? '管理 / 撤销授权' : '去授权'),
+                  ),
+                  TextButton(
+                    key: const ValueKey('growth-model-clear'),
+                    onPressed: active && !busy ? clearModel : null,
+                    child: const Text('清除后台模型选择'),
+                  ),
+                ],
+              ),
+            ],
           ),
-        if (modelChanged) const Text('更换模型后须重新确认计量/未知费用授权；确认选择仅修改待保存设置。'),
+        ),
       ],
-    );
+      if (modelChanged) subtext('更换模型会重置计量与未知费用许可；确认选择仅修改待保存设置。'),
+    ]);
+  }
+
+  int remainingUnits(Map d) {
+    final budget = d['budget'] as Map?;
+    final ledger = d['runsToday'] as Map?;
+    int n(Object? v) => v is num ? v.toInt() : 0;
+    final additions = ledger?['additions'];
+    final extra = additions is List
+        ? additions.fold<int>(0, (sum, item) => sum + n(item is Map ? item['units'] : null))
+        : 0;
+    final left = n(budget?['maxModelUnitsPerDay']) + extra - n(ledger?['modelUnits']) - n(ledger?['reservedUnits']);
+    return left < 0 ? 0 : left;
+  }
+
+  String? blocker(Map d, Map? status, bool active) {
+    if (!active) return '连接待核实';
+    if (d['emergencyStopped'] == true) return '紧急停止中';
+    if (savedModel == null) return '尚未选择后台模型';
+    if (status?['available'] != true) return '后台模型不可用';
+    if (status?['automationAuthorized'] == false) return '后台授权未生效';
+    if (status?['automationAuthorized'] != true) return '授权状态待核实';
+    if (remainingUnits(d) < 2) return '探索额度不足（每轮至少 2 次）';
+    final grant = status?['authorizationGrant'] as Map?;
+    final limit = grant?['maxCallsPerDay'], used = grant?['callsToday'];
+    if (limit is num && used is num && limit - used < 2) return '当前档位授权剩余不足 2 次';
+    final flags = d['approvals'] as Map?;
+    final cost = status?['costClass'];
+    if (cost != 'free' && (flags?['unattendedRun'] != true || flags?['paidModel'] != true)) return '尚未允许无人值守计量调用';
+    if (cost == 'unknown' && flags?['unknownCost'] != true) return '未知费用尚未允许';
+    return null;
+  }
+
+  Widget statusCard(Map d, Map? status, bool active) {
+    final ledger = d['runsToday'] as Map?;
+    final budget = d['budget'] as Map?;
+    final stopped = d['emergencyStopped'] == true;
+    final enabled = d['enabled'] == true;
+    final reason = blocker(d, status, active);
+    final effective = d['effective'] as Map?;
+    final next = DateTime.tryParse(d['nextRunAt']?.toString() ?? '')?.toUtc().add(const Duration(hours: 8));
+    return section('当前运行状态', Icons.auto_awesome_outlined, [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Text(
+          !active
+              ? '自动探索状态待核实'
+              : stopped
+              ? '已紧急停止'
+              : !enabled
+              ? '自动探索已关闭'
+              : reason == null
+              ? '已开启自动探索'
+              : '自动探索已开启 · 尚不能运行',
+          key: const ValueKey('growth-runtime-status'),
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+      ),
+      if (reason != null && enabled) subtext(reason),
+      subtext(
+        '今日已用 ${ledger?['modelUnits'] ?? 0} 次 · 预留 ${ledger?['reservedUnits'] ?? 0} 次 · 剩余 ${remainingUnits(d)} 次',
+      ),
+      if (budget?['maxModelUnitsPerDay'] == 0) subtext('每日调用上限为 0：没有日常额度（并非不限额）。手动探索也需要额度。'),
+      if (effective != null && enabled)
+        subtext(
+          '预计间隔 ${effective['intervalMinutes']} 分钟 · 每日最多 ${effective['maxRunsPerDay']} 轮 · 每轮最多 ${effective['maxItemsPerRun']} 条',
+        ),
+      if (next != null && reason == null && enabled) subtext('计划检查：北京时间 ${next.toString().substring(0, 16)}'),
+      if (d['lastResult'] case final Map last) subtext('最近探索：${_runResult(last)}'),
+    ]);
+  }
+
+  String _runResult(Map last) {
+    final raw = last['reason']?.toString();
+    final reason = switch (raw) {
+      'growth-model-purpose-not-authorized' => '后台模型授权未生效',
+      'model-budget-exhausted' => '探索额度不足',
+      'paid-authorization-required' => '未允许后台计量调用',
+      'unknown-cost-not-authorized' => '未允许未知费用',
+      'growth-model-not-configured' => '未选择后台模型',
+      _ => raw,
+    };
+    final result = switch (last['result']) {
+      'running' => '运行中',
+      'completed' => '已完成',
+      'skipped' => '已跳过',
+      'failed' => '失败',
+      _ => last['result']?.toString() ?? '—',
+    };
+    return reason == null || reason.isEmpty ? result : '$result · $reason';
   }
 
   @override
   Widget build(BuildContext context) {
     final d = data;
     final status = d?['growthModelStatus'] as Map?;
-    final ledger = d?['runsToday'] as Map?;
-    final last = d?['lastResult'] as Map?;
     final stopped = d?['emergencyStopped'] == true;
     final online =
         widget.api.client != null && identical(widget.api.client, ref.watch(readListLiveConnectionProvider)?.client);
     final active = online && identical(_scope, ref.watch(modelSelectionScopeProvider));
+    final verified = active && !_scheduleUncertain;
     final modelView = online ? ref.watch(modelListViewProvider) : null;
     return Scaffold(
       appBar: AppBar(
@@ -387,142 +705,76 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
         child: Column(
           children: [
             if (busy) const LinearProgressIndicator(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text(
-                online ? (active ? '当前宿主在线' : '宿主已重连，请刷新确认') : '当前宿主未连接或已经切换',
-                key: const ValueKey('growth-host-status'),
-              ),
-            ),
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-            if (d != null) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 6, 18, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      stopped
-                          ? '已紧急停止'
-                          : d['enabled'] == true
-                          ? '已开启自动探索'
-                          : '自动探索已关闭',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text('今日已用 ${ledger?['modelUnits'] ?? 0} 次，预留 ${ledger?['reservedUnits'] ?? 0} 次'),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: AbsorbPointer(
-                  absorbing: busy || !active,
-                  child: ListView(
-                    padding: const EdgeInsets.all(18),
-                    children: [
-                      if (last != null) Text('最近探索  ${last['result']}  ${last['reason'] ?? ''}'),
-                      if (d['nextRunAt'] != null)
-                        Text('下次探索  ${DateTime.tryParse(d['nextRunAt'].toString())?.toLocal()}'),
-                      const SizedBox(height: 16),
-                      modelEditor(status, modelView, online, active),
-                      if (status?['automationAuthorized'] == false && sameModel(selectedModel, savedModel))
-                        Card(
-                          child: ListTile(
-                            key: const ValueKey('growth-model-purpose-authorization'),
-                            leading: const Icon(Icons.shield_outlined),
-                            title: const Text('后台模型已配置，但未批准后台用途'),
-                            subtitle: const Text('原生目录可见不代表自动使用已授权。完成主人授权后请刷新确认；独立后台选模保持不变。'),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: active && !busy
-                                ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const OwnerModelBudgetPage()))
-                                : null,
+            Expanded(
+              child: ListView(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          online && active ? Icons.circle : Icons.cloud_off_outlined,
+                          size: 12,
+                          color: online && active
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.error,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            online
+                                ? (active ? (_scheduleUncertain ? '当前宿主在线 · 状态待核实' : '当前宿主在线') : '宿主已重连，请刷新确认')
+                                : '当前宿主未连接或已经切换',
+                            key: const ValueKey('growth-host-status'),
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
-                      DropdownButtonFormField<String>(
-                        key: ValueKey(revision),
-                        initialValue: mode,
-                        decoration: const InputDecoration(labelText: '自动探索'),
-                        items: [
-                          for (final e in const {
-                            'off': '关闭',
-                            'eco': '节省',
-                            'balanced': '均衡',
-                            'active': '活跃',
-                            'custom': '自定义',
-                          }.entries)
-                            DropdownMenuItem(value: e.key, child: Text(e.value)),
-                        ],
-                        onChanged: stopped ? null : (v) => setState(() => mode = v!),
-                      ),
-                      if (mode == 'custom') input('custom.intervalMinutes', '间隔分钟（5–1440）'),
-                      input('budget.maxModelUnitsPerDay', '每日模型调用上限（含手动探索）'),
-                      input('budget.maxRunsPerDay', '每日最多探索次数'),
-                      input('budget.maxItemsPerRun', '每轮最多动态条数'),
-                      input('budget.maxQueries', '每轮最多搜索次数（1–6）'),
-                      input('budget.maxReads', '每轮最多选读正文数（1–6）'),
-                      input('timeWindow.startHour', '北京时间开始小时（0–23）'),
-                      input('timeWindow.endHour', '北京时间结束小时（1–24）'),
-                      const SizedBox(height: 12),
-                      Text('Ideas 自主发现（独立开关）', style: Theme.of(context).textTheme.titleMedium),
-                      SwitchListTile(
-                        key: const ValueKey('settings-ideas-enabled'),
-                        title: const Text('允许定时主动发现点子'),
-                        subtitle: Text(
-                          '默认关闭；与动态 Feed 共用同一调度器、额度与急停，两者都开启时按槽位公平轮转（Feed 不会被挤占）。'
-                          '关闭不影响动态探索。当前每个 slot：${d['lastRunKind'] ?? '首次尚未运行'}。'
-                          '同一信号在 $ideasRefreshMinutes 分钟内不重复调用模型。',
-                        ),
-                        value: ideasEnabled,
-                        onChanged: stopped ? null : (v) => setState(() => ideasEnabled = v),
-                      ),
-                      if (ideasEnabled && mode == 'off')
-                        const Padding(
-                          padding: EdgeInsets.only(left: 16, bottom: 6),
-                          child: Text('总调度当前为“关闭”，Ideas 需在保持总调度开启（或手动点击“为我发现”）时才会定时运行。'),
-                        ),
-                      if ((d['runKinds'] as Map?) != null) ...[
-                        Text(
-                          '最近槽位：Feed ${((d['runKinds'] as Map)['feed'] as Map?)?['lastResult']?['result'] ?? '—'} / '
-                          'Ideas ${((d['runKinds'] as Map)['ideas'] as Map?)?['lastResult']?['result'] ?? '—'}',
-                        ),
                       ],
-                      if (goalsEnabled != null)
-                        SwitchListTile(
-                          key: const ValueKey('settings-goals-enabled'),
-                          title: const Text('允许自主推进目标'),
-                          subtitle: const Text('仅开启现有目标调度入口；每个目标仍按原有授权和进度规则执行。'),
-                          value: goalsEnabled!,
-                          onChanged: stopped ? null : (v) => setState(() => goalsEnabled = v),
+                    ),
+                  ),
+                  if (d != null) ...[
+                    statusCard(d, status, verified),
+                    modelEditor(status, modelView, online, verified),
+                    section('自动探索与额度', Icons.schedule_outlined, [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey(revision),
+                          initialValue: mode,
+                          decoration: const InputDecoration(labelText: '自动探索', isDense: true),
+                          isExpanded: true,
+                          items: [
+                            for (final e in const {
+                              'off': '关闭',
+                              'eco': '节省',
+                              'balanced': '均衡',
+                              'active': '活跃',
+                              'custom': '自定义',
+                            }.entries)
+                              DropdownMenuItem(value: e.key, child: Text(e.value)),
+                          ],
+                          onChanged: stopped ? null : (v) => setState(() => mode = v!),
                         ),
-                      const SizedBox(height: 12),
-                      SwitchListTile(
-                        key: const ValueKey('settings-proactive-preparation-enabled'),
-                        title: const Text('闲时主动准备'),
-                        subtitle: Text(
-                          _preparationEnabled == null
-                              ? '当前宿主未提供可核实的闲时主动准备设置，暂不可用。'
-                              : '理解你曾提及的未解决困扰，闲时使用已有授权额度研究，在隔离工作区准备方案或文件，验收后回到原 Chat。'
-                                  '不会直接安装或执行方案、清理设备或对外发送。每天最多 1 项，共用原后台额度、时间窗及急停。'
-                                  '关闭后停止新的准备、后续自主步骤与通知。此开关单独即时保存，不改变模型或总调度。'
-                                  '${_preparationUncertain ? "\n上次已核实状态；当前保存结果待确认，请刷新。" : ""}'
-                                  '${d["enabled"] != true || d["mode"] == "off" ? "\n已保存总调度关闭，本开关不会自动开启总调度。" : ""}',
-                        ),
-                        value: _preparationEnabled ?? false,
-                        onChanged: !active || busy || _preparationUncertain || _preparationVersion == null ||
-                            (stopped && _preparationEnabled != true) ? null : _changePreparation,
                       ),
+                      if (mode == 'custom') input('custom.intervalMinutes', '探索间隔（分钟）', '5–1440'),
+                      input('budget.maxModelUnitsPerDay', '每日模型调用上限', '含手动探索；0 = 无日常额度'),
+                      subtext('一轮动态通常需要 2–3 次模型调用；还须在模型授权内剩有相应次数。次数不是金额上限。'),
+                      input('budget.maxRunsPerDay', '每日探索上限', '1–96 轮；预设可能更低'),
+                      input('budget.maxItemsPerRun', '每轮动态上限', '1–20 条；预设可能更低'),
+                      const Divider(height: 16),
+                      subtext('北京时间 · 允许定时运行的时段'),
+                      input('timeWindow.startHour', '开始时间（小时）', '0–23'),
+                      input('timeWindow.endHour', '结束时间（小时）', '1–24'),
+                    ]),
+                    section('后台运行许可', Icons.tune, [
                       SwitchListTile(
-                        title: const Text('标记目标重大更新'),
-                        subtitle: const Text('仅在上述时段标记已核实的进展，其他更新保留未读。无系统推送'),
-                        value: majorUpdates,
-                        onChanged: (v) => setState(() => majorUpdates = v),
-                      ),
-                      if (majorUpdates) input('budget.maxRemindersPerDay', '每日标记上限（0–24，0 为关闭）'),
-                      SwitchListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                         title: const Text('允许无人值守运行'),
+                        subtitle: const Text('按你的授权在后台定时执行'),
                         value: unattended,
                         onChanged: (v) => setState(() {
                           unattended = v;
@@ -533,8 +785,10 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
                         }),
                       ),
                       SwitchListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                         title: const Text('允许后台计量调用'),
-                        subtitle: Text(unattended ? '适用于定时探索和目标交办，可能产生费用' : '仅供手动确认的目标交办使用，可能产生费用'),
+                        subtitle: Text(unattended ? '适用于定时探索和目标交办，可能产生费用' : '仅供手动确认的目标交办，可能产生费用'),
                         value: paid,
                         onChanged: (v) => setState(() {
                           paid = v;
@@ -542,26 +796,108 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
                         }),
                       ),
                       SwitchListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                         title: const Text('费率未知时也允许调用'),
                         value: unknown,
                         onChanged: !paid || !unattended ? null : (v) => setState(() => unknown = v),
                       ),
-                    ],
+                      subtext('这些选项不会替代指定模型的授权；服务商费用和余额未知。'),
+                    ]),
+                    section('自主成长功能', Icons.lightbulb_outline, [
+                      SwitchListTile(
+                        key: const ValueKey('settings-ideas-enabled'),
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                        title: const Text('允许定时主动发现点子'),
+                        subtitle: Text(
+                          '与动态平等轮转，共用额度、时间窗与急停。相同信号在 $ideasRefreshMinutes 分钟内不重复调用。'
+                          '${ideasEnabled && mode == 'off' ? '\n总调度关闭，须手动发现或开启自动探索。' : ''}',
+                        ),
+                        value: ideasEnabled,
+                        onChanged: stopped ? null : (v) => setState(() => ideasEnabled = v),
+                      ),
+                      if ((d['runKinds'] as Map?) != null)
+                        subtext(
+                          '最近槽位：动态 ${((d['runKinds'] as Map)['feed'] as Map?)?['lastResult']?['result'] ?? '—'} / 点子 ${((d['runKinds'] as Map)['ideas'] as Map?)?['lastResult']?['result'] ?? '—'}',
+                        ),
+                      if (goalsEnabled != null)
+                        SwitchListTile(
+                          key: const ValueKey('settings-goals-enabled'),
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                          title: const Text('允许自主推进目标'),
+                          subtitle: const Text('每个目标仍按其原有授权与进度规则执行。'),
+                          value: goalsEnabled!,
+                          onChanged: stopped ? null : (v) => setState(() => goalsEnabled = v),
+                        ),
+                      SwitchListTile(
+                        key: const ValueKey('settings-proactive-preparation-enabled'),
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                        title: const Text('闲时主动准备'),
+                        subtitle: Text(
+                          _preparationEnabled == null
+                              ? '当前宿主未提供可核实的闲时主动准备设置，暂不可用。'
+                              : '主动研究你提过的困扰，准备方案或文件并回报；不会直接安装或执行方案、清理设备或对外发送。'
+                                    '每天最多 1 项，共用后台额度、时间窗及急停。关闭后停止新的准备、后续自主步骤和通知。'
+                                    '\n此开关独立即时保存。'
+                                    '${_preparationUncertain ? "\n上次已核实状态；当前保存结果待确认，请刷新。" : ""}'
+                                    '${d["enabled"] != true || d["mode"] == "off" ? "\n总调度关闭，本开关不会自动开启总调度。" : ""}',
+                        ),
+                        value: _preparationEnabled ?? false,
+                        onChanged:
+                            !active ||
+                                busy ||
+                                _preparationUncertain ||
+                                _preparationVersion == null ||
+                                (stopped && _preparationEnabled != true)
+                            ? null
+                            : _changePreparation,
+                      ),
+                    ]),
+                    section('进阶搜索与提醒', Icons.manage_search, [
+                      input('budget.maxQueries', '每轮搜索上限', '1–6 次'),
+                      input('budget.maxReads', '每轮正文上限', '1–6 篇'),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                        title: const Text('标记目标重大更新'),
+                        subtitle: const Text('仅在允许时段标记已核实进度，其余保留未读；无系统推送。'),
+                        value: majorUpdates,
+                        onChanged: (v) => setState(() => majorUpdates = v),
+                      ),
+                      if (majorUpdates) input('budget.maxRemindersPerDay', '每日标记上限', '0–24 次；0 为关闭'),
+                    ]),
+                  ],
+                ],
+              ),
+            ),
+            if (error != null)
+              Flexible(
+                flex: 0,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+                  child: Text(
+                    error!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
                   ),
                 ),
               ),
+            if (d != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton(
                     key: const ValueKey('growth-settings-save'),
-                    onPressed: busy || !active ? null : save,
+                    onPressed: busy || !verified ? null : save,
                     child: const Text('保存后台设置'),
                   ),
                 ),
               ),
-            ],
           ],
         ),
       ),

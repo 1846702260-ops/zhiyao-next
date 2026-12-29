@@ -114,6 +114,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   Future<void> _explore() async {
     if (_exploring) return;
     setState(() => _exploring = true);
+    final api = ref.read(zyLifeApiProvider);
     try {
       final result = await ref
           .read(zyLifeActionsProvider)
@@ -152,15 +153,26 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       final l = context.l10n;
       if (error.code == 'zy/conflict' && (error.details?['status'] != null || error.message.contains('正在运行'))) {
         showZySnack(context, l.zyFeedExploreBusy);
+      } else if (['zy/model-not-configured', 'zy/model-unavailable', 'zy/model-purpose-not-authorized',
+          'zy/model-budget-exhausted'].contains(error.code)) {
+        final message = switch (error.code) {
+          'zy/model-not-configured' => '请先设置独立后台模型',
+          'zy/model-unavailable' => '后台模型不可用，请检查配置',
+          'zy/model-purpose-not-authorized' => '后台用途授权未生效，请核对模型、档位及剩余次数',
+          _ => '今日探索额度不足，每轮至少需要 2 次调用',
+        };
+        ScaffoldMessenger.of(context)..removeCurrentSnackBar()..showSnackBar(SnackBar(
+          content: Text(message),
+          action: identical(api, ref.read(zyLifeApiProvider)) ? SnackBarAction(label: '去设置', onPressed: () {
+            if (mounted && identical(api, ref.read(zyLifeApiProvider))) {
+              openGrowthSettings(context, api);
+            }
+          }) : null,
+        ));
       } else if (error.code.startsWith('zy/model-') ||
           error.conflict ||
           ['zy/running', 'zy/not-received', 'zy/declined', 'zy/recovery'].contains(error.code)) {
-        showZySnack(context, switch (error.code) {
-          'zy/model-not-configured' => '请先设置独立后台模型',
-          'zy/model-unavailable' => '后台模型不可用，请检查配置',
-          'zy/model-budget-exhausted' => '今日批准额度不足，至少需要 2 次调用',
-          _ => error.message,
-        });
+        showZySnack(context, error.message);
       } else if (error.code == 'zy/explore-failed' || error.status == 502) {
         showZySnack(context, l.zyFeedExploreFailed(error.message));
       } else {

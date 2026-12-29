@@ -141,6 +141,22 @@ void main(){
     expect(peer.paths.where((p)=>p.startsWith('POST')),isEmpty);
   });
 
+  testWidgets('growth prefill only selects draft: exact route, purpose and explicit owner confirmation', (tester) async {
+    final peer=_BudgetPeer(),conn=_connection(peer);addTearDown(conn.client.close);
+    const selected=ModelSelection(provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'low');
+    await _open(tester,conn,Object(),page:const OwnerModelBudgetPage(initialSelection:selected,initialPurpose:'growth'));
+    expect(peer.posts,isEmpty);
+    await _reveal(tester,find.byKey(_save));
+    expect(tester.widget<FilledButton>(find.byKey(_save)).onPressed,isNull);
+    expect(find.text('自主成长后台'),findsOneWidget);
+    await _tap(tester,find.byKey(_cap));
+    await _tap(tester,find.byKey(_save));
+    expect(peer.posts.single['selection'],selected.toJson());
+    expect(peer.posts.single['purpose'],'growth');
+    expect(peer.posts.single['confirmProviderCap'],true);
+    expect(peer.reads,2);
+  });
+
   testWidgets('explicit selected model/effort and provider-cap confirmation grant only requested purpose then revoke after readback', (tester) async {
     final peer=_BudgetPeer(),conn=_connection(peer);addTearDown(conn.client.close);
     final c=await _open(tester,conn,Object());
