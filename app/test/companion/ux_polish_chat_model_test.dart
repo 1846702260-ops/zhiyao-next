@@ -215,11 +215,11 @@ void main() {
     expect(received.single.$2,isFalse,reason:'starting/default effort is not an explicit touch');
     await tester.tap(find.byKey(const ValueKey('composer-model')));
     await pumpFrames(tester,8);
-    await tester.tap(find.text('低'));
+    await tester.tap(find.text('不思考'));
     await pumpFrames(tester,6);
     await tester.tap(find.text('保存'));
     await pumpFrames(tester,10);
-    expect(received.last.$1.reasoningEffort,'low');
+    expect(received.last.$1.reasoningEffort,'off');
     expect(received.last.$2,isTrue);
   });
 
@@ -228,13 +228,13 @@ void main() {
     await _pumpMuseChat(tester,active,isolatedPill:true);
     await tester.tap(find.byKey(const ValueKey('composer-model')));
     await pumpFrames(tester,8);
-    await tester.tap(find.text('低'));
+    await tester.tap(find.text('不思考'));
     await pumpFrames(tester,6);
     await tester.tap(find.text('保存'));
     await pumpFrames(tester,10);
     final saved=(await SharedPreferences.getInstance()).getString('muse.model.v1.${museModelHostKey(HostRef.local)}');
     expect(saved,isNotNull);
-    expect(ModelSelection.fromJson(jsonDecode(saved!))?.reasoningEffort,'low');
+    expect(ModelSelection.fromJson(jsonDecode(saved!))?.reasoningEffort,'off');
   });
 
 }
