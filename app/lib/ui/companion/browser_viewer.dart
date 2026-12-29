@@ -196,10 +196,10 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
     'stopped' => tr('已停止', 'Stopped'),
     _ => tr('浏览中断', 'Interrupted'),
   };
-  String get currentAction =>
+  String get currentAction => view.readOnly && view.active ? translatedState :
       Localizations.localeOf(context).languageCode == 'zh' ? view.actionLabel ?? translatedState : translatedState;
 
-  String get controllerLabel => switch (view.state) {
+  String get controllerLabel => view.readOnly && view.active ? translatedState : switch (view.state) {
     'agent' => tr('知遥正在使用浏览器', 'ZhiYao is using the browser'),
     'waiting_user' =>
       view.manual
