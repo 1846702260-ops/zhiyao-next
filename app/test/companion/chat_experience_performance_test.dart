@@ -6,6 +6,9 @@ import 'dart:convert';
 import 'package:dsh_app/pets/pet_overlay_bridge.dart';
 import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
+import 'package:dsh_app/pets/pet_sheets.dart';
+import 'package:dsh_app/pets/pet_prefs.dart';
+import '../pets/support.dart' as pets;
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/run_pulse.dart';
 import 'package:dsh_app/ui/theme/motion.dart';
@@ -20,6 +23,8 @@ import 'package:dsh_app/ui/shell/home_header.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDrawerAction;
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/companion/muse_message.dart';
+import 'package:dsh_app/ui/companion/muse_read_receipt.dart';
+import 'package:dsh_app/ui/companion/muse_message_presentation.dart';
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -103,7 +108,7 @@ class _Peer extends HostModelRoute {
 ChatState _state({List<ChatItem> items = const [], bool running = false, List<PendingPrompt> pending = const []}) =>
     ChatState(loading: false, connection: DshConnectionState.connected, items: items, running: running, pending: pending);
 
-Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bool legacyLinks = false, GlobalKey? capture, Brightness brightness = Brightness.light, bool small = false, bool shimmer = false}) async {
+Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bool legacyLinks = false, GlobalKey? capture, Brightness brightness = Brightness.light, bool small = false, bool shimmer = false, bool withPet = false}) async {
   usePhoneView(tester);
   if(small) tester.view.physicalSize = const Size(640, 1136);
   final scope = jsonEncode([HostRef.local.kind.name, HostRef.local.id, _work]);
@@ -115,6 +120,11 @@ Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bo
   addTearDown(client.close);
   final action = ValueNotifier((CompanionDrawerAction.newChat, 0));
   addTearDown(action.dispose);
+  final pack = withPet ? pets.diskPack('spark-3d') : null;
+  if (pack != null) {
+    await pets.warmSheets(tester, pack);
+    addTearDown(() => PetSheets.enabled = false);
+  }
   await tester.pumpWidget(RepaintBoundary(key: capture, child: testApp(
     AppMotionScope(fluid: false, textShimmer: shimmer,
       child: Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action))),
@@ -123,7 +133,8 @@ Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bo
       settingsProvider.overrideWith(() => TestSettings(const AppSettings(loaded: true))),
       activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
       petOverlayBridgeProvider.overrideWith((ref) {}),
-      petSignalsProvider.overrideWith((ref) => PetSignals(lastInteraction: DateTime(2026))),
+      if (pack != null) ...pets.petOverrides(pack:pack,clock:pets.TestClock())
+      else petSignalsProvider.overrideWith((ref) => PetSignals(lastInteraction: DateTime(2026))),
       currentSessionProvider.overrideWith(() => FixedSession(_work)),
       chatProvider.overrideWith2((id) => id == _chat ? chat : FakeChatController(id, _state())),
     ],
@@ -147,6 +158,91 @@ SessionLogEvent _receipt(int seq, String text, {String state = 'unverified', boo
         'resultRef': {'workSessionId': _receiptWork, 'link': 'dsh-work://session/$_receiptWork'}}});
 
 void main() {
+  test('four-character phase vocabulary follows exact native active tool and reply evidence', () {
+    final at=DateTime(2026,12,29);
+    final human=UserChatItem(seq:1,time:at,text:'合成请求',images:const[],files:const[]);
+    final turn=TurnTrace(turn:1,startSeq:0,start:at,spans:const[]);
+    ChatState state(List<ChatItem> items,{bool running=true}) => ChatState(
+      loading:false,connection:DshConnectionState.connected,running:running,items:items,turns:[turn]);
+    MuseLiveHint? hint(ChatState s,{bool compacting=false}) => museLiveHint(s,
+      compacting:compacting,activity:museReplyActivity(s),connected:true);
+    for(final h in MuseLiveHint.values) {
+      expect(museLiveHintLabel(appL10n,h).runes.length,4,reason:h.name);
+    }
+    expect(hint(state([human])),MuseLiveHint.awaitingReply);
+    for(final (name, expected) in [
+      ('memos_search',MuseLiveHint.memory),('zy_search',MuseLiveHint.search),
+      ('subagent',MuseLiveHint.task),('unknown_command',MuseLiveHint.tool),
+    ]) {
+      final tool=ToolChatItem(callId:'tool',name:name,arguments:'NEVER RENDER ARGS',
+        status:ToolStatus.running,seq:2,callSeq:2);
+      expect(hint(state([human,tool])),expected);
+      expect(hint(state([human,tool]),compacting:true),MuseLiveHint.compacting);
+    }
+    const draft=ToolChatItem(callId:'tool1',name:'memos_search',arguments:'{}',
+      status:ToolStatus.streaming,draftTurn:1,draftStartedAfterSeq:1);
+    expect(hint(state([human,draft])),MuseLiveHint.preparingTool);
+    expect(hint(state([human],running:false)),isNull);
+  });
+
+  testWidgets('latest native message is delivered until matching durable read; pending and attachment rows stay honest',(tester) async {
+    final peer=_Peer(), t=DateTime(2026,12,29);
+    final transcript=ChatTranscript();
+    final pending=PendingPrompt(requestId:'req-owner',text:'合成消息',time:t);
+    final chat=_Chat(_state(pending:[pending]))..events=transcript.events;
+    final capture=GlobalKey();
+    await _open(tester,peer,chat,capture:capture,small:true);
+    final label=find.byKey(const ValueKey('muse-latest-read-status'));
+    expect(find.descendant(of:label,matching:find.text('发送中')),findsOneWidget);
+    void append(String type,int seq,Map<String,Object?> data) => transcript.apply(parseFollowFrame(_chat,{
+      'type':'event','event':{'seq':seq,'time':t.millisecondsSinceEpoch+seq,'type':type,'data':data},
+    }));
+    void emit({List<PendingPrompt> pending=const []}) => chat.emit(_state(items:transcript.items,pending:pending));
+    append('user/message',1,{'id':'owner-id','role':'user','source':{'kind':'user','rpcId':'req-owner'},
+      'content':[{'type':'text','text':'合成消息'}]});
+    emit(); await tester.pump();
+    expect(find.descendant(of:label,matching:find.text('已送达')),findsOneWidget);
+    final bubble=find.text('合成消息'), composer=find.byType(Composer);
+    final b=tester.getRect(bubble), c=tester.getRect(composer), l0=tester.getRect(label);
+    append(museReadReceiptType,2,{'v':1,'sessionId':'other-session','messageIds':['owner-id'],'turn':1,'step':1});
+    emit(); await tester.pump();
+    expect(find.descendant(of:label,matching:find.text('已送达')),findsOneWidget);
+    append(museReadReceiptType,3,{'v':1,'sessionId':_chat,'messageIds':['owner-id'],'turn':1,'step':1});
+    emit(); await tester.pump();
+    expect(find.descendant(of:label,matching:find.text('已读')),findsOneWidget);
+    expect(tester.getRect(bubble),b);
+    expect(tester.getRect(composer),c);
+    expect(tester.getRect(label),l0);
+    expect(tester.getRect(label).top,greaterThan(tester.getRect(bubble).bottom));
+    emit(pending:[PendingPrompt(requestId:'next',text:'下一个请求',time:t,mode:SendMode.queue)]);
+    await tester.pump();
+    expect(find.descendant(of:label,matching:find.text('排队中')),findsOneWidget);
+    expect(find.text('已读'),findsNothing);
+    emit(pending:[PendingPrompt(requestId:'next',text:'下一个请求',time:t,failureSeq:6)]);
+    await tester.pump();
+    expect(find.descendant(of:label,matching:find.text('未送达')),findsOneWidget);
+    // A native attachment only row has no bubble; the same status is under
+    // the attachment group, not dependent on textual content.
+    final attach=UserChatItem(seq:5,time:t,text:'',images:const[],files:const[FileAttachment(name:'synthetic.txt',attachmentId:'f1')],messageId:'attachment');
+    chat.emit(_state(items:[...transcript.items,attach]));
+    await tester.pump();
+    expect(find.text('synthetic.txt'),findsWidgets);
+    expect(find.descendant(of:label,matching:find.text('已送达')),findsOneWidget);
+    expect(tester.getRect(label).top,greaterThan(tester.getRect(find.text('synthetic.txt').first).bottom));
+    expect(tester.takeException(),isNull);
+    final out=Platform.environment['MUSE_SHIMMER_SCREENSHOTS'];
+    if(out!=null) {
+      emit(); await tester.pump();
+      final boundary=capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final bytes=await tester.runAsync(() async {
+        final image=await boundary.toImage(pixelRatio:2);
+        final data=await image.toByteData(format:ui.ImageByteFormat.png); image.dispose();return data!;
+      });
+      File('$out/chat-read-status.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+    }
+    await tester.pumpWidget(const SizedBox.shrink()); await tester.pump();
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('real compaction pulse gives one centered shimmer without footer/history movement: ${brightness.name}', (tester) async {
       final peer = _Peer();
@@ -241,6 +337,9 @@ void main() {
       expect(streaming,findsOneWidget);
       geometry(streaming);
       expect(find.text('正在流出的合成回复'),findsOneWidget);
+      await tester.pump(const Duration(milliseconds:300));
+      await tester.pump(const Duration(milliseconds:450));
+      await screenshot('context-streaming-reply');
       // A disconnected or syncing follow cannot advertise stale compaction.
       event('compaction/start',6,data:{'trigger':'auto'});
       await tester.pump();
@@ -274,7 +373,10 @@ void main() {
       final at=DateTime(2026,12,29,12);
       final human=UserChatItem(seq:1,time:at,text:'合成历史',images:const[],files:const[]);
       final chat=_Chat(_state(items:[human],pending:[PendingPrompt(requestId:'next',text:'合成请求',time:at)]));
-      await _open(tester,peer,chat,small:false);
+      final capture=GlobalKey();
+      final container=await _open(tester,peer,chat,small:false,capture:capture,withPet:true);
+      await container.read(petPrefsProvider.notifier).setCustomHeight(54);
+      await tester.pump();
       tester.view.devicePixelRatio=view.$2;
       tester.view.physicalSize=view.$1;
       final safe=FakeViewPadding(top:59*view.$2,bottom:34*view.$2);
@@ -283,7 +385,7 @@ void main() {
       await tester.pump();
       final composer=find.byType(Composer), m=find.text('合成历史');
       final c0=tester.getRect(composer), m0=tester.getRect(m);
-      final progress=find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing));
+      final progress=find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.museStatusSync));
       final retry=find.text(appL10n.stateChatSyncRetry);
       expect(find.byKey(const ValueKey('muse-reply-typing')),findsOneWidget);
       chat.emit(chat.state.copyWith(loadingOlder:true));
@@ -298,6 +400,19 @@ void main() {
       expect(tester.getRect(composer),c0);
       expect(tester.getRect(m),m0);
       expect(find.descendant(of:find.byType(HomePetBar),matching:find.byType(SessionSyncHint)),findsNothing);
+      final pet=find.byKey(const ValueKey('pet-body'));
+      expect(pet,findsOneWidget);
+      expect(tester.getRect(pet).overlaps(h),isFalse);
+      expect(tester.getRect(pet).height,closeTo(54,1));
+      final out=Platform.environment['MUSE_SHIMMER_SCREENSHOTS'];
+      if(out!=null){
+        final box=capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final data=await tester.runAsync(() async {
+          final image=await box.toImage(pixelRatio:view.$2);
+          final bytes=await image.toByteData(format:ui.ImageByteFormat.png);image.dispose();return bytes!;
+        });
+        File('$out/context-pet-sync-${view.$1.width.toInt()}.png').writeAsBytesSync(data!.buffer.asUint8List());
+      }
       await tester.pump(const Duration(seconds:5));
       expect(retry,findsOneWidget);
       expect(retry.hitTestable(),findsOneWidget);
@@ -307,6 +422,7 @@ void main() {
       final kb=tester.getRect(composer);
       expect(kb.bottom,lessThan(c0.bottom));
       expect(tester.getRect(hint).bottom,lessThanOrEqualTo(kb.top));
+      expect(tester.getRect(pet).overlaps(tester.getRect(hint)),isFalse);
       expect(retry.hitTestable(),findsOneWidget);
       chat.emit(chat.state.copyWith(loadingOlder:false,syncing:true));
       await tester.pump();
@@ -331,17 +447,17 @@ void main() {
     await _open(tester,peer,chat,capture:capture,brightness:Brightness.dark,small:true);
     final composer = find.byType(Composer), message=find.text('实际聊天历史');
     final base= tester.getRect(composer), item=tester.getRect(message);
-    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)),findsNothing);
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.museStatusSync)),findsNothing);
     // Stream generation is not synchronization.
     chat.emit(_state(items:chat.state.items,running:true));
     await tester.pump(const Duration(milliseconds:600));
-    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)),findsNothing);
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.museStatusSync)),findsNothing);
     chat.emit(_state(items:chat.state.items).copyWith(syncing:true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds:100));
-    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)),findsNothing);
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.museStatusSync)),findsNothing);
     await tester.pump(const Duration(milliseconds:400));
-    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSynchronizing)),findsOneWidget);
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.museStatusSync)),findsOneWidget);
     expect(tester.getRect(composer),base);
     expect(tester.getRect(message),item);
     final out=Platform.environment['SESSION_SYNC_SCREENSHOTS'];
@@ -354,13 +470,13 @@ void main() {
     }
     chat.emit(chat.state.copyWith(syncing:false,streamLost:true,syncError:'实际同步错误',error:'实际同步错误'));
     await tester.pump();
-    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSyncInterrupted)),findsOneWidget);
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.museStatusSyncInterrupted)),findsOneWidget);
     expect(find.byTooltip('实际同步错误'),findsOneWidget);
     expect(tester.getRect(composer),base);
     expect(tester.getRect(message),item);
     chat.emit(chat.state.copyWith(streamLost:false,clearSyncError:true,clearError:true));
     await tester.pump();
-    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.stateChatSyncInterrupted)),findsNothing);
+    expect(find.descendant(of:find.byType(SessionSyncHint),matching:find.text(appL10n.museStatusSyncInterrupted)),findsNothing);
     expect(tester.getRect(composer),base);
     expect(tester.getRect(message),item);
     expect(tester.takeException(),isNull);

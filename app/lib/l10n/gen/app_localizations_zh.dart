@@ -18373,6 +18373,42 @@ class L10nZh extends L10n {
   String get museMainPreviewReadOnly => '历史预览，只读';
 
   @override
+  String get museStatusSending => '发送消息';
+
+  @override
+  String get museStatusWaitingModel => '等待模型';
+
+  @override
+  String get museStatusPreparingTool => '准备工具';
+
+  @override
+  String get museStatusMemory => '检索记忆';
+
+  @override
+  String get museStatusSearch => '查找资料';
+
+  @override
+  String get museStatusTask => '执行任务';
+
+  @override
+  String get museStatusCompacting => '压缩历史';
+
+  @override
+  String get museStatusSync => '同步对话';
+
+  @override
+  String get museStatusSyncInterrupted => '同步中断';
+
+  @override
+  String get museStatusReconnect => '正在重连';
+
+  @override
+  String get museStatusMainRecover => '恢复聊天';
+
+  @override
+  String get museStatusMainFailed => '恢复失败';
+
+  @override
   String get navAppearanceEffects => '外观效果';
 
   @override

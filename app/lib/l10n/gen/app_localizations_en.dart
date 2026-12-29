@@ -19227,6 +19227,42 @@ class L10nEn extends L10n {
   String get museMainPreviewReadOnly => 'Historical preview, read-only';
 
   @override
+  String get museStatusSending => 'Sending message';
+
+  @override
+  String get museStatusWaitingModel => 'Waiting for model';
+
+  @override
+  String get museStatusPreparingTool => 'Preparing tool';
+
+  @override
+  String get museStatusMemory => 'Looking up memory';
+
+  @override
+  String get museStatusSearch => 'Finding information';
+
+  @override
+  String get museStatusTask => 'Running task';
+
+  @override
+  String get museStatusCompacting => 'Compacting history';
+
+  @override
+  String get museStatusSync => 'Syncing conversation';
+
+  @override
+  String get museStatusSyncInterrupted => 'Sync interrupted';
+
+  @override
+  String get museStatusReconnect => 'Reconnecting';
+
+  @override
+  String get museStatusMainRecover => 'Restoring chat';
+
+  @override
+  String get museStatusMainFailed => 'Restore failed';
+
+  @override
   String get navAppearanceEffects => 'Appearance effects';
 
   @override

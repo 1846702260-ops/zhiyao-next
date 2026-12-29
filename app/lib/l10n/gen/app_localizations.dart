@@ -33894,6 +33894,78 @@ abstract class L10n {
   /// **'历史预览，只读'**
   String get museMainPreviewReadOnly;
 
+  /// No description provided for @museStatusSending.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送消息'**
+  String get museStatusSending;
+
+  /// No description provided for @museStatusWaitingModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待模型'**
+  String get museStatusWaitingModel;
+
+  /// No description provided for @museStatusPreparingTool.
+  ///
+  /// In zh, this message translates to:
+  /// **'准备工具'**
+  String get museStatusPreparingTool;
+
+  /// No description provided for @museStatusMemory.
+  ///
+  /// In zh, this message translates to:
+  /// **'检索记忆'**
+  String get museStatusMemory;
+
+  /// No description provided for @museStatusSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'查找资料'**
+  String get museStatusSearch;
+
+  /// No description provided for @museStatusTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'执行任务'**
+  String get museStatusTask;
+
+  /// No description provided for @museStatusCompacting.
+  ///
+  /// In zh, this message translates to:
+  /// **'压缩历史'**
+  String get museStatusCompacting;
+
+  /// No description provided for @museStatusSync.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步对话'**
+  String get museStatusSync;
+
+  /// No description provided for @museStatusSyncInterrupted.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步中断'**
+  String get museStatusSyncInterrupted;
+
+  /// No description provided for @museStatusReconnect.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在重连'**
+  String get museStatusReconnect;
+
+  /// No description provided for @museStatusMainRecover.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复聊天'**
+  String get museStatusMainRecover;
+
+  /// No description provided for @museStatusMainFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复失败'**
+  String get museStatusMainFailed;
+
   /// No description provided for @navAppearanceEffects.
   ///
   /// In zh, this message translates to:

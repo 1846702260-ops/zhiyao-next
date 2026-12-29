@@ -8,6 +8,7 @@ import '../../companion/companion_reply.dart';
 import '../../state/chat_state.dart';
 import '../../l10n/l10n.dart';
 import '../common/text_shimmer.dart';
+import '../theme/motion.dart';
 
 enum MuseReplyActivity { none, preparing, typing, processing, waitingOwner }
 
@@ -95,7 +96,10 @@ MuseReplyActivity museReplyActivity(ChatState? chat, {bool stopped = false, bool
 /// RunPulse for actual compaction; the same session's pulse supplies this
 /// boolean. A pending reply and a visible, native streaming reply are
 /// different stages of one hint, never two indicators.
-enum MuseLiveHint { compacting, awaitingReply, streamingReply }
+enum MuseLiveHint {
+  compacting, sending, preparing, awaitingReply, streamingReply,
+  preparingTool, memory, search, task, tool, afterTool, waitingOwner, waitingAnswer,
+}
 
 bool _liveChatReady(ChatState? chat) =>
     chat != null &&
@@ -104,6 +108,15 @@ bool _liveChatReady(ChatState? chat) =>
     !chat.syncing &&
     !chat.resyncing &&
     !chat.streamLost;
+
+// The tool class comes from the native current-turn call, never its arguments
+// or model-supplied narration. Unknown tools get the honest generic wording.
+MuseLiveHint _toolHint(String? name) => switch (name) {
+  'memos_search' || 'history-search' || 'history_search' || 'memory_search' => MuseLiveHint.memory,
+  'zy_search' || 'zy_web_read' || 'web_search' || 'web_fetch' => MuseLiveHint.search,
+  'zy_dispatch' || 'zy_work' || 'subagent' || 'subagent_fork' => MuseLiveHint.task,
+  _ => MuseLiveHint.tool,
+};
 
 MuseLiveHint? museLiveHint(
   ChatState? chat, {
@@ -117,21 +130,18 @@ MuseLiveHint? museLiveHint(
   // Only the authoritative current follow can advertise its live state.
   if (compacting && _liveChatReady(chat)) return MuseLiveHint.compacting;
   if (stopped) return null;
+  if (activity == MuseReplyActivity.preparing) return MuseLiveHint.preparing;
   // Legacy Chat has no native ChatState but still uses the guarded
   // generation-based awaiting signal from MuseChat.
-  if (activity == MuseReplyActivity.typing &&
-      (chat == null || _liveChatReady(chat))) {
-    return MuseLiveHint.awaitingReply;
+  if (activity == MuseReplyActivity.typing && chat == null) return MuseLiveHint.awaitingReply;
+  if (!_liveChatReady(chat) || chat!.stopping || chat.error != null) return null;
+  if (activity == MuseReplyActivity.waitingOwner) {
+    return chat.questions.isNotEmpty ? MuseLiveHint.waitingAnswer : MuseLiveHint.waitingOwner;
   }
-  if (activity != MuseReplyActivity.none ||
-      !_liveChatReady(chat) ||
-      !chat!.running ||
-      chat.stopping ||
-      chat.error != null) {
-    return null;
-  }
+  if (activity == MuseReplyActivity.typing && !chat.running) return MuseLiveHint.sending;
   final turn = chat.runningTurn;
   if (turn == null) return null;
+  if (activity == MuseReplyActivity.typing) return MuseLiveHint.awaitingReply;
   // A visible current-turn native draft is proof of streaming, not merely
   // 'running' (which may be an unrelated tool or approval). Inspect only
   // the live tail, never the permanent conversation's complete history.
@@ -144,7 +154,13 @@ MuseLiveHint? museLiveHint(
       NoticeChatItem() => row.seq,
     };
     if (seq != null && seq < turn.startSeq) break;
-    if (row is AssistantChatItem &&
+    if (activity == MuseReplyActivity.processing && row is ToolChatItem) {
+      if (seq == null && (row.draftTurn != turn.turn ||
+          (row.draftStartedAfterSeq ?? -1) < turn.startSeq)) continue;
+      if (row.status == ToolStatus.streaming) return MuseLiveHint.preparingTool;
+      if (row.status == ToolStatus.running) return _toolHint(row.name);
+    }
+    if (activity == MuseReplyActivity.none && row is AssistantChatItem &&
         row.streaming &&
         row.seq == null &&
         row.draftTurn == turn.turn &&
@@ -153,8 +169,28 @@ MuseLiveHint? museLiveHint(
       return MuseLiveHint.streamingReply;
     }
   }
+  if (activity == MuseReplyActivity.processing) {
+    for (final span in turn.spans.reversed) {
+      if (span.kind == TraceKind.tool && span.open) return _toolHint(span.toolName);
+    }
+    return MuseLiveHint.afterTool;
+  }
   return null;
 }
+
+String museLiveHintLabel(L10n l, MuseLiveHint hint) => switch (hint) {
+  MuseLiveHint.compacting => l.museStatusCompacting,
+  MuseLiveHint.sending || MuseLiveHint.preparing => l.museStatusSending,
+  MuseLiveHint.awaitingReply || MuseLiveHint.afterTool => l.museStatusWaitingModel,
+  MuseLiveHint.streamingReply => l.chatReplying,
+  MuseLiveHint.preparingTool => l.museStatusPreparingTool,
+  MuseLiveHint.memory => l.museStatusMemory,
+  MuseLiveHint.search => l.museStatusSearch,
+  MuseLiveHint.task => l.museStatusTask,
+  MuseLiveHint.tool => l.activityToolCall,
+  MuseLiveHint.waitingOwner => l.activityWaitingApproval,
+  MuseLiveHint.waitingAnswer => l.activityWaitingAnswer,
+};
 
 /// Theme-aware, accessible and non-interactive. TextShimmer already respects
 /// the display's performance/reduced-motion policy and stops when disposed.
@@ -165,12 +201,14 @@ class MuseLiveHintPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isCompacting = hint == MuseLiveHint.compacting;
-    final label = isCompacting ? context.l10n.liveSweeping : context.l10n.museTyping;
+    final label = museLiveHintLabel(context.l10n, hint);
     final value = switch (hint) {
       MuseLiveHint.compacting => 'muse-context-compacting',
-      MuseLiveHint.awaitingReply => 'muse-reply-typing',
+      MuseLiveHint.sending || MuseLiveHint.awaitingReply => 'muse-reply-typing',
+      MuseLiveHint.preparing => 'muse-reply-preparing',
       MuseLiveHint.streamingReply => 'muse-reply-streaming',
+      MuseLiveHint.waitingOwner || MuseLiveHint.waitingAnswer => 'muse-reply-waitingOwner',
+      _ => 'muse-reply-processing',
     };
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -187,23 +225,28 @@ class MuseLiveHintPill extends StatelessWidget {
               border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.62), width: 0.7),
               borderRadius: BorderRadius.circular(20),
             ),
-            child: TextShimmer(
-              isCompacting ? label : '$label…',
-              key: ValueKey(isCompacting),
-              active: TickerMode.valuesOf(context).enabled,
-              exclusive: true,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                letterSpacing: 0.35,
+            child: TweenAnimationBuilder<double>(
+              key: ValueKey(hint),
+              tween: Tween(begin: 0.72, end: 1.0),
+              duration: AppMotion.of(context, AppMotion.quick),
+              builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
+              child: TextShimmer(
+                label,
+                active: TickerMode.valuesOf(context).enabled,
+                exclusive: true,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  letterSpacing: 0.35,
+                ),
+                baseColor: colors.onSurfaceVariant,
+                highlightColor: colors.onSurface,
+                lead: const Duration(milliseconds: 250),
+                sweep: const Duration(milliseconds: 1300),
+                period: const Duration(milliseconds: 2500),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
               ),
-              baseColor: colors.onSurfaceVariant,
-              highlightColor: colors.onSurface,
-              lead: const Duration(milliseconds: 250),
-              sweep: const Duration(milliseconds: 1300),
-              period: const Duration(milliseconds: 2500),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
             ),
           ),
         ),

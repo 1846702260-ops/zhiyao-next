@@ -548,7 +548,7 @@ void main() {
     final boundary=GlobalKey();
     await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)),capture:boundary);
     await _settle(tester);
-    expect(find.text('主聊天暂未确认，记录不会被替换'),findsWidgets);
+    expect(find.byTooltip('主聊天暂未确认，记录不会被替换'),findsOneWidget);
     expect(route.mainWrites,isEmpty);
     expect(route.nativeCreates,0);
     route.mainReadFails=false;
@@ -795,7 +795,7 @@ void main() {
 
     expect(route.posts, isEmpty);
     expect(sender.sent, isEmpty);
-    expect(find.text('主聊天暂未确认，记录不会被替换'),findsWidgets);
+    expect(find.byTooltip('主聊天暂未确认，记录不会被替换'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

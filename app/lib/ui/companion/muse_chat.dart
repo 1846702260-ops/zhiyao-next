@@ -33,6 +33,7 @@ import '../common/progressive_blur.dart';
 import '../shell/home_header.dart';
 import '../features/schedules_page.dart';
 import '../pets/pet_stage.dart';
+import '../pets/pet_perch.dart';
 import '../../state/attachments.dart';
 import '../chat/widgets/attachments.dart';
 import '../speech/voice_call_page.dart';
@@ -2115,10 +2116,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     MuseReadStatus? readStatus;
     if (latestHuman >= 0 && _chatSessionId != null && chatState != null) {
       final latestId = ids[latestHuman];
-      _readReceipts.update(
-        sessionId: _chatSessionId!,
-        events: ref.read(chatProvider(_chatSessionId!).notifier).events,
-      );
       for (final prompt in chatState.pending.reversed) {
         if (prompt.sourceKind == 'user' && latestId == 'u:${prompt.requestId}') {
           readStatus = MuseReadReceiptIndex.pendingStatus(prompt);
@@ -2129,7 +2126,15 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         for (final item in chatState.items.reversed) {
           if (item is UserChatItem && item.sourceKind == 'user' &&
               latestId == 'u:${item.messageId ?? item.requestId ?? item.seq}') {
-            readStatus = _readReceipts.statusFor(item);
+            if (item.messageId != null) {
+              _readReceipts.update(
+                sessionId: _chatSessionId!,
+                events: ref.read(chatProvider(_chatSessionId!).notifier).events,
+              );
+              readStatus = _readReceipts.statusFor(item);
+            } else {
+              readStatus = MuseReadStatus.received;
+            }
             break;
           }
         }
@@ -2232,11 +2237,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final statusHint = SessionSyncHint(
       key: ValueKey(('chat-status', syncHost, syncId, mainRecovering && !linkRecovering)),
       phase: statusPhase,
-      syncLabel: linkRecovering ? (reconnecting ? l.chatReconnecting : l.chatConnecting)
-          : mainRecovering ? l.museMainRecover : null,
-      interruptedLabel: mainRecovering ? l.museMainUnavailable : null,
+      syncLabel: linkRecovering ? (reconnecting ? l.museStatusReconnect : l.chatConnecting)
+          : mainRecovering ? l.museStatusMainRecover : l.museStatusSync,
+      interruptedLabel: mainRecovering ? l.museStatusMainFailed : l.museStatusSyncInterrupted,
       retryLabel: mainRecovering ? l.museMainRetry : null,
-      reason: mainRecovering ? null : chatState?.syncError,
+      reason: mainRecovering && _mainFailed ? l.museMainUnavailable : chatState?.syncError,
       onRetry: connection == null ? null :
           mainRecovering && !linkRecovering
               ? (!_mainLoading ? () { if (current(connection)) unawaited(_retryMain(connection)); } : null)
@@ -2529,17 +2534,20 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                       right: 56,
                       bottom: bottom + 12,
                       child: Center(
-                        child: Wrap(
-                          key: const ValueKey('muse-composer-status'),
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            if (statusPhase != SessionSyncPhase.none) statusHint,
-                            if (liveHint != null && !mainRecovering && !linkRecovering)
-                              MuseLiveHintPill(hint: liveHint),
-                          ],
+                        child: PetAvoid(
+                          active: statusPhase != SessionSyncPhase.none || liveHint != null,
+                          child: Wrap(
+                            key: const ValueKey('muse-composer-status'),
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (statusPhase != SessionSyncPhase.none) statusHint,
+                              if (liveHint != null && !mainRecovering && !linkRecovering)
+                                MuseLiveHintPill(hint: liveHint),
+                            ],
+                          ),
                         ),
                       ),
                     ),
