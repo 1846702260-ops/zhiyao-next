@@ -2530,23 +2530,50 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                     // in the existing bottom glass; it never changes history,
                     // footer, keyboard or scroll geometry.
                     Positioned(
-                      left: 56,
-                      right: 56,
+                      left: 12,
+                      right: 12,
+                      top: top + 8,
                       bottom: bottom + 12,
-                      child: Center(
-                        child: PetAvoid(
-                          active: statusPhase != SessionSyncPhase.none || liveHint != null,
-                          child: Wrap(
-                            key: const ValueKey('muse-composer-status'),
-                            alignment: WrapAlignment.center,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              if (statusPhase != SessionSyncPhase.none) statusHint,
-                              if (liveHint != null && !mainRecovering && !linkRecovering)
-                                MuseLiveHintPill(hint: liveHint),
-                            ],
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _awayFromBottom,
+                        builder: (context, away, _) => Padding(
+                          // Reserve space for the arrow only when it is
+                          // actually visible. At the end, both hints can
+                          // share one row even on a narrow phone.
+                          padding: EdgeInsets.symmetric(horizontal: away && display.isNotEmpty ? 44 : 0),
+                          child: LayoutBuilder(
+                            builder: (context, limits) {
+                              final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+                              final chinese = Localizations.localeOf(context).languageCode == 'zh';
+                              final hasConnectionHint = statusPhase != SessionSyncPhase.none;
+                              // On a very short viewport (keyboard open)
+                              // allow two rows only if the measured space
+                              // fits; otherwise give the actionable native
+                              // sync/retry status priority until it ends.
+                              final together = limits.maxWidth >= (chinese ? 240 : 320) * scale ||
+                                  limits.maxHeight >= 86 * scale;
+                              final showLive = liveHint != null && !mainRecovering && !linkRecovering &&
+                                  (!hasConnectionHint || together);
+                              return Align(
+                                alignment: Alignment.bottomCenter,
+                                child: ClipRect(
+                                  child: PetAvoid(
+                                    active: hasConnectionHint || showLive,
+                                    child: Wrap(
+                                      key: const ValueKey('muse-composer-status'),
+                                      alignment: WrapAlignment.center,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        if (hasConnectionHint) statusHint,
+                                        if (showLive) MuseLiveHintPill(hint: liveHint),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                         ),
                       ),
