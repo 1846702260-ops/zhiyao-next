@@ -416,6 +416,17 @@ class DshConnection {
     );
   }
 
+  /// Read only the authenticated same-host pointer; no redirect, bounded
+  /// response and timeout. Uses the current connected HTTP carrier.
+  Future<DshHttpResponse> getOwnerMainChat() {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner main Chat needs a trusted connection');
+    }
+    return _exchange('GET', resolve('/dsh-go/v1/zy/main-chat'),
+      followRedirects: false, maxResponseBytes: 512 * 1024,
+      timeout: const Duration(seconds: 18));
+  }
+
   /// Confirm the owner's main Chat pointer on the same authenticated Host.
   Future<DshHttpResponse> postOwnerMainChatAction(Object? body) {
     if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
