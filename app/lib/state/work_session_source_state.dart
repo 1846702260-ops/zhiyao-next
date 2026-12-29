@@ -104,6 +104,21 @@ WorkSessionOrigin resolveWorkSessionOrigin(
   );
 }
 
+/// Conflicting source evidence must not hide potentially owner-created Work.
+WorkSessionSource drawerWorkSource(SessionSummary session, Map<String, WorkSessionOrigin> local) {
+  final native = WorkSessionOrigin.fromNativeSession(session).source;
+  final stored = local[session.sessionId]?.source;
+  if (native == WorkSessionSource.owner || stored == WorkSessionSource.owner) {
+    return WorkSessionSource.owner;
+  }
+  return resolveWorkSessionOrigin(session, local).source;
+}
+
+/// The drawer is a presentation surface for manual and unknown sessions.
+/// Proven automatically created Work stays available in the owner PetHub.
+bool drawerWorkVisible(WorkSessionSource source) =>
+    source != WorkSessionSource.zhiyao && source != WorkSessionSource.autonomous;
+
 bool workSourceMatchesFilter(WorkSessionSource source, WorkSessionSourceFilter filter) => switch (filter) {
   WorkSessionSourceFilter.all => true,
   WorkSessionSourceFilter.owner => source == WorkSessionSource.owner,
@@ -209,10 +224,10 @@ class WorkSessionSourceFilterController extends Notifier<WorkSessionSourceFilter
     return WorkSessionSourceFilter.all;
   }
 
-  // Unknown remains real data in All; the standalone Unknown filter is
-  // retired. Never retain an unreachable selection after a UI upgrade.
+  // Unknown remains real data in All. Automatic work has its own PetHub.
+  // Retired filters never retain an unreachable selection.
   void set(WorkSessionSourceFilter filter) =>
-      state = filter == WorkSessionSourceFilter.unknown ? WorkSessionSourceFilter.all : filter;
+      state = filter == WorkSessionSourceFilter.owner ? filter : WorkSessionSourceFilter.all;
 }
 
 final workSessionSourceFilterProvider =

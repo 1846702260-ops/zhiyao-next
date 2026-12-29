@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/notify_state.dart' show nativeChatSurfaceProvider, viewedChatProvider;
@@ -20,6 +22,7 @@ import 'package:dsh_app/ui/companion/muse_message.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/companion/muse_message_presentation.dart';
 import 'package:dsh_app/ui/companion/muse_main_chat_api.dart';
+import 'package:dsh_app/ui/companion/muse_send_journal.dart';
 import 'package:flutter/rendering.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -93,6 +96,17 @@ class _ReceiptSender extends FakeChatController {
         'reviewMode':'receipt','state':'completed','verified':false,'summary':text}
     }));
     emit(_chatState());
+  }
+}
+
+class _IntentSender extends FakeChatController {
+  _IntentSender():super(_chatSession,_chatState());
+  final ids=<String?>[];
+  @override Future<bool> send(String text,{List<DraftAttachment> attachments=const [], SendMode mode=SendMode.now,
+    bool verbatim=false,String? originalRequestId,Future<bool> Function(String)? beforeDeliver,bool Function()? deliveryAllowed}) {
+    ids.add(originalRequestId);
+    return super.send(text,attachments:attachments,mode:mode,verbatim:verbatim,
+      originalRequestId:originalRequestId,beforeDeliver:beforeDeliver,deliveryAllowed:deliveryAllowed);
   }
 }
 
@@ -432,6 +446,85 @@ void main() {
     });
   }
 
+  testWidgets('one tap intent survives a lost acceptance while identical new input has a new ID', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route=_CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']..mainPointer=pointer();
+    final sender=_IntentSender();
+    final gate=Completer<bool>();
+    sender.sendResult=gate.future;
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField),'same intent');
+    final onSend=tester.widget<Composer>(find.byType(Composer)).onSend;
+    onSend(); onSend();
+    await _settle(tester);
+    expect(sender.sent,['same intent']);
+    expect(sender.ids.single,isNotNull);
+    gate.complete(false);
+    await _settle(tester);
+    expect(find.text('待确认 · 重试原消息'),findsOneWidget);
+    sender.sendResult=Future.value(true);
+    await tester.tap(find.text('待确认 · 重试原消息'));
+    await _settle(tester);
+    expect(sender.ids,[sender.ids.first,sender.ids.first]);
+    await tester.enterText(find.byType(TextField),'same intent');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    expect(sender.ids.length,3);
+    expect(sender.ids.last,isNot(sender.ids.first));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('queued native composer intent is durable before delivery', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route=_CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']..mainPointer=pointer();
+    final sender=_IntentSender();
+    final gate=Completer<bool>(); sender.sendResult=gate.future;
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField),'first');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField),'queued');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    expect(sender.sent,['first']);
+    final entries=await MuseSendJournal('another-alias','synthetic-owner',_chatSession).read();
+    expect(entries.map((e)=>e.digest), contains(museSendDigest('queued',[])));
+    gate.complete(true);
+    await _settle(tester);
+    expect(sender.sent,['first','queued']);
+    expect(sender.ids.first,isNot(sender.ids.last));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('cold start only retries the explicit persisted intent with identical payload', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final id=newMuseSendId();
+    final journal=MuseSendJournal(_hostKey,'synthetic-owner',_chatSession);
+    await journal.record(MuseUnconfirmedSend(id:id,digest:museSendDigest('old body',[]),hasAttachments:false));
+    final route=_CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']..mainPointer=pointer();
+    final sender=_IntentSender();
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    final retry=find.text('上次发送待确认 · 重试原消息');
+    expect(retry,findsOneWidget);
+    expect(sender.ids,isEmpty);
+    await tester.enterText(find.byType(TextField),'different body');
+    await tester.tap(retry);
+    await _settle(tester);
+    expect(sender.ids,isEmpty);
+    await tester.enterText(find.byType(TextField),'old body');
+    await tester.tap(retry);
+    await _settle(tester);
+    expect(sender.ids,[id]);
+    expect(await journal.read(),isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('reinstall uses owner main pointer; old Chat preview is nonmutating; explicit return preserves binding', (tester) async {
     usePhoneView(tester);
     SharedPreferences.setMockInitialValues({});
@@ -548,7 +641,7 @@ void main() {
     final boundary=GlobalKey();
     await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)),capture:boundary);
     await _settle(tester);
-    expect(find.text('主聊天暂未确认，记录不会被替换'),findsWidgets);
+    expect(find.byTooltip('主聊天暂未确认，记录不会被替换'),findsOneWidget);
     expect(route.mainWrites,isEmpty);
     expect(route.nativeCreates,0);
     route.mainReadFails=false;
@@ -795,7 +888,7 @@ void main() {
 
     expect(route.posts, isEmpty);
     expect(sender.sent, isEmpty);
-    expect(find.text('主聊天暂未确认，记录不会被替换'),findsWidgets);
+    expect(find.byTooltip('主聊天暂未确认，记录不会被替换'),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

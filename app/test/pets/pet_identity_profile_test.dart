@@ -133,6 +133,20 @@ class IdentityFixture {
     final raw = await utf8.decoder.bind(r).join();
     final b = Map<String, Object?>.from(jsonDecode(raw));
     posts.add(b);
+    if (b['action'] == 'list.durable') {
+      expect(r.uri.query, isEmpty);
+      final detail = b['detailId'];
+      if (detail != null) {
+        final row = entries.where((x) => x['id'] == detail).firstOrNull;
+        if (row == null) return err('not-found', 404);
+        return jsonBody({'v':1,'ok':true,'memory':{'view':'durable','source':'native-memos','detail':row}});
+      }
+      final q = (b['q'] as String? ?? '').toLowerCase();
+      final filter=b['category']??'all';
+      final selected=entries.where((x) => (filter=='all'||x['category']==filter)&&(x['text'] as String).toLowerCase().contains(q)).toList();
+      final start = b['cursor']=='n2'?2:0;
+      return jsonBody({'v':1,'ok':true,'memory':{'view':'durable','source':'native-memos','entries':selected.skip(start).take(2).toList(),'nextCursor':start+2<selected.length?'n2':null,'updatedAt':stamp,'markdown':''}});
+    }
     if (conflict) {
       conflict = false;
       return err('version-conflict', 409);
@@ -167,6 +181,10 @@ class IdentityFixture {
       return jsonBody({'v': 1, 'ok': true, 'deletedId': b['id'], 'verified': true});
     }
     final replacedId = row['id'];
+    if (row['category']=='uncategorized' && b['category']!=null) {
+      expect(b['text'],row['text']); row['category']=b['category']; row['version']='v2';
+      return jsonBody({'v':1,'ok':true,'entry':row,'replacedId':replacedId,'verified':true});
+    }
     row['text'] = b['text'];
     row['version'] = 'v2';
     row['id'] = '$replacedId-edited';
@@ -358,6 +376,40 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
     await t.runAsync(f.client.close);
     await t.pump(const Duration(seconds: 26));
+  });
+  testWidgets('durable owner archive private search and exact readback with explicit classification and forget', (t) async {
+    final f=await mount(t, dark: true);
+    final data=f.data;
+    data.entries.add({'id':'mem-legacy','version':'v1','category':'uncategorized','text':'合成未分类星云','source':{'kind':'owner'},'observedAt':stamp,'reliability':'owner-exact'});
+    await until(t,()=>find.text('合成人物-知遥').evaluate().isNotEmpty);
+    await visibleTap(t,find.byKey(const ValueKey('identity-durable-memory')));
+    await until(t,()=>find.byKey(const ValueKey('identity-durable-mem-fact')).evaluate().isNotEmpty);
+    await visibleTap(t,find.byKey(const ValueKey('identity-memory-more')));
+    final row=find.byKey(const ValueKey('identity-durable-mem-legacy'));
+    await until(t,()=>row.evaluate().isNotEmpty);
+    await capture(t,'durable-memory-320-dark');
+    await visibleTap(t,row);
+    await until(t,()=>find.text('当前版本：v1').evaluate().isNotEmpty);
+    await visibleTap(t,find.text('确认分类'));
+    await visibleTap(t,find.widgetWithText(SimpleDialogOption,'事实'));
+    await until(t,()=>data.entries.singleWhere((x)=>x['id']=='mem-legacy')['category']=='fact');
+    await until(t,()=>find.byKey(const ValueKey('identity-durable-search')).evaluate().isNotEmpty);
+    await t.enterText(find.byKey(const ValueKey('identity-durable-search')),'星云');
+    await t.testTextInput.receiveAction(TextInputAction.search); await t.pump();
+    await until(t,()=>row.evaluate().isNotEmpty);
+    expect(find.byKey(const ValueKey('identity-durable-mem-fact')),findsNothing);
+    await visibleTap(t,row);
+    await until(t,()=>find.text('当前版本：v2').evaluate().isNotEmpty);
+    await visibleTap(t,find.text('永久遗忘'));
+    expect(find.textContaining('合成未分类星云'),findsWidgets);
+    expect(data.entries.any((x)=>x['id']=='mem-legacy'),isTrue);
+    await visibleTap(t,find.text('确认遗忘'));
+    await until(t,()=>!data.entries.any((x)=>x['id']=='mem-legacy'));
+    await until(t,()=>find.text('当前查询没有符合条件的长期记忆。').evaluate().isNotEmpty);
+    final action=data.posts.lastWhere((x)=>x['action']=='entry.forget');
+    expect(action['expectedVersion'],'v2');expect(action['view'],'durable');expect(action['confirm'],isTrue);
+    expect(t.takeException(),isNull);
+    await t.pumpWidget(const SizedBox.shrink()); await t.runAsync(f.client.close); await t.pump(const Duration(seconds:26));
   });
   testWidgets('older or unauthorized Host cannot create a fake persona; original settings remains accessible', (
     t,

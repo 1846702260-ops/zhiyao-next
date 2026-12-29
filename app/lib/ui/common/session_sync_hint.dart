@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
+import 'chat_status_palette.dart';
 
 /// Only the native conversation's own follow/history state feeds this hint.
 /// Model inference, turn generation and unrelated network requests are not
@@ -24,8 +25,8 @@ SessionSyncPhase sessionSyncPhase({
   return SessionSyncPhase.none;
 }
 
-/// Both Chat and Work mount this in an existing fixed-height header slot,
-/// never a composer banner or a new measured layout row. A short ordinary follow is silent;
+/// Hosts mount this in a fixed chrome slot or a non-layout composer overlay.
+/// A short ordinary follow is silent;
 /// only incomplete or interrupted history has a visible badge.
 class SessionSyncHint extends StatefulWidget {
   const SessionSyncHint({
@@ -34,6 +35,10 @@ class SessionSyncHint extends StatefulWidget {
     this.onRetry,
     this.reason,
     this.idle,
+    this.syncLabel,
+    this.interruptedLabel,
+    this.retryLabel,
+    this.recoveringLink = false,
     this.delay = const Duration(milliseconds: 350),
     this.retryDelay = const Duration(seconds: 4),
   });
@@ -41,6 +46,12 @@ class SessionSyncHint extends StatefulWidget {
   final VoidCallback? onRetry;
   final String? reason;
   final Widget? idle;
+
+  /// Optional host/main-chat recovery wording; the timer/state contract is shared.
+  final String? syncLabel, interruptedLabel, retryLabel;
+
+  /// Actual connection lifecycle, not a test of translated label text.
+  final bool recoveringLink;
   final Duration delay;
   final Duration retryDelay;
 
@@ -107,10 +118,19 @@ class _SessionSyncHintState extends State<SessionSyncHint> {
   Widget build(BuildContext context) {
     if (_visible == SessionSyncPhase.none) return widget.idle ?? const SizedBox.shrink();
     final l = context.l10n;
-    final colors = Theme.of(context).colorScheme;
     final failed = _visible == SessionSyncPhase.interrupted;
-    final label = failed ? l.stateChatSyncInterrupted : l.stateChatSynchronizing;
-    final foreground = failed ? colors.onErrorContainer : colors.onSurfaceVariant;
+    final label = failed
+        ? widget.interruptedLabel ?? l.stateChatSyncInterrupted
+        : widget.syncLabel ?? l.stateChatSynchronizing;
+    final palette = chatStatusPalette(
+      context,
+      failed
+          ? ChatStatusTone.failure
+          : widget.recoveringLink
+          ? ChatStatusTone.warning
+          : ChatStatusTone.info,
+    );
+    final foreground = palette.foreground;
     final retry = (failed || _slow) ? widget.onRetry : null;
     void explain() {
       showDialog<void>(
@@ -129,11 +149,9 @@ class _SessionSyncHintState extends State<SessionSyncHint> {
     }
 
     final body = Material(
-      color: failed ? colors.errorContainer : colors.surfaceContainerHighest,
+      color: palette.background,
       elevation: 0,
-      shape: StadiumBorder(
-        side: BorderSide(color: (failed ? colors.error : colors.outline).withValues(alpha: .22), width: .7),
-      ),
+      shape: StadiumBorder(side: BorderSide(color: palette.accent.withValues(alpha: .32), width: .7)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 270),
         child: Row(
@@ -168,7 +186,7 @@ class _SessionSyncHintState extends State<SessionSyncHint> {
                   foregroundColor: foreground,
                 ),
                 onPressed: retry,
-                child: Text(l.stateChatSyncRetry, style: Theme.of(context).textTheme.labelSmall),
+                child: Text(widget.retryLabel ?? l.stateChatSyncRetry, style: Theme.of(context).textTheme.labelSmall),
               )
             else
               const SizedBox(width: 10),

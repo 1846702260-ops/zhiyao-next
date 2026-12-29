@@ -1059,12 +1059,35 @@ void main() {
       await tester.pump(const Duration(milliseconds: 32));
       expect(state().items.whereType<UserChatItem>().single.requestId, id);
       expect(await chat().send('retry accepted input'), isTrue);
-      expect(client.prompts.map((prompt) => prompt.requestId), [id, id]);
-      // The real Host's idempotent response does not append a second echo.
+      expect(client.prompts.map((prompt) => prompt.requestId), [id]);
+      // Durable admission is already proven; no second native call is needed.
       client.events.add(const SessionStatusEvent('s1', false));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 32));
       expect(state().pending, isEmpty);
+    });
+
+    testWidgets('unique intent IDs, lost ACK, stale inbox and independent equal text', (tester) async {
+      await inTestClock(tester);
+      const id = 'muse-send-a';
+      client.promptError = const DshCarrierLostException('reply lost');
+      expect(await chat().send('same text', originalRequestId:id), isFalse);
+      client.promptError = null;
+      client.events.add(SessionLogEvent.fromJson({
+        'seq':1,'time':1792700000001,'type':'user/message','data':msg('native-one','same text',id),
+      }));
+      client.events.add(SessionLogEvent.fromJson({
+        'seq':2,'time':1792700000002,'type':'agent/inbox/spliced','data':{
+          'target':'next-turn','start':0,'removedCount':0,'inserted':[msg('stale-inbox','same text',id)]
+        },
+      }));
+      await tester.pump(); await tester.pump(const Duration(milliseconds:32));
+      expect(state().items.whereType<UserChatItem>().single.requestId,id);
+      expect(state().pending.where((p)=>p.requestId==id),isEmpty);
+      expect(await chat().send('same text',originalRequestId:id),isTrue);
+      expect(client.prompts,hasLength(1));
+      expect(await chat().send('same text',originalRequestId:'muse-send-b'),isTrue);
+      expect(client.prompts.map((p)=>p.requestId),[id,'muse-send-b']);
     });
 
     testWidgets('moving a captured prompt reconciles an echo that already removed it', (tester) async {

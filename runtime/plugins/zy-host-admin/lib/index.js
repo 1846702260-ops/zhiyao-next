@@ -55,7 +55,7 @@ export function createHandler(webCtx, config, workspace = {}) {
     config,
     dshHome: config.dshHome,
     bridge: createBridge(webCtx, req, { prefix: config.bridgePrefix }),
-    memos: createMemos(config.memosUrl),
+    memos: createMemos(config.memosUrl,{ownerVerified:isOwner(peer)}),
     idempotency,
     inflight,
     signal: extra.signal,

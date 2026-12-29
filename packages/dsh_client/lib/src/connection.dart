@@ -416,6 +416,19 @@ class DshConnection {
     );
   }
 
+  /// Records one specific decision on the authenticated owner authority. Never
+  /// follows a redirect or passes the cookie / Origin to a caller-provided URL.
+  Future<DshHttpResponse> postOwnerMemoryForgetConfirmation(Map<String, String> body) {
+    if (!hasCookie || (baseUri.scheme != 'https' &&
+        !const ['127.0.0.1', '::1'].contains(baseUri.host))) {
+      throw const DshProtocolException('owner-memory/secure-connection-required');
+    }
+    return _exchange('POST', resolve('/dsh-go/v1/zy/memory-forget-confirm'),
+        body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+        headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
+        maxResponseBytes: 8192, timeout: const Duration(seconds: 12));
+  }
+
   /// Read only the authenticated same-host pointer; no redirect, bounded
   /// response and timeout. Uses the current connected HTTP carrier.
   Future<DshHttpResponse> getOwnerMainChat({String? cursor}) {
@@ -439,6 +452,19 @@ class DshConnection {
       body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
       headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
       maxResponseBytes: 512 * 1024, timeout: const Duration(seconds: 25));
+  }
+
+  /// Owner history search is private and read-only. Its query goes in a JSON
+  /// body, not a URL or model request. Do not follow redirects with the query.
+  Future<DshHttpResponse> searchOwnerMessages(Object? body) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner history needs a trusted connection');
+    }
+    return _exchange(
+      'POST', resolve('/dsh-go/v1/zy/message-search'),
+      body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
+      maxResponseBytes: 512 * 1024, timeout: const Duration(seconds: 18));
   }
 
   /// PUT with a JSON body (e.g. `/dsh-go/v1/zy/feed/instruction`).

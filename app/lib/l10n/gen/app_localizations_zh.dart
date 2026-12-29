@@ -13936,6 +13936,84 @@ class L10nZh extends L10n {
   String get zyGoalAutonomyRevokeConfirm => '撤回授权';
 
   @override
+  String get zyGoalFollowupManual => '手动目标';
+
+  @override
+  String get zyGoalFollowupDisabled => '后台停用';
+
+  @override
+  String get zyGoalFollowupScheduled => '等待检查';
+
+  @override
+  String get zyGoalFollowupExecuting => '正在推进';
+
+  @override
+  String get zyGoalFollowupCompleted => '已完成';
+
+  @override
+  String get zyGoalFollowupLegacy => '已授权 · 待核实';
+
+  @override
+  String get zyGoalFollowupManualReason => '尚未授权此目标自动推进。';
+
+  @override
+  String get zyGoalFollowupGoalsOff => '目标自动推进总开关未开启。';
+
+  @override
+  String get zyGoalFollowupScheduleOff => '后台成长调度未开启。';
+
+  @override
+  String get zyGoalFollowupStopped => '后台已急停。';
+
+  @override
+  String get zyGoalFollowupNoModel => '尚未配置后台模型。';
+
+  @override
+  String get zyGoalFollowupModelGrant => '后台模型尚未获得此用途授权。';
+
+  @override
+  String get zyGoalFollowupCostGrant => '模型费用授权不足。';
+
+  @override
+  String get zyGoalFollowupBudget => '今日模型额度已用完。';
+
+  @override
+  String get zyGoalFollowupNotDue => '尚未到计划检查时间。';
+
+  @override
+  String get zyGoalFollowupStepWaiting => '等待现有任务或证据。';
+
+  @override
+  String get zyGoalFollowupUnknown => '尚有后台条件需要核实。';
+
+  @override
+  String get zyGoalFollowupNextCheck => '计划检查：';
+
+  @override
+  String get zyGoalFollowupSchedulerCheck => '调度检查：';
+
+  @override
+  String get zyGoalFollowupRemaining => '今日剩余额度：';
+
+  @override
+  String get zyGoalFollowupCostFree => '免费模型';
+
+  @override
+  String get zyGoalFollowupCostPaid => '付费模型';
+
+  @override
+  String get zyGoalFollowupCostUnknown => '费用未知';
+
+  @override
+  String get zyGoalFollowupGlobalOn => '目标自动推进开关已开启';
+
+  @override
+  String get zyGoalFollowupGlobalOff => '目标自动推进开关未开启';
+
+  @override
+  String get zyGoalFollowupSettings => '后台设置';
+
+  @override
   String get harmonyUnknownResults => '有工具调用中断、结果未知（可能已执行）。先处理它们，才能继续在此对话调用工具。';
 
   @override
@@ -18371,6 +18449,42 @@ class L10nZh extends L10n {
 
   @override
   String get museMainPreviewReadOnly => '历史预览，只读';
+
+  @override
+  String get museStatusSending => '发送消息';
+
+  @override
+  String get museStatusWaitingModel => '等待模型';
+
+  @override
+  String get museStatusPreparingTool => '准备工具';
+
+  @override
+  String get museStatusMemory => '检索记忆';
+
+  @override
+  String get museStatusSearch => '查找资料';
+
+  @override
+  String get museStatusTask => '执行任务';
+
+  @override
+  String get museStatusCompacting => '压缩历史';
+
+  @override
+  String get museStatusSync => '同步对话';
+
+  @override
+  String get museStatusSyncInterrupted => '同步中断';
+
+  @override
+  String get museStatusReconnect => '正在重连';
+
+  @override
+  String get museStatusMainRecover => '恢复聊天';
+
+  @override
+  String get museStatusMainFailed => '恢复失败';
 
   @override
   String get navAppearanceEffects => '外观效果';
@@ -27801,6 +27915,54 @@ class L10nZh extends L10n {
 
   @override
   String get workSourceNone => '没有该来源的会话';
+
+  @override
+  String get shellOwnerHistoryHint => '搜索主聊天原文，以及工作标题和消息。自动交办请在宠物活动中查看。';
+
+  @override
+  String get shellOwnerHistoryAll => '全部';
+
+  @override
+  String get shellOwnerHistoryChat => '主聊天';
+
+  @override
+  String get shellOwnerHistoryWork => '工作';
+
+  @override
+  String get shellOwnerHistoryMessageMatches => '消息内容';
+
+  @override
+  String get shellOwnerHistoryTitleMatches => '会话标题';
+
+  @override
+  String get shellOwnerHistoryUnbound => '尚未绑定主聊天。已有聊天请先在主聊天页选择。';
+
+  @override
+  String get shellOwnerHistoryNoMessages => '未找到匹配记录';
+
+  @override
+  String get shellOwnerHistorySearching => '正在查找原文…';
+
+  @override
+  String get shellOwnerHistoryFailed => '消息读取失败，未确认搜索结果。';
+
+  @override
+  String get shellOwnerHistoryPartial => '尚有未搜索的历史，可继续查找。';
+
+  @override
+  String get shellOwnerHistoryIncomplete => '部分原始记录暂无法读取，结果不完整。';
+
+  @override
+  String get shellOwnerHistoryMore => '继续查找历史';
+
+  @override
+  String get shellOwnerHistoryOwner => '你';
+
+  @override
+  String get shellOwnerHistoryAssistant => '知遥';
+
+  @override
+  String get shellOwnerHistoryQueryLimit => '搜索原文最多输入160个字符。';
 
   @override
   String get slimTitle => '精简模式';

@@ -159,6 +159,25 @@ void main() {
     }
   }, RealSyncHttp());
 
+  test('full-permission mode never consumes a specific memory-forget approval', () => scenario((h) async {
+    await h.enable();
+    final ordinary = h.a.answers.length;
+    h.a.host.sockets.last.event({
+      'type': 'waterfall', 'event': 'approval/request', 'eventId': 'forget-1', 'agentId': 'S',
+      'request': {'toolName': 'memos_owner_forget', 'callId': 'target-v1', 'reason': 'Synthetic target, v1'},
+    });
+    await waitSync(() => h.state.openApproval?.eventId == 'forget-1', 'memory approval remains visible');
+    await h.chat.allowAll(h.state.openApproval!);
+    h.chat.setAutoApprove(true);
+    expect(h.a.answers.length, ordinary);
+    expect(h.state.autoAnswered, isNot(contains('forget-1')));
+    expect(h.a.host.requests.any((r) => r['path'] == '/dsh-go/v1/zy/memory-forget-confirm'), false);
+    // Other tools still honor the user's existing setting.
+    h.a.ask('ordinary-after');
+    await waitSync(() => h.a.answers.length == ordinary + 1, 'unrelated original auto approval');
+    expect(h.a.answers.last['eventId'], 'ordinary-after');
+  }));
+
   test('current host conversation keeps explicit auto approval', () => scenario((h) async {
     await h.enable();
     h.a.ask('ask-A-next');

@@ -34,6 +34,7 @@ import { createUsage } from "./usage.js";
 import { createCompanionScreenLines } from "./companion/screen-lines.js";
 import { mountOwnerContext } from './companion/owner-context.js';
 import { createCompanionPromptContext, CHAT_PRESET, FULL_PRESET, contextId } from './companion/prompt-context.js';
+import { mountChatReadReceipts } from './companion/chat-read.js';
 import { mountCompanionPhoneOwnership } from './companion/phone-ownership.js';
 import { createCompanionStore } from "./companion/store.js";
 import { createRecallCoordinator } from "./companion/recall.js";
@@ -69,6 +70,7 @@ import { createPersonaProfile } from '../persona/profile.js';
 import { ownerIdentityRoute } from '../persona/routes.js';
 import { createOwnerMainChat, ownerMainChatRoute } from './companion/main-chat.js';
 import { ownerApprovalHistoryRoute } from './companion/approval-history.js';
+import { createOwnerMessageSearch, ownerMessageSearchRoute } from './companion/message-search.js';
 import { includePersonaGrowth } from '../persona/growth-tool.js';
 
 export const name = "dsh-go-bridge";
@@ -476,8 +478,9 @@ export function apply(ctx, config) {
   ctx.provide("dshGo", native.service);
   let companionRecall;
   const phoneOwnership = mountCompanionPhoneOwnership(ctx);
+  const chatRead = mountChatReadReceipts(ctx);
   const companionPrompt = createCompanionPromptContext({
-    phoneOwnership,
+    chatRead, phoneOwnership,
     isCurrent: agent => ctx.get('agents')?.get(agent.id) === agent &&
       ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET,
     allowMemory: agent => legacyCompanionMemory && companionRecall?.allowsQueryContext(agent) === true,
@@ -789,6 +792,8 @@ export function apply(ctx, config) {
     reviewRetryTimer.unref?.();
     webCtx.effect(() => () => clearTimeout(reviewRetryTimer), 'dsh-go-bridge: review startup recovery');
     const mainChat = createOwnerMainChat({home:process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),controller:()=>webCtx.get('sessionController')});
+    const messageSearch=createOwnerMessageSearch({ctx:webCtx,mainChat,taskIndex:()=>museTaskRoutes.index});
+    webCtx.effect(()=>()=>messageSearch.dispose(),'dsh-go-bridge: owner native message search');
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
     const agentRoutes = createAgentRoutes({ send, getHub: agentHost.getHub });
@@ -941,8 +946,9 @@ export function apply(ctx, config) {
       const path = url.pathname;
       if(path==='/dsh-go/v1/owner-budget')return ownerBudgetRoute({webCtx,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',send,readBody});
       if(path==='/dsh-go/v1/zy/main-chat')return ownerMainChatRoute({req,res,url,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',service:mainChat,send,readBody});
+      if(path==='/dsh-go/v1/zy/message-search')return ownerMessageSearchRoute({req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',service:messageSearch,send,readBody});
       if(path==='/dsh-go/v1/zy/approval-history')return ownerApprovalHistoryRoute({req,res,url,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',controller:webCtx.get('sessionController'),send});
-      if (path === '/dsh-go/v1/zy/persona'||path === '/dsh-go/v1/zy/memory') {
+      if (path === '/dsh-go/v1/zy/persona'||path === '/dsh-go/v1/zy/memory'||path === '/dsh-go/v1/zy/memory-forget-confirm') {
         return ownerIdentityRoute({path,url,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',profile:personaProfile,ownerPolicy:ownerSettings,getMemory:()=>webCtx.get('zyCuratedMemory'),send,readBody});
       }
       if (path === '/dsh-go/v1/owner-policy') {
@@ -1018,7 +1024,7 @@ export function apply(ctx, config) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
         const capabilities = [...CAPABILITIES];
         if(mainChat)capabilities.push('zy-main-chat-v1');
-        capabilities.push('zy-approval-history-v1');
+        capabilities.push('zy-approval-history-v1','zy-message-search-v1');
         if (hostTerminals.available()) capabilities.push('host-terminal');
         const policy=ctx.get('zyControlPolicy');
         if (policy?.enabled) {

@@ -830,8 +830,8 @@ List<DrawerBlock>? watchDrawerBlocks(WidgetRef ref, {DateTime? now}) {
   final sourceFilter = ref.watch(workSessionSourceFilterProvider);
   final origins = ref.watch(workSessionOriginsProvider);
   final sessions = scope.sessions.where((s) {
-    final source = resolveWorkSessionOrigin(s, origins).source;
-    return workSourceMatchesFilter(source, sourceFilter);
+    final source = drawerWorkSource(s, origins);
+    return drawerWorkVisible(source) && workSourceMatchesFilter(source, sourceFilter);
   }).toList();
   return drawerBlocks(
     sessions: sessions,

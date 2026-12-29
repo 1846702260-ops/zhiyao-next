@@ -94,6 +94,7 @@ String memoryCategoryLabel(String value) => switch (value) {
   'fact' => ht('事实', 'Facts'),
   'preference' => ht('偏好', 'Preferences'),
   'commitment' => ht('约定', 'Commitments'),
+  'uncategorized' => ht('未分类', 'Uncategorized'),
   _ => ht('全部', 'All'),
 };
 

@@ -25,6 +25,7 @@ import 'message_actions.dart';
 import 'message_selection.dart';
 import 'stream_row.dart';
 import 'theme_role_tag.dart';
+import 'theme_message_style.dart';
 import 'thinking_pill.dart';
 
 /// 三个点交给下一块内容:旧的线性淡出,新的淡入并上移一点。
@@ -264,7 +265,9 @@ class _AssistantMessageState extends State<AssistantMessage> {
                     onBranch: widget.onBranch,
                     branching: widget.branching,
                     onShare: () => shareReply(context, widget.item),
-                    onReadAloud: isDesktop ? null : () => readAloudReply(context, widget.item.key, dshUiPlainText(text)),
+                    onReadAloud: isDesktop
+                        ? null
+                        : () => readAloudReply(context, widget.item.key, dshUiPlainText(text)),
                     reading: ref.watch(readAloudProvider.select((s) => s.phaseOf(widget.item.key))),
                     onRegenerate: widget.onRegenerate,
                     regenerating: widget.regenerating,
@@ -291,79 +294,7 @@ class _AssistantMessageState extends State<AssistantMessage> {
   Widget _wrapAssistantBody(BuildContext context, Widget child) {
     final themeStyle = DshThemeStyle.of(context);
     if (themeStyle.pack == null) return child;
-    final scheme = Theme.of(context).colorScheme;
-    final rule = themeStyle.rule ?? scheme.primary.withValues(alpha: 0.65);
-    final Widget body = switch (themeStyle.components.assistantStyle) {
-      ThemeAssistantStyle.plain => child,
-      // Full width: a short reply's card is as wide as a long one's.
-      ThemeAssistantStyle.card => SizedBox(
-        width: double.infinity,
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: themeStyle.assistantBubble ?? DshSurfaces.of(context).card.fill,
-            shape: themeStyle.cardShape(themeStyle.assistantBorder ?? scheme.outlineVariant, themeStyle.borderWidth),
-          ),
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), child: child),
-        ),
-      ),
-      ThemeAssistantStyle.leftRule => DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: rule, width: 2.5)),
-        ),
-        child: Padding(padding: const EdgeInsets.only(left: 12), child: child),
-      ),
-      // Only the tint and the rule are clipped to the card's corners; the
-      // text is not, so nothing in it is cut.
-      ThemeAssistantStyle.quote => SizedBox(
-        width: double.infinity,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: themeStyle.clipFor(
-                themeStyle.cardRadius,
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.06),
-                    border: Border(left: BorderSide(color: rule, width: 3)),
-                  ),
-                ),
-              ),
-            ),
-            if (themeStyle.assistantBorder case final border?)
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(shape: themeStyle.cardShape(border, themeStyle.borderWidth)),
-                ),
-              ),
-            Padding(padding: const EdgeInsets.fromLTRB(15, 10, 12, 10), child: child),
-          ],
-        ),
-      ),
-      ThemeAssistantStyle.glass => SizedBox(
-        width: double.infinity,
-        child: Builder(
-          builder: (context) {
-            final card = DshSurfaces.of(context).card;
-            final customFill = themeStyle.assistantBubble;
-            final fallbackFill = customFill == null
-                ? card.fallbackFill
-                : Color.alphaBlend(customFill, card.fallbackFill);
-            return GlassSurface(
-              tier: GlassTier.card,
-              borderRadius: BorderRadius.all(Radius.circular(themeStyle.cardRadius)),
-              style: card.copyWith(
-                fill: customFill ?? card.fill,
-                fallbackFill: fallbackFill,
-                hairline: themeStyle.assistantBorder ?? card.hairline,
-                hairlineWidth: themeStyle.borderWidth,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              child: child,
-            );
-          },
-        ),
-      ),
-    };
+    final body = themeAssistantBody(context, child);
     final tag = themeRoleTag(context, themeStyle, user: false);
     if (tag == null) return body;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [tag, body]);

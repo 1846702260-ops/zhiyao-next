@@ -25686,6 +25686,162 @@ abstract class L10n {
   /// **'撤回授权'**
   String get zyGoalAutonomyRevokeConfirm;
 
+  /// No description provided for @zyGoalFollowupManual.
+  ///
+  /// In zh, this message translates to:
+  /// **'手动目标'**
+  String get zyGoalFollowupManual;
+
+  /// No description provided for @zyGoalFollowupDisabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台停用'**
+  String get zyGoalFollowupDisabled;
+
+  /// No description provided for @zyGoalFollowupScheduled.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待检查'**
+  String get zyGoalFollowupScheduled;
+
+  /// No description provided for @zyGoalFollowupExecuting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在推进'**
+  String get zyGoalFollowupExecuting;
+
+  /// No description provided for @zyGoalFollowupCompleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get zyGoalFollowupCompleted;
+
+  /// No description provided for @zyGoalFollowupLegacy.
+  ///
+  /// In zh, this message translates to:
+  /// **'已授权 · 待核实'**
+  String get zyGoalFollowupLegacy;
+
+  /// No description provided for @zyGoalFollowupManualReason.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未授权此目标自动推进。'**
+  String get zyGoalFollowupManualReason;
+
+  /// No description provided for @zyGoalFollowupGoalsOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标自动推进总开关未开启。'**
+  String get zyGoalFollowupGoalsOff;
+
+  /// No description provided for @zyGoalFollowupScheduleOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台成长调度未开启。'**
+  String get zyGoalFollowupScheduleOff;
+
+  /// No description provided for @zyGoalFollowupStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台已急停。'**
+  String get zyGoalFollowupStopped;
+
+  /// No description provided for @zyGoalFollowupNoModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未配置后台模型。'**
+  String get zyGoalFollowupNoModel;
+
+  /// No description provided for @zyGoalFollowupModelGrant.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台模型尚未获得此用途授权。'**
+  String get zyGoalFollowupModelGrant;
+
+  /// No description provided for @zyGoalFollowupCostGrant.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型费用授权不足。'**
+  String get zyGoalFollowupCostGrant;
+
+  /// No description provided for @zyGoalFollowupBudget.
+  ///
+  /// In zh, this message translates to:
+  /// **'今日模型额度已用完。'**
+  String get zyGoalFollowupBudget;
+
+  /// No description provided for @zyGoalFollowupNotDue.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未到计划检查时间。'**
+  String get zyGoalFollowupNotDue;
+
+  /// No description provided for @zyGoalFollowupStepWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待现有任务或证据。'**
+  String get zyGoalFollowupStepWaiting;
+
+  /// No description provided for @zyGoalFollowupUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚有后台条件需要核实。'**
+  String get zyGoalFollowupUnknown;
+
+  /// No description provided for @zyGoalFollowupNextCheck.
+  ///
+  /// In zh, this message translates to:
+  /// **'计划检查：'**
+  String get zyGoalFollowupNextCheck;
+
+  /// No description provided for @zyGoalFollowupSchedulerCheck.
+  ///
+  /// In zh, this message translates to:
+  /// **'调度检查：'**
+  String get zyGoalFollowupSchedulerCheck;
+
+  /// No description provided for @zyGoalFollowupRemaining.
+  ///
+  /// In zh, this message translates to:
+  /// **'今日剩余额度：'**
+  String get zyGoalFollowupRemaining;
+
+  /// No description provided for @zyGoalFollowupCostFree.
+  ///
+  /// In zh, this message translates to:
+  /// **'免费模型'**
+  String get zyGoalFollowupCostFree;
+
+  /// No description provided for @zyGoalFollowupCostPaid.
+  ///
+  /// In zh, this message translates to:
+  /// **'付费模型'**
+  String get zyGoalFollowupCostPaid;
+
+  /// No description provided for @zyGoalFollowupCostUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'费用未知'**
+  String get zyGoalFollowupCostUnknown;
+
+  /// No description provided for @zyGoalFollowupGlobalOn.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标自动推进开关已开启'**
+  String get zyGoalFollowupGlobalOn;
+
+  /// No description provided for @zyGoalFollowupGlobalOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标自动推进开关未开启'**
+  String get zyGoalFollowupGlobalOff;
+
+  /// No description provided for @zyGoalFollowupSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台设置'**
+  String get zyGoalFollowupSettings;
+
   /// No description provided for @harmonyUnknownResults.
   ///
   /// In zh, this message translates to:
@@ -33893,6 +34049,78 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'历史预览，只读'**
   String get museMainPreviewReadOnly;
+
+  /// No description provided for @museStatusSending.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送消息'**
+  String get museStatusSending;
+
+  /// No description provided for @museStatusWaitingModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待模型'**
+  String get museStatusWaitingModel;
+
+  /// No description provided for @museStatusPreparingTool.
+  ///
+  /// In zh, this message translates to:
+  /// **'准备工具'**
+  String get museStatusPreparingTool;
+
+  /// No description provided for @museStatusMemory.
+  ///
+  /// In zh, this message translates to:
+  /// **'检索记忆'**
+  String get museStatusMemory;
+
+  /// No description provided for @museStatusSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'查找资料'**
+  String get museStatusSearch;
+
+  /// No description provided for @museStatusTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'执行任务'**
+  String get museStatusTask;
+
+  /// No description provided for @museStatusCompacting.
+  ///
+  /// In zh, this message translates to:
+  /// **'压缩历史'**
+  String get museStatusCompacting;
+
+  /// No description provided for @museStatusSync.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步对话'**
+  String get museStatusSync;
+
+  /// No description provided for @museStatusSyncInterrupted.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步中断'**
+  String get museStatusSyncInterrupted;
+
+  /// No description provided for @museStatusReconnect.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在重连'**
+  String get museStatusReconnect;
+
+  /// No description provided for @museStatusMainRecover.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复聊天'**
+  String get museStatusMainRecover;
+
+  /// No description provided for @museStatusMainFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复失败'**
+  String get museStatusMainFailed;
 
   /// No description provided for @navAppearanceEffects.
   ///
@@ -50939,6 +51167,102 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'没有该来源的会话'**
   String get workSourceNone;
+
+  /// No description provided for @shellOwnerHistoryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索主聊天原文，以及工作标题和消息。自动交办请在宠物活动中查看。'**
+  String get shellOwnerHistoryHint;
+
+  /// No description provided for @shellOwnerHistoryAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部'**
+  String get shellOwnerHistoryAll;
+
+  /// No description provided for @shellOwnerHistoryChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'主聊天'**
+  String get shellOwnerHistoryChat;
+
+  /// No description provided for @shellOwnerHistoryWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作'**
+  String get shellOwnerHistoryWork;
+
+  /// No description provided for @shellOwnerHistoryMessageMatches.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息内容'**
+  String get shellOwnerHistoryMessageMatches;
+
+  /// No description provided for @shellOwnerHistoryTitleMatches.
+  ///
+  /// In zh, this message translates to:
+  /// **'会话标题'**
+  String get shellOwnerHistoryTitleMatches;
+
+  /// No description provided for @shellOwnerHistoryUnbound.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未绑定主聊天。已有聊天请先在主聊天页选择。'**
+  String get shellOwnerHistoryUnbound;
+
+  /// No description provided for @shellOwnerHistoryNoMessages.
+  ///
+  /// In zh, this message translates to:
+  /// **'未找到匹配记录'**
+  String get shellOwnerHistoryNoMessages;
+
+  /// No description provided for @shellOwnerHistorySearching.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在查找原文…'**
+  String get shellOwnerHistorySearching;
+
+  /// No description provided for @shellOwnerHistoryFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息读取失败，未确认搜索结果。'**
+  String get shellOwnerHistoryFailed;
+
+  /// No description provided for @shellOwnerHistoryPartial.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚有未搜索的历史，可继续查找。'**
+  String get shellOwnerHistoryPartial;
+
+  /// No description provided for @shellOwnerHistoryIncomplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'部分原始记录暂无法读取，结果不完整。'**
+  String get shellOwnerHistoryIncomplete;
+
+  /// No description provided for @shellOwnerHistoryMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续查找历史'**
+  String get shellOwnerHistoryMore;
+
+  /// No description provided for @shellOwnerHistoryOwner.
+  ///
+  /// In zh, this message translates to:
+  /// **'你'**
+  String get shellOwnerHistoryOwner;
+
+  /// No description provided for @shellOwnerHistoryAssistant.
+  ///
+  /// In zh, this message translates to:
+  /// **'知遥'**
+  String get shellOwnerHistoryAssistant;
+
+  /// No description provided for @shellOwnerHistoryQueryLimit.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索原文最多输入160个字符。'**
+  String get shellOwnerHistoryQueryLimit;
 
   /// No description provided for @slimTitle.
   ///

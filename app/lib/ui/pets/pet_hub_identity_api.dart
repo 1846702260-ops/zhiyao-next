@@ -7,6 +7,7 @@ import 'pet_hub_data.dart';
 const personaRoute = '/dsh-go/v1/zy/persona';
 const curatedMemoryRoute = '/dsh-go/v1/zy/memory';
 const memoryCategories = ['all', 'fact', 'preference', 'commitment'];
+const durableMemoryCategories = [...memoryCategories, 'uncategorized'];
 const _sourceStates = ['owner-confirmed', 'source-pending'];
 
 /// One real owner Host. These are display projections of the existing native
@@ -48,12 +49,21 @@ class HubIdentityApi {
   Future<HubMap> saveProfile(HubMap body) async =>
       checkedProfile(hubMap((await _write(personaRoute, body))['profile']));
 
-  Future<HubMap> memories({String category = 'all', String? cursor}) async {
-    if (!memoryCategories.contains(category)) throw const FormatException('invalid memory category');
-    final result = hubMap(
-      (await _read(curatedMemoryRoute, query: {'category': category, 'limit': '20', 'cursor': ?cursor}))['memory'],
-    );
-    return checkedCuratedMemory(result);
+  Future<HubMap> memories({String category = 'all', String? cursor, bool durable = false, String query = ''}) async {
+    if (!(durable ? durableMemoryCategories : memoryCategories).contains(category)) throw const FormatException('invalid memory category');
+    final body = durable
+        ? await _write(curatedMemoryRoute, {'action': 'list.durable', 'category': category, 'limit': 20, 'q': query, 'cursor': ?cursor})
+        : await _read(curatedMemoryRoute, query: {'category': category, 'limit': '20', 'cursor': ?cursor});
+    final result = hubMap(body['memory']);
+    return checkedCuratedMemory(result, durable: durable);
+  }
+
+  Future<HubMap> durableDetail(String id) async {
+    final m = hubMap((await _write(curatedMemoryRoute, {'action': 'list.durable', 'detailId': id}))['memory']);
+    if (m['view'] != 'durable') throw const FormatException('invalid durable view');
+    final entry = checkedMemoryEntry(hubMap(m['detail']), durable: true);
+    if (entry['id'] != id) throw const FormatException('wrong memory identity');
+    return entry;
   }
 
   Future<HubMap> memoryAction(HubMap body) async {
@@ -62,7 +72,7 @@ class HubIdentityApi {
     final id = body['id'];
     if (body['action'] == 'entry.forget' && result['deletedId'] != id) throw const PetHubActionError('not-verified');
     if (body['action'] == 'entry.update') {
-      final entry = checkedMemoryEntry(hubMap(result['entry']));
+      final entry = checkedMemoryEntry(hubMap(result['entry']), durable: true);
       if (result['replacedId'] != id || entry['text'] != body['text'] || entry['version'] == body['expectedVersion']) {
         throw const PetHubActionError('not-verified');
       }
@@ -101,10 +111,10 @@ HubMap checkedProfile(HubMap p) {
   return p;
 }
 
-HubMap checkedMemoryEntry(HubMap entry) {
+HubMap checkedMemoryEntry(HubMap entry, {bool durable = false}) {
   if (hubString(entry['id']) == null ||
       !validHubRevision(entry['version']) ||
-      !memoryCategories.skip(1).contains(entry['category']) ||
+      !(durable ? durableMemoryCategories : memoryCategories).skip(1).contains(entry['category']) ||
       entry['text'] is! String ||
       entry['source'] is! Map) {
     throw const FormatException('invalid curated memory entry');
@@ -112,15 +122,15 @@ HubMap checkedMemoryEntry(HubMap entry) {
   return entry;
 }
 
-HubMap checkedCuratedMemory(HubMap m) {
-  if (m['source'] != 'native-memos' ||
+HubMap checkedCuratedMemory(HubMap m, {bool durable = false}) {
+  if (m['source'] != 'native-memos' || (durable && m['view'] != 'durable') ||
       m['entries'] is! List ||
       m['markdown'] is! String ||
       (m['nextCursor'] != null && hubString(m['nextCursor']) == null)) {
     throw const FormatException('invalid native memory view');
   }
   for (final row in m['entries'] as List) {
-    checkedMemoryEntry(hubMap(row));
+    checkedMemoryEntry(hubMap(row), durable: durable);
   }
   return m;
 }

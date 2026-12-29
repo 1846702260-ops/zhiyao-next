@@ -14605,6 +14605,84 @@ class L10nEn extends L10n {
   String get zyGoalAutonomyRevokeConfirm => 'Revoke';
 
   @override
+  String get zyGoalFollowupManual => 'Manual goal';
+
+  @override
+  String get zyGoalFollowupDisabled => 'Background off';
+
+  @override
+  String get zyGoalFollowupScheduled => 'Waiting for check';
+
+  @override
+  String get zyGoalFollowupExecuting => 'In progress';
+
+  @override
+  String get zyGoalFollowupCompleted => 'Completed';
+
+  @override
+  String get zyGoalFollowupLegacy => 'Authorized · status unverified';
+
+  @override
+  String get zyGoalFollowupManualReason => 'Autonomous follow-up is not authorized for this goal.';
+
+  @override
+  String get zyGoalFollowupGoalsOff => 'Global goal follow-up is disabled.';
+
+  @override
+  String get zyGoalFollowupScheduleOff => 'Background growth scheduling is disabled.';
+
+  @override
+  String get zyGoalFollowupStopped => 'Background work has been stopped.';
+
+  @override
+  String get zyGoalFollowupNoModel => 'No background model is configured.';
+
+  @override
+  String get zyGoalFollowupModelGrant => 'The model has not been authorized for this purpose.';
+
+  @override
+  String get zyGoalFollowupCostGrant => 'Model cost authorization is insufficient.';
+
+  @override
+  String get zyGoalFollowupBudget => 'Today’s model budget is exhausted.';
+
+  @override
+  String get zyGoalFollowupNotDue => 'The next check is not due yet.';
+
+  @override
+  String get zyGoalFollowupStepWaiting => 'Waiting for an existing task or evidence.';
+
+  @override
+  String get zyGoalFollowupUnknown => 'Background conditions still need verification.';
+
+  @override
+  String get zyGoalFollowupNextCheck => 'Planned check:';
+
+  @override
+  String get zyGoalFollowupSchedulerCheck => 'Scheduler check:';
+
+  @override
+  String get zyGoalFollowupRemaining => 'Today’s remaining units:';
+
+  @override
+  String get zyGoalFollowupCostFree => 'Free model';
+
+  @override
+  String get zyGoalFollowupCostPaid => 'Paid model';
+
+  @override
+  String get zyGoalFollowupCostUnknown => 'Unknown cost';
+
+  @override
+  String get zyGoalFollowupGlobalOn => 'Goal follow-up switch on';
+
+  @override
+  String get zyGoalFollowupGlobalOff => 'Goal follow-up switch off';
+
+  @override
+  String get zyGoalFollowupSettings => 'Background settings';
+
+  @override
   String get harmonyUnknownResults =>
       'Some tool calls were interrupted with unknown outcomes (they may have run). Review them before using tools again.';
 
@@ -19225,6 +19303,42 @@ class L10nEn extends L10n {
 
   @override
   String get museMainPreviewReadOnly => 'Historical preview, read-only';
+
+  @override
+  String get museStatusSending => 'Sending message';
+
+  @override
+  String get museStatusWaitingModel => 'Waiting for model';
+
+  @override
+  String get museStatusPreparingTool => 'Preparing tool';
+
+  @override
+  String get museStatusMemory => 'Looking up memory';
+
+  @override
+  String get museStatusSearch => 'Finding information';
+
+  @override
+  String get museStatusTask => 'Running task';
+
+  @override
+  String get museStatusCompacting => 'Compacting history';
+
+  @override
+  String get museStatusSync => 'Syncing conversation';
+
+  @override
+  String get museStatusSyncInterrupted => 'Sync interrupted';
+
+  @override
+  String get museStatusReconnect => 'Reconnecting';
+
+  @override
+  String get museStatusMainRecover => 'Restoring chat';
+
+  @override
+  String get museStatusMainFailed => 'Restore failed';
 
   @override
   String get navAppearanceEffects => 'Appearance effects';
@@ -29194,6 +29308,56 @@ class L10nEn extends L10n {
 
   @override
   String get workSourceNone => 'No sessions from this source';
+
+  @override
+  String get shellOwnerHistoryHint =>
+      'Search main chat messages, Work titles and messages. Automated tasks stay in pet activity.';
+
+  @override
+  String get shellOwnerHistoryAll => 'All';
+
+  @override
+  String get shellOwnerHistoryChat => 'Main chat';
+
+  @override
+  String get shellOwnerHistoryWork => 'Work';
+
+  @override
+  String get shellOwnerHistoryMessageMatches => 'Messages';
+
+  @override
+  String get shellOwnerHistoryTitleMatches => 'Conversation titles';
+
+  @override
+  String get shellOwnerHistoryUnbound =>
+      'No main chat is bound. Select your existing chat on the main chat page first.';
+
+  @override
+  String get shellOwnerHistoryNoMessages => 'No matching records';
+
+  @override
+  String get shellOwnerHistorySearching => 'Searching original messages…';
+
+  @override
+  String get shellOwnerHistoryFailed => 'Could not read messages. Search results are not confirmed.';
+
+  @override
+  String get shellOwnerHistoryPartial => 'There is more history to search.';
+
+  @override
+  String get shellOwnerHistoryIncomplete => 'Some original records could not be read. Results are incomplete.';
+
+  @override
+  String get shellOwnerHistoryMore => 'Search more history';
+
+  @override
+  String get shellOwnerHistoryOwner => 'You';
+
+  @override
+  String get shellOwnerHistoryAssistant => 'Zhiyao';
+
+  @override
+  String get shellOwnerHistoryQueryLimit => 'Enter up to 160 characters to search original messages.';
 
   @override
   String get slimTitle => 'Simple mode';

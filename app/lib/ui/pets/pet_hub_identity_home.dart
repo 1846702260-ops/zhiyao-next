@@ -129,7 +129,7 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
   void advanced() => unawaited(
     openAndRefresh(
       Scaffold(
-        appBar: AppBar(title: Text(ht('全部记忆与学习设置', 'All memories & learning settings'))),
+        appBar: AppBar(title: Text(ht('运行记录与学习设置', 'Run records & learning settings'))),
         body: HubMemoryManagementTab(client: client, boundHost: widget.boundHost),
       ),
     ),
@@ -245,11 +245,15 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => unawaited(openAndRefresh(const OwnerPolicyPage())),
         ),
+        ListTile(key: const ValueKey('identity-durable-memory'), leading: const Icon(Icons.book_outlined),
+          title: Text(ht('全部主人长期记忆', 'All owner durable memories')),
+          subtitle: Text(ht('检索、分页展开和管理真实耐久记忆（含未分类）', 'Search, browse and manage actual durable memories, including uncategorized')),
+          trailing: const Icon(Icons.chevron_right), onTap: () => unawaited(openAndRefresh(HubCuratedMemoryPage(client:client,boundHost:widget.boundHost,durable:true)))),
         ListTile(
           key: const ValueKey('identity-advanced-memory'),
           leading: const Icon(Icons.tune),
-          title: Text(ht('全部记忆与学习设置', 'All memories & learning settings')),
-          subtitle: Text(ht('原生记忆条目、学习模式及独立模型', 'Native entries, learning mode and independent model')),
+          title: Text(ht('运行记录与学习设置', 'Run records & learning settings')),
+          subtitle: Text(ht('原生运行记录（非长期记忆）与独立学习模型', 'Native run records (not long-term memory) and independent learning model')),
           trailing: const Icon(Icons.chevron_right),
           onTap: advanced,
         ),

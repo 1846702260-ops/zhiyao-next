@@ -50,5 +50,17 @@
   "museJumpBottom": "回到底部",
   "museMainPreviousDevice": "本设备此前的聊天",
   "museMainResumeCreate": "继续上次建立主聊天",
-  "museMainPreviewReadOnly": "历史预览，只读"
+  "museMainPreviewReadOnly": "历史预览，只读",
+  "museStatusSending": "发送消息",
+  "museStatusWaitingModel": "等待模型",
+  "museStatusPreparingTool": "准备工具",
+  "museStatusMemory": "检索记忆",
+  "museStatusSearch": "查找资料",
+  "museStatusTask": "执行任务",
+  "museStatusCompacting": "压缩历史",
+  "museStatusSync": "同步对话",
+  "museStatusSyncInterrupted": "同步中断",
+  "museStatusReconnect": "正在重连",
+  "museStatusMainRecover": "恢复聊天",
+  "museStatusMainFailed": "恢复失败"
 }

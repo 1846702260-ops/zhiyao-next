@@ -51,15 +51,19 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
     final filter = ref.watch(drawerFilterProvider);
     final sourceFilter = ref.watch(workSessionSourceFilterProvider);
     final scope = ref.watch(drawerScopeProvider);
+    final origins = ref.watch(workSessionOriginsProvider);
+    final visibleSessions = scope?.sessions.where(
+      (s) => drawerWorkVisible(drawerWorkSource(s, origins)),
+    );
     if (scope == null ||
-        (scope.sessions.isEmpty && filter == DrawerFilter.all && sourceFilter == WorkSessionSourceFilter.all)) {
+        (visibleSessions!.isEmpty && filter == DrawerFilter.all && sourceFilter == WorkSessionSourceFilter.all)) {
       return const SizedBox(width: double.infinity);
     }
     final requests = scope.readOnly ? const <String, PendingKind>{} : ref.watch(pendingInteractionsProvider);
     final unreadIds = scope.readOnly ? const <String>{} : ref.watch(unreadSessionIdsProvider);
     final activity = <_Activity>{};
     if (!scope.readOnly) {
-      for (final session in scope.sessions) {
+      for (final session in visibleSessions) {
         final id = session.sessionId;
         if (session.running) activity.add((DrawerFilter.running, id, null));
         if (requests[id] case final kind?) activity.add((DrawerFilter.pending, id, kind));
@@ -143,7 +147,7 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
                   ),
           ),
         ),
-      for (final source in [WorkSessionSourceFilter.owner, WorkSessionSourceFilter.zhiyao])
+      for (final source in [WorkSessionSourceFilter.owner])
         Semantics(
           selected: sourceFilter == source,
           button: true,

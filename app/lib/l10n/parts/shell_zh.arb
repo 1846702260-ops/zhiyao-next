@@ -720,5 +720,21 @@
   "workSourceAll": "全部来源",
   "workSourceReturnChat": "回到原聊天",
   "workSourceReturnHint": "打开知遥交办此任务的聊天位置",
-  "workSourceNone": "没有该来源的会话"
+  "workSourceNone": "没有该来源的会话",
+  "shellOwnerHistoryHint": "搜索主聊天原文，以及工作标题和消息。自动交办请在宠物活动中查看。",
+  "shellOwnerHistoryAll": "全部",
+  "shellOwnerHistoryChat": "主聊天",
+  "shellOwnerHistoryWork": "工作",
+  "shellOwnerHistoryMessageMatches": "消息内容",
+  "shellOwnerHistoryTitleMatches": "会话标题",
+  "shellOwnerHistoryUnbound": "尚未绑定主聊天。已有聊天请先在主聊天页选择。",
+  "shellOwnerHistoryNoMessages": "未找到匹配记录",
+  "shellOwnerHistorySearching": "正在查找原文…",
+  "shellOwnerHistoryFailed": "消息读取失败，未确认搜索结果。",
+  "shellOwnerHistoryPartial": "尚有未搜索的历史，可继续查找。",
+  "shellOwnerHistoryIncomplete": "部分原始记录暂无法读取，结果不完整。",
+  "shellOwnerHistoryMore": "继续查找历史",
+  "shellOwnerHistoryOwner": "你",
+  "shellOwnerHistoryAssistant": "知遥",
+  "shellOwnerHistoryQueryLimit": "搜索原文最多输入160个字符。"
 }

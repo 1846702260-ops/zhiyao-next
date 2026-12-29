@@ -30,13 +30,13 @@ class _Workspaces extends WorkspacesController {
   WorkspacesState build() => const WorkspacesState(status: WorkspacesStatus.ready);
 }
 
-SessionSummary _session(String id, String title, {bool running = false}) => SessionSummary(
+SessionSummary _session(String id, String title, {bool running = false, String? hostSource}) => SessionSummary(
   sessionId: id,
   updatedAt: DateTime(2026, 1, 2, 0, id.codeUnitAt(1)),
   running: running,
   blank: false,
   agentAvailable: false,
-  projections: SessionProjections(1, {'title': title}),
+  projections: SessionProjections(1, {'title': title, 'workSource': ?hostSource}),
 );
 
 Future<ProviderContainer> _pump(
@@ -94,10 +94,22 @@ Future<ProviderContainer> _pump(
 Finder _row(String id) => find.byKey(ValueKey('session-$id'));
 
 void main() {
-  testWidgets('persisted Work sources show badges and four exclusive filters retain every source', (tester) async {
+  test('explicit owner evidence wins drawer visibility on either source conflict', () {
+    final nativeOwner = _session('s1','same', hostSource: 'owner');
+    final nativeAuto = _session('s2','same', hostSource: 'zhiyao');
+    final unknown = _session('s3','知遥交办');
+    const autoMark = WorkSessionOrigin(source: WorkSessionSource.zhiyao);
+    const ownerMark = WorkSessionOrigin(source: WorkSessionSource.owner);
+    expect(drawerWorkSource(nativeOwner, {'s1':autoMark}), WorkSessionSource.owner);
+    expect(drawerWorkSource(nativeAuto, {'s2':ownerMark}), WorkSessionSource.owner);
+    expect(drawerWorkVisible(drawerWorkSource(nativeAuto, {})), isFalse);
+    expect(drawerWorkVisible(drawerWorkSource(unknown, {})), isTrue);
+  });
+
+  testWidgets('manual and unknown share drawer; proven assigned tasks remain in PetHub', (tester) async {
     final container = await _pump(
       tester,
-      [_session('s1', '修复登录按钮', running: true), _session('s2', '深色模式'), _session('s3', 'proot 入门')],
+      [_session('s1', '修复登录按钮', running: true), _session('s2', '修复登录按钮', running: true), _session('s3', '知遥交办')],
       sources: {
         's1': {'source': 'owner'},
         's2': {'source': 'zhiyao', 'chatSessionId': 'chat-origin', 'taskId': 'task-1'},
@@ -106,8 +118,7 @@ void main() {
     expect(container.read(workSessionOriginsProvider)['s1']?.source, WorkSessionSource.owner);
     expect(_row('s1'), findsOneWidget);
     expect(find.descendant(of: _row('s1'), matching: find.text('主人创建')), findsOneWidget);
-    expect(_row('s2'), findsOneWidget);
-    expect(find.descendant(of: _row('s2'), matching: find.text('知遥交办')), findsOneWidget);
+    expect(_row('s2'), findsNothing);
     expect(find.descendant(of: _row('s3'), matching: find.text('来源未知')), findsOneWidget);
 
     // The original running-status filter still works next to the new bar.
@@ -121,7 +132,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(_row('s1'), findsOneWidget);
-    expect(_row('s2'), findsOneWidget);
+    expect(_row('s2'), findsNothing);
     expect(_row('s3'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('drawer-source-filter-owner')));
@@ -131,18 +142,15 @@ void main() {
     expect(_row('s2'), findsNothing);
     expect(_row('s3'), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('drawer-source-filter-zhiyao')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(_row('s2'), findsOneWidget);
-    expect(_row('s1'), findsNothing);
-    expect(_row('s3'), findsNothing);
+    expect(find.byKey(const ValueKey('drawer-source-filter-zhiyao')), findsNothing);
+    container.read(workSessionSourceFilterProvider.notifier).set(WorkSessionSourceFilter.zhiyao);
+    expect(container.read(workSessionSourceFilterProvider), WorkSessionSourceFilter.all);
     // All is the single status/source reset.
     await tester.tap(find.byKey(const ValueKey('drawer-filter-halo-all')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(_row('s1'), findsOneWidget);
-    expect(_row('s2'), findsOneWidget);
+    expect(_row('s2'), findsNothing);
     expect(_row('s3'), findsOneWidget);
     container.read(workSessionSourceFilterProvider.notifier).set(WorkSessionSourceFilter.unknown);
     expect(container.read(workSessionSourceFilterProvider), WorkSessionSourceFilter.all);
@@ -166,7 +174,7 @@ void main() {
         .read(workSessionOriginsProvider.notifier)
         .markZhiyao('s2', chatSessionId: 'chat-9', taskId: 'task-9', createdNewWork: true);
     await tester.pump();
-    expect(_row('s2'), findsOneWidget);
+    expect(_row('s2'), findsNothing);
 
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('work.origin.v1.${workSessionHostKey(HostRef.local)}')!;
@@ -207,7 +215,7 @@ void main() {
 
     await tester.pump();
     expect(find.descendant(of: _row('s1'), matching: find.text('主人创建')), findsOneWidget);
-    expect(_row('s3'), findsOneWidget);
+    expect(_row('s3'), findsNothing);
   });
 
   testWidgets('a 知遥交办 badge exposes the return-to-Chat action', (tester) async {

@@ -50,5 +50,17 @@
   "museJumpBottom": "Scroll to bottom",
   "museMainPreviousDevice": "Previous chat on this device",
   "museMainResumeCreate": "Resume main chat creation",
-  "museMainPreviewReadOnly": "Historical preview, read-only"
+  "museMainPreviewReadOnly": "Historical preview, read-only",
+  "museStatusSending": "Sending message",
+  "museStatusWaitingModel": "Waiting for model",
+  "museStatusPreparingTool": "Preparing tool",
+  "museStatusMemory": "Looking up memory",
+  "museStatusSearch": "Finding information",
+  "museStatusTask": "Running task",
+  "museStatusCompacting": "Compacting history",
+  "museStatusSync": "Syncing conversation",
+  "museStatusSyncInterrupted": "Sync interrupted",
+  "museStatusReconnect": "Reconnecting",
+  "museStatusMainRecover": "Restoring chat",
+  "museStatusMainFailed": "Restore failed"
 }

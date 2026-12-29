@@ -16,6 +16,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../tool_view.dart';
 import 'chat_card.dart';
+import 'owner_memory_approval.dart';
 
 typedef ApprovalResponder = Future<void> Function(ApprovalRequest request, ApprovalDecision decision);
 
@@ -159,6 +160,10 @@ class _ApprovalCardState extends State<ApprovalCard> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.request.isOwnerMemoryForget) {
+      return OwnerMemoryApprovalCard(key: ValueKey((widget.request.sessionId, widget.request.eventId)),
+          request: widget.request, onDecision: widget.onRespond);
+    }
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;

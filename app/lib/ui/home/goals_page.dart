@@ -6,6 +6,7 @@ import '../../state/zy_life_state.dart';
 import '../../state/hosts_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../theme/app_icons.dart';
+import '../common/chat_status_palette.dart';
 import '../theme/theme.dart';
 import 'growth_skeleton.dart';
 import 'feed_settings.dart';
@@ -57,6 +58,14 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
     await ref.read(zyGoalsProvider.notifier).refresh();
   }
 
+  Future<void> _openFollowupSettings() async {
+    final host = ref.read(activeHostProvider);
+    await openGrowthSettings(context, ref.read(zyLifeApiProvider));
+    if (mounted && ref.read(activeHostProvider) == host) {
+      await _refresh();
+    }
+  }
+
   Future<void> _createGoal() async {
     if (_creating) return;
     final title = _title.text.trim();
@@ -95,10 +104,17 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       // Wait for the receipt frame. If this page or Host left while the
       // request finished, retaining the key is safer than losing the receipt.
       await WidgetsBinding.instance.endOfFrame;
-      if (!owns() || !TickerMode.valuesOf(context).enabled ||
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) return;
+      if (!mounted ||
+          !owns() ||
+          !TickerMode.valuesOf(context).enabled ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+        return;
+      }
       final acknowledged = await actions.acknowledgeGoalCreate(
-        host: host, title: title, category: category, goalId: result.id,
+        host: host,
+        title: title,
+        category: category,
+        goalId: result.id,
       );
       if (owns() && !acknowledged) {
         setState(() => _createNotice = l.zyGoalCreatedReceiptRetained);
@@ -106,9 +122,9 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
     } catch (error) {
       if (!owns()) return;
       setState(() {
-        _createUnconfirmed = error is ZyLifeException && {
-          'zy/goal-create-unconfirmed', 'zy/goal-create-running', 'zy/goal-create-recovery',
-        }.contains(error.code);
+        _createUnconfirmed =
+            error is ZyLifeException &&
+            {'zy/goal-create-unconfirmed', 'zy/goal-create-running', 'zy/goal-create-recovery'}.contains(error.code);
         _createNoticeError = true;
         _createNotice = _createUnconfirmed
             ? l.zyGoalCreateUnconfirmed
@@ -121,6 +137,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
 
   Future<void> _enableAutonomy(ZyGoal goal) async {
     if (_busy.contains(goal.id)) return;
+    final host = ref.read(activeHostProvider), api = ref.read(zyLifeApiProvider);
     var autoComplete = false;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -128,65 +145,100 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text(context.l10n.zyGoalAutonomyEnableTitle),
           content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(goal.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Text(context.l10n.zyGoalAutonomyEnableBody),
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                key: const ValueKey('home-goal-autonomy-autocomplete'),
-                contentPadding: EdgeInsets.zero,
-                value: autoComplete,
-                onChanged: (value) => setDialogState(() => autoComplete = value == true),
-                title: Text(context.l10n.zyGoalAutonomyAutoComplete),
-                subtitle: Text(context.l10n.zyGoalAutonomyAutoCompleteHint),
-              ),
-            ]),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(goal.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Text(context.l10n.zyGoalAutonomyEnableBody),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  key: const ValueKey('home-goal-autonomy-autocomplete'),
+                  contentPadding: EdgeInsets.zero,
+                  value: autoComplete,
+                  onChanged: (value) => setDialogState(() => autoComplete = value == true),
+                  title: Text(context.l10n.zyGoalAutonomyAutoComplete),
+                  subtitle: Text(context.l10n.zyGoalAutonomyAutoCompleteHint),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.l10n.zyGoalAutonomyCancel)),
-            FilledButton(key: const ValueKey('home-goal-autonomy-enable-confirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(context.l10n.zyGoalAutonomyEnableConfirm)),
+            FilledButton(
+              key: const ValueKey('home-goal-autonomy-enable-confirm'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(context.l10n.zyGoalAutonomyEnableConfirm),
+            ),
           ],
         ),
       ),
     );
-    if (!mounted || confirmed != true) return;
+    if (!mounted ||
+        confirmed != true ||
+        host != ref.read(activeHostProvider) ||
+        !identical(api, ref.read(zyLifeApiProvider))) {
+      return;
+    }
     await _autonomyAction(goal, 'enable', autoComplete: autoComplete);
   }
 
   Future<void> _revokeAutonomy(ZyGoal goal) async {
     if (_busy.contains(goal.id)) return;
+    final host = ref.read(activeHostProvider), api = ref.read(zyLifeApiProvider);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(context.l10n.zyGoalAutonomyRevokeTitle),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(goal.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          Text(context.l10n.zyGoalAutonomyRevokeBody),
-        ]),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(goal.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text(context.l10n.zyGoalAutonomyRevokeBody),
+          ],
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.l10n.zyGoalAutonomyCancel)),
-          FilledButton(key: const ValueKey('home-goal-autonomy-revoke-confirm'), onPressed: () => Navigator.pop(ctx, true), child: Text(context.l10n.zyGoalAutonomyRevokeConfirm)),
+          FilledButton(
+            key: const ValueKey('home-goal-autonomy-revoke-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(context.l10n.zyGoalAutonomyRevokeConfirm),
+          ),
         ],
       ),
     );
-    if (!mounted || ok != true) return;
+    if (!mounted ||
+        ok != true ||
+        host != ref.read(activeHostProvider) ||
+        !identical(api, ref.read(zyLifeApiProvider))) {
+      return;
+    }
     await _autonomyAction(goal, 'revoke');
   }
 
   Future<void> _autonomyAction(ZyGoal goal, String action, {bool? autoComplete}) async {
     if (_busy.contains(goal.id)) return;
+    final host = ref.read(activeHostProvider), api = ref.read(zyLifeApiProvider);
+    bool owns() => mounted && host == ref.read(activeHostProvider) && identical(api, ref.read(zyLifeApiProvider));
     setState(() => _busy.add(goal.id));
     final l = context.l10n;
     try {
-      await ref.read(zyLifeActionsProvider).updateGoalAutonomy(
-        goal.id,
-        action,
-        autoComplete: autoComplete,
-        expectedPolicyVersion: goal.autonomyPolicyVersion,
-      );
-      if (!mounted) return;
+      final confirmed = await ref
+          .read(zyLifeActionsProvider)
+          .updateGoalAutonomy(
+            goal.id,
+            action,
+            autoComplete: autoComplete,
+            expectedPolicyVersion: goal.autonomyPolicyVersion,
+          );
+      if (!mounted || !owns()) return;
+      if (goal.followup != null && confirmed.followup == null) {
+        await _refresh();
+        if (!mounted || !owns()) return;
+      }
       showZySnack(context, switch (action) {
         'enable' => l.zyGoalAutonomyEnabled,
         'pause' => l.zyGoalAutonomyPaused,
@@ -195,10 +247,10 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
         _ => l.zyGoalAutonomyUpdated,
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || !owns()) return;
       showZySnack(context, l.zyActionFailed(zyActionErrorMessage(context, error)));
     } finally {
-      if (mounted) setState(() => _busy.remove(goal.id));
+      if (owns()) setState(() => _busy.remove(goal.id));
     }
   }
 
@@ -213,11 +265,16 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('交给 Work 研究？'),
-            content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('${goal.title}\n将使用已授权的模型和额度，结果回到聊天和目标。涉及发送、购买或账户操作仍需另行确认。'),
-              if (goal.targetUrls.isNotEmpty) const Text('允许浏览器访问以下网址'),
-              for (final target in goal.targetUrls) SelectableText(target),
-            ])),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('${goal.title}\n将使用已授权的模型和额度，结果回到聊天和目标。涉及发送、购买或账户操作仍需另行确认。'),
+                  if (goal.targetUrls.isNotEmpty) const Text('允许浏览器访问以下网址'),
+                  for (final target in goal.targetUrls) SelectableText(target),
+                ],
+              ),
+            ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
               FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认交办')),
@@ -227,7 +284,12 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
         if (!mounted || ok != true || !identical(api, ref.read(zyLifeApiProvider))) return;
         final chat = await growthChat(ref);
         if (!mounted || !chat.current()) return;
-        await api.goalToWork(goal.id, chat.chatId, confirmedTargets: goal.targetUrls, expectedVersion: goal.proposalVersion);
+        await api.goalToWork(
+          goal.id,
+          chat.chatId,
+          confirmedTargets: goal.targetUrls,
+          expectedVersion: goal.proposalVersion,
+        );
         if (!mounted || !chat.current()) return;
         ref.invalidate(zyGoalsProvider);
         ref.invalidate(zyFeedProvider);
@@ -274,6 +336,11 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
     });
     final async = zyLifeVisibleList(ref.watch(zyGoalsProvider), ref.watch(activeHostProvider));
     final catalog = ref.watch(zyLifeCatalogProvider);
+    final globalStates = (async.value?.items ?? const <ZyGoal>[])
+        .map((g) => g.followup?.globalEnabled)
+        .whereType<bool>()
+        .toSet();
+    final globalEnabled = globalStates.length == 1 ? globalStates.single : null;
     // Manual creation is an independent native store write. A failed or
     // slow list read is not a reason to hide the form once the Host has
     // confirmed the service contract.
@@ -292,7 +359,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       onOpenLeft: widget.onOpenLeft,
       busy: async.isLoading && async.hasValue,
       onRefresh: _refresh,
-      onOpenSettings: () => openGrowthSettings(context, ref.read(zyLifeApiProvider)),
+      onOpenSettings: _openFollowupSettings,
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(
@@ -308,6 +375,37 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
                 fallback: ZyLifeErrorView(error: async.error!, onRetry: _retry),
               )
             else ...[
+              if (globalEnabled != null) ...[
+                Container(
+                  key: const ValueKey('goal-global-followup'),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerLow,
+                    borderRadius: AppShape.radiusLg,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        globalEnabled ? Icons.schedule : Icons.pause_circle_outline,
+                        size: 18,
+                        color: chatStatusPalette(
+                          context,
+                          globalEnabled ? ChatStatusTone.success : ChatStatusTone.warning,
+                        ).accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          globalEnabled ? l.zyGoalFollowupGlobalOn : l.zyGoalFollowupGlobalOff,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                      TextButton(onPressed: _openFollowupSettings, child: Text(l.zyGoalFollowupSettings)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               Text(
                 l.homeGoalsCreate,
                 style: theme.textTheme.titleSmall?.copyWith(color: colors.textTertiary, fontWeight: FontWeight.w600),
@@ -353,13 +451,15 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
                       key: ValueKey(key),
                       label: Text(label),
                       selected: _category == value,
-                      onSelected: _creating ? null : (_) => setState(() {
-                        if (_category != value) {
-                          _category = value;
-                          _createNotice = null;
-                          _createUnconfirmed = false;
-                        }
-                      }),
+                      onSelected: _creating
+                          ? null
+                          : (_) => setState(() {
+                              if (_category != value) {
+                                _category = value;
+                                _createNotice = null;
+                                _createUnconfirmed = false;
+                              }
+                            }),
                     ),
                 ],
               ),
@@ -410,30 +510,31 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
                 // unsettled write created nothing. The receipt above owns
                 // the state until it has been confirmed.
                 const SizedBox.shrink()
-              else ZyLifeListBody<ZyGoal>(
-                async: async,
-                onRetry: _retry,
-                loadingKey: const ValueKey('zy-goals-loading'),
-                emptyKey: const ValueKey('zy-goals-empty'),
-                emptyTitle: l.homeGoalsEmpty,
-                emptyHint: l.zyGoalsEmptyHint,
-                onLoadMore: () => ref.read(zyGoalsProvider.notifier).loadMore(),
-                itemBuilder: (context, items) => [
-                  for (final goal in items)
-                    _GoalRow(
-                      goal: goal,
-                      busy: _busy.contains(goal.id),
-                      onWork: () => _goalAction(goal, 'work'),
-                      onPause: () => _goalAction(goal, 'pause'),
-                      onResume: () => _goalAction(goal, 'resume'),
-                      onComplete: () => _goalAction(goal, 'complete'),
-                      onAutonomyEnable: () => _enableAutonomy(goal),
-                      onAutonomyPause: () => _autonomyAction(goal, 'pause'),
-                      onAutonomyResume: () => _autonomyAction(goal, 'resume'),
-                      onAutonomyRevoke: () => _revokeAutonomy(goal),
-                    ),
-                ],
-              ),
+              else
+                ZyLifeListBody<ZyGoal>(
+                  async: async,
+                  onRetry: _retry,
+                  loadingKey: const ValueKey('zy-goals-loading'),
+                  emptyKey: const ValueKey('zy-goals-empty'),
+                  emptyTitle: l.homeGoalsEmpty,
+                  emptyHint: l.zyGoalsEmptyHint,
+                  onLoadMore: () => ref.read(zyGoalsProvider.notifier).loadMore(),
+                  itemBuilder: (context, items) => [
+                    for (final goal in items)
+                      _GoalRow(
+                        goal: goal,
+                        busy: _busy.contains(goal.id),
+                        onWork: () => _goalAction(goal, 'work'),
+                        onPause: () => _goalAction(goal, 'pause'),
+                        onResume: () => _goalAction(goal, 'resume'),
+                        onComplete: () => _goalAction(goal, 'complete'),
+                        onAutonomyEnable: () => _enableAutonomy(goal),
+                        onAutonomyPause: () => _autonomyAction(goal, 'pause'),
+                        onAutonomyResume: () => _autonomyAction(goal, 'resume'),
+                        onAutonomyRevoke: () => _revokeAutonomy(goal),
+                      ),
+                  ],
+                ),
             ],
           ],
         ),
@@ -443,24 +544,122 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
 }
 
 String? _zyAutonomyLabel(L10n l, ZyGoal goal) {
-  switch (goal.autonomyState) {
-    case 'idle':
-    case 'planning':
-    case 'running':
-    case 'verifying':
-      return goal.autonomyEnabled ? l.zyGoalAutonomyTagRunning : null;
-    case 'waiting':
-      return l.zyGoalAutonomyTagWaiting;
-    case 'needs_owner':
-      return goal.autonomyBlockedReason == 'owner-confirm-required' ? l.zyGoalAutonomyTagNeedsConfirm : l.zyGoalAutonomyTagNeedsOwner;
-    case 'blocked':
-      return l.zyGoalAutonomyTagBlocked;
-    case 'paused':
-      return l.zyGoalAutonomyTagPaused;
-    case 'revoked':
-      return l.zyGoalAutonomyTagRevoked;
-    default:
-      return null;
+  final follow = goal.followup;
+  if (follow != null) {
+    return switch (follow.state) {
+      'manual' => l.zyGoalFollowupManual,
+      'disabled' => l.zyGoalFollowupDisabled,
+      'blocked' => l.zyGoalAutonomyTagBlocked,
+      'scheduled' => l.zyGoalFollowupScheduled,
+      'executing' => l.zyGoalFollowupExecuting,
+      'paused' => l.zyGoalAutonomyTagPaused,
+      'completed' => l.zyGoalFollowupCompleted,
+      _ => null,
+    };
+  }
+  // A legacy host's authorization alone is not evidence a timer/model is
+  // actually running. Preserve real task states but label idle conservatively.
+  return switch (goal.autonomyState) {
+    'idle' || 'planning' => goal.autonomyEnabled ? l.zyGoalFollowupLegacy : null,
+    'running' || 'verifying' => goal.autonomyEnabled ? l.zyGoalAutonomyTagRunning : null,
+    'waiting' => l.zyGoalAutonomyTagWaiting,
+    'needs_owner' =>
+      goal.autonomyBlockedReason == 'owner-confirm-required'
+          ? l.zyGoalAutonomyTagNeedsConfirm
+          : l.zyGoalAutonomyTagNeedsOwner,
+    'blocked' => l.zyGoalAutonomyTagBlocked,
+    'paused' => l.zyGoalAutonomyTagPaused,
+    'revoked' => l.zyGoalAutonomyTagRevoked,
+    _ => null,
+  };
+}
+
+String? _followupReason(L10n l, String? code) => switch (code) {
+  null => null,
+  'goal-autonomy-not-enabled' => l.zyGoalFollowupManualReason,
+  'goals-disabled' => l.zyGoalFollowupGoalsOff,
+  'schedule-disabled' => l.zyGoalFollowupScheduleOff,
+  'emergency-stopped' => l.zyGoalFollowupStopped,
+  'model-not-configured' => l.zyGoalFollowupNoModel,
+  'growth-model-purpose-not-authorized' => l.zyGoalFollowupModelGrant,
+  'paid-authorization-required' || 'unknown-cost-not-authorized' => l.zyGoalFollowupCostGrant,
+  'model-budget-exhausted' => l.zyGoalFollowupBudget,
+  'not-due' => l.zyGoalFollowupNotDue,
+  'goal-step-waiting' => l.zyGoalFollowupStepWaiting,
+  _ => l.zyGoalFollowupUnknown,
+};
+
+class _GoalFollowupDetails extends StatelessWidget {
+  const _GoalFollowupDetails(this.goal);
+  final ZyGoal goal;
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n, f = goal.followup;
+    if (f == null) {
+      final t = goal.autonomyNextEvaluateAt;
+      if (!goal.autonomyEnabled || t == null) return const SizedBox.shrink();
+      final local = t.toLocal(), m = MaterialLocalizations.of(context);
+      return Padding(
+        padding: const EdgeInsets.only(top: 5),
+        child: Text(
+          '${l.zyGoalFollowupNextCheck} ${m.formatShortDate(local)} ${m.formatTimeOfDay(TimeOfDay.fromDateTime(local))} · ${l.zyGoalFollowupLegacy}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      );
+    }
+    if (f.state == 'manual' || f.state == 'completed') return const SizedBox.shrink();
+    final reason = _followupReason(l, f.reason);
+    final tone = switch (f.state) {
+      'blocked' || 'disabled' || 'paused' => ChatStatusTone.warning,
+      'scheduled' => ChatStatusTone.info,
+      'executing' => ChatStatusTone.reply,
+      _ => ChatStatusTone.neutral,
+    };
+    final palette = chatStatusPalette(context, tone);
+    String date(DateTime t) {
+      final local = t.toLocal(), m = MaterialLocalizations.of(context);
+      return '${m.formatShortDate(local)} ${m.formatTimeOfDay(TimeOfDay.fromDateTime(local), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))}';
+    }
+
+    final cost = switch (f.modelCostClass) {
+      'free' => l.zyGoalFollowupCostFree,
+      'paid' => l.zyGoalFollowupCostPaid,
+      'unknown' => l.zyGoalFollowupCostUnknown,
+      _ => null,
+    };
+    final lines = [
+      ?reason,
+      if (f.nextEvaluateAt != null) '${l.zyGoalFollowupNextCheck} ${date(f.nextEvaluateAt!)}',
+      if (f.nextSchedulerAt != null && f.nextEvaluateAt == null)
+        '${l.zyGoalFollowupSchedulerCheck} ${date(f.nextSchedulerAt!)}',
+      '${l.zyGoalFollowupRemaining} ${f.budgetRemaining}${cost == null ? '' : ' · $cost'}',
+    ];
+    return Container(
+      key: ValueKey('goal-followup-${goal.id}'),
+      padding: const EdgeInsets.all(8),
+      margin: const EdgeInsets.only(top: 6),
+      decoration: BoxDecoration(color: palette.background, borderRadius: BorderRadius.circular(9)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            f.state == 'blocked' || f.state == 'disabled' ? Icons.info_outline : Icons.schedule,
+            color: palette.foreground,
+            size: 16,
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final line in lines)
+                  Text(line, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: palette.foreground)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -556,9 +755,22 @@ class _GoalRow extends StatelessWidget {
                             if (goal.sourceKind == 'idea') ZyTag(label: l.zyGoalFromIdea),
                             if (goal.workTaskId != null) ZyTag(label: l.zyGoalHasWork),
                             if (goal.important) ZyTag(label: l.zyGoalImportant),
-                            if (autonomyLabel != null) ZyTag(label: autonomyLabel),
+                            if (autonomyLabel != null)
+                              ZyTag(
+                                label: autonomyLabel,
+                                color: goal.followup == null
+                                    ? null
+                                    : chatStatusPalette(context, switch (goal.followup!.state) {
+                                        'scheduled' => ChatStatusTone.info,
+                                        'executing' => ChatStatusTone.reply,
+                                        'completed' => ChatStatusTone.success,
+                                        'blocked' || 'disabled' || 'paused' => ChatStatusTone.warning,
+                                        _ => ChatStatusTone.neutral,
+                                      }).accent,
+                              ),
                           ],
                         ),
+                        _GoalFollowupDetails(goal),
                         if (goal.description.trim().isNotEmpty) ...[
                           const SizedBox(height: 5),
                           Text(
@@ -638,7 +850,13 @@ class _GoalRow extends StatelessWidget {
                                     label: l.zyGoalAutonomyResume,
                                     onPressed: busy ? null : onAutonomyResume,
                                   )
-                                else if (!['needs_owner', 'revoked', 'disabled', 'completed', 'verifying'].contains(goal.autonomyState))
+                                else if (![
+                                  'needs_owner',
+                                  'revoked',
+                                  'disabled',
+                                  'completed',
+                                  'verifying',
+                                ].contains(goal.autonomyState))
                                   _GoalAction(
                                     key: ValueKey('home-goal-autonomy-pause-${goal.id}'),
                                     label: l.zyGoalAutonomyPause,

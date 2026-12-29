@@ -256,6 +256,10 @@ String? _clipSnippet(String? flat, int max) {
 
 /// The approval line, with the same verbs as the approval card.
 String approvalText(ApprovalRequest request) {
+  if (request.isOwnerMemoryForget) {
+    return AppLocale.isEnglish ? 'A memory deletion needs your decision. Open the original conversation.'
+        : '有一条删除记忆请求待你确认，请打开原会话。';
+  }
   final action = switch (request.toolName) {
     'bash' || 'pwsh' => appL10n.stateRunCommand,
     'write' => appL10n.stateWriteFile,
@@ -808,12 +812,14 @@ class HostAlertTracker {
       if (announceDelay > Duration.zero) await Future<void>.delayed(announceDelay);
       final root = await _rootOf(agentId);
       if (!current()) return;
-      if (kind == AlertKind.approval && (skipApproval?.call(agentId) ?? false)) return;
+      if (kind == AlertKind.approval && approval?.isOwnerMemoryForget != true && (skipApproval?.call(agentId) ?? false)) return;
       _requests[eventId] = root;
       // Buttons only when the notification can say exactly what gets approved.
       ({String text, String fullText})? preview;
       String? petText;
-      if (approval != null) {
+      // Private memory is never reproduced or approved from a notification,
+      // floating pet bubble, or shortcut. Only the full in-app card may decide.
+      if (approval != null && !approval.isOwnerMemoryForget) {
         try {
           final call = await source.approvalCall(approval).timeout(const Duration(seconds: 3));
           if (!current()) return;
