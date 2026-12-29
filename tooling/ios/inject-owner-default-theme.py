@@ -17,12 +17,18 @@ import zipfile
 
 ASSET = 'assets/owner/default-theme.zip'
 PLACEHOLDER = b'DSH_OWNER_DEFAULT_THEME_PLACEHOLDER_V1\n'
+READY = b'DSH_OWNER_DEFAULT_THEME_READY_V1\n'
 CAP = 64 * 1024 * 1024
 CODEC = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'ohos/bundle-companion-pack.py'))
 
 
 def digest(path):
     with open(path, 'rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def entry_sha(archive, entry):
+    with archive.open(entry) as f:
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
@@ -89,6 +95,9 @@ def inject(source, theme, output, source_sha, theme_sha):
                 require(not any(n.startswith(root + '/_CodeSignature/') or
                                 n == root + '/embedded.mobileprovision' for n in names),
                         'signed app/framework; refuse mutation')
+            marker = framework + '/owner-default-theme.ready'
+            require(marker in names and src.read(marker) == READY,
+                    'ownerThemeSlot=unavailable; use manual theme import')
             prefix = asset.removesuffix(ASSET)
             require(src.read(asset) == PLACEHOLDER, 'not the exact unused placeholder')
             raw = src.read(prefix + 'AssetManifest.bin')
@@ -108,12 +117,17 @@ def inject(source, theme, output, source_sha, theme_sha):
                         with src.open(entry) as reader, dst.open(entry, 'w', force_zip64=entry.file_size >= 2**31) as writer:
                             shutil.copyfileobj(reader, writer, 1024 * 1024)
         with zipfile.ZipFile(source) as original, zipfile.ZipFile(pending) as dst:
-            require(original.namelist() == dst.namelist(), 'output archive layout changed')
+            require(original.namelist() == dst.namelist() and original.comment == dst.comment,
+                    'output archive layout changed')
             require(dst.testzip() is None and dst.read(asset) == data, 'output integrity failed')
             for before, after in zip(original.infolist(), dst.infolist()):
                 if before.filename != asset:
-                    require((before.CRC, before.file_size) == (after.CRC, after.file_size),
-                            'unrelated archive content changed')
+                    require((before.CRC, before.file_size, before.external_attr, before.internal_attr,
+                             before.create_system, before.compress_type, before.date_time, before.is_dir()) ==
+                            (after.CRC, after.file_size, after.external_attr, after.internal_attr,
+                             after.create_system, after.compress_type, after.date_time, after.is_dir()) and
+                            entry_sha(original, before) == entry_sha(dst, after),
+                            'unrelated archive content or metadata changed')
         require(digest(source) == source_sha, 'source IPA changed during injection')
         # Non-overwriting, same filesystem, exclusive private tmp-file.
         os.link(pending, output)
