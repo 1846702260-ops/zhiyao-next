@@ -627,8 +627,9 @@ class DshConnection {
     Map<String, String>? query,
     required DshHttpAbort abort,
     required int maxBytes,
+    bool autoUncompress = false,
     required Duration timeout,
-  }) => _getBounded(resolve(path, query), maxBytes: maxBytes, autoUncompress: false, timeout: timeout, abort: abort);
+  }) => _getBounded(resolve(path, query), maxBytes: maxBytes, autoUncompress: autoUncompress, timeout: timeout, abort: abort);
 
   /// [getBounded] for a whole [url] that [ownUri] accepts. Anything else is
   /// refused here, before a socket opens, so the cookie can't leave this engine.

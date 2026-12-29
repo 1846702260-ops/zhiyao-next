@@ -1566,10 +1566,9 @@ class _ComputerState extends HubHostState<HubComputerTab>
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
               child: Text(
-                ht(
-                  '浏览器正在使用中，停止当前任务后可新建。',
-                  'Browser in use. Stop the active task before creating another.',
-                ),
+                directory?.enabled == false
+                    ? ht('浏览器已停用，可在已有主人权限设置中开启。', 'Browser disabled. Enable it in existing owner permissions.')
+                    : ht('浏览器正在使用中，停止当前任务后可新建。', 'Browser in use. Stop the active task before creating another.'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),

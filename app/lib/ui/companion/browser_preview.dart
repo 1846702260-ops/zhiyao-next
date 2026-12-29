@@ -280,6 +280,7 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
         query: {'taskId': browser.task, 'browserId': browser.id, 'epoch': '${browser.epoch}'},
         abort: abort,
         maxBytes: _maxEnvelopeBytes,
+        autoUncompress: true,
         timeout: const Duration(seconds: 2),
       );
       if (!_accept(g, connection, browser, cookie)) return;
