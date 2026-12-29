@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
@@ -6,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
+import '../pets/pet_pack_validator.dart' show petArchiveByteCap;
 import '../themes/accent.dart';
 import '../themes/theme_library.dart';
 import '../themes/theme_pack.dart';
@@ -70,6 +72,68 @@ class AppearanceController extends Notifier<AppearanceSettings> {
   static const _presetKey = 'appearance.preset';
   static const _customKey = 'appearance.custom_color';
   static const _themePackKey = 'appearance.theme_pack';
+  static const _choiceKey = 'appearance.theme_choice_v1';
+  static const _choiceBootstrapped = 'default-applied';
+
+  /// The private distribution may replace the generic asset with the owner's
+  /// approved theme. Public distributions contain only an inert placeholder.
+  /// Legacy installs retain their old selection, including an explicit reset.
+  Future<String?> _initialTheme(SharedPreferences prefs) async {
+    final selected = prefs.getString(_themePackKey);
+    if (selected != null || prefs.containsKey(_choiceKey)) return selected;
+    final legacy = [
+      _sourceKey,
+      _presetKey,
+      _customKey,
+      'onboarding_welcome_seen',
+      'onboarding_official_channels_seen',
+      'onboarding_local_declined',
+      'onboarding_key_skipped',
+    ].any(prefs.containsKey);
+    if (legacy) {
+      await prefs.setString(_choiceKey, 'legacy-preserved');
+      return null;
+    }
+    Directory? staging;
+    try {
+      final bytes = await ref.read(ownerDefaultThemeAssetProvider)();
+      if (bytes == null ||
+          bytes.lengthInBytes < 4 ||
+          bytes.lengthInBytes > petArchiveByteCap ||
+          bytes.getUint32(0) != 0x504b0304) {
+        return null;
+      }
+      if (!ref.mounted) return null;
+      staging = await Directory.systemTemp.createTemp('dsh-owner-theme-');
+      final file = await File('${staging.path}/theme.zip').writeAsBytes(
+        bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+        flush: true,
+      );
+      if (!ref.mounted) return null;
+      final library = ref.read(themeLibraryProvider);
+      final result = await library.install(file, keepExisting: true);
+      await library.load(
+        result.id,
+      ); // Read back, including every referenced asset.
+      if (!ref.mounted) return null;
+      await prefs.setString(_themePackKey, result.id);
+      await prefs.setString(_choiceKey, _choiceBootstrapped);
+      ref.invalidate(userThemesProvider);
+      ref.invalidate(themePackByIdProvider(result.id));
+      return result.id;
+    } on Object {
+      // An absent, corrupt or unsupported optional pack must never block launch.
+      return null;
+    } finally {
+      if (staging != null) {
+        try {
+          await staging.delete(recursive: true);
+        } on Object {
+          /* optional cleanup */
+        }
+      }
+    }
+  }
 
   /// 当前配色的浅色主色(ARGB),给原生通知的强调色读
   /// (`DynamicColorPlugin.kt` 的 `ThemeAccent`)。
@@ -86,48 +150,72 @@ class AppearanceController extends Notifier<AppearanceSettings> {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final source = AccentSource.values.asNameMap()[prefs.getString(_sourceKey)] ?? AccentSource.preset;
+      final source =
+          AccentSource.values.asNameMap()[prefs.getString(_sourceKey)] ??
+          AccentSource.preset;
+      final theme = await _initialTheme(prefs);
+      if (!ref.mounted) return;
       state = AppearanceSettings(
         source: source,
         presetId: AppAccent.preset(prefs.getString(_presetKey)).id,
-        customColor: prefs.getInt(_customKey) ?? AppearanceSettings.defaultCustom,
-        themePackId: prefs.getString(_themePackKey),
+        customColor:
+            prefs.getInt(_customKey) ?? AppearanceSettings.defaultCustom,
+        themePackId: theme,
         loaded: true,
       );
     } catch (_) {
       // No preferences backend (tests): the default palette.
-      state = state.copyWith(loaded: true);
+      if (ref.mounted) state = state.copyWith(loaded: true);
     }
   }
 
   /// 存在读完之后:启动后马上改的值不会被晚到的读取盖掉。
-  Future<void> _save(AppearanceSettings next, Future<void> Function(SharedPreferences prefs) write) async {
+  Future<void> _save(
+    AppearanceSettings Function(AppearanceSettings) next,
+    Future<void> Function(SharedPreferences prefs) write,
+  ) async {
     await _loaded;
-    state = next.copyWith(loaded: true);
+    if (!ref.mounted) return;
+    state = next(state).copyWith(loaded: true);
     try {
-      await write(await SharedPreferences.getInstance());
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_choiceKey, 'explicit');
+      await write(prefs);
     } catch (_) {
       // Kept for this run only.
     }
   }
 
-  Future<void> selectPreset(String id) =>
-      _save(state.copyWith(source: AccentSource.preset, presetId: id, clearThemePack: true), (p) async {
-        await p.setString(_sourceKey, AccentSource.preset.name);
-        await p.setString(_presetKey, id);
-        await p.remove(_themePackKey);
-      });
+  Future<void> selectPreset(String id) => _save(
+    (state) => state.copyWith(
+      source: AccentSource.preset,
+      presetId: id,
+      clearThemePack: true,
+    ),
+    (p) async {
+      await p.setString(_sourceKey, AccentSource.preset.name);
+      await p.setString(_presetKey, id);
+      await p.remove(_themePackKey);
+    },
+  );
 
   /// 选中自定义;[color] 给了就同时换颜色(色相条、推荐色)。
-  Future<void> selectCustom([int? color]) =>
-      _save(state.copyWith(source: AccentSource.custom, customColor: color, clearThemePack: true), (p) async {
-        await p.setString(_sourceKey, AccentSource.custom.name);
-        if (color != null) await p.setInt(_customKey, color);
-        await p.remove(_themePackKey);
-      });
+  Future<void> selectCustom([int? color]) => _save(
+    (state) => state.copyWith(
+      source: AccentSource.custom,
+      customColor: color,
+      clearThemePack: true,
+    ),
+    (p) async {
+      await p.setString(_sourceKey, AccentSource.custom.name);
+      if (color != null) await p.setInt(_customKey, color);
+      await p.remove(_themePackKey);
+    },
+  );
 
   Future<void> selectWallpaper() => _save(
-    state.copyWith(source: AccentSource.wallpaper, clearThemePack: true),
+    (state) =>
+        state.copyWith(source: AccentSource.wallpaper, clearThemePack: true),
     (p) async {
       await p.setString(_sourceKey, AccentSource.wallpaper.name);
       await p.remove(_themePackKey);
@@ -136,7 +224,10 @@ class AppearanceController extends Notifier<AppearanceSettings> {
 
   /// 启用或退出主题包(传 null 回到常规玻璃主题)。
   Future<void> selectThemePack(String? id) => _save(
-    state.copyWith(themePackId: id, clearThemePack: id == null),
+    (state) => state.copyWith(
+      themePackId: id,
+      clearThemePack: id == null || id.isEmpty,
+    ),
     (p) async {
       if (id == null || id.isEmpty) {
         await p.remove(_themePackKey);
@@ -150,7 +241,22 @@ class AppearanceController extends Notifier<AppearanceSettings> {
   Future<void> leaveWallpaper() => selectPreset(state.presetId);
 }
 
-final appearanceProvider = NotifierProvider<AppearanceController, AppearanceSettings>(AppearanceController.new);
+/// Generic, preregistered asset. A missing asset is equivalent to no owner default.
+const ownerDefaultThemeAsset = 'assets/owner/default-theme.zip';
+final ownerDefaultThemeAssetProvider = Provider<Future<ByteData?> Function()>(
+  (ref) => () async {
+    try {
+      return await rootBundle.load(ownerDefaultThemeAsset);
+    } on Object {
+      return null;
+    }
+  },
+);
+
+final appearanceProvider =
+    NotifierProvider<AppearanceController, AppearanceSettings>(
+      AppearanceController.new,
+    );
 
 /// 系统的壁纸取色(Android 12+ 的 `system_accent1_*`)。低版本、取不到时为
 /// null,外观页据此整行不显示「跟随壁纸」。

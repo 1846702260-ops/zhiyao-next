@@ -147,7 +147,55 @@ done
 # The same app as an unsigned .ipa, for a phone: a signing tool (Xcode, or one that signs with
 # an Apple ID) still has to sign it before it installs.
 mkdir -p "$RUNNER_TEMP/ipa/Payload"
-cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+cp -R "$app" "$RUNNER_TEMP/ipa/Payload/" || { fail 'cannot stage unsigned IPA'; exit 1; }
+
+# The owner-default asset is an inert public placeholder. Flutter may have
+# ad-hoc signed its own generated AOT framework even when Xcode signing was
+# disabled. Strip ONLY that disposable signature on the unsigned IPA copy;
+# never alter a vendor framework, the xcarchive or a real developer signature.
+# A private personalization later requires signing the complete app as usual.
+ipa_app="$RUNNER_TEMP/ipa/Payload/Runner.app"
+aot="$ipa_app/Frameworks/App.framework"
+slot="$aot/flutter_assets/assets/owner/default-theme.zip"
+if [ -f app/assets/owner/default-theme.zip ]; then
+  if [ ! -f "$slot" ] || ! printf 'DSH_OWNER_DEFAULT_THEME_PLACEHOLDER_V1\n' | cmp -s - "$slot"; then
+    fail 'owner theme asset is not the public inert placeholder'; exit 1
+  fi
+  if [ -d "$ipa_app/_CodeSignature" ] || [ -e "$ipa_app/embedded.mobileprovision" ]; then
+    fail 'refusing to alter a signed app'; exit 1
+  fi
+  arch_before="$(lipo -archs "$aot/App")" || { fail 'cannot read AOT architecture'; exit 1; }
+  links_before="$(otool -L "$aot/App")" || { fail 'cannot read AOT links'; exit 1; }
+  if display="$(/usr/bin/codesign -d --verbose=4 "$aot" 2>&1)"; then
+    if ! printf '%s\n' "$display" | grep -qx 'Signature=adhoc'; then
+      fail 'refusing to remove non-ad-hoc AOT signature'; exit 1
+    fi
+    /usr/bin/codesign --remove-signature "$aot" || { fail 'could not remove AOT ad-hoc signature'; exit 1; }
+  elif ! printf '%s\n' "$display" | grep -q 'code object is not signed at all'; then
+    fail 'cannot verify original AOT signature state'; exit 1
+  fi
+  # Native code-signing tool must confirm the copied bundle is unsigned. An
+  # old residual resource envelope is removed only after executable verification.
+  if display="$(/usr/bin/codesign -d --verbose=4 "$aot/App" 2>&1)"; then
+    fail 'AOT executable still carries a signature'; exit 1
+  elif ! printf '%s\n' "$display" | grep -q 'code object is not signed at all'; then
+    fail 'AOT executable signature state uncertain'; exit 1
+  fi
+  if [ -d "$aot/_CodeSignature" ]; then
+    rm -f "$aot/_CodeSignature/CodeResources" || { fail 'could not remove obsolete resource envelope'; exit 1; }
+    rmdir "$aot/_CodeSignature" || { fail 'unexpected content in obsolete signature directory'; exit 1; }
+  fi
+  if [ "$(lipo -archs "$aot/App")" != "$arch_before" ] ||
+     [ "$(otool -L "$aot/App")" != "$links_before" ]; then
+    fail 'AOT architecture or linkage changed during signature removal'; exit 1
+  fi
+  if display="$(/usr/bin/codesign -d --verbose=4 "$aot" 2>&1)"; then
+    fail 'AOT bundle is not unsigned'; exit 1
+  elif ! printf '%s\n' "$display" | grep -q 'code object is not signed at all'; then
+    fail 'AOT bundle signature state uncertain'; exit 1
+  fi
+  note 'owner default theme slot' 'private personalization-ready unsigned AOT framework; sign final IPA before install'
+fi
 (cd "$RUNNER_TEMP/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$RUNNER_TEMP/ZhiYao-unsigned.ipa")
 note 'archive ipa' "$(du -h "$RUNNER_TEMP/ZhiYao-unsigned.ipa" | cut -f1), unsigned, in the zhiyao-unsigned-ipa artifact"
 
