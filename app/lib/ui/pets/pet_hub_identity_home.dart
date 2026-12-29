@@ -65,8 +65,10 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
       loading = false;
       if (current(g)) {
         loadedGeneration = g;
-        profile = p;
-        memory = m;
+        // Keep the last verified same-generation values through a failed
+        // refresh; the explicit error and disabled edits distinguish stale data.
+        if (p != null) profile = p;
+        if (m != null) memory = m;
         profileError = pe;
         memoryError = me;
       } else {
@@ -77,7 +79,7 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
 
   Future<void> editProfile() async {
     final p = profile, g = generation;
-    if (p == null || !current(g) || !dataCurrent || saving) return;
+    if (p == null || profileError != null || !current(g) || !dataCurrent || saving) return;
     final draft = await showModalBottomSheet<HubMap>(
       context: context,
       useSafeArea: true,
@@ -146,12 +148,12 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
       children: [
         Row(
           children: [
-            Expanded(child: Text(ht('我的身份', 'My identity'), style: textTheme.titleLarge)),
+            Expanded(child: Text(ht('身份资料', 'Identity profile'), style: textTheme.titleMedium)),
             hubRefresh(loading || saving ? null : refresh),
           ],
         ),
-        if (loading || saving) const LinearProgressIndicator(),
-        const SizedBox(height: 12),
+        SizedBox(height: 2, child: (loading || saving) ? const LinearProgressIndicator() : null),
+        const SizedBox(height: 8),
         if (p != null) ...[
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -164,8 +166,8 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
                   children: [
                     Text(
                       p['displayName'] as String,
-                      style: textTheme.headlineSmall,
-                      maxLines: 2,
+                      style: textTheme.titleLarge,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
@@ -174,8 +176,9 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
               const SizedBox(width: 4),
               OutlinedButton.icon(
                 key: const ValueKey('identity-profile-edit'),
-                onPressed: saving || loading ? null : editProfile,
+                onPressed: saving || loading || profileError != null ? null : editProfile,
                 icon: const Icon(Icons.edit_outlined, size: 17),
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12)),
                 label: Text(ht('编辑', 'Edit')),
               ),
             ],
@@ -186,44 +189,54 @@ class _IdentityHomeState extends IdentityBoundState<HubIdentityTab> {
           Text(identityTimestamp(p['updatedAt']), style: textTheme.bodySmall),
           if (profileError != null) HubMessage(profileError!, error: true, retry: refresh),
         ] else ...[
-          HubMessage(
-            pStatus,
-            error: profileError != null,
-            icon: Icons.person_outline,
-            retry: profileError != null ? refresh : null,
-          ),
+          if (profileError != null)
+            HubMessage(pStatus, error: true, icon: Icons.person_outline, retry: refresh)
+          else
+            const HubSkeletonCard(identity: true),
         ],
         const SizedBox(height: 14),
-        identityCard(
-          context,
-          key: const ValueKey('identity-soul-card'),
-          icon: Icons.auto_stories_outlined,
-          title: ht('人设', 'Persona'),
-          filename: 'SOUL.md',
-          subtitle: p == null
-              ? pStatus
-              : '${ht('版本', 'Version')} ${hubMap(p['source'])['version']} · ${identityTimestamp(p['updatedAt'])}',
-          preview: hubString(p?['soulMarkdown']),
-          open: p == null || saving
-              ? null
-              : () => unawaited(openAndRefresh(HubSoulPage(client: client, boundHost: widget.boundHost))),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: identityCard(
+                context,
+                key: const ValueKey('identity-soul-card'),
+                icon: Icons.auto_stories_outlined,
+                title: ht('人设', 'Persona'),
+                filename: 'SOUL.md',
+                subtitle: p == null
+                    ? pStatus
+                    : '${ht('版本', 'Version')} ${hubMap(p['source'])['version']}· ${identityTimestamp(p['updatedAt'])}',
+                busy: loading && p == null,
+                open: p == null || saving || profileError != null
+                    ? null
+                    : () => unawaited(openAndRefresh(HubSoulPage(client: client, boundHost: widget.boundHost))),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: identityCard(
+                context,
+                key: const ValueKey('identity-memory-card'),
+                icon: Icons.psychology_outlined,
+                title: ht('记忆', 'Memory'),
+                filename: 'MEMORY.md',
+                subtitle: m == null
+                    ? (memoryError ?? ht('正在读取真实记忆…', 'Reading actual memories…'))
+                    : entries.isEmpty
+                    ? ht('还没有精选记忆', 'No curated memories yet')
+                    : identityTimestamp(m['updatedAt']),
+                busy: loading && m == null,
+                open: m == null || memoryError != null
+                    ? null
+                    : () =>
+                          unawaited(openAndRefresh(HubCuratedMemoryPage(client: client, boundHost: widget.boundHost))),
+              ),
+            ),
+          ],
         ),
-        identityCard(
-          context,
-          key: const ValueKey('identity-memory-card'),
-          icon: Icons.psychology_outlined,
-          title: ht('记忆', 'Memory'),
-          filename: 'MEMORY.md',
-          subtitle: m == null
-              ? (memoryError ?? ht('正在读取真实记忆…', 'Reading actual memories…'))
-              : entries.isEmpty
-              ? ht('还没有精选记忆', 'No curated memories yet')
-              : '${ht('精选事实、偏好和约定', 'Curated facts, preferences and commitments')} · ${identityTimestamp(m['updatedAt'])}',
-          preview: entries.isEmpty ? null : entries.take(2).map((e) => hubString(e['text']) ?? '').join('\n'),
-          open: m == null
-              ? null
-              : () => unawaited(openAndRefresh(HubCuratedMemoryPage(client: client, boundHost: widget.boundHost))),
-        ),
+        if (memoryError != null) HubMessage(memoryError!, error: true, retry: refresh),
         const SizedBox(height: 16),
         ListTile(
           leading: const Icon(Icons.rule_folder_outlined),

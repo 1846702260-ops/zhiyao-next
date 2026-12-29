@@ -235,55 +235,65 @@ Widget identityCard(
   required String filename,
   required String subtitle,
   required VoidCallback? open,
-  String? preview,
+  bool busy = false,
   Key? key,
 }) {
   final c = Theme.of(context).colorScheme;
   final theme = Theme.of(context);
-  return Card(
+  return SizedBox(
     key: key,
-    margin: const EdgeInsets.symmetric(vertical: 5),
-    elevation: 0,
-    clipBehavior: Clip.antiAlias,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(22),
-      side: BorderSide(color: c.outlineVariant.withValues(alpha: .55)),
-    ),
-    child: InkWell(
-      onTap: open,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(color: c.secondaryContainer, borderRadius: BorderRadius.circular(14)),
-                  child: Icon(icon, color: c.onSecondaryContainer),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: theme.textTheme.titleMedium),
-                      Text(filename, style: theme.textTheme.labelMedium?.copyWith(color: c.onSurfaceVariant)),
-                    ],
+    height: 72 + MediaQuery.textScalerOf(context).scale(82),
+    child: Card(
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: c.outlineVariant.withValues(alpha: .55)),
+      ),
+      child: InkWell(
+        onTap: open,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(color: c.secondaryContainer, borderRadius: BorderRadius.circular(11)),
+                    child: Icon(icon, size: 21, color: c.onSecondaryContainer),
                   ),
+                  const Spacer(),
+                  if (!busy) Icon(Icons.chevron_right, size: 20, color: c.onSurfaceVariant),
+                ],
+              ),
+              const SizedBox(height: 9),
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
+              Text(
+                filename,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(color: c.onSurfaceVariant),
+              ),
+              const Spacer(),
+              if (busy)
+                Container(
+                  height: 10,
+                  width: 72,
+                  decoration: BoxDecoration(color: c.surfaceContainerHighest, borderRadius: BorderRadius.circular(5)),
+                )
+              else
+                Text(
+                  subtitle,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant),
                 ),
-                Icon(Icons.chevron_right, color: c.onSurfaceVariant),
-              ],
-            ),
-            if (preview != null && preview.trim().isNotEmpty) ...[
-              const SizedBox(height: 13),
-              Text(preview, maxLines: 3, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium),
             ],
-            const SizedBox(height: 12),
-            Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant)),
-          ],
+          ),
         ),
       ),
     ),
