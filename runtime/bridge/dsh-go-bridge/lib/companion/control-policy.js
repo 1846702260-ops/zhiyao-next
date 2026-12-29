@@ -53,7 +53,8 @@ export function apply(ctx) {
     scope.on('agent/inbox/claimed',({agent,message})=>{
       if (scope.get('agentPresets')?.presetForSession(agent.session)!=='dsh-go-companion') return;
       if (restores.has(agent.session)) return;
-      const reset=selectChatTurn(agent,message,choices,budget);
+      const settings=scope.get('zyOwnerPolicy')?.snapshot?.();
+      const reset=selectChatTurn(agent,message,choices,{autoReasoning:settings?.chatAutoReasoning===true,allowChat:(key,selection)=>budget.allowChat?.(key,selection)});
       if (reset) restores.set(agent.session,reset);
     });
     scope.on('session/event',(session,event)=>{

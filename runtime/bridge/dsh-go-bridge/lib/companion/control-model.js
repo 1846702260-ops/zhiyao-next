@@ -1,4 +1,3 @@
-import {formulaPrefix} from './control-check.js';
 // Only host-approved free or explicitly metered candidates. Never infer cost
 // from a provider name, and never change either existing Chat or Work.
 /** Legacy host route without a grant id authorized the native implicit
@@ -55,10 +54,13 @@ function same(a,b) {
 
 export function selectChatTurn(agent,message,choices,policy) {
   const source=message.source;
-  const review=source?.kind==='plugin:dsh-go-bridge' && source.form==='notice' &&
-    message.id && message.content[0]?.text?.startsWith(formulaPrefix);
-  if (!choices.length || (!review && (source?.kind!=='user' || !source.rpcId ||
-      (source.principal!==undefined && source.principal?.kind!=='owner')))) return;
+  // A manual selection is the user's effective model/effort, not a hint.
+  // In automatic effort mode only an authenticated, fresh owner turn may
+  // select within the already selected model and its authorized effort list.
+  // A plugin completion/review and explicit steering are not new choices.
+  if (policy.autoReasoning!==true || !choices.length ||
+      source?.kind!=='user' || !source.rpcId ||
+      (source.principal!==undefined && source.principal?.kind!=='owner')) return;
   const current=agent.model.current();
   if (!current) return;
   const text=message.content.filter(c=>c.type==='text').map(c=>c.text).join('\n').trim();
@@ -66,13 +68,14 @@ export function selectChatTurn(agent,message,choices,policy) {
   const fast=/快答|简答|简单说|不必深入|不要深入/u.test(text);
   const deep=!fast && (/深入|详细分析|逐步推理/u.test(text) ||
     text.length>=400 || message.content.some(c=>c.type!=='text'));
-  const order=review?['low','off']:deep?['high','medium','low']:fast?['off','low']:['low','medium'];
-  const permitted=choices.filter(({selection:s})=>(!review && policy.autoModel===true) ||
-    (s.provider===current.provider && s.model===current.model));
+  // In auto mode respect explicit speed/depth preferences; never choose an
+  // unverified 'off' as the default, and never silently change models.
+  const order=deep?['ultra','xhigh','high','medium','low']:fast?['low','medium']:['low','medium'];
+  const permitted=choices.filter(({selection:s})=>s.provider===current.provider && s.model===current.model);
   const tier=permitted.filter(c=>c.free===permitted[0]?.free);
   const choice=order.map(level=>tier.find(c=>c.selection.reasoningEffort===level)).find(Boolean);
   if (!choice || same(choice.selection,current) ||
-      policy.allowChat?.(review?message.id:source.rpcId,choice.selection)!==true) return;
+      policy.allowChat?.(source.rpcId,choice.selection)!==true) return;
   agent.model.select(choice.selection);
   return ()=>{
     if (same(agent.model.current(),choice.selection)) agent.model.select(current);

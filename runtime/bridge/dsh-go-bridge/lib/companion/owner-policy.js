@@ -17,7 +17,8 @@ export function nativeToolOwnerAction(name) {
 export function companionPresetOwnsNativeTools(preset, chatPreset, fullPreset) {
   return preset === chatPreset || preset === fullPreset;
 }
-function normalize({disabled, mode, sites, rules}) {
+function normalize({disabled, mode, sites, rules, chatAutoReasoning}, previous=false) {
+  if(chatAutoReasoning!==undefined && typeof chatAutoReasoning!=='boolean')throw Error('reasoning mode');
   if (!Array.isArray(disabled) || disabled.some(x=>!actions.includes(x)) ||
       !modes.includes(mode) || !Array.isArray(sites) || sites.length>32 ||
       typeof rules!=='string' || rules.length>8000 || /[\0\x01-\x08]|-----BEGIN .*PRIVATE KEY-----|\bBearer\s+\S{12,}|\bsk-[\w-]{20,}/i.test(rules)) throw Error('invalid');
@@ -28,12 +29,12 @@ function normalize({disabled, mode, sites, rules}) {
       !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname)||/\.(local|internal|localhost|lan|home|onion)$/i.test(url.hostname))throw Error('site');
     return url.origin;
   });
-  return {disabled:[...new Set(disabled)], mode, sites:[...new Set(origins)],rules:rules.trim()};
+  return {disabled:[...new Set(disabled)], mode, sites:[...new Set(origins)],rules:rules.trim(),chatAutoReasoning:chatAutoReasoning??previous};
 }
 
 export function ownerPolicy(home=process.env.DSH_HOME?.trim()||join(homedir(),'.dsh')){
   const file=join(home,'zy-owner-policy.json');
-  let current={revision:0,mode:'configured',disabled:[],sites:[],rules:'',updatedAt:null};
+  let current={revision:0,mode:'configured',disabled:[],sites:[],rules:'',chatAutoReasoning:false,updatedAt:null};
   if(existsSync(file)){
     const doc=JSON.parse(readFileSync(file,'utf8'));
     if(!Number.isSafeInteger(doc.revision)||doc.revision<1)throw Error('invalid policy revision');
@@ -42,7 +43,7 @@ export function ownerPolicy(home=process.env.DSH_HOME?.trim()||join(homedir(),'.
   const snapshot=()=>({...structuredClone(current),source:'owner',actions});
   function update(input,broker){
     if(input?.revision!==current.revision)throw Error('stale');
-    const next={...normalize(input),revision:current.revision+1,updatedAt:new Date().toISOString()};
+    const next={...normalize(input,current.chatAutoReasoning),revision:current.revision+1,updatedAt:new Date().toISOString()};
     mkdirSync(home,{recursive:true,mode:0o700});
     const tmp=file+'.'+randomUUID();
     writeFileSync(tmp,JSON.stringify(next),{mode:0o600,flag:'wx'});

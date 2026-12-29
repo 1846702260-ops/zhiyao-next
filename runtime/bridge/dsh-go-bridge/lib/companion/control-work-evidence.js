@@ -2,13 +2,13 @@
 // task event window, not a worker/model-generated transcript. No new model,
 // task, or history store. All sensitive arguments/output remain in Work.
 import {createHash} from 'node:crypto';
-import {isAbsolute,resolve} from 'node:path';
+import {isAbsolute,relative,resolve} from 'node:path';
 import {fileEvidence} from './control-plan.js';
 import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
 import {preparationArtifactPath} from './proactive-preparation.js';
 
 const MAX_FACTS=24,MAX_FILES=8,MAX_TEXT=300_000,MAX_WINDOW=2400;
-const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create']);
+const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create','present']);
 const SENSITIVE_PATH=/(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.git|\.ssh|\.aws|\.gnupg|\.config|[^\\/]*(?:credential|secret|password|token|id_rsa|id_ed25519)[^\\/]*|[^\\/]*\.(?:pem|key|p12|pfx|sqlite|db))(?:$|[\\/])/iu;
 const SHA=/^[a-f0-9]{64}$/;
 const CONTROLLED_PROMPT=/^muse-[A-Za-z0-9_-]{22}-p$/;
@@ -220,6 +220,42 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
             {artifactPath:relativePath,sha256:metadata.sha256}:{})}:{})};
       if(match!==true)add(match===false?'durable-file-mismatch':'durable-file-content-unverified');
     }
+  }
+  // Real native present declarations, tied to this exact task turn and a
+  // committed successful present tool execution. No guessed path from prose.
+  // This metadata is owner-only; model review must not receive paths/digests.
+  if(typeof verifyFile==='function'&&out.coverage==='complete'&&out.endSeq!==null&&isAbsolute(row.cwd??'')){
+    const presented=new Map();
+    for(const event of range){
+      if(event.type!=='deliverables/presented'||event.data?.turn!==expectedTurn||
+        !Array.isArray(event.data.files)||event.seq>=out.endSeq)continue;
+      const call=[...calls.values()].find(c=>c.data.name==='present'&&c.data.callId===event.data.callId&&c.seq<event.seq);
+      const paired=call&&results.get(call.seq);
+      if(paired?.length!==1||paired[0].data.message?.isError!==false||paired[0].data.error)continue;
+      for(const [index,file] of event.data.files.entries()){
+        if(typeof file?.path!=='string'||file.path.length>1024||/[\u0000-\u001f\u007f]/u.test(file.path))continue;
+        const rel=relative(row.cwd,resolve(row.cwd,file.path));
+        // Native file path may be absolute; only owner-scoped work-root
+        // relative paths can become Chat attachments. Keep signed zysurface
+        // on its existing separate evidence protocol.
+        if(!rel||rel==='..'||rel.startsWith('../')||isAbsolute(rel)||rel.length>400||
+          SENSITIVE_PATH.test(rel)||/\.zysurface$/iu.test(rel))continue;
+        const description=typeof file.description==='string'&&file.description.length<=240&&
+          !/[\u0000-\u001f\u007f]/u.test(file.description)?file.description.trim():null;
+        presented.set(rel,{path:rel,...(description?{description}:{}),turn:expectedTurn,endSeq:out.endSeq,
+          seq:event.seq,index,callId:call.data.callId,source:'native-present'});
+      }
+    }
+    const deliverables=[];
+    for(const item of [...presented.values()].slice(0,MAX_FILES)){
+      let m;try{m=await verifyFile({row,relativePath:item.path,kind:'native-present'});}catch{/* unavailable */}
+      if(m?.exists!==true||!idx(m.bytes))continue;
+      const verified=typeof m.sha256==='string'&&SHA.test(m.sha256);
+      if(!verified&&m.reason!=='file-too-large')continue;
+      deliverables.push({...item,bytes:m.bytes,...(verified?{sha256:m.sha256}:{}),readback:verified?'verified':'metadata-only'});
+    }
+    if(deliverables.length)out.deliverables=deliverables;
+    if(presented.size>deliverables.length)add('native-present-readback-incomplete');
   }
   if([...files.values()].some(f=>f.lastWrite&&!f.lastWrite.fact.readback))add('durable-file-unverified');
   out.facts=facts.sort((a,b)=>a.callSeq-b.callSeq).slice(0,MAX_FACTS);

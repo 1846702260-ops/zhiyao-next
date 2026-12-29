@@ -116,6 +116,16 @@ const RECEIPT_STATE_MESSAGES = Object.freeze({
 const RECEIPT_PENDING_CONCLUSION_MESSAGE = '原生执行回执：任务已结束，但未取得可交付的完整结论待核，请查看原生 Work 结果链接。';
 
 /** Deterministic native receipt payload (explicit execution receipt, never a fake model answer). */
+export function naturalReceiptText(row,receiptState,summary){
+  if(receiptState?.state==='verified'&&receiptState.verified===true)
+    return '这项工作已经核验通过。'+(summary?' '+summary:'');
+  if(receiptState?.preparation?.state==='prepared')return summary||'我已准备好实际成果。尚未实施，你可以先查看。';
+  if(receiptState?.state==='failed')return '这项任务没有完成。'+(summary?' 执行侧报告：'+summary:'');
+  if(receiptState?.state==='unverified'||receiptState?.state==='incomplete')
+    return '这项工作已结束，但结果还未通过完整核验。'+(summary?' 执行侧报告：'+summary:'');
+  return '这项工作已结束，我收到了执行结果。'+(summary?' 执行侧报告：'+summary:'没有足够资料确认最终结论。');
+}
+
 export function buildReceiptData({ row, view, receiptState, reviewId, blockedReason = null }) {
   const state = receiptState?.state ?? 'incomplete';
   const summary = cleanText(receiptState?.summary ?? view?.receipt?.summary ?? '', MAX_RECEIPT_SUMMARY);
@@ -146,6 +156,10 @@ export function buildReceiptData({ row, view, receiptState, reviewId, blockedRea
     stopReason,
     summary,
     message,
+    reportText:naturalReceiptText(row,receiptState,summary),
+    ...(Array.isArray(row?.executionEvidence?.deliverables)?{deliverables:row.executionEvidence.deliverables}:{}),
+    ...(Number.isInteger(view?.native?.turn)?{nativeTurn:view.native.turn}:{}),
+    ...(Number.isInteger(view?.native?.endSeq)?{nativeEndSeq:view.native.endSeq}:{}),
     ...(receiptState?.preparation?{preparation:receiptState.preparation}:{}),
     verification: {
       level: receiptState?.verificationLevel ?? (state === 'verified' ? 'plan-verified' : 'none'),
@@ -337,6 +351,7 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
         summary: data.summary,
         stopReason: data.stopReason ?? null,
         message: data.message,
+        reportText:data.reportText??naturalReceiptText(target,receiptState,data.summary),
         verification: data.verification,
         ...(data.plan ? { plan: data.plan } : {}),
         ...(data.preparation?{preparation:data.preparation}:{}),
@@ -521,7 +536,7 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
       // An ordinary terminal Work turn is not evidence that a requested
       // external action happened. Persist the bounded proof once in this
       // existing task row, before any automatic model report is enqueued.
-      if(fresh.standardWork&&!fresh.plan&&!fresh.executionEvidence&&typeof collectExecutionEvidence==='function'){
+      if(fresh.standardWork&&!fresh.executionEvidence&&typeof collectExecutionEvidence==='function'){
         let evidence;
         try{evidence=await collectExecutionEvidence(fresh,result);}catch{
           evidence={v:1,coverage:'unknown',anchorSeq:null,turn:null,endSeq:null,terminal:null,
@@ -558,7 +573,11 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
       }
       // Keep digests in the private Work receipt, not in a provider prompt.
       const prepReport=prep?{...prep,artifacts:prep.artifacts.map(({path,bytes})=>({path,bytes}))}:null;
-      const reportEvidence=executionEvidence?{...executionEvidence,facts:executionEvidence.facts.map(f=>{
+      const reportEvidence=executionEvidence?{...executionEvidence,
+        // Native deliverable bytes are only in the owner task DTO; the
+        // review model needs the verified count, not file paths or hashes.
+        deliverables:undefined,deliveryCount:executionEvidence.deliverables?.length??0,
+        facts:executionEvidence.facts.map(f=>{
         if(!f.readback)return f;
         const {sha256:_privateDigest,...readback}=f.readback;return {...f,readback};
       })}:executionEvidence;

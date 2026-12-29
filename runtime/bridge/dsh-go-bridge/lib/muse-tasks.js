@@ -754,11 +754,10 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
 
   function finishPlan(session) {
     const row=planned.get(session);
-    if(row?.plan.browserId)observe(row).then(p=>{
+    if(row?.plan.browserId)observe(row).then(async p=>{
       const service=getBrowser();
       const verified=p?.stopReason==='verified';
-      if(verified && /实时画面|让我看|给我看|接管|展示画面|显示画面|共享屏幕|live view/i.test(row.goal)
-          && service.holdForView?.(row.taskId))return;
+      if(await service.finishForView?.(row.taskId,verified?'verified':'insufficient'))return;
       return service.close(row.taskId,verified?'completed':'failed');
     })
       .catch(()=>getBrowser().close(row.taskId,'failed'));
@@ -868,15 +867,21 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   // Browser tasks use the same atomically written task index. A purely manual
   // browser has no invented Work session, model prompt, grant, or Chat receipt.
   const browserTerminal=new Set(['completed','stopped','failed']);
-  function browserItem(row,manual=false){
-    const service=getBrowser(),live=service?.get();
+  function projectBrowser(row){
+    const live=getBrowser()?.get();
     const same=live?.scope.taskId===row.taskId&&live.scope.browserId===row.browser?.browserId;
     let browser=same?{...live.view,readOnly:!!live.viewTimer}:{...row.browser};
     if(!same&&!browserTerminal.has(browser.state)){
-      browser={...browser,state:'failed',actionLabel:'浏览器会话已结束，历史记录保留',
-        previewAvailable:false,shareUrl:null,shareableUrl:null};
+      browser={...browser,state:'failed',actionLabel:'浏览器会话已结束，历史记录保留'};
     }
-    if(!same||browser.readOnly)browser={...browser,previewAvailable:false,shareUrl:null,shareableUrl:null};
+    if(!same)browser={...browser,previewAvailable:false,shareUrl:null,shareableUrl:null,
+      ...(browser.presentation?{presentation:{...browser.presentation,viewers:0,retainUntil:null,
+        currentFrameAt:null,frameAcked:false}}:{})};
+    else if(browser.readOnly)browser={...browser,shareUrl:null,shareableUrl:null};
+    return browser;
+  }
+  function browserItem(row,manual=false){
+    const browser=projectBrowser(row);
     // Historical and list responses never need a stale page URL/path or raw worker details.
     delete browser.url;
     return {taskId:row.taskId,goal:browserDisplayTitle(row,browser),source:manual?'manual':'work',
@@ -911,7 +916,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
        (typeof input.requestId!=='string'||!ID.test(input.requestId))||typeof input.title!=='string'||!input.title.trim()||input.title.trim().length>MAX_TITLE||
        typeof input.url!=='string'||!URL.canParse(input.url)||input.url.length>2048||
        !['auto','mobile','desktop'].includes(input.mode??'auto'))return fail(400,'invalid_request');
-    const title=input.title.trim(),url=new URL(input.url).href,mode=input.mode??'auto';
+    const title=input.title.trim(),url=service.canonicalUrl?.(input.url)??new URL(input.url).href,mode=input.mode??'auto';
     const key=createHash('sha256').update(JSON.stringify([service.scopeId,input.requestId])).digest('hex');
     const fingerprint=createHash('sha256').update(JSON.stringify([title,url,mode])).digest('hex');
     return serialAdmission(async()=>{
@@ -923,7 +928,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(!service.supports([url])||service.capacity().active)return fail(409,'browser_busy_or_denied');
       const taskId=randomUUID(),browserId=randomUUID(),at=now();
       const row={key,scopeId:service.scopeId,fingerprint,taskId,title,goal:title,manualBrowser:true,
-        plan:{browserId,urls:[url],browserRevision:service.revision,browserMode:mode},
+        plan:{browserId,urls:[url],browserRevision:service.revision,browserMode:mode,presentationIntent:'show'},
         updatedAtMs:at,browser:{taskId,browserId,state:'starting',origin:new URL(url).origin,
           seq:0,controlEpoch:0,updatedAt:at,manual:true,requestedMode:mode,actionLabel:'正在启动'}};
       // Save once before starting. Restart is honestly interrupted, never
@@ -954,11 +959,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
 
   function baseView(entry) {
-    const live=entry.browser && getBrowser()?.get();
     return {
       taskId: entry.taskId,
-      ...(entry.browser?{browser:live?.scope.taskId===entry.taskId ? {...entry.browser,readOnly:!!live.viewTimer} :
-        ['stopped','completed','failed'].includes(entry.browser.state)?entry.browser:{...entry.browser,state:'failed'}}:{}),
+      ...(entry.browser?{browser:projectBrowser(entry)}:{}),
       requestId: entry.requestId,
       chat: entry.chat,
       work: {
@@ -1200,6 +1203,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if (status === 'waiting_approval') return 'waiting_user';
     if (status === 'completed') {
       if (entry.plan && !entry.plan.stopReason) return 'verifying';
+      if (entry.plan && entry.plan.stopReason!=='verified') return 'failed';
       return 'completed';
     }
     if (status === 'failed') return (view?.outcome === 'aborted' || view?.outcome === 'cancelled') ? 'stopped' : 'failed';
@@ -1231,6 +1235,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       controlState: controlStateFor(entry, view),
       reviewState: entry.review ?? null,
       reviewMode: entry.reviewMode ?? null,
+      reportState: entry.review==='delivered'?(entry.reviewMode==='model'&&entry.deliveredMessageId?'model-delivered':'native-summary'):
+        ['queued','pending','unconfirmed'].includes(entry.review)?'queued':entry.review==='blocked'?'blocked':'waiting',
+      ...(entry.deliveredMessageId?{reportMessageId:entry.deliveredMessageId}:{}),
+      ...(Number.isInteger(entry.reportSeq)?{reportSeq:entry.reportSeq}:Number.isInteger(entry.deliveredEventSeq)?{reportSeq:entry.deliveredEventSeq}:{}),
+      ...(entry.receipt?.reportText?{reportText:entry.receipt.reportText}:{}),
+      ...(Number.isInteger(view?.native?.endSeq)?{executionReceiptEndSeq:view.native.endSeq}:{}),
       reviewBlockedReason: entry.reviewBlockedReason ?? null,
       ...(entry.reviewBlockedReason ? { reviewBlockedMessage: entry.reviewBlockedMessage ?? null } : {}),
       ...(entry.review === 'delivered' ? { deliveredMessageId: entry.deliveredMessageId ?? null } : {}),
@@ -1240,7 +1250,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       } : {}),
       ...(entry.receipt ? { receipt: entry.receipt } : {}),
       ...(entry.executionEvidence?{executionEvidence:entry.executionEvidence}:{}),
+      ...(Array.isArray(entry.executionEvidence?.deliverables)?{deliverables:entry.executionEvidence.deliverables}:{}),
       ...(Number.isInteger(entry.surfaceReplySeq)?{surfaceReplySeq:entry.surfaceReplySeq}:{}),
+      ...(Number.isInteger(entry.deliverableReplySeq)?{deliverableReplySeq:entry.deliverableReplySeq}:{}),
       ...(Number.isFinite(entry.terminalAtMs) ? { terminalAt: new Date(entry.terminalAtMs).toISOString() } : {}),
       timing: timingOf(entry, deliveredMs),
       resultRef: terminal ? {
@@ -1954,7 +1966,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         const changed=await index.mutate(doc=>{
           const t=doc.tasks.find(r=>r.key===row.key);
           if(!t||t.reviewId!==row.reviewId||t.review==='delivered')return false;
-          t.review='delivered';t.deliveredAt=now();t.deliveredMessageId=assistantAfter.data.message.id;if(t.executionEvidence?.facts?.some(f=>f.readback?.artifactPath))t.surfaceReplySeq=assistantAfter.seq;bumpStateSeq(t);return true;
+          t.review='delivered';t.deliveredAt=now();t.deliveredMessageId=assistantAfter.data.message.id;if(t.executionEvidence?.facts?.some(f=>f.readback?.artifactPath))t.surfaceReplySeq=assistantAfter.seq;
+          if(t.executionEvidence?.deliverables?.length)t.deliverableReplySeq=assistantAfter.seq;
+          t.reportSeq=assistantAfter.seq;bumpStateSeq(t);return true;
         });
         if(changed)summary.delivered++;
         continue;
