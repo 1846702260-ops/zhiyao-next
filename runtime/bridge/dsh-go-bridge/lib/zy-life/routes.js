@@ -88,7 +88,7 @@ export const CATALOG = Object.freeze({
     'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-auto-sync', 'work-links',
     'sources', 'source-controls', 'autonomous-retrieval', 'source-evolution', 'instruction-versioning',
     'growth-model-selection', 'growth-model-delegation', 'work-link-reconcile',
-    'schedule',
+    'schedule', 'main-chat', 'approval-history',
   ],
   media: {
     supported: false,
