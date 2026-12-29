@@ -134,7 +134,7 @@ function decide(body){
  if(id==='PERF_PARALLEL'){
   if(results.length)return {kind:'ack',text:'两项工作已分别安排，核实后把结果告诉你。',id,role:'chat'};
   return {kind:'dispatch',calls:[
-   {name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectiveA,criteria:'给出 alpha 整理结果'}},
+   {name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectiveA,ownerObjective:objectiveA}},
    {name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectiveB,criteria:'给出 beta 整理结果'}}],id,role:'chat'};
  }
  return {kind:'simple',text:'你好，今天可以轻松一点。',id,role:isChat?'chat':'work'};
@@ -507,16 +507,27 @@ try{
  evidence.direct={visibleTtftMs:ms(directVisible[0].at-req.t),nativeEndMs:ms(end.t-req.t),physicalRequests:dr.length,workTasks:0,firstProviderMs:ms(dr[0].requestAt-req.t),finalProviderMs:ms(dr.at(-1).requestAt-req.t)};
  const parallel=await openFollow(await create('dsh-go-companion'));
  req=await sendPrompt(parallel,'PERF_PARALLEL 请独立整理 alpha 报告；另独立整理 beta 报告。');
+ let nextQueued=null;
+ if(ownerDuringWorkers){
+   await waitFor(()=>parallel.frames.find(f=>f.event.type==='tool/call'&&f.event.data?.name==='zy_read'),'first dispatch still active');
+   nextQueued=await sendPrompt(parallel,'PERF_PAIR_DURING_WORK 现在回答一个简单的问候，不要打断或取消刚才两个任务。');
+ }
  const initialEnd=await waitFor(()=>actualEnd(parallel,req.t),'parallel acceptance native end');
  let during=null;
  if(ownerDuringWorkers){
    const held=await readIndex();
+   check('new owner queue request physically accepted before original foreground ended',nextQueued.acceptedAt<initialEnd.t,{queueBeforeEndMs:ms(initialEnd.t-nextQueued.acceptedAt)});
    check('B27 foreground native Chat ended while two assigned child tasks remain in flight',held.filter(x=>x.chat.sessionId===parallel.sessionId&&x.review!=='delivered').length===2);
    const admissions=await events(parallel.sessionId);
    evidence.admissionDebug={nativeRows:held.filter(x=>x.chat.sessionId===parallel.sessionId).map(x=>({phase:x.phase,anchor: x.anchorSeq,durable:x.nativePromptDurable,eventSeq:x.admissionEventSeq,origin:!!x.originChatMessageId,reportPhase:x.admissionReportPhase})),admissionEvents:admissions.filter(e=>e.type==='plugin:dsh-go-bridge/task-admission').length,turnEnd:initialEnd.event.data};
-   const next=await sendPrompt(parallel,'PERF_PAIR_DURING_WORK 现在回答一个简单的问候，不要打断或取消刚才两个任务。');
+   const next=nextQueued;
    const ownerEvent=await waitFor(async()=>{const history=await events(parallel.sessionId);return history.find(e=>e.type==='user/message'&&e.data?.source?.rpcId===next.requestId)||history.find(e=>e.type==='agent/inbox/spliced'&&e.data?.inserted?.some(m=>m.source?.rpcId===next.requestId));},'next owner prompt native event');
-   const nextTurn=await waitFor(()=>parallel.frames.find(f=>f.event.type==='turn/start'&&f.event.seq>=ownerEvent.seq&&f.event.data.turn!==initialEnd.event.data.turn),'separate new owner turn');
+   const nextTurn=await waitFor(async()=>{
+     const history=await events(parallel.sessionId);
+     const prior=history.filter(e=>e.seq<=ownerEvent.seq&&['turn/start','turn/end'].includes(e.type)).at(-1);
+     const start=prior?.type==='turn/start'?prior:history.find(e=>e.seq>=ownerEvent.seq&&e.type==='turn/start');
+     return start&&start.data.turn!==initialEnd.event.data.turn?parallel.frames.find(f=>f.event.seq===start.seq):null;
+   },'separate owner turn matched to its actual native message');
    const done=await waitFor(()=>actualEnd(parallel,next.t,nextTurn.event.data.turn),'new owner Chat while Work runs');
    const seen=[...parallel.attempts.values()].filter(a=>a.turn===done.event.data.turn&&a.text.includes('你好，今天可以轻松一点。'));
    const heldAfter=(await readIndex()).filter(x=>x.chat.sessionId===parallel.sessionId);
