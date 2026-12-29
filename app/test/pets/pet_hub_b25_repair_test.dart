@@ -104,11 +104,12 @@ class Fixture {
       return true;
     }
 
-    if (r.uri.path == '/dsh-go/v1/muse/tasks')
+    if (r.uri.path == '/dsh-go/v1/muse/tasks') {
       return respond({
         'v': 1,
         'tasks': [task],
       });
+    }
     if (r.uri.path == '/dsh-go/v1/muse/tasks/muse-b25-test') return respond({'v': 1, 'task': task});
     if (r.uri.path == '/dsh-go/v1/zy/main-chat') {
       if (r.method == 'POST') {
@@ -124,7 +125,7 @@ class Fixture {
     if (r.uri.path == '/dsh-go/v1/zy/approval-history') {
       final q = r.uri.queryParameters, id = q['sessionId']!, before = q['beforeSeq'];
       pages.add('$id:$before');
-      if (id != 'work-1')
+      if (id != 'work-1') {
         return respond({
           'v': 1,
           'ok': true,
@@ -134,6 +135,7 @@ class Fixture {
           'nextBeforeSeq': null,
           'records': [],
         });
+      }
       if (before != null && failOlder) return respond({'v': 1, 'ok': false}, code: 503);
       final records = before == null
           ? [
@@ -225,11 +227,12 @@ class Fixture {
     });
     host.customOwnerHttp = owner;
     host.onOpen = (socket, id, endpoint, payload) {
-      if (endpoint == 'session/control')
+      if (endpoint == 'session/control') {
         socket.item(id, {
           'type': 'baseline',
           'value': {'projections': {}},
         });
+      }
     };
   }
 }
