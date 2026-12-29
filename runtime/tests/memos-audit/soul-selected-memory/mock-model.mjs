@@ -40,6 +40,8 @@ const server=createServer(async(req,res)=>{
      call={name:'memos_search',args:{query:'我长期喜欢珊瑚绿色',maxResults:5}};
     }else if(scenario==='RELEARN'){
      call={name:'memos_manage_owner_memory',args:{action:'remember',category:'preference',quote:'我长期偏爱珊瑚绿色',confidence:'explicit'}};
+    }else if(scenario==='DURABLE_LIST'){
+     call={name:'memos_list_owner_memory',args:{category:'all',q:'星云',limit:10}};
    }else if(scenario==='NEED'){
      call={name:'memos_manage_owner_memory',args:{action:'remember',category:'need',needState:'open',quote:'我一直需要更可靠的备份方案',confidence:'explicit'}};
    }else if(scenario==='FACT'){

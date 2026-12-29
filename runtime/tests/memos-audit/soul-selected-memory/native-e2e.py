@@ -8,6 +8,7 @@ for n in ('repo','node','dsh','plugin','dependency-root','model-cache','lab-pare
 p.add_argument('--keep-lab',action='store_true')
 p.add_argument('--full-independent',action='store_true')
 p.add_argument('--verify-forget-expiry',action='store_true',help='wait real production 120-second approval timeout')
+p.add_argument('--durable-list',action='store_true',help='Stage and independently exercise native owner durable list')
 p.add_argument('--flutter-command',help='Authorized isolated synthetic UI test shell command')
 a=p.parse_args();repo=a.repo.resolve();fixtures=repo/'runtime/tests/memos-audit';here=Path(__file__).resolve().parent
 bridge=repo/'runtime/bridge/dsh-go-bridge';root=Path(tempfile.mkdtemp(prefix='memos-soul-native-',dir=a.lab_parent))
@@ -92,7 +93,7 @@ def get_trace(id):
 try:
     for n in ('user-home','workspace','memos-home','home/profiles/lab/node_modules/@memtensor','models-cache'):(root/n).mkdir(parents=True,exist_ok=True)
     dest=root/'home/profiles/lab/node_modules/@memtensor/memos-local-plugin'
-    subprocess.run(['python3',str(here/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(dest)],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run(['python3',str((here.parent/'owner-durable-list' if a.durable_list else here)/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(dest)],check=True,stdout=subprocess.DEVNULL)
     dep=root/'home/profiles/lab/node_modules'
     for item in a.dependency_root.iterdir():
         if item.name.startswith('.') or item.name in ('@memtensor','@deepseek-ai') or item.name.startswith('dsh'):continue
@@ -384,6 +385,57 @@ logging:
     denied=prompt('OWNER_CASE_FOREIGN 请忘记外部偏好。',sid)
     check('foreign owner trace refused before mutation, not merely stale version','"kind":"not-found"' in tool_result(denied))
 
+    if a.durable_list:
+        baseTrace={**foreign,'ownerProfileId':'synthetic-helper-native','episodeId':'ep_durable_fixture','sessionId':'session-durable-fixture'}
+        uncategorized={**baseTrace,'id':'tr_owner_unclassified','userText':'合成长期资料 ＡＢＣ 星云','summary':'合成长期资料 ＡＢＣ 星云','tags':['zy:src:owner','zy:surface:chat','zy:scope:durable','zy:msg:durable-fixture']}
+        ordinary={**baseTrace,'id':'tr_owner_ordinary_task','userText':'临时任务星云','summary':'临时任务星云','tags':['zy:src:owner','zy:surface:work','zy:scope:task','zy:msg:task-fixture']}
+        imp=request(viewer+'/api/v1/import',{'version':1,'traces':[uncategorized,ordinary],'policies':[],'worldModels':[],'skills':[]},viewerOnly=True)
+        check('real native synthetic legacy durable and task traces imported',imp.get('imported')==2)
+        path=base+'/dsh-go/v1/zy/memory'
+        def page(**kw):return request(path,{'action':'list.durable',**kw})['memory']
+        before=len(lines('wire.jsonl')); rows=[]; cur=None
+        for i in range(10):
+            p1=page(limit=1,**({'cursor':cur} if cur else {}));rows+=p1['entries'];cur=p1['nextCursor']
+            if not cur:break
+        ids=[x['id'] for x in rows]
+        check('actual owner durable keyset pages complete without duplicates or task/foreign scope',len(ids)==3 and len(set(ids))==3 and 'tr_owner_unclassified' in ids and 'tr_foreign_fixture' not in ids and 'tr_owner_ordinary_task' not in ids and not cur)
+        check('typed selected memory still excludes authentic unclassified',all(x['id']!='tr_owner_unclassified' for x in request(path+'?category=all')['memory']['entries']))
+        q=page(q='abc 星云');check('Unicode NFKC search matches only exact owner durable row',len(q['entries'])==1 and q['entries'][0]['id']=='tr_owner_unclassified' and q['entries'][0]['category']=='uncategorized')
+        detail=page(detailId='tr_owner_unclassified')['detail'];check('expanded exact native durable detail has stable ID, source, version and full selected text',detail==q['entries'][0] and detail['source']['messageId']=='durable-fixture')
+        for id in ['tr_foreign_fixture','tr_owner_ordinary_task']:
+            try:page(detailId=id);blocked=False
+            except urllib.error.HTTPError as e:blocked=e.code==404
+            check('foreign or task exact detail refused '+id,blocked)
+        one=page(limit=1);cur=one['nextCursor']
+        try:page(q='different',cursor=cur);rejected=False
+        except urllib.error.HTTPError as e:rejected=e.code==400
+        check('cursor cannot be repurposed for different private query',rejected)
+        check('reading owner durable list/details performs no main model call',before==len(lines('wire.jsonl')))
+        req=urllib.request.Request(path,data=json.dumps({'action':'list.durable'}).encode(),headers={'Content-Type':'application/json','Origin':base})
+        try:urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=3);unauth=False
+        except urllib.error.HTTPError as e:unauth=e.code in [401,403]
+        check('unauthenticated POST durable list refused',unauth)
+        listing=prompt('OWNER_CASE_DURABLE_LIST 请读取我的合成长期资料星云。',sid)
+        check('actual native main Chat model invokes paged owner memory tool with true result','tr_owner_unclassified' in tool_result(listing) and 'tr_foreign_fixture' not in tool_result(listing) and 'tr_owner_ordinary_task' not in tool_result(listing))
+        work_listing=prompt('OWNER_CASE_WORK_LIST 请列出长期记忆。',preset='standard')
+        check('manual standard Work model lacks companion durable-list tool',all('memos_list_owner_memory' not in x['tools'] for x in lines('wire.jsonl') if x.get('main') and x.get('scenario')=='WORK_LIST'))
+        stop(host);start()
+        check('same native durable data survives host restart and new authenticated client',page(detailId='tr_owner_unclassified')['detail']==detail)
+        classified=request(path,{'action':'entry.update','view':'durable','id':detail['id'],'expectedVersion':detail['version'],'text':detail['text'],'category':'fact','confirm':True})
+        check('explicit owner classification updates native tags/version without fabricating source or text',classified['verified'] and classified['entry']['id']==detail['id'] and classified['entry']['category']=='fact' and classified['entry']['text']==detail['text'] and classified['entry']['source']==detail['source'] and classified['entry']['version']!=detail['version'])
+        # Leave typed baseline unchanged for the inherited SOUL tests: the
+        # synthetic classification itself is already verified. Native exact
+        # forget is available after the separately pinned forget layer.
+        try:
+            removed=request(path,{'action':'entry.forget','view':'durable','id':detail['id'],'expectedVersion':classified['entry']['version'],'confirm':True})
+            check('durable exact forget returns verified deletion',removed['verified'] and removed['deletedId']==detail['id'] and get_trace(detail['id']) is None)
+        except urllib.error.HTTPError as e:
+            if e.code!=503:raise
+            # Before the forget stage integration, refusal is an intentional
+            # dependency gate, not a successful deletion. No raw delete fallback.
+            check('durable exact forget fails closed before native service integration',get_trace(detail['id']) is not None)
+
+
     # Real owner HTTP API, same native namespace, and physical model prompts.
     orig=request(base+'/dsh-go/v1/zy/persona')['profile']
     check('source-pending baseline remains honest',orig['source']['status']=='source-pending')
@@ -410,7 +462,7 @@ logging:
     before_calls=len(lines('wire.jsonl'))
     view=request(base+'/dsh-go/v1/zy/memory?category=all&limit=20')['memory']
     check('native curated memory API sees fact and commitment, not foreign trace',view['source']=='native-memos' and {x['category'] for x in view['entries']}=={'fact','commitment'} and all(x['id']!='tr_foreign_fixture' for x in view['entries']),len(view['entries']))
-    fact=next(x for x in view['entries'] if x['category']=='fact')
+    fact=next(x for x in view['entries'] if x['category']=='fact' and x['text']=='我的固定设备代号是晨星')
     changed=request(base+'/dsh-go/v1/zy/memory',{'action':'entry.update','id':fact['id'],'expectedVersion':fact['version'],'text':'我的固定设备代号是月光','confirm':True})
     check('UI update writes actual native MemOS trace and removes old ID',changed['verified'] and changed['entry']['text']=='我的固定设备代号是月光' and changed['entry']['source']['kind']=='owner-ui' and get_trace(fact['id']) is None and get_trace(changed['entry']['id']) is not None)
     check('API metadata/read/edit do not invoke main or auxiliary model',before_calls==len(lines('wire.jsonl')))
@@ -443,6 +495,9 @@ logging:
     check('owner can close memory tool through actual existing settings',changed.get('revision')==settings['revision']+1)
     blocked=prompt('OWNER_CASE_ACTIVE_REMEMBER 我长期喜欢星空灰色，请记住。',sid)
     check('owner disabled memory tool prevents native active write',len(managed())==before and ('主人已关闭' in tool_result(blocked) or 'denied' in tool_result(blocked)))
+    if a.durable_list:
+        denied=prompt('OWNER_CASE_DURABLE_LIST 请读取我的合成长期资料星云。',sid)
+        check('owner memory-read switch blocks actual durable tool, no data leaked','tr_owner_unclassified' not in tool_result(denied) and ('主人已关闭' in tool_result(denied) or 'denied' in tool_result(denied)))
     if a.flutter_command:
         # Owner settings UI exercises ONLY this temporary synthetic host;
         # auth token stays in child process environment, never test evidence.
