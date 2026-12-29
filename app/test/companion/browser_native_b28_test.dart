@@ -148,7 +148,15 @@ void main() {
         expect(original.browser.id, browserId);
         expect(original.browser.supportsModes, isTrue);
         expect(original.browser.state, 'agent');
-        expect(original.browser.previewAvailable, isTrue);
+        final retainedOnly = environment['ZY_B29_EXPECT_RETAINED'] == '1';
+        if(retainedOnly){
+          expect(original.browser.readOnly,isTrue);
+          expect(original.browser.retainUntil,isNotNull);
+          final terminal = await readMuseTask(client,taskId);
+          expect(terminal.isTerminal,isTrue);
+        } else {
+          expect(original.browser.previewAvailable, isTrue);
+        }
         final main = MuseMainChatApi(client);
         final p = await main.read();
         expect(p, isNotNull);
@@ -157,6 +165,41 @@ void main() {
           expect((await main.bind(p, chatId)).sessionId, chatId);
         } else {
           expect(p.sessionId, chatId);
+        }
+
+        if(retainedOnly) {
+          // Real Work already ended; the active view is a bounded read-only
+          // generation, never proof of a completed/verified task.
+          var surface=await webkit(); processes.add(surface.process);
+          await t.pumpWidget(RepaintBoundary(key:capture,child:testApp(
+            Scaffold(body:MuseChat(onOpenLeft:(){},onOpenRight:(){},drawerAction:action)),
+            overrides:overrides(),
+          )));
+          Future<void> readyRetained() async {
+            await waitReal(t,()=>find.byType(BrowserViewer).evaluate().isNotEmpty &&
+              overlay.evaluate().isEmpty && surface.pixels.value!=null &&
+              find.byKey(const ValueKey('browser-native-paint-receipt')).evaluate().any((e)=>
+                const {'已确认真实画面','Browser frame displayed'}.contains((e.widget as Semantics).properties.label)),
+              'real retained viewer with current local ack',seconds:30);
+            final now=(await api.get(taskId)).browser;
+            expect(now.id,browserId);expect(now.readOnly,isTrue);expect(now.frameAcked,isTrue);
+            expect(find.byKey(const ValueKey('browser-take-or-give')),findsNothing);
+          }
+          await readyRetained();
+          await screenshot(t,capture,'b29-completed-retained-view');
+          await t.tap(find.byKey(const ValueKey('browser-close-route')));
+          await waitReal(t,()=>find.byType(BrowserViewer).evaluate().isEmpty&&card.evaluate().isNotEmpty,'close retained view');
+          for(var j=0;j<10;j++){await t.pump(const Duration(milliseconds:220));}
+          expect(find.byType(BrowserViewer),findsNothing,reason:'owner closed; do not automatically reopen');
+          expect((await readMuseTask(client,taskId)).isTerminal,isTrue);
+          surface=await webkit();processes.add(surface.process);
+          await t.ensureVisible(card);await t.pump();await t.tap(card);
+          await readyRetained();
+          await t.tap(find.byKey(const ValueKey('browser-close-route')));
+          await waitReal(t,()=>find.byType(BrowserViewer).evaluate().isEmpty,'return from reopened retained view');
+          expect((await readMuseTask(client,taskId)).isTerminal,isTrue);
+          debugPrint('B29 PASS completed native Work retains actual read-only viewer; close never cancels, reopen genuine ACK, no automatic reopening');
+          return;
         }
 
         await t.pumpWidget(
