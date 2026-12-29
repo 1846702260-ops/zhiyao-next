@@ -56,7 +56,13 @@ function decide(body){
    return {name:'read',input:{file_path:alphaFile}};
  }
  wireModels.push({kind:'chat',model:body.model});
- if(results.length){
+ // Native foreground yield can leave the committed previous turn's tool
+ // result and the fresh review notice in the same provider user envelope.
+ // Only the current review tool result controls its replay, not the
+ // previous durable Work acceptance embedded in that envelope.
+ const reviewing=user.includes('请复核原对话中')||user.includes('以下执行资料');
+ const priorAcceptance=results.some(r=>textOf(r.content).includes('"admissionDurable":true'));
+ if(results.length&&!(reviewing&&priorAcceptance)){
    const out=textOf(results.at(-1).content);
    // This later owner request is read-only status. Report only the returned
    // linked pair and states, never mistake the two rows as independent tasks.

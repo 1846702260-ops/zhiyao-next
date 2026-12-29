@@ -407,6 +407,22 @@ try {
         try { return JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks; }
         catch (error) { if (error.code==='ENOENT') return []; throw error; }
       };
+      if(process.env.MUSE_B29_REASONING_POLICY_TEST){
+        const active=await waitFor(async()=>{
+          const r=(await rows())[0];return r?.browser&&['agent','waiting_user','human'].includes(r.browser.state)&&r;
+        },'actual original native browser before reasoning preference CAS',20000);
+        const path='/dsh-go/v1/owner-policy';
+        const policy=(await api.get(path)).body;
+        const enabled=await api.post(path,{...policy,chatAutoReasoning:true});
+        const disabled=await api.post(path,{...enabled.body,chatAutoReasoning:false});
+        const current=(await api.get('/dsh-go/v1/browser/tasks/'+active.taskId)).body.browser;
+        check('B29 actual authenticated reasoning-only CAS preserves active native browser identity/epoch',enabled.status===200&&enabled.body.chatAutoReasoning===true&&disabled.status===200&&disabled.body.chatAutoReasoning===false&&
+          current.browserId===active.browser.browserId&&current.controlEpoch===active.browser.controlEpoch&&['agent','waiting_user','human'].includes(current.state));
+        const ticket=await api.post('/dsh-go/v1/browser/control',{action:'ticket',taskId:active.taskId,browserId:active.browser.browserId,epoch:active.browser.controlEpoch});
+        check('B29 actual pre-CAS viewer epoch still grants a valid scoped ticket',ticket.status===200);
+        check('B29 true browser/owner permission still unchanged',disabled.body.mode===policy.mode&&JSON.stringify(disabled.body.sites)===JSON.stringify(policy.sites)&&
+          JSON.stringify(disabled.body.disabled)===JSON.stringify(policy.disabled)&&disabled.body.rules===policy.rules);
+      }
       if(process.env.MUSE_B28_FLUTTER){
         const active=await waitFor(async()=>{
           const r=(await rows())[0];return r?.browser?.state==='agent'&&r.browser.previewAvailable&&r;

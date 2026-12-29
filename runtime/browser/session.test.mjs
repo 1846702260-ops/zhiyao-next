@@ -239,3 +239,29 @@ test('finishing while the owner holds input retires that exact lease but preserv
   const done=await cmd('stop');assert.equal(done.state.state,'failed');assert.equal(done.state.presentation.verification,'insufficient');
   assert.equal(done.state.presentation.viewers,0);assert.equal(done.state.presentation.retainUntil,null);
 });
+
+
+test('real active browser keeps its epoch across unrelated owner settings; actual scope revoke ends it',async t=>{
+  const {manager}=await import('./broker.mjs');
+  const root=await mkdtemp(join(tmpdir(),'zy-owner-pref-active-'));
+  const server=createServer((_req,res)=>res.end('<h1>Isolated active owner preference check</h1>'));
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+  const origin='http://127.0.0.1:'+server.address().port;
+  const m=manager({hostId:'h',ownerId:'o',profileId:'p',root,fixture:origin,allowedOrigins:[origin]});
+  t.after(async()=>{await m.close('pref','stopped');server.close();await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
+  const make=taskId=>({taskId,plan:{urls:[origin+'/'],browserId:taskId+'-browser',browserRevision:m.revision},browser:{seq:0,state:'starting'}});
+  m.setPolicy({revision:1,mode:'configured',sites:[],disabled:[],rules:'Synthetic preference',chatAutoReasoning:true});
+  const b=await m.open(make('pref'),()=>{});
+  const first=await b.act({action:'open',url:origin+'/'},new AbortController().signal,0);
+  assert.equal(first.status,'observed');
+  const epoch=b.view.controlEpoch,browserGeneration=m.revision;
+  m.setPolicy({revision:2,mode:'configured',sites:[],disabled:[],chatAutoReasoning:false,rules:'Synthetic preference'});
+  assert.equal(m.get(),b);assert.equal(b.view.controlEpoch,epoch);assert.equal(m.revision,browserGeneration);
+  assert.equal((await b.act({action:'open',url:origin+'/'},new AbortController().signal,epoch)).status,'observed');
+  m.setPolicy({revision:1,mode:'off',sites:[],disabled:[]});assert.equal(m.get(),b);
+  m.setPolicy({revision:3,mode:'off',sites:[],disabled:[],rules:'Synthetic preference'});
+  assert.equal(b.view.state,'stopped');assert.notEqual(b.view.controlEpoch,epoch);
+  await m.close('pref','stopped');await assert.rejects(m.open(make('blocked'),()=>{}),/browser_busy_or_denied/);
+  m.setPolicy({revision:2,mode:'configured',sites:[],disabled:[],rules:'Synthetic preference'});
+  assert.equal(m.enabled,false);
+});

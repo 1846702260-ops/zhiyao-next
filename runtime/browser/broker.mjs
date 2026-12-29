@@ -147,8 +147,13 @@ export function manager(config){
   config=Object.freeze({...config,allowedOrigins:Object.freeze([...config.allowedOrigins]),allowPublicWeb});
   checkIsolation(config);
   let active;
-  let policy={mode:allowPublicWeb?'public':'configured',sites:[],revision:0};
-  let ownerPolicyInitialized=false;
+  let policy={mode:allowPublicWeb?'public':'configured',sites:[],disabled:[],rules:'',revision:0};
+  let ownerPolicyInitialized=false,lastOwnerRevision=0;
+  // The owner policy CAS also versions unrelated preferences (personality,
+  // memory and automatic reasoning). Keep that monotonic revision separate
+  // from the effective browser grant generation. A model preference edit is
+  // not revocation of an already authorized browser task.
+  const policyList=values=>[...new Set(values)].sort().join('\n');
   // Unwatched optional results may yield our single native browser slot to new
   // work. Never evict an active owner socket, a requested presentation or an
   // acknowledged/recently viewed result within its advertised retention.
@@ -163,12 +168,22 @@ export function manager(config){
       // The first authenticated owner snapshot can be revision zero. It must
       // supersede the legacy launcher default, even when the revision matches.
       // Later equal/stale snapshots cannot re-open a revoked lease.
-      if(!Number.isSafeInteger(next?.revision)||next.revision<policy.revision||
-          (ownerPolicyInitialized&&next.revision===policy.revision))return;
-      ownerPolicyInitialized=true;
-      policy={mode:next.mode,sites:[...next.sites],revision:next.revision};
-      // end() publishes a terminal epoch synchronously, invalidating tickets and leases.
-      if(active)void this.close(active.scope.taskId,active.viewTimer?(active.presentation.verification==='verified'?'completed':'failed'):'stopped');
+      if(!Number.isSafeInteger(next?.revision)||next.revision<lastOwnerRevision||
+          (ownerPolicyInitialized&&next.revision===lastOwnerRevision)||
+          !['off','configured','custom','public'].includes(next.mode)||!Array.isArray(next.sites))return;
+      const firstSnapshot=!ownerPolicyInitialized;ownerPolicyInitialized=true;lastOwnerRevision=next.revision;
+      const disabled=Array.isArray(next.disabled)?next.disabled:[];
+      const rules=typeof next.rules==='string'?next.rules:'';
+      const materialChanged=next.mode!==policy.mode||policyList(next.sites)!==policyList(policy.sites)||
+        policyList(disabled)!==policyList(policy.disabled)||rules!==policy.rules;
+      policy={mode:next.mode,sites:[...next.sites],disabled:[...disabled],rules,
+        revision:firstSnapshot||materialChanged?next.revision:policy.revision};
+      // Preserve the existing revoke-on-policy-change semantics. Only a
+      // reasoning preference (or identical policy save) is not a browser
+      // authority change, so its revision must not kill active work.
+      // end() publishes terminal epoch synchronously, invalidating tickets.
+      if(active&&materialChanged)
+        void this.close(active.scope.taskId,active.viewTimer?(active.presentation.verification==='verified'?'completed':'failed'):'stopped');
     },
     canonicalUrl(value){try{return safeNavigation(new URL(value));}catch{return null;}},
     supports(urls){
