@@ -58,7 +58,7 @@ class UserPetsController extends AsyncNotifier<List<PetPack>> {
   @override
   Future<List<PetPack>> build() {
     ref.watch(petLibraryProvider);
-    return _list();
+    return ref.read(petPrefsProvider.notifier).ready.then((_) => _list());
   }
 
   Future<List<PetPack>> _list() async {
@@ -126,6 +126,7 @@ class UserPetsController extends AsyncNotifier<List<PetPack>> {
       await _relist((was) => was);
       rethrow;
     }
+    if (ref.mounted) prefs.forgetDefault(id);
     _changed(id);
     // Picked again while it was being deleted: it is gone, the default it is
     // (else no pet would draw, now or after a restart).

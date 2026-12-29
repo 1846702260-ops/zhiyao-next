@@ -1,6 +1,6 @@
 # dsh-go 宠物系统设计
 
-> **本仓（Dsh ZhiYao）发行说明**：内置自有的中性角色「小星」两套格式：像素版（`app/assets/pets/spark/`，由 `app/tool/make_spark_pet.py` 生成）与原创 3D 版（`app/assets/pets/spark-3d/`，由 `app/tool/make_spark_3d_pet.py` 生成）。未明确选择宠物/尺寸时默认 3D 小星、180%（54dp），保留既有明确选择、不显示和 Chat/Work 分页独立覆盖。下游三套原吉祥物（Deepy 小鲸鱼 / 鲸娘 / 小粉鱼）的素材不在 AGPL-3.0 内，本仓**不随发行包分发**，只在源码里保留供对照；下文对它们的尺寸与帧数描述属于上游规格，仍适用于用户自己导入的同格式宠物包。见 `ASSETS.md`。
+> **本仓（Dsh ZhiYao）发行说明**：内置自有的中性角色「小星」两套格式：像素版（`app/assets/pets/spark/`，由 `app/tool/make_spark_pet.py` 生成）与原创 3D 版（`app/assets/pets/spark-3d/`，由 `app/tool/make_spark_3d_pet.py` 生成）。未明确选择宠物/尺寸时，默认主人私有包（如签名前获授权注入）或公开回退 3D 小星、180%（54dp），保留既有明确选择、不显示和 Chat/Work 分页独立覆盖。下游三套原吉祥物（Deepy 小鲸鱼 / 鲸娘 / 小粉鱼）的素材不在 AGPL-3.0 内，本仓**不随发行包分发**，只在源码里保留供对照；下文对它们的尺寸与帧数描述属于上游规格，仍适用于用户自己导入的同格式宠物包。见 `ASSETS.md`。
 
 > 2026-10-25。本文是宠物系统实现规格的正式版，相对规格改过的地方集中列在 §12。
 > 素材：Deepy 小鲸鱼（Clawd on Desk 主题包）、鲸娘（序列帧），源文件在 `app/tool/pet_src/`，作者与授权见仓库根目录的 `ASSETS.md`。

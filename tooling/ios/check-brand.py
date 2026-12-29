@@ -254,7 +254,12 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         complete = False
     check("3D 小星完整原创序列帧", complete, "运行 app/tool/make_spark_3d_pet.py 重建")
-    check("默认宠物 = 自有 spark-3d", "defaultPetId = 'spark-3d';" in pet_prefs)
+    owner_pet = ROOT / "app" / "assets" / "owner" / "default-pet.zip"
+    check("公开源码仅包含主人默认宠物占位（真实素材仅私有发行）",
+          "assets/owner/default-pet.zip" in pubspec and owner_pet.is_file() and
+          owner_pet.read_bytes() == b"DSH_OWNER_DEFAULT_PET_PLACEHOLDER_V1\n")
+    check("默认宠物 = 私有原生宠物可选，缺失回退自有 spark-3d",
+          "defaultPetId = 'spark-3d';" in pet_prefs and "loadOwnerDefaultPet" in pet_prefs)
     check("内置宠物仅自有 spark-3d 与 spark", "const builtInPets = ['spark-3d', 'spark'];" in pet_prefs)
     dialog = read(ROOT / "app" / "lib" / "ui" / "star" / "star_prompt_dialog.dart")
     check("求 Star 插图不再引用上游贴纸", "assets/star/" not in dialog and "Image.asset(" not in dialog)
