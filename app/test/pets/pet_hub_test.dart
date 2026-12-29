@@ -355,8 +355,11 @@ void main() {
       final before = (await tester.runAsync(() => PetHubHost(client).memory(query: {'detail': trace})))!;
       expect(before['status'], 'ok');
       expect(hubMap(hubMap(before['data'])['entry'])['id'], trace);
-      await waitUntil(tester, () => row.hitTestable().evaluate().isNotEmpty &&
-          tester.widget<ListTile>(row).onTap != null, label: 'native memory card clickable');
+      await waitUntil(
+        tester,
+        () => row.hitTestable().evaluate().isNotEmpty && tester.widget<ListTile>(row).onTap != null,
+        label: 'native memory card clickable',
+      );
       await screenshot(tester, 'identity-real-memos-light');
       await tester.tap(row.hitTestable());
       final detailSheet = find.byType(DraggableScrollableSheet);
@@ -372,6 +375,7 @@ void main() {
         expect(finder.hitTestable(), findsOneWidget);
         await tester.tap(finder);
       }
+
       // Native provenance may add more detail. The sheet itself must open;
       // actions below the fold need to be reached using its own scroll view.
       await waitUntil(tester, () => detailSheet.evaluate().isNotEmpty, label: 'real MemOS detail sheet');
