@@ -28,14 +28,21 @@ python3 tooling/ios/inject-owner-default-theme.py \
   --theme-sha256 <expected-owner-archive-sha256>
 ```
 
-The macOS unsigned build stages a copy of its archive and removes only Flutter's
-generated ad-hoc App.framework signature, verifies unsigned status and retains
-architecture and linkage. This gate must pass on actual macOS before using the
-private injection flow. Never remove a vendor or developer signature.
+The macOS unsigned build hard-checks the exact 39-byte public placeholder in
+source and staged archive, and refuses a signed main Runner. It then copies
+App.framework outside the staged Payload and removes only Flutter's generated
+ad-hoc signature, verifying unsigned status, architecture and linkage. Only
+success creates a readiness marker and replaces that single staged framework.
+If this optional operation fails or a developer signature is present, the
+original framework is preserved untouched and the archive logs
+`ownerThemeSlot=unavailable`: do not inject; use Settings theme import instead.
+The actual macOS gate must pass before private personalization. Never remove
+a vendor or developer signature.
 
 The command refuses already personalized or signed app/framework bundles,
-unsafe ZIP paths, wrong hashes, and unregistered assets. It verifies CRC
-and untouched non-theme entry metadata. The private output is mode 0600
+unsafe ZIP paths, wrong hashes, unregistered assets, and missing readiness
+markers. It verifies CRC, every untouched member's streamed SHA256 and its
+layout, mode, compression and other archive metadata. The private output is mode 0600
 and reported with a new SHA256; sign only this resulting IPA after
 personalization and verify against its new digest. Keep the input build
 and original owner archive intact. The public artifact's SHA must never

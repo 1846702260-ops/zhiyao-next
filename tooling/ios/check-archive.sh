@@ -149,53 +149,89 @@ done
 mkdir -p "$RUNNER_TEMP/ipa/Payload"
 cp -R "$app" "$RUNNER_TEMP/ipa/Payload/" || { fail 'cannot stage unsigned IPA'; exit 1; }
 
-# The owner-default asset is an inert public placeholder. Flutter may have
-# ad-hoc signed its own generated AOT framework even when Xcode signing was
-# disabled. Strip ONLY that disposable signature on the unsigned IPA copy;
-# never alter a vendor framework, the xcarchive or a real developer signature.
-# A private personalization later requires signing the complete app as usual.
-ipa_app="$RUNNER_TEMP/ipa/Payload/Runner.app"
-aot="$ipa_app/Frameworks/App.framework"
-slot="$aot/flutter_assets/assets/owner/default-theme.zip"
-if [ -f app/assets/owner/default-theme.zip ]; then
-  if [ ! -f "$slot" ] || ! printf 'DSH_OWNER_DEFAULT_THEME_PLACEHOLDER_V1\n' | cmp -s - "$slot"; then
-    fail 'owner theme asset is not the public inert placeholder'; exit 1
-  fi
-  if [ -d "$ipa_app/_CodeSignature" ] || [ -e "$ipa_app/embedded.mobileprovision" ]; then
-    fail 'refusing to alter a signed app'; exit 1
-  fi
-  arch_before="$(lipo -archs "$aot/App")" || { fail 'cannot read AOT architecture'; exit 1; }
-  links_before="$(otool -L "$aot/App")" || { fail 'cannot read AOT links'; exit 1; }
-  if display="$(/usr/bin/codesign -d --verbose=4 "$aot" 2>&1)"; then
-    if ! printf '%s\n' "$display" | grep -qx 'Signature=adhoc'; then
-      fail 'refusing to remove non-ad-hoc AOT signature'; exit 1
+# BEGIN OWNER THEME SLOT (isolated helper, also exercised with offline tools)
+owner_theme_slot() (
+  # Subshell owns temporary files; never leave partial framework in Payload.
+  local ipa_app="$1" source_slot="$2" codesign="$3" temp_root="$4"
+  local aot="$ipa_app/Frameworks/App.framework"
+  local slot="$aot/flutter_assets/assets/owner/default-theme.zip"
+  local display arch_before links_before work candidate backup
+  local marker='DSH_OWNER_DEFAULT_THEME_READY_V1'
+  # Non-optional public-artifact security gates. Check both input and archive.
+  for path in "$source_slot" "$slot"; do
+    if [ ! -f "$path" ] || ! printf 'DSH_OWNER_DEFAULT_THEME_PLACEHOLDER_V1\n' | cmp -s - "$path"; then
+      echo 'invalid public owner-theme placeholder' >&2; return 2
     fi
-    /usr/bin/codesign --remove-signature "$aot" || { fail 'could not remove AOT ad-hoc signature'; exit 1; }
+  done
+  if [ -e "$ipa_app/_CodeSignature" ] || [ -e "$ipa_app/embedded.mobileprovision" ]; then
+    echo 'refusing signed main app' >&2; return 2
+  fi
+  if display="$("$codesign" -d --verbose=4 "$ipa_app/Runner" 2>&1)"; then
+    echo 'refusing signed main Runner' >&2; return 2
   elif ! printf '%s\n' "$display" | grep -q 'code object is not signed at all'; then
-    fail 'cannot verify original AOT signature state'; exit 1
+    echo 'cannot verify unsigned main Runner' >&2; return 2
   fi
-  # Native code-signing tool must confirm the copied bundle is unsigned. An
-  # old residual resource envelope is removed only after executable verification.
-  if display="$(/usr/bin/codesign -d --verbose=4 "$aot/App" 2>&1)"; then
-    fail 'AOT executable still carries a signature'; exit 1
+  # Never accept an old readiness marker carried in the archive.
+  if [ -e "$aot/owner-default-theme.ready" ]; then
+    echo 'unexpected pre-existing owner theme readiness marker' >&2; return 2
+  fi
+
+  # Everything after the hard gates is optional. Failure returns 1 with the
+  # complete original staged App.framework untouched (or restored).
+  work="$(mktemp -d "$temp_root/owner-theme-XXXXXX")" || return 1
+  trap 'rm -rf "$work"' EXIT
+  candidate="$work/App.framework"
+  backup="$work/original.framework"
+  cp -R "$aot" "$candidate" || return 1
+  arch_before="$(lipo -archs "$candidate/App")" || return 1
+  # otool output includes the absolute input path on its first line.
+  links_before="$(otool -L "$candidate/App")" || return 1
+  if display="$("$codesign" -d --verbose=4 "$candidate" 2>&1)"; then
+    printf '%s\n' "$display" | grep -qx 'Signature=adhoc' || return 1
+    "$codesign" --remove-signature "$candidate" || return 1
   elif ! printf '%s\n' "$display" | grep -q 'code object is not signed at all'; then
-    fail 'AOT executable signature state uncertain'; exit 1
+    return 1
   fi
-  if [ -d "$aot/_CodeSignature" ]; then
-    rm -f "$aot/_CodeSignature/CodeResources" || { fail 'could not remove obsolete resource envelope'; exit 1; }
-    rmdir "$aot/_CodeSignature" || { fail 'unexpected content in obsolete signature directory'; exit 1; }
-  fi
-  if [ "$(lipo -archs "$aot/App")" != "$arch_before" ] ||
-     [ "$(otool -L "$aot/App")" != "$links_before" ]; then
-    fail 'AOT architecture or linkage changed during signature removal'; exit 1
-  fi
-  if display="$(/usr/bin/codesign -d --verbose=4 "$aot" 2>&1)"; then
-    fail 'AOT bundle is not unsigned'; exit 1
+  if display="$("$codesign" -d --verbose=4 "$candidate/App" 2>&1)"; then
+    return 1
   elif ! printf '%s\n' "$display" | grep -q 'code object is not signed at all'; then
-    fail 'AOT bundle signature state uncertain'; exit 1
+    return 1
   fi
-  note 'owner default theme slot' 'private personalization-ready unsigned AOT framework; sign final IPA before install'
-fi
+  if [ -d "$candidate/_CodeSignature" ]; then
+    rm -f "$candidate/_CodeSignature/CodeResources" || return 1
+    rmdir "$candidate/_CodeSignature" || return 1
+  fi
+  local arch_after links_after
+  arch_after="$(lipo -archs "$candidate/App")" || return 1
+  links_after="$(otool -L "$candidate/App")" || return 1
+  [ "$arch_after" = "$arch_before" ] && [ "$links_after" = "$links_before" ] || return 1
+  if display="$("$codesign" -d --verbose=4 "$candidate" 2>&1)"; then
+    return 1
+  elif ! printf '%s\n' "$display" | grep -q 'code object is not signed at all'; then
+    return 1
+  fi
+  printf '%s\n' "$marker" > "$candidate/owner-default-theme.ready" || return 1
+  mv "$aot" "$backup" || return 1
+  if ! mv "$candidate" "$aot"; then
+    if [ -e "$aot" ] || ! mv "$backup" "$aot"; then
+      # Preserve the original backup for recovery instead of deleting it.
+      trap - EXIT
+      echo 'critical: failed to restore original framework' >&2
+      return 2
+    fi
+    return 1
+  fi
+  return 0
+)
+# END OWNER THEME SLOT
+ipa_app="$RUNNER_TEMP/ipa/Payload/Runner.app"
+owner_theme_slot "$ipa_app" app/assets/owner/default-theme.zip /usr/bin/codesign "$RUNNER_TEMP"
+slot_status=$?
+case "$slot_status" in
+  0) note 'owner default theme slot' 'ownerThemeSlot=ready; private personalization before final signing' ;;
+  1) note 'owner default theme slot' 'ownerThemeSlot=unavailable; original app intact, use manual theme import' ;;
+  *) fail 'unsafe unsigned artifact or framework restoration failure'; exit 1 ;;
+esac
 (cd "$RUNNER_TEMP/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$RUNNER_TEMP/ZhiYao-unsigned.ipa")
 note 'archive ipa' "$(du -h "$RUNNER_TEMP/ZhiYao-unsigned.ipa" | cut -f1), unsigned, in the zhiyao-unsigned-ipa artifact"
 
