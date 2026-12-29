@@ -793,11 +793,14 @@ class _OwnerSearchBody extends ConsumerWidget {
             children: [
               Expanded(
                 child: Text(
-                  l10n.shellOwnerHistoryFailed,
+                  view.query.length > SessionSearchController.maxOwnerQueryLength
+                      ? l10n.shellOwnerHistoryQueryLimit
+                      : l10n.shellOwnerHistoryFailed,
                   style: muted?.copyWith(color: chatStatusPalette(context, ChatStatusTone.failure).accent),
                 ),
               ),
-              TextButton(onPressed: notifier.retry, child: Text(l10n.commonRetry)),
+              if (view.query.length <= SessionSearchController.maxOwnerQueryLength)
+                TextButton(onPressed: notifier.retry, child: Text(l10n.commonRetry)),
             ],
           ),
         ),
@@ -812,9 +815,16 @@ class _OwnerSearchBody extends ConsumerWidget {
       if (!pending && !failed && page?.partial == true && page?.hasMore == false)
         Padding(
           padding: const EdgeInsets.all(8),
-          child: Text(
-            l10n.shellOwnerHistoryIncomplete,
-            style: muted?.copyWith(color: chatStatusPalette(context, ChatStatusTone.warning).accent),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l10n.shellOwnerHistoryIncomplete,
+                  style: muted?.copyWith(color: chatStatusPalette(context, ChatStatusTone.warning).accent),
+                ),
+              ),
+              TextButton(onPressed: notifier.retry, child: Text(l10n.commonRetry)),
+            ],
           ),
         ),
     ];

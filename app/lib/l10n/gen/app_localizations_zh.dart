@@ -13936,6 +13936,84 @@ class L10nZh extends L10n {
   String get zyGoalAutonomyRevokeConfirm => '撤回授权';
 
   @override
+  String get zyGoalFollowupManual => '手动目标';
+
+  @override
+  String get zyGoalFollowupDisabled => '后台停用';
+
+  @override
+  String get zyGoalFollowupScheduled => '等待检查';
+
+  @override
+  String get zyGoalFollowupExecuting => '正在推进';
+
+  @override
+  String get zyGoalFollowupCompleted => '已完成';
+
+  @override
+  String get zyGoalFollowupLegacy => '已授权 · 待核实';
+
+  @override
+  String get zyGoalFollowupManualReason => '尚未授权此目标自动推进。';
+
+  @override
+  String get zyGoalFollowupGoalsOff => '目标自动推进总开关未开启。';
+
+  @override
+  String get zyGoalFollowupScheduleOff => '后台成长调度未开启。';
+
+  @override
+  String get zyGoalFollowupStopped => '后台已急停。';
+
+  @override
+  String get zyGoalFollowupNoModel => '尚未配置后台模型。';
+
+  @override
+  String get zyGoalFollowupModelGrant => '后台模型尚未获得此用途授权。';
+
+  @override
+  String get zyGoalFollowupCostGrant => '模型费用授权不足。';
+
+  @override
+  String get zyGoalFollowupBudget => '今日模型额度已用完。';
+
+  @override
+  String get zyGoalFollowupNotDue => '尚未到计划检查时间。';
+
+  @override
+  String get zyGoalFollowupStepWaiting => '等待现有任务或证据。';
+
+  @override
+  String get zyGoalFollowupUnknown => '尚有后台条件需要核实。';
+
+  @override
+  String get zyGoalFollowupNextCheck => '计划检查：';
+
+  @override
+  String get zyGoalFollowupSchedulerCheck => '调度检查：';
+
+  @override
+  String get zyGoalFollowupRemaining => '今日剩余额度：';
+
+  @override
+  String get zyGoalFollowupCostFree => '免费模型';
+
+  @override
+  String get zyGoalFollowupCostPaid => '付费模型';
+
+  @override
+  String get zyGoalFollowupCostUnknown => '费用未知';
+
+  @override
+  String get zyGoalFollowupGlobalOn => '目标自动推进开关已开启';
+
+  @override
+  String get zyGoalFollowupGlobalOff => '目标自动推进开关未开启';
+
+  @override
+  String get zyGoalFollowupSettings => '后台设置';
+
+  @override
   String get harmonyUnknownResults => '有工具调用中断、结果未知（可能已执行）。先处理它们，才能继续在此对话调用工具。';
 
   @override
@@ -27882,6 +27960,9 @@ class L10nZh extends L10n {
 
   @override
   String get shellOwnerHistoryAssistant => '知遥';
+
+  @override
+  String get shellOwnerHistoryQueryLimit => '搜索原文最多输入160个字符。';
 
   @override
   String get slimTitle => '精简模式';

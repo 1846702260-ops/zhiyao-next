@@ -989,6 +989,7 @@ class SessionSearchController extends Notifier<SessionSearchState> {
 
   /// The Host refuses longer queries (`gateway/bad-request`).
   static const maxContentQueryLength = 500;
+  static const maxOwnerQueryLength = 160;
 
   Timer? _timer;
   StreamSubscription<DshConnectionState>? _ownerMux;
@@ -1107,6 +1108,10 @@ class SessionSearchController extends Notifier<SessionSearchState> {
 
   /// Asks the Host again after a failure.
   void retry() {
+    if (state.ownerHistory && state.ownerPage?.partial == true && state.ownerPage?.hasMore == false) {
+      _schedule(state.contentQuery, force: true);
+      return;
+    }
     if (state.content != ContentSearchStatus.failed) {
       if (state.ownerHistory &&
           state.ownerPage != null &&
@@ -1127,7 +1132,10 @@ class SessionSearchController extends Notifier<SessionSearchState> {
   }
 
   void _schedule(String query, {bool force = false}) {
-    if (!force && sameSearchQuery(query, state.contentQuery) && state.content != ContentSearchStatus.idle) return;
+    final same = state.ownerHistory
+        ? query.toLowerCase() == state.contentQuery.toLowerCase()
+        : sameSearchQuery(query, state.contentQuery);
+    if (!force && same && state.content != ContentSearchStatus.idle) return;
     _timer?.cancel();
     final generation = ++_generation;
     final backend = ref.read(sessionContentSearchProvider);
@@ -1155,7 +1163,7 @@ class SessionSearchController extends Notifier<SessionSearchState> {
       );
       return;
     }
-    if (query.length > maxContentQueryLength) {
+    if (query.length > (ownerHistory ? maxOwnerQueryLength : maxContentQueryLength)) {
       state = state.copyWith(
         contentQuery: query,
         content: ownerHistory ? ContentSearchStatus.failed : ContentSearchStatus.ready,
@@ -1180,10 +1188,22 @@ class SessionSearchController extends Notifier<SessionSearchState> {
         await ref.read(workSessionOriginsProvider.notifier).ready;
         if (!ref.mounted || generation != _generation || host != ref.read(activeHostProvider)) return;
         final origins = ref.read(workSessionOriginsProvider);
-        final ownerIds = List<String>.unmodifiable(
-          (origins.entries.where((e) => e.value.source == WorkSessionSource.owner).map((e) => e.key).toList()..sort())
-              .take(512),
-        );
+        final idPattern = RegExp(r'^[A-Za-z0-9._:-]{1,180}$');
+        final native = ref.read(sessionsProvider).value ?? const <SessionSummary>[];
+        final nativeAuto = {
+          for (final row in native)
+            if (!drawerWorkVisible(WorkSessionOrigin.fromNativeSession(row).source)) row.sessionId,
+        };
+        final localOwner =
+            origins.entries
+                .where((e) => e.value.source == WorkSessionSource.owner && idPattern.hasMatch(e.key))
+                .map((e) => e.key)
+                .toList()
+              ..sort((a, b) {
+                final order = (nativeAuto.contains(b) ? 1 : 0) - (nativeAuto.contains(a) ? 1 : 0);
+                return order != 0 ? order : a.compareTo(b);
+              });
+        final ownerIds = List<String>.unmodifiable(localOwner.take(512));
         final anchor = OwnerSearchAnchor(host, backend.client, muxGeneration, ownerIds);
         if (!anchor.matches(host, ref.read(activeConnectionProvider).asData?.value?.client)) {
           state = state.copyWith(content: ContentSearchStatus.failed, clearOwnerPage: true);
@@ -1290,7 +1310,9 @@ SessionSearchView buildSessionSearchView(
 }) {
   SessionSearchView viewFor(String text) {
     final query = text.trim();
-    final sameQuery = sameSearchQuery(query, state.contentQuery);
+    final sameQuery = state.ownerHistory
+        ? query.toLowerCase() == state.contentQuery.toLowerCase()
+        : sameSearchQuery(query, state.contentQuery);
     final content = switch (state.content) {
       ContentSearchStatus.unsupported => ContentSearchStatus.unsupported,
       _ when query.isEmpty => ContentSearchStatus.idle,

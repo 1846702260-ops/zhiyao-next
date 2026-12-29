@@ -25686,6 +25686,162 @@ abstract class L10n {
   /// **'撤回授权'**
   String get zyGoalAutonomyRevokeConfirm;
 
+  /// No description provided for @zyGoalFollowupManual.
+  ///
+  /// In zh, this message translates to:
+  /// **'手动目标'**
+  String get zyGoalFollowupManual;
+
+  /// No description provided for @zyGoalFollowupDisabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台停用'**
+  String get zyGoalFollowupDisabled;
+
+  /// No description provided for @zyGoalFollowupScheduled.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待检查'**
+  String get zyGoalFollowupScheduled;
+
+  /// No description provided for @zyGoalFollowupExecuting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在推进'**
+  String get zyGoalFollowupExecuting;
+
+  /// No description provided for @zyGoalFollowupCompleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get zyGoalFollowupCompleted;
+
+  /// No description provided for @zyGoalFollowupLegacy.
+  ///
+  /// In zh, this message translates to:
+  /// **'已授权 · 待核实'**
+  String get zyGoalFollowupLegacy;
+
+  /// No description provided for @zyGoalFollowupManualReason.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未授权此目标自动推进。'**
+  String get zyGoalFollowupManualReason;
+
+  /// No description provided for @zyGoalFollowupGoalsOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标自动推进总开关未开启。'**
+  String get zyGoalFollowupGoalsOff;
+
+  /// No description provided for @zyGoalFollowupScheduleOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台成长调度未开启。'**
+  String get zyGoalFollowupScheduleOff;
+
+  /// No description provided for @zyGoalFollowupStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台已急停。'**
+  String get zyGoalFollowupStopped;
+
+  /// No description provided for @zyGoalFollowupNoModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未配置后台模型。'**
+  String get zyGoalFollowupNoModel;
+
+  /// No description provided for @zyGoalFollowupModelGrant.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台模型尚未获得此用途授权。'**
+  String get zyGoalFollowupModelGrant;
+
+  /// No description provided for @zyGoalFollowupCostGrant.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型费用授权不足。'**
+  String get zyGoalFollowupCostGrant;
+
+  /// No description provided for @zyGoalFollowupBudget.
+  ///
+  /// In zh, this message translates to:
+  /// **'今日模型额度已用完。'**
+  String get zyGoalFollowupBudget;
+
+  /// No description provided for @zyGoalFollowupNotDue.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未到计划检查时间。'**
+  String get zyGoalFollowupNotDue;
+
+  /// No description provided for @zyGoalFollowupStepWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待现有任务或证据。'**
+  String get zyGoalFollowupStepWaiting;
+
+  /// No description provided for @zyGoalFollowupUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚有后台条件需要核实。'**
+  String get zyGoalFollowupUnknown;
+
+  /// No description provided for @zyGoalFollowupNextCheck.
+  ///
+  /// In zh, this message translates to:
+  /// **'计划检查：'**
+  String get zyGoalFollowupNextCheck;
+
+  /// No description provided for @zyGoalFollowupSchedulerCheck.
+  ///
+  /// In zh, this message translates to:
+  /// **'调度检查：'**
+  String get zyGoalFollowupSchedulerCheck;
+
+  /// No description provided for @zyGoalFollowupRemaining.
+  ///
+  /// In zh, this message translates to:
+  /// **'今日剩余额度：'**
+  String get zyGoalFollowupRemaining;
+
+  /// No description provided for @zyGoalFollowupCostFree.
+  ///
+  /// In zh, this message translates to:
+  /// **'免费模型'**
+  String get zyGoalFollowupCostFree;
+
+  /// No description provided for @zyGoalFollowupCostPaid.
+  ///
+  /// In zh, this message translates to:
+  /// **'付费模型'**
+  String get zyGoalFollowupCostPaid;
+
+  /// No description provided for @zyGoalFollowupCostUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'费用未知'**
+  String get zyGoalFollowupCostUnknown;
+
+  /// No description provided for @zyGoalFollowupGlobalOn.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标自动推进开关已开启'**
+  String get zyGoalFollowupGlobalOn;
+
+  /// No description provided for @zyGoalFollowupGlobalOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标自动推进开关未开启'**
+  String get zyGoalFollowupGlobalOff;
+
+  /// No description provided for @zyGoalFollowupSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台设置'**
+  String get zyGoalFollowupSettings;
+
   /// No description provided for @harmonyUnknownResults.
   ///
   /// In zh, this message translates to:
@@ -51101,6 +51257,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'知遥'**
   String get shellOwnerHistoryAssistant;
+
+  /// No description provided for @shellOwnerHistoryQueryLimit.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索原文最多输入160个字符。'**
+  String get shellOwnerHistoryQueryLimit;
 
   /// No description provided for @slimTitle.
   ///

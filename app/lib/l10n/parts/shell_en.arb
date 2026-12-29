@@ -379,5 +379,6 @@
   "shellOwnerHistoryIncomplete": "Some original records could not be read. Results are incomplete.",
   "shellOwnerHistoryMore": "Search more history",
   "shellOwnerHistoryOwner": "You",
-  "shellOwnerHistoryAssistant": "Zhiyao"
+  "shellOwnerHistoryAssistant": "Zhiyao",
+  "shellOwnerHistoryQueryLimit": "Enter up to 160 characters to search original messages."
 }

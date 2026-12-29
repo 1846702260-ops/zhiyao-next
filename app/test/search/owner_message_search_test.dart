@@ -244,4 +244,57 @@ void main() {
       await host.close();
     });
   });
+  testWidgets('real isolated native host: a fresh install searches bound Chat and Work then reads the exact original', (
+    t,
+  ) async {
+    usePhoneSurface(t);
+    SharedPreferences.setMockInitialValues({});
+    final prior = HttpOverrides.current;
+    HttpOverrides.global = CompanionOfflineHttpOverrides();
+    addTearDown(() => HttpOverrides.global = prior);
+    final launch = Uri.parse(Platform.environment['ZY_SEARCH_TEST_LAUNCH_URL']!);
+    final client = (await t.runAsync(() async {
+      final conn = DshConnection(Uri.parse(launch.origin));
+      await conn.login(launch.queryParameters['token']!);
+      final c = DshClient(conn);
+      await c.mux.ready();
+      return c;
+    }))!;
+    final scopeId = Platform.environment['ZY_SEARCH_TEST_SESSION_ID']!;
+    final msgId = Platform.environment['ZY_SEARCH_TEST_MESSAGE_ID']!;
+    final seq = int.parse(Platform.environment['ZY_SEARCH_TEST_MESSAGE_SEQ']!);
+    // The client has no local main Chat pointer or transcript after a clean install.
+    await t.pumpWidget(
+      goldenApp(
+        home: const SessionSearchPage(),
+        brightness: Brightness.dark,
+        overrides: [
+          activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
+          sessionsProvider.overrideWith(() => SearchSessions(const [])),
+          currentSessionProvider.overrideWith(() => FakeCurrentSession(null)),
+        ],
+      ),
+    );
+    await t.pump();
+    await t.enterText(find.byType(TextField), '真实回查同词');
+    await waitUntil(
+      t,
+      () =>
+          find.textContaining('真实回查同词 主聊天', findRichText: true).evaluate().isNotEmpty &&
+          find.textContaining('真实回查同词 工作', findRichText: true).evaluate().isNotEmpty,
+    );
+    final state = ProviderScope.containerOf(t.element(find.byType(SessionSearchPage))).read(sessionSearchProvider);
+    expect(state.ownerPage!.mainSessionId, scopeId);
+    expect(state.ownerPage!.hits.any((x) => x.sessionId == scopeId && x.messageId == msgId && x.seq == seq), isTrue);
+    expect(find.textContaining('真实回查同词 旧聊天', findRichText: true), findsNothing);
+    await t.tap(find.byKey(ValueKey('$scopeId\u0000$msgId\u0000$seq')));
+    await waitUntil(t, () => find.byKey(ValueKey('search-location-message-$seq')).evaluate().isNotEmpty);
+    expect(find.text('真实回查同词 主聊天'), findsWidgets);
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.byKey(const ValueKey('search-location-close')).hitTestable());
+    await t.pumpAndSettle();
+    expect(find.byType(SessionSearchPage), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await t.runAsync(client.close);
+  }, skip: Platform.environment['ZY_SEARCH_TEST_LAUNCH_URL'] == null);
 }

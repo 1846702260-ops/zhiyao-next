@@ -735,5 +735,6 @@
   "shellOwnerHistoryIncomplete": "部分原始记录暂无法读取，结果不完整。",
   "shellOwnerHistoryMore": "继续查找历史",
   "shellOwnerHistoryOwner": "你",
-  "shellOwnerHistoryAssistant": "知遥"
+  "shellOwnerHistoryAssistant": "知遥",
+  "shellOwnerHistoryQueryLimit": "搜索原文最多输入160个字符。"
 }

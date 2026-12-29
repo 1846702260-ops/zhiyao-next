@@ -292,7 +292,12 @@ class ZyIdea {
     final feedback = _map(m['feedback']);
     final result = _map(m['result']);
     final writeback = _map(m['chatWriteback']);
-    List<String> strings(Object? raw) => raw is List ? [for (final v in raw) if (v is String && v.isNotEmpty) v] : const [];
+    List<String> strings(Object? raw) => raw is List
+        ? [
+            for (final v in raw)
+              if (v is String && v.isNotEmpty) v,
+          ]
+        : const [];
     final refs = m['evidenceRefs'];
     final gaps = m['capabilityGaps'];
     final gapIds = <String>[];
@@ -399,6 +404,55 @@ class ZyIdeaDiscussion {
   final String? chatSessionId;
 }
 
+/// Verified per-goal view of the existing background scheduler. This is not
+/// a second scheduler or a promise that a model request will succeed.
+class ZyGoalFollowup {
+  const ZyGoalFollowup({
+    required this.state,
+    required this.enabled,
+    required this.globalEnabled,
+    required this.budgetRemaining,
+    this.reason,
+    this.nextEvaluateAt,
+    this.nextSchedulerAt,
+    this.modelCostClass,
+  });
+  final String state;
+  final bool enabled, globalEnabled;
+  final int budgetRemaining;
+  final String? reason, modelCostClass;
+  final DateTime? nextEvaluateAt, nextSchedulerAt;
+  static ZyGoalFollowup? tryParse(Object? raw) {
+    final m = _map(raw);
+    if (m == null ||
+        !const [
+          'manual',
+          'disabled',
+          'blocked',
+          'scheduled',
+          'executing',
+          'paused',
+          'completed',
+        ].contains(m['state']) ||
+        m['enabled'] is! bool ||
+        m['globalEnabled'] is! bool ||
+        m['budgetRemaining'] is! int ||
+        (m['budgetRemaining'] as int) < 0) {
+      return null;
+    }
+    return ZyGoalFollowup(
+      state: m['state'] as String,
+      enabled: m['enabled'] as bool,
+      globalEnabled: m['globalEnabled'] as bool,
+      budgetRemaining: m['budgetRemaining'] as int,
+      reason: _textOrNull(m['reason']),
+      modelCostClass: _textOrNull(m['modelCostClass']),
+      nextEvaluateAt: _time(m['nextEvaluateAt']),
+      nextSchedulerAt: _time(m['nextSchedulerAt']),
+    );
+  }
+}
+
 class ZyGoal {
   const ZyGoal({
     this.targetUrls = const [],
@@ -422,6 +476,8 @@ class ZyGoal {
     this.autoComplete = false,
     this.autonomyPolicyVersion = 0,
     this.autonomyBlockedReason,
+    this.autonomyNextEvaluateAt,
+    this.followup,
   });
 
   final List<String> targetUrls;
@@ -457,6 +513,8 @@ class ZyGoal {
   final bool autoComplete;
   final int autonomyPolicyVersion;
   final String? autonomyBlockedReason;
+  final DateTime? autonomyNextEvaluateAt;
+  final ZyGoalFollowup? followup;
 
   static ZyGoal? tryParse(Object? raw) {
     final m = _map(raw);
@@ -509,6 +567,8 @@ class ZyGoal {
       autoComplete: autonomy?['autoComplete'] == true,
       autonomyPolicyVersion: policyVersion is num ? policyVersion.round() : 0,
       autonomyBlockedReason: _textOrNull(autonomy?['blockedReason']),
+      autonomyNextEvaluateAt: _time(autonomy?['nextEvaluateAt']),
+      followup: ZyGoalFollowup.tryParse(m['followup']),
     );
   }
 }
@@ -765,11 +825,21 @@ class ZyLifeApi {
     );
   }
 
-  Future<String> goalToWork(String goalId, String chatId, {List<String> confirmedTargets = const [], int? expectedVersion}) async {
+  Future<String> goalToWork(
+    String goalId,
+    String chatId, {
+    List<String> confirmedTargets = const [],
+    int? expectedVersion,
+  }) async {
     final data = await _request(
       'POST',
       '/goals/${Uri.encodeComponent(goalId)}/to-work',
-      body: {'confirmedTargets': confirmedTargets, 'expectedVersion': ?expectedVersion, 'chatSessionId': chatId, 'requestId': 'goal-work-$goalId'},
+      body: {
+        'confirmedTargets': confirmedTargets,
+        'expectedVersion': ?expectedVersion,
+        'chatSessionId': chatId,
+        'requestId': 'goal-work-$goalId',
+      },
     );
     return _textOrNull(_map(data['work'])?['taskId']) ??
         (throw const ZyLifeException('zy/work-unconfirmed', '任务受理状态待确认'));
@@ -854,7 +924,8 @@ class ZyLifeApi {
           'budgetUnits': approval['budgetUnits'],
           'authorizePaidModel': true,
           'authorizeUnknownCost': approval['costClass'] == 'unknown',
-          if (approval['approvedAdditionalUnits'] != null) 'approvedAdditionalUnits': approval['approvedAdditionalUnits'],
+          if (approval['approvedAdditionalUnits'] != null)
+            'approvedAdditionalUnits': approval['approvedAdditionalUnits'],
         },
       },
       timeout: const Duration(seconds: 120),
@@ -945,7 +1016,12 @@ class ZyLifeApi {
     return idea;
   }
 
-  Future<ZyGoal> ideaToGoal(String ideaId, {required String requestId, int? expectedVersion, String? chatSessionId}) async {
+  Future<ZyGoal> ideaToGoal(
+    String ideaId, {
+    required String requestId,
+    int? expectedVersion,
+    String? chatSessionId,
+  }) async {
     final data = await _request(
       'POST',
       '/ideas/${Uri.encodeComponent(ideaId)}/to-goal',
@@ -1006,11 +1082,7 @@ class ZyLifeApi {
     final data = await _request(
       'POST',
       '/goals/${Uri.encodeComponent(goalId)}/autonomy',
-      body: {
-        'action': action,
-        'autoComplete': ?autoComplete,
-        'expectedPolicyVersion': ?expectedPolicyVersion,
-      },
+      body: {'action': action, 'autoComplete': ?autoComplete, 'expectedPolicyVersion': ?expectedPolicyVersion},
     );
     final goal = ZyGoal.tryParse(data['goal']);
     if (goal == null) throw const FormatException('zy-life: bad goal');
