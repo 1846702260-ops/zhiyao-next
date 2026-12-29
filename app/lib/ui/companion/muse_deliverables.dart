@@ -129,8 +129,19 @@ Map<String,List<MuseDeliveryGroup>> museDeliveryGroups({
     final refs = MuseDeliveredFile.parse(d['deliverables'],turn,end);
     if (refs.isEmpty) continue;
     final ref = d['resultRef'] as Map;
-    String? anchor = 'receipt:$id';
-    if (!visible.contains(anchor)) {
+    String? anchor;
+    if (d['reviewMode'] == 'model') {
+      final reply = d['deliverableReplySeq'], delivered = d['deliveredMessageId'];
+      for (final item in items.whereType<AssistantChatItem>()) {
+        if ((reply is int && item.seq == reply || delivered is String && item.id == delivered) &&
+            visible.contains(assistantId(item))) {
+          anchor = assistantId(item);
+        }
+      }
+    } else if (visible.contains('receipt:$id')) {
+      anchor = 'receipt:$id';
+    }
+    if (anchor == null) {
       final owner = d['originChatMessageId'];
       anchor = owner is String ? (owner.startsWith('u:') ? owner : 'u:$owner') : null;
     }

@@ -51,4 +51,23 @@ void main() {
     expect(result.keys,['a:a20']);
     expect(result['a:a20']!.map((x)=>x.session), ['w1','w2']);
   });
+  test('durable model delivery from deep history uses exact natural message seq', () {
+    final e=SessionLogEvent.fromJson({'seq':40,'time':now.toIso8601String(),
+      'type':'plugin:dsh-go-bridge/task-receipt','data':{
+        'taskId':'muse-old','requestId':'native-request','chatSessionId':'chat',
+        'reviewId':'rcpt-muse-old','reviewMode':'model','originChatMessageId':'owner1',
+        'nativeTurn':2,'nativeEndSeq':13,'deliverableReplySeq':20,
+        'resultRef':{'workSessionId':'older-worker','link':'dsh-work://session/older-worker'},
+        'deliverables':[file('out/one.png',0)],
+      }});
+    final rows=<ChatItem>[
+      UserChatItem(seq:1,time:now,text:'request',images:const [],files:const [],messageId:'owner1'),
+      const AssistantChatItem(id:'a20',seq:20,text:'actual delivery',reasoning:''),
+      const AssistantChatItem(id:'a41',seq:41,text:'unrelated',reasoning:''),
+    ];
+    final result=museDeliveryGroups(chatId:'chat',items:rows,turns:[],direct:[],
+      tasks:[],events:[e],visible:{'u:owner1','a:a20','a:a41'});
+    expect(result.keys,['a:a20']); expect(result['a:a20']!.single.group.files.single.path,'out/one.png');
+  });
+
 }
