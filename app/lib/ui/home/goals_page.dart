@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/zy_life_state.dart';
+import '../../state/hosts_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -24,13 +25,21 @@ class GoalsPage extends ConsumerStatefulWidget {
 
 class _GoalsPageState extends ConsumerState<GoalsPage> {
   final _title = TextEditingController();
+  final _titleFocus = FocusNode();
   final _busy = <String>{};
+  final _drafts = <HostRef, ({String title, String category})>{};
   String _category = 'other';
   bool _creating = false;
+  int _createEpoch = 0;
+  String? _titleError;
+  String? _createNotice;
+  bool _createNoticeError = false;
+  bool _createUnconfirmed = false;
 
   @override
   void dispose() {
     _title.dispose();
+    _titleFocus.dispose();
     super.dispose();
   }
 
@@ -49,19 +58,64 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
   }
 
   Future<void> _createGoal() async {
+    if (_creating) return;
     final title = _title.text.trim();
-    if (title.isEmpty || _creating) return;
-    setState(() => _creating = true);
+    final l = context.l10n;
+    if (title.isEmpty || title.length > 140) {
+      setState(() {
+        _titleError = title.isEmpty ? l.zyGoalTitleRequired : l.zyGoalTitleTooLong;
+        _createNotice = null;
+        _createUnconfirmed = false;
+      });
+      _titleFocus.requestFocus();
+      return;
+    }
+    final host = ref.read(activeHostProvider);
+    final category = _category;
+    final actions = ref.read(zyLifeActionsProvider);
+    final epoch = ++_createEpoch;
+    bool owns() => mounted && epoch == _createEpoch && host == ref.read(activeHostProvider);
+    setState(() {
+      _creating = true;
+      _titleError = null;
+      _createNotice = null;
+      _createNoticeError = false;
+    });
+    // Dismiss the keyboard for the receipt, not the page. Keep the title
+    // editable after any failure and never erase an unsettled request.
+    _titleFocus.unfocus();
     try {
-      await ref.read(zyLifeActionsProvider).createGoal(title, category: _category);
-      if (!mounted) return;
-      _title.clear();
-      showZySnack(context, context.l10n.zyGoalCreated);
+      final result = await actions.createGoal(title, category: category);
+      if (!owns()) return;
+      setState(() {
+        _title.clear();
+        _createUnconfirmed = false;
+        _createNotice = l.zyGoalCreated;
+      });
+      // Wait for the receipt frame. If this page or Host left while the
+      // request finished, retaining the key is safer than losing the receipt.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!owns() || !TickerMode.valuesOf(context).enabled ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) return;
+      final acknowledged = await actions.acknowledgeGoalCreate(
+        host: host, title: title, category: category, goalId: result.id,
+      );
+      if (owns() && !acknowledged) {
+        setState(() => _createNotice = l.zyGoalCreatedReceiptRetained);
+      }
     } catch (error) {
-      if (!mounted) return;
-      showZySnack(context, context.l10n.zyActionFailed(zyActionErrorMessage(context, error)));
+      if (!owns()) return;
+      setState(() {
+        _createUnconfirmed = error is ZyLifeException && {
+          'zy/goal-create-unconfirmed', 'zy/goal-create-running', 'zy/goal-create-recovery',
+        }.contains(error.code);
+        _createNoticeError = true;
+        _createNotice = _createUnconfirmed
+            ? l.zyGoalCreateUnconfirmed
+            : l.zyActionFailed(zyActionErrorMessage(context, error));
+      });
     } finally {
-      if (mounted) setState(() => _creating = false);
+      if (owns()) setState(() => _creating = false);
     }
   }
 
@@ -201,8 +255,30 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
     final l = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    ref.listen(activeHostProvider, (previous, next) {
+      if (previous == null || previous == next || !mounted) return;
+      // Form and result are local to one Host. Preserve a draft rather than
+      // accidentally creating it in another host after a connection switch.
+      _drafts[previous] = (title: _title.text, category: _category);
+      final draft = _drafts[next];
+      setState(() {
+        ++_createEpoch;
+        _creating = false;
+        _title.text = draft?.title ?? '';
+        _category = draft?.category ?? 'other';
+        _titleError = null;
+        _createNotice = null;
+        _createNoticeError = false;
+        _createUnconfirmed = false;
+      });
+    });
     final async = ref.watch(zyGoalsProvider);
-    final unavailable = async.hasError && !async.hasValue;
+    final catalog = ref.watch(zyLifeCatalogProvider);
+    // Manual creation is an independent native store write. A failed or
+    // slow list read is not a reason to hide the form once the Host has
+    // confirmed the service contract.
+    final canCreate = async.hasValue || (catalog.hasValue && !catalog.isLoading && !catalog.hasError);
+    final unavailable = async.hasError && !canCreate;
     final categories = [
       ('study', l.homeGoalCatStudy, 'home-goal-cat-study'),
       ('work', l.homeGoalCatWork, 'home-goal-cat-work'),
@@ -223,7 +299,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            if (async.isLoading && !async.hasValue)
+            if (!canCreate && async.isLoading)
               const GrowthSkeleton(tab: 'goals')
             else if (unavailable)
               GrowthUnavailable(
@@ -240,11 +316,21 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
               TextField(
                 key: const ValueKey('home-goals-title'),
                 controller: _title,
+                focusNode: _titleFocus,
                 enabled: !_creating,
+                onChanged: (_) {
+                  if (_titleError == null && _createNotice == null && !_createUnconfirmed) return;
+                  setState(() {
+                    _titleError = null;
+                    _createNotice = null;
+                    _createUnconfirmed = false;
+                  });
+                },
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _createGoal(),
                 decoration: InputDecoration(
                   hintText: l.zyGoalTitleHint,
+                  errorText: _titleError,
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   border: OutlineInputBorder(
@@ -267,7 +353,13 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
                       key: ValueKey(key),
                       label: Text(label),
                       selected: _category == value,
-                      onSelected: _creating ? null : (_) => setState(() => _category = value),
+                      onSelected: _creating ? null : (_) => setState(() {
+                        if (_category != value) {
+                          _category = value;
+                          _createNotice = null;
+                          _createUnconfirmed = false;
+                        }
+                      }),
                     ),
                 ],
               ),
@@ -280,11 +372,45 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
                   icon: _creating
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(AppIcons.goal, size: 17),
-                  label: Text(l.zyGoalAdd),
+                  label: Text(_creating ? l.zyGoalCreating : (_createUnconfirmed ? l.zyGoalRetryCreate : l.zyGoalAdd)),
                 ),
               ),
+              if (_createNotice != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Row(
+                      key: const ValueKey('home-goals-create-receipt'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          _createNoticeError ? Icons.info_outline : Icons.check_circle_outline,
+                          size: 18,
+                          color: _createNoticeError ? theme.colorScheme.error : colors.success,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            _createNotice!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: _createNoticeError ? theme.colorScheme.error : colors.success,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               const SizedBox(height: 18),
-              ZyLifeListBody<ZyGoal>(
+              if (async.isLoading && !async.hasValue)
+                const GrowthSkeleton(tab: 'goals', goalForm: false)
+              else if (_createUnconfirmed && async.value?.items.isEmpty == true)
+                // The previously empty snapshot cannot establish that an
+                // unsettled write created nothing. The receipt above owns
+                // the state until it has been confirmed.
+                const SizedBox.shrink()
+              else ZyLifeListBody<ZyGoal>(
                 async: async,
                 onRetry: _retry,
                 loadingKey: const ValueKey('zy-goals-loading'),

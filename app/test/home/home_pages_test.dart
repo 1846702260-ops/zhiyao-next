@@ -370,9 +370,17 @@ void main() {
 
     testWidgets('创建目标读取标题与分类，空态与无宿主状态正确', (tester) async {
       final host = _host = await FakeZyHost.inMemory();
+      host.growthModelAvailable = false; // Manual creation is not exploration.
       await _pumpPage(tester, const GoalsPage(), host: host);
       expect(find.text('还没有目标'), findsOneWidget);
       expect(find.textContaining('创建第一个目标'), findsOneWidget);
+      await _tapKey(tester, 'home-goals-create');
+      expect(find.text('请输入目标标题'), findsOneWidget);
+      expect(host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/goals')), isEmpty);
+      await tester.enterText(find.byKey(const ValueKey('home-goals-title')), 'a' * 141);
+      await _tapKey(tester, 'home-goals-create');
+      expect(find.text('目标标题不能超过 140 个字符'), findsOneWidget);
+      expect(host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/goals')), isEmpty);
 
       await tester.enterText(find.byKey(const ValueKey('home-goals-title')), '每周跑步三次');
       await _tapKey(tester, 'home-goal-cat-study');
@@ -381,6 +389,8 @@ void main() {
       expect(create.body?['title'], '每周跑步三次');
       expect(create.body?['category'], 'study');
       expect(host.goals.single['title'], '每周跑步三次');
+      expect(host.calls.where((c) => c.method == 'GET' && c.path.endsWith('/goals/${host.goals.single['id']}')), hasLength(1));
+      expect(host.calls.where((c) => c.method == 'POST'), hasLength(1));
       expect(find.text('每周跑步三次'), findsOneWidget);
       expect(find.text('已创建目标'), findsOneWidget);
       expect(find.text('计划中'), findsOneWidget);
@@ -391,6 +401,112 @@ void main() {
       await _settle(tester);
       expect(find.text('未连接宿主'), findsOneWidget);
       expect(find.byKey(const ValueKey('zy-goals-empty')), findsNothing);
+    });
+
+    testWidgets('提交点击重复时只有一次真实请求，成功须读回并看见列表', (tester) async {
+      final host = _host = await FakeZyHost.inMemory();
+      host.goalCreateDelay = const Duration(seconds: 2);
+      await _pumpPage(tester, const GoalsPage(), host: host);
+      final title = find.byKey(const ValueKey('home-goals-title'));
+      final create = find.byKey(const ValueKey('home-goals-create'));
+      await tester.enterText(title, '合成目标：确认回执');
+      await tester.tap(create);
+      await tester.pump();
+      expect(find.text('正在创建并确认…'), findsOneWidget);
+      expect(tester.widget<FilledButton>(create).onPressed, isNull);
+      await tester.tap(create);
+      await tester.pump(const Duration(seconds: 3));
+      await _settle(tester);
+      expect(host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/goals')), hasLength(1));
+      expect(host.goals, hasLength(1));
+      expect(host.calls.where((c) => c.method == 'GET' && c.path.endsWith('/goals/${host.goals.single['id']}')), hasLength(1));
+      expect(find.text('已创建目标'), findsOneWidget);
+      expect(find.text('合成目标：确认回执'), findsOneWidget);
+    });
+
+    testWidgets('丢失POST回执、App重建后复用原requestId，确认后允许新同名目标', (tester) async {
+      final host = _host = await FakeZyHost.inMemory();
+      host.goalDropFirstCreateResponse = true;
+      await _pumpPage(tester, const GoalsPage(), host: host);
+      final title = find.byKey(const ValueKey('home-goals-title'));
+      await tester.enterText(title, '合成目标：原请求');
+      await _tapKey(tester, 'home-goals-create');
+      expect(host.goals, hasLength(1));
+      expect(find.text('重试确认'), findsOneWidget);
+      expect(find.text('暂未确认是否成功。重试会核对原请求，不会重复创建。'), findsOneWidget);
+      expect(find.text('已创建目标'), findsNothing);
+      final firstId = host.calls.lastWhere((c) => c.method == 'POST' && c.path.endsWith('/goals')).body!['requestId'];
+      final prefs = await SharedPreferences.getInstance();
+      final intentKey = prefs.getKeys().singleWhere((k) => k.startsWith('zy.goal.create.v1.'));
+      expect(intentKey, isNot(contains('合成目标')));
+      expect(prefs.getString(intentKey), isNot(contains('合成目标')));
+      // Remount the page/provider tree, not a new storage. This models a
+      // client restart with the retained request ID and the same Host.
+      await _pumpPage(tester, const GoalsPage(), host: host);
+      await tester.enterText(title, '合成目标：原请求');
+      await _tapKey(tester, 'home-goals-create');
+      final posts = host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/goals')).toList();
+      expect(posts, hasLength(2));
+      expect(posts.last.body!['requestId'], firstId);
+      expect(host.goals, hasLength(1));
+      expect(find.text('已创建目标'), findsOneWidget);
+      expect(prefs.getKeys().where((k) => k.startsWith('zy.goal.create.v1.')), isEmpty);
+      await tester.enterText(title, '合成目标：原请求');
+      await _tapKey(tester, 'home-goals-create');
+      expect(host.goals, hasLength(2)); // deliberate same-name new create
+      expect(host.calls.lastWhere((c) => c.method == 'POST' && c.path.endsWith('/goals')).body!['requestId'], isNot(firstId));
+    });
+
+    testWidgets('POST已有实际ID但GET暂失败时不假称成功，再次核对只读', (tester) async {
+      final host = _host = await FakeZyHost.inMemory();
+      host.goalDropFirstReadResponse = true;
+      await _pumpPage(tester, const GoalsPage(), host: host);
+      await tester.enterText(find.byKey(const ValueKey('home-goals-title')), '合成目标：读回失败');
+      await _tapKey(tester, 'home-goals-create');
+      expect(host.goals, hasLength(1));
+      expect(find.text('重试确认'), findsOneWidget);
+      expect(find.text('已创建目标'), findsNothing);
+      await _tapKey(tester, 'home-goals-create');
+      expect(host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/goals')), hasLength(1));
+      expect(host.calls.where((c) => c.method == 'GET' && c.path.endsWith('/goals/${host.goals.single['id']}')), hasLength(2));
+      expect(host.goals, hasLength(1));
+      expect(find.text('已创建目标'), findsOneWidget);
+      expect(find.text('合成目标：读回失败'), findsOneWidget);
+    });
+
+    testWidgets('目标列表暂不可读仍可手动创建并独立读回', (tester) async {
+      final host = _host = await FakeZyHost.inMemory();
+      host.goalsListErrorStatus = 503;
+      host.growthModelAvailable = false;
+      await _pumpPage(tester, const GoalsPage(), host: host);
+      expect(find.textContaining('示例目标列表暂不可读取'), findsOneWidget);
+      final title = find.byKey(const ValueKey('home-goals-title'));
+      expect(title, findsOneWidget);
+      await tester.enterText(title, '合成目标：列表暂不可读');
+      await _tapKey(tester, 'home-goals-create');
+      expect(host.goals, hasLength(1));
+      expect(find.text('已创建目标'), findsOneWidget);
+      expect(host.calls.where((c) => c.method == 'GET' && c.path.endsWith('/goals/${host.goals.single['id']}')), hasLength(1));
+      expect(find.textContaining('示例目标列表暂不可读取'), findsOneWidget);
+      host.goalsListErrorStatus = null;
+      await _tapKey(tester, 'home-goals-refresh');
+      expect(find.text('合成目标：列表暂不可读'), findsOneWidget);
+    });
+
+    testWidgets('宿主拒绝明确展示并保留标题，允许修正', (tester) async {
+      final host = _host = await FakeZyHost.inMemory();
+      host.goalCreateErrorStatus = 400;
+      await _pumpPage(tester, const GoalsPage(), host: host);
+      final title = find.byKey(const ValueKey('home-goals-title'));
+      await tester.enterText(title, '合成目标：宿主拒绝');
+      await _tapKey(tester, 'home-goals-create');
+      expect(find.textContaining('示例宿主拒绝创建'), findsOneWidget);
+      expect(tester.widget<TextField>(title).controller!.text, '合成目标：宿主拒绝');
+      expect(host.goals, isEmpty);
+      host.goalCreateErrorStatus = null;
+      await _tapKey(tester, 'home-goals-create');
+      expect(host.goals, hasLength(1));
+      expect(find.text('已创建目标'), findsOneWidget);
     });
 
     testWidgets('目标自主推进：展示状态，开启/暂停/恢复/撤回走宿主策略接口并更新界面', (tester) async {

@@ -14440,6 +14440,26 @@ class L10nEn extends L10n {
   String get zyGoalCreated => 'Goal created';
 
   @override
+  String get zyGoalTitleRequired => 'Enter a goal title';
+
+  @override
+  String get zyGoalTitleTooLong => 'Keep the goal title within 140 characters';
+
+  @override
+  String get zyGoalCreating => 'Creating and verifying…';
+
+  @override
+  String get zyGoalRetryCreate => 'Retry verification';
+
+  @override
+  String get zyGoalCreateUnconfirmed =>
+      'Creation not yet confirmed. Retry checks the original request without creating a duplicate.';
+
+  @override
+  String get zyGoalCreatedReceiptRetained =>
+      'Goal created. Another identical submission will check this receipt first.';
+
+  @override
   String get zyGoalStagePlanned => 'Planned';
 
   @override

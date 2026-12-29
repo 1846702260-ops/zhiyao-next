@@ -980,6 +980,14 @@ class ZyLifeApi {
     return goal;
   }
 
+  /// Read the actual newly created goal, not a phone-side placeholder.
+  Future<ZyGoal> getGoal(String goalId) async {
+    final data = await _request('GET', '/goals/${Uri.encodeComponent(goalId)}');
+    final goal = ZyGoal.tryParse(data['goal']);
+    if (goal == null || goal.id != goalId) throw const FormatException('zy-life: invalid goal receipt');
+    return goal;
+  }
+
   Future<ZyGoal> goalAction(String goalId, String action) async {
     final payload = action == 'complete' ? const {'actor': 'owner'} : const <String, Object?>{};
     final data = await _request('POST', '/goals/${Uri.encodeComponent(goalId)}/$action', body: payload);

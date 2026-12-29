@@ -12,6 +12,9 @@ import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/session_attention_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/state/shell_skin_state.dart';
+import 'package:dsh_app/ui/common/status_dot.dart';
+import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/state/visit_days_state.dart';
 import 'package:dsh_app/state/work_session_source_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
@@ -92,15 +95,23 @@ Future<void> capture(WidgetTester t, String filename) async {
   });
 }
 
-Future<ProviderContainer> mount(WidgetTester t, Brightness brightness) async {
+Future<ProviderContainer> mount(
+  WidgetTester t, Brightness brightness, {
+  Size physical = _physical,
+  double dpr = _dpr,
+  double top = 59,
+  double bottom = 34,
+  ShellSkin skin = ShellSkin.classic,
+}) async {
   SharedPreferences.setMockInitialValues({
+    'appearance.shell_skin': skin.name,
     'work.origin.v1.${workSessionHostKey(HostRef.local)}':
         '{"s1":{"source":"owner"},"s2":{"source":"zhiyao","chatSessionId":"permanent","taskId":"fixture-task"}}',
   });
-  t.view.devicePixelRatio = _dpr;
-  t.view.physicalSize = _physical;
-  t.view.padding = FakeViewPadding(top: 59 * _dpr, bottom: 34 * _dpr);
-  t.view.viewPadding = FakeViewPadding(top: 59 * _dpr, bottom: 34 * _dpr);
+  t.view.devicePixelRatio = dpr;
+  t.view.physicalSize = physical;
+  t.view.padding = FakeViewPadding(top: top * dpr, bottom: bottom * dpr);
+  t.view.viewPadding = FakeViewPadding(top: top * dpr, bottom: bottom * dpr);
   addTearDown(t.view.reset);
   final sessions = sampleSessions().take(3).toList();
   await t.pumpWidget(
@@ -149,18 +160,26 @@ void main() {
   for (final brightness in Brightness.values) {
     testWidgets('compact drawer geometry and screenshot ${brightness.name}', (t) async {
       final c = await mount(t, brightness);
+      final navCenter = t.getCenter(by('home-bottom-${HomeTab.companion.id}')).dy;
       final composerCenter = t.getCenter(by('companion-composer')).dy;
+      expect(navCenter, greaterThan(composerCenter));
       await openDrawer(t);
       final host = t.getRect(by('identity-host-switcher'));
       final more = t.getRect(find.byType(DrawerViewButton));
       final workspace = t.getRect(find.byType(WorkspaceSwitcher));
-      expect(host.height, greaterThanOrEqualTo(44));
+      expect(host.size, const Size(44, 44));
       expect(more.left - host.right, inInclusiveRange(0, 3));
       expect(workspace.right, lessThanOrEqualTo(host.left));
-      expect(t.getCenter(by('drawer-footer-controls')).dy, closeTo(composerCenter, 1.0));
-      expect(t.getCenter(by('identity-host-details')).dy, closeTo(composerCenter, 1.0));
-      expect(t.getCenter(find.byTooltip('新对话')).dy, closeTo(composerCenter, 1.0));
-      expect(t.getCenter(find.byTooltip('设置')).dy, closeTo(composerCenter, 1.0));
+      expect(t.widget<StatusDot>(by('drawer-host-connection')).tone, StatusTone.ok);
+      expect(find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').contains('小遥')), findsOneWidget);
+      expect(t.getCenter(by('drawer-footer-controls')).dy, closeTo(navCenter, 1.0));
+      expect(t.getCenter(by('identity-host-details')).dy, closeTo(navCenter, 1.0));
+      expect(t.getCenter(find.byTooltip('新对话')).dy, closeTo(navCenter, 1.0));
+      expect(t.getCenter(find.byTooltip('设置')).dy, closeTo(navCenter, 1.0));
+      final search = find.descendant(of: find.byType(SessionSearchBar), matching: find.byType(GlassSurface));
+      expect(t.getCenter(search).dy, closeTo(navCenter, 1.0));
+      debugPrint('drawer 945×2048 ${brightness.name} nav center=$navCenter row=${t.getCenter(by('drawer-footer-controls')).dy} prior composer=$composerCenter');
+
       expect(find.text('主聊天'), findsOneWidget);
       expect(by('session-s1'), findsOneWidget);
       expect(by('session-s2'), findsOneWidget);
@@ -203,6 +222,27 @@ void main() {
     });
   }
 
+  for (final (size, top, bottom, skin) in [
+    (const Size(320,568), 20.0, 0.0, ShellSkin.classic),
+    (const Size(390,844), 59.0, 34.0, ShellSkin.glass),
+    (const Size(430,932), 59.0, 34.0, ShellSkin.classic),
+    (const Size(430,932), 59.0, 34.0, ShellSkin.glass),
+  ]) {
+    testWidgets('footer follows five-tab centre ${size.width} ${skin.name}', (t) async {
+      await mount(t, Brightness.dark, physical: size*2, dpr: 2, top:top, bottom:bottom, skin:skin);
+      final nav = t.getCenter(by('home-bottom-${HomeTab.companion.id}')).dy;
+      await openDrawer(t);
+      final controls = t.getRect(by('drawer-footer-controls'));
+      expect(controls.center.dy, closeTo(nav, 1));
+      expect(t.getCenter(by('identity-host-details')).dy, closeTo(nav, 1));
+      expect(t.getCenter(find.byTooltip('设置')).dy, closeTo(nav, 1));
+      expect(controls.bottom, lessThanOrEqualTo(size.height - (bottom > 20 ? 20 : bottom)));
+      expect(t.takeException(), isNull);
+      debugPrint('drawer ${size.width}×${size.height} ${skin.name}: nav=$nav row=${controls.center.dy} bottom=${size.height-controls.bottom}');
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pump(const Duration(seconds: 31));
+    });
+  }
   testWidgets('entire footer shifts together over keyboard; search route and close work', (t) async {
     final c = await mount(t, Brightness.light);
     await openDrawer(t);

@@ -21,12 +21,15 @@ import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/ui/web/local_web_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'golden_harness.dart';
 
 const _key = 'sk-4c1f0e7b9a2d4e6f8a1b3c5d7e9fa3f9';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   goldenBoth('welcome', () => WelcomePage(onStart: () {}));
 
   goldenBoth(
