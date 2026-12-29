@@ -184,6 +184,8 @@ void main() {
             final now=(await api.get(taskId)).browser;
             expect(now.id,browserId);expect(now.readOnly,isTrue);expect(now.frameAcked,isTrue);
             expect(find.byKey(const ValueKey('browser-take-or-give')),findsNothing);
+            expect(find.text('知遥正在使用浏览器'),findsNothing);
+            expect(find.text('已结束 · 暂时可观看'),findsWidgets);
           }
           await readyRetained();
           await screenshot(t,capture,'b29-completed-retained-view');
