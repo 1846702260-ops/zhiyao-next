@@ -269,7 +269,7 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
                   Expanded(child: Text(ht('活动详情', 'Activity detail'), style: Theme.of(context).textTheme.titleLarge)),
                   IconButton(
                     key: const ValueKey('pet-hub-activity-close'),
-                    onPressed: () => Navigator.maybePop(context),
+                    onPressed: () => Navigator.pop(context),
                     icon: const Icon(Icons.close),
                     tooltip: ht('关闭', 'Close'),
                   ),

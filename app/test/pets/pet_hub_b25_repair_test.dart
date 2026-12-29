@@ -364,8 +364,11 @@ void main() {
       expect(fixture.bindingPosts.length, 1);
       expect(find.byKey(const ValueKey('pet-hub-activity-detail')), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('pet-hub-activity-close')));
-      await t.pump(const Duration(milliseconds: 450));
-      expect(find.byKey(const ValueKey('pet-hub-activity-detail')), findsNothing);
+      await waitUntil(
+        t,
+        () => find.byKey(const ValueKey('pet-hub-activity-detail')).evaluate().isEmpty,
+        label: 'closed activity sheet',
+      );
       await tab(t, 1);
       await waitUntil(t, () => find.byKey(const ValueKey('approval-history-work-1-10')).evaluate().isNotEmpty);
       expect(find.textContaining('已允许本次'), findsOneWidget);
