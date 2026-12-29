@@ -1358,8 +1358,8 @@ class _ComputerState extends HubHostState<HubComputerTab>
   }
 
   String modeLabel(BrowserState b) => switch (b.mode) {
-    'mobile' => ht('手机模式', 'Mobile'),
-    'desktop' => ht('电脑模式', 'Desktop'),
+    'mobile' => b.ownerMode == 'auto' ? ht('自动 · 手机', 'Auto · Mobile') : ht('手机模式', 'Mobile'),
+    'desktop' => b.ownerMode == 'auto' ? ht('自动 · 电脑', 'Auto · Desktop') : ht('电脑模式', 'Desktop'),
     _ => ht('模式待确认', 'Mode unverified'),
   };
   String statusLabel(BrowserState b) => AppLocale.isEnglish
