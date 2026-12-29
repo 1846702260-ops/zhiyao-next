@@ -95,7 +95,7 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
   Future<void> change(HubMap entry, {required bool forget}) async {
     if (saving || loading || !dataCurrent) return;
     final g = generation, id = hubString(entry['id']), version = entry['version'];
-    String? text;
+    String? text, chosenCategory;
     if (id == null || !validHubRevision(version)) return;
     if (forget) {
       final yes = await confirmIdentity(
@@ -108,6 +108,13 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
         action: ht('确认遗忘', 'Confirm forget'),
       );
       if (!yes) return;
+    } else if (entry['category'] == 'uncategorized') {
+      chosenCategory = await showDialog<String>(context: context, builder: (c) => SimpleDialog(
+        title: Text(ht('明确这条记忆的类别', 'Select this memory category')),
+        children: [Padding(padding: const EdgeInsets.all(16), child: SelectableText(entry['text'] as String)),
+          for (final kind in memoryCategories.skip(1)) SimpleDialogOption(onPressed: () => Navigator.pop(c, kind), child: Text(memoryCategoryLabel(kind)))]));
+      if (chosenCategory == null) return;
+      text = entry['text'] as String;
     } else {
       var draft = entry['text'] as String;
       text = await showDialog<String>(
@@ -152,6 +159,7 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
         'confirm': true,
         if (widget.durable) 'view': 'durable',
         if (!forget) 'text': text,
+        if (chosenCategory != null) 'category': chosenCategory,
       };
       final receipt = await identity.memoryAction(body);
       if (!current(g)) return;
@@ -220,7 +228,7 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
                 const SizedBox(height: 8), SelectableText(entry['text'] as String),
                 const SizedBox(height: 12), Text(sourceLabel(entry)),
                 Text(ht('当前版本：${entry['version']}', 'Current version: ${entry['version']}')),
-                if (entry['category'] != 'uncategorized') OutlinedButton(onPressed: () => Navigator.pop(c, 'edit'), child: Text(ht('编辑', 'Edit'))),
+                OutlinedButton(onPressed: () => Navigator.pop(c, 'edit'), child: Text(entry['category']=='uncategorized' ? ht('确认分类', 'Classify') : ht('编辑', 'Edit'))),
                 TextButton(onPressed: () => Navigator.pop(c, 'forget'), child: Text(ht('永久遗忘', 'Forget permanently'))),
               ]));
           })));

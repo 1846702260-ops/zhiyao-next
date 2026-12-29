@@ -57,8 +57,14 @@ export async function ownerIdentityRoute({path,url,req,res,isOwner,profile,owner
        typeof input.expectedVersion!=='string'||!/^[a-f0-9]{16}$/.test(input.expectedVersion)||input.confirm!==true)
       return send(res,400,error('invalid-memory-edit','需指定原生条目、版本并确认'));
     if(input.view!==undefined&&input.view!=='durable')return send(res,400,error('invalid-memory-edit','无效的记忆视图'));
-    if(input.view==='durable'&&input.action==='entry.forget'&&typeof memory.forgetExact!=='function')return send(res,503,error('native-memory-unavailable','精确遗忘未就绪'));
-    const out=await (input.view==='durable'&&input.action==='entry.forget'?memory.forgetExact(input):memory.edit(input));
+    if(input.view==='durable'){
+      const current=await memory.list({view:'durable',detailId:input.id});
+      if(current?.view!=='durable')return send(res,503,error('native-memory-unavailable','耐久记忆服务未就绪'));
+      if(!current.detail)return send(res,404,error('not-found','无此主人长期记忆'));
+      if(current.detail.version!==input.expectedVersion)return send(res,409,error('version-conflict','记忆版本已变化'));
+      if(typeof (input.action==='entry.forget'?memory.forgetExact:memory.editDurable)!=='function')return send(res,503,error('native-memory-unavailable','精确记忆管理未就绪'));
+    }
+    const out=await (input.view==='durable'?(input.action==='entry.forget'?memory.forgetExact(input):memory.editDurable(input)):memory.edit(input));
     if(!out?.ok||!out.verified)return send(res,statusFor[out?.kind]??409,error(out?.kind??'unverified',out?.message??'记忆操作尚未回读确认'));
     return send(res,200,{v:1,ok:true,...(input.action==='entry.forget'?{deletedId:out.id}:{entry:out.entry,replacedId:input.id}),verified:true});
   }catch(e){

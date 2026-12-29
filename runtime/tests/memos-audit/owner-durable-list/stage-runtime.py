@@ -31,11 +31,11 @@ with tempfile.TemporaryDirectory(prefix='.memos-durable-stage-',dir=out.parent) 
   if dest.exists() or dest.is_symlink():raise SystemExit('unexpected file '+target)
   dest.write_bytes((HERE/source).read_bytes())
  change(stage,'dist/core/pipeline/memory-core.js',[
-  ('import { importMemoryBundle } from "./bundle-import.js";', 'import { listOwnerDurable } from "./owner-durable-list.js";\nimport { importMemoryBundle } from "./bundle-import.js";'),
-  ('listOwnerSelected:(namespace,input)=>{ensureLive();return listOwnerSelected(handle,namespace,input);},','listOwnerSelected:(namespace,input)=>{ensureLive();return listOwnerSelected(handle,namespace,input);},\n        listOwnerDurable:(namespace,input)=>{ensureLive();return listOwnerDurable(handle,namespace,input);},')])
+  ('import { importMemoryBundle } from "./bundle-import.js";', 'import { listOwnerDurable, editOwnerDurable } from "./owner-durable-list.js";\nimport { importMemoryBundle } from "./bundle-import.js";'),
+  ('listOwnerSelected:(namespace,input)=>{ensureLive();return listOwnerSelected(handle,namespace,input);},','listOwnerSelected:(namespace,input)=>{ensureLive();return listOwnerSelected(handle,namespace,input);},\n        listOwnerDurable:(namespace,input)=>{ensureLive();return listOwnerDurable(handle,namespace,input);},\n        editOwnerDurable:(namespace,input,signal)=>{ensureLive();return editOwnerDurable(handle,namespace,input,signal);},')])
  change(stage,'dist/adapters/deepseek-harness/index.js',[
   ('import { registerOwnerMemoryTool } from "./owner-memory.js";','import { registerOwnerMemoryTool } from "./owner-memory.js";\nimport { registerOwnerMemoryListTool } from "./owner-durable-tool.js";'),
-  ('list:input=>core.listOwnerSelected(curatedNamespace,input),','list:input=>input?.view==="durable"?core.listOwnerDurable(curatedNamespace,input):core.listOwnerSelected(curatedNamespace,input),'),
+  ('list:input=>core.listOwnerSelected(curatedNamespace,input),','list:input=>input?.view==="durable"?core.listOwnerDurable(curatedNamespace,input):core.listOwnerSelected(curatedNamespace,input),\n            editDurable:(input,signal)=>core.editOwnerDurable(curatedNamespace,input,signal),'),
   ('if(config.captureEnabled)registrations.push(registerOwnerMemoryTool(ctx,{bridge,core}));','if(config.captureEnabled)registrations.push(registerOwnerMemoryTool(ctx,{bridge,core}));\n            registrations.push(registerOwnerMemoryListTool(ctx,{bridge,core}));')])
  change(stage,'dist/adapters/deepseek-harness/bridge.js',[
   ('"memos_manage_owner_memory","memos_search","memos_get","memos_timeline","memos_environment"','"memos_manage_owner_memory","memos_list_owner_memory","memos_search","memos_get","memos_timeline","memos_environment"')])

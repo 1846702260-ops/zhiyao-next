@@ -120,38 +120,6 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
     return ht('操作结果未知，已停止。请刷新真实记录。', 'Outcome unknown. Refresh actual records.');
   }
 
-  Future<void> changeMemory(HubMap entry, {required bool delete, String? newSummary}) async {
-    final g = generation, id = hubString(entry['id']), version = hubString(entry['version']);
-    if (!current(g) || changing || id == null || version == null) return;
-    setState(() => changing = true);
-    try {
-      final readback = await api.memoryAction({
-        'action': delete ? 'memory.delete' : 'memory.update',
-        'requestId': hubRequestId(),
-        'id': id,
-        'expectedVersion': version,
-        if (delete) 'confirm': true else 'patch': {'summary': newSummary},
-      });
-      if (!current(g)) return;
-      if (delete) {
-        if (readback['deleted'] != true || readback['id'] != id || hubMap(readback['readback'])['status'] != 404) {
-          throw const PetHubActionError('delete-not-verified');
-        }
-        notice(ht('MemOS 已确认删除此记忆。', 'MemOS verified deletion.'));
-      } else {
-        if (hubMap(readback['entry'])['id'] != id) throw const PetHubActionError('entry-mismatch');
-        notice(ht('MemOS 已确认保存修改。', 'MemOS verified the update.'));
-      }
-    } catch (e) {
-      if (current(g)) notice(actionMessage(e));
-    } finally {
-      if (mounted) {
-        setState(() => changing = false);
-        await refresh();
-      }
-    }
-  }
-
   Future<void> detail(HubMap row) async {
     final g = generation, id = hubString(row['id']);
     if (!current(g) || id == null || changing) return;
@@ -162,7 +130,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
       notice(ht('无法读取这条记忆的最新版本，请刷新。', 'Cannot read latest memory version. Refresh.'));
       return;
     }
-    final choice = await showModalBottomSheet<String>(
+    await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
@@ -207,70 +175,6 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
         ),
       ),
     );
-    if (!mounted || !current(g) || choice == null) return;
-    if (choice == 'edit') {
-      final previous = hubString(entry['summary']) ?? '';
-      // Public REST supplies at most 400 characters. A truncated preview
-      // cannot silently become the whole saved summary.
-      final truncated = previous.endsWith('…') || previous.length >= 400;
-      var replacement = truncated ? '' : previous;
-      final result = await showDialog<String>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(ht('以新摘要替换旧摘要', 'Replace summary')),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (truncated)
-                Text(
-                  ht('原摘要可能已截断。请填写完整的新摘要；不会以截断预览覆盖原文。', 'Old preview may be truncated. Enter a complete new summary.'),
-                ),
-              TextFormField(
-                initialValue: replacement,
-                onChanged: (value) => replacement = value,
-                maxLength: 4000,
-                maxLines: 4,
-                minLines: 2,
-                decoration: InputDecoration(labelText: ht('新摘要', 'New summary')),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c), child: Text(ht('取消', 'Cancel'))),
-            FilledButton(
-              onPressed: () {
-                final text = replacement.trim();
-                if (text.isNotEmpty) Navigator.pop(c, text);
-              },
-              child: Text(ht('保存修改', 'Save')),
-            ),
-          ],
-        ),
-      );
-      if (result != null && current(g)) await changeMemory(entry, delete: false, newSummary: result);
-    } else if (choice == 'delete') {
-      final confirm = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(ht('永久删除此长期记忆？', 'Permanently delete this memory?')),
-          content: Text(
-            ht(
-              '仅删除选中的 MemOS 记忆条目。原始会话保留，此操作不可直接撤销。',
-              'Deletes only this MemOS entry, not the original conversation. Cannot directly undo.',
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(ht('取消', 'Cancel'))),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error),
-              child: Text(ht('确认删除', 'Delete')),
-            ),
-          ],
-        ),
-      );
-      if (confirm == true && current(g)) await changeMemory(entry, delete: true);
-    }
   }
 
   Future<void> editLearning(HubMap learning) async {

@@ -2,7 +2,7 @@
 // no shadow database. Reuse the native owner-pinned keyset repository query.
 import { createHash } from 'node:crypto';
 import { ownerFromNamespace } from '../runtime/namespace.js';
-import { ownerMemoryVersion } from './owner-memory.js';
+import { ownerMemoryVersion, editOwnerSelected } from './owner-memory.js';
 const fail=(code)=>Object.assign(Error(code),{status:400,code});
 const canonical=v=>String(v).normalize('NFKC').toLocaleLowerCase('und');
 const sha=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -56,4 +56,31 @@ export function listOwnerDurable(handle,namespace,input={}){
   }
   return {view:'durable',source:'native-memos',entries,nextCursor:more&&last?Buffer.from(JSON.stringify({...last,stamp})).toString('base64url'):null,
     updatedAt:entries[0]?.updatedAt??null,markdown:'',scanComplete:!more};
+}
+
+// A formerly unclassified native row may be corrected only when the owner
+// explicitly chooses a category. Never infer it from text. The direct native
+// correction path preserves its version/reference/tombstone transaction.
+export async function editOwnerDurable(handle,namespace,input,signal){
+  const row=handle.repos.traces.getById(input.id),owner=ownerFromNamespace(namespace),old=durableOwnerEntry(row,owner);
+  const failure=(kind,message)=>({ok:false,kind,message});
+  if(!old)return failure('not-found','无此主人长期记忆。');
+  if(old.version!==input.expectedVersion)return failure('version-conflict','记忆已变化。');
+  if(input.confirm!==true)return failure('confirmation-required','需要主人确认。');
+  if(old.category!=='uncategorized')return editOwnerSelected(handle,namespace,input,signal);
+  if(input.action!=='entry.update'||!['fact','preference','commitment'].includes(input.category)||input.text!==old.text)
+    return failure('invalid-text','请先为原文明确选择类别；分类后可单独更正文本。');
+  // Classification changes only tags of the exact immutable evidence, not
+  // its source or text. Native transaction/CAS prevents an old operation
+  // changing a different row. Later content changes use ordinary correction.
+  let committed=false;
+  handle.db.tx(()=>{
+    const current=handle.repos.traces.getById(input.id),live=durableOwnerEntry(current,owner);
+    if(!live||live.version!==input.expectedVersion||live.category!=='uncategorized'||live.text!==input.text)return;
+    handle.repos.traces.updateBody(current.id,{tags:[...(current.tags??[]).filter(t=>!t.startsWith('zy:kind:')),`zy:kind:${input.category}`]});
+    committed=true;
+  });
+  const entry=durableOwnerEntry(handle.repos.traces.getById(input.id),owner);
+  return committed&&entry&&entry.text===input.text&&entry.category===input.category&&entry.version!==old.version
+    ?{ok:true,verified:true,id:entry.id,entry,kind:'classified'}:failure('readback-unconfirmed','分类回读未确认。');
 }
