@@ -375,6 +375,7 @@ void main() {
       final chat=_Chat(_state(items:[human],pending:[PendingPrompt(requestId:'next',text:'合成请求',time:at)]));
       final capture=GlobalKey();
       final container=await _open(tester,peer,chat,small:false,capture:capture,withPet:true);
+      await container.read(petPrefsProvider.notifier).setSize(PetSize.custom);
       await container.read(petPrefsProvider.notifier).setCustomHeight(54);
       await tester.pump();
       tester.view.devicePixelRatio=view.$2;
