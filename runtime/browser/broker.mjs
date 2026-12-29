@@ -1,4 +1,5 @@
-import {publicTarget} from './network.mjs';
+import {Presentation} from './presentation.mjs';
+import {publicTarget,safeNavigation} from './network.mjs';
 import {fork} from 'node:child_process';
 import {randomUUID,createHash} from 'node:crypto';
 import {EventEmitter,once} from 'node:events';
@@ -27,16 +28,27 @@ export class Broker extends EventEmitter{
     const {hostId,ownerId,profileId}=config;
     this.scope={taskId,chatSessionId:chat?.sessionId??null,workSessionId:work?.sessionId??null,hostId,ownerId,profileId,manual:row.manualBrowser===true,requestedMode:plan.browserMode??'auto',
       browserId:plan.browserId,urls:plan.urls,origin:new URL(plan.urls[0]).origin};
-    this.view={...row.browser};
+    this.presentation=new Presentation(this.scope.manual?'show':plan.presentationIntent);
+    this.wireSeq=row.browser.seq??0;
+    this.view={...row.browser,presentation:this.presentation.snapshot()};
     this.publish=publish;
     this.config=config;
     this.pending=new Map();
   }
   update(state){
-    if(ended(this.view.state)||state.seq<=this.view.seq)return;
-    this.view=state;
-    this.publish(state);
-    this.emit('change',state);
+    if(ended(this.view.state)||state.seq<=this.wireSeq)return;
+    if(state.controlEpoch!==this.view.controlEpoch)this.presentation.epochChanged();
+    if(ended(state.state))this.presentation.end();
+    this.wireSeq=state.seq;
+    this.view={...state,seq:this.view.seq+1,presentation:this.presentation.snapshot()};
+    this.publish(this.view);
+    this.emit('change',this.view);
+  }
+  displayChanged(){
+    if(ended(this.view.state))return;
+    this.view={...this.view,seq:this.view.seq+1,updatedAt:Date.now(),presentation:this.presentation.snapshot()};
+    this.publish(this.view);this.emit('change',this.view);
+    this.refreshRetention?.();
   }
   async start(){
     checkIsolation(this.config);
@@ -81,6 +93,7 @@ export class Broker extends EventEmitter{
     if(ended(this.view.state)||signal.aborted)throw Error('stopped');
   }
   async act(args,signal,epoch){
+    if(this.viewTimer)throw Error('work_finished');
     if(this.busy)throw Error('busy');
     this.busy=true;
     try{
@@ -118,7 +131,7 @@ export function browserPolicyAllows(config, policy, urls) {
   return !!policy && policy.mode!=='off' && Array.isArray(urls) && urls.length>0 && urls.every(value=>{
     if(!URL.canParse(value))return false;
     const url=new URL(value);
-    if(url.username||url.password||url.hash||url.search)return false;
+    if(!safeNavigation(url))return false;
     if(url.origin!==new URL(urls[0]).origin)return false;
     if(policy.mode==='configured' || config.fixture)
       return config.allowedOrigins.includes(url.origin)&&(url.protocol==='https:'||config.fixture===url.origin);
@@ -136,10 +149,15 @@ export function manager(config){
   let active;
   let policy={mode:allowPublicWeb?'public':'configured',sites:[],revision:0};
   let ownerPolicyInitialized=false;
+  // Unwatched optional results may yield our single native browser slot to new
+  // work. Never evict an active owner socket, a requested presentation or an
+  // acknowledged/recently viewed result within its advertised retention.
+  const canYield=b=>!!b?.viewTimer&&b.view.state!=='human'&&!b.lease&&!b.view.handoffs&&b.presentation.intent!=='show'&&
+    b.presentation.firstFrameAt===null&&!b.presentation.views.size;
   return {
     get enabled(){return policy.mode!=='off';},
     scopeId:createHash('sha256').update(JSON.stringify([config.hostId,config.ownerId,config.profileId])).digest('hex'),
-    capacity(){return {active:active&&!ended(active.view.state)&&!active.viewTimer?1:0,max:1};},
+    capacity(){return {active:active&&!ended(active.view.state)&&!canYield(active)?1:0,max:1};},
     get revision(){return policy.revision;},
     setPolicy(next){
       // The first authenticated owner snapshot can be revision zero. It must
@@ -150,22 +168,41 @@ export function manager(config){
       ownerPolicyInitialized=true;
       policy={mode:next.mode,sites:[...next.sites],revision:next.revision};
       // end() publishes a terminal epoch synchronously, invalidating tickets and leases.
-      if(active)void this.close(active.scope.taskId,active.viewTimer?'completed':'stopped');
+      if(active)void this.close(active.scope.taskId,active.viewTimer?(active.presentation.verification==='verified'?'completed':'failed'):'stopped');
     },
+    canonicalUrl(value){try{return safeNavigation(new URL(value));}catch{return null;}},
     supports(urls){
       return browserPolicyAllows(config, policy, urls);
     },
     get:()=>active,
-    holdForView(id){
+    async finishForView(id,verification){
       const b=active;
-      if(!b || b.scope.taskId!==id || b.view.state!=='agent' || b.lease || b.viewTimer)return false;
-      // Retain only the read-only stream, never an input lease.
-      b.viewTimer=setTimeout(()=>this.close(id,'completed'),45000);
-      b.viewTimer.unref();
+      if(!b||b.scope.taskId!==id||ended(b.view.state))return false;
+      if(b.presentation.finishAt!==null)return true;
+      clearTimeout(b.timeout);
+      b.presentation.finish(verification);
+      const close=()=>this.close(id,b.presentation.verification==='verified'?'completed':'failed');
+      b.refreshRetention=()=>{
+        clearTimeout(b.viewTimer);
+        const ms=Math.max(0,b.presentation.deadline()-Date.now());
+        b.viewTimer=setTimeout(close,ms);b.viewTimer.unref();
+      };
+      b.refreshRetention();b.displayChanged();
+      if(b.view.state==='human'||b.view.state==='handing_over'){
+        b.lease=null;
+        try{await b.request('freeze',null,b.view.controlEpoch);}
+        catch{await this.close(id,'failed');}
+      }
       return true;
     },
+    // Compatibility when paired with the old bridge. New bridge supplies the real verdict.
+    holdForView(id){
+      if(!active||active.scope.taskId!==id||ended(active.view.state))return false;
+      void this.finishForView(id,'verified');return true;
+    },
     async open(row,publish){
-      if(active&&(active.viewTimer || ended(active.view.state)))await this.close(active.scope.taskId,'completed');
+      if((row.plan.browserRevision??0)!==policy.revision||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
+      if(active&&(ended(active.view.state)||canYield(active)))await this.close(active.scope.taskId,ended(active.view.state)?active.view.state:active.presentation.verification==='verified'?'completed':'failed');
       if((row.plan.browserRevision??0)!==policy.revision || active||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
       active=new Broker({...config,publicRead:!config.fixture&&policy.mode==='public'},row,publish);
       try{await active.start();return active;}

@@ -16,6 +16,7 @@ async function run({method,scope,epoch,args}){
   }
   if(method==='stop')return session?.stop(args);
   if(method==='act')return session.act(scope,epoch,args);
+  if(method==='freeze')return session.freeze(scope,epoch);
   if(method==='recover')return session.recover(scope,epoch);
   if(method==='take')return session.take(scope,epoch);
   if(method==='give')return session.give(scope,epoch,args);

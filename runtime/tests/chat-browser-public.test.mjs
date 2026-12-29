@@ -25,8 +25,9 @@ test('public browser policy allows ordinary public https sites and rejects priva
   assert.equal(allows(publicPolicy, ['https://www.python.org/a', 'https://www.python.org/b']), true);
   for (const bad of ['http://example.org/', 'https://127.0.0.1/', 'https://localhost/', 'https://sub.localhost/',
     'https://printer.local/', 'https://example.org:8443/', 'https://user:pass@example.org/',
-    'https://example.org/#fragment', 'https://example.org/search?q=python'])
+    'https://example.org/#token=private', 'https://example.org/search?token=private'])
     assert.equal(allows(publicPolicy, [bad]), false, bad);
+  for(const safe of ['https://example.org/#overview','https://example.org/search?q=python','https://example.org/article?page=2#contents'])assert.equal(allows(publicPolicy,[safe]),true);
   assert.equal(allows(publicPolicy, ['https://www.python.org/a', 'https://example.org/b']), false);
   assert.equal(allows({ mode: 'custom', sites: ['https://www.python.org'] }, ['https://www.python.org/downloads/']), true);
   assert.equal(allows({ mode: 'custom', sites: ['https://www.python.org'] }, ['https://example.org/']), false, 'custom mode uses only its own site list');
