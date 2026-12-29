@@ -63,7 +63,7 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
     final unreadIds = scope.readOnly ? const <String>{} : ref.watch(unreadSessionIdsProvider);
     final activity = <_Activity>{};
     if (!scope.readOnly) {
-      for (final session in visibleSessions!) {
+      for (final session in visibleSessions) {
         final id = session.sessionId;
         if (session.running) activity.add((DrawerFilter.running, id, null));
         if (requests[id] case final kind?) activity.add((DrawerFilter.pending, id, kind));

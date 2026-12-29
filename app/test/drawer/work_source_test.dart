@@ -36,7 +36,7 @@ SessionSummary _session(String id, String title, {bool running = false, String? 
   running: running,
   blank: false,
   agentAvailable: false,
-  projections: SessionProjections(1, {'title': title, if (hostSource != null) 'workSource': hostSource}),
+  projections: SessionProjections(1, {'title': title, 'workSource': ?hostSource}),
 );
 
 Future<ProviderContainer> _pump(
