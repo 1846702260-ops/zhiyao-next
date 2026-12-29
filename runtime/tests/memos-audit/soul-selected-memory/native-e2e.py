@@ -210,10 +210,12 @@ logging:
     check('repeat exact fact is idempotent, same native record','"kind":"already-remembered"' in tool_result(repeated) and len(managed())==1)
     stale=prompt('OWNER_CASE_STALE 请更正星空灰色，我长期喜欢珊瑚绿色。',sid)
     check('stale version rejects precise update, actual old row unchanged','version-conflict' in tool_result(stale) and get_trace(old['id']) is not None)
-    corrected=prompt('OWNER_CASE_CORRECT 请更正星空灰色，我长期喜欢珊瑚绿色。',sid)
+    prompt('OWNER_CASE_CONTEXT 先查我以前记的星空灰色偏好。',sid)
+    stop(host);start()
+    corrected=prompt('OWNER_CASE_FOLLOW_CORRECT 修改它，我长期喜欢珊瑚绿色。',sid)
     time.sleep(.4)
     print('correct result',tool_result(corrected)[-1000:],flush=True)
-    check('native model uses actual get result version and correction readback','"kind":"corrected"' in tool_result(corrected) and '"verified":true' in tool_result(corrected))
+    check('native multi-turn correction with no old reference in current words after restart','"kind":"corrected"' in tool_result(corrected) and '"verified":true' in tool_result(corrected))
     rows=managed();check('correction replaces old trace and index target, no old text in new trace',len(rows)==1 and rows[0]['summary']=='我长期喜欢珊瑚绿色' and '星空灰色' not in rows[0]['userText'] and get_trace(old['id']) is None)
     new=rows[0];write('target.json',json.dumps({'id':new['id']}))
     stop(host);start()
@@ -233,6 +235,7 @@ logging:
         return result['result'].get('value')
     confirm_path='/dsh-go/v1/zy/memory-forget-confirm'
     def approval_start():
+        prompt('OWNER_CASE_CONTEXT 我说的是珊瑚绿色这条偏好，先看看。',sid)
         jar=next(h.cookiejar for h in op.handlers if isinstance(h,urllib.request.HTTPCookieProcessor))
         cookie='; '.join(c.name+'='+c.value for c in jar)
         socket=ws_connect(base.replace('http:','ws:')+'/api/remote.mux',origin=base,additional_headers={'Cookie':cookie},proxy=None)
@@ -261,6 +264,16 @@ logging:
         result=future.result(timeout=30)
         socket.close();pool.shutdown()
         return result
+    duplicate={'id':'tr_ambiguity_fixture','ownerAgentKind':'deepseek-harness','ownerProfileId':'synthetic-helper-native','episodeId':'ep_ambiguity_fixture','sessionId':sid,'ts':int(time.time()*1000),'turnId':1,'userText':'另外一项珊瑚绿色偏好','summary':'另外一项珊瑚绿色偏好','agentText':'','tags':['zy:src:owner','zy:surface:chat','zy:scope:durable','zy:msg:synthetic-ambiguity','zy:managed:preference'],'priority':1,'value':.8}
+    imp=request(viewer+'/api/v1/import',{'version':1,'traces':[duplicate],'policies':[],'worldModels':[],'skills':[]},viewerOnly=True)
+    check('synthetic ambiguous owner memory fixture created',imp.get('imported')==1)
+    prompt('OWNER_CASE_CONTEXT 我说的是珊瑚绿色偏好。',sid)
+    ambiguous=prompt('OWNER_CASE_FORGET 这项偏好以后不用再作为参考。',sid)
+    check('ambiguous shared reference rejects without deletion','ambiguous-target' in tool_result(ambiguous) and get_trace(new['id']) is not None and get_trace(duplicate['id']) is not None)
+    all_entries=request(base+'/dsh-go/v1/zy/memory')['memory']['entries']
+    dup_entry=next(x for x in all_entries if x['id']==duplicate['id'])
+    cleanup=request(base+'/dsh-go/v1/zy/memory',{'action':'entry.forget','id':dup_entry['id'],'expectedVersion':dup_entry['version'],'confirm':True})
+    check('manual owner forget still preserves direct-confirm path',cleanup.get('verified') is True and get_trace(duplicate['id']) is None)
     legacy=approval_start()
     auto=approval_finish(legacy,'allowed-once')
     check('old native allow-once without interactive witness cannot delete','forget-not-approved' in tool_result(auto) and get_trace(new['id']) is not None)
