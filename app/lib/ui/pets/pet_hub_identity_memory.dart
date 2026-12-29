@@ -23,7 +23,11 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
   String category = 'all', currentQuery = '';
   final query = TextEditingController();
   @override
-  void dispose() { query.dispose(); super.dispose(); }
+  void dispose() {
+    query.dispose();
+    super.dispose();
+  }
+
   List<HubMap> entries = [];
   List<String> markdownPages = [];
   String? next, error;
@@ -41,7 +45,8 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
     final g = generation, ticket = ++serial;
     final requested = select ?? category, cursor = more ? next : null;
     final q = widget.durable ? (more ? currentQuery : query.text.trim()) : '';
-    final clear = !more && (!hasResult || requested != category || q != currentQuery || !identical(g, loadedGeneration));
+    final clear =
+        !more && (!hasResult || requested != category || q != currentQuery || !identical(g, loadedGeneration));
     setState(() {
       loading = true;
       error = null;
@@ -109,10 +114,17 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
       );
       if (!yes) return;
     } else if (entry['category'] == 'uncategorized') {
-      chosenCategory = await showDialog<String>(context: context, builder: (c) => SimpleDialog(
-        title: Text(ht('明确这条记忆的类别', 'Select this memory category')),
-        children: [Padding(padding: const EdgeInsets.all(16), child: SelectableText(entry['text'] as String)),
-          for (final kind in memoryCategories.skip(1)) SimpleDialogOption(onPressed: () => Navigator.pop(c, kind), child: Text(memoryCategoryLabel(kind)))]));
+      chosenCategory = await showDialog<String>(
+        context: context,
+        builder: (c) => SimpleDialog(
+          title: Text(ht('明确这条记忆的类别', 'Select this memory category')),
+          children: [
+            Padding(padding: const EdgeInsets.all(16), child: SelectableText(entry['text'] as String)),
+            for (final kind in memoryCategories.skip(1))
+              SimpleDialogOption(onPressed: () => Navigator.pop(c, kind), child: Text(memoryCategoryLabel(kind))),
+          ],
+        ),
+      );
       if (chosenCategory == null) return;
       text = entry['text'] as String;
     } else {
@@ -159,7 +171,7 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
         'confirm': true,
         if (widget.durable) 'view': 'durable',
         if (!forget) 'text': text,
-        if (chosenCategory != null) 'category': chosenCategory,
+        'category': ?chosenCategory,
       };
       final receipt = await identity.memoryAction(body);
       if (!current(g)) return;
@@ -214,27 +226,55 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
     try {
       final entry = await identity.durableDetail(id);
       if (!mounted || !current(g)) return;
-      final choice = await showModalBottomSheet<String>(context: context, useSafeArea: true, isScrollControlled: true,
-        builder: (c) => StreamBuilder<DshConnectionState>(stream: client.mux.states, initialData: client.mux.state,
-          builder: (c, state) => Consumer(builder: (c, sheetRef, _) {
-            sheetRef.watch(activeHostProvider);
-            sheetRef.watch(activeConnectionProvider.select((value) => value.asData?.value?.client));
-            // The previously loaded private text must not remain exposed on a
-            // retained modal after the owner Host or session generation moves.
-            if (!current(g) || state.data != DshConnectionState.connected) return Padding(padding: const EdgeInsets.all(20), child: unavailable);
-            return DraggableScrollableSheet(expand: false, initialChildSize: .65, maxChildSize: .93,
-              builder: (c, scroll) => ListView(controller: scroll, padding: const EdgeInsets.all(20), children: [
-                Text(memoryCategoryLabel(entry['category'] as String), style: Theme.of(c).textTheme.titleLarge),
-                const SizedBox(height: 8), SelectableText(entry['text'] as String),
-                const SizedBox(height: 12), Text(sourceLabel(entry)),
-                Text(ht('当前版本：${entry['version']}', 'Current version: ${entry['version']}')),
-                OutlinedButton(onPressed: () => Navigator.pop(c, 'edit'), child: Text(entry['category']=='uncategorized' ? ht('确认分类', 'Classify') : ht('编辑', 'Edit'))),
-                TextButton(onPressed: () => Navigator.pop(c, 'forget'), child: Text(ht('永久遗忘', 'Forget permanently'))),
-              ]));
-          })));
+      final choice = await showModalBottomSheet<String>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (c) => StreamBuilder<DshConnectionState>(
+          stream: client.mux.states,
+          initialData: client.mux.state,
+          builder: (c, state) => Consumer(
+            builder: (c, sheetRef, _) {
+              sheetRef.watch(activeHostProvider);
+              sheetRef.watch(activeConnectionProvider.select((value) => value.asData?.value?.client));
+              // The previously loaded private text must not remain exposed on a
+              // retained modal after the owner Host or session generation moves.
+              if (!current(g) || state.data != DshConnectionState.connected)
+                return Padding(padding: const EdgeInsets.all(20), child: unavailable);
+              return DraggableScrollableSheet(
+                expand: false,
+                initialChildSize: .65,
+                maxChildSize: .93,
+                builder: (c, scroll) => ListView(
+                  controller: scroll,
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    Text(memoryCategoryLabel(entry['category'] as String), style: Theme.of(c).textTheme.titleLarge),
+                    const SizedBox(height: 8),
+                    SelectableText(entry['text'] as String),
+                    const SizedBox(height: 12),
+                    Text(sourceLabel(entry)),
+                    Text(ht('当前版本：${entry['version']}', 'Current version: ${entry['version']}')),
+                    OutlinedButton(
+                      onPressed: () => Navigator.pop(c, 'edit'),
+                      child: Text(entry['category'] == 'uncategorized' ? ht('确认分类', 'Classify') : ht('编辑', 'Edit')),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(c, 'forget'),
+                      child: Text(ht('永久遗忘', 'Forget permanently')),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
       if (!mounted || !current(g) || choice == null) return;
       await change(entry, forget: choice == 'forget');
-    } catch (e) { if (mounted && current(g)) notice(identityError(e)); }
+    } catch (e) {
+      if (mounted && current(g)) notice(identityError(e));
+    }
   }
 
   Future<void> document() async {
@@ -290,20 +330,41 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
               children: [
-                Text(widget.durable ? ht('主人长期记忆', 'Owner durable memories') : ht('长期精选记忆', 'Curated long-term memory'), style: theme.textTheme.titleLarge),
+                Text(
+                  widget.durable ? ht('主人长期记忆', 'Owner durable memories') : ht('长期精选记忆', 'Curated long-term memory'),
+                  style: theme.textTheme.titleLarge,
+                ),
                 const SizedBox(height: 6),
                 Text(
-                  widget.durable ? ht('仅列出有真实主人来源的耐久记忆，包括未分类条目；普通任务及会话运行记录不算长期记忆。', 'Only durable memories with verified owner sources, including uncategorized entries; excludes ordinary task and conversation traces.') : ht(
-                    '从当前宿主的真实 MemOS 精选记录读取。事实、偏好和约定按条修改；Markdown 是同一记录的文档视图，不是另一个记忆库。',
-                    'Read curated facts, preferences and commitments from real native MemOS. Edit individual records; Markdown is a view of the same store.',
-                  ),
+                  widget.durable
+                      ? ht(
+                          '仅列出有真实主人来源的耐久记忆，包括未分类条目；普通任务及会话运行记录不算长期记忆。',
+                          'Only durable memories with verified owner sources, including uncategorized entries; excludes ordinary task and conversation traces.',
+                        )
+                      : ht(
+                          '从当前宿主的真实 MemOS 精选记录读取。事实、偏好和约定按条修改；Markdown 是同一记录的文档视图，不是另一个记忆库。',
+                          'Read curated facts, preferences and commitments from real native MemOS. Edit individual records; Markdown is a view of the same store.',
+                        ),
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
-                if (widget.durable) TextField(key: const ValueKey('identity-durable-search'), controller: query, maxLength: 200,
-                  textInputAction: TextInputAction.search, onSubmitted: (_) => unawaited(refresh()),
-                  decoration: InputDecoration(counterText: '', prefixIcon: const Icon(Icons.search), labelText: ht('搜索全部主人长期记忆', 'Search all durable memories'),
-                    suffixIcon: IconButton(onPressed: loading || saving ? null : () => unawaited(refresh()), icon: const Icon(Icons.arrow_forward)))),
+                if (widget.durable)
+                  TextField(
+                    key: const ValueKey('identity-durable-search'),
+                    controller: query,
+                    maxLength: 200,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => unawaited(refresh()),
+                    decoration: InputDecoration(
+                      counterText: '',
+                      prefixIcon: const Icon(Icons.search),
+                      labelText: ht('搜索全部主人长期记忆', 'Search all durable memories'),
+                      suffixIcon: IconButton(
+                        onPressed: loading || saving ? null : () => unawaited(refresh()),
+                        icon: const Icon(Icons.arrow_forward),
+                      ),
+                    ),
+                  ),
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
@@ -328,63 +389,73 @@ class _CuratedMemoryState extends IdentityBoundState<HubCuratedMemoryPage> {
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
-                      if (!widget.durable) TextButton.icon(
-                        key: const ValueKey('identity-memory-markdown'),
-                        onPressed: document,
-                        icon: const Icon(Icons.description_outlined, size: 18),
-                        label: Text(ht('查看原文', 'Markdown')),
-                      ),
+                      if (!widget.durable)
+                        TextButton.icon(
+                          key: const ValueKey('identity-memory-markdown'),
+                          onPressed: document,
+                          icon: const Icon(Icons.description_outlined, size: 18),
+                          label: Text(ht('查看原文', 'Markdown')),
+                        ),
                     ],
                   ),
                   if (entries.isEmpty && next == null)
                     HubMessage(
-                      widget.durable ? ht('当前查询没有符合条件的长期记忆。', 'No matching durable memories.') : ht('当前分类没有符合条件的精选记忆。', 'No curated memories in this category.'),
+                      widget.durable
+                          ? ht('当前查询没有符合条件的长期记忆。', 'No matching durable memories.')
+                          : ht('当前分类没有符合条件的精选记忆。', 'No curated memories in this category.'),
                       icon: Icons.inbox_outlined,
                     ),
                   for (final entry in entries)
-                    if (widget.durable) Card(key: ValueKey('identity-durable-${entry['id']}'), child: ListTile(
-                      title: Text(entry['text'] as String, maxLines: 3, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${memoryCategoryLabel(entry['category'] as String)} · ${sourceLabel(entry)}'),
-                      trailing: const Icon(Icons.chevron_right), onTap: loading || saving ? null : () => unawaited(detail(entry))))
-                    else Card(
-                      key: ValueKey('identity-curated-${entry['id']}'),
-                      margin: const EdgeInsets.symmetric(vertical: 6),
-                      elevation: 0,
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(memoryCategoryLabel(entry['category'] as String), style: theme.textTheme.titleSmall),
-                            const SizedBox(height: 5),
-                            SelectableText(entry['text'] as String),
-                            const SizedBox(height: 8),
-                            Text(sourceLabel(entry), style: theme.textTheme.bodySmall),
-                            if (entry['category'] == 'commitment' && entry['state'] != null)
-                              Text(switch (entry['state']) {
-                                'open' => ht('待完成约定', 'Open commitment'),
-                                'resolved' => ht('已解决', 'Resolved'),
-                                'declined' => ht('已拒绝', 'Declined'),
-                                _ => ht('状态未核实', 'State unverified'),
-                              }, style: theme.textTheme.bodySmall),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                TextButton.icon(
-                                  onPressed: saving || loading ? null : () => unawaited(change(entry, forget: false)),
-                                  icon: const Icon(Icons.edit_outlined, size: 17),
-                                  label: Text(ht('编辑', 'Edit')),
-                                ),
-                                TextButton(
-                                  onPressed: saving || loading ? null : () => unawaited(change(entry, forget: true)),
-                                  child: Text(ht('遗忘', 'Forget')),
-                                ),
-                              ],
-                            ),
-                          ],
+                    if (widget.durable)
+                      Card(
+                        key: ValueKey('identity-durable-${entry['id']}'),
+                        child: ListTile(
+                          title: Text(entry['text'] as String, maxLines: 3, overflow: TextOverflow.ellipsis),
+                          subtitle: Text('${memoryCategoryLabel(entry['category'] as String)} · ${sourceLabel(entry)}'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: loading || saving ? null : () => unawaited(detail(entry)),
+                        ),
+                      )
+                    else
+                      Card(
+                        key: ValueKey('identity-curated-${entry['id']}'),
+                        margin: const EdgeInsets.symmetric(vertical: 6),
+                        elevation: 0,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(memoryCategoryLabel(entry['category'] as String), style: theme.textTheme.titleSmall),
+                              const SizedBox(height: 5),
+                              SelectableText(entry['text'] as String),
+                              const SizedBox(height: 8),
+                              Text(sourceLabel(entry), style: theme.textTheme.bodySmall),
+                              if (entry['category'] == 'commitment' && entry['state'] != null)
+                                Text(switch (entry['state']) {
+                                  'open' => ht('待完成约定', 'Open commitment'),
+                                  'resolved' => ht('已解决', 'Resolved'),
+                                  'declined' => ht('已拒绝', 'Declined'),
+                                  _ => ht('状态未核实', 'State unverified'),
+                                }, style: theme.textTheme.bodySmall),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  TextButton.icon(
+                                    onPressed: saving || loading ? null : () => unawaited(change(entry, forget: false)),
+                                    icon: const Icon(Icons.edit_outlined, size: 17),
+                                    label: Text(ht('编辑', 'Edit')),
+                                  ),
+                                  TextButton(
+                                    onPressed: saving || loading ? null : () => unawaited(change(entry, forget: true)),
+                                    child: Text(ht('遗忘', 'Forget')),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
                   if (next != null)
                     OutlinedButton(
                       key: const ValueKey('identity-memory-more'),
