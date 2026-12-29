@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {channel,control} from './viewer.mjs';
 import {once} from 'node:events';
 
-export async function exercise({api,cookie,rows,check,waitFor,workRoot}){
+export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClicks}){
   const view=await waitFor(async()=>{
     const state=(await rows())[0]?.browser;
     return state?.state==='waiting_user'&&state;
@@ -48,6 +48,10 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot}){
       ws.send(body.ticket);
       await waitFor(()=>ready&&bytes>2000,'viewer connected',6000);
       check('live noVNC',true,{bytes,ms:Date.now()-start});
+      if(process.env.MUSE_B28_BROWSER){
+        const shape=await page.locator('canvas').first().evaluate(c=>[c.width,c.height]);
+        check('B28 real decoded noVNC dimensions',shape[0]===view.width&&shape[1]===view.height,shape);
+      }
       return page;
     };
     if(process.env.MUSE_BROWSER_EXPIRE){
@@ -76,11 +80,27 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot}){
     check('resume human control',recovered.status===200&&recovered.body.lease!==lease);
     view.controlEpoch=recovered.body.state.controlEpoch;
     check('retired lease rejected',(await command('ticket',{lease})).status===409);
-    const human=await draw(recovered.body.lease);
+    let leaseNow=recovered.body.lease;
+    let human=await draw(leaseNow);
+    if(process.env.MUSE_B28_BROWSER){
+      check('B28 model chose real mobile viewport',view.mode==='mobile'&&view.width===480);
+      const changed=await command('mode',{lease:leaseNow,mode:'desktop'});
+      check('B28 native switch while human',changed.status===200&&changed.body.state.mode==='desktop'&&changed.body.lease!==leaseNow);
+      await human.close();
+      Object.assign(view,changed.body.state);
+      leaseNow=changed.body.lease;
+      human=await draw(leaseNow);
+      const count=modeClicks();
+      const canvas=await human.locator('canvas').first().boundingBox();
+      await human.mouse.click(canvas.x+60*canvas.width/view.width,canvas.y+35*canvas.height/view.height);
+      await waitFor(()=>modeClicks()>count,'B28 real physical pointer coordinate',5000);
+      check('B28 real physical pointer reaches scaled target',true);
+      if(process.env.MUSE_VIEWER_CAPTURE==='1')await human.screenshot({path:join(workRoot,'b28-desktop-live-frame.png')});
+    }
     await human.evaluate(()=>window.typeKeys('abc\r'));
     await new Promise(ok=>setTimeout(ok,900));
     check('wrong lease rejected',(await command('give',{lease:'x'})).status===409);
-    check('resume',(await command('give',{lease:recovered.body.lease})).status===200);
+    check('resume',(await command('give',{lease:leaseNow})).status===200);
     await human.close();
   }finally{ws?.terminate();await runtime.close();}
 }

@@ -26,6 +26,15 @@ export async function network(context,origin,human,fixture,publicRead=false){
   const test=fixture===origin && u.hostname==='127.0.0.1' && u.protocol==='http:';
   if(!test && (u.protocol!=='https:'||isIP(u.hostname)||u.port))throw Error('site_denied');
   if(!test)await publicAddress(u);
+  const uncredentialedDocuments=new Map();
+  // Evidence from the actual mediated network response (never a second fetch).
+  // This is a conservative prerequisite for an owner-only thumbnail, not a
+  // claim that any site without credentials can never contain personal data.
+  function recordDocument(url,ok){
+    uncredentialedDocuments.delete(url);
+    if(ok)uncredentialedDocuments.set(url,Date.now());
+    while(uncredentialedDocuments.size>32)uncredentialedDocuments.delete(uncredentialedDocuments.keys().next().value);
+  }
   await context.routeWebSocket('**/*',s=>s.close());
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
@@ -36,6 +45,9 @@ export async function network(context,origin,human,fixture,publicRead=false){
       if((external&&!allowedExternal)||url.username||url.password||!['GET','HEAD',...(!external&&human()?['POST']:[])].includes(req.method()))
         throw Error();
       const headers=await req.allHeaders();
+      const cleanDocument=resource==='document'&&req.method()==='GET'&&!external&&
+        !headers.cookie&&!headers.authorization&&!human()&&!url.search&&!url.hash;
+      if(resource==='document')recordDocument(url.href,false);
       for(const h of ['connection','proxy-authorization','authorization','accept-encoding','transfer-encoding'])delete headers[h];
       if(external)for(const key of Object.keys(headers))if(!['accept','accept-language','user-agent'].includes(key))delete headers[key];
       headers.host=url.host;
@@ -60,10 +72,21 @@ export async function network(context,origin,human,fixture,publicRead=false){
           await publicAddress(next);
         }
       }
+      if(resource==='document'){
+        const cache=String(response.headers['cache-control']??'');
+        const type=String(response.headers['content-type']??'');
+        recordDocument(url.href,cleanDocument&&response.status>=200&&response.status<300&&
+          !response.headers['set-cookie']&&(test||!/(?:private|no-store)/i.test(cache))&&
+          /^text\/html(?:;|$)/i.test(type));
+      }
       if(external)delete response.headers['set-cookie'];
       for(const h of ['connection','transfer-encoding','alt-svc','upgrade','keep-alive','content-length'])delete response.headers[h];
       if(response.headers['set-cookie'])response.headers['set-cookie']=response.headers['set-cookie'].join('\n');
       await route.fulfill(response);
     }catch{await route.abort('blockedbyclient').catch(()=>{});}
   });
+  return {publicDocument(url){
+    const at=uncredentialedDocuments.get(url);
+    return at!==undefined&&Date.now()-at<15*60*1000;
+  }};
 }

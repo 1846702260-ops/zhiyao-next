@@ -59,7 +59,7 @@ const validText=v=>typeof v==='string' && !!v.trim() && v.length<=220 && !creden
 const limit=(value,fallback)=>Number.isSafeInteger(value)?Math.max(0,Math.min(64,value)):fallback;
 
 export function validatePlan(args,origin,budget={},browser=null) {
-  if(args.steps===undefined) return {reason:'single_dispatch'};
+  if(args.steps===undefined) return args.browserMode===undefined?{reason:'single_dispatch'}:{error:'browserMode 仅用于浏览器计划。'};
   const max=limit(budget.maxPlanSteps,12);
   if(!Array.isArray(args.steps)||!args.steps.length||args.steps.length>max)
     return {error:'steps 须含 1 到 '+max+' 项，不能超过宿主预算。'};
@@ -93,6 +93,8 @@ export function validatePlan(args,origin,budget={},browser=null) {
   // Owner targets resolved from this turn or (for a short continuation) recent owner turns.
   const ownerUrls=Array.isArray(origin.targetUrls)?origin.targetUrls:links(origin.text);
   const hasBrowser=steps.some(s=>s.proof==='browser');
+  if(args.browserMode!==undefined&&(!hasBrowser||!['auto','desktop','mobile'].includes(args.browserMode)))
+    return {error:'browserMode 仅用于浏览器计划，允许 auto/mobile/desktop。'};
   const stepUrls=steps.filter(s=>s.proof==='browser'&&s.url).map(s=>s.url);
   const urls=hasBrowser?[...new Set([...ownerUrls,...stepUrls])]:ownerUrls;
   if(hasBrowser){
@@ -117,7 +119,7 @@ export function validatePlan(args,origin,budget={},browser=null) {
   const pair=/(?:复制|拷贝|\bcopy\b)\s+([\w][\w.-]*)\s+(?:为|到|成|to)\s+([\w][\w.-]*)(?=[\s，。；,;]|$)/iu.exec(origin.text);
   const copy=pair && pair[1]!==pair[2] && steps.some(s=>s.proof==='artifact')
     ? {source:pair[1],destination:pair[2]} : undefined;
-  return {plan:{version:2,steps,urls,remaining,...(copy?{copy}:{}),ownerTurnRef:origin.id,
+  return {plan:{version:2,steps,urls,remaining,...(hasBrowser?{browserMode:args.browserMode??'auto'}:{}),...(copy?{copy}:{}),ownerTurnRef:origin.id,
     inputs:origin.ledger.map(({action,visibility,ref,ok,ownerSpan})=>({action,visibility,ref,ok,ownerSpan}))}};
 }
 

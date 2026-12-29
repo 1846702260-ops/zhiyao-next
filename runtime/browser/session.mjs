@@ -1,8 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
-import {rm} from 'node:fs/promises';
+import {rm,stat,writeFile} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {display,capacity} from './display.mjs';
+import {display,capacity,effectiveMode,allowedModes,geometry} from './display.mjs';
 import {network,publicTarget} from './network.mjs';
 
 const sensitive='input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"],input[type=file]';
@@ -21,11 +21,19 @@ export class Session{
     this.notify=notify;
     this.handoffs=0;this.epoch=0;this.version=0;this.seq=0;this.refs=new Map();
     this.state='starting';this.lock=Promise.resolve();this.url=null;
+    this.requestedMode=scope.requestedMode??'auto';this.mode=effectiveMode(this.requestedMode);
+    this.actionLabel='正在启动';this.domain=null;this.shareUrl=null;this.previewAvailable=false;
+    this.manual=scope.manual===true;this.previewAt=0;
+    this.modeAuthority=this.requestedMode==='auto'?'default':this.manual?'owner':'agent';
+    this.profilePath=profile(config,scope);
   }
   stateView(){
     const {browserId,taskId,origin}=this.scope;
     return {browserId,taskId,origin,state:this.state,controlEpoch:this.epoch,seq:this.seq,
-      handoffs:this.handoffs,updatedAt:this.updatedAt,frameSeq:this.version,url:this.url};
+      handoffs:this.handoffs,updatedAt:this.updatedAt,frameSeq:this.version,url:this.url,
+      requestedMode:this.requestedMode,mode:this.mode,modeAuthority:this.modeAuthority,...geometry(this.mode),
+      actionLabel:this.actionLabel,domain:this.domain,shareUrl:this.shareUrl,shareableUrl:this.shareUrl,
+      previewAvailable:this.previewAvailable,manual:this.manual};
   }
   emit(state=this.state){
     this.state=state;this.seq++;this.updatedAt=Date.now();
@@ -37,25 +45,123 @@ export class Session{
     return p;
   }
   async start(){
-    this.runtime=await display(this.config,profile(this.config,this.scope));
+    this.runtime=await display(this.config,this.profilePath,this.requestedMode);
+    // A profile can have credential-bearing state from a previous task.
+    // Its durable handoff marker survives task/session restart. Full owner
+    // viewer remains usable; background snapshots are conservative.
+    this.profilePrivate=await stat(join(this.profilePath,'.zy-preview-private')).then(()=>true,error=>error.code!=='ENOENT');
     const {context}=this.runtime;
-    await network(context,this.scope.origin,()=>this.state==='human',this.config.fixture,this.config.publicRead);
+    this.network=await network(context,this.scope.origin,()=>this.state==='human',this.config.fixture,this.config.publicRead);
     this.page=await context.newPage();
+    await this.runtime.configure(this.page);
     for(const p of context.pages())if(p!==this.page)await p.close();
     context.on('close',()=>{if(!terminal.has(this.state))this.stop('failed');});
     this.watch(this.page);
-    context.on('page',p=>this.watch(p));
-    this.emit('agent');
+    context.on('page',p=>{if(this.state==='human')this.page=p;this.watch(p);void this.runtime.configure(p).catch(()=>this.stop('failed'));});
+    if(this.manual){
+      this.actionLabel='打开网页';
+      await this.page.goto(this.scope.urls[0],{waitUntil:'domcontentloaded',timeout:12000});
+      this.entry=this.scope.urls[0];
+      await this.pageFacts();
+      this.actionLabel='等待你接管';this.emit('waiting_user');
+    }else{this.actionLabel='等待浏览器任务';this.emit('agent');}
   }
   watch(p){
     p.setDefaultTimeout(4000);
     p.on('dialog',d=>d.dismiss().catch(()=>{}));
     p.on('framenavigated',frame=>{
-      if(frame===p.mainFrame()&&this.page===p)this.invalidate();
+      if(frame===p.mainFrame()&&this.page===p){
+        this.invalidate();this.clearPreview();
+        try{const u=new URL(frame.url());this.domain=publicTarget(u)||this.config.fixture===u.origin?u.hostname:null;}
+        catch{this.domain=null;}
+        // Invalidation on navigation is immediate; only the checked next snapshot may grant preview.
+        if(!terminal.has(this.state))this.emit();
+      }
     });
     p.on('crash',()=>this.stop('failed'));
   }
   invalidate(){this.version++;this.refs.clear();}
+  clearPreview(){this.previewAvailable=false;this.shareUrl=null;}
+  async previewSafe(page=this.page){
+    if(!page||page.isClosed()||!['agent','waiting_user','starting'].includes(this.state)||this.handoffs>0||this.previewTainted||this.profilePrivate)return false;
+    const url=new URL(page.url());
+    if(url.origin!==this.scope.origin||!this.scope.urls.includes(url.href)||url.search||url.hash||!this.network?.publicDocument(url.href)||
+       !(this.config.fixture===url.origin||publicTarget(url))||await this.gated())return false;
+    if((await this.runtime.context.cookies()).length)return false;
+    // Only uncredentialed, declared public read contexts get background thumbnails.
+    // If a page has acquired any storage/form, or inspection fails, show no thumbnail.
+    try{
+      return await page.evaluate(async()=>{
+        try{return localStorage.length===0&&sessionStorage.length===0&&
+          (await indexedDB.databases()).length===0&&(await caches.keys()).length===0&&
+          !document.querySelector('form,textarea,[contenteditable],input:not([type=button]):not([type=submit])');}
+        catch{return false;}
+      });
+    }catch{return false;}
+  }
+  async pageFacts(){
+    const page=this.page,url=new URL(page.url());
+    this.domain=(url.protocol==='https:'||this.config.fixture===url.origin)?url.hostname:null;
+    this.clearPreview();
+    if(await this.previewSafe(page)&&page.url()===url.href){
+      this.previewAvailable=true;
+      // A share action may only use the actual checked public URL, never a
+      // guessed reconstruction, private test destination or authenticated URL.
+      if(!this.config.fixture&&publicTarget(url)&&
+         /^\/(?:[a-z0-9._~-]{1,24}\/?)*$/i.test(url.pathname)&&url.pathname.length<100&&
+         !danger.test(url.pathname))this.shareUrl=url.href;
+    }
+  }
+  preview(scope,epoch){
+    this.match(scope,epoch);
+    if(this.previewBusy||Date.now()-this.previewAt<1750)return null;
+    this.previewBusy=true;this.previewAt=Date.now();
+    return (async()=>{
+      try{
+        const page=this.page,seq=this.seq,version=this.version,url=page.url();
+        if(!this.previewAvailable||!await this.previewSafe(page))return null;
+        const shot=await this.runtime.thumbnail(page);
+        this.match(scope,epoch);
+        if(this.seq!==seq||this.version!==version||page!==this.page||page.url()!==url||!await this.previewSafe(page))return null;
+        this.match(scope,epoch);
+        if(this.seq!==seq||this.version!==version)return null;
+        return {taskId:scope.taskId,browserId:scope.browserId,controlEpoch:epoch,seq,capturedAt:Date.now(),
+          mode:this.mode,...geometry(this.mode),mime:'image/jpeg',...shot};
+      }catch{return null;}
+      finally{this.previewBusy=false;}
+    })();
+  }
+  async changeMode(scope,epoch,{mode,lease,agent=false}={}){
+    this.match(scope,epoch);
+    if(!allowedModes.has(mode)||!['agent','human','waiting_user'].includes(this.state))throw Error('mode_denied');
+    if(agent&&(this.manual||this.state!=='agent'))throw Error('mode_denied');
+    if(agent&&this.modeAuthority==='owner')return {state:this.stateView(),modeDenied:'owner_pinned'};
+    if(this.state==='human'&&(!lease||lease!==this.lease))throw Error('not_controller');
+    const previous=this.state;
+    this.epoch++;this.lease=null;this.invalidate();this.clearPreview();
+    const newEpoch=this.epoch;
+    this.actionLabel='正在切换浏览器显示模式';this.emit('handing_over');
+    return this.serial(async()=>{
+      this.match(scope,newEpoch);
+      try{
+        const changed=await this.runtime.switchMode(mode);
+        this.match(scope,newEpoch);
+        this.mode=changed.mode;this.requestedMode=mode;this.modeAuthority=mode==='auto'?'default':agent?'agent':'owner';
+        if(previous==='human')this.lease=randomUUID();
+        this.actionLabel=previous==='human'?'你正在使用浏览器':previous==='waiting_user'?'等待你接管':'浏览器显示模式已切换';
+        this.state=previous;
+        await this.pageFacts();
+        this.match(scope,newEpoch);
+        this.emit(previous);
+        return {state:this.stateView(),...(this.lease?{lease:this.lease}:{})};
+      }catch(e){
+        // A partially resized screen has no valid coordinate mapping. Fail
+        // closed rather than leave an old lease or report the previous mode.
+        if(!terminal.has(this.state))await this.stop('failed');
+        throw e;
+      }
+    });
+  }
   match(scope,epoch){
     if(terminal.has(this.state)||epoch!==this.epoch||Object.keys(this.scope).some(k=>k==='urls'?JSON.stringify(this.scope.urls)!==JSON.stringify(scope.urls):this.scope[k]!==scope[k]))
       throw Error('stale_control');
@@ -63,10 +169,16 @@ export class Session{
   async take(scope,epoch){
     this.match(scope,epoch);
     if(!['agent','waiting_user'].includes(this.state))throw Error('control_busy');
-    this.epoch++;this.invalidate();this.emit('handing_over');
-    return this.serial(()=>{
+    this.epoch++;this.invalidate();this.clearPreview();this.actionLabel='正在交接';this.emit('handing_over');
+    return this.serial(async()=>{
       this.match(scope,epoch+1);
-      this.handoffs++;this.lease=randomUUID();this.emit('human');
+      // Persist the known private-profile marker before opening a human-input
+      // lease. If disk persistence fails, do not grant the lease.
+      this.profilePrivate=true;
+      try{await writeFile(join(this.profilePath,'.zy-preview-private'),'',{mode:0o600,flag:'a'});}
+      catch(error){if(!terminal.has(this.state))await this.stop('failed');throw error;}
+      this.match(scope,epoch+1);
+      this.handoffs++;this.lease=randomUUID();this.actionLabel='你正在使用浏览器';this.emit('human');
       return this.lease;
     });
   }
@@ -78,8 +190,8 @@ export class Session{
   }
   async give(scope,epoch,lease){
     this.match(scope,epoch);
-    if(this.state!=='human'||!lease||lease!==this.lease)throw Error('not_controller');
-    this.lease=null;this.epoch++;this.invalidate();this.emit('resuming');
+    if(this.manual||this.state!=='human'||!lease||lease!==this.lease)throw Error('not_controller');
+    this.lease=null;this.epoch++;this.invalidate();this.clearPreview();this.actionLabel='正在交还控制';this.emit('resuming');
     return this.serial(async()=>{
       this.match(scope,epoch+1);
       this.page=this.runtime.context.pages().at(-1)??this.page;
@@ -91,12 +203,13 @@ export class Session{
   }
   async stop(state='stopped'){
     if(terminal.has(this.state))return;
-    this.epoch++;this.lease=null;this.invalidate();this.emit(state);
+    this.epoch++;this.lease=null;this.invalidate();this.clearPreview();this.actionLabel=state==='completed'?'浏览结束':state==='stopped'?'浏览已停止':'浏览中断';this.emit(state);
     await this.runtime?.close();
   }
   pause(){
+    this.previewTainted=true;
     if(this.state!=='agent')throw Error('paused');
-    this.invalidate();this.emit('waiting_user');
+    this.invalidate();this.clearPreview();this.actionLabel='等待你接管';this.emit('waiting_user');
     return {status:'waiting_user'};
   }
   async gated(){
@@ -116,6 +229,8 @@ export class Session{
     const tree=await page.ariaSnapshot({mode:'ai',timeout:3000});
     if(this.state!=='agent'||await this.gated()||page.url()!==url.href)return {status:'changed'};
     this.url=url.origin+url.pathname.replace(/[^/]{32,}/g,'…');
+    await this.pageFacts();
+    if(this.state!=='agent'||page.url()!==url.href)return {status:'changed'};
     const lines=[];
     for(let line of tree.split('\n')){
       if(/\/url:|\/placeholder:|password|验证码|cookie|bearer|token|secret|[A-Za-z0-9_-]{32,}/i.test(line))continue;
@@ -130,7 +245,7 @@ export class Session{
     }
     this.emit();
     return {status:'observed',browserId:this.scope.browserId,seq:this.seq,epoch:this.epoch,
-      url:this.url,at:this.updatedAt,humanHandoffs:this.handoffs,tree:lines.join('\n').slice(0,3500)};
+      url:this.url,mode:this.mode,modeAuthority:this.modeAuthority,requestedMode:this.requestedMode,at:this.updatedAt,humanHandoffs:this.handoffs,tree:lines.join('\n').slice(0,3500)};
   }
   act(scope,epoch,args){
     this.match(scope,epoch);
@@ -141,11 +256,15 @@ export class Session{
       await capacity();
       this.match(scope,epoch);
       let page=this.page;
+      this.actionLabel=({open:'打开网页',tab:'切换网页',tabs:'查看打开的网页',wait:'等待页面加载',
+        scroll:'滚动页面',click:'操作网页',fill:'填写已授权文字',press:'操作网页',snapshot:'查看网页内容'})[args.action]??'正在浏览';
+      this.clearPreview();this.emit();
       try{
         if(args.action==='open'){
           if(!scope.urls.includes(args.url)||new URL(args.url).origin!==scope.origin)throw Error('site_denied');
           if(this.failedPage===page){
             const replacement=await this.runtime.context.newPage();
+            await this.runtime.configure(replacement);
             this.match(scope,epoch);
             await page.close().catch(()=>{});
             page=this.page=replacement;
