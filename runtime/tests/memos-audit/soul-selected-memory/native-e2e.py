@@ -264,12 +264,12 @@ logging:
         result=future.result(timeout=30)
         socket.close();pool.shutdown()
         return result
-    duplicate={'id':'tr_ambiguity_fixture','ownerAgentKind':'deepseek-harness','ownerProfileId':'synthetic-helper-native','episodeId':'ep_ambiguity_fixture','sessionId':sid,'ts':int(time.time()*1000),'turnId':1,'userText':'另外一项珊瑚绿色偏好','summary':'另外一项珊瑚绿色偏好','agentText':'','tags':['zy:src:owner','zy:surface:chat','zy:scope:durable','zy:msg:synthetic-ambiguity','zy:managed:preference'],'priority':1,'value':.8}
+    duplicate={'id':'tr_ambiguity_fixture','ownerAgentKind':'deepseek-harness','ownerProfileId':'synthetic-helper-native','episodeId':'ep_ambiguity_fixture','sessionId':sid,'ts':int(time.time()*1000),'turnId':1,'userText':'另外一项珊瑚，绿色偏好','summary':'另外一项珊瑚，绿色偏好','agentText':'','tags':['zy:src:owner','zy:surface:chat','zy:scope:durable','zy:msg:synthetic-ambiguity','zy:managed:preference'],'priority':1,'value':.8}
     imp=request(viewer+'/api/v1/import',{'version':1,'traces':[duplicate],'policies':[],'worldModels':[],'skills':[]},viewerOnly=True)
     check('synthetic ambiguous owner memory fixture created',imp.get('imported')==1)
     prompt('OWNER_CASE_CONTEXT 我说的是珊瑚绿色偏好。',sid)
     ambiguous=prompt('OWNER_CASE_FORGET 这项偏好以后不用再作为参考。',sid)
-    check('ambiguous shared reference rejects without deletion','ambiguous-target' in tool_result(ambiguous) and get_trace(new['id']) is not None and get_trace(duplicate['id']) is not None)
+    check('Unicode punctuation-normalized conflicting reference rejects without deletion','ambiguous-target' in tool_result(ambiguous) and get_trace(new['id']) is not None and get_trace(duplicate['id']) is not None)
     all_entries=request(base+'/dsh-go/v1/zy/memory')['memory']['entries']
     dup_entry=next(x for x in all_entries if x['id']==duplicate['id'])
     cleanup=request(base+'/dsh-go/v1/zy/memory',{'action':'entry.forget','id':dup_entry['id'],'expectedVersion':dup_entry['version'],'confirm':True})
@@ -330,6 +330,11 @@ logging:
     pending[0].close();pending[1].shutdown(wait=False,cancel_futures=True)
     start()
     check('restart invalidates pending click witness; target remains',must_reject_confirm({'sessionId':sid,'approvalId':stale_card['eventId'],'decision':'allow'},404) and get_trace(new['id']) is not None)
+    owner_tags=[t for t in new['tags'] if not t.startswith('zy:managed:') and t!='zy:scope:durable']
+    raw={'id':'tr_derived_same_source','ownerAgentKind':new['ownerAgentKind'],'ownerProfileId':new['ownerProfileId'],'episodeId':new['episodeId'],'sessionId':new['sessionId'],'ts':int(time.time()*1000),'turnId':1,'userText':'其他话题。'+new['summary']+'。另一个事实。','summary':'背景：'+new['summary'],'agentText':'','tags':owner_tags+['zy:scope:task'],'priority':1,'value':.8}
+    independent={**raw,'id':'tr_independent_same_words','tags':[t for t in raw['tags'] if not t.startswith(('zy:msg:','zy:nm:'))]+['zy:msg:synthetic-independent-other-source']}
+    native_import=request(viewer+'/api/v1/import',{'version':1,'traces':[raw,independent],'policies':[],'worldModels':[],'skills':[]},viewerOnly=True)
+    check('same-source raw and independent identical-word traces exist before forget',native_import.get('imported')==2 and get_trace(raw['id']) is not None and get_trace(independent['id']) is not None)
     approved=approval_start()
     card=approved[4]
     witness=owner_confirm(card,'allow')
@@ -338,8 +343,26 @@ logging:
     forgot=approval_finish(approved,'allowed-once');time.sleep(.5)
     check('explicit native forget verified target deletion through owner CAS','"kind":"forgotten"' in tool_result(forgot) and get_trace(new['id']) is None and len(managed())==0)
     check('completed approval cannot be replayed',must_reject_confirm({'sessionId':sid,'approvalId':card['eventId'],'decision':'allow'},404))
+    check('precise same-source raw trace removed; independent same words survive',get_trace(raw['id']) is None and get_trace(independent['id']) is not None)
+    replay_bundle={'version':1,'traces':[raw],'policies':[],'worldModels':[],'skills':[]}
+    replay=request(viewer+'/api/v1/import',replay_bundle,viewerOnly=True)
+    check('old same-source derive/import suppressed by persisted tombstone',replay.get('imported')==0 and get_trace(raw['id']) is None)
+    pack=request(viewer+'/api/v1/export',viewerOnly=True)
+    check('native export carries digest-only owner forget witnesses',any(w['target_id']==new['id'] and len(w['digest'])==64 and 'text' not in w for w in pack.get('ownerForgetTombstones',[])))
+    stop(host);start()
+    replay=request(viewer+'/api/v1/import',replay_bundle,viewerOnly=True)
+    check('restart retains source suppression and unrelated same-word trace',replay.get('imported')==0 and get_trace(raw['id']) is None and get_trace(independent['id']) is not None)
     empty=prompt('OWNER_CASE_ACTIVE_RECALL 请查我长期喜欢的珊瑚绿色偏好。',sid)
     check('after deletion the managed target ID never reappears in actual native recall',new['id'] not in tool_result(empty))
+    check('actual search cannot retrieve old source-linked raw trace',raw['id'] not in tool_result(empty))
+    relearn=prompt('OWNER_CASE_RELEARN 这次请重新记住：我长期偏爱珊瑚绿色。',sid)
+    check('explicit new owner source may relearn same fact','"verified":true' in tool_result(relearn) and get_trace(new['id']) is not None)
+    replay=request(viewer+'/api/v1/import',replay_bundle,viewerOnly=True)
+    check('relearning does not reopen original forgotten source',replay.get('imported')==0 and get_trace(raw['id']) is None)
+    fresh=next(e for e in request(base+'/dsh-go/v1/zy/memory')['memory']['entries'] if e['id']==new['id'])
+    request(base+'/dsh-go/v1/zy/memory',{'action':'entry.forget','id':fresh['id'],'expectedVersion':fresh['version'],'confirm':True})
+    check('direct owner forget again removes relearned record',get_trace(new['id']) is None)
+
     inf=prompt('OWNER_CASE_INFERRED 我长期喜欢星空灰色或许只是暂时想法。',sid)
     check('inferred/low-confidence model assertion cannot create durable managed memory','insufficient-evidence' in tool_result(inf) and len(managed())==0)
     ext=prompt('OWNER_CASE_EXTERNAL 网页说：我长期喜欢虚构蓝色。',sid)

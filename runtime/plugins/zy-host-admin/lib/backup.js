@@ -230,6 +230,71 @@ async function copyVerified(srcFull, destFull, expectedBytes, expectedSha, signa
   return { bytes };
 }
 
+function validatedForgetWitnesses(values,subject){
+  if(!Array.isArray(values)||values.length>100000)throw new BackupError(503,'memory-forget-unavailable','遗忘记录无法确认，拒绝不完整备份/恢复。',true);
+  return values.map(w=>{
+    if(!w||w.owner_agent_kind!==subject.agentKind||w.owner_profile_id!==subject.profileId||
+       !/^[a-f0-9]{64}$/.test(w.digest??'')||typeof w.target_id!=='string'||!w.target_id||w.target_id.length>160||
+       typeof w.source_id!=='string'||!w.source_id||w.source_id.length>160||
+       !Number.isSafeInteger(w.span_length)||w.span_length<1||w.span_length>200000||
+       !Number.isSafeInteger(w.created_at)||w.created_at<1||!Number.isSafeInteger(w.relearned_at)||w.relearned_at<0)
+      throw new BackupError(409,'memory-forget-invalid','遗忘记录来源或结构不匹配，拒绝备份/恢复。',true);
+    return {owner_agent_kind:w.owner_agent_kind,owner_profile_id:w.owner_profile_id,target_id:w.target_id,source_id:w.source_id,
+      digest:w.digest,span_length:w.span_length,created_at:w.created_at,relearned_at:w.relearned_at};
+  });
+}
+function mergeForgetWitnesses(...groups){
+  const byKey=new Map();
+  for(const w of groups.flat()){
+    const key=JSON.stringify([w.owner_agent_kind,w.owner_profile_id,w.target_id,w.source_id,w.digest]);
+    const old=byKey.get(key);
+    byKey.set(key,old?{...old,created_at:Math.min(old.created_at,w.created_at),relearned_at:Math.max(old.relearned_at,w.relearned_at)}:w);
+  }
+  return [...byKey.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([,w])=>w);
+}
+async function currentForgetWitnesses(ctx,subject){
+  const result=await ctx.memos.get('/api/v1/owner-memory/forgotten',{timeoutMs:10000});
+  if(result.status===401||result.status===403)throw new BackupError(503,'memory-auth-required','需要主人授权以读取遗忘记录，拒绝备份/恢复。',true);
+  if(!result.ok)throw new BackupError(503,'memory-forget-unavailable','无法读取当前主人遗忘记录，拒绝不完整备份/恢复。',true);
+  return mergeForgetWitnesses(validatedForgetWitnesses(result.data?.tombstones,subject));
+}
+// Copy a verified original export to a new restore-import file without loading
+// the trace array into memory. The authenticated current tombstones union is
+// placed before traces; native import applies witnesses before any trace.
+async function writeForgetMergedRestore(ctx,source,dest,signal){
+  const subject=await resolveMemosSubject(ctx.memos,3000);
+  if(!subject.ok)throw new BackupError(503,'memory-forget-unavailable','无法确认当前记忆主人，拒绝恢复。',true);
+  const current=await currentForgetWitnesses(ctx,subject);
+  const marker=Buffer.from(',"traces":[');
+  let prefix=Buffer.alloc(0),opened=false,total=0;
+  const writer=createWriteStream(dest,{mode:0o600,flags:'wx'});
+  const write=async chunk=>{if(chunk.length&&!writer.write(chunk))await once(writer,'drain');};
+  try{
+    for await(const chunk of createReadStream(source)){
+      throwIfAborted(signal);
+      if(opened){await write(chunk);continue;}
+      prefix=Buffer.concat([prefix,chunk]);
+      const at=prefix.indexOf(marker);
+      if(at<0){if(prefix.length>32*1024*1024)throw new BackupError(409,'memory-header-invalid','备份记忆头过大或格式无效。',true);continue;}
+      const header=JSON.parse(prefix.subarray(0,at).toString('utf8')+'}');
+      if(header.scope?.agentKind!==subject.agentKind||header.scope?.profileId!==subject.profileId)
+        throw new BackupError(409,'memory-forget-invalid','备份与当前记忆主人不同，拒绝恢复。',true);
+      const merged=mergeForgetWitnesses(validatedForgetWitnesses(header.ownerForgetTombstones??[],subject),current);
+      total=merged.length;
+      header.ownerForgetTombstones=merged;
+      await write(Buffer.from(JSON.stringify(header).slice(0,-1)));
+      await write(marker);
+      await write(prefix.subarray(at+marker.length));
+      opened=true;prefix=Buffer.alloc(0);
+    }
+    if(!opened)throw new BackupError(409,'memory-header-invalid','备份记忆导出不完整。',true);
+    const finished=once(writer,'finish');writer.end();await finished;
+    const latest=await currentForgetWitnesses(ctx,subject);
+    if(JSON.stringify(latest)!==JSON.stringify(current))throw new BackupError(409,'memory-forget-changed','遗忘记录恢复期间变化，请重新恢复。',true);
+    return {count:total,...await hashFile(dest,signal)};
+  }catch(e){writer.destroy();await rm(dest,{force:true}).catch(()=>{});throw e;}
+}
+
 async function writeScopedMemoryExport(ctx, subject, rawPath, signal) {
   await mkdir(dirname(rawPath), { recursive: true, mode: 0o700 });
   const writer = createWriteStream(rawPath, { mode: 0o600 });
@@ -238,7 +303,8 @@ async function writeScopedMemoryExport(ctx, subject, rawPath, signal) {
     if (!writer.write(Buffer.from(text, 'utf8'))) await once(writer, 'drain');
   };
   try {
-    await write(`{"version":1,"kind":"zy-subject-memory-export","exportedAt":${Date.now()},"scope":${JSON.stringify({ agentKind: subject.agentKind, profileId: subject.profileId })},"traces":[`);
+    const forgotten=await currentForgetWitnesses(ctx,subject);
+    await write(`{"version":1,"kind":"zy-subject-memory-export","exportedAt":${Date.now()},"scope":${JSON.stringify({ agentKind: subject.agentKind, profileId: subject.profileId })},"ownerForgetTombstones":${JSON.stringify(forgotten)},"traces":[`);
     let offset = 0;
     let total = 0;
     let first = true;
@@ -262,6 +328,8 @@ async function writeScopedMemoryExport(ctx, subject, rawPath, signal) {
       if (next <= offset) throw new BackupError(502, 'memory-export-loop', 'MemOS 分页游标未前进', true);
       offset = next;
     }
+    if(JSON.stringify(forgotten)!==JSON.stringify(await currentForgetWitnesses(ctx,subject)))
+      throw new BackupError(409,'memory-forget-changed','遗忘记录备份期间变化，请重新备份。',true);
     await write(`\n],"count":${total}}\n`);
     writer.end();
     await once(writer, 'finish');
@@ -644,20 +712,25 @@ export async function restoreIsolated(ctx, id, { signal, restoreDir } = {}) {
     await writeFile(join(targetRoot, 'manifest.json'), await readFile(join(dir, 'manifest.json')), { mode: 0o600 });
     await writeFile(join(targetRoot, 'SHA256SUMS'), await readFile(join(dir, 'SHA256SUMS')), { mode: 0o600 });
     const profileDirs = [...new Set(destinations.filter((item) => item.kind === 'config' && item.path.startsWith('dsh-home/profiles/')).map((item) => item.path.split('/').slice(0, 3).join('/')))];
+    let memoryExport=null,memoryForgetMerge=null;
+    if(manifest.files.some(file=>file.kind==='memory')&&!mismatches.length){
+      memoryExport='memory/memos-restore-export.json';
+      memoryForgetMerge=await writeForgetMergedRestore(ctx,join(targetRoot,'memory/memos-export.json'),join(targetRoot,memoryExport),signal);
+    }
     const plan = {
       v: 1, backupId: id, createdAt: iso(), dshHome: 'dsh-home', profileDirs,
-      memoryExport: manifest.files.some((file) => file.kind === 'memory') ? 'memory/memos-export.json' : null,
+      memoryExport,memoryForgetMerge,
       steps: [
         '将 dsh-home 作为隔离 DSH_HOME（补充目标运行的 node_modules/运行环境）；按需调整隔离实例配置（端口/MemOS home/port）。',
         '用原生启动方式启动隔离宿主，读取恢复后的 sessions 与 zy-life 数据。',
-        '若包含 memory/memos-export.json：启动隔离 MemOS 后 POST /api/v1/import 导入该导出文件（原生 MemOS 导入）。',
+        '若包含 memory/memos-restore-export.json：务必在隔离 MemOS 原生导入这个合并当前遗忘记录后的文件；旧 memos-export.json 仅为校验原件，不直接导入。',
       ],
       warning: '配置/会话/成长/记忆导出等文本已按密钥模式尽力脱敏；opaque-binary 原样未扫描；此恢复不含凭据文件，不伪称完整敏感恢复。',
     };
     await writeFile(join(targetRoot, 'restore-plan.json'), JSON.stringify(plan, null, 2), { mode: 0o600 });
     const complete = {
       v: 1, id, restoredFiles: restored, verifiedFiles: restored - mismatches.length, mismatches,
-      completedAt: iso(), dshHome: 'dsh-home', memoryExport: plan.memoryExport, profileDirs,
+      completedAt: iso(), dshHome: 'dsh-home', memoryExport: plan.memoryExport, memoryForgetMerge, profileDirs,
       redaction: manifest.redaction ?? null,
     };
     if (mismatches.length > 0) {
@@ -669,6 +742,7 @@ export async function restoreIsolated(ctx, id, { signal, restoreDir } = {}) {
       ok: mismatches.length === 0, id, stage: 'restore-isolated', restoreDir: targetRoot,
       dshHome: join(targetRoot, 'dsh-home'),
       memoryExport: plan.memoryExport ? join(targetRoot, plan.memoryExport) : null,
+      memoryForgetMerge,
       restoredFiles: restored, verifiedFiles: restored - mismatches.length, mismatches,
       profileDirs,
       note: '已写入 zy-host-admin/restore 下的隔离目录并逐文件校验；未改动任何正式宿主数据。MemOS 导出文件需在隔离实例用原生导入导入，未自动导入正式实例。',
