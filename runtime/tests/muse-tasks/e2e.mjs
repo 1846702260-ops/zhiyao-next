@@ -686,8 +686,21 @@ try {
   if(process.env.MUSE_PROMPT_INTENT_TEST==='1'){
     const created=await api.rpc('session/create',{request:{agentPreset:'dsh-go-companion',cwd:workRoot}});
     intentSession=created.sessionId;
-    // Lose the first reply at the caller; retry the identical native ID.
-    await issueIntent(intentId);
+    // Deliberately close the first HTTP response before decoding its ACK.
+    // The gateway has actually admitted the request; the caller has no RPC
+    // result and retries the same ID over a new connection.
+    const {request}=await import('node:http');
+    const payload=JSON.stringify({type:'client-request',rpcId:crypto.randomUUID(),method:'session/prompt',
+      payload:{args:{request:{sessionId:intentSession,requestId:intentId,mode:'queue',content:[{type:'text',text:intentText}]}}}});
+    await new Promise((resolve,reject)=>{
+      const req=request(api.base+'/api/session/prompt',{method:'POST',
+        headers:{cookie,origin:api.base,'content-type':'application/json','content-length':Buffer.byteLength(payload)}},res=>{
+          res.destroy();req.destroy();resolve();
+        });
+      req.on('error',reject);req.end(payload);
+    });
+    await waitFor(async()=> (await intentEchoes(intentId)).length===1,'first request admitted with response lost',25000);
+    check('lost response caller recovered native admission',(await intentEchoes(intentId)).length===1);
     await issueIntent(intentId);
     await waitFor(async()=> (await intentEvents()).some(e=>e.type==='turn/end'),'first intent completed',25000);
     check('same native intent twice has one user echo',(await intentEchoes(intentId)).length===1);
