@@ -137,14 +137,16 @@ class Fixture {
       return send(fixedFrame ?? frame('work-1', epoch: wrongEpoch ? 99 : 2));
     }
     if (req.uri.path == path) {
-      if (legacy)
+      if (legacy) {
         return send({
           'error': {'code': 'route-not-found'},
         }, 404);
-      if (failed)
+      }
+      if (failed) {
         return send({
           'error': {'code': 'unavailable'},
         }, 503);
+      }
       if (req.method == 'GET') return send(directory);
       expect(req.method, 'POST');
       expect(req.headers.value('origin'), 'http://${req.headers.value('host')}');

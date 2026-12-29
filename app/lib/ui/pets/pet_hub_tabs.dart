@@ -726,15 +726,32 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     setState(() => responding = request.eventId);
     try {
       if (request.isOwnerMemoryForget) {
-        await showModalBottomSheet<void>(context: context, useSafeArea: true, isScrollControlled: true,
-          builder: (sheet) => _HubScopeSheet(client: client, host: widget.boundHost, generation: g,
-            child: Padding(padding: const EdgeInsets.all(10), child: OwnerMemoryApprovalCard(request: request,
-              onDecision: (req, choice) async {
-                await client.respondOwnerMemoryCard(req, choice,
-                  scopeCurrent: () => sheet.mounted && current(g) && isPending(req));
-                if (sheet.mounted) Navigator.of(sheet).pop();
-                if (current(g)) notice(ht('本次决定已提交，请以宿主记录核实结果。', 'Decision sent; check the host for the final result.'));
-              }))));
+        await showModalBottomSheet<void>(
+          context: context,
+          useSafeArea: true,
+          isScrollControlled: true,
+          builder: (sheet) => _HubScopeSheet(
+            client: client,
+            host: widget.boundHost,
+            generation: g,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: OwnerMemoryApprovalCard(
+                request: request,
+                onDecision: (req, choice) async {
+                  await client.respondOwnerMemoryCard(
+                    req,
+                    choice,
+                    scopeCurrent: () => sheet.mounted && current(g) && isPending(req),
+                  );
+                  if (sheet.mounted) Navigator.of(sheet).pop();
+                  if (current(g))
+                    notice(ht('本次决定已提交，请以宿主记录核实结果。', 'Decision sent; check the host for the final result.'));
+                },
+              ),
+            ),
+          ),
+        );
         if (current(g)) await refresh();
         return;
       }
@@ -1165,16 +1182,12 @@ class HubComputerTab extends HubHostTab {
   ConsumerState<HubComputerTab> createState() => _ComputerState();
 }
 
-class _ComputerState extends HubHostState<HubComputerTab>
-    with WidgetsBindingObserver {
+class _ComputerState extends HubHostState<HubComputerTab> with WidgetsBindingObserver {
   HubRead<List<MuseTask>>? legacyTasks;
   HubRead<List<SessionSummary>>? sessions;
   BrowserTaskList? directory;
   MuxGeneration? loadedGeneration;
-  bool busy = false,
-      loaded = false,
-      unsupported = false,
-      directoryFailed = false;
+  bool busy = false, loaded = false, unsupported = false, directoryFailed = false;
   bool foreground = true, opening = false;
   Timer? timer;
   StreamSubscription<DshConnectionState>? states;
@@ -1184,13 +1197,14 @@ class _ComputerState extends HubHostState<HubComputerTab>
   _ManualBrowserDraft? get pendingCreate {
     if (!client.canReachDshGo) return null;
     final record = _drafts[client.connection];
-    return record != null && identical(record.$1, client.connection.cookie)
-        ? record.$2 : null;
+    return record != null && identical(record.$1, client.connection.cookie) ? record.$2 : null;
   }
+
   set pendingCreate(_ManualBrowserDraft? value) {
     if (!client.canReachDshGo) return;
     _drafts[client.connection] = value == null ? null : (client.connection.cookie, value);
   }
+
   late final BrowserTasksApi browserApi = BrowserTasksApi(api.connection);
 
   bool get scopeValid => current(loadedGeneration);
@@ -1281,10 +1295,7 @@ class _ComputerState extends HubHostState<HubComputerTab>
     });
   }
 
-  Future<void> viewBrowser(
-    BrowserState expected, {
-    required bool legacy,
-  }) async {
+  Future<void> viewBrowser(BrowserState expected, {required bool legacy}) async {
     final g = generation;
     if (!current(g) || opening) return;
     setState(() => opening = true);
@@ -1311,8 +1322,9 @@ class _ComputerState extends HubHostState<HubComputerTab>
       );
       await refresh();
     } catch (_) {
-      if (current(g))
+      if (current(g)) {
         notice(ht('无法连接真实画面，请刷新后重试。', 'Actual view unavailable. Refresh.'));
+      }
     } finally {
       if (mounted) setState(() => opening = false);
     }
@@ -1323,8 +1335,7 @@ class _ComputerState extends HubHostState<HubComputerTab>
     final draft = pendingCreate;
     // Only an exact retry can proceed when a prior ACK is ambiguous.
     // A failed directory read never enables creation of a new request.
-    if (!scopeValid || unsupported || opening ||
-        (draft == null && (directoryFailed || directory?.canCreate != true))) {
+    if (!scopeValid || unsupported || opening || (draft == null && (directoryFailed || directory?.canCreate != true))) {
       return;
     }
     final created = await showDialog<BrowserTaskItem>(
@@ -1344,16 +1355,12 @@ class _ComputerState extends HubHostState<HubComputerTab>
       pendingCreate = null;
       await refresh();
       if (!current(g)) return;
-      notice(
-        ht(
-          '浏览器已创建。选择任务即可打开，接管由你决定。',
-          'Browser created. Open its task to decide when to take control.',
-        ),
-      );
+      notice(ht('浏览器已创建。选择任务即可打开，接管由你决定。', 'Browser created. Open its task to decide when to take control.'));
       // Explicit opening verifies identity again; the dialog never sends
       // a take/control request or lets an agent use the manual browser.
-      if (created.browser.active)
+      if (created.browser.active) {
         await viewBrowser(created.browser, legacy: false);
+      }
     } else {
       await refresh();
     }
@@ -1379,12 +1386,7 @@ class _ComputerState extends HubHostState<HubComputerTab>
         }
       : b.label;
 
-  Widget browserCard(
-    BrowserState browser,
-    String goal, {
-    required bool legacy,
-    required bool available,
-  }) {
+  Widget browserCard(BrowserState browser, String goal, {required bool legacy, required bool available}) {
     final colors = Theme.of(context).colorScheme;
     final canOpen = available && !opening && browser.active;
     final view = available && scopeValid && visible && !legacy;
@@ -1393,9 +1395,7 @@ class _ComputerState extends HubHostState<HubComputerTab>
       child: InkWell(
         key: ValueKey('computer-browser-${browser.task}'),
         borderRadius: BorderRadius.circular(12),
-        onTap: canOpen
-            ? () => unawaited(viewBrowser(browser, legacy: legacy))
-            : null,
+        onTap: canOpen ? () => unawaited(viewBrowser(browser, legacy: legacy)) : null,
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: Row(
@@ -1411,10 +1411,7 @@ class _ComputerState extends HubHostState<HubComputerTab>
                             color: colors.surfaceContainerHighest,
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: Icon(
-                            Icons.language,
-                            color: colors.onSurfaceVariant,
-                          ),
+                          child: Icon(Icons.language, color: colors.onSurfaceVariant),
                         ),
                       )
                     : BrowserPreview(
@@ -1449,36 +1446,18 @@ class _ComputerState extends HubHostState<HubComputerTab>
                       runSpacing: 4,
                       children: [
                         Text(
-                          available
-                              ? statusLabel(browser)
-                              : ht('状态待刷新', 'Refresh required'),
+                          available ? statusLabel(browser) : ht('状态待刷新', 'Refresh required'),
                           style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: available && browser.active
-                                    ? colors.primary
-                                    : colors.onSurfaceVariant,
-                              ),
+                              ?.copyWith(color: available && browser.active ? colors.primary : colors.onSurfaceVariant),
                         ),
-                        if (!legacy)
-                          Text(
-                            modeLabel(browser),
-                            style: Theme.of(context).textTheme.labelSmall,
-                          ),
-                        if (browser.manual)
-                          Text(
-                            ht('手动', 'Manual'),
-                            style: Theme.of(context).textTheme.labelSmall,
-                          ),
+                        if (!legacy) Text(modeLabel(browser), style: Theme.of(context).textTheme.labelSmall),
+                        if (browser.manual) Text(ht('手动', 'Manual'), style: Theme.of(context).textTheme.labelSmall),
                       ],
                     ),
                   ],
                 ),
               ),
-              if (canOpen)
-                const Padding(
-                  padding: EdgeInsets.only(top: 18),
-                  child: Icon(Icons.chevron_right, size: 20),
-                ),
+              if (canOpen) const Padding(padding: EdgeInsets.only(top: 18), child: Icon(Icons.chevron_right, size: 20)),
             ],
           ),
         ),
@@ -1491,39 +1470,29 @@ class _ComputerState extends HubHostState<HubComputerTab>
     ref.watch(activeHostProvider);
     ref.watch(activeConnectionProvider);
     final ready = scopeValid;
-    final browsers = ready && !unsupported
-        ? directory?.items ?? const <BrowserTaskItem>[]
-        : const <BrowserTaskItem>[];
+    final browsers = ready && !unsupported ? directory?.items ?? const <BrowserTaskItem>[] : const <BrowserTaskItem>[];
     final legacy = ready && unsupported
-        ? legacyTasks?.value?.where((t) => t.browser != null).toList() ??
-              <MuseTask>[]
+        ? legacyTasks?.value?.where((t) => t.browser != null).toList() ?? <MuseTask>[]
         : <MuseTask>[];
     final available = ready && !directoryFailed && foreground;
     final work = ready
-        ? sessions?.value
-                  ?.where(
-                    (s) => s.running && !hubChatSession(s) && !s.isSubagent,
-                  )
-                  .toList() ??
-              <SessionSummary>[]
+        ? sessions?.value?.where((s) => s.running && !hubChatSession(s) && !s.isSubagent).toList() ?? <SessionSummary>[]
         : <SessionSummary>[];
-    final canCreate = ready && foreground && !unsupported && !opening &&
+    final canCreate =
+        ready &&
+        foreground &&
+        !unsupported &&
+        !opening &&
         (pendingCreate != null || (!directoryFailed && directory?.canCreate == true));
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         HubSectionTitle(
           ready && loaded && !directoryFailed && !unsupported
-              ? ht(
-                  '${browsers.length} 个浏览器任务',
-                  '${browsers.length} browser tasks',
-                )
+              ? ht('${browsers.length} 个浏览器任务', '${browsers.length} browser tasks')
               : ht('浏览器任务', 'Browser tasks'),
           available && directory != null && !unsupported
-              ? ht(
-                  '运行中 ${directory!.active}/${directory!.max}',
-                  'Active ${directory!.active}/${directory!.max}',
-                )
+              ? ht('运行中 ${directory!.active}/${directory!.max}', 'Active ${directory!.active}/${directory!.max}')
               : ht('打开后连接真实宿主画面', 'Open to connect to the live Host'),
           action: Row(
             mainAxisSize: MainAxisSize.min,
@@ -1532,7 +1501,9 @@ class _ComputerState extends HubHostState<HubComputerTab>
               IconButton(
                 key: const ValueKey('computer-browser-add'),
                 onPressed: canCreate ? () => unawaited(createManual()) : null,
-                tooltip: pendingCreate != null ? ht('核实未完成创建', 'Verify pending creation') : ht('新建手动浏览器', 'New manual browser'),
+                tooltip: pendingCreate != null
+                    ? ht('核实未完成创建', 'Verify pending creation')
+                    : ht('新建手动浏览器', 'New manual browser'),
                 icon: const Icon(Icons.add_circle_outline),
               ),
             ],
@@ -1552,17 +1523,11 @@ class _ComputerState extends HubHostState<HubComputerTab>
             ),
           if (directoryFailed || legacyTasks?.failed == true)
             HubMessage(
-              ht(
-                '浏览器目录读取失败，画面状态待核实。',
-                'Browser directory unavailable; view state unverified.',
-              ),
+              ht('浏览器目录读取失败，画面状态待核实。', 'Browser directory unavailable; view state unverified.'),
               error: true,
               retry: refresh,
             ),
-          if (!directoryFailed &&
-              !unsupported &&
-              directory?.canCreate == false &&
-              pendingCreate == null)
+          if (!directoryFailed && !unsupported && directory?.canCreate == false && pendingCreate == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
               child: Text(
@@ -1572,57 +1537,26 @@ class _ComputerState extends HubHostState<HubComputerTab>
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
-          if (!directoryFailed &&
-              (unsupported
-                  ? legacyTasks?.failed != true && legacy.isEmpty
-                  : browsers.isEmpty))
-            HubMessage(
-              ht('当前暂无浏览器任务。', 'No browser tasks currently.'),
-              icon: Icons.language,
-            ),
-          for (final item in browsers)
-            browserCard(
-              item.browser,
-              item.goal,
-              legacy: false,
-              available: available,
-            ),
+          if (!directoryFailed && (unsupported ? legacyTasks?.failed != true && legacy.isEmpty : browsers.isEmpty))
+            HubMessage(ht('当前暂无浏览器任务。', 'No browser tasks currently.'), icon: Icons.language),
+          for (final item in browsers) browserCard(item.browser, item.goal, legacy: false, available: available),
           for (final task in legacy)
-            browserCard(
-              task.browser!,
-              task.goal,
-              legacy: true,
-              available: available && legacyTasks?.failed != true,
-            ),
+            browserCard(task.browser!, task.goal, legacy: true, available: available && legacyTasks?.failed != true),
         ],
         HubSectionTitle(
           ht('正在执行的 Work', 'Running Work'),
-          ht(
-            '进入原会话查看工具、日志与控制',
-            'Open original sessions for tools, logs and controls',
-          ),
+          ht('进入原会话查看工具、日志与控制', 'Open original sessions for tools, logs and controls'),
         ),
         if (ready && sessions?.failed == true)
-          HubMessage(
-            ht('Work 目录读取失败。', 'Work directory unavailable.'),
-            error: true,
-            retry: refresh,
-          )
+          HubMessage(ht('Work 目录读取失败。', 'Work directory unavailable.'), error: true, retry: refresh)
         else if (ready && sessions != null && work.isEmpty)
-          HubMessage(
-            ht('当前没有运行中的顶层 Work。', 'No running top-level Work.'),
-            icon: Icons.terminal,
-          ),
+          HubMessage(ht('当前没有运行中的顶层 Work。', 'No running top-level Work.'), icon: Icons.terminal),
         for (final s in work)
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: ListTile(
               leading: const Icon(Icons.terminal),
-              title: Text(
-                s.title ?? ht('未命名会话', 'Untitled session'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
+              title: Text(s.title ?? ht('未命名会话', 'Untitled session'), maxLines: 2, overflow: TextOverflow.ellipsis),
               subtitle: Text(hubWhen(s.updatedAt)),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => openSession(s.sessionId),
@@ -1639,12 +1573,7 @@ class _ManualBrowserDraft {
 }
 
 class _ManualBrowserDialog extends StatefulWidget {
-  const _ManualBrowserDialog({
-    required this.api,
-    required this.current,
-    required this.pendingChanged,
-    this.initial,
-  });
+  const _ManualBrowserDialog({required this.api, required this.current, required this.pendingChanged, this.initial});
   final BrowserTasksApi api;
   final bool Function() current;
   final ValueChanged<_ManualBrowserDraft?> pendingChanged;
@@ -1682,14 +1611,7 @@ class _ManualBrowserDialogState extends State<_ManualBrowserDialog> {
       );
       return;
     }
-    final request =
-        draft ??
-        _ManualBrowserDraft(
-          hubRequestId(),
-          title.text.trim(),
-          target.toString(),
-          mode,
-        );
+    final request = draft ?? _ManualBrowserDraft(hubRequestId(), title.text.trim(), target.toString(), mode);
     setState(() {
       busy = true;
       draft = request;
@@ -1708,48 +1630,34 @@ class _ManualBrowserDialogState extends State<_ManualBrowserDialog> {
       if (!mounted || !widget.current()) return;
       final verified = await widget.api.get(item.taskId);
       if (!mounted || !widget.current()) return;
-      if (verified.browser.id != item.browser.id || verified.source != 'manual')
+      if (verified.browser.id != item.browser.id || verified.source != 'manual') {
         throw const FormatException('unverified browser');
+      }
       widget.pendingChanged(null);
       Navigator.of(context).pop(verified);
     } on BrowserTasksError catch (e) {
       if (!mounted || !widget.current()) return;
       // A definitive capacity/rejection is actionable. After an ambiguous
       // transport failure the original fields remain locked for exact replay.
-      final definite =
-          !acknowledged &&
-          (e.status == 400 ||
-              e.status == 403 ||
-              e.status == 409 ||
-              e.status == 422);
+      final definite = !acknowledged && (e.status == 400 || e.status == 403 || e.status == 409 || e.status == 422);
       if (definite) {
         widget.pendingChanged(null);
         setState(() => draft = null);
       }
       setState(
         () => error = definite && e.busy
-            ? ht(
-                '浏览器正在使用，返回刷新或停止当前任务后重试。',
-                'Browser in use. Refresh or stop the active task before retrying.',
-              )
+            ? ht('浏览器正在使用，返回刷新或停止当前任务后重试。', 'Browser in use. Refresh or stop the active task before retrying.')
             : definite
-            ? ht(
-                '宿主拒绝本次创建，请检查网址或权限。',
-                'Host rejected creation. Check the URL or permission.',
-              )
-            : ht(
-                '结果未核实。保留同一请求重试，不会重复创建。',
-                'Result unverified. Retry the same request without duplicating it.',
-              ),
+            ? ht('宿主拒绝本次创建，请检查网址或权限。', 'Host rejected creation. Check the URL or permission.')
+            : ht('结果未核实。保留同一请求重试，不会重复创建。', 'Result unverified. Retry the same request without duplicating it.'),
       );
     } catch (_) {
-      if (mounted && widget.current())
+      if (mounted && widget.current()) {
         setState(
-          () => error = ht(
-            '结果未核实。保留同一请求重试，不会重复创建。',
-            'Result unverified. Retry the same request without duplicating it.',
-          ),
+          () =>
+              error = ht('结果未核实。保留同一请求重试，不会重复创建。', 'Result unverified. Retry the same request without duplicating it.'),
         );
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -1770,10 +1678,7 @@ class _ManualBrowserDialogState extends State<_ManualBrowserDialog> {
             controller: title,
             enabled: !busy && draft == null,
             maxLength: 100,
-            decoration: InputDecoration(
-              labelText: ht('任务名称', 'Task name'),
-              counterText: '',
-            ),
+            decoration: InputDecoration(labelText: ht('任务名称', 'Task name'), counterText: ''),
           ),
           const SizedBox(height: 8),
           TextField(
@@ -1782,15 +1687,12 @@ class _ManualBrowserDialogState extends State<_ManualBrowserDialog> {
             enabled: !busy && draft == null,
             keyboardType: TextInputType.url,
             autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: 'HTTPS URL',
-              hintText: 'https://example.com',
-            ),
+            decoration: const InputDecoration(labelText: 'HTTPS URL', hintText: 'https://example.com'),
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             key: const ValueKey('manual-browser-mode'),
-          isExpanded: true,
+            isExpanded: true,
             initialValue: mode,
             decoration: InputDecoration(labelText: ht('浏览器模式', 'Browser mode')),
             items: [
@@ -1798,14 +1700,8 @@ class _ManualBrowserDialogState extends State<_ManualBrowserDialog> {
                 value: 'auto',
                 child: Text(ht('自动（默认电脑）', 'Auto (desktop by default)'), maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
-              DropdownMenuItem(
-                value: 'mobile',
-                child: Text(ht('手机', 'Mobile')),
-              ),
-              DropdownMenuItem(
-                value: 'desktop',
-                child: Text(ht('电脑', 'Desktop')),
-              ),
+              DropdownMenuItem(value: 'mobile', child: Text(ht('手机', 'Mobile'))),
+              DropdownMenuItem(value: 'desktop', child: Text(ht('电脑', 'Desktop'))),
             ],
             onChanged: busy || draft != null
                 ? null
@@ -1824,18 +1720,12 @@ class _ManualBrowserDialogState extends State<_ManualBrowserDialog> {
           if (error != null)
             Padding(
               padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+              child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ),
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.of(context).pop(),
-          child: Text(ht('返回', 'Back')),
-        ),
+        TextButton(onPressed: busy ? null : () => Navigator.of(context).pop(), child: Text(ht('返回', 'Back'))),
         FilledButton(
           key: const ValueKey('manual-browser-submit'),
           onPressed: busy ? null : () => unawaited(submit()),
@@ -1877,10 +1767,7 @@ class _BoundBrowserState extends ConsumerState<_BoundBrowserViewer> {
   bool get current =>
       mounted &&
       ref.read(activeHostProvider) == widget.boundHost &&
-      identical(
-        ref.read(activeConnectionProvider).asData?.value?.client,
-        widget.client,
-      ) &&
+      identical(ref.read(activeConnectionProvider).asData?.value?.client, widget.client) &&
       identical(widget.client.mux.generation, widget.ownerGeneration);
   @override
   void initState() {
@@ -1904,9 +1791,7 @@ class _BoundBrowserState extends ConsumerState<_BoundBrowserViewer> {
     try {
       final state = widget.legacy
           ? (await readMuseTask(widget.client, widget.initial.task)).browser
-          : (await BrowserTasksApi(PetHubHost(widget.client).connection)
-                    .get(widget.initial.task))
-                .browser;
+          : (await BrowserTasksApi(PetHubHost(widget.client).connection).get(widget.initial.task)).browser;
       if (!current || state == null || state.id != widget.initial.id) {
         if (mounted) setState(() => retired = true);
         return null;
@@ -1929,10 +1814,7 @@ class _BoundBrowserState extends ConsumerState<_BoundBrowserViewer> {
           child: ListView(
             children: [
               HubMessage(
-                ht(
-                  '原浏览器连接已失效。请返回刷新宿主并重新打开。',
-                  'Original browser connection retired. Return and refresh Host.',
-                ),
+                ht('原浏览器连接已失效。请返回刷新宿主并重新打开。', 'Original browser connection retired. Return and refresh Host.'),
                 error: true,
               ),
             ],
@@ -1940,11 +1822,7 @@ class _BoundBrowserState extends ConsumerState<_BoundBrowserViewer> {
         ),
       );
     }
-    return BrowserViewer(
-      connection: PetHubHost(widget.client).connection,
-      initial: widget.initial,
-      latest: latest,
-    );
+    return BrowserViewer(connection: PetHubHost(widget.client).connection, initial: widget.initial, latest: latest);
   }
 }
 

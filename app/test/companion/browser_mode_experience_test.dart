@@ -1,6 +1,5 @@
 // ignore_for_file: depend_on_referenced_packages
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dsh_app/pets/pet_page_pet.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
@@ -101,8 +100,20 @@ void main() {
     final state = BrowserState.parse(browserRaw(), 'task-browser')!;
     expect(state.mode, 'desktop');
     expect(state.requestedMode, 'auto');
-    expect(BrowserState.parse({...browserRaw(mode:'mobile', requested:'mobile'), 'modeAuthority':'agent'}, 'task-browser')!.ownerMode, 'auto');
-    expect(BrowserState.parse({...browserRaw(mode:'mobile', requested:'mobile'), 'modeAuthority':'owner'}, 'task-browser')!.ownerMode, 'mobile');
+    expect(
+      BrowserState.parse({
+        ...browserRaw(mode: 'mobile', requested: 'mobile'),
+        'modeAuthority': 'agent',
+      }, 'task-browser')!.ownerMode,
+      'auto',
+    );
+    expect(
+      BrowserState.parse({
+        ...browserRaw(mode: 'mobile', requested: 'mobile'),
+        'modeAuthority': 'owner',
+      }, 'task-browser')!.ownerMode,
+      'mobile',
+    );
     expect(state.shareUrl, Uri.parse('https://example.org/real-public-page'));
     for (final url in [
       'https://example.org/?token=secret',
