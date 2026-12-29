@@ -857,6 +857,7 @@ function memoryLearningCard(learning) {
       ['端点（仅显示来源）',learning.endpointOrigin??'未配置或不可安全显示'],
       ['凭据',learning.credential==='configured-or-referenced'?'已配置或引用（未验证实际可用）':learning.credential==='absent'?'未配置':'无法确认'],
       ['宿主模型桥接（实际插件状态）',learning.hostLlmEnabled===false?'关闭':learning.hostLlmEnabled===true?'开启':'未核实'],
+      ['策略、环境规律和技能',learning.learningLayers?.policies==='disabled-in-saved-lightweight-mode'?'轻量设置会停用这三层；基础记忆增长不代表已开启深度学习':learning.learningLayers?.policies==='configured-awaiting-eligible-experience'?'按配置可学习，需有符合条件的经历和反馈；不保证每轮产生记录':'尚未核实可用的深度学习路线'],
       ['失败回退',learning.fallbackToHost?'回退宿主':'不回退宿主'],['模型实际费用/余额','由服务商账单或硬配额核对，宿主未验证'],['运行状态','当前保存值，不代表已重启生效']]),
     (learning.reasons??[]).length?h('div',{class:'error-box'},...(learning.reasons??[]).map(r=>h('p',{},problemLabels[r]??'原生条件未确认'))):null,
     h('p',{class:'small'},'当前端点已有凭据时不能从这里更换地址；避免旧密钥被发往新服务。不要在此输入密钥，独立凭据通过宿主现有安全配置提供。'),

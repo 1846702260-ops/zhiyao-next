@@ -78,7 +78,8 @@ function reasons(s) {
 export function publicMemoryLearning(s, adapter) {
   // Endpoint is shown as origin only. Model, provider, mode are saved config,
   // not effective runtime values: native health mirrors saved model names.
-  return { version:memoryLearningVersion(s), mode:s.mode, provider:s.provider, model:s.model || null,
+  const depth=s.mode==='lightweight'?'disabled-in-saved-lightweight-mode':ready(s)?'configured-awaiting-eligible-experience':'full-mode-route-not-confirmed';
+  return { learningLayers:{policies:depth,worldModel:depth,skills:depth,evidence:'saved-settings-not-execution'}, version:memoryLearningVersion(s), mode:s.mode, provider:s.provider, model:s.model || null,
     endpointOrigin:s.endpoint ? new URL(s.endpoint).origin : null, credential:s.credential,
     fallbackToHost:s.fallbackToHost, hostLlmEnabled:s.hostLlm, profile:s.profile,
     independentConfigured:ready(s), reasons:reasons(s), needsRestartOnSave:true,

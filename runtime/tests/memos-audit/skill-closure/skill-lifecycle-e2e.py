@@ -10,6 +10,8 @@ args = argparse.ArgumentParser(description=__doc__)
 for flag in ("node", "dsh", "plugin", "dependency-root", "model-cache", "fixtures", "output", "lab-parent"):
     args.add_argument("--" + flag, type=Path, required=True)
 args.add_argument("--patched-dist", type=Path, help="Optional built dist overlay, same package version; omit for baseline reproduction.")
+args.add_argument("--zy-bridge",type=Path,help="Real isolated DSH bridge for mandatory owner/native Work provenance classification.")
+args.add_argument("--rollback-plugin",type=Path,help="Optional prior verified runtime; checks readback on a harmless synthetic database without tombstones.")
 args.add_argument("--keep-lab", action="store_true")
 cfg = args.parse_args()
 cfg.output.mkdir(parents=True, exist_ok=True); cfg.lab_parent.mkdir(parents=True,exist_ok=True)
@@ -121,7 +123,7 @@ def snapshot():
     return {"skills":skills,
       "trials":trials,
       "episodes":rows_sql("select id,session_id,status,r_task from episodes order by started_at,id"),
-      "policies":rows_sql("select id,status,support,gain from policies order by id"),"traceCount":rows_sql("select count(*) n from traces")[0]["n"]}
+      "policies":rows_sql("select id,status,support,gain from policies order by id"),"worldModels": rows_sql("select count(*) n from world_model")[0]["n"],"traceCount":rows_sql("select count(*) n from traces")[0]["n"]}
 
 def lines(name):
     f=root/name
@@ -212,6 +214,10 @@ try:
             reasoningEfforts: false
 """)
     write("overlay.yml",f"- insert:\n    - id: memos-audit-driver\n      name: {root}/fixtures/driver.mjs\n")
+    if cfg.zy_bridge:
+        bridge=cfg.zy_bridge.resolve(strict=True)
+        with (root/"overlay.yml").open("a") as f:
+            f.write(f"    - id: dsh-go-bridge\n      name: {bridge}/lib/index.js\n      config:\n        appExecHosts: true\n")
     write("memos-home/config.yaml",f"""version: 1
 viewer:
   bindHost: "127.0.0.1"
@@ -282,6 +288,19 @@ logging:
     hosts=lines("main.jsonl");auxs=lines("aux.jsonl")
     result["routes"]={"hostCalls":len(hosts),"independentCalls":len(auxs),"hostModels":sorted({x["model"] for x in hosts}),"independentModels":sorted({x["model"] for x in auxs}),"ops":sorted({x["op"] for x in auxs})}
     check("all learning requests stayed on distinct independent fixture provider",all(x["model"]=="deepseek-v4.1-flash-plain" for x in hosts) and all(x["model"]=="synthetic-independent" and x["authOk"] for x in auxs),result["routes"])
+    check("three native learning layers have readback rows, no fabricated learning inserts",len(closed2["policies"])>0 and closed2["worldModels"]>0 and len(closed2["skills"])>0,{"policies":len(closed2["policies"]),"worldModels":closed2["worldModels"],"skills":len(closed2["skills"])})
+    if cfg.rollback_plugin:
+        # This is solely a forward-schema/readability experiment on disposable
+        # synthetic records. NEVER use old code for forgotten records.
+        stop(hostproc)
+        assert rows_sql("select count(*) n from zy_owner_forget")[0]["n"]==0
+        snapshot_file=root/"snapshot-before-old-readback.sqlite"
+        with contextlib.closing(sqlite3.connect(root/"memos-home/data/memos.db")) as src,contextlib.closing(sqlite3.connect(snapshot_file)) as dst:src.backup(dst)
+        before=snapshot()
+        (destination/"dist").rename(root/"new-runtime-before-rollback")
+        shutil.copytree(cfg.rollback_plugin.resolve(strict=True)/"dist",destination/"dist",symlinks=True)
+        start_host();recovered_wait()
+        check("prior runtime can reopen synthetic migrated DB without tombstones, retains immutable aggregate and SQLite integrity",snapshot()==before and rows_sql("pragma integrity_check")[0]["integrity_check"]=="ok" and snapshot_file.is_file())
 except Exception as e:
     # Paths contain only synthetic local fixture, but don't expose private path or token.
     result["setupOrRuntimeError"]=type(e).__name__+": "+str(e).replace(str(root),"<isolated-lab>").replace(token,"<redacted>")

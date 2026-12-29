@@ -44,6 +44,7 @@ const req=(id,version,extra={})=>({action:'memory.learning.update',requestId:id,
 test('safe memory overview exposes saved learning state, actual bridge flag and explicit unverified quota, never native private config',async t=>{
   const f=setup(t);const got=await buildMemory(f.context(),new URL('http://local/zy-admin/api/memory'));
   const v=got.data.learning;assert.equal(v.available,true);assert.equal(v.mode,'lightweight');assert.equal(v.hostLlmEnabled,false);
+  assert.equal(v.learningLayers.skills,'disabled-in-saved-lightweight-mode');assert.equal(v.learningLayers.evidence,'saved-settings-not-execution');
   assert.equal(v.credential,'configured-or-referenced');assert.equal(v.independentConfigured,true);assert.equal(v.hardQuota,'not-verified-by-host');
   assert.equal(v.runtimeApplied,'not-proven-by-config-or-health');assert.equal(v.endpointOrigin,'https://approved.example.org');
   for(const privateValue of [PRIVATE,'__memos_secret__','/secret/local/config','/private/internal/path','/v1'])assert.ok(!JSON.stringify(v).includes(privateValue));
@@ -54,6 +55,7 @@ test('owner confirmed independent learning mode/model writes only narrow native 
   const body=req('memos-config-test-01',version,{model:'memory-flash-v2'});
   const first=await runAction(f.context(),body);assert.equal(first.status,200);assert.equal(first.body.readback.verified,true);assert.equal(first.body.readback.restartRequired,true);
   assert.deepEqual(f.requests,[{algorithm:{lightweightMemory:{enabled:false}},llm:{model:'memory-flash-v2'}}]);
+  assert.equal((await readMemoryLearning(f.context())).public.learningLayers.worldModel,'configured-awaiting-eligible-experience');
   assert.equal(f.config().llm.endpoint,'https://approved.example.org/v1');assert.equal(f.restartCalls(),0);
   assert.ok(!JSON.stringify(first).includes(PRIVATE));assert.ok(!f.ledger().includes(PRIVATE));assert.ok(!f.audit().includes(PRIVATE));
   const repeated=await runAction(f.context(),body);assert.equal(repeated.status,200);assert.equal(repeated.body.idempotent,true);assert.equal(f.patchCalls(),1);
