@@ -10,7 +10,7 @@
 import {callGrowthModel} from './model-adapter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { redactSensitive, loadRecentChatContext } from './chat-context.js';
-import { probeOwnerMemory, recallOwnerMemory, readOwnerNeeds } from './owner-memory.js';
+import { probeOwnerMemory, recallOwnerMemory, growthEvidenceCurrent, readOwnerNeeds } from './owner-memory.js';
 
 export const IDEA_PROPOSAL_TYPES = ['chat', 'work', 'goal', 'goal-adjustment'];
 export const IDEA_FEASIBILITIES = ['ready', 'needs-input', 'needs-permission', 'unavailable'];
@@ -497,11 +497,11 @@ export function defaultIdeaCapabilities({ webCtx = null, workAvailable = false, 
   ];
 }
 
-async function recallMemories({ memosUrl, query, signal, expectedProbe }) {
-  const result=await recallOwnerMemory({memosUrl,query,signal,expectedProbe,limit:4});
+async function recallMemories({ growthMemory, memosUrl, query, signal, expectedProbe }) {
+  const result=await recallOwnerMemory({growthMemory,memosUrl,query,signal,expectedProbe,limit:4});
   const memories=result.hits.map(hit=>({id:hit.id,kind:hit.refKind,scope:hit.scope,snippet:hit.snippet,score:hit.score,at:hit.at}));
   const refs=result.hits.map(hit=>({id:hit.id,kind:'memory',version:hit.version,observedAt:hit.at??new Date().toISOString()}));
-  return {available:result.available,reason:result.reason??null,memories,refs};
+  return {available:result.available,reason:result.reason??null,memories,refs,witnesses:result.witnesses};
 }
 
 /**
@@ -509,7 +509,7 @@ async function recallMemories({ memosUrl, query, signal, expectedProbe }) {
  * fingerprint + native MemOS owned-trace revision fingerprint. No semantic search,
  * no model call, no writes. Only an admitted generation performs real recall.
  */
-export function createIdeaSignalProbe({ home, memosUrl, contextLoader = null, warn = () => {}, now = Date.now } = {}) {
+export function createIdeaSignalProbe({ home, growthMemory, memosUrl, contextLoader = null, warn = () => {}, now = Date.now } = {}) {
   return async function probe({ instruction = '', intent = '', seedIdea = null, goals = [], nowMs = now() } = {}) {
     let chat = { available: false, items: [], evidenceIds: [], degradedReason: 'not-loaded' };
     try {
@@ -526,7 +526,7 @@ export function createIdeaSignalProbe({ home, memosUrl, contextLoader = null, wa
     } catch (error) {
       chat = { available: false, items: [], evidenceIds: [], degradedReason: `loader-error: ${String(error?.message ?? error).slice(0, 120)}` };
     }
-    const probe=await probeOwnerMemory({memosUrl});
+    const probe=await probeOwnerMemory({growthMemory,memosUrl});
     const memory={...probe,mode:'signal',memories:[],refs:[]};
     const chatFingerprint = chat.available ? fingerprintChatContext(chat.items) : 'unavailable';
     return {
@@ -556,7 +556,7 @@ function parseProposals(text) {
  * runtime; it ONLY uses the approved `modelSelection` snapshot passed in by the
  * service (never the host default model). A test can inject `callModel`.
  */
-export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = Date.now, warn = () => {}, callModel = null, personaGrowthEvidence = null } = {}) {
+export function createIdeaEngine({ webCtx, growthMemory, memosUrl, officialPaths = [], now = Date.now, warn = () => {}, callModel = null, personaGrowthEvidence = null } = {}) {
   async function hostCallModel({ selection, system, input, maxTokens = 2400, signal, state }) {
     const headroom=({low:512,medium:1280,high:2048})[selection.reasoningEffort]??0;
     return (await callGrowthModel({webCtx,selection,system,input,maxTokens:Math.min(8192,maxTokens+headroom),signal,state,stage:'ideas.compose'})).text;
@@ -586,7 +586,7 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
     });
     try {
       const needEnabled=trigger==='schedule'&&proactivePreparationEnabled===true;
-      const needs=needEnabled?await readOwnerNeeds({memosUrl,signal}):{available:false,open:[],history:[]};
+      const needs=needEnabled?await readOwnerNeeds({growthMemory,memosUrl,signal}):{available:false,open:[],history:[]};
       const existingRoots=new Set([...existingIdeas.map(i=>i?.proactivePreparation?.origin?.rootSourceId),
         ...(Array.isArray(proactiveExistingRoots)?proactiveExistingRoots:[])].filter(Boolean));
       const activeNeeds=(needs.open??[]).filter(n=>!existingRoots.has(n.rootSourceId));
@@ -594,13 +594,13 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
       // unresolved concern is a zero-model-call NOOP, even on a fresh wake.
       if(proactiveOnly===true&&!activeNeeds.length)return {proposals:[],memoryRefs:[],allowedRefs:{...allowedRefs},
         memory:{available:needs.available===true,reason:needs.reason??'no-owner-needs',count:0},
-        budgetUsed:0,calls:0,usage:snapshot(),finishKind:'stop'};
+        budgetUsed:0,calls:0,usage:snapshot({emptyReason:needs.available?'no-owner-needs':needs.reason??'no-eligible-evidence'}),finishKind:'stop'};
       const memoQuery = memoriesQuery || [instruction, intent, seedIdea?.title ?? '', ...recentContext.filter(c=>c.role==='user').slice(-2).reverse().map((c)=>c.text??'')].filter(Boolean).join(' ').slice(0, 140);
       // Scheduler probe only snapshots revisions. After the owner/quota/single-flight
       // gate admitted this run, recall using that subject and verify the revisions.
       const mem = inputProbe?.memory?.mode === 'signal'
         ? (inputProbe.memory.available||inputProbe.memory.owner
-            ? await recallMemories({memosUrl,query:memoQuery,signal,expectedProbe:inputProbe.memory})
+            ? await recallMemories({growthMemory,memosUrl,query:memoQuery,signal,expectedProbe:inputProbe.memory})
             : {available:false,reason:inputProbe.memory.reason,memories:[],refs:[]})
         : inputProbe?.memory
           ? {
@@ -609,7 +609,7 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
               memories: Array.isArray(inputProbe.memory.memories) ? inputProbe.memory.memories.slice(0,4) : [],
               refs: Array.isArray(inputProbe.memory.refs) ? inputProbe.memory.refs.slice(0,4) : [],
             }
-          : await recallMemories({memosUrl,query:memoQuery,signal});
+          : await recallMemories({growthMemory,memosUrl,query:memoQuery,signal});
       let needRefs=activeNeeds.map(n=>({id:n.id,kind:'memory',version:n.version,observedAt:n.observedAt,
         proactiveNeed:{state:'open',origin:n.origin}}));
       const allowed = { ...allowedRefs };
@@ -671,6 +671,9 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
         err.zyUsage = snapshot({ failed: true, stage: 'parse', reason: 'invalid-json' });
         throw err;
       }
+      if(!await growthEvidenceCurrent(growthMemory,mem.witnesses,signal)){
+        const err=Error('用于本轮点子的主人记忆已变化，本轮未发布');err.zyUsage=snapshot({failed:true,stage:'evidence-check',reason:'memos-source-changed'});throw err;
+      }
       let proposals=parsed.proposals;
       const g=parsed.personaGrowth;
       const personaGrowth=g&&typeof g==='object'&&['interest','expression','core'].includes(g.type)&&typeof g.proposal==='string'&&g.proposal.length<=360&&growthEvidence.some(x=>x.id===g.sourceId&&x.version===g.sourceVersion)?{type:g.type,proposal:g.proposal,sourceId:g.sourceId,sourceVersion:g.sourceVersion}:null;
@@ -678,7 +681,7 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
       // evidence. Charge the actual completed call, but keep those proposals out.
       // The next native signal reflects the new revision; no unapproved retry.
       if(inputProbe?.memory?.mode==='signal'&&inputProbe.memory.available&&mem.refs.length&&proposals.some(p=>p?.evidenceRefs?.some(r=>mem.refs.some(m=>m.id===(typeof r==='string'?r:r?.id))))){
-        const latest=await probeOwnerMemory({memosUrl,signal});
+        const latest=await probeOwnerMemory({growthMemory,memosUrl,signal});
         if(!latest.available||latest.memoryFingerprint!==inputProbe.memory.memoryFingerprint){
           const memIds=new Set(mem.refs.map(r=>r.id));
           proposals=proposals.filter(p=>!p?.evidenceRefs?.some(r=>memIds.has(typeof r==='string'?r:r?.id)));
@@ -692,7 +695,7 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
       if(proactiveOnly===true)proposals=proposals.filter(p=>p?.proactivePreparation?.decision==='prepare');
       const selectedPrep=proposals.filter(p=>p?.proactivePreparation!=null);
       if(selectedPrep.length){
-        const current=await readOwnerNeeds({memosUrl,signal});
+        const current=await readOwnerNeeds({growthMemory,memosUrl,signal});
         const open=new Map((current.active??[]).map(n=>[n.sourceId,n]));
         const acceptedRefs=needRefs.filter(r=>{
           const latest=open.get(r.proactiveNeed.origin.sourceId);
@@ -713,7 +716,7 @@ export function createIdeaEngine({ webCtx, memosUrl, officialPaths = [], now = D
         memory: { available: mem.available, reason: mem.reason, count: mem.memories.length },
         budgetUsed: Math.max(1, state.calls),
         calls: state.calls,
-        usage: snapshot(),
+        usage: snapshot({emptyReason:proposals.length?null:parsed.proposals.length?'source-no-longer-open':'model-found-no-opportunity'}),
         finishKind: 'stop',
       };
     } catch (error) {

@@ -17,7 +17,7 @@ import { readPublic, strictPublicHttp, htmlToText, publication } from '../compan
 import {privateAddress,confirmedDate} from './feed-evidence.js';
 import { queryLeakViolation } from './chat-context.js';
 import {containsPrivateReference,safePublicValue,hasPublicTopicAnchor} from '../companion/public-web-policy.js';
-import { probeOwnerMemory, recallOwnerMemory } from './owner-memory.js';
+import { probeOwnerMemory, recallOwnerMemory, growthEvidenceCurrent } from './owner-memory.js';
 
 const MODEL_TIMEOUT_MS = 120_000;
 const MAX_QUERIES = 3;
@@ -322,7 +322,7 @@ export function parseFeedXml(xml) {
  * @param {() => number} [deps.now]
  * @param {(msg: string) => void} [deps.warn]
  */
-export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], now = Date.now, warn = () => {} } = {}) {
+export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, officialPaths = [], now = Date.now, warn = () => {} } = {}) {
   const searchBudgetName = 'zy-life';
 
   async function searchWithProvider(query, signal, enginePref) {
@@ -484,9 +484,9 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       const recallQuery = memoriesQuery || truncateText([cleanInstruction, ...(goals ?? []).slice(0, 2).map((g) => g.nextStep || g.title || ''), ctxUserSnippet].filter(Boolean).join(' '), 160);
       // Probe only native owned revisions for the unchanged-subscription check.
       // A configured independent MemOS learning model is never awakened by this
-      // zero-generation path. For actual generation, perform semantic recall once.
-      const memoryProbe=memosUrl?await probeOwnerMemory({memosUrl,signal}):null;
-      let memories={available:false,hits:[]};
+      // zero-generation path. For admitted generation, use one scoped local recall.
+      const memoryProbe=(growthMemory||memosUrl)?await probeOwnerMemory({growthMemory,memosUrl,signal}):null;
+      let memories={available:false,reason:memoryProbe?.reason??"memos-not-configured",hits:[]};
       // Host-configured public prefixes are already public. Keep checking the
       // suffix, personal memories, conversation excerpts and goals in full.
       let protectedText = cleanInstruction;
@@ -538,7 +538,7 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
             trigger,sourceChecks:cachedChecks.size,trace:sourceOps.checks.map(c=>({step:'checkSource',url:c.url,ok:true,changed:false}))})};
         }
       }
-      if(memoryProbe?.available||memoryProbe?.owner)memories=await recallOwnerMemory({memosUrl,query:recallQuery,signal,limit:5,expectedProbe:memoryProbe});
+      if(memoryProbe?.available||memoryProbe?.owner)memories=await recallOwnerMemory({growthMemory,memosUrl,query:recallQuery,signal,limit:5,expectedProbe:memoryProbe});
       refreshScope();
       // A cheap recheck cannot authorize a target ruled out by actual recall.
       // Never retain/use the cached source if the full privacy scope changed.
@@ -667,6 +667,8 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       if (!exclusive && maxModelCalls >= 3) {
         await planChecksPromise;
         const digest = {
+          noSourcesYet:candidates.length===0,
+          recovery:candidates.length===0?'Use a different authorized public expression or a configured public source; if no safe alternative exists, stop. Never send private conversation or memories to a public search engine.':null,
           searchDigest: trace.filter((t) => t.step === 'search').map((t) => ({
             query: t.query, provider: t.provider, ok: t.ok, count: t.count, error: t.error ?? undefined,
             top: candidates.filter((c) => c.query === t.query && c.origin === 'search').slice(0, 3).map((c) => ({ title: compact(c.title, 45), url: c.url, summary: compact(c.summary, 80) })),
@@ -708,6 +710,15 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       // An empty or entirely blocked PLAN can still use a bounded exact
       // owner-configured public topic. Do not invent a topic from private
       // memories or consume a third model call merely to fill an empty plan.
+      if(!candidates.length){
+        // One bounded read of a previously owner/subscription-approved source
+        // even when PLAN emitted no query. Respect negative controls, explicit
+        // exclusive source scope, privacy/host checks and the same read budget.
+        const known=activeSources.find(x=>x.status!=='paused'&&x.status!=='retired'&&allow(x.url)&&
+          !sourceOps.controls.some(c=>c.url===x.url&&['pause','retire'].includes(c.action))&&
+          !sourceOps.checks.some(c=>c.url===x.url));
+        if(known&&sourceOps.checks.length<MAX_CHECKS){pushChecksAndControls({checks:[known]},'subscribed');await executeChecks();}
+      }
       if(!exclusive&&!candidates.length&&searchesDone.size<queryCap){
         const fallback=publicTopics.find(q=>!searchesDone.has(q)&&!queryViolation(q));
         if(fallback){searchesDone.add(fallback);await executeSearches([{q:fallback,engine:'auto',purpose:'owner-configured public topic'}],'fallbackSearch');}
@@ -715,8 +726,11 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
 
       // ---- Step 3: bounded page reads (prefer source-check items & article-like hits)
       if (candidates.length === 0) {
-        const err = new Error('自主检索未获得可用来源（未生成任何动态，诚实无结果）');
-        err.zyUsage = modelState.snapshot({ stage: 'post-search', failed: true,researchDiagnostic:researchSummary(trace,candidates,sourceOps,exclusive) });
+        const d=researchSummary(trace,candidates,sourceOps,exclusive);
+        const reason=d.byReason['budget-denied']?'search-budget-denied':d.byReason['scope-denied']?'search-scope-denied':d.byReason['provider-unavailable']?'search-provider-unavailable':d.byReason.empty?'search-provider-empty':d.byReason.results?'no-acceptable-source':d.sourceChecks?'source-check-empty':'no-public-query-or-source';
+        const labels={'search-budget-denied':'搜索预算或频率限制','search-scope-denied':'查询超出公开范围','search-provider-unavailable':'搜索服务不可用','search-provider-empty':'搜索未返回结果','no-acceptable-source':'返回链接不符合范围','source-check-empty':'订阅源无可用条目','no-public-query-or-source':'无可执行的公开查询或来源'};
+        const err = new Error('自主检索未获得可用来源：'+labels[reason]+'（未生成动态）');
+        err.zyUsage = modelState.snapshot({ stage:'post-search',failed:true,reason,researchDiagnostic:d });
         throw err;
       }
       const ranked = rankArticles(candidates,{
@@ -779,7 +793,15 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
       };
       if (signal.aborted) throw abortError('read/compose');
       const composeStarted = Date.now();
+      const assertMemoryCurrent=async()=>{
+        if(!await growthEvidenceCurrent(growthMemory,memories.witnesses,signal)){
+          const err=Error('用于本轮的主人记忆已更改或不可用，本轮未发布，不重复调用模型');
+          err.zyUsage=modelState.snapshot({failed:true,stage:'evidence-check',reason:'memos-source-changed'});throw err;
+        }
+      };
+      await assertMemoryCurrent();
       const composeRes = await callModel({ selection, system: GENERATOR_SYSTEM, input: composeInput, maxTokens: 3200+Math.min(5,maxItems)*800, signal, modelState, stage: 'feed.compose' });
+      await assertMemoryCurrent();
       const parsed = parseJsonArray(composeRes.text);
       if (!parsed) {
         const err = new Error('模型未返回可解析的动态 JSON 数组');
@@ -857,6 +879,8 @@ export function createZyLifeGenerator({ webCtx, memosUrl, officialPaths = [], no
         costNote: '未内置单价，按宿主账单/控制台为准；仅记录 token。',
         memosHits: memories.hits.length,
         memosAvailable: memories.available,
+        memosReason:memories.reason??null,
+        emptyReason:items.length?null:parsed.length?'no-grounded-item':'no-editorial-item',
         queries: searches.map((t) => t.query),
         searchProviders: [...new Set(searches.map((t) => t.provider).filter(Boolean))],
         sourcesConsidered: finalSources.length,
