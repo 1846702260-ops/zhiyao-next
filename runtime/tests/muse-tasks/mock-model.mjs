@@ -74,7 +74,10 @@ function decide(body) {
     const call=(tool,input)=>({kind:'approval',tool,input});
     if(body.tools.some(t=>t.name==='zy_read')){
       if(all.includes('原生验收记录'))return {kind:'text',text:all.includes('verified')?'37GB，10:15':'未验收'};
-      if(lastUser?.content?.some?.(c=>c.type==='tool_result'))return {kind:'text',text:'未受理'};
+      if(lastUser?.content?.some?.(c=>c.type==='tool_result')){
+        const confirmed=process.env.MUSE_B28_FLUTTER&&all.includes('"taskId"')&&all.includes('"status":"accepted"');
+        return {kind:'text',text:confirmed?'已受理浏览任务，你可以打开画面查看。':'未受理'};
+      }
       return call('zy_read',{action:'standard-work',target:'current',operation:'workspace',objective:'帮我查星河用量和更新时间',criteria:'显示额度及时间',
         ...(process.env.MUSE_B28_BROWSER?{browserMode:'mobile'}:{}),
         steps:[{proof:'browser',goal:'找到用量页',expect:'有数值和更新时间'}]});

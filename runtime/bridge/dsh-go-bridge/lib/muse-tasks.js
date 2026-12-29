@@ -62,6 +62,26 @@ const defaultTitle = (goal) => {
   return (line.length > 24 ? `${line.slice(0, 23)}…` : line) || DEFAULT_TITLE;
 };
 
+// Presentation only: never surface the native worker's internal task brief
+// as the visible browser title. Keep full server-side goal/history intact for
+// the already-authorized native Work execution and audit trail.
+export function browserDisplayTitle(row,browser=row?.browser){
+  const clean=value=>{
+    if(typeof value!=='string')return null;
+    const text=value.replace(/\s+/g,' ').trim();
+    if(!text||/^(?:你就是已接单|你是[一名个]*标准\s*Work|本次唯一执行目标|主人授权原话|仅做公开只读研究)/u.test(text)||
+       /(?:password|bearer|api[_-]?key|token\s*[:=]|密码|令牌|私钥|密钥|https?:\/\/|[A-Za-z0-9_-]{36,})/iu.test(text))return null;
+    return text.length>80?text.slice(0,79)+'…':text;
+  };
+  if(row?.manualBrowser)return clean(row.title)??'手动浏览网页';
+  let objective=null;
+  if(typeof row?.goal==='string'&&row.goal.startsWith('你就是已接单的标准 Work 执行者。')){
+    objective=row.goal.split('\n本次唯一执行目标：')[1]?.split('\n主人授权原话')[0]??null;
+  }
+  const domain=typeof browser?.domain==='string'&&/^[a-z0-9.-]{1,253}$/i.test(browser.domain)?browser.domain:null;
+  return clean(objective)??clean(row?.title)??clean(row?.plan?.steps?.[0]?.goal)??('浏览网页'+(domain?' · '+domain:''));
+}
+
 /**
  * Trusted in-process intent envelope (never accepted from HTTP parseSubmitRequest).
  * Only real native owner event ids (hashed rpcId) / revision / owner target refs are kept.
@@ -859,7 +879,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if(!same||browser.readOnly)browser={...browser,previewAvailable:false,shareUrl:null,shareableUrl:null};
     // Historical and list responses never need a stale page URL/path or raw worker details.
     delete browser.url;
-    return {taskId:row.taskId,goal:row.title??row.goal,source:manual?'manual':'work',
+    return {taskId:row.taskId,goal:browserDisplayTitle(row,browser),source:manual?'manual':'work',
       browser:{...browser,manual},updatedAt:browser.updatedAt??row.updatedAtMs,
       ...(!manual&&row.chat?.sessionId?{chatSessionId:row.chat.sessionId}:{}),
       ...(!manual&&row.work?.sessionId?{workSessionId:row.work.sessionId}:{})};
@@ -947,8 +967,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         created: entry.work.created === true,
         link: `dsh-work://session/${entry.work.sessionId}`,
       },
-      title: entry.title,
-      goal: entry.goal,
+      title: entry.browser?browserDisplayTitle(entry):entry.title,
+      goal: entry.browser?browserDisplayTitle(entry):entry.goal,
       ...controlledFields(entry),
       createdAt: new Date(entry.createdAtMs).toISOString(),
       updatedAt: new Date(entry.updatedAtMs).toISOString(),
