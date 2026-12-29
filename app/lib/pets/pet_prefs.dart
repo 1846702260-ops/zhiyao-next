@@ -12,17 +12,14 @@ import '../performance/performance_state.dart';
 import 'pet_library.dart';
 import 'pet_state.dart';
 
-/// The pets that ship with the app, in picker order.
-///
-/// One, and it is ours: `tool/make_spark_pet.py` draws it. The upstream mascot
-/// packs (deepy-whale / whale-girl / pink-fish) are not redistributable with a
-/// fork (ASSETS.md), so they are neither bundled nor listed here. A preference
-/// saved before this change names one of them: [_load] then treats it as
-/// "nothing explicit" and falls back to [defaultPetId].
-const builtInPets = ['spark'];
+/// Two original packs, newest first. The old pixel Spark remains selectable;
+/// restricted upstream mascots are not redistributed (ASSETS.md).
+const builtInPets = ['spark-3d', 'spark'];
 
-/// The default pet.
-const defaultPetId = 'spark';
+/// Default only when the owner has not selected a pet.
+const defaultPetId = 'spark-3d';
+/// Medium is 30dp. The new default is 180% = 54dp.
+const defaultPetCustomHeight = 54.0;
 
 /// Explicit choice for the existing Android overlay. Pixel remains the default.
 enum PetOverlayRenderer {
@@ -58,8 +55,8 @@ class PetPrefs {
   const PetPrefs({
     this.packId = defaultPetId,
     this.packExplicit = true,
-    this.size = PetSize.medium,
-    this.customHeight = 30,
+    this.size = PetSize.custom,
+    this.customHeight = defaultPetCustomHeight,
     this.quiet = false,
     this.position = defaultPosition,
     this.hiddenUntil,
@@ -218,6 +215,14 @@ class PetPrefsController extends Notifier<PetPrefs> {
       // (UserPetsController.remove).
       final explicit = pack == noPetId || builtInPets.contains(pack) || (pack != null && isUserPet(pack));
       final hidden = prefs.getInt(keys.hidden);
+      final previousSize = prefs.getString(keys.size);
+      final previousHeight = _readDouble(prefs, keys.customHeight);
+      // Legacy owners who selected a preset or custom size retain it.
+      // Old custom without an explicit height was 30dp. Only an unconfigured
+      // size uses 54dp, and no preference is rewritten on startup.
+      final size = previousSize == null ? PetSize.custom : PetSize.fromName(previousSize);
+      final height = _customHeight(previousHeight ?? (previousSize == null ? defaultPetCustomHeight : 30));
+
       String? validOverride(Object? value) => switch (value) {
             String id when id == noPetId || builtInPets.contains(id) || isUserPet(id) => id,
             _ => null,
@@ -242,8 +247,8 @@ class PetPrefsController extends Notifier<PetPrefs> {
             ? defaultPetId
             : noPetId,
         packExplicit: explicit,
-        size: PetSize.fromName(prefs.getString(keys.size)),
-        customHeight: _customHeight(_readDouble(prefs, keys.customHeight)),
+        size: size,
+        customHeight: height,
         quiet: prefs.getBool(keys.quiet) ?? false,
         position: _position(_readDouble(prefs, keys.position)),
         hiddenUntil: hidden == null ? null : DateTime.fromMillisecondsSinceEpoch(hidden),

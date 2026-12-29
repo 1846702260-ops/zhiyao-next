@@ -31,6 +31,7 @@ import 'pet_sprite.dart';
 
 /// Names for the picker before a pack has loaded (and for 不显示).
 Map<String, String> get petNames => {
+  'spark-3d': appL10n.botsPetSpark3d,
   'spark': appL10n.botsPetSpark,
   noPetId: appL10n.botsPetNone,
 };

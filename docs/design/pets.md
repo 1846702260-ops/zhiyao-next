@@ -1,9 +1,16 @@
 # dsh-go 宠物系统设计
 
-> **本仓（Dsh ZhiYao）发行说明**：内置宠物只有一只自有的中性角色「小星」（`app/assets/pets/spark/`，由 `app/tool/make_spark_pet.py` 生成）。下游三套原吉祥物（Deepy 小鲸鱼 / 鲸娘 / 小粉鱼）的素材不在 AGPL-3.0 内，本仓**不随发行包分发**，只在源码里保留供对照；下文对它们的尺寸与帧数描述属于上游规格，仍适用于用户自己导入的同格式宠物包。见 `ASSETS.md`。
+> **本仓（Dsh ZhiYao）发行说明**：内置自有的中性角色「小星」两套格式：像素版（`app/assets/pets/spark/`，由 `app/tool/make_spark_pet.py` 生成）与原创 3D 版（`app/assets/pets/spark-3d/`，由 `app/tool/make_spark_3d_pet.py` 生成）。未明确选择宠物/尺寸时默认 3D 小星、180%（54dp），保留既有明确选择、不显示和 Chat/Work 分页独立覆盖。下游三套原吉祥物（Deepy 小鲸鱼 / 鲸娘 / 小粉鱼）的素材不在 AGPL-3.0 内，本仓**不随发行包分发**，只在源码里保留供对照；下文对它们的尺寸与帧数描述属于上游规格，仍适用于用户自己导入的同格式宠物包。见 `ASSETS.md`。
 
 > 2026-10-25。本文是宠物系统实现规格的正式版，相对规格改过的地方集中列在 §12。
 > 素材：Deepy 小鲸鱼（Clawd on Desk 主题包）、鲸娘（序列帧），源文件在 `app/tool/pet_src/`，作者与授权见仓库根目录的 `ASSETS.md`。
+
+## 自有 3D 小星实现（现行新增）
+
+- 原创四尖星三维封闭隐式曲面，软件光线投射、曲面法线、双灯漫反射与高光、随曲面旋转的表情；无第三方图形。
+- 192×192 RGBA 每帧，24×24 逻辑画布 ×8，完整原生状态（11种）和互动动画；透明序列帧按精灵图懒加载，不开新的运行时 3D 引擎。
+- 单图最大 1152×384（约 1.69 MiB RGBA 解码）；共享 LRU 只保留 idle 与最近 3 张，正常4张 ≤6.75 MiB；切换时短暂多一张。
+- 可复现：安装 NumPy/Pillow 后运行 `python3 app/tool/make_spark_3d_pet.py`，附加 `--preview-dir /tmp/spark-preview` 可生成展示 GIF。原生 pack id `spark-3d`，不替换旧 `spark` 文件。
 
 ## 0. 结论
 

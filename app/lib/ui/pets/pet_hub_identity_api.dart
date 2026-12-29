@@ -78,7 +78,7 @@ HubMap? checkedAvatarRef(Object? raw) {
   final m = hubMap(raw);
   final id = hubString(m['id']);
   if (id == null ||
-      !(m['kind'] == 'builtin' && id == 'spark' ||
+      !(m['kind'] == 'builtin' && const ['spark', 'spark-3d'].contains(id) ||
           m['kind'] == 'pet' && RegExp(r'^user-[a-zA-Z0-9_-]{1,100}$').hasMatch(id))) {
     throw const FormatException('invalid local avatar reference');
   }

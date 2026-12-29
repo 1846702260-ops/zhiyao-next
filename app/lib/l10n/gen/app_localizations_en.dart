@@ -5134,6 +5134,9 @@ class L10nEn extends L10n {
   String get botsPetSpark => 'Spark';
 
   @override
+  String get botsPetSpark3d => 'Spark · 3D';
+
+  @override
   String get botsPetDeepy => 'Deepy';
 
   @override
