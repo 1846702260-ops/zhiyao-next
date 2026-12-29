@@ -258,6 +258,7 @@ void main() {
     expect(raw, contains('open'));
     expect(raw, isNot(contains('synthetic-secret')));
     expect(raw, isNot(contains('hidden-inner-text')));
+    expect(jsonDecode(raw), isA<Map>());
   });
   for (final size in ['320', '390', '945']) {
     testWidgets('B25 pet fixed tab geometry, identity cards and explicit activity binding $size', (t) async {
@@ -371,6 +372,7 @@ void main() {
       expect(find.textContaining('原生动作尚未关联'), findsOneWidget);
       expect(find.textContaining('合成浏览核验'), findsWidgets);
       expect(find.textContaining('合成任务标题'), findsWidgets);
+      await capture(t, 'pet-approval-pending-$size');
       final page = find.byKey(const ValueKey('approval-older-work-1'));
       fixture.failOlder = true;
       await reveal(t, page);

@@ -388,7 +388,10 @@ String hubSafeArguments(String raw) {
       return '[hidden]';
     }
     if (value is Map) {
-      return {for (final entry in value.entries) '${entry.key}': mask(entry.value, '${entry.key}', depth + 1)};
+      return {
+        for (final entry in value.entries)
+          hubSafeText('${entry.key}', limit: 300): mask(entry.value, '${entry.key}', depth + 1),
+      };
     }
     if (value is List) return value.take(50).map((v) => mask(v, key, depth + 1)).toList();
     if (value is String) return hubSafeText(value, limit: 4000);
@@ -396,7 +399,10 @@ String hubSafeArguments(String raw) {
   }
 
   try {
-    return hubSafeText(const JsonEncoder.withIndent('  ').convert(mask(jsonDecode(raw))), limit: 8000);
+    // Values and sensitive keys were already redacted before encoding.
+    // Re-scanning the encoded JSON can eat quotes around URL query values.
+    final safe = const JsonEncoder.withIndent('  ').convert(mask(jsonDecode(raw)));
+    return safe.length > 8000 ? '${safe.substring(0, 8000)}\n… [preview truncated]' : safe;
   } catch (_) {
     // Unknown argument encodings can contain arbitrary credentials; avoid
     // blindly rendering them and point the owner to the original tool.
