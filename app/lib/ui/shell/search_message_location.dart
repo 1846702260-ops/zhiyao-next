@@ -9,6 +9,7 @@ import '../../state/connection_state.dart';
 import '../../state/home_tabs_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/work_session_source_state.dart';
+import '../../state/workspaces_state.dart';
 import '../companion/muse_main_chat_api.dart';
 import '../companion/muse_tasks.dart';
 
@@ -68,6 +69,7 @@ Future<bool> openSearchMessageLocation(
   required HostRef expectedHost,
   required DshClient expectedClient,
   MuxGeneration? expectedGeneration,
+  bool archived = false,
 }) async {
   final generation = expectedGeneration ?? expectedClient.mux.generation;
   final en = (Localizations.maybeLocaleOf(context) ?? AppLocale.current).languageCode == 'en';
@@ -152,6 +154,7 @@ Future<bool> openSearchMessageLocation(
                 child: Text(t('连接已变化，请重新搜索。', 'Connection changed. Search again.')),
               );
             }
+            final readOnly = archived || scoped.watch(workspacesProvider).archivedSessionIds.contains(sessionId);
             return FractionallySizedBox(
               heightFactor: .80,
               child: Column(
@@ -214,9 +217,11 @@ Future<bool> openSearchMessageLocation(
                     padding: const EdgeInsets.all(16),
                     child: FilledButton(
                       key: const ValueKey('search-location-open'),
-                      onPressed: () => Navigator.pop(sheet, true),
+                      onPressed: readOnly ? null : () => Navigator.pop(sheet, true),
                       child: Text(
-                        !mainChat && location.isUser
+                        readOnly
+                            ? t('归档记录仅查看，不自动恢复', 'Archived · read-only, no restore')
+                            : !mainChat && location.isUser
                             ? t('打开并定位原请求', 'Open and locate original prompt')
                             : t('打开原会话', 'Open original conversation'),
                       ),
@@ -229,7 +234,9 @@ Future<bool> openSearchMessageLocation(
         ),
       ),
     );
-    if (open != true || !current()) return false;
+    if (open != true || !current() || archived || ref.read(workspacesProvider).archivedSessionIds.contains(sessionId)) {
+      return false;
+    }
     // Read back the exact message first; final authorization is last to
     // avoid navigating by an earlier binding/source snapshot.
     await readSearchMessageLocation(expectedClient, sessionId: sessionId, seq: seq, messageId: messageId);
@@ -239,6 +246,7 @@ Future<bool> openSearchMessageLocation(
             (finalPointer?.scopeId != initialPointer?.scopeId || finalPointer?.revision != initialPointer?.revision))) {
       throw StateError('main Chat changed');
     }
+    if (archived || ref.read(workspacesProvider).archivedSessionIds.contains(sessionId)) return false;
     if (mainChat) {
       // Do not bind/create or select Work; the mounted main Chat resolves its
       // existing native pointer.

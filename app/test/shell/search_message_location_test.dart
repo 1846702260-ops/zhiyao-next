@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -44,6 +45,29 @@ void main() {
       HttpOverrides.global = CompanionOfflineHttpOverrides();
       addTearDown(() => HttpOverrides.global = previous);
       final host = (await t.runAsync(FakeDsh.start))!;
+      String bound = 'main';
+      int revision = 1;
+      host.customOwnerHttp = (req) async {
+        if (req.uri.path != '/dsh-go/v1/zy/main-chat') return false;
+        expect(req.method, 'GET');
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(
+          jsonEncode({
+            'v': 1,
+            'ok': true,
+            'mainChat': {
+              'scopeId': 'fixture-scope',
+              'revision': revision,
+              'status': 'bound',
+              'sessionId': bound,
+              'candidates': [],
+              'pendingCreate': false,
+            },
+          }),
+        );
+        await req.response.close();
+        return true;
+      };
       final calls = <Map<String, Object?>>[];
       host.handlers['session/list'] = (_) => {
         'ok': true,
@@ -83,6 +107,7 @@ void main() {
       late WidgetRef scope;
       bool? result;
       String id = 'manual', mid = 'target';
+      bool main = false, archived = false;
       await t.pumpWidget(
         testApp(
           Consumer(
@@ -99,7 +124,8 @@ void main() {
                           sessionId: id,
                           seq: 4,
                           messageId: mid,
-                          mainChat: false,
+                          mainChat: main,
+                          archived: archived,
                           expectedHost: ref.read(activeHostProvider),
                           expectedClient: client,
                         );
@@ -122,8 +148,10 @@ void main() {
       expect(find.text('Synthetic original target'), findsOneWidget);
       expect(calls.first['throughSeq'], 4);
       expect(scope.read(chatRevealProvider), isNull);
-      await t.tap(find.byKey(const ValueKey('search-location-open')));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.byKey(const ValueKey('search-location-open')).hitTestable());
       await waitUntil(t, () => result == true);
+      await t.pump(const Duration(milliseconds: 400));
       expect(scope.read(currentSessionProvider), 'manual');
       expect(scope.read(homeTabProvider), HomeTab.chat);
       expect(scope.read(chatRevealProvider)?.promptSeq, 4);
@@ -131,6 +159,7 @@ void main() {
       result = null;
       await t.tap(find.text('Locate'));
       await waitUntil(t, () => result == false);
+      await t.pump(const Duration(milliseconds: 400));
       expect(find.byKey(const ValueKey('search-location-message-4')), findsNothing);
       id = 'assigned';
       mid = 'target';
@@ -138,8 +167,44 @@ void main() {
       final prior = calls.length;
       await t.tap(find.text('Locate'));
       await waitUntil(t, () => result == false);
+      await t.pump(const Duration(milliseconds: 400));
       expect(calls.length, prior);
       expect(scope.read(currentSessionProvider), 'manual');
+      id = 'manual';
+      archived = true;
+      result = null;
+      await t.tap(find.text('Locate'));
+      await waitUntil(t, () => find.byKey(const ValueKey('search-location-message-4')).evaluate().isNotEmpty);
+      await t.pump(const Duration(milliseconds: 400));
+      expect(t.widget<FilledButton>(find.byKey(const ValueKey('search-location-open'))).onPressed, isNull);
+      await t.tap(find.byKey(const ValueKey('search-location-close')).hitTestable());
+      await waitUntil(t, () => result == false);
+      await t.pump(const Duration(milliseconds: 400));
+      archived = false;
+      main = true;
+      id = 'main';
+      result = null;
+      await t.tap(find.text('Locate'));
+      await waitUntil(t, () => find.byKey(const ValueKey('search-location-message-4')).evaluate().isNotEmpty);
+      bound = 'other';
+      revision++;
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.byKey(const ValueKey('search-location-open')).hitTestable());
+      await waitUntil(t, () => result == false);
+      await t.pump(const Duration(milliseconds: 400));
+      expect(scope.read(currentSessionProvider), 'manual');
+      expect(scope.read(homeTabProvider), HomeTab.chat);
+      bound = 'main';
+      revision++;
+      result = null;
+      await t.tap(find.text('Locate'));
+      await waitUntil(t, () => find.byKey(const ValueKey('search-location-message-4')).evaluate().isNotEmpty);
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.byKey(const ValueKey('search-location-open')).hitTestable());
+      await waitUntil(t, () => result == true);
+      await t.pump(const Duration(milliseconds: 400));
+      expect(scope.read(currentSessionProvider), 'manual');
+      expect(scope.read(homeTabProvider), HomeTab.companion);
       expect(host.rpcCalls.where((c) => ['session/create', 'session/prompt'].contains(c['method'])), isEmpty);
       await t.pumpWidget(const SizedBox.shrink());
       await t.runAsync(() async {
