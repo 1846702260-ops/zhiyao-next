@@ -8,6 +8,7 @@ import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/pets/pet_sheets.dart';
 import 'package:dsh_app/pets/pet_prefs.dart';
+import 'package:dsh_app/pets/pet_state.dart' show PetSize;
 import '../pets/support.dart' as pets;
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/run_pulse.dart';
