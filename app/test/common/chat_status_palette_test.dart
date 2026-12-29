@@ -38,6 +38,13 @@ void main() {
       }
     }
   });
+  test('custom and interpolated low-contrast pairs preserve readable status text', () {
+    for (final bg in [const Color(0xffe6d4c7), const Color(0xff7b7772), const Color(0xff24201f)]) {
+      final near = Color.lerp(bg, Colors.grey, 0.15)!;
+      expect(contrast(chatContrastColor(near, bg), bg), greaterThanOrEqualTo(4.5));
+    }
+  });
+
   testWidgets('real concurrent compression/connection/receipt labels keep semantic colors and geometry', (t) async {
     usePhoneView(t);
     var hint = MuseLiveHint.compacting;

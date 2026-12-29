@@ -255,7 +255,10 @@ class MuseLiveHintPill extends StatelessWidget {
                 exclusive: true,
                 style: theme.textTheme.labelMedium?.copyWith(color: palette.foreground, letterSpacing: 0.35),
                 baseColor: palette.foreground,
-                highlightColor: Color.lerp(palette.foreground, theme.colorScheme.onSurface, 0.55),
+                highlightColor: chatContrastColor(
+                  Color.lerp(palette.foreground, theme.colorScheme.onSurface, 0.55)!,
+                  palette.background,
+                ),
                 lead: const Duration(milliseconds: 250),
                 sweep: const Duration(milliseconds: 1300),
                 period: const Duration(milliseconds: 2500),
