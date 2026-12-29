@@ -16,6 +16,7 @@ import 'package:dsh_app/ui/chat/artifact_preview.dart';
 import 'package:dsh_app/ui/chat/widgets/artifact_card.dart';
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/companion/muse_main_chat_api.dart';
+import 'package:dsh_app/ui/companion/muse_models.dart';
 import 'package:dsh_app/ui/companion/companion_home_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -133,6 +134,23 @@ void main(){
       client=await DshClient.connect(launchUrl:launch.toString());
       await showFiles();
       debugPrint('B29 PASS full Chat remount + native reconnect recovers the same real files without duplicates');
+      final policyRoute='/dsh-go/v1/owner-policy';
+      final before=await client.connection.get(policyRoute);
+      expect(before.statusCode,200);
+      final prior=jsonDecode(utf8.decode(before.body)) as Map;
+      expect(prior['chatAutoReasoning'],isA<bool>());
+      final keys=['revision','mode','rules','disabled','sites'];
+      final auto=await client.connection.postJson(policyRoute,{
+        for(final k in keys)k:prior[k],
+        'chatAutoReasoning':true,
+      });
+      expect(auto.statusCode,200);
+      await pinMuseManualEffort(client,
+        const ModelSelection(provider:'synthetic',model:'synthetic',reasoningEffort:'high'),()=>true);
+      final pinned=jsonDecode(utf8.decode((await client.connection.get(policyRoute)).body)) as Map;
+      expect(pinned['chatAutoReasoning'],isFalse);
+      for(final k in keys.where((k)=>k!='revision')){expect(pinned[k],prior[k]);}
+      debugPrint('B29 PASS actual client manual effort selection closes auto via owner CAS without changing other fields');
     } finally {
       await t.pumpWidget(const SizedBox()); await t.pump();
       await client.close();action.dispose();HttpOverrides.global=old;
