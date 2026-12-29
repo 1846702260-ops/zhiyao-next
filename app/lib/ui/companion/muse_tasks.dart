@@ -936,14 +936,16 @@ Future<void> openMuseBrowser(BuildContext context, WidgetRef ref, MuseTask task)
       identical(client.mux.generation, generation);
   try {
     final latest = (await readMuseTask(client, task.taskId)).browser;
+    if (!context.mounted) return;
     if (!current() ||
         latest == null ||
         latest.id != browser.id ||
         !latest.active ||
         latest.epoch < browser.epoch ||
         latest.seq < browser.seq) {
-      if (current())
+      if (current()) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('当前浏览器画面已变化，请刷新后重开。')));
+      }
       return;
     }
     await Navigator.of(context).push(
@@ -952,7 +954,10 @@ Future<void> openMuseBrowser(BuildContext context, WidgetRef ref, MuseTask task)
       ),
     );
   } catch (_) {
-    if (current()) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('无法连接原浏览器，请刷新后重开。')));
+    if (!context.mounted) return;
+    if (current()) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('无法连接原浏览器，请刷新后重开。')));
+    }
   }
 }
 

@@ -41,7 +41,7 @@ class MuseBrowserInline extends StatelessWidget {
     final c = Theme.of(context).colorScheme;
     String tr(String zh, String en) => Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
     final active = current && browser.active;
-    final aspect = browser.mode == 'mobile' ? 1.35 : 16 / 9;
+    const aspect = 16 / 10;
     final mode = browser.mode == 'mobile'
         ? tr('手机', 'Mobile')
         : browser.mode == 'desktop'
@@ -71,13 +71,14 @@ class MuseBrowserInline extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  BrowserPreview(
-                    key: ValueKey((browser.id, browser.epoch)),
-                    connection: connection,
-                    browser: browser,
-                    current: active,
-                    aspectRatio: aspect,
-                  ),
+                  if (browser.supportsModes)
+                    BrowserPreview(
+                      key: ValueKey((browser.id, browser.epoch)),
+                      connection: connection,
+                      browser: browser,
+                      current: active,
+                      aspectRatio: aspect,
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 9, 10, 10),
                     child: Row(

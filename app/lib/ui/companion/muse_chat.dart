@@ -1028,7 +1028,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       task.reviewState ?? task.control?.review, task.reviewMode,
       task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq,
       browser == null ? null : (browser.id, browser.task, browser.host, browser.epoch, browser.state, browser.seq,
-        browser.readOnly, browser.manual, browser.mode, browser.requestedMode, browser.width, browser.height,
+        browser.readOnly, browser.manual, browser.mode, browser.requestedMode, browser.modeAuthority, browser.width, browser.height,
         browser.domain, browser.actionLabel, browser.previewAvailable, browser.shareUrl),
       receipt == null ? null : (receipt.state, receipt.verified, receipt.summary, receipt.needsConclusion,
         receipt.reviewMode, receipt.reviewId, receipt.resultRefWorkSessionId, receipt.resultRefLink, receipt.eventSeq),
@@ -2501,13 +2501,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     // Real, current main Chat only. No browser card is created by model text
     // or a historical receipt, and a new host never displays a cached frame.
     if (_control && !_previewMain && !_mainUnavailable && connection != null &&
-        current(connection) && connection.client.mux.state == DshConnectionState.connected &&
-        ref.watch(homeTabProvider) == HomeTab.companion) {
+        current(connection) && ref.watch(homeTabProvider) == HomeTab.companion) {
       for (final task in _controlTasks.values) {
-        if (task.chatSessionId == _chatSessionId &&
-            (task.browser?.active == true || task.browser?.opening == true)) {
-          liveBrowser = task;
-          break;
+        final b = task.browser;
+        if (task.chatSessionId == _chatSessionId && b != null && (b.active || b.opening)) {
+          // New live previews require the actual connected native generation.
+          // Old bridges can still open the original verified HTTP entry with
+          // a fresh task read; they never display a speculative thumbnail.
+          final connected = connection.client.mux.state == DshConnectionState.connected;
+          if (connected || (!b.supportsModes && chatState?.connection == DshConnectionState.connected)) {
+            liveBrowser = task;
+            break;
+          }
         }
       }
     }

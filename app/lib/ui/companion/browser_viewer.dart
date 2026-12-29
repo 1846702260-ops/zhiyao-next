@@ -30,6 +30,7 @@ class BrowserState {
     this.manual = false,
     this.mode,
     this.requestedMode,
+    this.modeAuthority,
     this.width,
     this.height,
     this.actionLabel,
@@ -38,7 +39,9 @@ class BrowserState {
     this.previewAvailable = false,
   });
   final bool readOnly, manual, previewAvailable;
-  final String? mode, requestedMode, actionLabel, domain;
+  final String? mode, requestedMode, modeAuthority, actionLabel, domain;
+  /// An automatic host/agent decision is not a choice pinned by the owner.
+  String? get ownerMode => (modeAuthority == 'default' || modeAuthority == 'agent') ? 'auto' : requestedMode;
   final int? width, height;
   final Uri? shareUrl;
   bool get supportsModes => mode != null && width != null && height != null;
@@ -122,6 +125,7 @@ class BrowserState {
       manual: raw['manual'] == true,
       mode: w != null && h != null ? effective : null,
       requestedMode: requested,
+      modeAuthority: ['default', 'agent', 'owner'].contains(raw['modeAuthority']) ? raw['modeAuthority'] as String : null,
       width: w,
       height: h,
       domain: domain,
@@ -147,7 +151,8 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
   WebSocket? socket;
   String? lease, error;
   bool busy = false, ready = false, loaded = false, keyboard = false, background = false;
-  bool refreshing = false;
+  bool refreshing = false, loadingScreen = false, screenConfigured = false;
+  Timer? screenTimeout;
   int generation = 0;
   final input = TextEditingController();
   Timer? timer;
@@ -217,35 +222,51 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
   }
 
   Future<void> _load() async {
+    if (!mounted || background || loaded || loadingScreen) return;
+    loadingScreen = true;
     try {
       final r = await widget.connection.getBounded('$_root/screen', maxBytes: 400000, autoUncompress: true);
       if (!mounted) return;
       if (r.statusCode != 200 || sha256.convert(r.body).toString() != _viewerHash) throw const FormatException();
-      await web.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await web.setNavigationDelegate(
-        NavigationDelegate(
-          onNavigationRequest: (r) => r.url == 'about:blank' || r.url.startsWith('data:text/html')
-              ? NavigationDecision.navigate
-              : NavigationDecision.prevent,
-        ),
-      );
-      await web.addJavaScriptChannel(
-        'ZyScreen',
-        onMessageReceived: (m) {
-          if (!mounted) return;
-          if (m.message == 'loaded') {
-            loaded = true;
-            unawaited(_connect());
-          } else if (m.message.startsWith('frame:')) {
-            if (m.message == 'frame:$generation' && socket != null && !background) setState(() => ready = true);
-          } else if (m.message != 'closed' && m.message.length < 100000) {
-            socket?.add(base64Decode(m.message));
-          }
-        },
-      );
+      if (!screenConfigured) {
+        await web.setJavaScriptMode(JavaScriptMode.unrestricted);
+        await web.setNavigationDelegate(
+          NavigationDelegate(
+            onNavigationRequest: (r) => r.url == 'about:blank' || r.url.startsWith('data:text/html')
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent,
+          ),
+        );
+        await web.addJavaScriptChannel(
+          'ZyScreen',
+          onMessageReceived: (m) {
+            if (!mounted) return;
+            if (m.message == 'loaded') {
+              screenTimeout?.cancel();
+              loadingScreen = false;
+              loaded = true;
+              unawaited(_connect());
+            } else if (m.message.startsWith('frame:')) {
+              if (m.message == 'frame:$generation' && socket != null && !background) setState(() => ready = true);
+            } else if (m.message != 'closed' && m.message.length < 100000) {
+              socket?.add(base64Decode(m.message));
+            }
+          },
+        );
+        screenConfigured = true;
+      }
+      if (!mounted) return;
+      screenTimeout?.cancel();
+      screenTimeout = Timer(const Duration(seconds: 12), () {
+        if (!mounted || !loadingScreen) return;
+        loadingScreen = false;
+        _fail(tr('真实观看页面未就绪，请重新加载', 'Viewer did not become ready. Reload.'));
+      });
       await web.loadHtmlString(utf8.decode(r.body));
     } catch (_) {
-      _fail('观看页面加载失败，请确认客户端与宿主版本一致');
+      screenTimeout?.cancel();
+      loadingScreen = false;
+      if (mounted) _fail(tr('观看页面加载失败，请确认客户端与宿主版本一致', 'Viewer load failed. Check host and app versions.'));
     }
   }
 
@@ -304,8 +325,12 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
         }
         view = latest;
       });
-      if ((reconnect || changed || (!ready && socket == null && error == null)) && loaded) {
-        unawaited(_connect());
+      if (reconnect || changed || (!ready && socket == null && error == null)) {
+        if (loaded) {
+          unawaited(_connect());
+        } else if (view.active) {
+          unawaited(_load());
+        }
       }
     } catch (_) {
       if (mounted && reconnect) _fail(tr('暂时无法获取浏览器状态', 'Browser state is temporarily unavailable'));
@@ -402,6 +427,7 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
           (next.epoch <= previous.epoch ||
               !next.supportsModes ||
               next.requestedMode != mode ||
+              (next.modeAuthority != null && next.modeAuthority != (mode == 'auto' ? 'default' : 'owner')) ||
               (mode != 'auto' && next.mode != mode))) {
         throw const FormatException('unconfirmed native browser mode');
       }
@@ -417,8 +443,10 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
           );
         }
         Navigator.pop(context);
-      } else {
+      } else if (loaded) {
         unawaited(_connect());
+      } else {
+        unawaited(_load());
       }
     } catch (_) {
       _fail(
@@ -490,6 +518,7 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
   @override
   void dispose() {
     timer?.cancel();
+    screenTimeout?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _drop();
     input.dispose();
@@ -498,13 +527,13 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
 
   Widget _modeControl() {
     final effective = view.mode!;
-    final requested = view.requestedMode;
+    final requested = view.ownerMode;
     final c = Theme.of(context).colorScheme;
     return PopupMenuButton<String>(
       key: const ValueKey('browser-mode-menu'),
       enabled: canMode,
       onSelected: (mode) {
-        if (mode != view.requestedMode && canMode) {
+        if (mode != view.ownerMode && canMode) {
           unawaited(_action('mode', mode: mode));
         }
       },
@@ -709,83 +738,90 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
       ),
       body: SafeArea(
         top: false,
-        child: Column(
-          children: [
-            _controlBar(),
-            Expanded(
-              child: ClipRect(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Native framebuffer dimensions belong to actual Host. noVNC
-                    // scales its complete canvas and preserves coordinate mapping;
-                    // rotating the phone or keyboard never changes the website UA.
-                    WebViewWidget(key: const ValueKey('browser-native-webview'), controller: web),
-                    if (!ready || background)
-                      ColoredBox(
-                        color: Theme.of(context).scaffoldBackgroundColor,
-                        child: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (error == null && (view.active || view.opening))
-                                  const SizedBox.square(
-                                    dimension: 22,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  error ??
-                                      (view.active && !ready
-                                          ? tr('等待真实画面', 'Waiting for live frame')
-                                          : translatedState),
-                                  key: const ValueKey('browser-screen-status'),
-                                  textAlign: TextAlign.center,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // In landscape while the system keyboard is open, preserve an
+            // usable native framebuffer and remote text/stop controls.
+            final cramped = human && keyboard && constraints.maxHeight < 300;
+            return Column(
+              children: [
+                if (!cramped) _controlBar(),
+                Expanded(
+                  child: ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // Native framebuffer dimensions belong to actual Host. noVNC
+                        // scales its complete canvas and preserves coordinate mapping;
+                        // rotating the phone or keyboard never changes the website UA.
+                        WebViewWidget(key: const ValueKey('browser-native-webview'), controller: web),
+                        if (!ready || background)
+                          ColoredBox(
+                            color: Theme.of(context).scaffoldBackgroundColor,
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (error == null && (view.active || view.opening))
+                                      const SizedBox.square(
+                                        dimension: 22,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      error ??
+                                          (view.active && !ready
+                                              ? tr('等待真实画面', 'Waiting for live frame')
+                                              : translatedState),
+                                      key: const ValueKey('browser-screen-status'),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    if (error != null && view.active)
+                                      TextButton(
+                                        onPressed: () => _refresh(reconnect: true),
+                                        child: Text(tr('重新连接', 'Reconnect')),
+                                      ),
+                                  ],
                                 ),
-                                if (error != null && loaded && view.active)
-                                  TextButton(
-                                    onPressed: () => _refresh(reconnect: true),
-                                    child: Text(tr('重新连接', 'Reconnect')),
-                                  ),
-                              ],
+                              ),
                             ),
                           ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            if (human && keyboard)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('browser-remote-text'),
-                        controller: input,
-                        autofocus: true,
-                        obscureText: true,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        enableIMEPersonalizedLearning: false,
-                        onChanged: (v) {
-                          if (input.value.composing.isCollapsed) _keys(v);
-                        },
-                        onSubmitted: (_) => _keys('\r'),
-                        decoration: InputDecoration(hintText: tr('输入到远程页面', 'Type on remote page')),
-                      ),
+                      ],
                     ),
-                    IconButton(onPressed: () => _keys('\b'), icon: const Icon(Icons.backspace_outlined)),
-                    IconButton(onPressed: () => _keys('\r'), icon: const Icon(Icons.keyboard_return)),
-                  ],
+                  ),
                 ),
-              ),
-            _stopBar(),
-          ],
+                if (human && keyboard)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('browser-remote-text'),
+                            controller: input,
+                            autofocus: true,
+                            obscureText: true,
+                            enableSuggestions: false,
+                            autocorrect: false,
+                            enableIMEPersonalizedLearning: false,
+                            onChanged: (v) {
+                              if (input.value.composing.isCollapsed) _keys(v);
+                            },
+                            onSubmitted: (_) => _keys('\r'),
+                            decoration: InputDecoration(hintText: tr('输入到远程页面', 'Type on remote page')),
+                          ),
+                        ),
+                        IconButton(onPressed: () => _keys('\b'), icon: const Icon(Icons.backspace_outlined)),
+                        IconButton(onPressed: () => _keys('\r'), icon: const Icon(Icons.keyboard_return)),
+                      ],
+                    ),
+                  ),
+                _stopBar(),
+              ],
+            );
+          },
         ),
       ),
     );
