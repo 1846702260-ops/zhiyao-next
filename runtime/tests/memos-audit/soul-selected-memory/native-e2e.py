@@ -294,11 +294,11 @@ logging:
     if a.verify_forget_expiry:
         jar=next(h.cookiejar for h in op.handlers if isinstance(h,urllib.request.HTTPCookieProcessor))
         cookie='; '.join(c.name+'='+c.value for c in jar)
-        with ws_connect(base.replace('http:','ws:')+'/api/remote.mux',origin=base,additional_headers={'Cookie':cookie},proxy=None) as socket:
-            socket.send(json.dumps({'type':'open','streamId':'events','endpoint':'$events','payload':{'args':{}}}))
-            ws_frame(socket,lambda f:f.get('type')=='ready')
+        with ws_connect(base.replace('http:','ws:')+'/api/remote.mux',origin=base,additional_headers={'Cookie':cookie},proxy=None) as expiry_socket:
+            expiry_socket.send(json.dumps({'type':'open','streamId':'events','endpoint':'$events','payload':{'args':{}}}))
+            ws_frame(expiry_socket,lambda f:f.get('type')=='ready')
             native_rpc('session/prompt',{'request':{'sessionId':sid,'requestId':'native-forget-expiry-'+secrets.token_hex(4),'mode':'queue','content':[{'type':'text','text':'OWNER_CASE_FORGET 这项偏好以后不用再作为参考。'}]}})
-            expired=ws_frame(socket,lambda f:f.get('type')=='waterfall' and f.get('event')=='approval/request')
+            expired=ws_frame(expiry_socket,lambda f:f.get('type')=='waterfall' and f.get('event')=='approval/request')
             check('real-time expiry starts with native pending card',get_trace(new['id']) is not None)
             time.sleep(122)
             check('real 120s timeout rejects stale click without deletion',must_reject_confirm({'sessionId':sid,'approvalId':expired['eventId'],'decision':'allow'},404) and get_trace(new['id']) is not None)
