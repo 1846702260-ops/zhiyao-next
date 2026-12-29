@@ -152,6 +152,15 @@ void main() {
   Directory? privateRoot;
   setUpAll(() async {
     await loadTestFonts();
+    // Widget tests do not automatically see a phone's system serif fallback.
+    // Load a real installed CJK serif, or the test font's proven CJK fallback.
+    final fontDir = Platform.environment['DSH_TEST_FONT_DIR'] ?? '/usr/share/fonts/noto-cjk';
+    final serif = [
+      '$fontDir/NotoSerifSC-VF.ttf',
+      '/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc',
+      '$fontDir/NotoSansCJK-Regular.ttc',
+    ].map(File.new).firstWhere((file) => file.existsSync());
+    await ui.loadFontFromList(serif.readAsBytesSync(), fontFamily: 'serif');
     final zip = Platform.environment['DSH_PRIVATE_THEME_TEST_ZIP'];
     privatePack = null;
     if (zip != null) {
