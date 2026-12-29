@@ -98,4 +98,73 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'owner edits actual blank goal fields separately from native plan; CAS/readback and conflict are truthful',
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      t.view.devicePixelRatio = 2;
+      t.view.physicalSize = const Size(780, 2600);
+      addTearDown(t.view.reset);
+      final host = await FakeZyHost.inMemory();
+      addTearDown(host.close);
+      host.goals.add({
+        ...sampleGoal(
+          id: 'goal-follow',
+          title: '合成目标',
+          description: '',
+          nextStep: '',
+          autonomy: {'enabled': true, 'state': 'idle', 'policyVersion': 1},
+        ),
+        'followup': {
+          ...followup(state: 'scheduled', reason: 'not-due'),
+          'plan': {'objective': '原生合成计划', 'criteria': '真实回读标准', 'status': 'planned'},
+          'lastReason': '等待合成任务',
+        },
+      });
+      await t.pumpWidget(
+        testApp(
+          const GoalsPage(),
+          overrides: [activeConnectionProvider.overrideWithValue(AsyncData(host.hostConnection))],
+        ),
+      );
+      await pumpFrames(t);
+      expect(find.textContaining('知遥自动计划: 原生合成计划'), findsOneWidget);
+      expect(find.textContaining('验收标准: 真实回读标准'), findsOneWidget);
+      expect(find.textContaining('等待合成任务'), findsOneWidget);
+      final edit = find.byKey(const ValueKey('home-goal-edit-goal-follow'));
+      final save = find.byKey(const ValueKey('goal-edit-save'));
+      await t.ensureVisible(edit);
+      await t.tap(edit);
+      await t.pumpAndSettle();
+      expect(t.widget<FilledButton>(save).onPressed, isNull);
+      await t.enterText(find.byKey(const ValueKey('goal-edit-description')), '主人目标说明');
+      await t.enterText(find.byKey(const ValueKey('goal-edit-next')), '主人下一步');
+      await t.ensureVisible(save);
+      await t.tap(save);
+      await pumpFrames(t);
+      expect(host.goals.single['description'], '主人目标说明');
+      expect(host.goals.single['nextStep'], '主人下一步');
+      expect(host.goals.single['followup']['plan']['objective'], '原生合成计划');
+      expect(host.calls.where((x) => x.method == 'PUT' && x.path.endsWith('/goals/goal-follow')), hasLength(1));
+      expect(host.calls.where((x) => x.method == 'GET' && x.path.endsWith('/goals/goal-follow')), isNotEmpty);
+      expect(find.text('目标已修改，请重新确认后恢复自动推进。'), findsOneWidget);
+      await t.ensureVisible(edit);
+      await t.tap(edit);
+      await t.pumpAndSettle();
+      // Another owner device changed the physical target after this dialog opened.
+      host.goals.single['updatedAt'] = '2026-12-30T03:00:00Z';
+      host.goals.single['description'] = '另一设备已修改';
+      await t.enterText(find.byKey(const ValueKey('goal-edit-description')), '不可覆盖旧版本');
+      await t.ensureVisible(save);
+      await t.tap(save);
+      await pumpFrames(t);
+      expect(host.goals.single['description'], '另一设备已修改');
+      expect(host.calls.where((x) => x.method == 'PUT' && x.path.endsWith('/goals/goal-follow')), hasLength(2));
+      expect(find.textContaining('目标已被更新，请先刷新'), findsAtLeastNWidgets(1));
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+      await t.pump();
+    },
+  );
 }

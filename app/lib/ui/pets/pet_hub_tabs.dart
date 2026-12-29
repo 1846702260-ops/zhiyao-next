@@ -450,7 +450,8 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
   int limit = 6;
   bool busy = false, loaded = false, directoryFailed = false, indexFailed = false;
   String? responding;
-  final paging = <String>{};
+  bool paging = false, refreshAfterPaging = false;
+  String? lastPaged;
   StreamSubscription<HostEvent>? events;
   StreamSubscription<DshConnectionState>? states;
   Timer? refreshTimer;
@@ -505,12 +506,18 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
   }
 
   Future<void> refresh({bool olderSessions = false}) async {
+    if (paging) {
+      refreshAfterPaging = true;
+      return;
+    }
     if (busy || !hostCurrent() || generation == null) return;
     final g = generation;
     setState(() {
       busy = true;
       if (!identical(loadedGeneration, g)) {
         windows.clear();
+        lastPaged = null;
+        refreshAfterPaging = false;
         sessionRows.clear();
         indexedTasks = [];
         loaded = false;
@@ -580,25 +587,71 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
       ({for (final e in old) e.seq: e, for (final e in fresh) e.seq: e}.values.toList()
         ..sort((a, b) => a.seq.compareTo(b.seq)));
 
-  Future<void> older(String id) async {
-    final g = generation, previous = windows[id], page = previous?.page;
-    if (!current(g) || busy || paging.contains(id) || page == null || !page.hasMore || page.nextBeforeSeq == null) {
-      return;
-    }
-    setState(() => paging.add(id));
+  bool canPage(_ApprovalWindow window) => window.page?.hasMore == true && window.page?.nextBeforeSeq != null;
+
+  Future<void> older(String id, MuxGeneration? g) async {
+    final previous = windows[id], page = previous?.page;
+    if (!current(g) || previous == null || page == null || !canPage(previous)) return;
     final result = await HubRead.capture(
       () => api.approvalPage(id, cursor: page.cursor, beforeSeq: page.nextBeforeSeq, callIds: callIds(id)),
     );
     if (!current(g)) return;
     setState(() {
-      paging.remove(id);
-      final currentWindow = windows[id] ?? previous!;
+      final currentWindow = windows[id] ?? previous;
       final fresh = result.value;
-      windows[id] = fresh == null
+      // An unchanged/reversed older cursor is not successful pagination.
+      final advances =
+          fresh != null &&
+          (!fresh.hasMore || (fresh.nextBeforeSeq != null && fresh.nextBeforeSeq! < page.nextBeforeSeq!));
+      windows[id] = !advances
           ? _ApprovalWindow(page, currentWindow.events, failed: true)
           : _ApprovalWindow(fresh, combine(currentWindow.events, fresh.events));
     });
   }
+
+  Future<void> loadMore() async {
+    final g = generation;
+    if (!current(g) || busy || paging) return;
+    final ids = windows.entries.where((item) => canPage(item.value)).map((item) => item.key).toList();
+    // Round robin over existing sessions: one slow/long history cannot
+    // permanently hide older sessions. Each click fetches at most three pages.
+    final previous = ids.indexOf(lastPaged ?? '');
+    final ordered = [...ids.skip(previous + 1), ...ids.take(previous + 1)];
+    setState(() => paging = true);
+    try {
+      for (final id in ordered.take(3)) {
+        if (!current(g)) return;
+        await older(id, g);
+        if (!current(g)) return;
+        lastPaged = id;
+      }
+    } finally {
+      if (mounted) setState(() => paging = false);
+    }
+    if (!current(g)) return;
+    // Read a bounded next directory range too, using the same compact entry.
+    // The current directory and existing evidence remain available on failure.
+    if (sessionRows.length > limit) {
+      limit += 3;
+      await refresh(olderSessions: true);
+    }
+    if (current(g) && refreshAfterPaging) {
+      refreshAfterPaging = false;
+      await refresh();
+    }
+  }
+
+  Widget compactMessage(String text, IconData icon) => Padding(
+    padding: const EdgeInsets.fromLTRB(18, 3, 18, 9),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 17, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: Theme.of(context).textTheme.bodySmall)),
+      ],
+    ),
+  );
 
   bool isPending(ApprovalRequest request) => pending.any(
     (p) =>
@@ -953,13 +1006,17 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
       ..sort((a, b) => b.decision.time.compareTo(a.decision.time));
     final incomplete = currentWindows.values.where((w) => w.failed).length;
     final legacy = currentWindows.values.any((w) => w.page?.legacy == true);
+    final canLoadMore =
+        ready &&
+        identical(loadedGeneration, generation) &&
+        (currentWindows.values.any(canPage) || sessionRows.length > limit);
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
         HubSectionTitle(
           ht('待审批', 'Approvals'),
-          ht('实际原生权限请求', 'Actual native permission requests'),
-          action: hubRefresh(busy ? null : refresh),
+          ht('需要主人决定的请求', 'Requests needing your decision'),
+          action: hubRefresh(busy || paging ? null : refresh),
         ),
         hubRefreshProgress(busy),
         if (!ready)
@@ -969,7 +1026,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
             retry: refresh,
           )
         else if (waiting.isEmpty && questions.isEmpty)
-          HubMessage(ht('当前没有收到待处理的工具审批。', 'No pending tool approvals received.'), icon: Icons.verified_user_outlined),
+          compactMessage(ht('当前没有待处理的审批。', 'No pending approvals received.'), Icons.verified_user_outlined),
         for (final request in waiting)
           Builder(
             builder: (context) {
@@ -1028,10 +1085,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
           ),
         HubSectionTitle(
           ht('已处理', 'Resolved'),
-          ht(
-            '已读取 ${currentWindows.length} 个会话 · 按需加载更早记录',
-            '${currentWindows.length} sessions retrieved · load earlier records on demand',
-          ),
+          ht('已读取 ${currentWindows.length} 个会话', '${currentWindows.length} sessions retrieved'),
         ),
         if (!loaded) hubLoading(),
         if (directoryFailed || incomplete > 0)
@@ -1041,14 +1095,24 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
               'Some history could not be retrieved. Existing records are retained; this is not the full history.',
             ),
             error: true,
-            retry: refresh,
+            retry:
+                busy ||
+                    paging ||
+                    (canLoadMore && !directoryFailed && !currentWindows.values.any((w) => w.failed && w.page == null))
+                ? null
+                : refresh,
           ),
         if (legacy)
           HubMessage(
             ht('旧宿主使用原生会话分页；审批关联可能不完整。', 'Older Host uses native session pages; approval links may be incomplete.'),
           ),
-        if (loaded && history.isEmpty && !directoryFailed && incomplete == 0)
-          HubMessage(ht('已读范围中暂无已处理审批。', 'No resolved approvals in the retrieved range.'), icon: Icons.history),
+        if (ready &&
+            identical(loadedGeneration, generation) &&
+            loaded &&
+            history.isEmpty &&
+            !directoryFailed &&
+            incomplete == 0)
+          compactMessage(ht('已读范围中暂无已处理审批。', 'No resolved approvals in the retrieved range.'), Icons.history),
         for (final r in history)
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -1060,7 +1124,15 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(children: [status(r.decision.outcome), const Spacer(), Text(hubWhen(r.decision.time))]),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        status(r.decision.outcome),
+                        Text(hubWhen(r.decision.time), style: Theme.of(context).textTheme.bodySmall),
+                      ],
+                    ),
                     const SizedBox(height: 7),
                     _approvalFacts(r.session, r.call, r.asked),
                   ],
@@ -1068,31 +1140,17 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
               ),
             ),
           ),
-        for (final item in currentWindows.entries.where((e) => e.value.page?.hasMore == true))
+        if (canLoadMore)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: OutlinedButton.icon(
-              key: ValueKey('approval-older-${item.key}'),
-              onPressed: busy || paging.contains(item.key) ? null : () => unawaited(older(item.key)),
-              icon: const Icon(Icons.history),
-              label: Text(
-                paging.contains(item.key)
-                    ? ht('正在读取…', 'Reading…')
-                    : ht('加载更早审批 · ${sessionLabel(item.key)}', 'Load older approvals · ${sessionLabel(item.key)}'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Center(
+              child: OutlinedButton.icon(
+                key: const ValueKey('approval-load-more'),
+                onPressed: busy || paging ? null : () => unawaited(loadMore()),
+                icon: const Icon(Icons.history, size: 18),
+                label: Text(busy || paging ? ht('正在读取…', 'Reading…') : ht('加载更多审批', 'Load more approvals')),
               ),
             ),
-          ),
-        if (sessionRows.length > limit)
-          TextButton(
-            onPressed: busy
-                ? null
-                : () {
-                    limit += 6;
-                    unawaited(refresh(olderSessions: true));
-                  },
-            child: Text(ht('加载更早会话的审批', 'Scan older sessions')),
           ),
       ],
     );

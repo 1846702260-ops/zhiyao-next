@@ -205,5 +205,19 @@
   "zyGoalFollowupCostUnknown": "费用未知",
   "zyGoalFollowupGlobalOn": "目标自动推进开关已开启",
   "zyGoalFollowupGlobalOff": "目标自动推进开关未开启",
-  "zyGoalFollowupSettings": "后台设置"
+  "zyGoalFollowupSettings": "后台设置",
+  "zyGoalFollowupEdit": "编辑目标",
+  "zyGoalFollowupDescription": "目标说明（可选）",
+  "zyGoalFollowupOwnerStep": "我希望的下一步（可选）",
+  "zyGoalFollowupEditNote": "修改目标将暂停原有自动推进，需要你确认后再恢复。",
+  "zyGoalFollowupEditSaved": "已核实目标修改。",
+  "zyGoalFollowupLastReason": "后台说明：",
+  "zyGoalFollowupPlan": "知遥自动计划",
+  "zyGoalFollowupCriteria": "验收标准",
+  "zyGoalFollowupStepState": "步骤状态",
+  "zyGoalFollowupModelUnavailable": "当前后台模型不可用，请检查模型设置。",
+  "zyGoalFollowupPlannerUnavailable": "宿主的自动规划暂不可用。",
+  "zyGoalFollowupOwnerPaused": "主人已暂停此目标。",
+  "zyGoalFollowupReapproval": "目标已修改，请重新确认后恢复自动推进。",
+  "zyGoalFollowupInvalidModel": "上次模型请求被拒绝，请检查模型设置并验证后恢复。"
 }

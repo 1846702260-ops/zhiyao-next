@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -28,6 +30,7 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
   final _title = TextEditingController();
   final _titleFocus = FocusNode();
   final _busy = <String>{};
+  final _editNotices = <String, ({String text, bool error})>{};
   final _drafts = <HostRef, ({String title, String category})>{};
   String _category = 'other';
   bool _creating = false;
@@ -132,6 +135,103 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       });
     } finally {
       if (owns()) setState(() => _creating = false);
+    }
+  }
+
+  Future<void> _editDetails(ZyGoal goal) async {
+    final version = goal.updatedAtVersion;
+    if (version == null || _busy.contains(goal.id)) return;
+    final host = ref.read(activeHostProvider), api = ref.read(zyLifeApiProvider);
+    bool owns() => mounted && host == ref.read(activeHostProvider) && identical(api, ref.read(zyLifeApiProvider));
+    final l = context.l10n;
+    var title = goal.title, description = goal.description, next = goal.nextStep;
+    final result = await showDialog<({String title, String description, String next})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, change) => AlertDialog(
+          title: Text(l.zyGoalFollowupEdit),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  key: const ValueKey('goal-edit-title'),
+                  initialValue: title,
+                  maxLength: 140,
+                  decoration: InputDecoration(labelText: l.zyGoalTitleHint),
+                  onChanged: (v) => change(() => title = v),
+                ),
+                TextFormField(
+                  key: const ValueKey('goal-edit-description'),
+                  initialValue: description,
+                  maxLength: 2000,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: InputDecoration(labelText: l.zyGoalFollowupDescription),
+                  onChanged: (v) => change(() => description = v),
+                ),
+                TextFormField(
+                  key: const ValueKey('goal-edit-next'),
+                  initialValue: next,
+                  maxLength: 500,
+                  minLines: 1,
+                  maxLines: 3,
+                  decoration: InputDecoration(labelText: l.zyGoalFollowupOwnerStep),
+                  onChanged: (v) => change(() => next = v),
+                ),
+                if (goal.autonomyEnabled) Text(l.zyGoalFollowupEditNote, style: Theme.of(ctx).textTheme.bodySmall),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.commonCancel)),
+            FilledButton(
+              key: const ValueKey('goal-edit-save'),
+              onPressed:
+                  title.trim().isEmpty ||
+                      title.trim().length > 140 ||
+                      description.trim().length > 2000 ||
+                      next.trim().length > 500 ||
+                      (title.trim() == goal.title &&
+                          description.trim() == goal.description &&
+                          next.trim() == goal.nextStep)
+                  ? null
+                  : () => Navigator.pop(ctx, (title: title, description: description, next: next)),
+              child: Text(l.commonSave),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !owns() || _busy.contains(goal.id)) return;
+    setState(() {
+      _busy.add(goal.id);
+      _editNotices.remove(goal.id);
+    });
+    try {
+      final verified = await api.updateGoalDetails(
+        goal.id,
+        expectedUpdatedAt: version,
+        title: result.title,
+        description: result.description,
+        nextStep: result.next,
+      );
+      if (!mounted || !owns()) return;
+      ref.read(zyGoalsProvider.notifier).replaceItem(verified);
+      setState(() => _editNotices[goal.id] = (text: l.zyGoalFollowupEditSaved, error: false));
+    } catch (e) {
+      if (mounted && owns()) {
+        final message = l.zyActionFailed(zyActionErrorMessage(context, e));
+        setState(() => _editNotices[goal.id] = (text: message, error: true));
+        if (e is ZyLifeException && e.conflict) {
+          // Re-read actual current version, never silently apply stale fields.
+          unawaited(ref.read(zyGoalsProvider.notifier).refresh());
+        }
+      }
+    } finally {
+      if (mounted && host == ref.read(activeHostProvider)) {
+        setState(() => _busy.remove(goal.id));
+      }
     }
   }
 
@@ -325,6 +425,8 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
       final draft = _drafts[next];
       setState(() {
         ++_createEpoch;
+        _busy.clear();
+        _editNotices.clear();
         _creating = false;
         _title.text = draft?.title ?? '';
         _category = draft?.category ?? 'other';
@@ -524,7 +626,9 @@ class _GoalsPageState extends ConsumerState<GoalsPage> {
                       _GoalRow(
                         goal: goal,
                         busy: _busy.contains(goal.id),
+                        editNotice: _editNotices[goal.id],
                         onWork: () => _goalAction(goal, 'work'),
+                        onEdit: () => _editDetails(goal),
                         onPause: () => _goalAction(goal, 'pause'),
                         onResume: () => _goalAction(goal, 'resume'),
                         onComplete: () => _goalAction(goal, 'complete'),
@@ -581,6 +685,12 @@ String? _followupReason(L10n l, String? code) => switch (code) {
   'schedule-disabled' => l.zyGoalFollowupScheduleOff,
   'emergency-stopped' => l.zyGoalFollowupStopped,
   'model-not-configured' => l.zyGoalFollowupNoModel,
+  'model-unavailable' => l.zyGoalFollowupModelUnavailable,
+  'goal-planner-unavailable' => l.zyGoalFollowupPlannerUnavailable,
+  'owner-paused' => l.zyGoalFollowupOwnerPaused,
+  'goal-updated-reapproval-required' => l.zyGoalFollowupReapproval,
+  'owner-confirm-required' => l.zyGoalAutonomyTagNeedsConfirm,
+  'growth-request-invalid-await-owner' => l.zyGoalFollowupInvalidModel,
   'growth-model-purpose-not-authorized' => l.zyGoalFollowupModelGrant,
   'paid-authorization-required' || 'unknown-cost-not-authorized' => l.zyGoalFollowupCostGrant,
   'model-budget-exhausted' => l.zyGoalFollowupBudget,
@@ -629,6 +739,19 @@ class _GoalFollowupDetails extends StatelessWidget {
     };
     final lines = [
       ?reason,
+      if (f.lastReason != null && f.lastReason != reason) '${l.zyGoalFollowupLastReason} ${f.lastReason}',
+      if (f.planObjective != null) '${l.zyGoalFollowupPlan}: ${f.planObjective}',
+      if (f.planCriteria != null) '${l.zyGoalFollowupCriteria}: ${f.planCriteria}',
+      if (f.planStatus != null)
+        '${l.zyGoalFollowupStepState}: ${switch (f.planStatus) {
+          'planned' || 'proposed' => l.zyGoalFollowupScheduled,
+          'running' || 'dispatched' => l.zyGoalFollowupExecuting,
+          'verified' || 'completed' => l.zyGoalFollowupCompleted,
+          'waiting' => l.zyGoalAutonomyTagWaiting,
+          'blocked' || 'failed' => l.zyGoalAutonomyTagBlocked,
+          'paused' => l.zyGoalAutonomyTagPaused,
+          _ => l.zyGoalFollowupLegacy,
+        }}',
       if (f.nextEvaluateAt != null) '${l.zyGoalFollowupNextCheck} ${date(f.nextEvaluateAt!)}',
       if (f.nextSchedulerAt != null && f.nextEvaluateAt == null)
         '${l.zyGoalFollowupSchedulerCheck} ${date(f.nextSchedulerAt!)}',
@@ -667,7 +790,9 @@ class _GoalRow extends StatelessWidget {
   const _GoalRow({
     required this.goal,
     required this.busy,
+    this.editNotice,
     required this.onWork,
+    required this.onEdit,
     required this.onPause,
     required this.onResume,
     required this.onComplete,
@@ -679,7 +804,9 @@ class _GoalRow extends StatelessWidget {
 
   final ZyGoal goal;
   final bool busy;
+  final ({String text, bool error})? editNotice;
   final VoidCallback onWork;
+  final VoidCallback onEdit;
   final VoidCallback onPause;
   final VoidCallback onResume;
   final VoidCallback onComplete;
@@ -787,6 +914,29 @@ class _GoalRow extends StatelessWidget {
                             style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
                           ),
                         ],
+                        if (goal.updatedAtVersion != null)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              key: ValueKey('home-goal-edit-${goal.id}'),
+                              onPressed: busy ? null : onEdit,
+                              icon: const Icon(Icons.edit_outlined, size: 16),
+                              label: Text(l.zyGoalFollowupEdit),
+                            ),
+                          ),
+                        if (editNotice case final receipt?)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                receipt.text,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: receipt.error ? theme.colorScheme.error : colors.success,
+                                ),
+                              ),
+                            ),
+                          ),
                         if (!done && !paused && goal.workTaskId == null)
                           TextButton.icon(
                             onPressed: busy ? null : onWork,

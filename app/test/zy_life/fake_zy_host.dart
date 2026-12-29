@@ -609,6 +609,44 @@ class FakeZyHost {
       }
       return _json(request, 200, {'v': 1, 'goal': goal});
     }
+    if (goalReadMatch != null && method == 'PUT') {
+      final id = Uri.decodeComponent(goalReadMatch.group(1)!);
+      final goal = goals.where((g) => g['id'] == id).firstOrNull;
+      if (goal == null) {
+        return _json(request, 404, {
+          'v': 1,
+          'error': {'code': 'zy/not-found', 'message': '目标不存在'},
+        });
+      }
+      if (body?['expectedUpdatedAt'] != goal['updatedAt']) {
+        return _json(request, 409, {
+          'v': 1,
+          'error': {'code': 'zy/conflict', 'message': '目标已被更新，请先刷新'},
+        });
+      }
+      for (final field in ['title', 'description', 'nextStep']) {
+        if (body?.containsKey(field) == true) goal[field] = (body![field] as String).trim();
+      }
+      goal['updatedAt'] = DateTime.parse(goal['updatedAt'] as String).add(const Duration(seconds: 1)).toIso8601String();
+      if (goal['autonomy'] is Map && goal['autonomy']['enabled'] == true) {
+        goal['autonomy'] = {
+          ...goal['autonomy'] as Map,
+          'state': 'paused',
+          'blockedReason': 'goal-updated-reapproval-required',
+          'nextEvaluateAt': null,
+          'policyVersion': (goal['autonomy']['policyVersion'] as int? ?? 0) + 1,
+        };
+        if (goal['followup'] is Map) {
+          goal['followup'] = {
+            ...goal['followup'] as Map,
+            'state': 'paused',
+            'reason': 'goal-updated-reapproval-required',
+            'nextEvaluateAt': null,
+          };
+        }
+      }
+      return _json(request, 200, {'v': 1, 'goal': goal});
+    }
     final autonomyMatch = RegExp(r'^/goals/([^/]+)/autonomy$').firstMatch(sub);
     if (autonomyMatch != null && method == 'POST') {
       final id = Uri.decodeComponent(autonomyMatch.group(1)!);

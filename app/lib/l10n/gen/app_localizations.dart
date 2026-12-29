@@ -25842,6 +25842,90 @@ abstract class L10n {
   /// **'后台设置'**
   String get zyGoalFollowupSettings;
 
+  /// No description provided for @zyGoalFollowupEdit.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑目标'**
+  String get zyGoalFollowupEdit;
+
+  /// No description provided for @zyGoalFollowupDescription.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标说明（可选）'**
+  String get zyGoalFollowupDescription;
+
+  /// No description provided for @zyGoalFollowupOwnerStep.
+  ///
+  /// In zh, this message translates to:
+  /// **'我希望的下一步（可选）'**
+  String get zyGoalFollowupOwnerStep;
+
+  /// No description provided for @zyGoalFollowupEditNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'修改目标将暂停原有自动推进，需要你确认后再恢复。'**
+  String get zyGoalFollowupEditNote;
+
+  /// No description provided for @zyGoalFollowupEditSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已核实目标修改。'**
+  String get zyGoalFollowupEditSaved;
+
+  /// No description provided for @zyGoalFollowupLastReason.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台说明：'**
+  String get zyGoalFollowupLastReason;
+
+  /// No description provided for @zyGoalFollowupPlan.
+  ///
+  /// In zh, this message translates to:
+  /// **'知遥自动计划'**
+  String get zyGoalFollowupPlan;
+
+  /// No description provided for @zyGoalFollowupCriteria.
+  ///
+  /// In zh, this message translates to:
+  /// **'验收标准'**
+  String get zyGoalFollowupCriteria;
+
+  /// No description provided for @zyGoalFollowupStepState.
+  ///
+  /// In zh, this message translates to:
+  /// **'步骤状态'**
+  String get zyGoalFollowupStepState;
+
+  /// No description provided for @zyGoalFollowupModelUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前后台模型不可用，请检查模型设置。'**
+  String get zyGoalFollowupModelUnavailable;
+
+  /// No description provided for @zyGoalFollowupPlannerUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'宿主的自动规划暂不可用。'**
+  String get zyGoalFollowupPlannerUnavailable;
+
+  /// No description provided for @zyGoalFollowupOwnerPaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'主人已暂停此目标。'**
+  String get zyGoalFollowupOwnerPaused;
+
+  /// No description provided for @zyGoalFollowupReapproval.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标已修改，请重新确认后恢复自动推进。'**
+  String get zyGoalFollowupReapproval;
+
+  /// No description provided for @zyGoalFollowupInvalidModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次模型请求被拒绝，请检查模型设置并验证后恢复。'**
+  String get zyGoalFollowupInvalidModel;
+
   /// No description provided for @harmonyUnknownResults.
   ///
   /// In zh, this message translates to:

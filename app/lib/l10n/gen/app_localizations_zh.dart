@@ -14014,6 +14014,48 @@ class L10nZh extends L10n {
   String get zyGoalFollowupSettings => '后台设置';
 
   @override
+  String get zyGoalFollowupEdit => '编辑目标';
+
+  @override
+  String get zyGoalFollowupDescription => '目标说明（可选）';
+
+  @override
+  String get zyGoalFollowupOwnerStep => '我希望的下一步（可选）';
+
+  @override
+  String get zyGoalFollowupEditNote => '修改目标将暂停原有自动推进，需要你确认后再恢复。';
+
+  @override
+  String get zyGoalFollowupEditSaved => '已核实目标修改。';
+
+  @override
+  String get zyGoalFollowupLastReason => '后台说明：';
+
+  @override
+  String get zyGoalFollowupPlan => '知遥自动计划';
+
+  @override
+  String get zyGoalFollowupCriteria => '验收标准';
+
+  @override
+  String get zyGoalFollowupStepState => '步骤状态';
+
+  @override
+  String get zyGoalFollowupModelUnavailable => '当前后台模型不可用，请检查模型设置。';
+
+  @override
+  String get zyGoalFollowupPlannerUnavailable => '宿主的自动规划暂不可用。';
+
+  @override
+  String get zyGoalFollowupOwnerPaused => '主人已暂停此目标。';
+
+  @override
+  String get zyGoalFollowupReapproval => '目标已修改，请重新确认后恢复自动推进。';
+
+  @override
+  String get zyGoalFollowupInvalidModel => '上次模型请求被拒绝，请检查模型设置并验证后恢复。';
+
+  @override
   String get harmonyUnknownResults => '有工具调用中断、结果未知（可能已执行）。先处理它们，才能继续在此对话调用工具。';
 
   @override
