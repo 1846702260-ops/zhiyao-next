@@ -28106,6 +28106,9 @@ class L10nEn extends L10n {
       'Android still reports basic daily activity even with anonymous stats off. Text recognition and QR pairing use Google ML Kit, which may send its own metrics to Google regardless of this switch.';
 
   @override
+  String get shellMainChat => 'Main chat';
+
+  @override
   String get shellSearchChats => 'Search chats';
 
   @override

@@ -427,7 +427,10 @@ class DrawerFilterController extends Notifier<DrawerFilter> {
     return DrawerFilter.all;
   }
 
-  void set(DrawerFilter filter) => state = filter;
+  // Older callers may still request a retired presentation filter. Keep
+  // attention data intact, but never leave the visible drawer in a hidden view.
+  void set(DrawerFilter filter) =>
+      state = filter == DrawerFilter.pending || filter == DrawerFilter.unread ? DrawerFilter.all : filter;
 }
 
 final drawerFilterProvider = NotifierProvider<DrawerFilterController, DrawerFilter>(DrawerFilterController.new);
@@ -490,11 +493,7 @@ Map<SessionDay, String> get sessionDayLabels => {
 };
 
 /// Day groups that start collapsed in a fresh drawer view: only 今天 is open.
-const defaultCollapsedSessionDays = {
-  SessionDay.thisWeek,
-  SessionDay.thisMonth,
-  SessionDay.earlier,
-};
+const defaultCollapsedSessionDays = {SessionDay.thisWeek, SessionDay.thisMonth, SessionDay.earlier};
 
 /// Which day groups are collapsed (this run, per active Host). Folders keep
 /// their own stored collapse state; session data is never touched.
@@ -832,7 +831,7 @@ List<DrawerBlock>? watchDrawerBlocks(WidgetRef ref, {DateTime? now}) {
   final origins = ref.watch(workSessionOriginsProvider);
   final sessions = scope.sessions.where((s) {
     final source = resolveWorkSessionOrigin(s, origins).source;
-    return source != WorkSessionSource.zhiyao && workSourceMatchesFilter(source, sourceFilter);
+    return workSourceMatchesFilter(source, sourceFilter);
   }).toList();
   return drawerBlocks(
     sessions: sessions,

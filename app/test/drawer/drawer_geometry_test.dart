@@ -114,7 +114,13 @@ void main() {
       await _pump(tester);
       final drawer = _rect(tester, find.byType(SessionsDrawer));
       final chips = [
-        for (final f in DrawerFilter.values) _rect(tester, find.widgetWithText(CapsuleChoiceChip, f.label)),
+        for (final key in [
+          'drawer-filter-halo-all',
+          'drawer-filter-halo-running',
+          'drawer-source-filter-owner',
+          'drawer-source-filter-zhiyao',
+        ])
+          _rect(tester, find.byKey(ValueKey(key))),
       ];
       expect(chips.first.left - drawer.left, _near(10));
       for (var i = 1; i < chips.length; i++) {
@@ -230,8 +236,15 @@ void main() {
       final drawer = _rect(tester, find.byType(SessionsDrawer));
       final bar = find.byType(IdentityBar);
       // The two glass circles, left to right; their icons say which is which.
-      Rect key(IconData icon) =>
-          _rect(tester, find.ancestor(of: find.descendant(of: bar, matching: find.byIcon(icon)), matching: find.byType(GlassSurface)).first);
+      Rect key(IconData icon) => _rect(
+        tester,
+        find
+            .ancestor(
+              of: find.descendant(of: bar, matching: find.byIcon(icon)),
+              matching: find.byType(GlassSurface),
+            )
+            .first,
+      );
       final newChat = key(AppIcons.newChat);
       final settings = key(AppIcons.settings);
       final pill = _rect(

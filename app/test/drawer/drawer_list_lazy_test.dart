@@ -22,7 +22,7 @@ class _Session extends SessionSummary {
     : super(
         sessionId: 's$index',
         updatedAt: sampleNow.subtract(Duration(seconds: index)),
-        running: false,
+        running: index == 40,
         blank: false,
         agentAvailable: false,
         projections: SessionProjections(1, {'title': 'Conversation $index'}),
@@ -188,7 +188,7 @@ void main() {
     final container = await _pump(tester, List.generate(50, _Session.new), unread: const {'s40'}, animations: true);
     tester.state<ScrollableState>(_scrollable).position.jumpTo(700);
     await tester.pump();
-    container.read(drawerFilterProvider.notifier).set(DrawerFilter.unread);
+    container.read(drawerFilterProvider.notifier).set(DrawerFilter.running);
     await tester.pump();
     expect(_scrollable, findsOneWidget);
     expect(tester.state<ScrollableState>(_scrollable).position.pixels, 0);
@@ -198,7 +198,8 @@ void main() {
     container.read(drawerFilterProvider.notifier).set(DrawerFilter.pending);
     await tester.pump();
     expect(_scrollable, findsOneWidget);
-    expect(find.byType(SessionTile), findsNothing);
+    expect(container.read(drawerFilterProvider), DrawerFilter.all);
+    expect(_tile('s0'), findsOneWidget);
     container.read(drawerFilterProvider.notifier).set(DrawerFilter.all);
     await tester.pump();
     expect(tester.state<ScrollableState>(_scrollable).position.pixels, 0);

@@ -49146,6 +49146,12 @@ abstract class L10n {
   /// **'关闭匿名统计后，Android 仍会上报基础日活。文字识别与扫码配对使用 Google ML Kit，其 SDK 可能独立向 Google 上报统计，不受本开关控制。'**
   String get shellUsagePrivacyAndroid;
 
+  /// No description provided for @shellMainChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'主聊天'**
+  String get shellMainChat;
+
   /// No description provided for @shellSearchChats.
   ///
   /// In zh, this message translates to:

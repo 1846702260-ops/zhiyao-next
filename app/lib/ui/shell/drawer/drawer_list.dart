@@ -198,7 +198,7 @@ class DrawerConversationList extends ConsumerWidget {
     // leading row changes indices. A new filter still starts at the top.
     final indices = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
     return FluidFadeIn(
-      key: ValueKey(filter),
+      key: ValueKey((filter, sourceFilter)),
       child: ListView.builder(
         physics: AppMotion.scrollPhysics(context),
         padding: padding,

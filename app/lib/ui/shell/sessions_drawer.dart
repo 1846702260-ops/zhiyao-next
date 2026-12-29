@@ -3,6 +3,7 @@
 // See THIRD_PARTY_NOTICES.md.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +23,9 @@ import '../../state/bots_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/engine_control.dart';
 import '../../state/hosts_state.dart';
+import '../../state/home_tabs_state.dart';
+import '../../state/shell_skin_state.dart';
+import '../../state/work_session_source_state.dart';
 import '../../state/drawer_view_state.dart';
 import '../../state/session_attention_state.dart';
 import '../../state/session_deletion_state.dart';
@@ -65,10 +69,10 @@ import 'drawer/drawer_destination.dart';
 import 'drawer/archive_notice.dart';
 import 'drawer/drawer_filter_bar.dart';
 import 'drawer/drawer_list.dart';
-import 'drawer/drawer_source_filter_bar.dart';
 import 'drawer/selection_bars.dart';
 import 'drawer/session_deletion.dart';
 import 'session_search_page.dart';
+import 'home_bottom_bar.dart';
 
 export '../../state/drawer_view_state.dart' show SessionDay, sessionDayOf;
 export 'drawer/drawer_destination.dart';
@@ -131,6 +135,7 @@ class SessionsDrawer extends ConsumerWidget {
       } else {
         ref.read(currentSessionProvider.notifier).select(null);
       }
+      ref.read(homeTabProvider.notifier).select(HomeTab.chat);
       onClose();
     }
 
@@ -160,7 +165,26 @@ class SessionsDrawer extends ConsumerWidget {
     final quick = AppMotion.of(context, AppMotion.quick);
     // A phone on its side: the top of the drawer (brand, search, filters)
     // would leave room for two conversations, so it scrolls away with them.
-    final short = MediaQuery.sizeOf(context).height < WindowClass.compactHeight;
+    final media = MediaQuery.of(context);
+    final short = media.size.height - media.viewInsets.bottom < WindowClass.compactHeight;
+    // The single-line Chat composer rests 8dp above the bottom navigation
+    // (48dp tall). Align all four drawer footer controls to its centre, not
+    // just the search text. This anchor also respects keyboard/home safety.
+    final bar = isDesktop ? 0.0 : HomeBottomBar.heightOf(context, glass: ref.watch(glassSkinProvider));
+    final footerOffset = isDesktop
+        ? 0.0
+        : math
+              .max(
+                0.0,
+                math.max(bar, media.viewInsets.bottom) +
+                    8 +
+                    24 -
+                    media.padding.bottom -
+                    IdentityBar.keySize / 2 -
+                    IdentityBar.bottomPadding,
+              )
+              .clamp(0.0, math.max(0.0, media.size.height - media.padding.top - 150))
+              .toDouble();
     // What WorkspaceSwitcher shows anything for: the host's workspaces, or a
     // read-only list it is keeping on screen meanwhile.
     final switcher =
@@ -220,6 +244,7 @@ class SessionsDrawer extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
         onOpen: (id) {
           ref.read(currentSessionProvider.notifier).select(id);
+          ref.read(homeTabProvider.notifier).select(HomeTab.chat);
           onClose();
         },
       ),
@@ -238,19 +263,22 @@ class SessionsDrawer extends ConsumerWidget {
           alignment: Alignment.topCenter,
           child: Row(
             children: [
-              if (switcher) Expanded(flex: 3, child: WorkspaceSwitcher(onManage: manageWorkspaces)),
+              if (switcher) Expanded(child: WorkspaceSwitcher(onManage: manageWorkspaces)) else const Spacer(),
               if (!isDesktop)
-                Flexible(
-                  flex: 2,
-                  fit: switcher ? FlexFit.loose : FlexFit.tight,
-                  child: Padding(
-                    padding: EdgeInsets.only(left: switcher ? 0 : 12),
-                    child: _HostName(onHost: openHost),
-                  ),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: math.min(120, media.size.width * .30)),
+                  child: _HostName(onHost: openHost),
                 ),
               _ViewOptionsKey(onClose: onClose),
             ],
           ),
+        ),
+      if (!selecting)
+        _MainChatEntry(
+          onTap: () {
+            ref.read(homeTabProvider.notifier).select(HomeTab.companion);
+            onClose();
+          },
         ),
       if (ref.watch(activeAgentBackendProvider) == null)
         SmoothSize(
@@ -258,13 +286,6 @@ class SessionsDrawer extends ConsumerWidget {
           curve: AppMotion.std,
           alignment: Alignment.topCenter,
           child: const DrawerFilterBar(),
-        ),
-      if (ref.watch(activeAgentBackendProvider) == null)
-        SmoothSize(
-          duration: AppMotion.of(context, AppMotion.standard),
-          curve: AppMotion.std,
-          alignment: Alignment.topCenter,
-          child: const DrawerSourceFilterBar(),
         ),
     ];
     final list = ScrollEdgeFade(
@@ -298,60 +319,63 @@ class SessionsDrawer extends ConsumerWidget {
             // keeps its size while hidden: same height at any text size.
             _ReportHeight(
               height: identityBarHeight,
-              child: Stack(
-                children: [
-                  AnimatedOpacity(
-                    opacity: selecting ? 0 : 1,
-                    duration: quick,
-                    child: IgnorePointer(
-                      ignoring: selecting,
-                      child: ExcludeSemantics(
-                        excluding: selecting,
-                        child: IdentityBar(
-                          onHost: openHost,
-                          onSearchClose: isDesktop ? null : onClose,
-                          onLocalDetails: () => onOpen(DrawerDestination.engine),
-                          onNewChat: isDesktop ? null : newChat,
-                          onFeatures: () => onOpen(DrawerDestination.features),
-                          onSettings: () => onOpen(DrawerDestination.settings),
-                          onSettingsHold: () => onOpen(DrawerDestination.settingsSearch),
+              child: Padding(
+                padding: EdgeInsets.only(bottom: footerOffset),
+                child: Stack(
+                  children: [
+                    AnimatedOpacity(
+                      opacity: selecting ? 0 : 1,
+                      duration: quick,
+                      child: IgnorePointer(
+                        ignoring: selecting,
+                        child: ExcludeSemantics(
+                          excluding: selecting,
+                          child: IdentityBar(
+                            onHost: openHost,
+                            onSearchClose: isDesktop ? null : onClose,
+                            onLocalDetails: () => onOpen(DrawerDestination.engine),
+                            onNewChat: isDesktop ? null : newChat,
+                            onFeatures: () => onOpen(DrawerDestination.features),
+                            onSettings: () => onOpen(DrawerDestination.settings),
+                            onSettingsHold: () => onOpen(DrawerDestination.settingsSearch),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Positioned.fill(
-                    child: AnimatedSwitcher(
-                      duration: quick,
-                      child: selecting
-                          ? SelectionActionBar(
-                              key: const ValueKey('selecting'),
-                              onMove: () {
-                                if (ref.read(drawerScopeProvider)?.readOnly == false) {
-                                  moveToFolderFlow(
-                                    context,
-                                    ref,
-                                    ref.read(drawerSelectionProvider)?.toList() ?? const [],
-                                  );
-                                }
-                              },
-                              onPin: () {
-                                if (ref.read(drawerScopeProvider)?.readOnly == false) pinSelectionFlow(context, ref);
-                              },
-                              onArchive: () {
-                                if (ref.read(drawerScopeProvider)?.readOnly == false) {
-                                  archiveSelectionFlow(context, ref);
-                                }
-                              },
-                              onDelete: () {
-                                if (ref.read(drawerScopeProvider)?.readOnly == false) {
-                                  unawaited(deleteSelectionFlow(context, ref));
-                                }
-                              },
-                            )
-                          : const SizedBox.shrink(),
+                    Positioned.fill(
+                      child: AnimatedSwitcher(
+                        duration: quick,
+                        child: selecting
+                            ? SelectionActionBar(
+                                key: const ValueKey('selecting'),
+                                onMove: () {
+                                  if (ref.read(drawerScopeProvider)?.readOnly == false) {
+                                    moveToFolderFlow(
+                                      context,
+                                      ref,
+                                      ref.read(drawerSelectionProvider)?.toList() ?? const [],
+                                    );
+                                  }
+                                },
+                                onPin: () {
+                                  if (ref.read(drawerScopeProvider)?.readOnly == false) pinSelectionFlow(context, ref);
+                                },
+                                onArchive: () {
+                                  if (ref.read(drawerScopeProvider)?.readOnly == false) {
+                                    archiveSelectionFlow(context, ref);
+                                  }
+                                },
+                                onDelete: () {
+                                  if (ref.read(drawerScopeProvider)?.readOnly == false) {
+                                    unawaited(deleteSelectionFlow(context, ref));
+                                  }
+                                },
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -364,6 +388,50 @@ class SessionsDrawer extends ConsumerWidget {
       return GlassSurface(tier: GlassTier.sheet, borderRadius: radius, child: content);
     }
     return SlidingGlass(motion: motion, tier: GlassTier.sheet, borderRadius: radius, child: content);
+  }
+}
+
+/// The permanent Chat page is not a Work session. This is navigation
+/// only: no session creation, selection, or origin mutation.
+class _MainChatEntry extends ConsumerWidget {
+  const _MainChatEntry({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final selected = ref.watch(homeTabProvider) == HomeTab.companion;
+    final theme = Theme.of(context);
+    final label = context.l10n.shellMainChat;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+      child: Material(
+        color: selected ? sessionSelectionColor(context) : theme.colorScheme.onSurface.withValues(alpha: .04),
+        shape: Squircle.border(AppShape.md),
+        clipBehavior: Clip.antiAlias,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          child: InkWell(
+            key: const ValueKey('drawer-main-chat'),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Row(
+                  children: [
+                    Icon(AppIcons.chat, size: 20, color: theme.colorScheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(label, style: theme.textTheme.titleSmall)),
+                    Icon(Icons.chevron_right_rounded, color: theme.colorScheme.onSurfaceVariant, size: 20),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -483,7 +551,9 @@ class _ViewOptionsKey extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     if (ref.watch(activeAgentBackendProvider) != null) return const SizedBox.shrink();
     final scope = ref.watch(drawerScopeProvider);
-    final filtered = ref.watch(drawerFilterProvider) != DrawerFilter.all;
+    final filtered =
+        ref.watch(drawerFilterProvider) != DrawerFilter.all ||
+        ref.watch(workSessionSourceFilterProvider) != WorkSessionSourceFilter.all;
     ref.watch(sessionsProvider);
     late final hasArchived = ref.read(sessionsProvider.notifier).archivedSessions.isNotEmpty;
     if (scope == null || (scope.sessions.isEmpty && !filtered && !hasArchived)) return const SizedBox.shrink();
@@ -504,7 +574,14 @@ class DrawerSessionList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    if (ref.watch(activeAgentBackendProvider) != null) return AgentSessionDrawerList(onClose: onClose);
+    if (ref.watch(activeAgentBackendProvider) != null) {
+      return AgentSessionDrawerList(
+        onClose: () {
+          ref.read(homeTabProvider.notifier).select(HomeTab.chat);
+          onClose();
+        },
+      );
+    }
     final sessions = ref.watch(sessionsProvider);
     if (TickerMode.valuesOf(context).enabled && ModalRoute.isCurrentOf(context) != false) {
       ref.watch(sessionListRefreshProvider(SessionArchiveFilter.active));
@@ -540,8 +617,7 @@ class DrawerSessionList extends ConsumerWidget {
         final staleWorkspace =
             prefs.loaded &&
             prefs.selected != null &&
-            (registry.status == WorkspacesStatus.failed ||
-                (registryCurrent && registry.ready && workspace == null));
+            (registry.status == WorkspacesStatus.failed || (registryCurrent && registry.ready && workspace == null));
         if (staleWorkspace) {
           final staleId = prefs.selected;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -569,7 +645,10 @@ class DrawerSessionList extends ConsumerWidget {
     }
     return DrawerConversationList(
       now: now,
-      onNewChat: onClose,
+      onNewChat: () {
+        ref.read(homeTabProvider.notifier).select(HomeTab.chat);
+        onClose();
+      },
       readOnly: scope.readOnly,
       leading: showBots
           ? DsBotDrawerRow(
@@ -587,6 +666,7 @@ class DrawerSessionList extends ConsumerWidget {
           return;
         }
         ref.read(currentSessionProvider.notifier).select(id);
+        ref.read(homeTabProvider.notifier).select(HomeTab.chat);
         onClose();
       },
       onLongPress: (s) {
@@ -1014,8 +1094,7 @@ class _RemoteEmptyState extends ConsumerWidget {
       ),
     );
     void retry() => ref.read(remoteConnectionProvider(host).notifier).retry();
-    final effectivePhase =
-        status.phase == HostLinkPhase.idle && liveConnected ? HostLinkPhase.connected : status.phase;
+    final effectivePhase = status.phase == HostLinkPhase.idle && liveConnected ? HostLinkPhase.connected : status.phase;
     final view = switch (effectivePhase) {
       HostLinkPhase.connected => EmptyView(
         compact: true,
@@ -1108,7 +1187,11 @@ class _HostLightState extends State<_HostLight> with SingleTickerProviderStateMi
               color: Color.alphaBlend(color.withValues(alpha: 0.1), scheme.surface),
               border: Border.all(color: color.withValues(alpha: 0.65 + 0.3 * t), width: 1.5),
               boxShadow: [
-                BoxShadow(color: color.withValues(alpha: 0.16 + 0.2 * t), blurRadius: 5 + 5 * t, spreadRadius: t),
+                BoxShadow(
+                  color: color.withValues(alpha: 0.16 + 0.2 * t),
+                  blurRadius: 5 + 5 * t,
+                  spreadRadius: t,
+                ),
               ],
             ),
             child: child,
@@ -1141,10 +1224,11 @@ class _HostName extends ConsumerWidget {
         onTap: onHost,
         customBorder: Squircle.border(AppShape.md),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: IdentityBar.keySize),
+          constraints: const BoxConstraints(minHeight: IdentityBar.keySize, minWidth: IdentityBar.keySize),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
                   child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
@@ -1191,6 +1275,7 @@ class IdentityBar extends ConsumerWidget {
 
   /// The round keys, and the host pill's height beside them.
   static const keySize = 44.0;
+  static const bottomPadding = 13.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1198,8 +1283,9 @@ class IdentityBar extends ConsumerWidget {
     final host = ref.watch(activeHostProvider);
     final view = watchHostStatus(ref, host, showRelayPath: true);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 9, 10, 13),
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, bottomPadding),
       child: Row(
+        key: const ValueKey('drawer-footer-controls'),
         children: [
           Expanded(
             child: Row(

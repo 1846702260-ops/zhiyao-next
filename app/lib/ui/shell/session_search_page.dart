@@ -11,6 +11,7 @@ import '../../desktop/ui/desktop_bits.dart' show desktopFocusRing, desktopHoverF
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/home_tabs_state.dart';
 import '../../state/session_deletion_state.dart';
 import '../../state/session_list_refresh.dart';
 import '../../state/session_search.dart';
@@ -50,6 +51,7 @@ class SessionSearchBar extends ConsumerWidget {
     final sessionId = await showSessionSearch(context);
     if (sessionId == null || !context.mounted) return;
     ref.read(currentSessionProvider.notifier).select(sessionId);
+    ref.read(homeTabProvider.notifier).select(HomeTab.chat);
     onClose();
   }
 

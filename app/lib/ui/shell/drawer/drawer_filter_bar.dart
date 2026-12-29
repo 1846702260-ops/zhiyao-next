@@ -1,5 +1,4 @@
-// The drawer's status filters (全部 / 运行中 / 待确认 /
-// 未读) as quiet capsules, and the list's options key.
+// The drawer's one compact Work filter: All, Running, owner-created, ZhiYao-assigned.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +14,6 @@ import '../../../state/read_list_cache.dart' show ReadListStatus;
 import '../../../state/session_attention_state.dart';
 import '../../../state/work_session_source_state.dart';
 import '../../common/capsule_chip.dart';
-import '../../common/edge_fade.dart';
 import '../../common/read_list_status.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -51,17 +49,17 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
     final l10n = context.l10n;
     final desktop = isDesktop;
     final filter = ref.watch(drawerFilterProvider);
+    final sourceFilter = ref.watch(workSessionSourceFilterProvider);
     final scope = ref.watch(drawerScopeProvider);
-    if (scope == null || (scope.sessions.isEmpty && filter == DrawerFilter.all)) {
+    if (scope == null ||
+        (scope.sessions.isEmpty && filter == DrawerFilter.all && sourceFilter == WorkSessionSourceFilter.all)) {
       return const SizedBox(width: double.infinity);
     }
     final requests = scope.readOnly ? const <String, PendingKind>{} : ref.watch(pendingInteractionsProvider);
     final unreadIds = scope.readOnly ? const <String>{} : ref.watch(unreadSessionIdsProvider);
     final activity = <_Activity>{};
     if (!scope.readOnly) {
-      final origins = ref.watch(workSessionOriginsProvider);
       for (final session in scope.sessions) {
-        if (resolveWorkSessionOrigin(session, origins).source == WorkSessionSource.zhiyao) continue;
         final id = session.sessionId;
         if (session.running) activity.add((DrawerFilter.running, id, null));
         if (requests[id] case final kind?) activity.add((DrawerFilter.pending, id, kind));
@@ -75,8 +73,6 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
     if (viewed != null && viewed.host == ref.watch(activeHostProvider)) {
       _seen.addAll(activity.where((event) => event.$2 == viewed.sessionId));
     }
-    final pending = activity.where((event) => event.$1 == DrawerFilter.pending).length;
-    final unread = activity.where((event) => event.$1 == DrawerFilter.unread).length;
     void select(DrawerFilter f) {
       setState(() {
         if (f == DrawerFilter.all) {
@@ -85,7 +81,13 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
           _seen.addAll(activity.where((event) => event.$1 == f));
         }
       });
+      ref.read(workSessionSourceFilterProvider.notifier).set(WorkSessionSourceFilter.all);
       ref.read(drawerFilterProvider.notifier).set(f);
+    }
+
+    void selectSource(WorkSessionSourceFilter f) {
+      ref.read(drawerFilterProvider.notifier).set(DrawerFilter.all);
+      ref.read(workSessionSourceFilterProvider.notifier).set(f);
     }
 
     final unseen = activity.difference(_seen);
@@ -103,83 +105,85 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
       };
       return _ActivityLight(key: ValueKey('drawer-activity-${f.name}'), color: color);
     }
-    String label(DrawerFilter f) => switch (f) {
-      DrawerFilter.pending when pending > 0 => '${f.label} $pending',
-      DrawerFilter.unread when unread > 0 => '${f.label} $unread',
-      _ => f.label,
-    };
+
     // Stale cached data is shown as a quiet ring around the selected filter
     // instead of lengthening its capsule with status words; the words remain
     // on the accessibility label.
     final stale = scope.readOnly && scope.status != ReadListStatus.current;
-    final theme = Theme.of(context);
-    final spacing = desktop ? DrawerFilterBar.desktopGap : DrawerFilterBar.gap;
     // On the drawer's glass the chips' opaque canvas would hide their faint
     // fill (the capsule clears it only in dark mode).
     final chips = <Widget>[
-      for (final f in DrawerFilter.values)
+      for (final f in [DrawerFilter.all, DrawerFilter.running])
         Semantics(
           label: l10n.shellFilterLabel(
-            f == filter && stale ? readListHeading(label(f), scope.status) : label(f),
+            f == filter && sourceFilter == WorkSessionSourceFilter.all && stale
+                ? readListHeading(f.label, scope.status)
+                : f.label,
           ),
-          selected: f == filter,
+          selected: f == filter && sourceFilter == WorkSessionSourceFilter.all,
           excludeSemantics: true,
           button: true,
           onTap: () => select(f),
           child: _StatusHalo(
             key: ValueKey('drawer-filter-halo-${f.name}'),
-            active: f == filter && stale,
+            active: f == filter && sourceFilter == WorkSessionSourceFilter.all && stale,
             child: desktop
                 ? _DesktopFilterChip(
                     key: ValueKey('drawer-filter-${f.name}'),
-                    label: label(f),
-                    selected: f == filter,
+                    label: f.label,
+                    selected: f == filter && sourceFilter == WorkSessionSourceFilter.all,
                     onSelected: () => select(f),
                   )
                 : CapsuleChoiceChip(
                     segment: DrawerSegment.status,
                     indicator: indicator(f),
-                    label: label(f),
-                    selected: f == filter,
+                    label: f.label,
+                    selected: f == filter && sourceFilter == WorkSessionSourceFilter.all,
                     onSelected: () => select(f),
                   ),
           ),
         ),
-    ];
-    // 桌面侧栏维持既有的单行 256px 排布（英文四标签必须一行放得下）；手机
-    // 左抽屉放大到 80% 屏宽后改为自动换行，避免最右标签被横向裁掉。
-    if (desktop) {
-      return Theme(
-        data: theme.copyWith(canvasColor: Colors.transparent),
-        child: HorizontalEdgeFade(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(10, 2, 20, 4),
-            child: Row(
-              children: [
-                for (final (i, chip) in chips.indexed) ...[
-                  if (i > 0) SizedBox(width: spacing),
-                  chip,
-                ],
-              ],
-            ),
+      for (final source in [WorkSessionSourceFilter.owner, WorkSessionSourceFilter.zhiyao])
+        Semantics(
+          selected: sourceFilter == source,
+          button: true,
+          excludeSemantics: true,
+          label: l10n.shellFilterLabel(
+            sourceFilter == source && stale
+                ? readListHeading(
+                    source == WorkSessionSourceFilter.owner ? l10n.workSourceOwner : l10n.workSourceZhiyao,
+                    scope.status,
+                  )
+                : source == WorkSessionSourceFilter.owner
+                ? l10n.workSourceOwner
+                : l10n.workSourceZhiyao,
+          ),
+          onTap: () => selectSource(source),
+          child: _StatusHalo(
+            key: ValueKey('drawer-source-filter-${source.name}'),
+            active: sourceFilter == source && stale,
+            child: desktop
+                ? _DesktopFilterChip(
+                    label: source == WorkSessionSourceFilter.owner ? l10n.workSourceOwner : l10n.workSourceZhiyao,
+                    selected: sourceFilter == source,
+                    onSelected: () => selectSource(source),
+                  )
+                : CapsuleChoiceChip(
+                    segment: DrawerSegment.status,
+                    label: source == WorkSessionSourceFilter.owner ? l10n.workSourceOwner : l10n.workSourceZhiyao,
+                    selected: sourceFilter == source,
+                    onSelected: () => selectSource(source),
+                  ),
           ),
         ),
-      );
-    }
+    ];
     return DrawerSegments(children: chips);
-
   }
 }
 
 /// Compact frosted filter capsule sized so all four filters fit inside the 256px desktop sidebar.
 class _DesktopFilterChip extends StatelessWidget {
-  const _DesktopFilterChip({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onSelected,
-  });
+  const _DesktopFilterChip({super.key, required this.label, required this.selected, required this.onSelected});
 
   final String label;
   final bool selected;
@@ -200,9 +204,7 @@ class _DesktopFilterChip extends StatelessWidget {
         : surfaces != null
         ? surfaces.pill.fill.withValues(alpha: dark ? 0.055 : 0.48)
         : (dark ? Colors.white.withValues(alpha: 0.055) : scheme.onSurface.withValues(alpha: 0.045));
-    final border = selected
-        ? BorderSide(color: scheme.onSurface, width: 0.5)
-        : BorderSide(color: hairline, width: 0.5);
+    final border = selected ? BorderSide(color: scheme.onSurface, width: 0.5) : BorderSide(color: hairline, width: 0.5);
     final hoverBorder = BorderSide(color: scheme.onSurface.withValues(alpha: dark ? 0.16 : 0.13), width: 0.5);
     return DesktopHover(
       onTap: () => Feel.unlessFelt(onSelected, Haptic.tick),
@@ -274,7 +276,6 @@ class DrawerViewButton extends StatelessWidget {
   }
 }
 
-
 /// A quiet breathing ring around the selected filter while the list is only
 /// showing a cached / not-yet-updated result. It paints inside the chip's own
 /// bounds, so it changes no layout, hit area or text contrast, and it stays
@@ -342,8 +343,15 @@ class DrawerSegments extends StatelessWidget {
         ),
         child: LayoutBuilder(
           builder: (context, box) {
-            final minWidth = MediaQuery.textScalerOf(context).scale(12) * 4 + 6;
-            final columns = box.maxWidth >= minWidth * 4 + gap * 3 ? 4 : 2;
+            final english = Localizations.localeOf(context).languageCode == 'en';
+            // Four compact segments fit normal Chinese phones. Longer
+            // translated labels get a two-column layout without clipping.
+            final minWidth = MediaQuery.textScalerOf(context).scale(12) * (english ? 7.8 : 4) + 8;
+            final columns = box.maxWidth >= minWidth * 4 + gap * 3
+                ? 4
+                : box.maxWidth >= minWidth * 2 + gap
+                ? 2
+                : 1;
             final width = (box.maxWidth - gap * (columns - 1)) / columns;
             return Wrap(
               spacing: gap,
@@ -356,7 +364,6 @@ class DrawerSegments extends StatelessWidget {
     );
   }
 }
-
 
 class _ActivityLight extends StatefulWidget {
   const _ActivityLight({super.key, required this.color});
