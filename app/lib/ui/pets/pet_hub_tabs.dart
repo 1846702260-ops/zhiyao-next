@@ -1182,11 +1182,13 @@ class _ComputerState extends HubHostState<HubComputerTab>
   // identical authenticated carrier only. Never persist the private draft.
   static final _drafts = Expando<(Object?, _ManualBrowserDraft)>('browser-manual-retry');
   _ManualBrowserDraft? get pendingCreate {
+    if (!client.canReachDshGo) return null;
     final record = _drafts[client.connection];
     return record != null && identical(record.$1, client.connection.cookie)
         ? record.$2 : null;
   }
   set pendingCreate(_ManualBrowserDraft? value) {
+    if (!client.canReachDshGo) return;
     _drafts[client.connection] = value == null ? null : (client.connection.cookie, value);
   }
   late final BrowserTasksApi browserApi = BrowserTasksApi(api.connection);
