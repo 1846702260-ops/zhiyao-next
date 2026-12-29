@@ -445,6 +445,18 @@ class DshConnection {
     );
   }
 
+  /// Create one owner-initiated browser task on the trusted Host. The
+  /// supplied URL remains JSON data; this request never contacts that URL.
+  Future<DshHttpResponse> postOwnerBrowserTask(Object? body) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner browser needs a trusted connection');
+    }
+    return _exchange('POST', resolve('/dsh-go/v1/browser/tasks'),
+      body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
+      maxResponseBytes: 256 * 1024, timeout: const Duration(seconds: 25));
+  }
+
   /// Read only the authenticated same-host pointer; no redirect, bounded
   /// response and timeout. Uses the current connected HTTP carrier.
   Future<DshHttpResponse> getOwnerMainChat({String? cursor}) {
@@ -612,10 +624,11 @@ class DshConnection {
   /// Reads one bounded response, closing only this GET when its owner retires.
   Future<DshHttpResponse> getBoundedCancellable(
     String path, {
+    Map<String, String>? query,
     required DshHttpAbort abort,
     required int maxBytes,
     required Duration timeout,
-  }) => _getBounded(resolve(path), maxBytes: maxBytes, autoUncompress: false, timeout: timeout, abort: abort);
+  }) => _getBounded(resolve(path, query), maxBytes: maxBytes, autoUncompress: false, timeout: timeout, abort: abort);
 
   /// [getBounded] for a whole [url] that [ownUri] accepts. Anything else is
   /// refused here, before a socket opens, so the cookie can't leave this engine.
