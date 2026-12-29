@@ -55,11 +55,12 @@ async function fixtureHome() {
   return home;
 }
 
-function fakeMemos({ namespace = { agentKind: 'lab-agent', profileId: 'lab-profile' }, traces = [], auth = false } = {}) {
+function fakeMemos({ namespace = { agentKind: 'lab-agent', profileId: 'lab-profile' }, traces = [], auth = false, tombstones = [] } = {}) {
   return {
     async get(pathname) {
       if (pathname === '/api/v1/health') return { ok: true, status: 200, data: { version: 'test', namespace, paths: {} } };
       if (auth) return { ok: false, status: 401, code: 'unauthenticated', error: 'login required' };
+      if (pathname === '/api/v1/owner-memory/forgotten') return {ok:true,status:200,data:{tombstones}};
       if (pathname === '/api/v1/overview') return { ok: true, status: 200, data: { traces: traces.length, episodes: traces.length, skills: { total: 0 }, policies: { total: 0 }, worldModels: 0 } };
       if (pathname.startsWith('/api/v1/traces?')) {
         const url = new URL(pathname, 'http://local');
@@ -668,4 +669,21 @@ test('ordinary config backup restores exact owner main Chat and immutable person
   for(const [rel,bytes] of Object.entries(identity)){const row=manifest.files.find(f=>f.path===`files/config/${rel}`);assert.ok(row?.ownerIdentity);assert.equal(row.redacted,false);assert.equal(readFileSync(path.join(restored.dshHome,rel),'utf8'),bytes);}
   assert.ok(!manifest.files.some(f=>f.path.includes('credentials')||f.path.includes('launch.env')));
   await writeFile(path.join(home,'zy-persona-profile/profile.json'),JSON.stringify({revision:2,soulMarkdown:'Bearer sk-testSENSITIVE12345678'}));await assert.rejects(()=>createBackup(ctx,{kinds:['config']}),e=>e.code==='identity-redaction-conflict');
+});
+
+
+test('isolated old memory export merges current exact forget witnesses rather than restoring erased memory', async () => {
+  const home=await fixtureHome();
+  const tombstones=[];
+  const memos=fakeMemos({traces:[],tombstones});
+  const old=await createBackup({dshHome:home,memos,config:{}},{kinds:['memory']});
+  const witness={owner_agent_kind:'lab-agent',owner_profile_id:'lab-profile',target_id:'tr_deleted_fixture',source_id:'synthetic-source',digest:'a'.repeat(64),span_length:9,created_at:123,relearned_at:0};
+  tombstones.push(witness);
+  const restored=await restoreIsolated({dshHome:home,memos,config:{}},old.id);
+  assert.equal(restored.ok,true);
+  assert.match(restored.memoryExport,/memos-restore-export.json$/);
+  const result=JSON.parse(await readFile(restored.memoryExport,'utf8'));
+  assert.deepEqual(result.ownerForgetTombstones,[witness]);
+  const original=JSON.parse(await readFile(path.join(backupRoot(home),old.id,'files/memory/memos-export.json'),'utf8'));
+  assert.deepEqual(original.ownerForgetTombstones,[]);
 });

@@ -1,11 +1,12 @@
 --- a/dist/core/pipeline/owner-memory.js
 +++ b/dist/core/pipeline/owner-memory.js
-@@ -1,13 +1,23 @@
+@@ -1,13 +1,49 @@
  // Native owner memory: exact source, same database, native transaction/FTS.
  // The adapter supplies accepted direct-owner evidence; no model may set namespace.
 -import {createHash} from "node:crypto";
 +import {createHash,randomUUID} from "node:crypto";
  import {ownerFromNamespace} from "../runtime/namespace.js";
++import {ownerMemoryNormalize} from "../storage/repos/traces.js";
  const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
  export const ownerMemoryVersion=r=>hash([r.id,r.summary??null,r.userText??"",r.agentText??"",r.tags??[]]).slice(0,16);
  const failure=(kind,message)=>({ok:false,kind,message});
@@ -13,20 +14,64 @@
 -const grounded=(row,owner)=>owned(row,owner)&&row.tags?.includes("zy:src:owner")&&row.tags?.includes("zy:surface:chat")&&row.tags?.some(t=>t.startsWith("zy:msg:"));
 +const grounded=(row,owner)=>owned(row,owner)&&row.tags?.includes("zy:src:owner")&&(row.tags?.includes("zy:surface:chat")||row.tags?.includes("zy:surface:owner-ui"))&&row.tags?.some(t=>t.startsWith("zy:msg:"));
  const durable=(row,owner)=>grounded(row,owner)&&row.tags?.includes("zy:scope:durable")&&row.summary&&row.userText?.includes(row.summary);
++function exactSpan(text,reference){
++ if(typeof text!=="string")return null;
++ if(text.includes(reference))return reference;
++ const normalized=ownerMemoryNormalize(reference);
++ if(!normalized)return null;
++ let mapped="",indices=[],offset=0;
++ for(const char of text){const value=ownerMemoryNormalize(char);mapped+=value;for(let i=0;i<value.length;i++)indices.push([offset,offset+char.length]);offset+=char.length;}
++ const index=mapped.indexOf(normalized);
++ if(index<0)return null;
++ return text.slice(indices[index][0],indices[index+normalized.length-1][1]);
++}
++function forgetRows(repos,target,preserveId){
++ const rows=repos.traces.recordOwnerForget(target);
++ if(preserveId&&rows.some(row=>row.id===preserveId))throw Error("new owner correction conflicts with forgotten source");
++ for(const row of rows){repos.episodes.removeTraceIds(row.episodeId,[row.id]);repos.traces.deleteById(row.id);}
++ return rows;
++}
++export async function forgetOwnerExact(handle,namespace,input,signal){
++ const row=handle.repos.traces.getById(input.id),owner=ownerFromNamespace(namespace);
++ if(!grounded(row,owner))return failure("not-found","无此主人记录。");
++ if(input.confirm!==true)return failure("confirmation-required","需要主人确认。");
++ if(ownerMemoryVersion(row)!==input.expectedVersion)return failure("version-conflict","记忆已变化。");
++ return mutateOwnerMemory(handle,namespace,{action:"forget",targetId:row.id,expectedVersion:input.expectedVersion,reference:row.summary||row.userText},signal);
++}
 +// Read-only preflight: exact same ownership/version/evidence guard as the native transaction.
 +export function ownerForgetEvidence(handle,namespace,input){
 + const target=handle.repos.traces.getById(input.targetId),owner=ownerFromNamespace(namespace);
 + if(!grounded(target,owner))return failure("not-found","没有此主人记忆。");
 + if(ownerMemoryVersion(target)!==input.expectedVersion)return failure("version-conflict","该记忆已变化，先重新读取。");
-+ if(![target.summary,target.userText].some(v=>typeof v==="string"&&v.includes(input.reference)))return failure("target-mismatch","目标证据不匹配。");
++ const exactReference=exactSpan(target.summary,input.reference)??exactSpan(target.userText,input.reference);
++ if(!exactReference)return failure("target-mismatch","目标证据不匹配。");
 + const matches=handle.repos.traces.ownerMemoryReferenceMatches({...owner,reference:input.reference,durable:target.tags?.includes("zy:scope:durable")});
 + if(matches.length!==1||matches[0]!==target.id)return failure("ambiguous-target","存在多个符合引用的记忆，请提供更精确的对象，不猜测。");
-+ return {ok:true,id:target.id,version:ownerMemoryVersion(target),text:target.summary||target.userText||""};
++ return {ok:true,id:target.id,version:ownerMemoryVersion(target),text:target.summary||target.userText||"",exactReference};
 +}
  export async function mutateOwnerMemory(handle,namespace,input,signal){
   const owner=ownerFromNamespace(namespace),r=handle.repos,action=input.action;
   if(!["remember","correct","forget"].includes(action)||signal?.aborted)return failure("not-admitted","未执行。");
-@@ -54,7 +64,7 @@
+@@ -23,14 +59,14 @@
+    if(signal?.aborted)return failure("cancelled","未删除。");
+    // Same native deletion mechanics as the owner Viewer, with explicit ownership
+    // and compare-and-swap checked in the transaction; never delete by query/bulk.
+-   let done=false;
++   let done=false,removed=[];
+    handle.db.tx(()=>{
+       const current=r.traces.getById(oldId);
+       if(!grounded(current,owner)||ownerMemoryVersion(current)!==input.expectedVersion)return;
+-      r.episodes.removeTraceIds(current.episodeId,[oldId]);r.traces.deleteById(oldId);done=true;
++      removed=forgetRows(r,current);done=true;
+    });
+-   if(!done||r.traces.getById(oldId))return failure("readback-unconfirmed","删除回读未确认。");
+-   return {ok:true,kind:"forgotten",verified:true,id:oldId,scope:"native-long-term-trace",note:"原始聊天历史仍保留；删除的是指定长期记忆，不代表删除整段聊天或其他独立记忆。"};
++   if(!done||r.traces.getById(oldId)||removed.some(row=>r.traces.getById(row.id)))return failure("readback-unconfirmed","删除回读未确认。");
++   return {ok:true,kind:"forgotten",verified:true,id:oldId,scope:"native-long-term-trace",relatedRemoved:removed.length,note:"原始聊天历史仍保留；指定长期记忆及精确同源关联记忆不再用于MemOS召回。"};
+  }
+  const source=input.source,quote=input.quote;
+  if(typeof quote!=="string"||quote.length<3||quote.length>140||!source?.userText?.includes(quote)||!source.messageId)
+@@ -54,7 +90,7 @@
   const now=Date.now(),ep="ep_owner_"+hash([owner.ownerProfileId,id]).slice(0,32);
   const row={...owner,id,sessionId:source.sessionId,episodeId:ep,ts:now,turnId:source.turn,
    userText:quote,agentText:"",summary:quote,reflection:null,agentThinking:null,toolCalls:[],value:1,alpha:0,rHuman:null,priority:2,
@@ -35,7 +80,20 @@
     ...(source.sessionId.startsWith("session-")?["zy:cs:"+source.sessionId.slice(8)]:["zy:c:"+source.sessionId]),"zy:nm:"+source.messageId,
     ...(input.category==="need"?["zy:need:state:"+(input.needState??"open"),"zy:need:q:0:"+quote.length]:[])],
    vecSummary:vector??null,vecAction:null,share:null,schemaVersion:1};
-@@ -81,3 +91,66 @@
+@@ -71,9 +107,11 @@
+      if(session&&!owned(session,owner))return;
+      if(!session)r.sessions.upsert({...owner,id:source.sessionId,agent:owner.ownerAgentKind,startedAt:now,lastSeenAt:now,meta:{source:"owner-memory"}});
+      r.episodes.upsert({...owner,id:ep,sessionId:source.sessionId,startedAt:now,endedAt:now,traceIds:[],status:"closed",rTask:null,share:null,meta:{source:"owner-memory"}});
++     r.traces.authorizeOwnerRelearn(row);
++     if(r.traces.isOwnerForgotten(row))return;
+      r.traces.insert(row);r.episodes.appendTrace(ep,[id]);
+    }else if(!durable(current,owner)||current.summary!==quote)return;
+-   if(action==="correct"&&oldId!==selected){r.episodes.removeTraceIds(target.episodeId,[oldId]);r.traces.deleteById(oldId);}
++   if(action==="correct"&&oldId!==selected){forgetRows(r,target,selected);}
+    committed=true;
+  });
+  const verified=r.traces.getById(selected);
+@@ -81,3 +119,66 @@
   return {ok:true,kind:action==="correct"?"corrected":same?"already-remembered":"remembered",verified:true,id:selected,version:ownerMemoryVersion(verified),
     index:verified.vecSummary?"vector-and-keyword":"keyword",...(action==="correct"?{removedId:oldId}:{}),note:"已通过原生存储回读。历史原文不改变；只保留可追溯的主人直接证据。"};
  }
@@ -93,7 +151,7 @@
 + if(!old)return failure("not-found","无此精选主人记忆。");
 + if(old.version!==input.expectedVersion)return failure("version-conflict","记忆已变化，请刷新。");
 + if(input.confirm!==true)return failure("confirmation-required","需要主人确认。");
-+ if(input.action==="entry.forget")return mutateOwnerMemory(handle,namespace,{action:"forget",targetId:row.id,expectedVersion:old.version,reference:old.text},signal);
++ if(input.action==="entry.forget")return forgetOwnerExact(handle,namespace,input,signal);
 + if(input.action!=="entry.update"||typeof input.text!=="string"||input.text.length<3||input.text.length>140||!input.text.trim()||/[\u0000-\u001f]|-----BEGIN .*PRIVATE KEY-----|\bBearer\s+\S{12,}|\bsk-[\w-]{20,}/i.test(input.text))return failure("invalid-text","请输入3–140字符的真实记忆。");
 + if(input.text===old.text)return {ok:true,verified:true,id:old.id,entry:old,kind:"unchanged"};
 + const messageId="ui-"+randomUUID().replaceAll("-","");
@@ -104,21 +162,124 @@
 +}
 --- a/dist/core/storage/repos/traces.js
 +++ b/dist/core/storage/repos/traces.js
-@@ -163,6 +163,31 @@
+@@ -1,3 +1,4 @@
++import {createHash} from "node:crypto";
+ import { buildInClause, buildInsert, buildUpdate } from "../tx.js";
+ import { scanAndTopK, topKCosine } from "../vector.js";
+ import { buildPageClauses, fromBlob, fromJsonText, joinWhere, normalizeShareForStorage, nullable, ownerFieldsFromRaw, ownerParamsFromRow, timeRangeWhere, toBlob, toJsonText, } from "./_helpers.js";
+@@ -36,6 +37,20 @@
+     "agent_text",
+     "tool_calls_json",
+ ];
++// Normalization is for candidate comparison only; stored source and ids stay exact.
++export const ownerMemoryNormalize=value=>String(value??"").normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu,"");
++const fingerprint=value=>createHash("sha256").update(value).digest("hex");
++const sourceIds=row=>[...new Set((row.tags??[]).flatMap(t=>typeof t==="string"&&(t.startsWith("zy:msg:")||t.startsWith("zy:nm:"))?[t.slice(t.startsWith("zy:msg:")?7:6)]:[]).filter(Boolean))];
++function matchesDigest(row,witness){
++ const len=witness.span_length;
++ if(!Number.isInteger(len)||len<=0)return false;
++ for(const text of [row.summary,row.userText,row.agentText,row.reflection]){
++   const clean=ownerMemoryNormalize(text);
++   if(clean.length<len)continue;
++   for(let i=0;i<=clean.length-len;i++)if(fingerprint(clean.slice(i,i+len))===witness.digest)return true;
++ }
++ return false;
++}
+ export function makeTracesRepo(db) {
+     const insert = db.prepare(buildInsert({ table: "traces", columns: COLUMNS }));
+     const upsert = db.prepare(buildInsert({ table: "traces", columns: COLUMNS, onConflict: "replace" }));
+@@ -45,11 +60,72 @@
+     }));
+     const selectById = db.prepare(`SELECT ${COLUMNS.join(", ")} FROM traces WHERE id=@id`);
+     const selectLatestTimestamp = db.prepare(`SELECT ts FROM traces ORDER BY ts DESC, id DESC LIMIT 1`);
++    const witnesses=db.prepare("SELECT * FROM zy_owner_forget WHERE owner_agent_kind=@agent AND owner_profile_id=@profile");
++    const scope=row=>({agent:row.ownerAgentKind,profile:row.ownerProfileId});
++    function matchingWitness(row, witness){
++      const hasOldSource=sourceIds(row).includes(witness.source_id);
++      if(row.id===witness.target_id && (hasOldSource||!witness.relearned_at||!sourceIds(row).length))return true;
++      return hasOldSource&&matchesDigest(row,witness);
++    }
++    const candidateWitnesses=db.prepare(`SELECT * FROM zy_owner_forget WHERE owner_agent_kind=@agent AND owner_profile_id=@profile
++      AND (target_id=@id OR source_id IN (SELECT value FROM json_each(@sources)))`);
++    function isOwnerForgotten(row){
++      if(!row?.ownerAgentKind||!row.ownerProfileId)return false;
++      return candidateWitnesses.all({...scope(row),id:row.id,sources:JSON.stringify(sourceIds(row))}).some(w=>matchingWitness(row,w));
++    }
++    function forgetTombstones(){
++      return db.prepare("SELECT * FROM zy_owner_forget ORDER BY created_at,target_id,source_id").all();
++    }
++    const writeWitness=db.prepare(`INSERT INTO zy_owner_forget
++      (owner_agent_kind,owner_profile_id,target_id,source_id,digest,span_length,created_at,relearned_at)
++      VALUES(@owner_agent_kind,@owner_profile_id,@target_id,@source_id,@digest,@span_length,@created_at,@relearned_at)
++      ON CONFLICT(owner_agent_kind,owner_profile_id,target_id,source_id,digest)
++      DO UPDATE SET relearned_at=MAX(relearned_at,excluded.relearned_at)`);
++    function relatedForgotten(owner, subset){
++      const ids=[];
++      const query=db.prepare(`SELECT id,episode_id,owner_agent_kind,owner_profile_id,tags_json,summary,user_text,agent_text,reflection FROM traces
++        WHERE owner_agent_kind=@agent AND owner_profile_id=@profile AND (share_scope IS NULL OR share_scope!='hub')`);
++      const all=subset??witnesses.all(scope(owner));
++      for(const raw of query.iterate(scope(owner))){
++        const row={id:raw.id,ownerAgentKind:raw.owner_agent_kind,ownerProfileId:raw.owner_profile_id,
++          tags:JSON.parse(raw.tags_json??"[]"),summary:raw.summary,userText:raw.user_text,agentText:raw.agent_text,reflection:raw.reflection};
++        if(all.some(w=>matchingWitness(row,w)))ids.push({id:raw.id,episodeId:raw.episode_id});
++      }
++      return ids;
++    }
+     return {
++        isOwnerForgotten,
++        isOwnerForgottenBy:(row,list)=>list.some(w=>w.owner_agent_kind===row.ownerAgentKind&&w.owner_profile_id===row.ownerProfileId&&matchingWitness(row,w)),
++        forgetTombstones,
++        relatedForgotten,
++        recordOwnerForget(row){
++            const source=sourceIds(row),text=ownerMemoryNormalize(row.summary||row.userText);
++            if(!source.length||!text.length)throw Error("missing owner forget source");
++            const local=source.map(sourceId=>({owner_agent_kind:row.ownerAgentKind,owner_profile_id:row.ownerProfileId,
++              target_id:row.id,source_id:sourceId,digest:fingerprint(text),span_length:text.length,created_at:Date.now(),relearned_at:0}));
++            for(const w of local)writeWitness.run(w);
++            const related=relatedForgotten(row,local);
++            // Preserve precise derived IDs too, even when a future import is
++            // stripped of its old provenance tags.
++            for(const old of related)if(old.id!==row.id)for(const w of local)writeWitness.run({...w,target_id:old.id});
++            return related;
++        },
++        // Only the real owner remember/correct path calls this, not capture/import.
++        authorizeOwnerRelearn(row){
++            const sources=sourceIds(row);
++            if(!sources.length)return;
++            const old=witnesses.all(scope(row)).filter(w=>w.target_id===row.id);
++            if(!old.length||old.some(w=>sources.includes(w.source_id)))return;
++            db.prepare("UPDATE zy_owner_forget SET relearned_at=@now WHERE owner_agent_kind=@agent AND owner_profile_id=@profile AND target_id=@id")
++              .run({...scope(row),id:row.id,now:Date.now()});
++        },
++        mergeOwnerForgetWitness(row){writeWitness.run(row);},
+         insert(row) {
++            if(isOwnerForgotten(row))throw Error("forgotten owner memory source");
+             insert.run(rowToParams(row));
+         },
+         upsert(row) {
++            if(isOwnerForgotten(row))throw Error("forgotten owner memory source");
+             upsert.run(rowToParams(row));
+         },
+         updateScore(id, scores) {
+@@ -163,6 +239,35 @@
                      existing.add(r.id);
              }
              return dedup.filter((id) => existing.has(id));
 +        },
 +        ownerMemoryReferenceMatches({ownerAgentKind,ownerProfileId,reference,durable}){
-+            const sql=`SELECT id FROM traces WHERE owner_agent_kind=@agent AND owner_profile_id=@profile
++            const ref=ownerMemoryNormalize(reference),matches=[];
++            if(!ref)return matches;
++            const sql=`SELECT id,summary,user_text FROM traces WHERE owner_agent_kind=@agent AND owner_profile_id=@profile
 +              AND (share_scope IS NULL OR share_scope != 'hub')
 +              AND EXISTS(SELECT 1 FROM json_each(tags_json) WHERE value='zy:src:owner')
 +              AND EXISTS(SELECT 1 FROM json_each(tags_json) WHERE value IN ('zy:surface:chat','zy:surface:owner-ui'))
 +              AND EXISTS(SELECT 1 FROM json_each(tags_json) WHERE value LIKE 'zy:msg:%')
-+              AND (EXISTS(SELECT 1 FROM json_each(tags_json) WHERE value='zy:scope:durable'))=@durable
-+              AND (instr(COALESCE(summary,''),@reference)>0 OR instr(COALESCE(user_text,''),@reference)>0)
-+              LIMIT 2`;
-+            return db.prepare(sql).all({agent:ownerAgentKind,profile:ownerProfileId,reference,durable:durable?1:0}).map(r=>r.id);
++              AND (EXISTS(SELECT 1 FROM json_each(tags_json) WHERE value='zy:scope:durable'))=@durable`;
++            for(const r of db.prepare(sql).iterate({agent:ownerAgentKind,profile:ownerProfileId,durable:durable?1:0})){
++              if([r.summary,r.user_text].some(v=>ownerMemoryNormalize(v).includes(ref)))matches.push(r.id);
++              if(matches.length>=2)break;
++            }
++            return matches;
 +        },
 +        listOwnerSelected({ownerAgentKind,ownerProfileId,cursor,limit=100}){
 +            const params={agent:ownerAgentKind,profile:ownerProfileId,limit};
@@ -143,15 +304,43 @@
   *     minimal `{ agent, home?, config? }` input. Used by adapters.
   */
 -import { mutateOwnerMemory as mutateNativeOwnerMemory } from "./owner-memory.js";
-+import { mutateOwnerMemory as mutateNativeOwnerMemory,listOwnerSelected,ownerSelectedEvidence,editOwnerSelected,ownerForgetEvidence } from "./owner-memory.js";
++import { mutateOwnerMemory as mutateNativeOwnerMemory,listOwnerSelected,ownerSelectedEvidence,editOwnerSelected,ownerForgetEvidence,forgetOwnerExact } from "./owner-memory.js";
  import { importMemoryBundle } from "./bundle-import.js";
  import { randomUUID } from "node:crypto";
  import { MemosError } from "../../agent-contract/errors.js";
-@@ -4110,6 +4110,11 @@
+@@ -2693,6 +2693,8 @@
+         const existing = handle.repos.traces.getById(id);
+         if (!existing || !ownedByCurrent(existing))
+             return { deleted: false };
++        if(existing.tags?.includes("zy:src:owner")&&existing.tags?.some(t=>t==="zy:surface:chat"||t==="zy:surface:owner-ui"))
++            throw new MemosError("invalid_argument","owner memory deletion requires precise forgetOwnerExact confirmation");
+         const wasHubShared = existing.share?.scope === "hub";
+         handle.db.tx(() => {
+             handle.repos.episodes.removeTraceIds(existing.episodeId, [id]);
+@@ -2712,6 +2714,8 @@
+             const existing = handle.repos.traces.getById(id);
+             if (!existing || !ownedByCurrent(existing))
+                 continue;
++            if(existing.tags?.includes("zy:src:owner")&&existing.tags?.some(t=>t==="zy:surface:chat"||t==="zy:surface:owner-ui"))
++                continue; // Never bypass owner confirmation through a bulk deletion.
+             const wasHubShared = existing.share?.scope === "hub";
+             handle.db.tx(() => {
+                 handle.repos.episodes.removeTraceIds(existing.episodeId, [id]);
+@@ -3582,6 +3586,7 @@
+             version: 1,
+             exportedAt: Date.now(),
+             traces,
++            ownerForgetTombstones:handle.repos.traces.forgetTombstones().filter(w=>w.owner_agent_kind===activeNamespace.agentKind&&w.owner_profile_id===activeNamespace.profileId),
+             policies,
+             worldModels,
+             skills,
+@@ -4110,6 +4115,13 @@
          getTrace,
          updateTrace,
          mutateOwnerMemory:(namespace,input,signal)=>{ensureLive();return mutateNativeOwnerMemory(handle,namespace,input,signal);},
 +        listOwnerSelected:(namespace,input)=>{ensureLive();return listOwnerSelected(handle,namespace,input);},
++        ownerForgetTombstones:(namespace)=>{ensureLive();return handle.repos.traces.forgetTombstones().filter(w=>w.owner_agent_kind===namespace.agentKind&&w.owner_profile_id===namespace.profileId);},
++        forgetOwnerExact:(namespace,input,signal)=>{ensureLive();return forgetOwnerExact(handle,namespace,input,signal);},
 +        ownerForgetEvidence:(namespace,input)=>{ensureLive();return ownerForgetEvidence(handle,namespace,input);},
 +        ownerSelectedEvidence:(namespace,id,version)=>{ensureLive();return ownerSelectedEvidence(handle,namespace,id,version);},
 +        editOwnerSelected:(namespace,input,signal)=>{ensureLive();return editOwnerSelected(handle,namespace,input,signal);},
@@ -170,7 +359,7 @@
  import { registerDeepSeekHarnessTools } from "./tools.js";
  import { memosMessageSource } from "./message-source.js";
  export const name = DEEPSEEK_HARNESS_PLUGIN;
-@@ -214,6 +214,16 @@
+@@ -214,6 +214,18 @@
              initLogging: false,
          });
          await core.init();
@@ -179,6 +368,8 @@
 +        const forgetApproval=createForgetApproval(ctx,core);
 +        ctx.provide("zyCuratedMemory",Object.freeze({
 +            confirmForget:input=>forgetApproval.confirm(input),
++            forgetExact:(input,signal)=>core.forgetOwnerExact(curatedNamespace,input,signal),
++            forgetTombstones:()=>core.ownerForgetTombstones(curatedNamespace),
 +            list:input=>core.listOwnerSelected(curatedNamespace,input),
 +            evidence:(id,version)=>core.ownerSelectedEvidence(curatedNamespace,id,version),
 +            edit:(input,signal)=>core.editOwnerSelected(curatedNamespace,input,signal),
@@ -187,7 +378,7 @@
          if (config.viewerEnabled) {
              const viewerHost = memoryConfig.viewer.bindHost;
              const startViewer = () => startHttpServer({
-@@ -340,7 +350,7 @@
+@@ -340,7 +352,7 @@
              });
          }));
          if (config.toolsEnabled) {
@@ -236,9 +427,10 @@
  - state "resolved" or "declined" ONLY when the owner's current words establish that a previously relevant need is resolved or they don't want help; if no exact link can be established, leave relatedSourceId empty. An owner's new explicit decision wins.
 --- a/dist/adapters/deepseek-harness/owner-memory.js
 +++ b/dist/adapters/deepseek-harness/owner-memory.js
-@@ -1,8 +1,8 @@
+@@ -1,8 +1,9 @@
  import {defineTool} from "@deepseek-ai/dsh-tools";
 +import {classifyNativeTurn} from "./provenance.js";
++import {ownerMemoryNormalize} from "../../core/storage/repos/traces.js";
  const fail=(kind,text)=>({text,ok:false,kind});
  const secret=/密码|密钥|令牌|身份证号|银行卡号|private key|api.?key|\bsk-[\w-]{12,}|\bBearer\s+\S{8,}/iu;
 -const correction=/(更正|改成|改为|纠正|更新|现在是|以后.*(?:是|用)|不再.*(?:是|用)|不是.{0,50}是|correct|change|replace|update)/iu;
@@ -247,7 +439,7 @@
  // Only a current accepted owner statement is eligible. A tool result,
  // external page, worker brief or past model-generated quote cannot qualify.
  export function validateOwnerMemoryArgs(state,args){
-@@ -14,37 +14,132 @@
+@@ -14,37 +15,133 @@
   const quote=typeof args.quote==="string"?args.quote.trim():"";
   const instruction=typeof args.instruction==="string"?args.instruction.trim():"";
   const whole=state.userText;
@@ -280,7 +472,7 @@
 + if(prepared.action==="remember")return prepared;
 + const evidenceText=prepared.source.userText;
 + let quoteSource=prepared.action==="forget"?null:evidenceText.includes(prepared.quote)?prepared.source:null;
-+ let objectKnown=evidenceText.includes(prepared.reference);
++ let objectKnown=ownerMemoryNormalize(evidenceText).includes(ownerMemoryNormalize(prepared.reference));
 + if(!objectKnown||(prepared.action==="correct"&&!quoteSource)){
 +   const session=exec.agent?.session;
 +   if(!session||session.id!==prepared.source.sessionId||session.header?.agentPreset!=="dsh-go-companion")
@@ -291,7 +483,7 @@
 +   for(const part of prior.provenance?.ownerParts??[]){
 +     const text=prior.userText.slice(part.start,part.start+part.length);
 +     if(external.test(text)||secret.test(text))continue;
-+     if(text.includes(prepared.reference))objectKnown=true;
++     if(ownerMemoryNormalize(text).includes(ownerMemoryNormalize(prepared.reference)))objectKnown=true;
 +     if(prepared.action==="correct"&&!quoteSource&&text.includes(prepared.quote))
 +       quoteSource={sessionId:session.id,messageId:part.messageId,userText:text,turn:prepared.source.turn};
 +   }
@@ -385,9 +577,86 @@
 +      if(prepared.action!=="remember"){
 +        const evidence=core.ownerForgetEvidence(state.namespace,prepared);
 +        if(!evidence.ok)return fail(evidence.kind,evidence.message);
++        prepared={...prepared,reference:evidence.exactReference};
 +        bridge.noteOwnerMemoryManaged(state,"pending-change");
 +      }
 +      const result=prepared.action==="forget"?await forgetApproval.ask(state,prepared,exec):await core.mutateOwnerMemory(state.namespace,prepared,exec.signal);
        if(result.ok&&result.verified)bridge.noteOwnerMemoryManaged(state,prepared.action);
        return {text:result.ok?"原生记忆操作已回读":"记忆操作未确认",...result};
      }catch{return fail("unavailable","原生记忆操作未确认，请先回读，不重复修改。");}
+--- a/dist/core/capture/capture.js
++++ b/dist/core/capture/capture.js
+@@ -650,6 +650,7 @@
+                 .listDedupRowsForEpisode(input.episode.id)
+                 .map(traceIdentitySignature));
+         const uniqueRows = rows.filter((row) => {
++            if(deps.tracesRepo.isOwnerForgotten(row))return false;
+             const signature = traceIdentitySignature(row);
+             if (seenSignatures.has(signature))
+                 return false;
+--- a/dist/core/pipeline/bundle-import.js
++++ b/dist/core/pipeline/bundle-import.js
+@@ -254,6 +254,26 @@
+         profileId: options.targetProfileId ?? namespace.profileId,
+     });
+     const fallback = ownerFromNamespace(options.ownership === "target" ? target : namespace);
++    // Tombstones are native backup metadata, not memory text. Merge first so an
++    // old backup cannot reintroduce erased traces into the active owner scope.
++    const forgotten=bundle.ownerForgetTombstones??[];
++    if(!Array.isArray(forgotten)||forgotten.length>100000||
++       (forgotten.length&&options.ownership==="target"))
++        throw new MemosError("invalid_argument","invalid owner forget backup");
++    for(const w of forgotten){
++        if(!w||w.owner_agent_kind!==fallback.ownerAgentKind||w.owner_profile_id!==fallback.ownerProfileId||
++           typeof w.target_id!=="string"||!w.target_id||w.target_id.length>160||
++           typeof w.source_id!=="string"||!w.source_id||w.source_id.length>160||
++           !/^[a-f0-9]{64}$/.test(w.digest??"")||!Number.isSafeInteger(w.span_length)||w.span_length<1||w.span_length>200000||
++           !Number.isSafeInteger(w.created_at)||w.created_at<=0||!Number.isSafeInteger(w.relearned_at)||w.relearned_at<0)
++           throw new MemosError("invalid_argument","invalid or foreign owner forget witness");
++    }
++    if(!options.dryRun&&forgotten.length)db.tx(()=>{
++       for(const w of forgotten)repos.traces.mergeOwnerForgetWitness(w);
++       for(const row of repos.traces.relatedForgotten(fallback)){
++          repos.episodes.removeTraceIds(row.episodeId,[row.id]);repos.traces.deleteById(row.id);
++       }
++    });
+     const result = {
+         imported: 0,
+         skipped: 0,
+@@ -263,6 +283,7 @@
+         visible: 0,
+         hidden: 0,
+         dryRun: options.dryRun === true,
++        ...(options.dryRun&&forgotten.length?{forgetPreview:"incoming witnesses checked; existing trace removal is only verified on actual import"}:{}),
+         issues: [],
+     };
+     const planned = { sessions: new Map(), episodes: new Map() };
+@@ -311,6 +332,11 @@
+                     }
+                     const owner = ownerFor(raw, fallback, options);
+                     const row = { ...raw, ...owner };
++                    if(kind==="trace"&&(repos.traces.isOwnerForgotten(row)||(options.dryRun&&repos.traces.isOwnerForgottenBy(row,forgotten)))){
++                        result.skipped++;
++                        issue({kind,index,code:"forgotten-owner-source",message:"Owner forgot this exact source; import skipped."});
++                        continue;
++                    }
+                     const conflict = kind === "trace"
+                         ? conflictingParent(row, repos, planned)
+                         : undefined;
+--- /dev/null
++++ b/dist/core/storage/migrations/020-zy-owner-forget.sql
+@@ -0,0 +1,14 @@
++-- Owner-only local memory deletion witnesses; independent of shared hub TTL.
++CREATE TABLE IF NOT EXISTS zy_owner_forget (
++ owner_agent_kind TEXT NOT NULL,
++ owner_profile_id TEXT NOT NULL,
++ target_id TEXT NOT NULL,
++ source_id TEXT NOT NULL,
++ digest TEXT NOT NULL,
++ span_length INTEGER NOT NULL,
++ created_at INTEGER NOT NULL,
++ relearned_at INTEGER NOT NULL DEFAULT 0,
++ PRIMARY KEY(owner_agent_kind,owner_profile_id,target_id,source_id,digest)
++) STRICT;
++CREATE INDEX IF NOT EXISTS idx_zy_owner_forget_source
++ ON zy_owner_forget(owner_agent_kind,owner_profile_id,source_id);
