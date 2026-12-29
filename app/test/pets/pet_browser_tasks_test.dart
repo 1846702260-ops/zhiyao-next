@@ -86,6 +86,7 @@ class Fixture {
   Future<bool> handle(HttpRequest req) async {
     Future<bool> send(Object? body, [int code = 200]) async {
       req.response.statusCode = code;
+      req.response.persistentConnection = false;
       if (body != null) {
         req.response.headers.contentType = ContentType.json;
         req.response.write(jsonEncode(body));
@@ -94,6 +95,31 @@ class Fixture {
       return true;
     }
 
+    if (req.uri.path == '/api/session/list') {
+      final envelope = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+      return send({
+        'type': 'server-response',
+        'rpcId': envelope['rpcId'],
+        'result': {
+          'ok': true,
+          'value': {
+            'items': [
+              {
+                'sessionId': 'native-work',
+                'running': true,
+                'blank': false,
+                'agentAvailable': true,
+                'updatedAt': DateTime.now().millisecondsSinceEpoch,
+                'projections': {
+                  'asOfSeq': 1,
+                  'values': {'title': '合成真实工作', 'agentPreset': 'standard'},
+                },
+              },
+            ],
+          },
+        },
+      });
+    }
     if (req.uri.path == '/dsh-go/v1/browser/preview') {
       previews++;
       final q = req.uri.queryParameters;
@@ -383,13 +409,29 @@ void main() {
       expect(t.widget<TextField>(find.byKey(const ValueKey('manual-browser-url'))).enabled, isFalse);
       await t.tap(find.text('返回'));
       await t.pumpAndSettle();
-      await waitUntil(t, () => find.text('3 个浏览器任务').evaluate().isNotEmpty);
+      final refresh = find.byKey(const ValueKey('pet-hub-refresh'));
+      await waitUntil(
+        t,
+        () =>
+            find.text('3 个浏览器任务').evaluate().isNotEmpty &&
+            t.widget<IconButton>(refresh).onPressed != null &&
+            t.widget<IconButton>(add).onPressed != null,
+        label: 'pending creation readback and action restored',
+      );
       await t.tap(add);
       await t.pumpAndSettle();
       expect(t.widget<TextField>(find.byKey(const ValueKey('manual-browser-url'))).enabled, isFalse);
       await t.tap(submit);
       await t.pump();
-      await waitUntil(t, () => find.text('3 个浏览器任务').evaluate().isNotEmpty);
+      await waitUntil(
+        t,
+        () =>
+            find.text('3 个浏览器任务').evaluate().isNotEmpty &&
+            submit.evaluate().isEmpty &&
+            t.widget<IconButton>(refresh).onPressed != null &&
+            f.detailReads.length == 1,
+        label: 'idempotent creation verified, dialog closed, directory fresh',
+      );
       expect(f.requests.length, 2);
       expect(f.requests[0], f.requests[1]);
       expect(f.requests[0]['mode'], 'mobile');
