@@ -81,11 +81,20 @@ export function viewer(service,cancel){
         b.lease=await b.request('recover',null,q.epoch);
         return {lease:b.lease,state:b.view};
       }
-      if(q.action==='give'&&b.lease&&q.lease===b.lease){
+      if(q.action==='give'&&!b.scope.manual&&b.lease&&q.lease===b.lease){
         revoke();
         const lease=b.lease;b.lease=null;
         await b.request('give',lease,q.epoch);
         return {state:b.view};
+      }
+      if(q.action==='mode'&&!b.viewTimer&&['auto','mobile','desktop'].includes(q.mode)){
+        if(b.view.state==='human'&&(!b.lease||q.lease!==b.lease))throw Error();
+        revoke();
+        const prior=b.lease;
+        b.lease=null;
+        const result=await b.request('mode',{mode:q.mode,lease:prior},q.epoch);
+        b.lease=result.lease??null;
+        return {state:b.view,...(b.lease?{lease:b.lease}:{})};
       }
       if(q.action==='stop'){
         revoke();
@@ -94,7 +103,7 @@ export function viewer(service,cancel){
           return {state:b.view};
         }
         const done=b.end('stopped');
-        await cancel(b.scope.workSessionId);
+        if(!b.scope.manual)await cancel(b.scope.workSessionId);
         await done;
         return {state:b.view,submitted:'unknown'};
       }
@@ -147,5 +156,13 @@ export function viewer(service,cancel){
       });
     });
   }
-  return {handle,upgrade,dispose(){revoke();wss.close();}};
+  async function preview(q){
+    const b=service.get();
+    if(!valid(b,q)||busy)throw Error('stale');
+    if(b.viewTimer||!b.view.previewAvailable||b.view.state==='human')return null;
+    const shot=await b.request('preview',null,q.epoch);
+    if(!valid(b,q)||service.get()!==b||shot&&shot.seq!==b.view.seq)throw Error('stale');
+    return shot;
+  }
+  return {handle,preview,upgrade,dispose(){revoke();wss.close();}};
 }

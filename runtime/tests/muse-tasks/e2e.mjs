@@ -52,14 +52,26 @@ ${process.env.MUSE_MEMOS_DIST && process.env.MUSE_DISPATCH_TEST==='1' ? `    - i
       name: ${join(here,'memory-fixture.mjs')}` : ''}
 `;
 }
-let fixture;
+let fixture,modeClicks=0;
 if(process.env.MUSE_BROWSER_TEST==='1'){
   const {createServer}=await import('node:http');
   fixture=createServer((req,res)=>{
     res.setHeader('content-type','text/html;charset=UTF-8');
-    if(process.env.MUSE_VIEWER_TEST&&req.url==='/')return res.end(`<meta charset="utf-8"><title>星河 · 隔离测试</title>
+    if(process.env.MUSE_B28_FLUTTER&&req.url==='/')
+      return res.end(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>
+      body{background:#eef2f8;color:#123;font:24px sans-serif;margin:12px}
+      .mobile{display:none}@media(max-width:600px){.mobile{display:block}.desktop{display:none}}
+      </style><h1 class="desktop">DESKTOP</h1><h1 class="mobile">MOBILE</h1><h2 id="ticker">FRAME 0</h2>
+      <button onclick="document.body.style.background='pink'">Change</button>
+      <script>let n=0;setInterval(()=>document.querySelector('#ticker').textContent='FRAME '+(++n),700)</script>`);
+    if(process.env.MUSE_B28_BROWSER&&req.url==='/b28-manual')
+      return res.end('<meta name="viewport" content="width=device-width"><h1>Public synthetic manual</h1>');
+    if(process.env.MUSE_B28_BROWSER&&req.url==='/b28-click'){modeClicks++;return res.end('ok');}
+    if(process.env.MUSE_VIEWER_TEST&&req.url==='/')return res.end(`<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>星河 · 隔离测试</title>
       <style>body{font:28px sans-serif;background:#edf2fa;color:#182743;margin:8%}main{background:white;border-radius:30px;padding:6%}input{display:block;font:inherit;border-radius:10px;margin-top:24px}</style>
-      <main>星河 · 隔离测试<h1>查看用量</h1>请接管浏览器并输入测试口令<input autofocus type=password onkeydown="if(event.key==='Enter' && this.value==='abc')location.href='/ready'"></main>`);
+      <main>星河 · 隔离测试<h1>查看用量</h1>请接管浏览器并输入测试口令
+      ${process.env.MUSE_B28_BROWSER?`<button style="position:absolute;left:10px;top:10px;width:100px;height:50px" onclick="fetch('/b28-click');document.querySelector('input').focus()">测试坐标</button>`:''}
+      <input autofocus type=password onkeydown="if(event.key==='Enter' && this.value==='abc')location.href='/ready'"></main>`);
     res.end(`<button onclick="this.outerHTML='用量 37GB，更新于 10:15'">查看用量</button>`);
   });
   await new Promise(ok=>fixture.listen(0,'127.0.0.1',ok));
@@ -347,13 +359,73 @@ try {
           JSON.stringify(e.data).includes('Example Domain')) &&
           !(await import('node:fs/promises').then(fs=>fs.readdir(join(workRoot,'profiles')))).length);
       }
+      if(process.env.MUSE_B28_BROWSER&&!process.env.MUSE_B28_FLUTTER){
+        const root='/dsh-go/v1/browser/tasks',control='/dsh-go/v1/browser/control';
+        const modelEventsBefore=(await events()).length;
+        const before=(await api.get(root)).body;
+        check('B28 empty native task list',before.items.length===0&&before.capacity.max===1);
+        check('B28 unauthenticated tasks refused',!(await fetch(api.base+root)).ok);
+        const input={requestId:'manual-intent-b28',title:'合成手动浏览',url:process.env.ZY_FIXTURE+'/b28-manual',mode:'mobile'};
+        const first=await api.post(root,input);
+        check('B28 manual real browser task',first.status===201&&first.body.source==='manual'&&
+          first.body.browser.state==='waiting_user'&&first.body.browser.mode==='mobile'&&first.body.browser.width===480,first.body.browser?.state);
+        const id=first.body.taskId,command=(action,args={})=>api.post(control,{
+          taskId:id,browserId:first.body.browser.browserId,epoch:first.body.browser.controlEpoch,action,...args});
+        check('B28 same manual intent readback no duplicate',(await api.post(root,input)).body.taskId===id);
+        check('B28 conflict same id',(await api.post(root,{...input,mode:'desktop'})).status===409);
+        check('B28 another manual task while active refused',(await api.post(root,{...input,requestId:'manual-another-b28'})).status===409);
+        const list=(await api.get(root)).body;
+        check('B28 persisted active task + capacity',list.items.length===1&&list.items[0].taskId===id&&list.capacity.active===1);
+        check('B28 detail same live scope',(await api.get(root+'/'+id)).body.browser.browserId===first.body.browser.browserId);
+        const preview='/dsh-go/v1/browser/preview?taskId='+id+'&browserId='+first.body.browser.browserId+'&epoch='+first.body.browser.controlEpoch;
+        const shot=await api.get(preview);
+        check('B28 native real thumbnail',shot.status===200&&shot.body.mime==='image/jpeg'&&
+          Buffer.from(shot.body.data,'base64').readUInt16BE(0)===0xffd8&&Math.max(shot.body.previewWidth,shot.body.previewHeight)<=320);
+        check('B28 preview rate limited',(await api.get(preview)).status===204);
+        check('B28 guest preview denied',!(await fetch(api.base+preview)).ok);
+        const take=await command('take');
+        check('B28 manual owner control',take.status===200&&take.body.state.state==='human');
+        const mode=await command('mode',{mode:'desktop',epoch:take.body.state.controlEpoch,lease:take.body.lease});
+        check('B28 native control mode same task and renewed lease',mode.status===200&&mode.body.state.taskId===id&&
+          mode.body.state.mode==='desktop'&&mode.body.state.width===1024&&mode.body.lease!==take.body.lease);
+        check('B28 old lease/epoch cannot control',(await command('ticket',{epoch:mode.body.state.controlEpoch,lease:take.body.lease})).status===409);
+        check('B28 manual cannot give AI control',(await command('give',{epoch:mode.body.state.controlEpoch,lease:mode.body.lease})).status===409);
+        check('B28 safe preview disabled after handoff',(await api.get(preview.replace(/epoch=\d+$/,'epoch='+mode.body.state.controlEpoch))).status===204);
+        const stop=await command('stop',{epoch:mode.body.state.controlEpoch,lease:mode.body.lease});
+        check('B28 explicit stop manual',stop.status===200&&stop.body.state.state==='stopped');
+        check('B28 manual no model native events',(await events()).length===modelEventsBefore);
+        await waitFor(async()=> (await api.get(root+'/'+id)).body.browser.state==='stopped','manual durable stop',3000);
+        await stopHost(host);host=startHost(0);await waitFor(()=>host.url,'B28 actual host restart',25000);
+        cookie=await login(host.url);api=client(host.url,cookie);
+        const restored=(await api.get(root)).body;
+        check('B28 cold persisted manual receipt, no active browser',restored.items.length===1&&restored.items[0].taskId===id&&restored.items[0].browser.state==='stopped'&&restored.capacity.active===0);
+        check('B28 same create after restart only reads old task',(await api.post(root,input)).body.browser.state==='stopped');
+      }
       await say('打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间'+(process.env.MUSE_HOLD_TEST?'，让我看实时画面':''));
       await waitFor(()=>ended(process.env.MUSE_BROWSER_ROUTING?3:1),'dispatch',25000);
       const rows=async()=>{
         try { return JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks; }
         catch (error) { if (error.code==='ENOENT') return []; throw error; }
       };
-      if(process.env.MUSE_BROWSER_STOP){
+      if(process.env.MUSE_B28_FLUTTER){
+        const active=await waitFor(async()=>{
+          const r=(await rows())[0];return r?.browser?.state==='agent'&&r.browser.previewAvailable&&r;
+        },'B28 real public agent page and preview',20000);
+        const hook=spawn(process.env.MUSE_B28_FLUTTER,[],{cwd:join(repoRoot,'app'),
+          env:{...process.env,ZY_B28_TEST_BASE:api.base,ZY_B28_TEST_COOKIE:cookie,ZY_B28_TEST_LAUNCH_URL:host.url,
+            ZY_B28_TEST_TASK_ID:active.taskId,ZY_B28_TEST_BROWSER_ID:active.browser.browserId,
+            ZY_B28_TEST_CHAT_ID:sessionId,ZY_B28_TEST_FIXTURE_URL:process.env.ZY_FIXTURE+'/'},
+          stdio:['ignore','inherit','inherit']});
+        const result=await Promise.race([new Promise(resolve=>hook.once('exit',resolve)),sleep(180000).then(()=>{hook.kill('SIGTERM');return -1;})]);
+        check('B28 real native Flutter hook',result===0);
+        const current=(await api.get('/dsh-go/v1/browser/tasks/'+active.taskId)).body;
+        if(['agent','human','waiting_user'].includes(current.browser.state)){
+          const stopped=await api.post('/dsh-go/v1/browser/control',{action:'stop',taskId:active.taskId,
+            browserId:active.browser.browserId,epoch:current.browser.controlEpoch});
+          check('B28 fixture cleanup stops remaining browser',stopped.status===200);
+        }
+        check('B28 real hook browser scope remains exact',(await rows()).filter(r=>r.taskId===active.taskId).length===1);
+      }else if(process.env.MUSE_BROWSER_STOP){
         const {stopExercise}=await import('../../browser/exercise.mjs');
         await stopExercise({api,cookie,rows,check,waitFor});
       }else{
@@ -364,7 +436,7 @@ try {
             await tlsClient({host,workRoot,sessionId,repoRoot});
           }
           const {exercise}=await import('../../browser/exercise.mjs');
-          await exercise({api,cookie,rows,check,waitFor,workRoot});
+          await exercise({api,cookie,rows,check,waitFor,workRoot,modeClicks:()=>modeClicks});
         }
         await waitFor(async()=> (await rows())[0]?.review==='delivered','browser receipt',40000);
         if(process.env.MUSE_HOLD_TEST){

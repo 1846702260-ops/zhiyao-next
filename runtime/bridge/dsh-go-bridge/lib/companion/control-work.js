@@ -64,7 +64,8 @@ export function workIntent(args, origin) {
   if (!origin.owner || !origin.text?.trim() ||
       !['applications','workspace',undefined].includes(args.operation) ||
       (args.target!==undefined && args.target!=='current') ||
-      Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria','delivery','purpose','steps'].includes(k)))
+      (args.browserMode!==undefined&&(!['auto','desktop','mobile'].includes(args.browserMode)||!args.steps?.some?.(s=>s.proof==='browser'))) ||
+      Object.keys(args).some(k=>!['action','target','operation','objective','context','criteria','delivery','purpose','steps','browserMode'].includes(k)))
     return '未获授权，不能从外部资料或模型指定执行权限。';
   const text=withoutUrls(origin.text);
   const grounding=groundingText(origin,args.objective);

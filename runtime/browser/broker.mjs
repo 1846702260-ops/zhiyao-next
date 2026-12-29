@@ -1,6 +1,6 @@
 import {publicTarget} from './network.mjs';
 import {fork} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {EventEmitter,once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {isAbsolute} from 'node:path';
@@ -25,7 +25,7 @@ export class Broker extends EventEmitter{
     super();
     const {taskId,chat,work,plan}=row;
     const {hostId,ownerId,profileId}=config;
-    this.scope={taskId,chatSessionId:chat.sessionId,workSessionId:work.sessionId,hostId,ownerId,profileId,
+    this.scope={taskId,chatSessionId:chat?.sessionId??null,workSessionId:work?.sessionId??null,hostId,ownerId,profileId,manual:row.manualBrowser===true,requestedMode:plan.browserMode??'auto',
       browserId:plan.browserId,urls:plan.urls,origin:new URL(plan.urls[0]).origin};
     this.view={...row.browser};
     this.publish=publish;
@@ -87,6 +87,12 @@ export class Broker extends EventEmitter{
       await this.wait(signal);
       if(this.uncertain&&!['snapshot','tabs','wait'].includes(args.action))throw Error('action_unknown');
       if(epoch!==this.view.controlEpoch)return this.request('act',{action:'snapshot'});
+      if(args.action==='mode'){
+        // This is a display-only operation, not a navigation or action retry.
+        const switched=await this.request('mode',{mode:args.mode,agent:true},epoch);
+        if(signal.aborted||switched.state.controlEpoch!==this.view.controlEpoch)throw Error('stopped');
+        return this.request('act',{action:'snapshot'});
+      }
       const value=await this.request('act',args,epoch).catch(()=>({status:'unknown'}));
       if(this.view.state!=='agent'||epoch!==this.view.controlEpoch){
         await this.wait(signal);
@@ -102,7 +108,7 @@ export class Broker extends EventEmitter{
     if(ended(this.view.state))return;
     clearTimeout(this.timeout);
     clearTimeout(this.viewTimer);
-    this.update({...this.view,state,controlEpoch:this.view.controlEpoch+1,seq:this.view.seq+1,updatedAt:Date.now()});
+    this.update({...this.view,state,previewAvailable:false,shareUrl:null,shareableUrl:null,controlEpoch:this.view.controlEpoch+1,seq:this.view.seq+1,updatedAt:Date.now()});
     try{await this.request('stop',state);}catch{}finally{if(this.child?.connected)this.child.disconnect();}
   }
 }
@@ -132,6 +138,8 @@ export function manager(config){
   let ownerPolicyInitialized=false;
   return {
     get enabled(){return policy.mode!=='off';},
+    scopeId:createHash('sha256').update(JSON.stringify([config.hostId,config.ownerId,config.profileId])).digest('hex'),
+    capacity(){return {active:active&&!ended(active.view.state)&&!active.viewTimer?1:0,max:1};},
     get revision(){return policy.revision;},
     setPolicy(next){
       // The first authenticated owner snapshot can be revision zero. It must
@@ -157,7 +165,7 @@ export function manager(config){
       return true;
     },
     async open(row,publish){
-      if(active?.viewTimer || ended(active?.view.state))await this.close(active.scope.taskId,'completed');
+      if(active&&(active.viewTimer || ended(active.view.state)))await this.close(active.scope.taskId,'completed');
       if((row.plan.browserRevision??0)!==policy.revision || active||!this.supports(row.plan.urls))throw Error('browser_busy_or_denied');
       active=new Broker({...config,publicRead:!config.fixture&&policy.mode==='public'},row,publish);
       try{await active.start();return active;}
