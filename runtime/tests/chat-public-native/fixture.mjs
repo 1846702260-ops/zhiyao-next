@@ -27,6 +27,7 @@ export function apply(ctx,config){
    if(['cn.bing.com','www.bing.com'].includes(url.hostname)){
      const q=url.searchParams.get('q')??'';log('search',q);
      if(q.includes('EmptyFixture'))return new Response('<rss><channel></channel></rss>',{status:200});
+     if(/2027/.test(q))return new Response('<rss><channel><item><title>2027年春节日期 Chinese New Year 2027</title><link>https://example.com/orbit</link><description>2027年春节 日期 Chinese New Year 2027 calendar synthetic fixture</description></item></channel></rss>',{status:200});
      return new Response('<rss><channel><item><title>Orbit Fixture Observatory</title><link>https://example.com/orbit</link><description>Orbit Fixture Observatory reference</description></item><item><title>Orbit Fixture Instrument</title><link>https://example.org/orbit</link><description>Orbit Fixture Instrument reference</description></item></channel></rss>',{status:200});
    }
    if(url.hostname==='127.0.0.1'||url.hostname==='localhost')return originalFetch(input,opts);

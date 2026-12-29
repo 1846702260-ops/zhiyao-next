@@ -3,6 +3,8 @@
 // costClass / version. The model uses it to choose direct answer, authorized lookup, native
 // Work, or report an honest gap. No full tool schema dump; detail is read on demand.
 import { createHash } from 'node:crypto';
+import {publicWebDeclined} from './control-web.js';
+import {containsPrivateReference} from './public-web-policy.js';
 
 const CATALOG_SCHEMA = 'chat-control-catalog/v1';
 
@@ -27,6 +29,13 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
   const standardWorkRoute = hasRoute('standardWork');
   const browserRoute = Boolean(routes?.browser && routes.browser.enabled!==false);
   const taskRoute = hasRoute('progress') || hasRoute('research') || hasRoute('standardWork');
+  const publicDeclined=Boolean(origin&&publicWebDeclined(origin.authText??origin.text));
+  const publicScoped=Boolean(origin?.owner===true&&!publicDeclined);
+  const needsPublicPurpose=Boolean(origin?.privateWebRead||origin?.ledger?.some(x=>x.visibility==='local-read'||x.visibility==='private-memory')||containsPrivateReference(origin?.text));
+  const searchRoute=Boolean(budget?.available!==false&&typeof budget?.search==='function'&&['bing-rss','searxng'].includes(budget.searchProvider));
+  const webScope={ownerSessionRequired:true,ownerPurposeRequired:needsPublicPurpose,
+    canonicalSourceOnly:true,privateDataExport:false,queryRewriteSupported:true,
+    note:'目录说明实际路由与当前主人范围，不保证外部来源能访问。明显改写、先私有工具或另选公开来源时提供主人本轮公开目的片段 purpose；凭据、私有数据、私网、撤回/拒绝仍受保护。'};
   const caps = [
     entry('direct-answer', '闲聊、常识与已有上下文可直接回答；不调用工具、不产生模型外费用', 'direct', { costClass: 'free' }),
     entry('clock', '当前宿主本地日期时间', 'direct', { costClass: 'free' }),
@@ -36,13 +45,15 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
       available: Boolean(web), reason: 'web-unavailable', grantState: 'native-approved-http', costClass: 'free',
       state: 'native-approval',
     }),
-    entry('search', '公开网页搜索（仅公开关键词，不含隐私/凭据，受频率保护）', 'direct', {
-      available: Boolean(budget?.search), reason: 'search-not-authorized', grantState: 'host-budget-authorized',
-      costClass: 'unknown', provider: budget?.searchProvider ?? null, state: 'budget-gated',
+    entry('search', '公开网页搜索（自主组织公开关键词；不外发私人数据；频率受控）', 'direct', {
+      available: searchRoute&&publicScoped, reason: !publicScoped?(publicDeclined?'user-declined':'owner-origin-required'):'search-not-authorized',
+      grantState: 'host-budget-and-owner-scope', costClass: 'free', provider: budget?.searchProvider ?? null,
+      state: needsPublicPurpose?'owner-purpose-required':'owner-scope-and-budget', scopeRules:webScope
     }),
-    entry('read', '读取公开网页正文（主人提供或搜索结果链接；pinned HTTP，拦截内网地址）', 'direct', {
-      available: Boolean(httpProvider), reason: 'http-provider-unavailable', grantState: 'pinned-http', costClass: 'unknown',
-      provider: httpProvider, state: 'native-approval',
+    entry('read', '读取公开网页正文（主人指明、真实检索所得或当前公开目的下的合法公开地址；pinned HTTP）', 'direct', {
+      available: Boolean(httpProvider)&&publicScoped, reason: !publicScoped?(publicDeclined?'user-declined':'owner-origin-required'):'http-provider-unavailable',
+      grantState: 'pinned-http-and-owner-scope', costClass: 'free',
+      provider: httpProvider, state: needsPublicPurpose?'owner-purpose-required':'owner-scope', scopeRules:webScope
     }),
     entry('applications', '当前宿主可见进程名（仅本机，不外发）', 'direct', {
       available: process.platform === 'linux', reason: 'no-procfs', costClass: 'free',

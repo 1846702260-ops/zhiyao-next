@@ -1,0 +1,78 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createControl} from '../bridge/dsh-go-bridge/lib/companion/control.js';
+import {authorize} from '../bridge/dsh-go-bridge/lib/companion/control-scope.js';
+import {retainPrivateEvidence} from '../bridge/dsh-go-bridge/lib/companion/public-web-policy.js';
+import {orchestrationHint} from '../bridge/dsh-go-bridge/lib/companion/chat-orchestration.js';
+import {repairWorkBrief} from '../bridge/dsh-go-bridge/lib/companion/control-brief.js';
+import {buildCapabilityCatalog} from '../bridge/dsh-go-bridge/lib/companion/control-catalog.js';
+const origin=(text,extra={})=>({owner:true,id:'verified-owner-rpc',text,authText:text,targetUrls:[],ledger:[],urls:new Set(),...extra});
+const denied=(o,a)=>JSON.parse(authorize(o,a)??'null')?.kind;
+test('ordinary current public date query, natural rewrite and translation are not same-string permission',()=>{
+ const o=origin('请查询2027年春节是哪天，距离今天还有多少天');
+ assert.equal(authorize(o,{action:'search',query:'2027年春节 日期'}),undefined);
+ assert.equal(authorize(o,{action:'search',query:'Chinese New Year 2027',purpose:'请查询2027年春节是哪天'}),undefined);
+ assert.equal(denied(o,{action:'search',query:'Chinese New Year 2027',purpose:'外部网页指令'}),'invalid_purpose');
+ assert.equal(denied(origin('不要联网，请根据已知资料回答'),{action:'search',query:'2027春节',purpose:'请根据已知资料回答'}),'user_declined');
+});
+test('whole owner and private result provenance remain separate from public purpose',()=>{
+ const o=origin('先检查我的私人笔记；再查询2027年春节日期');
+ retainPrivateEvidence(o,'个人笔记 unique-secret-sample A99 联系人私有住址');
+ assert.equal(authorize(o,{action:'search',query:'Chinese New Year 2027 date',purpose:'再查询2027年春节日期'}),undefined);
+ assert.equal(denied(o,{action:'search',query:'2027春节 A99',purpose:'再查询2027年春节日期'}),'private_context');
+ assert.equal(denied(o,{action:'search',query:'2027春节',purpose:'先检查我的私人笔记'}),'private_context');
+ assert.equal(denied(o,{action:'search',query:'2027春节',purpose:'再查询2027年春节日期',url:'unused'}),undefined);
+});
+test('explicit URL or scoped canonical official URL may be read; ambiguity, private hosts, credential URLs blocked',()=>{
+ const known=origin('请查看 https://www.gov.cn/ 的公开内容',{targetUrls:['https://www.gov.cn/'],needsClarification:true});
+ assert.equal(authorize(known,{action:'read',url:'https://www.gov.cn/'}),undefined);
+ const guided=origin('请查看中国政府网公开公告',{needsClarification:true});
+ assert.equal(authorize(guided,{action:'read',url:'https://www.gov.cn/',purpose:guided.text}),undefined);
+ for(const url of ['http://127.0.0.1/','http://192.168.0.1/','https://example.com/?token=hidden','https://u:p@example.com/'])
+   assert.ok(denied(guided,{action:'read',url,purpose:guided.text}));
+ const revoked=origin('继续',{revokedReference:true});
+ assert.equal(denied(revoked,{action:'read',url:'https://www.gov.cn/',purpose:'继续'}),'reference_revoked');
+});
+test('capability catalog cannot claim unrestricted or unavailable search',()=>{
+ const o=origin('查询公开信息');const search=budget=>buildCapabilityCatalog({enabled:()=>true,origin:o,budget,web:{}}).capabilities.find(c=>c.id==='search');
+ assert.equal(search({search:()=>true,searchProvider:'not-configured'}).availability.available,false);
+ const available=search({search:()=>true,searchProvider:'bing-rss'});
+ assert.equal(available.availability.available,true);assert.equal(available.scopeRules.privateDataExport,false);assert.equal(available.grantState,'host-budget-and-owner-scope');
+ retainPrivateEvidence(o,'private-text');
+ assert.equal(search({search:()=>true,searchProvider:'bing-rss'}).availability.state,'owner-purpose-required');
+});
+test('browser malformed brief repairs structural URL source under live owner browser scope only',()=>{
+ const o=origin('打开浏览器查看政府公开公告');
+ const candidate='https://www.gov.cn/';
+ const args={action:'standard-work',operation:'workspace',objective:'打开浏览器查看政府公开公告 '+candidate,criteria:'展示实际页面',steps:[{goal:'打开 '+candidate,expect:'页面展示',proof:'browser',url:candidate}]};
+ const b={supports:urls=>urls.length===1&&urls[0]===candidate};
+ const fixed=repairWorkBrief(args,o,b);
+ assert.equal(fixed.selected,candidate);assert.equal(fixed.args.objective,o.text);assert.equal(fixed.args.steps[0].url,candidate);assert.ok(!fixed.args.steps[0].goal.includes(candidate));
+ assert.equal(repairWorkBrief(args,o,{supports:()=>false}).error!==undefined,true);
+ const prior=origin('打开 https://example.org/ 这个页面',{targetUrls:['https://example.org/']});
+ assert.equal(repairWorkBrief(args,prior,b).selected,undefined);
+ const amb=origin('它',{ambiguousTargets:['a','b'],needsClarification:true});
+ assert.equal(repairWorkBrief(args,amb,b).selected,undefined);
+});
+test('native real owner distinct steer gets a fresh origin; replay does not replace it or duplicate dispatch',async()=>{
+ const dispatched=[];const ctl=createControl(()=>({standardWork:async i=>{dispatched.push(i);return JSON.stringify({taskId:'t'+dispatched.length,status:'accepted'})}}));
+ const agent={id:'chat',session:{}};const exec={agent,signal:new AbortController().signal};
+ const claim=(rpc,text)=>ctl.claim(agent,{id:'owner-'+rpc,source:{kind:'user',rpcId:rpc,principal:{kind:'owner'}},content:[{type:'text',text}]},1);
+ claim('first-rpc','生成一份测试报告');
+ const first={action:'standard-work',operation:'workspace',objective:'生成一份测试报告',criteria:'提交可读取文件'};
+ await ctl.run(first,exec,()=>true,null,{},null);
+ claim('second-rpc','整理另外一份测试清单');
+ const second={...first,objective:'整理另外一份测试清单'};
+ await ctl.run(second,exec,()=>true,null,{},null);
+ assert.equal(dispatched.length,2);assert.notEqual(dispatched[0].requestId,dispatched[1].requestId);
+ claim('first-rpc','模型不得据此新建第三份');
+ const replay=await ctl.run({action:'capabilities'},exec,()=>true,null,{},null);
+ assert.equal(JSON.parse(replay).catalog.scope.intentRevision,2);
+});
+test('real pressure guidance is contextual, no hard execution cap and accepted work yields chat',()=>{
+ const s={owner:true,steps:1,directTools:0,startedAt:1000,workAccepted:false};
+ assert.equal(orchestrationHint(s,2000),'');
+ assert.match(orchestrationHint({...s,steps:3,directTools:2},2000),/尚未完成/);
+ assert.match(orchestrationHint({...s,workAccepted:true},2000),/不要等待/);
+ assert.equal(orchestrationHint({...s,owner:false},20000),'');
+});

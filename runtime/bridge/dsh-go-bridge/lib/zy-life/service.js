@@ -402,6 +402,48 @@ function modelQuota(schedule, ledger) {
   return { approved, additions, limit, consumed, reserved, remaining: Math.max(0, limit - consumed - reserved) };
 }
 
+// A projection, not a new scheduler or a permission grant. Compute from the
+// exact same durable state, model inspection and budget as runGoalAutonomyInner.
+export function goalFollowupView(goal, schedule, inspection, plannerAvailable, nowMs = Date.now()) {
+  const autonomy = normalizeGoalAutonomy(goal);
+  const globalEnabled = schedule.goals?.enabled === true;
+  const enabled = autonomy?.enabled === true;
+  const masterEnabled = schedule.enabled === true && schedule.mode !== 'off' && !schedule.emergencyStopped;
+  const budgetRemaining = Math.max(0, Math.floor(modelQuota(schedule,
+    normalizeLedger(schedule.runsToday, localParts(nowMs).date)).remaining));
+  const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
+  const base = { enabled, globalEnabled, nextEvaluateAt: date(autonomy?.nextEvaluateAt),
+    nextSchedulerAt: masterEnabled && globalEnabled ? date(schedule.nextRunAt) : null,
+    budgetRemaining,
+    modelCostClass: ['free','paid','unknown'].includes(inspection?.costClass) ? inspection.costClass : null };
+  const view = (state, reason = null) => ({ ...base, state, reason });
+  if (goal.phase === 'completed' || autonomy?.state === 'completed') return view('completed');
+  if (goal.phase !== 'active' || autonomy?.state === 'paused') return view('paused', autonomy?.blockedReason ?? 'owner-paused');
+  if (!autonomy) return view('manual','goal-autonomy-not-enabled');
+  if (!enabled || ['disabled','revoked'].includes(autonomy.state)) return view('disabled',autonomy.blockedReason ?? 'goal-autonomy-not-enabled');
+  // An already admitted step may still finish even when future planning is
+  // disabled. This status is only used for a real durable native step.
+  if (autonomyHasActiveStep(autonomy)) return view('executing','goal-step-waiting');
+  if (schedule.emergencyStopped) return view('blocked','emergency-stopped');
+  if (!masterEnabled) return view('disabled','schedule-disabled');
+  if (!globalEnabled) return view('disabled','goals-disabled');
+  if (!plannerAvailable) return view('blocked','goal-planner-unavailable');
+  if (autonomy.state === 'needs_owner') return view('blocked',autonomy.blockedReason ?? 'owner-confirm-required');
+  if (!inspection?.configured || !schedule.growthModelSelection) return view('blocked','model-not-configured');
+  if (inspection.available !== true) return view('blocked','model-unavailable');
+  if (inspection.automationAuthorized === false) return view('blocked','growth-model-purpose-not-authorized');
+  if (growthRejection(schedule,schedule.growthModelSelection)) return view('blocked','growth-request-invalid-await-owner');
+  if (inspection.costClass === 'paid' || inspection.costClass === 'unknown') {
+    if (schedule.approvals?.paidModel !== true || schedule.approvals?.unattendedRun !== true ||
+        (inspection.costClass === 'unknown' && schedule.approvals?.unknownCost !== true))
+      return view('blocked', inspection.costClass === 'paid' ? 'paid-authorization-required' : 'unknown-cost-not-authorized');
+  }
+  if (budgetRemaining < 1) return view('blocked','model-budget-exhausted');
+  if (autonomy.blockedReason && ['blocked','needs_owner'].includes(autonomy.state)) return view('blocked',autonomy.blockedReason);
+  // The scheduler may defer due work while outside the owner's time window,
+  // another task is in flight, or other quotas apply. Do not say it has run.
+  return view('scheduled', base.nextEvaluateAt && Date.parse(base.nextEvaluateAt)>nowMs ? 'not-due' : null);
+}
 function scheduleView(schedule, nowMs = Date.now()) {
   const eff = effectiveSchedule(schedule);
   const today = localParts(nowMs).date;
@@ -2572,14 +2614,18 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       goals = goals.filter((g) => g.phase === want);
     }
     const paged = keysetPage(goals, { cursor, limit, kind: 'goals', sortKey: item => item.createdAt });
-    return { items: paged.items.map(goalView), nextCursor: paged.nextCursor, pageVersion: paged.pageVersion };
+    const inspect = paged.items.length ? await growthModelStatus(doc.schedule.growthModelSelection) : null;
+    const plannerAvailable = Boolean(goalPlannerFn());
+    const at = now();
+    return { items: paged.items.map(goal=>({...goalView(goal),followup:goalFollowupView(goal,doc.schedule,inspect,plannerAvailable,at)})), nextCursor: paged.nextCursor, pageVersion: paged.pageVersion };
   }
 
   async function getGoal(id) {
     const doc = await store.read();
     const goal = doc.goals.find((g) => g.id === id);
     if (!goal) notFound('目标不存在');
-    return goalView(goal);
+    const inspect = await growthModelStatus(doc.schedule.growthModelSelection);
+    return {...goalView(goal),followup:goalFollowupView(goal,doc.schedule,inspect,Boolean(goalPlannerFn()),now())};
   }
 
   async function updateGoal(id, patch = {}) {

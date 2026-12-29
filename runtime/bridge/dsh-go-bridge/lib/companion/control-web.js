@@ -56,10 +56,10 @@ export async function lookup(web, budget, query, origin, exec, opts = {}) {
 
   const meta=Boolean(searxngBaseUrl()) && (budget.searchProvider==='searxng' || budget.searchProviders?.includes('searxng'));
   if (['bing-rss','searxng'].includes(budget.searchProvider)) {
-    if (/密码|密钥|令牌|身份证|银行卡/.test(origin.text || '') || SEARCH_FORBIDDEN.test(q)) {
+    if (/密码|密钥|令牌|身份证|银行卡/.test(opts.scopeText || origin.text || '') || SEARCH_FORBIDDEN.test(q)) {
       return jsonResult({ok:false, kind:'sensitive_blocked', message:'请求含敏感凭据或个人证件关键词，为保护隐私未外发搜索查询（非额度问题）。'});
     }
-    if (USER_NEGATED_SEARCH.test(origin.text || '') || /隐私|不可公开/.test(origin.text || '')) {
+    if (USER_NEGATED_SEARCH.test(origin.text || '') || /隐私|不可公开/.test(opts.scopeText || origin.text || '')) {
       return jsonResult({ok:false, kind:'user_declined', message:'检测到主人明确表示不要搜索或涉及隐私内容，本次未联网查询。'});
     }
     if (origin.searchRateLimited || origin.searchCount >= maxPerTurn) {

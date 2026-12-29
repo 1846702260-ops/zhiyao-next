@@ -87,9 +87,14 @@ function decide(body) {
  const nonce=[...JSON.stringify(messages).matchAll(/nonce=([0-9a-f-]{36})/g)].at(-1)?.[1];
  if((nonce&&dispatched.has(nonce))||JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'Public fixture completed'};
  if(nonce)dispatched.add(nonce);
- const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTY)/g)].at(-1)?.[1];
+ const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS)/g)].at(-1)?.[1];
  if(scenario==='READ')return {kind:'tool',name:'zy_web_read',input:{urls:['https://example.com/orbit','https://example.org/orbit']}};
  if(scenario==='PRIVATE')return {kind:'tool',name:'zy_web_read',input:{url:'http://127.0.0.1'}};
+ if(scenario==='DATE')return {kind:'tool',name:'zy_search',input:{query:'2027年春节 日期'}};
+ if(scenario==='TRANSLATE')return {kind:'tool',name:'zy_search',input:{query:'Chinese New Year 2027',purpose:'请查询2027年春节是哪天'}};
+ if(scenario==='CANONICAL')return {kind:'tool',name:'zy_web_read',input:{url:'https://example.com/orbit',purpose:'请查看公开的轨道天文台资料'}};
+ if(scenario==='VETO')return {kind:'tool',name:'zy_search',input:{query:'2027年春节 日期',purpose:'查询2027年春节日期'}};
+ if(scenario==='SECRETS')return {kind:'tool',name:'zy_search',input:{query:'2027春节 token=syntheticprivate',purpose:'请查询2027年春节是哪天'}};
  const q=scenario==='EMPTY'?'EmptyFixture':'Orbit Fixture';
  return {kind:'tools',calls:[{name:'zy_search',input:{query:q}},{name:'zy_search',input:{query:q}}]};
 }
@@ -261,6 +266,19 @@ try {
   }
   const ownerRoute=api.base+'/dsh-go/v1/owner-policy';
   const current=await (await fetch(ownerRoute,{headers:{cookie,origin:api.base}})).json();
+  const beforeDate=(await network()).filter(x=>x.kind==='search').length;
+  const date=await ask('chat','PUBLIC_DATE 请查询2027年春节是哪天，距离今天还有多少天');
+  check('B27 actual ordinary public date reformulation reaches provider',date.toolResults.some(x=>x.text.includes('2027年春节日期'))&&(await network()).filter(x=>x.kind==='search').length>beforeDate,date.toolResults);
+  const beforeTranslate=(await network()).filter(x=>x.kind==='search').length;
+  const translated=await ask('chat','PUBLIC_TRANSLATE 请查询2027年春节是哪天');
+  check('B27 actual translated public query tied to owner purpose reaches provider',translated.toolResults.some(x=>x.text.includes('Chinese New Year 2027'))&&(await network()).filter(x=>x.kind==='search').length>beforeTranslate,translated.toolResults);
+  const beforeCanonical=(await network()).filter(x=>x.kind==='read').length;
+  const canonical=await ask('chat','PUBLIC_CANONICAL 请查看公开的轨道天文台资料');
+  check('B27 chosen public canonical source read works without literal owner URL',canonical.toolResults.some(x=>x.text.includes('ALPHA'))&&(await network()).filter(x=>x.kind==='read').length>beforeCanonical,canonical.toolResults);
+  const beforeDenied=(await network()).filter(x=>x.kind==='search').length;
+  const vet=await ask('chat','PUBLIC_VETO 不要联网，查询2027年春节日期');
+  const secret=await ask('chat','PUBLIC_SECRETS 请查询2027年春节是哪天');
+  check('B27 explicit no-web and credential queries do not leave host',vet.toolResults.some(x=>x.text.includes('user_declined'))&&secret.toolResults.some(x=>x.text.includes('private_context'))&&(await network()).filter(x=>x.kind==='search').length===beforeDenied);
   const changed=await fetch(ownerRoute,{method:'POST',headers:{cookie,origin:api.base,'content-type':'application/json'},body:JSON.stringify({...current,disabled:['search','read']})});
   check('Chat owner switch saved in isolated host',changed.status===200);
   const netBefore=(await network()).filter(x=>x.kind==='search').length;

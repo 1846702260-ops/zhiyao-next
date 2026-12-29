@@ -70,8 +70,8 @@ async function boardEvidence(platform,text,read) {
   } catch { return evidence; }
 }
 
-export async function chatSearch(web,budget,query,origin,exec) {
-  const raw=await lookup(web,budget,query,origin,exec,{maxSearchesPerTurn:3,chat:true});
+export async function chatSearch(web,budget,query,origin,exec,scopeText) {
+  const raw=await lookup(web,budget,query,origin,exec,{maxSearchesPerTurn:3,chat:true,scopeText});
   const result=JSON.parse(raw);
   if (!result.engine || exec.signal.aborted) return raw;
   const text=origin.hot??origin.text;

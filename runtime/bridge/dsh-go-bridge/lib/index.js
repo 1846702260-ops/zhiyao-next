@@ -49,6 +49,7 @@ import { mountAgentHost } from './agents/remote.js';
 import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
 import { createControl, includeChatControl } from './companion/control.js';
+import {mountChatOrchestration} from './companion/chat-orchestration.js';
 import { includeNativePublicTools } from './companion/native-public-tools.js';
 import { createReviewRecovery } from './companion/review-recovery.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
@@ -549,7 +550,8 @@ export function apply(ctx, config) {
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.preparationToolGate?currentTasks.preparationToolGate(exec,next):preparationCwd(exec.agent)?{kind:'deny',reason:'主动准备的原生任务作用域尚未恢复，未执行。'}:next(),{prepend:true});
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
     ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
-  const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name) });
+  const orchestration=mountChatOrchestration(ctx);
+  const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name),markWorkAccepted:orchestration.markAccepted });
   const growthAuthority=mountGrowthFeedbackContext(ctx,()=>currentTasks?.ownerGrowthFeedback);
   ctx.inject(['tools'],scope=>includeChatGrowth(scope,()=>growthAuthority,()=>currentTasks?.ownerGrowthOperation));
   if(personaProfile)ctx.inject(['tools'],scope=>includePersonaGrowth(scope,personaProfile,()=>growthAuthority));
@@ -576,6 +578,7 @@ export function apply(ctx, config) {
   const usage = createUsage();
   ctx.on('session/event', (session, event) => {
     usage.observe(event);
+    control.observe(session,event);
     if (event.type === 'user/message') companionPrompt.commit(session, event.data, event.time);
     if (event.type === 'turn/end') {
       currentTasks?.finishPlan?.(session);

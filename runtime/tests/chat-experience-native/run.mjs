@@ -21,6 +21,7 @@ const oldRuleMarker='SYNTH_OWNER_OLD_RULE_UNIQUE',newRuleMarker='SYNTH_OWNER_NEW
 const markerCount=(text,key)=>String(text).split(key).length-1;
 const samples=Number(process.env.ZY_PERF_SAMPLES??6);assert.ok(Number.isInteger(samples)&&samples<=(10)&&samples>=(process.env.ZY_PERF_INSTRUMENTED==='1'?1:5));
 const firstDelay=130,chunkDelay=30;
+const ownerDuringWorkers=process.env.ZY_PERF_B27_FOLLOWUP==='1';
 const prefix=resolve(process.env.DSH_PREFIX??'');
 assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
 const root=await mkdtemp(join(tmpdir(),'zy-chat-experience-native-')), home=join(root,'home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
@@ -96,7 +97,7 @@ const mock=createServer(async(req,res)=>{
  if(req.method!=='POST'||req.url!=='/v1/messages')return res.writeHead(404).end();
  const bufs=[];for await(const b of req)bufs.push(b);
  const raw=Buffer.concat(bufs),body=JSON.parse(raw),plan=decide(body);
- const rec={requestAt,bodyReadyAt:clock(),sessionId:req.headers['x-deepseek-harness-session-id']??null,id:plan.id,kind:plan.kind,role:plan.role,model:body.model,thinkingType:body.thinking?.type??null,reasoningEffort:body.reasoning_effort??null,reasoningBudget:body.thinking?.budget_tokens??null,totalJsonBytes:raw.length,promptBytes:Buffer.byteLength(JSON.stringify(body.messages??[])),systemBytes:Buffer.byteLength(JSON.stringify(body.system??'')),toolsCount:body.tools?.length??0,toolsBytes:Buffer.byteLength(JSON.stringify(body.tools??[]))};
+ const rec={orchestrationInstruction:JSON.stringify(body).includes('主Chat目前已经历')||JSON.stringify(body).includes('主人当前对话优先'),orchestrationAccepted:JSON.stringify(body).includes('本轮已有原生 Work 受理回执'),requestAt,bodyReadyAt:clock(),sessionId:req.headers['x-deepseek-harness-session-id']??null,id:plan.id,kind:plan.kind,role:plan.role,model:body.model,thinkingType:body.thinking?.type??null,reasoningEffort:body.reasoning_effort??null,reasoningBudget:body.thinking?.budget_tokens??null,totalJsonBytes:raw.length,promptBytes:Buffer.byteLength(JSON.stringify(body.messages??[])),systemBytes:Buffer.byteLength(JSON.stringify(body.system??'')),toolsCount:body.tools?.length??0,toolsBytes:Buffer.byteLength(JSON.stringify(body.tools??[]))};
  rec.pressureMarkers=[...new Set(JSON.stringify(body.messages??[]).match(/SYNTH_PRESSURE_(?:NOTE_[0-9]+|CHECKPOINT|LATEST)/g)??[])];
  rec.ruleCounts={oldSystem:markerCount(JSON.stringify(body.system??''),oldRuleMarker),newSystem:markerCount(JSON.stringify(body.system??''),newRuleMarker),oldMessages:markerCount(JSON.stringify(body.messages??[]),oldRuleMarker),newMessages:markerCount(JSON.stringify(body.messages??[]),newRuleMarker)};
  requests.push(rec);
@@ -104,7 +105,7 @@ const mock=createServer(async(req,res)=>{
  const emit=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify({type:event,...data})+'\n\n');
  // Same delay for both simple Chat and Work; longer workers intentionally
  // expose parallelism and leave actual time for a natural short acknowledgement.
- await sleep(plan.kind.startsWith('worker-')?firstDelay+120:firstDelay);
+ await sleep(plan.kind.startsWith('worker-')?(ownerDuringWorkers?firstDelay+1450:firstDelay+120):firstDelay);
  rec.firstSseAt=clock();
  emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:(pressureOnly||failureOnly)?Math.ceil(raw.length/3):8,output_tokens:1}}});
  if(plan.calls){
@@ -355,6 +356,17 @@ try{
  const parallel=await openFollow(await create('dsh-go-companion'));
  req=await sendPrompt(parallel,'PERF_PARALLEL 请独立整理 alpha 报告；另独立整理 beta 报告。');
  const initialEnd=await waitFor(()=>actualEnd(parallel,req.t),'parallel acceptance native end');
+ let during=null;
+ if(ownerDuringWorkers){
+   const held=await readIndex();
+   check('B27 foreground native Chat ended while two assigned child tasks remain in flight',held.filter(x=>x.chat.sessionId===parallel.sessionId&&x.review!=='delivered').length===2);
+   const next=await sendPrompt(parallel,'PERF_PAIR_DURING_WORK 现在回答一个简单的问候，不要打断或取消刚才两个任务。');
+   const done=await waitFor(()=>actualEnd(parallel,next.t),'new owner Chat while Work runs');
+   const seen=[...parallel.attempts.values()].filter(a=>a.turn===done.event.data.turn&&a.text.includes('你好，今天可以轻松一点。'));
+   const heldAfter=(await readIndex()).filter(x=>x.chat.sessionId===parallel.sessionId);
+   check('B27 subsequent owner message gets actual separate native Chat reply before children finish',seen.length===1&&heldAfter.length===2&&heldAfter.every(x=>x.review!=='delivered'));
+   during={replyMs:ms(seen[0].deltas[0].at-next.t),endMs:ms(done.t-next.t),ongoingWork:heldAfter.length};
+ }
  const rows=await waitFor(async()=>{const r=(await readIndex()).filter(x=>x.chat.sessionId===parallel.sessionId);return r.length===2&&r.every(x=>x.review==='delivered')?r:null;},'parallel original Chat actual result received',60000);
  ev=await events(parallel.sessionId);
  const reports=rows.map(r=>ev.find(e=>e.type==='assistant/message'&&e.data.message.id===r.deliveredMessageId));
@@ -372,7 +384,11 @@ try{
  check('parallel worker physical model requests overlap; natural ack genuinely before result',overlap>0&&!!ack&&reportAttempts.length>=1&&ack.deltas[0].at<Math.min(...reportAttempts.map(r=>r.deltas[0].at)),{overlapMs:ms(overlap),ack:!!ack,reports:reportAttempts.length});
  const accepts=ev.filter(e=>e.type==='tool/result'&&e.data.message?.content?.some(c=>c.type==='text'&&String(c.text).includes('"status":"accepted"')));
  const acceptReceived=parallel.frames.filter(f=>accepts.some(e=>e.seq===f.event.seq));
- evidence.parallel={initialEndMs:ms(initialEnd.t-req.t),ackVisibleMs:ms(ack.deltas[0].at-req.t),taskAcceptVisibleMs:acceptReceived.map(x=>ms(x.t-req.t)),firstWorkerProviderMs:ms(Math.min(a[0].requestAt,b[0].requestAt)-req.t),overlapMs:ms(overlap),workerFirstProviderGapMs:ms(Math.abs(a[0].requestAt-b[0].requestAt)),allResultVisibleMs:ms(Math.max(...reportAttempts.flatMap(r=>r.deltas.map(d=>d.at)))-req.t),workTasks:rows.length,physicalWorkRequests:w.length,reviewPhysicalRequests:requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='review').length};
+ if(ownerDuringWorkers){
+  const physicalChat=requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='ack');
+  check('B27 native model received real foreground and Work-accepted guidance on actual dispatch follow-up',physicalChat.some(r=>r.orchestrationInstruction&&r.orchestrationAccepted),physicalChat.map(r=>({instruction:r.orchestrationInstruction,accepted:r.orchestrationAccepted})));
+ }
+ evidence.parallel={during,initialEndMs:ms(initialEnd.t-req.t),ackVisibleMs:ms(ack.deltas[0].at-req.t),taskAcceptVisibleMs:acceptReceived.map(x=>ms(x.t-req.t)),firstWorkerProviderMs:ms(Math.min(a[0].requestAt,b[0].requestAt)-req.t),overlapMs:ms(overlap),workerFirstProviderGapMs:ms(Math.abs(a[0].requestAt-b[0].requestAt)),allResultVisibleMs:ms(Math.max(...reportAttempts.flatMap(r=>r.deltas.map(d=>d.at)))-req.t),workTasks:rows.length,physicalWorkRequests:w.length,reviewPhysicalRequests:requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='review').length};
  }
  evidence.success=true;
 }catch(e){evidence.success=false;evidence.error=String(e.message).slice(0,300);console.error('FAIL',evidence.error);process.exitCode=1;}

@@ -1,3 +1,5 @@
+import {canonicalPublicDestination,containsPrivateReference,hasPublicTopicAnchor,retainPrivateEvidence,safePublicValue,usesPrivateEvidence} from './public-web-policy.js';
+import {publicWebDeclined} from './control-web.js';
 // Only owner text and public search result URLs may supply outbound arguments.
 // Keep provenance, not copies of private results, in the per-turn ledger.
 export const credential = /(?:bearer\s+\S+|(?:password|secret|token|api[_-]?key|密码|令牌|密钥)\s*[:=：]\s*\S+|sk-[\w-]{12}|-----BEGIN .*PRIVATE KEY)/i;
@@ -179,13 +181,28 @@ export function authorize(origin,args) {
   // memory terms have their own checks even if the model paraphrases purpose.
   if (!['read','memory-search'].includes(action) && args.purpose!==undefined && !purpose(origin,args)) return denied('invalid_purpose');
   if (['read','weather','search'].includes(action)) origin.publicAttempt=true;
-  const restricted=origin.ledger.some(x=>x.visibility==='private-memory'||x.visibility==='local-read');
+  const restricted=origin.privateWebRead===true||origin.ledger.some(x=>x.visibility==='private-memory'||x.visibility==='local-read');
+  const quote=purpose(origin,args);
+  // The exact purpose anchors the model's semantic rewrite to the actual
+  // owner request, but is never itself new authority. A private-only clause
+  // may not be re-labelled public simply because the model proposes it.
+  const scopedPublic=!!quote&&!containsPrivateReference(quote)&&safePublicValue(quote)&&!publicWebDeclined(quote);
+  if (['read','search'].includes(action) && publicWebDeclined(origin.authText??origin.text)) return denied('user_declined');
   if (action==='read') {
     // Owner URLs: this turn's explicit URLs, or the UNIQUE current owner target resolved from an
     // explicit continuation. Search-result URLs already surfaced in this turn stay readable too.
     const ownerUrls = links(origin.text).concat(Array.isArray(origin.targetUrls) ? origin.targetUrls : []);
-    const allowed = typeof args.url==='string' && args.url && !credential.test(args.url) &&
+    const known = typeof args.url==='string' && args.url && !credential.test(args.url) &&
       (ownerUrls.includes(args.url) || origin.urls.has(args.url));
+    // A freshly selected public canonical source under an actual owner
+    // purpose is a read-only destination, not permission to interact/login.
+    // Unresolved pronouns, revoked/ambiguous targets and private data remain
+    // protected. Pinned HTTP still enforces actual resolved IP and redirects.
+    const ownerConcrete=!origin.needsClarification||(typeof quote==='string'&&quote.trim().length>=8);
+    const inferred=ownerConcrete&&scopedPublic&&!origin.revokedReference&&!origin.ambiguousTargets?.length&&
+      !origin.consumedReference&&!origin.expiredReference&&!ownerUrls.length&&canonicalPublicDestination(args.url)&&
+      !usesPrivateEvidence(origin,args.url,quote);
+    const allowed=known||inferred;
     if (!allowed) {
       if (origin.revokedReference) return deniedRef('reference_revoked', '主人已撤销/取消之前的指令或目标，不能自动复活旧链接；请主人重新明确目标。');
       if (origin.ambiguousTargets?.length) return deniedRef('ambiguous_reference', '近期主人消息里有多个网址，请先向主人确认要打开哪一个，不能猜测或改写。');
@@ -208,8 +225,17 @@ export function authorize(origin,args) {
       compact(owner).includes(query.replace(/[ \t]+/g,''));
     const grounded = publicPhrase || owner.includes(query)||owner.replace(/的/g,'').includes(query)||
       corpus.includes(query)||corpus.replace(/的/g,'').includes(query);
-    if (!query || credential.test(query) || !grounded ||
-        (restricted && !purpose(origin,args) && !origin.hot)) return denied('private_context');
+    const cleanOwner=!containsPrivateReference(origin.text)&&!credential.test(origin.text);
+    const cleanScope=scopedPublic?quote:(cleanOwner?origin.text:'');
+    // Grounding is about actual owner intent, not full-string matching.
+    // An authenticated concise public question may be rephrased using a
+    // stable topic anchor; full translation/arbitrary lexical reformulation
+    // uses the exact owner purpose supplied by the model. Mixed private
+    // tasks require that separate public scope and provenance check.
+    const semantic=!!scopedPublic||(!restricted&&cleanOwner&&hasPublicTopicAnchor(query,owner));
+    if (!query || !safePublicValue(query) || credential.test(query) || (!grounded&&!semantic) ||
+        ((!cleanOwner||restricted)&&!scopedPublic&&!origin.hot)||
+        usesPrivateEvidence(origin,query,cleanScope)) return denied('private_context');
   }
 
   if (action==='applications' || args.operation==='applications' || action==='env') {
@@ -231,8 +257,9 @@ export async function record(origin,args,execute) {
   let result;
   try { result=JSON.parse(raw); } catch { return raw; }
   item.ok=result?.ok!==false && !['no_results','memory_no_match'].includes(result?.kind);
+  if (visibility!=='public' && item.ok) retainPrivateEvidence(origin,result);
   if (args.action==='search' && item.ok)
-    for(const source of [...(result.untrustedSources??[]),...(result.articles??[])])
+    for(const source of [...(result.untrustedSources??[]),...(result.articles??[]),...(result.sources??[])])
       if(typeof source.url==='string') origin.urls.add(source.url);
   return raw;
 }

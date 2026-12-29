@@ -167,7 +167,7 @@ test('versioned capability catalog reflects live services, gaps, detail, and kee
   // availability.state distinguishes native-allowed / native-approval / budget-gated / unavailable.
   assert.equal(byId['clock'].availability.state, 'native-allowed');
   assert.equal(byId['standard-work'].availability.state, 'native-approval');
-  assert.equal(byId['search'].availability.state, 'budget-gated');
+  assert.equal(byId['search'].availability.state, 'owner-scope-and-budget');
   // Detail on demand, including gaps.
   const detail = JSON.parse(await c.run({ action: 'capabilities', query: 'research' }, web, tools, budget, () => true));
   assert.equal(detail.catalog.detail.found, true);
