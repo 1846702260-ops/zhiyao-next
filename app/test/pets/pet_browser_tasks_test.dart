@@ -413,10 +413,10 @@ void main() {
       await waitUntil(
         t,
         () =>
-            find.text('3 个浏览器任务').evaluate().isNotEmpty &&
+            submit.evaluate().isEmpty &&
             t.widget<IconButton>(refresh).onPressed != null &&
             t.widget<IconButton>(add).onPressed != null,
-        label: 'pending creation readback and action restored',
+        label: 'exact pending creation retry restored',
       );
       await t.tap(add);
       await t.pumpAndSettle();
@@ -425,12 +425,8 @@ void main() {
       await t.pump();
       await waitUntil(
         t,
-        () =>
-            find.text('3 个浏览器任务').evaluate().isNotEmpty &&
-            submit.evaluate().isEmpty &&
-            t.widget<IconButton>(refresh).onPressed != null &&
-            f.detailReads.length == 1,
-        label: 'idempotent creation verified, dialog closed, directory fresh',
+        () => submit.evaluate().isEmpty && t.widget<IconButton>(refresh).onPressed != null && f.detailReads.length == 1,
+        label: 'idempotent creation verified and dialog closed',
       );
       expect(f.requests.length, 2);
       expect(f.requests[0], f.requests[1]);

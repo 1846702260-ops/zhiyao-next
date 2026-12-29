@@ -1318,13 +1318,13 @@ class _ComputerState extends HubHostState<HubComputerTab>
 
   Future<void> createManual() async {
     final g = generation;
-    if (!scopeValid ||
-        directoryFailed ||
-        unsupported ||
-        opening ||
-        (directory?.canCreate != true && pendingCreate == null))
-      return;
     final draft = pendingCreate;
+    // Only an exact retry can proceed when a prior ACK is ambiguous.
+    // A failed directory read never enables creation of a new request.
+    if (!scopeValid || unsupported || opening ||
+        (draft == null && (directoryFailed || directory?.canCreate != true))) {
+      return;
+    }
     final created = await showDialog<BrowserTaskItem>(
       context: context,
       barrierDismissible: false,
@@ -1505,11 +1505,8 @@ class _ComputerState extends HubHostState<HubComputerTab>
                   .toList() ??
               <SessionSummary>[]
         : <SessionSummary>[];
-    final canCreate =
-        available &&
-        !unsupported &&
-        !opening &&
-        (directory?.canCreate == true || pendingCreate != null);
+    final canCreate = ready && foreground && !unsupported && !opening &&
+        (pendingCreate != null || (!directoryFailed && directory?.canCreate == true));
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
@@ -1533,7 +1530,7 @@ class _ComputerState extends HubHostState<HubComputerTab>
               IconButton(
                 key: const ValueKey('computer-browser-add'),
                 onPressed: canCreate ? () => unawaited(createManual()) : null,
-                tooltip: ht('新建手动浏览器', 'New manual browser'),
+                tooltip: pendingCreate != null ? ht('核实未完成创建', 'Verify pending creation') : ht('新建手动浏览器', 'New manual browser'),
                 icon: const Icon(Icons.add_circle_outline),
               ),
             ],
