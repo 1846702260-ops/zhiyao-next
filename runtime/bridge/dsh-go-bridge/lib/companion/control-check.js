@@ -4,12 +4,14 @@ export const directPrefix = '本轮已核实的只读结果：';
 export const receiptPrefix = '本轮补充的唯一有效回执：';
 export const formulaPrefix = '本轮数值复核：';
 export const failed = '这次计算没有通过核对，我暂时不能确认合计。';
+const verifiedArtifactLine='本次原生成果已取得完整文件交付和计划验收证据。';
+export const artifactReviewFailed='成果文件已有实际交付和计划验收记录，可以查看原成果；这次口头数值未通过独立复核，暂不确认合计。';
 
-export function calculationHint(note, brief) {
+export function calculationHint(note, brief, {verifiedArtifact=false}={}) {
   const requested = text => /计算|算出|合计|总计|总时间|总费用|总价|总时长|列出.*算式/.test(text) && /\d/.test(text);
   if (!requested(note) && !requested(brief)) return '';
   const numbers = [...new Set((brief+' '+note).match(/\d+(?:\.\d+)?/g) ?? [])];
-  return formulaPrefix+JSON.stringify(numbers)+'\n'+(/算式|列式/.test(brief+' '+note)?'展示算式。':'')+'所有派生数值必须用宿主计算标记，禁止直接写出估算的答案。' +
+  return formulaPrefix+JSON.stringify(numbers)+'\n'+(verifiedArtifact?verifiedArtifactLine+'\n':'')+(/算式|列式/.test(brief+' '+note)?'展示算式。':'')+'所有派生数值必须用宿主计算标记，禁止直接写出估算的答案。' +
     '语法示例（只示范标记写法，禁止照抄数值或结果）：总价写 [[n:2*60]]元，总分钟写 [[min:2*60]]（宿主自动显示分钟和时分）。' +
     '仅用上述原始数值和常数0、1、2、60、100，支持括号和四则运算。'+
     '标记外只能写列出的原始数值及0、1、2、60、100；证据或回执里已经算好的时长、合计、金额、单价等派生数值不得写在标记外，也不能作为算式操作数，需要时用原始数值重新列式。'+
@@ -69,7 +71,10 @@ export function renderReport(text, numbers, show=false) {
     // bare derived quantities must still go through the evaluator.
     const prose=text.replace(marker,' ').normalize('NFKC')
       .replace(/(?<![\d.])0(?=元|分钟|小时)/gu,'零')
-      .replace(/(每(?:省|节省|少用)?)1(?=小时|分钟|天|次|公里)/gu,'$1一');
+       .replace(/(每(?:省|节省|少用)?)1(?=小时|分钟|天|次|公里)/gu,'$1一')
+      // Ordinal labels are not derived quantities. Keep all actual amounts
+      // behind the operand guard; a unit/decimal suffix is never an ordinal.
+      .replace(/((?:第|示例|方案|项目|类别|情形|步骤)\s*)([12])(?![0-9.元分钟小时天次%％公斤])/gu,(_,label,n)=>label+(n==='1'?'一':'二'));
     if (prose.includes('[[') || prose.includes(']]') ||
         (prose.match(/\d+(?:\.\d+)?/g)??[]).some(x=>!numbers.includes(x))) return failed;
     let count=0;
@@ -102,7 +107,11 @@ export function transformFor(messages) {
   }
   if (text?.startsWith(formulaPrefix)) {
     const numbers=JSON.parse(text.slice(formulaPrefix.length).split('\n',1)[0]);
-    return answer=>renderReport(answer,numbers,text.split('\n',2)[1]?.startsWith('展示算式。'));
+    const lines=text.split('\n',4),verifiedArtifact=lines[1]===verifiedArtifactLine;
+    const fallback=verifiedArtifact?artifactReviewFailed:failed;
+    const show=lines[verifiedArtifact?2:1]?.startsWith('展示算式。')===true;
+    const transform=answer=>{const result=renderReport(answer,numbers,show);return result===failed?fallback:result;};
+    transform.failure=fallback;return transform;
   }
 }
 
@@ -122,7 +131,7 @@ export async function* checkedStream(stream, transform) {
       yield {type:'finish',reason:chunk.reason};
       return;
     }
-    const answer=!invalid && chunk.reason.kind==='stop' ? transform(text) : failed;
+    const answer=!invalid && chunk.reason.kind==='stop' ? transform(text) : (transform.failure??failed);
     yield* receiptStream(answer,chunk.reason.kind==='max-tokens'?chunk.reason:{kind:'stop'});
     return;
   }

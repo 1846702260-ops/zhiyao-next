@@ -91,3 +91,24 @@ test('explicit formula requests retain the checked arithmetic',()=>{
   const transform=transformFor([notice(calculationHint(undefined,'列出18天步行加4天公交总时间算式，每天70分钟或40分钟'))]);
   assert.equal(transform('[[min:18*70+4*40]]'),'18×70+4×40 = 1420分钟（23小时40分）');
 });
+
+test('actual verified native file delivery is not erased by a later verbal arithmetic render failure',async()=>{
+ const raw=calculationHint(undefined,'计算20和30的合计，与18和33比较',{verifiedArtifact:true});
+ const transform=transformFor([notice(raw)]);
+ const report=transform('原文件已生成并核对。');
+ assert.match(report,/成果文件已有实际交付和计划验收记录/);
+ assert.match(report,/口头数值未通过独立复核/);
+ assert(!report.includes('合计是51'));
+ assert.equal(transform('合计[[n:20+30]]，实际[[n:18+33]]'),'合计50，实际51');
+ assert.equal(transformFor([notice(calculationHint(undefined,'计算20和30的合计'))])('未经验证的51'),failed);
+ const rawStream=[{type:'block-end',index:0,block:{type:'text',text:'未给正确公式'}},{type:'finish',reason:{kind:'max-tokens'}}];
+ const stream=await Array.fromAsync(checkedStream(rawStream,transform));
+ assert.match(stream.find(x=>x.type==='text-delta')?.text,/成果文件已有实际交付和计划验收记录/);
+ assert.equal(stream.at(-1).reason.kind,'max-tokens');
+});
+test('valid numeric formulas with stable ordinal labels do not fail amount validation',()=>{
+ const input=['20','18','30','33'];
+ assert.equal(renderReport('示例1差额[[n:18-20]]，示例2差额[[n:33-30]]，合计目标[[n:20+30]]页，实际[[n:18+33]]页。',input),'示例1差额-2，示例2差额3，合计目标50页，实际51页。');
+ assert.equal(renderReport('示例1元，合计[[n:20+30]]',input),failed);
+ assert.equal(renderReport('方案2.5，合计[[n:20+30]]',input),failed);
+});
