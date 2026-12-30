@@ -559,7 +559,10 @@ function parseProposals(text) {
  */
 export function createIdeaEngine({ webCtx, growthMemory, memosUrl, officialPaths = [], now = Date.now, warn = () => {}, callModel = null, personaGrowthEvidence = null } = {}) {
   async function hostCallModel({ selection, system, input, maxTokens = 2400, signal, state }) {
-    const headroom=({low:512,medium:1280,high:2048})[selection.reasoningEffort]??0;
+    // Actual low-effort provider runs can count thinking inside the completion cap.
+    // Reserve bounded output headroom once, without changing effort, provider,
+    // or the number of authorized physical calls. Preserve other bands.
+    const headroom=({low:2048,medium:1280,high:2048})[selection.reasoningEffort]??0;
     return await callGrowthModel({webCtx,selection,system,input,maxTokens:Math.min(8192,maxTokens+headroom),signal,state,stage:'ideas.compose'});
   }
 

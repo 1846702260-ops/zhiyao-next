@@ -21,19 +21,19 @@ function nativeFixture(text,kind,outputTokens=60){
 
 test('max-tokens is a real output-limit error, neither invalid JSON nor unapproved second call',async()=>{
   for(const text of ['{"proposals":[{"title":"not finished', '{"proposals":[]}']){
-    const f=nativeFixture(text,'max-tokens',2912);
+    const f=nativeFixture(text,'max-tokens',4448);
     await assert.rejects(f.engine(input),e=>{
       assert.match(e.message,/输出达到上限/);
       assert.equal(e.zyUsage.reason,'model-output-limit');
       assert.equal(e.zyUsage.finishKind,'max-tokens');
       assert.equal(e.zyUsage.calls,1);
-      assert.equal(e.zyUsage.outputTokens,2912);
-      assert.equal(e.zyUsage.totalTokens,2962);
+      assert.equal(e.zyUsage.outputTokens,4448);
+      assert.equal(e.zyUsage.totalTokens,4498);
       return true;
     });
     assert.equal(f.physical.length,1);
     assert.equal(f.admitted.length,1);
-    assert.equal(f.physical[0].maxTokens,2912);
+    assert.equal(f.physical[0].maxTokens,4448);
   }
 });
 
@@ -54,13 +54,21 @@ test('normal complete compact response preserves existing budget/selection/candi
   assert.equal(out.budgetUsed,1);
   assert.equal(f.physical.length,1);
   const call=f.physical[0];
-  assert.equal(call.maxTokens,2912);
+  assert.equal(call.maxTokens,4448);
   assert.equal(call.reasoningEffort,'low');
   assert.match(call.system,/宁少勿截断/);
   assert.match(call.system,/通常最多给 maxItems 项/);
   const payload=JSON.parse(call.messages[0].content[0].text);
   assert.equal(payload.maxItems,2);
   assert.equal(payload.candidateLimit,4);
+});
+
+test('manual off still uses the original 2400-token cap',async()=>{
+  const f=nativeFixture('{"proposals":[]}','stop');
+  await f.engine({...input,modelSelection:{...selection,reasoningEffort:'off'}});
+  assert.equal(f.physical[0].maxTokens,2400);
+  assert.equal(f.physical[0].reasoningEffort,'off');
+  assert.equal(f.admitted.length,1);
 });
 
 test('no terminal stream remains transport failure even if compact JSON complete',async()=>{
