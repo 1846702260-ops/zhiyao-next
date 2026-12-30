@@ -218,3 +218,29 @@ test('private learning witness recognizes actual native committed read-only dige
     {command:'sha256sum transfer.csv && sha256sum transfer.csv'}])
     assert.deepEqual((await fold(negative)).witnesses,[],JSON.stringify(negative));
 });
+
+test('same-call real byte witness, exact present and current terminal file form one private learning proof',async()=>{
+  const content='synthetic bytes\n',path=row.cwd+'/final.txt',w=call(3,'write',{file_path:path,content});
+  const r=result(4,w,rendered(path,'Created file'));
+  const proof={v:1,status:'matches-write',callId:w.data.callId,bytes:Buffer.byteLength(content),sha256:digest(content)};
+  r.data.meta={'dsh-go/native-write-readback':proof};
+  const p=call(5,'present',{files:[{path}]},2), m=ev(6,'deliverables/presented',{turn:1,callId:p.data.callId,files:[{path}]});
+  const end=result(7,p,'Presented '+path);
+  const witnesses=[],verifyFile=async()=>({exists:true,bytes:proof.bytes,sha256:proof.sha256});
+  const e=await run([w,r,p,m,end],{nativeWriteTrusted:true,verifyFile,onVerifiedArtifact:x=>witnesses.push(x)});
+  assert.equal(e.facts.find(f=>f.tool==='write').nativeWriteReadback,'matches-write');
+  assert.deepEqual(witnesses,[{writeSeq:3,writeResultSeq:4,readResultSeq:4,presentSeq:6,readbackKind:'native-write-readback'}]);
+  // No native producer, stale or wrong byte evidence, no presentation, or
+  // changed file all fail closed, even if the model says it read the file.
+  for(const scenario of [
+    {trusted:false}, {p:{...proof,sha256:'b'.repeat(64)}},
+    {p:{...proof,callId:'other'}}, {p:{...proof,bytes:123}},
+    {current:'b'.repeat(64)}, {skipPresent:true},
+  ]){
+    const wr={...r,data:{...r.data,meta:{'dsh-go/native-write-readback':scenario.p??proof}}};
+    const seen=[];
+    await run(scenario.skipPresent?[w,wr]:[w,wr,p,m,end],{nativeWriteTrusted:scenario.trusted!==false,
+      verifyFile:async()=>({exists:true,bytes:proof.bytes,sha256:scenario.current??proof.sha256}),onVerifiedArtifact:x=>seen.push(x)});
+    assert.equal(seen.length,0,JSON.stringify(scenario));
+  }
+});
