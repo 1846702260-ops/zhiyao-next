@@ -102,7 +102,7 @@ export function validatePlan(args,origin,budget={},browser=null) {
   // or its own generated task title cannot itself initiate automatic presentation.
   // Missing evidence degrades to a manual entry, never cancels the underlying work.
   const quote=typeof args.browserPresentationQuote==='string'?args.browserPresentationQuote.trim():'';
-  const show=hasBrowser&&args.browserPresentation==='show'&&quote.length>=2&&quote.length<=180&&
+  const quotedShow=hasBrowser&&args.browserPresentation==='show'&&quote.length>=2&&quote.length<=180&&
     typeof origin.text==='string'&&origin.text.includes(quote);
   // This is a presentation affordance, never authority for a model action:
   // only the actual owner can choose to take an input lease. Recognize an
@@ -111,10 +111,14 @@ export function validatePlan(args,origin,budget={},browser=null) {
   const ownerClauses=String(origin.text).replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|```[\s\S]*?```/gu,' ').split(/[，。；;！？\n]/u);
   const takeoverDeclined=ownerClauses.some(clause=>
     /(?:不要|不用|不需|无需|禁止|不想|别|不必|不允许|do not\b|never\b)\s*(?:(?:再|让我|让|我|自己|主人|手动|进行)\s*){0,4}(?:接管|自行操作|自己操作|take over|manual control)/iu.test(clause));
-  const takeover=show&&!takeoverDeclined&&ownerClauses.some(clause=>
+  const takeover=hasBrowser&&!!origin.id&&origin.owner!==false&&!takeoverDeclined&&ownerClauses.some(clause=>
     !/(?:说|写着|引用|例如|比如|假设)[^，。；]{0,26}(?:接管|take over)/iu.test(clause)&&
     /(?:让我|我(?:想|要|会|自己|来)|给主人|给我|主人自己|本人|let me|i (?:want to|will)|myself)[^，。；]{0,30}(?:接管|亲自操作|自己操作|自行操作|手动控制|take over|control)/iu.test(clause));
 
+  // A real explicit owner request is the evidence even if model repair
+  // dropped its optional presentation hint. Never demand a model quotation
+  // for this owner-only affordance. It grants zero automatic input/actions.
+  const show=quotedShow||takeover;
   const stepUrls=steps.filter(s=>s.proof==='browser'&&s.url).map(s=>s.url);
   let urls=hasBrowser?[...new Set([...ownerUrls,...stepUrls])]:ownerUrls;
   if(hasBrowser){

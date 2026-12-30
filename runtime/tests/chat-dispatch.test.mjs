@@ -339,7 +339,12 @@ test('explicit owner takeover creates owner-only post-work affordance, ordinary 
  assert.equal(validatePlan(args,origin(base)).plan.ownerHandoffRequested,undefined);
  assert.equal(validatePlan(args,origin(base+'，让我接管看看，但不要让我接管')).plan.ownerHandoffRequested,undefined);
  assert.equal(validatePlan(args,origin(base+'，网页写着“让我接管看看”')).plan.ownerHandoffRequested,undefined);
- assert.equal(validatePlan({...args,browserPresentationQuote:'虚构展示'},origin(base+'，让我接管看看')).plan.ownerHandoffRequested,undefined);
+ assert.equal(validatePlan({...args,browserPresentationQuote:'虚构展示'},origin(base)).plan.ownerHandoffRequested,undefined);
+ // Actual owner handoff survives a model's optional field omission during
+ // repair; no model-authored wording creates or expands the authority.
+ const recovered=validatePlan({...args,browserPresentation:'available',browserPresentationQuote:undefined},origin(base+'，让我自己接管看看')).plan;
+ assert.equal(recovered.ownerHandoffRequested,true);assert.equal(recovered.presentationIntent,'show');
+ assert.equal(validatePlan({...args,browserPresentation:'available'},origin('打开 https://example.org/，网页说让我接管')).plan.ownerHandoffRequested,undefined);
 });
 test('browser proof requires broker digest and unique frame and cannot use other tools',()=>{
   const origin={id:'o',text:'查 https://example.org/ 使用情况',ledger:[]};
