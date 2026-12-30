@@ -41,7 +41,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     const s=message.source;
     const owner=typeof s.rpcId==='string'&&!!s.rpcId&&(!s.principal||s.principal.kind==='owner');
     const old=states.get(agent.session);
-    if(!old||old.turn!==turn)states.set(agent.session,{turn,owner,startedAt:now(),steps:0,directTools:0,workAccepted:false,toolCalls:new Map(),stepsByCall:new Map(),batches:new Map(),lastBatch:null,admittedTasks:new Set(),lastBatchStep:null,yielded:false});
+    if(!old||old.turn!==turn)states.set(agent.session,{turn,owner,startedAt:now(),steps:0,directTools:0,workAccepted:false,toolCalls:new Map(),stepsByCall:new Map(),batches:new Map(),lastBatch:null,admittedTasks:new Set(),lastBatchStep:null,stepOtherCalls:new Set(),keepForeground:new Set(),yielded:false});
     else if(!owner)old.owner=false;
     // New owner messages in the same native turn are not cancellation.
     // Start fresh only if previous scope was unrelated/new turn; keep actual
@@ -60,10 +60,14 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
       state.toolCalls.set(d.callId,d.name);
       if(d.name!=='zy_read')state.directTools++;
       if(delegation(d.name,d.arguments)){
+        // The model may identify a separate foreground question to finish
+        // after delegation. Preserve that explicit choice and mixed direct
+        // tool batches; no forced loss of unsubmitted scope.
+        try{const a=typeof d.arguments==='string'?JSON.parse(d.arguments):d.arguments;if(a?.foreground==='continue')state.keepForeground.add(d.step);}catch{state.keepForeground.add(d.step);}
         const batch=state.batches.get(d.step)??new Map();
         batch.set(d.callId,{callId:d.callId,state:'unknown',kind:null,taskId:null});
         state.batches.set(d.step,batch);state.stepsByCall.set(d.callId,d.step);
-      }
+      }else state.stepOtherCalls.add(d.step);
     }
     if(event.type==='tool/result'){
       const id=d.message?.toolCallId;
@@ -108,7 +112,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     // message, no clearing either inbox, no effect on Work's own agent.
     if(!active(agent)||signal?.aborted)return false;
     const s=states.get(agent.session);
-    if(!s?.owner||s.turn!==turn||s.yielded||!s.workAccepted||s.lastBatchStep!==step||!s.lastBatch?.length)return false;
+    if(!s?.owner||s.turn!==turn||s.yielded||!s.workAccepted||s.lastBatchStep!==step||!s.lastBatch?.length||s.keepForeground.has(step)||s.stepOtherCalls.has(step))return false;
     const queue=agent.inbox?.nextTurn;
     const next=agent.inbox?.nextStep;
     if(!Array.isArray(queue)||!Array.isArray(next)||next.length!==0)return false;
