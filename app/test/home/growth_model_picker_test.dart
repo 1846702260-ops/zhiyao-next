@@ -126,6 +126,96 @@ class _GrowthStatusApi extends ZyLifeApi {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   setUpAll(loadTestFonts);
+  testWidgets('同组目标先展示四项，展开和收起不写入宿主', (tester) async {
+    final host = await FakeZyHost.inMemory(goals: [
+      for (var i = 1; i <= 5; i++) sampleGoal(id: 'goal-$i', title: '阅读计划 $i'),
+    ]);
+    addTearDown(host.close);
+    usePhoneView(tester);
+    await tester.pumpWidget(testApp(const GoalsPage(), overrides: _overrides(host)));
+    await _settle(tester);
+    final more = find.byKey(const ValueKey('goals-more-personal'));
+    expect(find.text('阅读计划 5'), findsNothing);
+    await _tapVisible(tester, more);
+    expect(find.text('阅读计划 5'), findsOneWidget);
+    await _tapVisible(tester, more);
+    expect(find.text('阅读计划 5'), findsNothing);
+    expect(host.calls.where((call) => call.method == 'POST' || call.method == 'PUT'), isEmpty);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('目标分组、展开详情和新建分类 ${brightness.name}', (tester) async {
+      final host = await FakeZyHost.inMemory();
+      addTearDown(host.close);
+      final rows = [
+        ('work', '完成知遥手机版体验优化', '界面已调整，下一步在手机上验证滚动和消息渐显。'),
+        ('study', '每周整理一份 AI 开源周报', '已收集 6 个项目，周五挑选 3 个做上手体验。'),
+        ('health', '每周跑步三次', '周三傍晚沿海滨绿道跑 5 公里。'),
+        ('finance', '为春季旅行存一笔钱', '整理本月支出，确定下个月的储蓄计划。'),
+        ('other', '记录海边的四季', '挑选本月拍摄的照片。'),
+        ('study', '学习摄影构图', '完成第一章。'),
+      ];
+      for (final (i, row) in rows.indexed) {
+        host.goals.add({
+          ...sampleGoal(
+            id: 'goal-demo-$i', category: row.$1, title: row.$2, nextStep: row.$3,
+            description: '让常用页面的交互更轻松、更一致。',
+            phase: i == 4 ? 'paused' : i == 5 ? 'completed' : 'active',
+            stage: i == 5 ? 'done' : i == 3 ? 'planned' : 'in_progress',
+            latestEvidence: i == 0 ? '已完成浅色与深色界面对比。' : null,
+            important: i == 0,
+            autonomy: i < 2 ? {'enabled': true, 'state': 'idle', 'policyVersion': 1} : null,
+          ),
+          if (i < 2) 'followup': {
+            'state': i == 0 ? 'scheduled' : 'blocked',
+            'reason': i == 0 ? 'not-due' : 'growth-model-purpose-not-authorized',
+            'enabled': true, 'globalEnabled': true, 'budgetRemaining': 12, 'modelCostClass': 'free',
+            if (i == 0) 'nextEvaluateAt': '2026-12-30T11:30:00Z',
+          },
+        });
+      }
+      usePhoneView(tester);
+      await tester.pumpWidget(testApp(
+        RepaintBoundary(key: _boundaryKey, child: Material(child: GoalsPage(onOpenLeft: () {}))),
+        brightness: brightness, overrides: _overrides(host),
+      ));
+      await _settle(tester);
+      expect(find.text('追踪'), findsOneWidget);
+      expect(find.text('普通目标'), findsOneWidget);
+      expect(find.text('后台模型尚未获得此用途授权。'), findsOneWidget);
+      await _capture(tester, 'goals-${brightness.name}');
+      final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+      scroll.jumpTo(scroll.maxScrollExtent);
+      await _settle(tester);
+      await _capture(tester, 'goal-archive-${brightness.name}');
+      scroll.jumpTo(0);
+      await _settle(tester);
+      final details = find.byKey(const ValueKey('goal-details-goal-demo-0'));
+      await tester.tap(details);
+      await _settle(tester);
+      expect(find.textContaining('计划检查：'), findsOneWidget);
+      await _capture(tester, 'goal-detail-${brightness.name}');
+      await tester.tap(details);
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('goals-new')));
+      await _settle(tester);
+      await tester.enterText(find.byKey(const ValueKey('home-goals-title')), '每周读完一本书');
+      await tester.tap(find.byKey(const ValueKey('home-goal-cat-study')));
+      FocusManager.instance.primaryFocus?.unfocus();
+      await _settle(tester);
+      await _capture(tester, 'goal-create-${brightness.name}');
+      tester.view.physicalSize = const Size(640, 1440);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('goals-new')));
+      await _settle(tester);
+      await tester.tap(details);
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(host.calls.where((call) => call.method == 'POST' || call.method == 'PUT'), isEmpty);
+    });
+  }
   for (final brightness in Brightness.values) {
     testWidgets('动态信息流与推荐详情 ${brightness.name}', (tester) async {
       final host = await FakeZyHost.inMemory(
