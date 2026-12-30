@@ -528,7 +528,8 @@ void main() {
       ]);
       await _pumpPage(tester, const GoalsPage(), host: host);
 
-      expect(find.text('自主推进中'), findsOneWidget);
+      expect(find.text('已授权 · 待核实'), findsOneWidget);
+      expect(find.text('自主推进中'), findsNothing);
       final second = find.byKey(const ValueKey('zy-goal-item-goal-0002'));
       expect(find.descendant(of: second, matching: find.text('暂停自主')), findsOneWidget);
       expect(find.descendant(of: second, matching: find.text('撤回授权')), findsOneWidget);

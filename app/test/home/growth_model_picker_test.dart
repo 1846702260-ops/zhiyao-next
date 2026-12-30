@@ -126,6 +126,78 @@ class _GrowthStatusApi extends ZyLifeApi {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   setUpAll(loadTestFonts);
+  testWidgets('窄屏大字可选择结束时间，保存前不提交', (tester) async {
+    final host = await FakeZyHost.inMemory();
+    addTearDown(host.close);
+    usePhoneView(tester);
+    tester.view.physicalSize = const Size(640, 1440);
+    await tester.pumpWidget(testApp(
+      Builder(builder: (context) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.35)),
+        child: FeedSettings(api: ZyLifeApi(host.client)),
+      )),
+      overrides: _overrides(host),
+    ));
+    await _settle(tester);
+    await _tapVisible(tester, find.byKey(const ValueKey('1.timeWindow.endHour')));
+    await _tapVisible(tester, find.text('24:00').last);
+    expect(_puts(host), isEmpty);
+    await _tapVisible(tester, find.byKey(_saveKey));
+    expect((host.growthSchedule['timeWindow'] as Map)['endHour'], 24);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('探索设置分区与展开限制 ${brightness.name}', (tester) async {
+      final host = await FakeZyHost.inMemory();
+      addTearDown(host.close);
+      host.growthSchedule.addAll({
+        'mode': 'balanced',
+        'enabled': true,
+        'growthModelSelection': _selected.toJson(),
+        'runsToday': {'modelUnits': 6, 'reservedUnits': 2},
+        'budget': {'maxModelUnitsPerDay': 30, 'maxRunsPerDay': 8, 'maxItemsPerRun': 3},
+        'effective': {'intervalMinutes': 120, 'maxRunsPerDay': 8, 'maxItemsPerRun': 3},
+        'nextRunAt': '2026-12-30T10:00:00Z',
+        'proactivePreparation': {'enabled': false, 'version': 0},
+        'ideas': {'enabled': true, 'refreshMinutes': 360},
+        'approvals': {'unattendedRun': true},
+      });
+      final api = _GrowthStatusApi(host.client)
+        ..metadata = {
+          'automationAuthorized': true,
+          'costClass': 'free',
+          'authorizationGrant': {'status': 'approved', 'callsToday': 6, 'maxCallsPerDay': 30},
+        };
+      usePhoneView(tester);
+      await tester.pumpWidget(testApp(
+        const Scaffold(),
+        brightness: brightness,
+        overrides: _overrides(host),
+      ));
+      await _settle(tester);
+      tester.state<NavigatorState>(find.byType(Navigator).first).push(
+        MaterialPageRoute<void>(builder: (_) => RepaintBoundary(key: _boundaryKey, child: FeedSettings(api: api))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('自动探索已开启'), findsOneWidget);
+      await _capture(tester, 'feed-${brightness.name}');
+      final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+      final top = tester.getTopLeft(find.byType(ListView).first).dy;
+      scroll.jumpTo(tester.getTopLeft(find.text('探索计划')).dy - top - 22);
+      await _settle(tester);
+      await _capture(tester, 'options-${brightness.name}');
+      await _tapVisible(tester, find.byType(ExpansionTile).first);
+      expect(find.text('每轮搜索'), findsOneWidget);
+      await _capture(tester, 'limits-${brightness.name}');
+      expect(_puts(host), isEmpty);
+      await _tapVisible(tester, find.byType(ExpansionTile).first);
+      scroll.jumpTo(scroll.maxScrollExtent);
+      await _settle(tester);
+      await _capture(tester, 'more-${brightness.name}');
+    });
+  }
+
 
   testWidgets('picker uses Work catalog and supported efforts, save only changes independent background selection', (
     tester,
@@ -139,7 +211,7 @@ void main() {
     host.growthCostClass = 'unknown';
     await _open(tester, host);
     expect(find.text('当前宿主在线'), findsOneWidget);
-    expect(find.text('已保存模型可用 · 费率未知'), findsOneWidget);
+    expect(find.text('可用 · 费率未知'), findsOneWidget);
     expect(find.text('宿主服务商标识'), findsNothing);
     expect(find.text('模型标识'), findsNothing);
     await _capture(tester, 'a1-growth-model-picker-initial');
@@ -192,7 +264,7 @@ void main() {
       'diagnostic': {'httpStatus':400, 'providerRequestHash':'synthetic-diagnostic-secret'},
     };
     await _open(tester, host);
-    expect(find.text('自动探索已开启 · 尚不能运行'), findsOneWidget);
+    expect(find.text('自动探索待处理'), findsOneWidget);
     expect(find.byKey(const ValueKey('growth-automatic-block')), findsOneWidget);
     expect(find.textContaining('synthetic-diagnostic-secret'), findsNothing);
     expect(host.calls.where((c)=>c.method=='POST'||c.method=='PUT'), isEmpty);
@@ -209,7 +281,7 @@ void main() {
     await tester.pumpWidget(testApp(FeedSettings(api:_UnauthorizedGrowthApi(host.client)),overrides:_overrides(host)));
     await _settle(tester);
     final link=find.byKey(const ValueKey('growth-model-purpose-authorization'));
-    expect(find.textContaining('后台模型已配置，但未批准后台用途'),findsOneWidget);
+    expect(find.textContaining('请授权当前模型和思考档位'),findsOneWidget);
     await _tapVisible(tester,find.text('关闭'));
     await _tapVisible(tester,find.text('节省').last);
     await tester.fling(find.byType(Scrollable).first,const Offset(0,1500),2200);
@@ -281,8 +353,8 @@ void main() {
     host.growthCostClass = 'free';
     await _open(tester, host);
     expect(find.text('Hy4 Flash'), findsOneWidget);
-    expect(find.text('支持档位：高'), findsOneWidget);
-    expect(find.text('已保存模型可用 · 免费'), findsOneWidget);
+    expect(find.text('可选深度：高'), findsOneWidget);
+    expect(find.text('可用 · 免费'), findsOneWidget);
     await _tapVisible(tester, find.byKey(const ValueKey('growth-model-picker')));
     expect(find.text('选择独立后台模型'), findsOneWidget);
     // Opening a model selector never authorizes usage or modifies the saved configuration.
@@ -318,7 +390,7 @@ void main() {
       await _settle(tester);
       expect(find.byType(FeedSettings), findsOneWidget);
       expect(find.byKey(_pickKey), findsOneWidget);
-      expect(find.text('未配置，不会使用聊天或工作模型'), findsOneWidget);
+      expect(find.text('不影响聊天和工作的模型'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await _settle(tester);
     }
@@ -333,8 +405,8 @@ void main() {
     usePhoneView(tester);
     await tester.pumpWidget(testApp(RepaintBoundary(key:_boundaryKey,child:FeedSettings(api:api)),overrides:_overrides(host)));
     await _settle(tester);
-    expect(find.text('自动探索已开启 · 尚不能运行'),findsOneWidget);
-    expect(find.textContaining('并非不限额'),findsOneWidget);
+    expect(find.text('自动探索待处理'),findsOneWidget);
+    expect(find.textContaining('手动探索也没有可用额度'),findsOneWidget);
     expect(find.textContaining('同一模型已授权：不思考'),findsOneWidget);
     await _capture(tester,'a1-growth-settings-blocked');
     final link=find.byKey(const ValueKey('growth-model-purpose-authorization'));
@@ -345,7 +417,7 @@ void main() {
     Navigator.of(tester.element(find.byType(OwnerModelBudgetPage))).pop();
     await _settle(tester);
     expect(api.reads,2);
-    expect(find.textContaining('已获后台用途授权 · 今日已用 0/5 次'),findsOneWidget);
+    expect(find.textContaining('已授权 · 今日已用 0/5 次'),findsOneWidget);
     await tester.fling(find.byType(Scrollable).first,const Offset(0,1400),2200);
     await _settle(tester);
     expect(find.textContaining('探索额度不足'),findsOneWidget);
@@ -375,7 +447,7 @@ void main() {
     await tester.pumpWidget(testApp(RepaintBoundary(key:_boundaryKey,child:FeedSettings(api:api)),
       brightness:Brightness.dark,overrides:_overrides(host)));
     await _settle(tester);
-    expect(find.text('已开启自动探索'),findsOneWidget);
+    expect(find.text('自动探索已开启'),findsOneWidget);
     await _capture(tester,'a1-growth-settings-small-dark');
     final amount=find.byWidgetPredicate((w)=>w is TextFormField && (w.key?.toString().contains('budget.maxModelUnitsPerDay')??false));
     await _tapVisible(tester,amount);
@@ -422,7 +494,7 @@ void main() {
     Navigator.of(tester.element(find.byType(OwnerModelBudgetPage))).pop();
     await _settle(tester);
     expect(find.text('授权状态待核实，请刷新'),findsOneWidget);
-    expect(find.text('已获后台用途授权'),findsNothing);
+    expect(find.text('已授权'),findsNothing);
     expect(tester.widget<FilledButton>(find.byKey(_saveKey)).onPressed,isNull);
     expect(_puts(host),isEmpty);
     api.failRead=false;
