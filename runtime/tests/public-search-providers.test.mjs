@@ -99,9 +99,9 @@ test('SearXNG only explicitly configured local private service; no leak of confi
  const r=await searchProviderOnce('searxng','公开新闻',undefined,async(url)=>{assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/search');return json({results:[{url:source.url,title:source.title,content:'公开摘要'}]})},{searxngUrl:'http://127.0.0.1:8899'});
  assert.equal(r.kind,'returned');assert.equal(r.endpoint,'configured-local-searxng');assert.equal(JSON.stringify(r).includes('127.0.0.1'),false);
 });
-test('Bing diagnostic once uses exact www endpoint and intact query; ignores private entries',async()=>{
+test('Bing diagnostic once preserves legacy cn endpoint and intact query; ignores private entries',async()=>{
  const r=await searchProviderOnce('bing-rss','site:gov.cn 政府工作报告',undefined,async(url,init)=>{
-  assert.equal(url.hostname,'www.bing.com');assert.equal(url.searchParams.get('q'),'site:gov.cn 政府工作报告');assert.equal(init.redirect,'manual');
+  assert.equal(url.hostname,'cn.bing.com');assert.equal(url.searchParams.get('q'),'site:gov.cn 政府工作报告');assert.equal(init.redirect,'manual');
   return new Response('<rss><channel><item><title>内部</title><link>http://127.0.0.1/x</link></item><item><title>政府报告</title><link>https://gov.cn/report.html</link><description>公开原文摘录</description></item></channel></rss>',{headers:{'content-type':'text/xml'}});
  });
  assert.equal(r.kind,'returned');assert.equal(r.sources.length,1);assert.equal(r.sources[0].url,'https://gov.cn/report.html');assert.equal(r.physicalRequests,1);
@@ -118,4 +118,11 @@ test('provider results with only structurally invalid addresses are not a real z
  assert.equal(s.kind,'invalid_response');
  const b=await searchProviderOnce('bing-rss','公开资料',undefined,async()=>new Response('<rss><channel><item><title>bad</title><link>http://127.0.0.1/</link></item></channel></rss>'));
  assert.equal(b.kind,'invalid_response');
+});
+
+test('Bing alternate hostname must be explicitly selected and never arbitrary or automatically followed',async()=>{
+ for(const [bingHost,expected] of [['www.bing.com','www.bing.com'],['bad.example','cn.bing.com']]){
+  let count=0;const r=await searchProviderOnce('bing-rss','公开资料',undefined,async(url,init)=>{count++;assert.equal(url.hostname,expected);assert.equal(init.redirect,'manual');return new Response('',{status:301,headers:{location:'https://other.example/'}})},{bingHost});
+  assert.equal(r.endpoint,expected);assert.equal(r.kind,'unavailable');assert.equal(r.status,301);assert.equal(count,1);
+ }
 });

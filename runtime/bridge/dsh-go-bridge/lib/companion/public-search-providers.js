@@ -7,8 +7,8 @@ import {normalizeSearchQuery,uniqueSearchSources,parseRawRss,parseRawSearxng} fr
 
 const EXA='https://mcp.exa.ai/mcp';
 const TAVILY='https://api.tavily.com/search';
-const BING='https://www.bing.com/search';
-const ENDPOINTS={'exa-mcp':'mcp.exa.ai','tavily-keyless':'api.tavily.com','searxng':'configured-local-searxng','bing-rss':'www.bing.com'};
+const BING='https://cn.bing.com/search';
+const ENDPOINTS={'exa-mcp':'mcp.exa.ai','tavily-keyless':'api.tavily.com','searxng':'configured-local-searxng','bing-rss':'cn.bing.com'};
 const MAX_BYTES=512*1024;
 const HEADERS={'User-Agent':'DSH-Go Public Search/1.0','Accept-Language':'zh-CN,zh;q=0.9,en;q=0.6'};
 const error=(kind,status,retryAfterMs)=>Object.assign(new Error(kind),{kind,status,retryAfterMs});
@@ -137,8 +137,8 @@ async function exaSearch(query,send){
   if(result.isError)throw error(rpcKind((result.content??[]).find(x=>x?.type==='text')));
   return exaResults(result);
 }
-export async function searchProviderOnce(id,query,signal,request=fetch,{searxngUrl=process.env.ZY_SEARXNG_URL,timeoutMs=9000}={}){
-  const endpoint=ENDPOINTS[id];
+export async function searchProviderOnce(id,query,signal,request=fetch,{searxngUrl=process.env.ZY_SEARXNG_URL,timeoutMs=9000,bingHost='cn.bing.com'}={}){
+  const endpoint=id==='bing-rss'&&['cn.bing.com','www.bing.com'].includes(bingHost)?bingHost:ENDPOINTS[id];
   let physicalRequests=0,searchRequests=0,status;
   const finish=(kind,sources=[],extra={})=>({provider:id,endpoint:endpoint??'unconfigured',kind,sources,physicalRequests,searchRequests,
     retrievedAt:new Date().toISOString(),...(Number.isInteger(status)?{status}:{}),...extra});
@@ -184,6 +184,7 @@ export async function searchProviderOnce(id,query,signal,request=fetch,{searxngU
       if(!raw.length&&Array.isArray(data.unresponsive_engines)&&data.unresponsive_engines.length)throw error('unavailable',response.status);
     }else{
       const url=new URL(BING);
+      if(bingHost==='www.bing.com')url.hostname=bingHost;
       for(const [k,v] of [['format','rss'],['q',q],['mkt','zh-CN'],['setlang','zh-hans'],['count','10']])url.searchParams.set(k,v);
       const response=await send(url,{headers:{Accept:'application/rss+xml, application/xml, text/xml'}});
       const xml=await payload(response);
