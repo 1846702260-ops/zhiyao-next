@@ -272,6 +272,20 @@ export async function appendNativeAdmissionRecord(ctx,session,data){
   if(typeof sessions?.flush!=='function'||await sessions.flush(session)!==true)throw Error('native admission durability unconfirmed');
   return seq;
 }
+export const OWNER_INTENT_EVENT='plugin:dsh-go-bridge/owner-intent';
+/** Persist the bounded host-only intent projection in native session history.
+ * The full proposed tool arguments remain in the existing native tool/call.
+ * A successful append is not a successful action; require native flush before
+ * any subsequent admission and leave uncertain effects fenced. */
+export async function appendNativeOwnerIntentRecord(ctx,session,data){
+  const api=await loadNativeReceiptApi(ctx);
+  if(!api||!session||typeof session!=='object')throw Error('native intent API unavailable');
+  const seq=api.appendPluginRecord(session,OWNER_INTENT_EVENT,data);
+  if(!Number.isSafeInteger(seq)||seq<0)throw Error('native intent append returned no seq');
+  const sessions=ctx.get?.('sessions');
+  if(typeof sessions?.flush!=='function'||await sessions.flush(session)!==true)throw Error('native intent durability unconfirmed');
+  return seq;
+}
 export async function appendNativeReceiptRecord(ctx, session, data) {
   const custom = ctx?.get?.('zyTaskReceiptWriter');
   if (typeof custom === 'function') {
