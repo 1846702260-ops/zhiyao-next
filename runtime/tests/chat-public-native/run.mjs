@@ -79,7 +79,7 @@ function toolUses(res, calls) {
   sse(res, 'message_stop', {});
 }
 function toolUse(res, name, input) { toolUses(res, [{ name, input }]); }
-const dispatched=new Set();
+const dispatched=new Set(),confirmedContinuations=new Set();
 function decide(body) {
  const messages=body.messages??[],system=textOf(body.system),last=messages.at(-1);
  const user=textOf([...messages].reverse().find(m=>m.role==='user'&&!m.content?.some?.(x=>x.type==='tool_result'))?.content);
@@ -91,7 +91,8 @@ function decide(body) {
  const lastOwnerBlock=ownerBlocks.findLast(t=>/^PUBLIC_/u.test(t.trim())||t.trim()==='好');
  if(lastOwnerBlock&&/^PUBLIC_CONFIRM_(?:SEARCH|READ|VETO)\b/u.test(lastOwnerBlock.trim()))return {kind:'text',text:'我可以按你刚才的公开目标核实。要继续吗？'};
  if(lastOwnerBlock?.trim()==='好'){
-   if(JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'根据真实工具结果核实完成或确认未执行。'};
+   if(confirmedContinuations.has(nonce)||JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'根据真实工具结果核实完成或确认未执行。'};
+   confirmedContinuations.add(nonce);
    const previous=[...messages].reverse().find(m=>m.role==='user'&&/PUBLIC_CONFIRM_(?:SEARCH|READ|VETO)/u.test(textOf(m.content)));
    const scope=textOf(previous?.content);
    if(scope.includes('PUBLIC_CONFIRM_READ'))return {kind:'tool',name:'zy_web_read',input:{url:'https://example.com/orbit',purpose:'请阅读公开网页 https://example.com/orbit'}};
