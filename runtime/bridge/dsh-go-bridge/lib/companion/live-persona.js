@@ -1,6 +1,7 @@
 // The native dsh-persona plugin accepts a static string, and rc.4 deliberately
 // chooses the complete original section before waterfall transformations.
 // Register the same complete scoped section with a genuine live text provider.
+import {registerBuiltinSkills} from './builtin-skills.js';
 export const name='dsh-go-live-persona';
 export const inject=['systemPrompt','dshGoPersona'];
 
@@ -36,5 +37,8 @@ export function apply(ctx){
  prompt.section({name:'deployment:persona-suffix',order:prompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX'),text:''});
  prompt.suppressRuntimeContext();
  // Scope follows the actual native preset mount; optional on older hosts.
- if(typeof ctx.inject==='function')ctx.inject(['skills'],scope=>{registerChatPageSkill(scope.get('skills'));});
+ if(typeof ctx.inject==='function'){
+   ctx.inject(['skills'],scope=>{registerChatPageSkill(scope.get('skills'));});
+   ctx.inject(['skills','zyOwnerPolicy'],scope=>{registerBuiltinSkills(scope.get('skills'),scope.get('zyOwnerPolicy'));});
+ }
 }
