@@ -16,6 +16,10 @@ import 'package:flutter/physics.dart';
 /// 系统开启"移除动画"时,用 [of] 取时长会得到 0;循环动画用 [reduced]
 /// 判断后停在静止帧。
 abstract final class AppMotion {
+  /// Overlap several streamed phrases while the previous lines stay solid.
+  static const replyFade = Duration(milliseconds: 420);
+  static const replyLine = Duration(milliseconds: 135);
+
   /// 按压缩放、水波起始;列表里按压显现前的等待,和显现后至少停留的时长。
   static const press = Duration(milliseconds: 90);
 

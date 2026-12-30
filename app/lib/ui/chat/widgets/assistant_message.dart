@@ -14,6 +14,7 @@ import '../../../performance/refresh_rate.dart';
 import '../../../speech/read_aloud.dart';
 import '../../speech/speech_ui.dart';
 import '../../common/expand_reveal.dart';
+import '../../common/smooth_size.dart';
 import '../../common/typing_indicator.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -186,7 +187,16 @@ class _AssistantMessageState extends State<AssistantMessage> {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        _body!,
+        // The fluid list already glides as new lines arrive.
+        if (AppMotion.fluid(context))
+          _body!
+        else
+          SmoothSize(
+            duration: AppMotion.of(context, AppMotion.replyLine),
+            alignment: AlignmentDirectional.topStart,
+            curve: Curves.easeOut,
+            child: _body!,
+          ),
         if (streaming)
           PositionedDirectional(
             start: 1,

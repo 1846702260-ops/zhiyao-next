@@ -627,10 +627,10 @@ class MarkdownBody extends StatefulWidget {
   /// Characters a second when the model is slower than this; the reveal goes faster
   /// by itself when it would fall behind. Near a comfortable reading pace, so the text
   /// flows evenly instead of catching up in bursts.
-  static const _revealPace = 150.0;
+  static const _revealPace = 120.0;
 
   /// How long the newest words take to fade in.
-  static const _revealFade = 0.18;
+  static final _revealFade = AppMotion.replyFade.inMilliseconds / 1000;
 
   /// Shared preparation before tail repair. The reveal uses [streaming] false:
   /// formulas are left to the library's own hold, while table headers become

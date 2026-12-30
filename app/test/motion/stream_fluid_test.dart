@@ -204,16 +204,20 @@ void main() {
     testWidgets('a reply mounted halfway shows what is there instead of retyping it', (tester) async {
       usePhoneView(tester);
       await tester.pumpWidget(reply(assistant(2, lines(3), rowKey: 'm', streaming: true)));
-      expect(tester.widget<MarkdownBody>(find.byType(MarkdownBody)).reveal, isFalse);
+      // The renderer can be enabled for future appends without replaying the prefix.
+      expect(find.textContaining('这是第 2 段正文', findRichText: true), findsWidgets);
+      final height = tester.getSize(find.byType(MarkdownBody)).height;
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(tester.getSize(find.byType(MarkdownBody)).height, height);
     });
 
-    testWidgets('the standard tier keeps its cursor and no reveal', (tester) async {
+    testWidgets('the standard tier fades new text without a typing cursor', (tester) async {
       usePhoneView(tester);
       await tester.pumpWidget(reply(assistant(2, '', rowKey: 'm', streaming: true), fluid: false));
       await tester.pumpWidget(reply(assistant(2, '第一段', rowKey: 'm', streaming: true), fluid: false));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(tester.widget<MarkdownBody>(find.byType(MarkdownBody)).reveal, isFalse);
-      expect(find.byType(StreamingCursor), findsOneWidget);
+      expect(tester.widget<MarkdownBody>(find.byType(MarkdownBody)).reveal, isTrue);
+      expect(find.byType(StreamingCursor), findsNothing);
     });
 
     testWidgets('a long pause gets a quiet dot, new text puts it away', (tester) async {
@@ -364,28 +368,30 @@ void main() {
       );
     }
 
-    testWidgets('the header\'s title and status crossfade, the conversation fades in', (tester) async {
+    testWidgets('Work keeps its compact header as the conversation fades in', (tester) async {
       await open(tester);
-      final swaps = find.descendant(of: find.byType(ChatHeader), matching: find.byType(FluidTextSwap));
-      expect(swaps, findsNWidgets(2));
+      expect(tester.widget<ChatHeader>(find.byType(ChatHeader)).workPage, isTrue);
+      expect(find.byKey(const ValueKey('chat-menu')), findsOneWidget);
       expect(find.byType(FluidFadeIn), findsOneWidget);
     });
 
     testWidgets('a new line is glided to, and it arrives', (tester) async {
       final harness = await open(tester);
       expect(position(tester).extentAfter, lessThan(1));
+      double top() => tester.getTopLeft(find.byType(MarkdownBody).last).dy;
+      final start = top();
       grow(harness, '\n\n新的一段新的一段新的一段新的一段新的一段新的一段新的一段新的一段新的一段新的一段新的一段新的一段');
-      await tester.pump(const Duration(milliseconds: 40));
-      await tester.pump();
-      final behind = position(tester).extentAfter;
-      expect(behind, greaterThan(1), reason: 'not snapped');
-      var last = behind;
-      for (var i = 0; i < 60; i++) {
+      // The reveal may wait for its first frame before the new line exists.
+      // Track the actual reading position, not an assumed frame of scroll lag.
+      final positions = <double>[start];
+      for (var i = 0; i < 70; i++) {
         await tester.pump(const Duration(milliseconds: 16));
-        final now = position(tester).extentAfter;
-        expect(now, lessThanOrEqualTo(last + 0.01), reason: 'only ever closing in');
-        last = now;
+        final now = top();
+        expect(now, lessThanOrEqualTo(positions.last + 0.5), reason: 'no downward bounce');
+        positions.add(now);
       }
+      expect(positions.last, lessThan(start - 10));
+      expect(positions.where((y) => y < start - 1 && y > positions.last + 1).toSet().length, greaterThan(2));
       expect(position(tester).extentAfter, lessThan(1));
     });
 

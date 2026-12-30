@@ -171,6 +171,7 @@ void main() {
       of: find.byType(MuseStreamText), matching: find.byType(Text),
     )).textSpan! as TextSpan;
     await show('已读');
+    await tester.pumpAndSettle();
     await show('已读第一段');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
@@ -178,11 +179,32 @@ void main() {
     expect(body().text, '已读');
     final chunks = body().children!;
     expect(chunks.first.style!.color!.a, greaterThan(chunks.last.style!.color!.a));
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
     expect(find.text('已读第一段第二段'), findsOneWidget);
     await show('已读第一段第二段末尾');
     await show('替换');
     expect(find.text('替换'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a burst forms a continuous gradient and finishes without a hard cut', (tester) async {
+    const text = '沿着海岸线慢慢骑行，等到太阳落下去，再一起沿原路回家。';
+    Future<void> show(bool live) => tester.pumpWidget(testApp(MuseStreamText(text, streaming: live)));
+    TextSpan body() => tester.widget<Text>(find.descendant(
+      of: find.byType(MuseStreamText), matching: find.byType(Text),
+    )).textSpan! as TextSpan;
+    await show(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 210));
+    final spans = body().children!;
+    final alphas = spans.map((s) => s.style!.color!.a).toList();
+    expect(alphas.toSet().length, greaterThan(4));
+    expect(alphas, orderedEquals(alphas.toList()..sort((a,b) => b.compareTo(a))));
+    expect(body().toPlainText(), text);
+    await show(false);
+    expect(body().children!.first.style!.color!.a, closeTo(alphas.first, 0.01));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text(text), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

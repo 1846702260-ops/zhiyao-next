@@ -12,6 +12,7 @@ import '../chat/widgets/theme_message_style.dart';
 import '../chat/widgets/theme_role_tag.dart';
 import '../../state/shell_skin_state.dart' show ShellSkinScope;
 import '../common/guarded_selectable_text.dart';
+import '../common/smooth_size.dart';
 import '../theme/theme.dart';
 import '../theme/app_icons.dart';
 import 'muse_stream_text.dart';
@@ -109,7 +110,9 @@ class MuseMessage extends StatelessWidget {
             style: style,
             onSelectionChanged: onSelectionChanged,
           )
-        : live ? MuseStreamText(shown, style: style) : Text(shown, style: style);
+        : !mine && !preview
+        ? MuseStreamText(shown, style: style, streaming: live)
+        : Text(shown, style: style);
     final content = reference.ids.isEmpty
         ? body
         : Column(
@@ -453,13 +456,20 @@ class _MuseMarkdownState extends State<_MuseMarkdown> {
   Widget build(BuildContext context) {
     // Keep the rendered blocks mounted on the streaming-to-final handoff.
     _reveal = !AppMotion.reduced(context) && (_reveal || widget.live);
-    return MarkdownBody(
+    final body = MarkdownBody(
       text: widget.text,
       streaming: widget.live,
       reveal: _reveal,
       passive: true,
       replyTypography: true,
       selectable: false,
+    );
+    if (!_reveal) return body;
+    return SmoothSize(
+      duration: AppMotion.replyLine,
+      alignment: AlignmentDirectional.topStart,
+      curve: Curves.easeOut,
+      child: body,
     );
   }
 }
