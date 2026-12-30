@@ -342,6 +342,12 @@ export function createZyLifeRoutes(webCtx, deps) {
         const body = await readJson(req);
         const result = await svc.explore({ requestId: requestIdOf(req, body), trigger: 'manual', maxItems: body.maxItems, approvalScope: body.approvalScope, authorizePaidModel: body.authorizePaidModel, authorizeUnknownCost: body.authorizeUnknownCost, approvedAdditionalUnits: body.approvedAdditionalUnits, budgetUnits: body.budgetUnits });
         if (result.run?.result === 'failed') {
+          if(result.run.reason==='growth-budget-preflight-denied'){
+            const unknown=result.run.usage?.reason==='reservation-unconfirmed';
+            fail('zy/growth-budget-preflight-denied',unknown?503:409,
+              '本次生成流程所需模型调用额度不足或无法确认；未开始模型调用。',
+              {runId:result.run.id,reason:result.run.usage?.reason??'unconfirmed',budgetPreflight:result.run.usage?.budgetPreflight});
+          }
           fail('zy/explore-failed', 502, `探索生成失败：${result.run.error ?? '未知原因'}`, { runId: result.run.id, reason: result.run.reason });
         }
         send(res, result.deduplicated ? 200 : 201, { v: 1, run: result.run, items: result.items, deduplicated: Boolean(result.deduplicated) });

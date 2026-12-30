@@ -9,7 +9,7 @@
 //   3) optionally reflects on the first results and issues follow-up queries/checks;
 //   4) reads a bounded number of public pages and composes feed items from retrieved sources.
 // Every step is recorded in `usage.trace`; every model call contributes to token usage.
-import {callGrowthModel} from './model-adapter.js';
+import {callGrowthModel,beginGrowthBatch,endGrowthBatch} from './model-adapter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { terms } from '../companion/search-relevance.js';
 import { publicSearch } from '../companion/public-search.js';
@@ -443,6 +443,8 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         };
       },
     };
+    let settledUsage=null;
+    let reservedBudget=null;
     const trace = [];
     const sourceOps = { checks: [], controls: [] };
     const candidates = [];
@@ -538,6 +540,11 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
             trigger,sourceChecks:cachedChecks.size,trace:sourceOps.checks.map(c=>({step:'checkSource',url:c.url,ok:true,changed:false}))})};
         }
       }
+      // Reserve all needed physical calls before the first one. Exclusive
+      // configured source runs have no REFINE stage; a non-exclusive selected
+      // three-stage pipeline must not spend PLAN/REFINE then fail COMPOSE.
+      if(signal.aborted)throw abortError('preflight');
+      reservedBudget=await beginGrowthBatch(webCtx,selection,modelState,exclusive?2:maxModelCalls);
       if(memoryProbe?.available||memoryProbe?.owner)memories=await recallOwnerMemory({growthMemory,memosUrl,query:recallQuery,signal,limit:5,expectedProbe:memoryProbe});
       refreshScope();
       // A cheap recheck cannot authorize a target ruled out by actual recall.
@@ -899,6 +906,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         at: new Date(now()).toISOString(),
       };
 
+      settledUsage=usage;
       return {
         items,
         discovery,
@@ -913,9 +921,17 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
       const aborted = Boolean(signal.aborted || error?.name === 'AbortError');
       if (!error?.zyUsage) error.zyUsage = modelState.snapshot({ failed: true, ...(aborted ? { aborted: true } : {}) });
       else Object.assign(error.zyUsage, modelState.snapshot({ failed: true, ...(aborted ? { aborted: true } : {}) }));
+      settledUsage=error.zyUsage;
       throw error;
     } finally {
       clearTimeout(overall);
+      const settlement=await endGrowthBatch(webCtx,selection,modelState);
+      if(settledUsage && settlement && reservedBudget){
+        settledUsage.budgetPreflight={requiredCalls:reservedBudget.requiredCalls,remainingCalls:reservedBudget.remainingCalls,
+          reservedCalls:reservedBudget.reservedCalls,resetAt:reservedBudget.resetAt,resetTimezone:reservedBudget.resetTimezone};
+        settledUsage.reservationSettlement=settlement.ok===true?{state:'settled',consumedCalls:settlement.consumedCalls,releasedCalls:settlement.releasedCalls}
+          :{state:'unconfirmed',code:settlement.code,heldUntil:reservedBudget.reservationExpiresAt??null};
+      }
     }
   };
   // Scheduled (unattended) runs require explicit owner approval of paid/model budget.
