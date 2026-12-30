@@ -772,7 +772,11 @@ export function createControl(getRoutes, controlOptions = {}) {
           const {provider:_provider,model:_model,reasoningEffort:_effort,foreground:_foreground,acknowledgement:_ack,...intentArgs}=args;
           if(usingBrowser&&(selected||origin.targetUrls?.includes(args.url)))delete intentArgs.url;
           const denied=workIntent(intentArgs,origin);
-          if (denied) return denied;
+          if(denied){
+            if(denied.startsWith('请从主人本轮原话')||denied.startsWith('浏览器交办需引用'))
+              return JSON.stringify({ok:false,kind:'invalid_brief',field:'objective',reason:'owner-source-mismatch',canRepair:true,message:denied+' objective 可沿用已核实的 ownerObjective；不要自行补充绝对路径、新网址、新操作或扩展权限。'});
+            return denied;
+          }
           const planOrigin=selected
             ? {...origin, targetUrls:[...(Array.isArray(origin.targetUrls)?origin.targetUrls:[]),selected]}
             : separateNonBrowser?{...origin,targetUrls:[]}:origin;
@@ -878,7 +882,7 @@ export function controlTool(ctx) {
     parameters: {type:'object', additionalProperties:false, required:['action'], properties:{
       action:{type:'string', enum:['capabilities','calculate','weather','search','read','env','clock','applications','memory-search','history-search','standard-work','research','status','supplement','recover-work']},
       steps:{type:'array',minItems:1,maxItems:64,items:{type:'object',additionalProperties:false,
-        required:['goal','expect','proof'],properties:{goal:{type:'string'},expect:{type:'string'},proof:{type:'string',enum:['source','artifact','web','browser']},dependsOn:{type:'array',items:{type:'integer'}},url:{type:'string'}}}},
+        required:['goal','expect','proof'],properties:{goal:{type:'string'},expect:{type:'string'},proof:{type:'string',enum:['source','artifact','web','browser'],description:'source=只读原始文件或其他原生来源并核对内容；artifact=确需创建/修改的成果文件，必须有实际写入及最后版本的读回证据，不用于只读已有文件；web=公开只读检索/读取证据；browser=实际受控浏览器交互与帧证据。轻量独立Work可省略steps，不必为了派活增加计划。'},dependsOn:{type:'array',items:{type:'integer'},description:'可省略；引用此前步骤的序号，从1开始，首步为空数组，不是从0开始。'},url:{type:'string'}}}},
       browserMode:{type:'string',enum:['auto','mobile','desktop']},browserPresentation:{type:'string',enum:['show','available']},browserPresentationQuote:{type:'string',maxLength:240},purpose:{type:'string',maxLength:500},target:{type:'string',enum:['current']},operation:{type:'string',enum:['applications','workspace']},
       delivery:{type:'string',enum:['direct','synthesize']}, depth:{type:'string',enum:['normal','deep']}, city:{type:'string'}, query:{type:'string'}, beforeSeq:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:8},role:{type:'string',enum:['all','owner','assistant']},url:{type:'string'}, a:{type:'number'}, b:{type:'number'},
       op:{type:'string',enum:['+','-','*','/']}, ownerObjective:{type:'string',maxLength:800},foreground:{type:'string',enum:['yield','continue']},acknowledgement:{type:'string',maxLength:180},objective:{type:'string'}, context:{type:'string'}, criteria:{type:'string'},taskId:{type:'string',minLength:1,maxLength:128},scheduleId:{type:'string',maxLength:80},scheduleOccurrenceAt:{type:'string',maxLength:40},provider:{type:'string',maxLength:128},model:{type:'string',maxLength:128},reasoningEffort:{type:'string',maxLength:32},
