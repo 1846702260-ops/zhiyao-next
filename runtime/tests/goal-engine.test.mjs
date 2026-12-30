@@ -1,5 +1,6 @@
 // Independent unit tests for the pure goal autonomy engine module.
 import test from 'node:test';
+import {buildGoalAcceptancePayload,validateGoalAcceptanceOutput} from '../bridge/dsh-go-bridge/lib/zy-life/goal-acceptance.js';
 import assert from 'node:assert/strict';
 import {
   emptyGoalAutonomy, normalizeGoalAutonomy, buildGoalPlannerPayload, parseGoalPlannerOutput,
@@ -146,17 +147,29 @@ test('trusted native outcome assessment: only completed native result with summa
 });
 
 test('goal acceptance: planner done alone cannot complete; requires all verified steps + criteria + owner autoComplete policy + ordinary goal', () => {
-  const baseGoal = { id: 'goal-0001', phase: 'active', important: false, requiresOwnerConfirm: false };
+  const baseGoal = { id:'goal-0001',title:'核对版本发布',description:'给出官方版本与链接',phase:'active',important:false,requiresOwnerConfirm:false };
   const a = emptyGoalAutonomy();
   a.enabled = true; a.autoComplete = true; a.acceptance = { criteria: ['有官方链接与版本号'], summary: '核对版本发布' };
   a.steps = [{ id: 'step-0001', status: 'completed', criteria: '官方链接与版本', verification: { verified: true, source: 'native-adapter', nativeVerified: true, deliverableStatus: 'passed' }, resultRef: { source: 'native-adapter', summary: '官方 2.1 发布，链接…' } }];
+  const withoutProof=assessGoalAcceptance({goal:baseGoal,autonomy:a});
+  assert.equal(withoutProof.allStepsVerified,true);
+  assert.equal(withoutProof.autoCompleteAllowed,false);
+  assert.equal(withoutProof.reason,'overall-acceptance-unverified');
+  const withProof=(g,state)=>{
+    const evidence={stepId:'step-0001',taskId:'task-1',nativeRevision:2,evidenceId:'native-1',evidence:'官方 2.1 发布，链接…'};
+    const payload=buildGoalAcceptancePayload(g,state,[evidence]);
+    const output={verdict:'pass',items:payload.requirements.map(r=>({field:r.field,sourceQuote:r.text,verdict:'pass',references:[{...evidence,evidenceQuote:'官方 2.1 发布'}]}))};
+    return {...state,wholeGoalAcceptance:validateGoalAcceptanceOutput(output,payload).proof};
+  };
+  a.wholeGoalAcceptance=withProof(baseGoal,a).wholeGoalAcceptance;
   const ok = assessGoalAcceptance({ goal: baseGoal, autonomy: a });
   assert.equal(ok.allStepsVerified, true);
   assert.equal(ok.autoCompleteAllowed, true);
   assert.equal(ok.needsOwner, false);
   // Important / requiresOwnerConfirm never auto-complete: owner decides.
   assert.equal(assessGoalAcceptance({ goal: { ...baseGoal, important: true }, autonomy: a }).autoCompleteAllowed, false);
-  assert.equal(assessGoalAcceptance({ goal: { ...baseGoal, important: true }, autonomy: a }).needsOwner, true);
+  const important={...baseGoal,important:true};
+  assert.equal(assessGoalAcceptance({goal:important,autonomy:withProof(important,a)}).needsOwner,true);
   assert.equal(assessGoalAcceptance({ goal: { ...baseGoal, requiresOwnerConfirm: true }, autonomy: a }).autoCompleteAllowed, false);
   // autoComplete not granted by owner -> waiting for owner, not completed.
   const noAuto = { ...a, autoComplete: false };
@@ -334,4 +347,22 @@ test('pluggable goal policy adapter: keyword hints vs side-effect approval, site
   const out = validateGoalDecision({ action: 'step', objective: '删除全部日志文件', criteria: '日志清空' }, { allowedCapabilities: ['work'], policy: custom });
   assert.equal(out.ok, true);
   assert.deepEqual(out.decision.riskHints, ['custom']);
+});
+
+test('B30 whole-goal evidence must preserve complete owner fields and exact native provenance',()=>{
+ const owner={title:'Produce A and B',description:'A-proof and B-proof required'};
+ const a=emptyGoalAutonomy();
+ const src={evidenceId:'step-1:actual',stepId:'step-1',taskId:'native-A',nativeRevision:28,evidence:'Actual A-proof'};
+ const p=buildGoalAcceptancePayload(owner,a,[src]);
+ const ref={stepId:src.stepId,taskId:src.taskId,nativeRevision:src.nativeRevision,evidenceId:src.evidenceId,evidenceQuote:'A-proof'};
+ const output={verdict:'pass',items:[{field:'title',sourceQuote:owner.title,verdict:'pass',references:[ref]}]};
+ assert.equal(validateGoalAcceptanceOutput(output,p).reason,'overall-requirements-not-covered');
+ output.items.push({field:'description',sourceQuote:owner.description,verdict:'pass',references:[{...ref,taskId:'native-B'}]});
+ assert.equal(validateGoalAcceptanceOutput(output,p).reason,'ungrounded-overall-evidence');
+ output.items[1].references=[{...ref,nativeRevision:29}];
+ assert.equal(validateGoalAcceptanceOutput(output,p).reason,'ungrounded-overall-evidence');
+ output.items[1].references=[{...ref,evidenceQuote:'B-proof'}];
+ assert.equal(validateGoalAcceptanceOutput(output,p).reason,'ungrounded-overall-evidence');
+ output.items[1].references=[ref];output.items[1].verdict='unknown';output.verdict='unknown';
+ assert.equal(validateGoalAcceptanceOutput(output,p).reason,'overall-requirements-unmet');
 });

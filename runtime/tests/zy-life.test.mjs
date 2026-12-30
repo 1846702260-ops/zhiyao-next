@@ -310,7 +310,7 @@ test('schedule: modes, budget, time window, foreground priority, emergency stop,
 
   // invalid values rejected
   await assert.rejects(() => life.updateSchedule({ mode: 'turbo' }), (e) => e.code === 'zy/invalid-request');
-  await assert.rejects(() => life.updateSchedule({ timeWindow: { startHour: 22, endHour: 6 } }), (e) => e.code === 'zy/invalid-request');
+  await assert.rejects(() => life.updateSchedule({ timeWindow: { startHour: 22, endHour: 22 } }), (e) => e.code === 'zy/invalid-request');
 
   // custom mode
   const custom = await life.updateSchedule({

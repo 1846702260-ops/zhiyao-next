@@ -219,16 +219,17 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
       return { ok: true };
     },
 
-    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot, requireChatSession = false, requiredCapabilities = [], targetUrls = [], acceptedScope = null, chatIntent, admission, preparation = null }) {
+    async createWork({ kind, refId, title, description, chatSessionId, nativeRequestId, growthSnapshot, requireChatSession = false, requiredCapabilities = [], targetUrls = [], acceptedScope = null, chatIntent, admission, preparation = null, autonomyAdmissionCheck=null }) {
       const nativeReserve = webCtx?.get?.('zyResearchBudget')?.reserve;
       const current=()=>!admission||(admission.valid()&&!admission.signal?.aborted);
-      if(!current())fail('zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
-      const reserve=typeof nativeReserve==='function'&&admission?async (...args)=>{
-        if(!current())return false;
+      const stillAllowed=async()=>current()&&(!autonomyAdmissionCheck||await autonomyAdmissionCheck()===true);
+      if(!await stillAllowed())fail(autonomyAdmissionCheck?'zy/goal-policy-revoked':'zy/owner-turn-ended',409,'主人已取消或当前授权发生变化，未派发');
+      const reserve=typeof nativeReserve==='function'&&(admission||autonomyAdmissionCheck)?async (...args)=>{
+        if(!await stillAllowed())return false;
         // Preserve the single native budget's exact purpose/selection as well
         // as its stable request key. A guard must not downgrade growth to Work.
         const accepted=await nativeReserve(...args);
-        return current()?accepted:false;
+        return await stillAllowed()?accepted:false;
       }:nativeReserve;
       if (typeof reserve !== 'function') {
         unsupported('宿主未配置委派授权预算（zyResearchBudget.reserve），无法提交真实 Work');
@@ -253,6 +254,17 @@ export function createMuseWorkAdapter({ webCtx, museTaskRoutes, now = Date.now }
 
       // ---- Native standard Work path for file delivery / controlled browser capabilities.
       if (hasStandard && req.some((c) => c === 'files' || c === 'browser')) {
+        // A durable owner-approved goal is allowed to resume after host restart,
+        // even when no phone is attached. Load ONLY its already validated
+        // original companion, never manufacture a new session or permissions.
+        if(kind==='goal'&&acceptedScope==='owner-confirmed-autonomy-policy'&&chatRef&&
+          !webCtx.get('agents')?.get(chatRef)){
+          let origin;
+          try{origin=(await webCtx.get('sessionController')?.resolveAgent(chatRef))?.agent;}catch{}
+          if(origin?.id!==chatRef||webCtx.get('agentPresets')?.presetForSession(origin.session)!=='dsh-go-companion')
+            fail('zy/chat-ref-rejected',409,'原目标的主人 Chat 无法恢复，未派发自主步骤');
+          if(!await stillAllowed())fail('zy/goal-policy-revoked',409,'主人已取消或当前授权发生变化，未派发');
+        }
         const wantBrowser = req.includes('browser');
         const targets = wantBrowser ? normalizeIdeaTargetUrls(Array.isArray(targetUrls) ? targetUrls : []) : [];
         let plan = null;
