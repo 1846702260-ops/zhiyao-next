@@ -31,6 +31,7 @@ const nativeYield=ownerDuringWorkers&&process.env.ZY_B31_NATIVE_YIELD==='1';
 const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
 const browserBranch=process.env.ZY_B30_INDEPENDENT_BROWSER==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
+const longWork=process.env.ZY_B29_LONG_WORK==='1';
 const attachmentOnly=process.env.ZY_B29_ATTACHMENT_WORK==='1';
 const attachmentImplicit=attachmentOnly&&process.env.ZY_B29_ATTACHMENT_IMPLICIT==='1';
 const effortOnly=process.env.ZY_B29_EFFORT_FIXTURE==='1';
@@ -61,6 +62,10 @@ if(fileOnly){
  await writeFile(join(cwd,'fixture-source/generated.html'),'<!doctype html><title>Work fixture</title><h1>Native Work HTML</h1>');
  await spawnOk('gst-launch-1.0',['-q','videotestsrc','num-buffers=8','pattern=solid-color','!','video/x-raw,width=64,height=64,framerate=8/1','!','x264enc','!','mp4mux','!','filesink','location='+join(cwd,'fixture-source/generated.mp4')]);
 }
+const longNames=Array.from({length:66},(_,i)=>'long-record-'+String(i+1).padStart(2,'0')+'.txt');
+const longObjective='在独立后台整理所有合成记录并给我实际HTML文件';
+const longOutput='long-work-summary.html',longHtml='<!doctype html><title>Native long Work evidence</title><p>SYNTH_LONG_WORK_FILE_OK</p>';
+if(longWork){for(const [i,name] of longNames.entries())await writeFile(join(cwd,name),'SYNTH_LONG_RECORD_'+String(i+1).padStart(2,'0')+'\n');}
 const stateDir=join(root,'oldstate'),stateFile=join(stateDir,'state.json');await mkdir(stateDir,{recursive:true});
 const oldCounts={searchesTotal:0,tasksTotal:0,reviewsTotal:0};await writeFile(stateFile,JSON.stringify({...oldCounts,updatedAt:new Date(Date.now()-86400000).toISOString()}));
 const evidence={checks:[],startedAt:new Date().toISOString(),synthetic:true};
@@ -107,6 +112,23 @@ function decide(body){
  if((sys+'\n'+all).includes('You are performing a CONTEXT CHECKPOINT COMPACTION.'))return {kind:failureOnly?'compaction-fail':'compaction',text:'SYNTH_PRESSURE_CHECKPOINT: The owner is writing synthetic archival notes. The earlier covered notes are saved. Continue with the newest owner prompt.',id};
  if(/create a concise title|generate a (concise )?title|会话标题/iu.test(sys))return {kind:'title',text:'Synthetic performance session',id};
  const scope=all.match(/本次唯一执行目标：([^\n]+)/u)?.[1];
+ if(longWork&&!isChat&&ownerUserText.includes('PERF_PAIR_DURING_WORK'))return {kind:'long-work-later-chat',text:'这是新的独立后续轮次。',role:'long-worker'};
+ if(longWork&&!isChat&&scope===longObjective){
+   const out=textOf(results.at(-1)?.content);
+   if(out.includes('Presented'))return {kind:'long-work-report',text:'实际读取全部66条记录并完成HTML原生交付。SYNTH_LONG_WORK_DELIVERED',role:'long-worker'};
+   if(out.includes('SYNTH_LONG_WORK_FILE_OK'))return {kind:'long-work-present',calls:[{name:'present',input:{files:[{path:longOutput,description:'合成长任务实际汇总'}]}}],role:'long-worker'};
+   if(out.includes(longOutput))return {kind:'long-work-readback',calls:[{name:'read',input:{file_path:longOutput}}],role:'long-worker'};
+   const record=/SYNTH_LONG_RECORD_(\d+)/u.exec(out);
+   const next=record?Number(record[1]):0;
+   if(next>=longNames.length)return {kind:'long-work-write',calls:[{name:'write',input:{file_path:longOutput,content:longHtml}}],role:'long-worker'};
+   return {kind:'long-work-read',calls:[{name:'read',input:{file_path:longNames[next]}}],role:'long-worker'};
+ }
+ if(longWork&&isChat&&(user.includes('请复核原对话中')||user.includes('以下执行资料'))&&user.includes('SYNTH_LONG_WORK_DELIVERED'))
+   return {kind:'long-work-review',text:'全部66条实际记录已经核验，HTML真实文件可以打开。',role:'chat'};
+ if(longWork&&isChat&&ownerUserText.includes(longObjective)){
+   if(results.length)return {kind:'long-work-admitted',text:'已经安排独立后台工作。',role:'chat'};
+   return {kind:'long-work-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',ownerObjective:longObjective,objective:longObjective,criteria:'读取所有66条合成记录，实际生成、回读并呈现HTML文件',delivery:'direct',foreground:'yield'}}],role:'chat'};
+ }
  if(attachmentOnly&&!isChat&&scope===attachmentOwner){
    const manifest=all.match(/已从本次主人原生消息核实并准备的只读附件输入（相对于当前工作区）：(\[[^\n]+?\])。/u)?.[1];
    let input;try{input=JSON.parse(manifest)[0];}catch{return {kind:'attachment-worker-error',text:'未找到实际附件输入。',role:'attachment-worker'};}
@@ -364,7 +386,49 @@ async function simple(obs,id,phase,kind){
 }
 try{
  const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
- if(attachmentOnly){
+ if(longWork){
+   const chat=await openFollow(await create('dsh-go-companion'));
+   const base=new URL(hostUrl).origin;
+   const web=async(path)=>{const r=await fetch(new URL(hostUrl).origin+'/dsh-go/v1/'+path,{headers:{cookie,origin:new URL(hostUrl).origin}});assert.equal(r.status,200);return r.json();};
+   const q=await sendPrompt(chat,longObjective);
+   await waitFor(()=>actualEnd(chat,q.t),'long foreground admission');
+   const row=await waitFor(async()=>{const r=(await readIndex()).find(r=>r.chat.sessionId===chat.sessionId);return r?.phase==='submitted'?r:null;},'unique long Work admission');
+   const worker=await openFollow(row.work.sessionId);
+   const terminal=await waitFor(async()=>{
+     const es=await events(row.work.sessionId);return es.find(e=>e.type==='turn/end'&&e.data?.turn===1);
+   },'actual long native terminal',120000);
+   const tail=await rpc('session/events',{request:{address:{kind:'session',sessionId:row.work.sessionId},maxMessages:60}});
+   const tailEvents=tail.records.map(r=>r.event);
+   // The engine itself clamps a requested 1000-message page. Reconstruct
+   // the actual complete journal using its cursor-pinned native page API,
+   // not a fixture pretending to return unlimited native messages.
+   let page=tail,pages=1,full=[...tailEvents];
+   while(page.hasMore&&pages<6){
+     const first=full[0].seq;
+     page=await rpc('session/events',{request:{address:{kind:'session',sessionId:row.work.sessionId},maxMessages:60,beforeSeq:first,throughSeq:tail.cursor}});
+     assert.equal(page.cursor,tail.cursor);assert.ok(page.records[0]?.event?.seq<first);
+     full=[...page.records.map(r=>r.event),...full];pages++;
+   }
+   check('real native Work exceeds original failing 225-event threshold and actually completes',terminal.seq>225&&terminal.data.reason.kind==='completed'&&full.filter(e=>e.type==='tool/call'&&e.data.name==='read').length>=longNames.length+1,{endSeq:terminal.seq,nativeEvents:full.length,reads:full.filter(e=>e.type==='tool/call'&&e.data.name==='read').length,pages});
+   check('actual 60-message tail omits original exact prompt but contains terminal',tail.hasMore===true&&tailEvents[0].seq>row.anchorSeq&&tailEvents.some(e=>e.seq===terminal.seq),{firstSeq:tailEvents[0].seq,lastSeq:tailEvents.at(-1).seq,anchorSeq:row.anchorSeq});
+   const actual=(await web('muse/tasks/'+row.taskId)).task;
+   check('actual GET backtracks pinned native pages to the exact original Work terminal',actual.status==='completed'&&actual.native.turn===1&&actual.native.endSeq===terminal.seq&&actual.native.anchorSeq===row.anchorSeq&&actual.outcome==='completed',{status:actual.status,turn:actual.native?.turn,endSeq:actual.native?.endSeq,anchorSeq:actual.native?.anchorSeq});
+   const delivered=await waitFor(async()=>{const r=(await readIndex()).find(x=>x.taskId===row.taskId);return r?.review==='delivered'&&Number.isSafeInteger(r.deliveryManifestSeq)?r:null;},'actual long Work natural result delivery',90000);
+   const chatEvents=await events(chat.sessionId);
+   check('actual long task original Chat natural report and verified artifact durable',delivered.reviewMode==='model'&&delivered.executionEvidence?.deliverables?.some(d=>d.path===longOutput&&d.sha256===createHash('sha256').update(longHtml).digest('hex'))&&chatEvents.some(e=>e.type==='assistant/message'&&e.data.message.id===delivered.deliveredMessageId)&&chatEvents.some(e=>e.type==='plugin:dsh-go-bridge/task-receipt'&&e.data.taskId===row.taskId));
+   // Later independent turn in the SAME Work session must not replace the
+   // original's status/receipt, even if its own cursor advances.
+   const next=await sendPrompt(worker,'PERF_PAIR_DURING_WORK 现在回答一个简单的问候');
+   const laterStart=await waitFor(()=>worker.frames.find(f=>f.event?.type==='turn/start'&&f.event.data.turn!==1&&f.t>=next.t),'later native start',60000);
+   const during=(await web('muse/tasks/'+row.taskId)).task;
+   check('later independent native running session does not overwrite old terminal proof',during.status==='completed'&&during.native.endSeq===terminal.seq&&during.native.turn===1,{nativeRunning:during.native.running,laterTurn:laterStart.event.data.turn});
+   await waitFor(()=>actualEnd(worker,next.t),'later native turn',60000);
+   const after=(await web('muse/tasks/'+row.taskId)).task;
+   check('actual later native Work turn leaves the first task terminal proof unchanged',after.status==='completed'&&after.native.turn===1&&after.native.endSeq===terminal.seq&&after.reportMessageId===delivered.deliveredMessageId);
+   const before=requests.length;chat.ws.terminate();worker.ws.terminate();await stop();await boot();
+   const cold=(await web('muse/tasks/'+row.taskId)).task;
+   check('cold host restores exact long Work terminal and original report without duplicate provider or task',cold.status==='completed'&&cold.native.endSeq===terminal.seq&&cold.native.turn===1&&cold.reportMessageId===delivered.deliveredMessageId&&(await readIndex()).filter(r=>r.chat.sessionId===row.chat.sessionId).length===1&&requests.length===before);
+ }else if(attachmentOnly){
    const chat=await openFollow(await create('dsh-go-companion')),base=new URL(hostUrl).origin;
    const upload=new URL(base+'/api/session/uploadFileBinary');upload.searchParams.set('sessionId',chat.sessionId);upload.searchParams.set('name',attachmentName);
    const r=await fetch(upload,{method:'POST',headers:{cookie,origin:base,'content-type':'application/octet-stream'},body:attachmentBytes,redirect:'manual'});

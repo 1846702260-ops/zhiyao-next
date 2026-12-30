@@ -232,34 +232,78 @@ function matchesPrompt(message, id) {
  */
 export function locateTaskTurn(events, promptRequestId) {
   let anchorSeq = null;
+  const committed=[];
   for (const event of events) {
     if (event.type === 'agent/inbox/spliced' && Array.isArray(event.data?.inserted)
       && event.data.inserted.some((m) => matchesPrompt(m,promptRequestId))) {
-      anchorSeq = event.seq;
-      break;
+      if(anchorSeq===null)anchorSeq=event.seq;
     }
     if (event.type === 'user/message' && matchesPrompt(event.data,promptRequestId)) {
-      anchorSeq = anchorSeq === null ? event.seq : Math.min(anchorSeq, event.seq);
+      if(anchorSeq===null)anchorSeq=event.seq;
+      committed.push(event);
     }
   }
   if (anchorSeq === null) return { anchorSeq: null, turn: null, end: null };
-  let turn = null;
-  for (const event of events) {
-    if (event.seq >= anchorSeq && event.type === 'turn/start' && typeof event.data?.turn === 'number') {
-      turn = event.data.turn;
-      break;
+  // Prefer the actual committed prompt, not a merely queued splice. Native
+  // rc4 commits the user/plugin message inside its turn after turn/start.
+  // This distinguishes a requested item queued behind a different owner job.
+  const turnOfMessage=message=>{
+    let active=null, startAt=null;
+    for(const event of events){
+      if(event.seq>message.seq)break;
+      if(event.type==='turn/start'&&Number.isSafeInteger(event.data?.turn)){active=event.data.turn;startAt=event.seq;}
+      if(event.type==='turn/end'&&event.data?.turn===active){active=null;startAt=null;}
+    }
+    return active===null?null:{turn:active,startAt};
+  };
+  const bound=committed.map(turnOfMessage).filter(Boolean);
+  if(new Set(bound.map(x=>x.turn)).size>1)return {anchorSeq,turn:null,end:null};
+  let selected=bound[0]??null;
+  if(!selected){
+    // Retain legacy pre-turn user message/splice compatibility, but never
+    // infer a later turn from a durable anchor whose exact event is absent.
+    const from=committed.length?committed[0].seq:anchorSeq;
+    const next=events.find(e=>e.seq>=from&&e.type==='turn/start'&&Number.isSafeInteger(e.data?.turn));
+    if(next)selected={turn:next.data.turn,startAt:next.seq};
+    if(selected&&!committed.length){
+      // An observed different prompt in the first subsequent turn cannot
+      // prove this queued task was the one actually executed.
+      const nextBoundary=events.find(e=>e.seq>selected.startAt&&(e.type==='turn/start'||e.type==='turn/end'&&e.data?.turn===selected.turn));
+      const other=events.some(e=>e.seq>=selected.startAt&&(!nextBoundary||e.seq<nextBoundary.seq)&&e.type==='user/message'&&
+        (e.data?.source?.kind==='user'||e.data?.source?.kind==='plugin:dsh-go-bridge')&&!matchesPrompt(e.data,promptRequestId));
+      if(other)selected=null;
     }
   }
-  let end = null;
-  if (turn !== null) {
-    for (const event of events) {
-      if (event.seq >= anchorSeq && event.type === 'turn/end' && event.data?.turn === turn) {
-        end = event;
-        break;
-      }
-    }
+  if(!selected)return {anchorSeq,turn:null,end:null};
+  let end=null;
+  for(const event of events){
+    if(event.seq<=selected.startAt)continue;
+    if(event.type==='turn/start')break;
+    if(event.type==='turn/end'&&event.data?.turn===selected.turn){end=event;break;}
   }
-  return { anchorSeq, turn, end };
+  return {anchorSeq,turn:selected.turn,end};
+}
+
+/** Recover only the exact native request inside a complete pinned interval.
+ * A stored anchor is a pagination hint, not an execution receipt. */
+export function proveTaskTurnWindow(window,promptRequestId,savedAnchor){
+  if(!window?.integrity||!Number.isSafeInteger(savedAnchor)||!Number.isSafeInteger(window.cursor)||
+    !Number.isSafeInteger(window.earliest)||window.earliest>savedAnchor||!Array.isArray(window.events))return false;
+  const events=window.events,located=locateTaskTurn(events,promptRequestId);
+  if(located.anchorSeq!==savedAnchor||located.turn===null)return false;
+  const end=located.end?.seq??window.cursor;
+  const interval=events.filter(e=>e.seq>=savedAnchor&&e.seq<=end);
+  if(!interval.length||interval[0].seq!==savedAnchor||interval.at(-1).seq!==end||
+    interval.some((e,i)=>i>0&&e.seq!==interval[i-1].seq+1))return false;
+  const message=interval.find(e=>e.type==='user/message'&&matchesPrompt(e.data,promptRequestId));
+  // Native recovered pagination must contain the committed request in its
+  // actual turn. A lone splice, even alongside a different turn/end, is not
+  // enough to recover a historical completion.
+  if(!message)return false;
+  const start=interval.findLast(e=>e.seq<=message.seq&&e.type==='turn/start');
+  const endedBefore=interval.some(e=>e.seq>start?.seq&&e.seq<message.seq&&e.type==='turn/end'&&e.data?.turn===start?.data?.turn);
+  if(!start||start.data.turn!==located.turn||endedBefore)return false;
+  return true;
 }
 
 function outcomeOf(reason) {
@@ -293,21 +337,12 @@ export function deriveTaskStatus({ state, events, promptRequestId, anchorSeq: sa
   const list = Array.isArray(events) ? events : [];
   const located = locateTaskTurn(list, promptRequestId);
   const anchorSeq = located.anchorSeq ?? savedAnchor;
-  let { turn, end } = located;
-  if (turn === null && anchorSeq !== null) {
-    // 事件页被截断时，用已保存的锚点重新定位。
-    for (const event of list) {
-      if (event.seq >= anchorSeq && event.type === 'turn/start' && typeof event.data?.turn === 'number') { turn = event.data.turn; break; }
-    }
-    if (turn !== null) {
-      for (const event of list) {
-        if (event.seq >= anchorSeq && event.type === 'turn/end' && event.data?.turn === turn) { end = event; break; }
-      }
-    }
-  }
+  const { turn, end } = located;
+  // Never use a stored sequence as permission to pair any later turn/start.
+  // The exact request must be present, or the observation is unavailable.
   const pendingInput = Array.isArray(state?.pendingInput) ? state.pendingInput.filter((k) => typeof k === 'string') : [];
   const queue = Array.isArray(state?.queue) ? state.queue : [];
-  const queued = queue.some((item) => item?.rpcId === promptRequestId);
+  const queued = queue.some((item) => item?.rpcId === promptRequestId||matchesPrompt(item,promptRequestId));
   const running = state?.running === true;
   const active = state?.active === true;
 
@@ -316,23 +351,23 @@ export function deriveTaskStatus({ state, events, promptRequestId, anchorSeq: sa
   let outcome = null;
   let detail = null;
 
-  if (!accepted && savedAnchor !== null && events.length === 0) {
-    // 状态读取成功但事件不可读：只按被动状态给出保守结果，不猜结果。
-    accepted = true;
-    status = running ? 'running' : 'pending';
-  } else if (!accepted) {
-    status = 'pending';
-  } else if (pendingInput.length > 0) {
-    status = 'waiting_approval';
-  } else if (queued) {
-    // 本任务的提示仍在原生队列里（同一会话上一条还没跑完）：尚未轮到它，不是执行中。
-    status = 'pending';
-  } else if (end !== null) {
-    ({ status, outcome, detail } = outcomeOf(end.data?.reason));
-  } else if (running) {
-    status = 'running';
-  } else {
-    status = 'pending';
+  if(queued){
+    // Exact queued request has not begun even if another turn is running.
+    status='pending';
+  }else if(end!==null){
+    // A later native turn's running/approval flag must not undo this exact
+    // terminal receipt.
+    ({status,outcome,detail}=outcomeOf(end.data?.reason));
+  }else if(located.anchorSeq===null&&savedAnchor!==null){
+    status='pending';outcome='state_unavailable';detail='已受理任务的原生执行轮次暂未核实，请勿重复派发。';
+  }else if(!accepted){
+    status='pending';
+  }else if(pendingInput.length>0&&turn!==null){
+    status='waiting_approval';
+  }else if(running&&turn!==null){
+    status='running';
+  }else{
+    status='pending';
   }
   // 被审批/提问卡住优先于 running（DSH 在等待审批时仍保持 running=true）。
   if (status === 'running' && pendingInput.length > 0) status = 'waiting_approval';
@@ -354,7 +389,7 @@ export function deriveTaskStatus({ state, events, promptRequestId, anchorSeq: sa
     status,
     outcome,
     detail,
-    pendingInput,
+    pendingInput:end!==null?[]:pendingInput,
     native: {
       active,
       running,
@@ -1186,8 +1221,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     // Terminal sessions with an unchanged state cursor reuse the derived view,
     // avoiding a 60-message history read on every task poll.
-    const cacheKey = typeof state?.cursor === 'number' && state?.running === false && state?.active === false
-      ? `${state.cursor}:${state.running}:${state.active}:${Array.isArray(state.queue) ? state.queue.length : 0}:${Array.isArray(state.pendingInput) ? state.pendingInput.length : 0}`
+    const observedCursor=state?.cursor;
+    const cacheKey = Number.isSafeInteger(state?.cursor)&&state?.running===false
+      ? `${entry.work.sessionId}:${entry.work.promptRequestId}:${entry.anchorSeq}:${state.cursor}:${state.active}:${Array.isArray(state.queue) ? state.queue.length : 0}:${Array.isArray(state.pendingInput) ? state.pendingInput.length : 0}`
       : null;
     const cached = cacheKey !== null ? liveViewCache.get(entry.taskId) : undefined;
     let derived;
@@ -1199,8 +1235,56 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         await reconcileAdmission(entry,events);
         if(entry.phase==='unknown')return admissionFailureView(entry);
       }
-      derived = deriveTaskStatus({ state, events, promptRequestId: entry.work.promptRequestId, anchorSeq: entry.anchorSeq ?? null });
-      if (cacheKey !== null) {
+      const pid=entry.work.promptRequestId,anchor=entry.anchorSeq??null;
+      const located=locateTaskTurn(events,pid);
+      const queued=state?.queue?.some?.(m=>m?.rpcId===pid||matchesPrompt(m,pid))===true;
+      const committed=events.find(e=>e.type==='user/message'&&matchesPrompt(e.data,pid));
+      const committedStart=committed&&events.findLast(e=>e.type==='turn/start'&&e.seq<=committed.seq);
+      const truncatedCommitted=entry.nativePromptDurable===true&&committed&&(!committedStart||
+        committedStart.data?.turn!==located.turn||events.some(e=>e.type==='turn/end'&&e.seq>committedStart.seq&&e.seq<committed.seq&&e.data?.turn===committedStart.data.turn));
+      const needsExact=located.anchorSeq!==anchor||located.turn===null||truncatedCommitted;
+      // Exact historical anchor lost from a normal tail: only re-read when
+      // this task needs a terminal observation or no still-current turn
+      // identity can be proved from the active tail. A cursor-pinned read
+      // never allocates Work, asks a model or replays a request.
+      const currentIdentity=taskTurnCache.get(entry.taskId);
+      const tailTurn=events.findLast(e=>Number.isSafeInteger(e.data?.turn))?.data?.turn;
+      const cachedActive=state?.running===true&&currentIdentity?.pid===pid&&currentIdentity.anchor===anchor&&
+        currentIdentity.cursor<=state.cursor&&tailTurn===currentIdentity.turn&&
+        !events.some(e=>e.type==='turn/end'&&e.data?.turn===currentIdentity.turn)&&
+        !events.some(e=>e.type==='turn/start'&&e.data?.turn!==currentIdentity.turn);
+      const cachedTerminal=currentIdentity?.pid===pid&&currentIdentity.anchor===anchor&&currentIdentity.terminal&&
+        Number.isSafeInteger(state?.cursor)&&state.cursor>=currentIdentity.cursor;
+      if(cachedTerminal){
+        const d=currentIdentity.terminal;
+        derived={...d,pendingInput:[],native:{...d.native,active:state.active===true,running:state.running===true,cursor:state.cursor}};
+      }else if(!queued&&Number.isSafeInteger(anchor)&&needsExact&&!cachedActive){
+        let proof;
+        try{proof=await readNativeHistoryWindow(entry.work.sessionId,anchor);}catch{/* unavailable */}
+        if(proof&&proof.cursor!==state.cursor){
+          try{state=await readState(entry.work.sessionId);}catch{/* retain initial cut */}
+        }
+        if(proof?.cursor===state?.cursor&&proveTaskTurnWindow(proof,pid,anchor)){
+          events=proof.events;
+          derived=deriveTaskStatus({state,events,promptRequestId:pid,anchorSeq:anchor});
+        }else{
+          derived=deriveTaskStatus({state,events:[],promptRequestId:pid,anchorSeq:anchor});
+        }
+      }else if(cachedActive&&needsExact){
+        derived=deriveTaskStatus({state,events:[],promptRequestId:pid,anchorSeq:anchor});
+        const approvals=Array.isArray(state.pendingInput)?state.pendingInput.filter(k=>typeof k==='string'):[];
+        derived={...derived,status:approvals.length?'waiting_approval':'running',outcome:null,detail:null,pendingInput:approvals,
+          native:{...derived.native,turn:currentIdentity.turn}};
+      }else derived=deriveTaskStatus({state,events,promptRequestId:pid,anchorSeq:anchor});
+      // The memory cache is not a ledger and is invalidated by a backward
+      // cursor, task identity change or restart. Only positive actual proof
+      // may reduce later pagination; never cache an uncertain observation.
+      if(derived.outcome!=='state_unavailable'&&Number.isSafeInteger(derived.native?.turn)&&Number.isSafeInteger(state?.cursor)){
+        if(taskTurnCache.size>=200)taskTurnCache.delete(taskTurnCache.keys().next().value);
+        taskTurnCache.set(entry.taskId,{pid,anchor,cursor:state.cursor,turn:derived.native.turn,
+          ...(Number.isSafeInteger(derived.native.endSeq)&&['completed','failed'].includes(derived.status)?{terminal:derived}:{})});
+      }
+      if (cacheKey!==null&&state.cursor===observedCursor&&['completed','failed'].includes(derived.status)&&Number.isSafeInteger(derived.native?.endSeq)) {
         if (liveViewCache.size >= 200) liveViewCache.delete(liveViewCache.keys().next().value);
         liveViewCache.set(entry.taskId, { key: cacheKey, derived });
       }
@@ -1814,7 +1898,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     admissionTail = result.then(() => {}, () => {});
     return result;
   }
-  const liveViewCache = new Map();
+  const liveViewCache = new Map(),taskTurnCache=new Map();
   const recoveryAdmissions=new Set();
   function admissionFields(row){
     const accepted=row.phase==='submitted'&&Number.isFinite(row.acceptedAtMs);
