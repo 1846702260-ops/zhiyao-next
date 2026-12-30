@@ -150,6 +150,11 @@ test('actual complex owner questions retain structured reference identities with
  const multi={action:'search',query:'PEP 779 Python 3.14 free-threading experimental support status'};
  assert.equal(repairPublicSearch(o,multi)?.query,'PEP 779');
  assert.equal(authorize(o,repairPublicSearch(o,multi)),undefined);
+ const continuation={action:'search',query:'Python 3.14 free-threading enabled by default python.org release notes',purpose:'确认自由线程构建在 3.14 中是否默认开启'};
+ assert.equal(repairPublicSearch(o,continuation)?.query,'Python 3.14');
+ assert.equal(authorize(o,repairPublicSearch(o,continuation)),undefined);
+ assert.equal(repairPublicSearch(o,{...continuation,purpose:'核实无关版本 3.13'}),null);
+
  assert.equal(repairPublicSearch(o,{...multi,query:multi.query+' RFC 9999'}),null);
  assert.equal(repairPublicSearch(origin('请核实 RFC 9110。另查 RFC 9111 的公开资料。'),{action:'search',query:'RFC 9110 RFC 9111 cache definitions'}),null);
 

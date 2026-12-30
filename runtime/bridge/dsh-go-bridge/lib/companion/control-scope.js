@@ -269,6 +269,18 @@ function ownerReferenceSource(origin,action){
   if(!clauses.some(s=>actualPublicQuestion(s)))return null;
   return {text,refs:structuredPublicReferences(masked)};
 }
+function structuredHintMatches(ref,hint,source){
+  if(!hint||source.text.includes(hint))return true;
+  const hinted=structuredPublicReferences(hint);
+  if(hinted.some(h=>!source.refs.some(r=>r.key===h.key)))return false;
+  if(hinted.some(h=>h.key===ref.key))return true;
+  // A model may naturally refer to the just-mentioned version without
+  // repeating its product name. Accept it solely as a locator if the actual
+  // owner has one such reference and the outgoing query still comes from the
+  // exact owner span. Do not turn a bare number into standalone authority.
+  const versions=(hint.match(/(?<!\d)\d{1,6}(?:[._-]\d{1,6})*(?!\d)/g)??[]).map(s=>s.split(/[._-]/).map(n=>String(Number(n))).join('.'));
+  return versions.includes(ref.version)&&new Set(source.refs.filter(r=>r.version===ref.version).map(r=>r.key)).size===1;
+}
 function structuredSearchReference(origin,args){
   const source=ownerReferenceSource(origin,'search');if(!source)return null;
   const query=String(args.query??''),hint=String(args.purpose??'');
@@ -276,9 +288,8 @@ function structuredSearchReference(origin,args){
   if(!requested.length)return null;
   const keys=new Set(source.refs.map(r=>r.key));
   if(requested.some(r=>!keys.has(r.key)))return null;
-  const hinted=new Set(structuredPublicReferences(hint).map(r=>r.key));
   if(hint&&(!safePublicValue(hint)||credential.test(hint)||containsPrivateReference(hint)||
-     !source.text.includes(hint)&&!requested.some(r=>hinted.has(r.key))))return null;
+     !requested.some(r=>structuredHintMatches(r,hint,source))))return null;
   // Several owner references may describe one question (e.g. a document
   // identity and the version to which it applies). Prefer the unique reference
   // that occurs inside the owner's actual explicit research sentence; do not
@@ -310,8 +321,7 @@ function structuredReadReference(origin,args){
   const names=new Set(u.hostname.toLowerCase().split(/[.-]/).map(s=>s.replace(/[^a-z0-9]/g,'')));
   const versions=new Set((pathname.match(/(?<![A-Za-z0-9])\d{1,6}(?:[._-]\d{1,6})*(?![A-Za-z0-9])/g)??[]).map(s=>s.split(/[._-]/).map(n=>String(Number(n))).join('.')));
   const matches=source.refs.filter(r=>(pathRefs.some(p=>p.key===r.key)||names.has(r.name)&&versions.has(r.version)));
-  const hinted=new Set(structuredPublicReferences(hint).map(r=>r.key));
-  const viable=matches.filter(r=>!hint||source.text.includes(hint)||hinted.has(r.key));
+  const viable=matches.filter(r=>structuredHintMatches(r,hint,source));
   if(hint&&(!safePublicValue(hint)||credential.test(hint)||containsPrivateReference(hint)))return undefined;
   if(new Set(viable.map(r=>r.key)).size!==1)return undefined;
   const ref=viable[0];return source.text.includes(ref.span)?ref.span:undefined;
