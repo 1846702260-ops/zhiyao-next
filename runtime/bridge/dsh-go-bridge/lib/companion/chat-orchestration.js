@@ -127,10 +127,10 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     // natural settlement. A truthful host status is not a substitute for the
     // model reading the rejected sibling and explaining the result.
     if(refused||unknown)return false;
-    const label='已确认 '+accepted.length+' 项后台任务受理，'+refused+' 项未受理，'+unknown+' 项受理尚未确认。正在后台的任务继续执行；未受理或未知的部分保留状态，不能当作完成。先处理主人的新消息。';
+    const label='已确认 '+accepted.length+' 项后台任务受理，'+refused+' 项未受理，'+unknown+' 项受理尚未确认。正在后台的任务继续执行；未受理或未知的部分保留状态，不能当作完成。准备优先处理主人的新消息。';
     try{
       await appendNativeForegroundYield(ctx,agent.session,{v:1,sessionId:agent.id,turn,step,
-        phase:'yielded',reason:'owner-next-turn',queuedOwnerMessages:queued,
+        phase:'handoff-ready',reason:'owner-next-turn',queuedOwnerMessages:queued,
         accepted:accepted.length,rejected:refused,unknown,
         outcomes:settled.map(r=>({...(safeId(r.callId)?{callId:r.callId}:{}),state:r.state,kind:r.kind??null,taskId:r.taskId??null})),
         message:label});
