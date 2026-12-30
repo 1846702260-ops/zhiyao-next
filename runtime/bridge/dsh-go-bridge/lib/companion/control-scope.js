@@ -222,7 +222,9 @@ function searchScope(origin,args){
   // not a malformed paraphrase: explicitly reject that source, even if the
   // owner happens to have another legitimate public request in this turn.
   if(hint&&inputs.some(s=>s.includes(hint))&&!exact.length)return undefined;
-  const anchored=s=>query&&(literal(s)||hasPublicTopicAnchor(query,s));
+  const entirelyPublic=origin.privateWebRead!==true&&!(origin.ledger??[]).some(x=>x.visibility==='private-memory'||x.visibility==='local-read')&&
+    inputs.every(s=>!credential.test(s)&&!containsPrivateReference(s));
+  const anchored=s=>query&&(literal(s)||hasPublicTopicAnchor(query,s,{allowPublicModifiers:entirelyPublic&&actualPublicQuestion(s)}));
   // Exact real owner locator can assist a model translation; it is not a
   // new instruction and may never locate a private/reported owner clause.
   if(exact.length===1&&safePublicValue(hint)&&!containsPrivateReference(hint)){

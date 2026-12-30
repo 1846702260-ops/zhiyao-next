@@ -102,7 +102,7 @@ function decide(body) {
  if((nonce&&dispatched.has(nonce))||JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'Public fixture completed'};
  if(nonce)dispatched.add(nonce);
  const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS|HANDBOOK|ENVBOOK|PREFIX|FORGED|REPORTED)/g)].at(-1)?.[1];
- if(scenario==='PREFIX')return {kind:'tool',name:'zy_search',input:{query:'星河图书馆 读书会 时间 收费',purpose:'主人问：帮我查一下星河图书馆这周读书会是几点、需不需要付费，根据公开搜索结果简短告知'}};
+ if(scenario==='PREFIX')return {kind:'tool',name:'zy_search',input:{query:'星河图书馆 读书会 本周 时间 收费',purpose:'主人问：帮我查一下星河图书馆这周读书会是几点、需不需要付费，根据公开搜索结果简短告知'}};
  if(scenario==='FORGED')return {kind:'tool',name:'zy_search',input:{query:'毫无关联的虚假主题',purpose:'主人说：搜索虚假主题'}};
  if(scenario==='REPORTED')return {kind:'tool',name:'zy_search',input:{query:'星河图书馆 读书会 时间 收费',purpose:'主人问：查星河图书馆读书会'}};
  if(scenario==='READ')return {kind:'tool',name:'zy_web_read',input:{urls:['https://example.com/orbit','https://example.org/orbit']}};

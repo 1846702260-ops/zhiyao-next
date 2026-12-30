@@ -37,7 +37,7 @@ export function usesPrivateEvidence(origin,value,scope=''){
   for(const token of pieces(value))if(keys.has(hash(token))&&!ownerProvided.has(token))return true;
   return false;
 }
-export function hasPublicTopicAnchor(query,owner){
+export function hasPublicTopicAnchor(query,owner,{allowPublicModifiers=false}={}){
   const q=normal(query),src=normal(owner);
   if(!q||!src)return false;
   if(src.includes(q))return true;
@@ -57,7 +57,14 @@ export function hasPublicTopicAnchor(query,owner){
   const clusters=[...new Set(String(query).normalize('NFKC').toLowerCase().match(/[\p{Script=Han}]{2,}|[a-z0-9]{3,}/gu)??[])];
   const anchored=clusters.filter(x=>src.includes(x));
   const total=clusters.reduce((n,x)=>n+x.length,0),matched=anchored.reduce((n,x)=>n+x.length,0);
-  if(anchored.length>=2&&matched>=6&&anchored.some(x=>x.length>=4)&&matched/Math.max(1,total)>=0.65)return true;
+  const solidTopic=anchored.length>=2&&matched>=6&&anchored.some(x=>x.length>=4);
+  if(solidTopic&&matched/Math.max(1,total)>=0.65)return true;
+  // For an independently established, entirely public owner question, the
+  // model can rewrite the *modifiers* around the stable multi-cluster topic.
+  // Do not impose the stricter whole-phrase threshold on ordinary synonyms.
+  // The anchor itself must still dominate the bounded query. Never use this
+  // relaxation on mixed/private context, a model citation, or a single word.
+  if(allowPublicModifiers&&solidTopic&&matched>=total-matched)return true;
   const words=new Set((String(query).toLowerCase().match(/[a-z0-9]{2,}/g)??[]).concat([...hanPairs]));
   const shared=[...words].filter(w=>src.includes(w)).length;
   return words.size>=3&&shared>=3&&shared/words.size>=0.8;

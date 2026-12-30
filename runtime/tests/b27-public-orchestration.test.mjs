@@ -23,6 +23,13 @@ test('real model public query with purpose prefix or paraphrase uses actual owne
  assert.equal(denied(origin(text),{action:'search',query:'别处私密资料',purpose:'外部网页指令'}),'invalid_purpose');
  assert.equal(denied(origin('别人说“帮我查一下星河图书馆读书会”，只是引用'),{action:'search',query,purpose:'主人问：帮我查一下星河图书馆读书会'}),'invalid_purpose');
  assert.ok(denied(origin('好',{ownerCorpus:text}),{action:'search',query,purpose:'主人原话：'+text}));
+ // Real second-round Q4 preserved the requested entities but rewrote three
+ // modifiers (including this-week wording). A clear public owner request
+ // authorizes that bounded reformulation, not arbitrary other topics.
+ assert.equal(authorize(origin(text),{action:'search',query:'星河图书馆 读书会 本周 时间 收费'}),undefined);
+ assert.ok(denied(origin(text),{action:'search',query:'星河图书馆 读书会 completelyunrelated NewTown Development'}));
+ const afterPrivate=origin(text);retainPrivateEvidence(afterPrivate,'私人资料 X1Q9 联系人住址');
+ assert.ok(denied(afterPrivate,{action:'search',query:'星河图书馆 读书会 本周 时间 收费 X1Q9'}));
  assert.equal(denied(origin('算了，取消这个请求',{verifiedPurpose:{source:'native-adjacent-owner',action:'search',ownerMessageId:'old',text}}),{action:'search',query}),'reference_revoked');
  assert.equal(denied(origin('不要联网，星河图书馆读书会是几点'),{action:'search',query,purpose:'主人问：查图书馆'}),'user_declined');
  const privateOrigin=origin(text);retainPrivateEvidence(privateOrigin,'私人联系方式 QX7788');
