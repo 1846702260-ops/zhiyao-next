@@ -631,13 +631,13 @@ export function createControl(getRoutes, controlOptions = {}) {
           // privacy checks still apply to the actual operation.
           const q=typeof args.purpose==='string'?args.purpose.trim():prior.text;
           const exact=q&&prior.text.includes(q);
-          if(dispatchAction||(exact&&(args.action==='memory-search'||!containsPrivateReference(q))&&!credential.test(q))){
+          if(dispatchAction||args.action==='search'||(exact&&(args.action==='memory-search'||!containsPrivateReference(q))&&!credential.test(q))){
             const urls=links(prior.text);
             const eligible=urls.length===1&&!origin.consumedReference&&!origin.expiredReference&&!origin.ambiguousTargets?.length;
             const sharedOrigin=origin;
             sharedOrigin.publicOperations??=new Map();sharedOrigin.privateWebEvidence??=new Set();
             origin={...origin,authText:origin.text+'\n'+prior.text,continuationContextText:prior.text,
-              ...(exact?{verifiedPurpose:{text:q,ownerMessageId:prior.messageId,action:args.action,source:'native-adjacent-owner'}}:{}),
+              ...((exact||args.action==='search')?{verifiedPurpose:{text:args.action==='search'?(prior.scopeText??prior.text):q,ownerMessageId:prior.messageId,action:args.action,source:'native-adjacent-owner'}}:{}),
               ...(eligible&&!prior.alreadyAdmitted?{targetUrls:[...new Set([...origin.targetUrls,urls[0]])],intent:{...origin.intent,targetRefs:[...origin.intent.targetRefs,{kind:'url',url:urls[0],source:'owner-confirmed-proposal',ownerMessageId:prior.messageId}]}}:{})};
             // The verified source is local to this call. Rate limits, single
             // memory lookup, privacy evidence and duplicate coalescing remain

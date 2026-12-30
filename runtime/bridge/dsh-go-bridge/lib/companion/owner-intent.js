@@ -221,7 +221,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
     const d=await state(),p=d?.previous;
     if(!p||nativeOwnerId(p.data)!==origin.owner||isRevocationText(text(p.data))||
       !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))return null;
-    return {messageId:p.data.id,text:normalized(text(p.data)),ownerEventRef:digest(p.data.source.rpcId),
+    return {messageId:p.data.id,text:normalized(text(p.data)),scopeText:text(p.data),ownerEventRef:digest(p.data.source.rpcId),
       alreadyAdmitted:d.events.some(e=>e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.originChatMessageId===p.data.id)};
    }catch{return null;}
   },

@@ -50,6 +50,14 @@ export function hasPublicTopicAnchor(query,owner){
   for(const run of han)for(let i=0;i+2<=run.length;i++)hanPairs.add(run.slice(i,i+2));
   const sharedHan=[...hanPairs].filter(x=>src.includes(x));
   if(years.some(y=>src.includes(y))&&sharedHan.length>=2)return true;
+  // Natural queries often retain a multiword topic but replace generic
+  // modifiers (e.g. time/cost) with shorter search phrases. Require multiple
+  // distinct actual-owner clusters and substantial coverage; a bare year,
+  // isolated short word, or model-supplied purpose is not an anchor.
+  const clusters=[...new Set(String(query).normalize('NFKC').toLowerCase().match(/[\p{Script=Han}]{2,}|[a-z0-9]{3,}/gu)??[])];
+  const anchored=clusters.filter(x=>src.includes(x));
+  const total=clusters.reduce((n,x)=>n+x.length,0),matched=anchored.reduce((n,x)=>n+x.length,0);
+  if(anchored.length>=2&&matched>=6&&anchored.some(x=>x.length>=4)&&matched/Math.max(1,total)>=0.65)return true;
   const words=new Set((String(query).toLowerCase().match(/[a-z0-9]{2,}/g)??[]).concat([...hanPairs]));
   const shared=[...words].filter(w=>src.includes(w)).length;
   return words.size>=3&&shared>=3&&shared/words.size>=0.8;

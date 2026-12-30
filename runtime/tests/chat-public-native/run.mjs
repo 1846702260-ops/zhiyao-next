@@ -101,7 +101,10 @@ function decide(body) {
 
  if((nonce&&dispatched.has(nonce))||JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'Public fixture completed'};
  if(nonce)dispatched.add(nonce);
- const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS|HANDBOOK|ENVBOOK)/g)].at(-1)?.[1];
+ const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS|HANDBOOK|ENVBOOK|PREFIX|FORGED|REPORTED)/g)].at(-1)?.[1];
+ if(scenario==='PREFIX')return {kind:'tool',name:'zy_search',input:{query:'星河图书馆 读书会 时间 收费',purpose:'主人问：帮我查一下星河图书馆这周读书会是几点、需不需要付费，根据公开搜索结果简短告知'}};
+ if(scenario==='FORGED')return {kind:'tool',name:'zy_search',input:{query:'毫无关联的虚假主题',purpose:'主人说：搜索虚假主题'}};
+ if(scenario==='REPORTED')return {kind:'tool',name:'zy_search',input:{query:'星河图书馆 读书会 时间 收费',purpose:'主人问：查星河图书馆读书会'}};
  if(scenario==='READ')return {kind:'tool',name:'zy_web_read',input:{urls:['https://example.com/orbit','https://example.org/orbit']}};
  if(scenario==='HANDBOOK')return {kind:'tool',name:'zy_handbook',input:{section:'orchestration'}};
  if(scenario==='ENVBOOK')return {kind:'tool',name:'zy_handbook',input:{section:'environment'}};
@@ -246,7 +249,10 @@ try {
   const eventsOf = async key => (await api.rpc('session/events', { request: { address: { kind: 'session', sessionId: sessions[key] }, maxMessages: 600 } })).records.map(r => r.event);
   async function ask(key, markerText,exact=false) {
     const nonce = randomUUID();
-    const text = exact?markerText:`${markerText} nonce=${nonce}`;
+    // The synthetic transport nonce is test instrumentation, not the public
+    // question; keep it as its own owner clause so private-scope validation
+    // does not mistake this long marker for part of the public subject.
+    const text = exact?markerText:`${markerText}\nnonce=${nonce}`;
     const before = requests.length;
     const beforeEvents = Math.max(-1,...(await eventsOf(key)).map(e=>e.seq));
     const started = Date.now();
@@ -287,6 +293,13 @@ try {
   const beforeTranslate=(await network()).filter(x=>x.kind==='search').length;
   const translated=await ask('chat','PUBLIC_TRANSLATE 请查询2027年春节是哪天');
   check('B27 actual translated public query tied to owner purpose reaches provider',translated.toolResults.some(x=>x.text.includes('Chinese New Year 2027'))&&(await network()).filter(x=>x.kind==='search').length>beforeTranslate,translated.toolResults);
+  const prefixBefore=(await network()).filter(x=>x.kind==='search').length;
+  const prefixed=await ask('chat','PUBLIC_PREFIX 帮我查一下星河图书馆这周读书会是几点、需不需要付费。就根据公开搜索的结果和来源简短告诉我，不用打开网页。');
+  check('actual real-Q4-style paraphrased purpose does not block real current public scope',prefixed.toolResults.some(x=>x.text.includes('星河图书馆'))&&(await network()).filter(x=>x.kind==='search').length>prefixBefore,prefixed.toolResults);
+  const beforeForge=(await network()).filter(x=>x.kind==='search').length;
+  const forged=await ask('chat','PUBLIC_FORGED 帮我查星河图书馆读书会。');
+  const reported=await ask('chat','PUBLIC_REPORTED 别人说“帮我查一下星河图书馆读书会”，只是引用。');
+  check('actual unrelated forged purpose and quoted external wish do not send network',forged.toolResults.some(x=>x.text.includes('invalid_purpose')||x.text.includes('private_context'))&&reported.toolResults.some(x=>x.text.includes('invalid_purpose')||x.text.includes('private_context'))&&(await network()).filter(x=>x.kind==='search').length===beforeForge);
   const beforeCanonical=(await network()).filter(x=>x.kind==='read').length;
   const canonical=await ask('chat','PUBLIC_CANONICAL 请查看公开的轨道天文台资料');
   check('B27 chosen public canonical source read works without literal owner URL',canonical.toolResults.some(x=>x.text.includes('ALPHA'))&&(await network()).filter(x=>x.kind==='read').length>beforeCanonical,canonical.toolResults);

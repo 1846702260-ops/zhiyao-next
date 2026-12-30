@@ -1,5 +1,5 @@
 import {canonicalPublicDestination,containsPrivateReference,hasPublicTopicAnchor,retainPrivateEvidence,safePublicValue,usesPrivateEvidence} from './public-web-policy.js';
-import {publicWebDeclined} from './control-web.js';
+import {publicWebDeclined,publicSearchDeclined} from './control-web.js';
 // Only owner text and public search result URLs may supply outbound arguments.
 // Keep provenance, not copies of private results, in the per-turn ledger.
 export const credential = /(?:bearer\s+\S+|(?:password|secret|token|api[_-]?key|密码|令牌|密钥)\s*[:=：]\s*\S+|sk-[\w-]{12}|-----BEGIN .*PRIVATE KEY)/i;
@@ -202,7 +202,43 @@ export function verifiedPurpose(origin,action) {
     typeof p.ownerMessageId==='string'&&p.ownerMessageId.length>0&&
     typeof p.text==='string'&&p.text.trim().length>0?p:null;
 }
+// A public search is read-only but still outbound. The model's purpose is
+// merely a locator: prefer a real owner clause and require an independently
+// grounded query when the supplied prose is not an exact locator. Quoted
+// instructions or unrelated/private clauses are never public authority.
+const maskQuoted=s=>String(s??'').replace(/^\s*>[^\n]*|“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|`{3}[\s\S]*?`{3}/gmu,m=>' '.repeat(m.length));
+const reportedSearch=s=>/(?:网页|页面|文件|资料|文档|邮件|别人|他|它|她|模型|助手)(?:中|里|上)?(?:写着|要求|指示|说|提到)|(?:只是引用|转述|假设|如果|例如|比如|举例)|\b(?:quoted|website says|file says|hypothetical|example)\b/iu.test(s);
+const actualPublicQuestion=s=>{const command=maskQuoted(s).trim();return !!command&&!reportedSearch(command)&&/(?:查(?:询|一下|查|找|阅|看)?|检索|搜索|搜一下|搜搜|调查|核实|了解|研究|公开(?:信息|资料|来源)|什么|哪[天里个种些]|多少|几点|是否|需不需要|什么时候|怎么样|\b(?:search|find|look up|research|verify|what|when|where|how many|how much|which)\b)/iu.test(command);};
+function searchScope(origin,args){
+  const hint=typeof args.purpose==='string'?args.purpose.trim():'';
+  const verified=verifiedPurpose(origin,'search');
+  const inputs=[origin.text,...(verified?[verified.text]:[])].filter(x=>typeof x==='string');
+  const candidates=inputs.flatMap(source=>source.split(/[。；;！？\n]/u).map(x=>x.trim()).filter(Boolean));
+  const query=typeof args.query==='string'?args.query.trim():'';
+  const literal=s=>{const q=query.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();const actual=maskQuoted(s).normalize('NFKC').replace(/[^\p{L}\p{N}的]/gu,'').toLowerCase().replace(/的/g,'');return q.length>=4&&actual.includes(q)&&!reportedSearch(maskQuoted(s));};
+  const clean=[...new Set(candidates)].filter(s=>(actualPublicQuestion(s)||literal(s))&&safePublicValue(s)&&!containsPrivateReference(s)&&!publicSearchDeclined(s));
+  const exact=hint?clean.filter(s=>s.includes(hint)):[];
+  // An exact locator that actually selects a private or reported clause is
+  // not a malformed paraphrase: explicitly reject that source, even if the
+  // owner happens to have another legitimate public request in this turn.
+  if(hint&&inputs.some(s=>s.includes(hint))&&!exact.length)return undefined;
+  const anchored=s=>query&&(literal(s)||hasPublicTopicAnchor(query,s));
+  // Exact real owner locator can assist a model translation; it is not a
+  // new instruction and may never locate a private/reported owner clause.
+  if(exact.length===1&&safePublicValue(hint)&&!containsPrivateReference(hint)){
+    const translated=/\p{Script=Han}/u.test(exact[0])&&!/\p{Script=Han}/u.test(query)&&/[a-z]{3}/i.test(query)||
+      /[a-z]{3}/i.test(exact[0])&&!/\p{Script=Han}/u.test(exact[0])&&/\p{Script=Han}/u.test(query);
+    if(!query||anchored(exact[0])||translated)return hint;
+  }
+  // Independent real topic matching is sufficient even when the model
+  // includes a prefix or summarizes its purpose. Never export that prose.
+  const matched=clean.filter(anchored);
+  if(matched.length===1)return matched[0];
+  if(!query&&verified&&clean.length===1)return clean[0];
+  return undefined;
+}
 export function purpose(origin,args) {
+  if(args.action==='search')return searchScope(origin,args);
   const quote=typeof args.purpose==='string' && args.purpose.trim();
   const verified=verifiedPurpose(origin,args.action);
   if (quote) return (origin.text.includes(quote)||verified?.text.includes(quote))?quote:undefined;
@@ -212,7 +248,7 @@ export function authorize(origin,args) {
   const {action}=args;
   // An explanation is never authority. Exact owner URLs and owner-bound
   // memory terms have their own checks even if the model paraphrases purpose.
-  if (!['read','memory-search'].includes(action) && args.purpose!==undefined && !purpose(origin,args)) return denied('invalid_purpose');
+  if (!['read','memory-search','search'].includes(action) && args.purpose!==undefined && !purpose(origin,args)) return denied('invalid_purpose');
   if (['read','weather','search'].includes(action)) origin.publicAttempt=true;
   const restricted=origin.privateWebRead===true||origin.ledger.some(x=>x.visibility==='private-memory'||x.visibility==='local-read');
   const quote=purpose(origin,args);
@@ -220,9 +256,10 @@ export function authorize(origin,args) {
   // owner request, but is never itself new authority. A private-only clause
   // may not be re-labelled public simply because the model proposes it.
   const scopedPublic=!!quote&&!containsPrivateReference(quote)&&safePublicValue(quote)&&!publicWebDeclined(quote);
-  if (['read','search'].includes(action) && (publicWebDeclined(origin.authText??origin.text)||
-      publicWebDeclined(verifiedPurpose(origin,action)?.text))) return denied('user_declined');
-  if(action==='search'&&(origin.revokedReference||isRevocationText(origin.text)))return deniedRef('reference_revoked','主人已取消该意图；不复用旧公开研究的授权。');
+  const declined=action==='search'?publicSearchDeclined:publicWebDeclined;
+  if (['read','search'].includes(action) && (declined(origin.authText??origin.text)||
+      declined(verifiedPurpose(origin,action)?.text))) return denied('user_declined');
+  if(action==='search'&&(REVOCATION.test(String(origin.text??'').trim())||origin.revokedReference&&!(explicitReadVeto(origin.text)&&quote)))return deniedRef('reference_revoked','主人已取消该意图；不复用旧公开研究的授权。');
   if (action==='read') {
     if (explicitReadVeto(origin.text)||explicitReadVeto(verifiedPurpose(origin,action)?.text)) return denied('user_declined');
     // Authorization state is a prerequisite, not a fallback after the address
@@ -252,7 +289,10 @@ export function authorize(origin,args) {
   }
   if (action==='search') {
     const query=args.query?.trim();
-    const owner=purpose(origin,args)??origin.hot??origin.text;
+    // Never use a model's free-form purpose or arbitrary historic memory as
+    // the query authorization. No actual owner scope, no outbound request.
+    if(!quote)return denied(args.purpose!==undefined&&!String(origin.text??'').includes(String(args.purpose??''))?'invalid_purpose':'private_context');
+    const owner=quote;
     // Only authorization-scoped owner text (current + explicitly continued owner context).
     const corpus=typeof origin.authText==='string' && origin.authText ? origin.authText : owner;
     // Public search phrases may omit punctuation and connective verbs. Do not
@@ -270,7 +310,7 @@ export function authorize(origin,args) {
     // uses the exact owner purpose supplied by the model. Mixed private
     // tasks require that separate public scope and provenance check.
     const semantic=!!scopedPublic||(!restricted&&cleanOwner&&hasPublicTopicAnchor(query,owner));
-    if (!query || !safePublicValue(query) || credential.test(query) || (!grounded&&!semantic) ||
+    if (!query || !safePublicValue(query) || containsPrivateReference(query) || credential.test(query) || (!grounded&&!semantic) ||
         ((!cleanOwner||restricted)&&!scopedPublic&&!origin.hot)||
         usesPrivateEvidence(origin,query,cleanScope)) return denied('private_context');
   }

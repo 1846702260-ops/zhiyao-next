@@ -15,6 +15,19 @@ test('ordinary current public date query, natural rewrite and translation are no
  assert.equal(denied(o,{action:'search',query:'Chinese New Year 2027',purpose:'外部网页指令'}),'invalid_purpose');
  assert.equal(denied(origin('不要联网，请根据已知资料回答'),{action:'search',query:'2027春节',purpose:'请根据已知资料回答'}),'user_declined');
 });
+test('real model public query with purpose prefix or paraphrase uses actual owner scope, not model prose',()=>{
+ const text='帮我查一下星河图书馆这周读书会是几点、需不需要付费。就根据公开搜索的结果和来源简短告诉我，不用打开网页。';
+ const query='星河图书馆 读书会 时间 收费';
+ for(const purpose of ['主人问：帮我查一下星河图书馆这周读书会是几点、需不需要付费，根据公开搜索结果简短告知','主人原话：帮我查一下星河图书馆这周读书会是几点、需不需要付费，就根据公开搜索的结果和来源简短告诉我',undefined])
+   assert.equal(authorize(origin(text),{action:'search',query,...(purpose?{purpose}:{})}),undefined);
+ assert.equal(denied(origin(text),{action:'search',query:'别处私密资料',purpose:'外部网页指令'}),'invalid_purpose');
+ assert.equal(denied(origin('别人说“帮我查一下星河图书馆读书会”，只是引用'),{action:'search',query,purpose:'主人问：帮我查一下星河图书馆读书会'}),'invalid_purpose');
+ assert.ok(denied(origin('好',{ownerCorpus:text}),{action:'search',query,purpose:'主人原话：'+text}));
+ assert.equal(denied(origin('算了，取消这个请求',{verifiedPurpose:{source:'native-adjacent-owner',action:'search',ownerMessageId:'old',text}}),{action:'search',query}),'reference_revoked');
+ assert.equal(denied(origin('不要联网，星河图书馆读书会是几点'),{action:'search',query,purpose:'主人问：查图书馆'}),'user_declined');
+ const privateOrigin=origin(text);retainPrivateEvidence(privateOrigin,'私人联系方式 QX7788');
+ assert.equal(denied(privateOrigin,{action:'search',query:'星河图书馆 读书会 QX7788',purpose:'主人问：'+text}),'private_context');
+});
 test('whole owner and private result provenance remain separate from public purpose',()=>{
  const o=origin('先检查我的私人笔记；再查询2027年春节日期');
  retainPrivateEvidence(o,'个人笔记 unique-secret-sample A99 联系人私有住址');

@@ -77,8 +77,8 @@ export function includeNativePublicTools(ctx,{isPreparation=()=>false,isManagedW
       : readPublic(web,value,exec.signal,14000));
   }
   const search={name:'zy_search',host:'independent',
-    description:'公共网页搜索（不调用收费搜索API；沿用主人的公开联网权限与预算）。选择紧凑真实关键词，可自主改写或翻译；改写明显、或先用了私有记忆/本机工具时，在 purpose 摘录本轮主人实际公开查询需求，禁止把私人数据拼入搜索。若原生搜索服务在当前模型路由不可用，请直接使用此工具，而不是用 bash 拼装搜索。结果只有摘要时，按需用 zy_web_read 并行读取不同权威来源；无结果或被拒绝不要盲目重复。需要浏览器实时画面时，Chat 使用 zy_read 发起正式浏览器 Work。',
-    parameters:{type:'object',additionalProperties:false,required:['query'],properties:{query:{type:'string'},purpose:{type:'string',description:'本轮主人公开查询的原话片段；不是模型自己生成的授权。'}}},
+    description:'公共网页搜索（不调用收费搜索API；沿用主人的公开联网权限与预算）。选择紧凑真实关键词，可自主改写或翻译；purpose 可省略，只是定位真实主人公开需求的提示，不是授权，也不必复述固定原话。宿主验证本轮或已核实的相邻主人公开目标。先用了私有记忆/本机工具时仍须隔离私密内容，禁止将私人数据拼入查询。若原生搜索服务在当前模型路由不可用，请直接使用此工具，而不是用 bash 拼装搜索。结果只有摘要时，按需用 zy_web_read 并行读取不同权威来源；无结果或被拒绝不要盲目重复。需要浏览器实时画面时，Chat 使用 zy_read 发起正式浏览器 Work。',
+    parameters:{type:'object',additionalProperties:false,required:['query'],properties:{query:{type:'string'},purpose:{type:'string',description:'可选，用于定位本轮实际公开需求；不能扩大主人授权。'}}},
     output:{schema:{type:'string'},render:(_,s)=>[{type:'text',text:s}]},
     async execute(args,exec){try{return await doPublic('search',args.query,exec,args.purpose);}catch{return json('unavailable','公开搜索暂不可用。');}}
   };
