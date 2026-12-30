@@ -662,7 +662,7 @@ export function createControl(getRoutes, controlOptions = {}) {
           try{return {ok:false,raw:await getRoutes().progress(exec.agent.id,v.resultId)};}
           catch{return {ok:false,raw:JSON.stringify({...v,kind:'admission_unconfirmed',message:'原任务已受理，请通过 status 核对原任务，未重复提交。'})};}
         }
-        return v.ok===true&&!v.replay&&v.valid?.()?v:{ok:false,raw:JSON.stringify(v)};
+        return v.ok===true&&!v.replay&&v.valid?.()?v:{ok:false,raw:JSON.stringify(v.kind==='intent_scope_conflict'?{...v,kind:'request_conflict',intentCode:v.kind}:v)};
       };
       const finishAdmission=async(v,raw)=>{
         if(!authority||v.legacy)return raw;
