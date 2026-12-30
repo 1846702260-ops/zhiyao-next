@@ -50,6 +50,8 @@ test('accepted item → cache → HTTP thumbnail and original; versions and owne
   assert.deepEqual((await get('/'+entry.id)).body.item.photos,entry.photos);
   const original=await get(path+'/full');
   assert.equal(original.status,200);
+  assert.equal((await get(path+'/full',{principal:{kind:'owner'},signal:new AbortController().signal})).status,200);
+  assert.equal((await get(path+'/full',null)).status,403);
   assert.equal((await get(path+'/full',{principal:{kind:'owner',id:'other'},signal:new AbortController().signal})).status,403);
   assert.equal((await get(path+'/full',{principal:{kind:'guest',id:'guest'},signal:new AbortController().signal})).status,403);
   assert.deepEqual(Buffer.from(original.body.data,'base64'),jpg);

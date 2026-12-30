@@ -262,8 +262,12 @@ export function createZyLifeRoutes(webCtx, deps) {
     function photoOwner() {
       try {
         const a=requestAdmission(webCtx,req,peer),p=a?.peer?.principal;
+        // rc4's authenticated single-owner principal is {kind:'owner'}
+        // without an id. Only that real admitted owner maps to the existing
+        // owner store; an explicit different id never falls back.
+        const ownerKey=typeof p?.id==='string'&&p.id.length>0?p.id:'owner';
         return !req.aborted&&a?.rejection===undefined&&p?.kind==='owner'&&
-          typeof p.id==='string'&&p.id.length>0&&p.id===svc.store.owner&&!a.peer.signal?.aborted;
+          ownerKey===svc.store.owner&&!a.peer.signal?.aborted;
       } catch { return false; }
     }
     async function ownerPhotos(items) {
