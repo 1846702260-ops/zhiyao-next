@@ -16,7 +16,7 @@ import { routedPublicSearch } from '../companion/search-router.js';
 import { readPublic, strictPublicHttp, htmlToText, publication } from '../companion/control-web.js';
 import {articlePhotos,photoPlans,safePhotoUrl,photoPrivacyUrl,photoContentIds} from './feed-photos.js';
 import {privateAddress,confirmedDate} from './feed-evidence.js';
-import { queryLeakViolation,inheritRecentPublicProof } from './chat-context.js';
+import { queryLeakViolation,inheritRecentPublicProof,recentContextForPublicAddress } from './chat-context.js';
 import {containsPrivateReference,safePublicValue,hasPublicTopicAnchor} from '../companion/public-web-policy.js';
 import { probeOwnerMemory, recallOwnerMemory, growthEvidenceCurrent } from './owner-memory.js';
 
@@ -778,12 +778,16 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
             // not the outbound URL. Private owner spans and all other checks
             // remain. Exclusive source plans never discover external images.
             const origin=new URL(item.url).origin;
+            // Reuse native verified public citation provenance for an image
+            // literally linked from that exact article. Never mask owner,
+            // memory, goals, unsupported assistant claims, or image IDs.
+            const mediaInputs=privateInputs.map(input=>recentContextForPublicAddress(input,item.url));
             photosByUrl.set(item.url,page.photos.filter(href=>{
               if(!safePhotoUrl(href)||!validPublicUrl(href))return false;
               const same=new URL(href).origin===origin;
               if(exclusive&&!same)return false;
               return same?!photoContentIds(href).some(id=>privateInputs.some(input=>String(input?.text??'').toLowerCase().includes(id)))&&
-                !privateAddress(photoPrivacyUrl(href),privateInputs,true):allow(href);
+                !privateAddress(photoPrivacyUrl(href),mediaInputs,true):allow(href);
             }));
           }
           item.excerpt=compact(page.text,EXCERPT_CHARS);
