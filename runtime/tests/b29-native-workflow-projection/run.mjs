@@ -220,7 +220,8 @@ try{
  else check('running native workflow produces exactly two distinct actual children, no extra parent pseudo-task',
    new Set(activeRows.map(x=>x.taskId)).size===2&&activeRows.every(x=>x.taskId.startsWith('muse-wf-')&&x.originType==='native-workflow'&&x.nativeWorkflowId===runId&&x.nativeWorkflowJobId===expectedJobId&&
       x.originChatMessageId===ownerMessageId&&x.chat?.sessionId===sid&&['running','queued','pending'].includes(x.status)&&x.workflowState!==undefined)&&
-   JSON.stringify(activeRows.map(x=>x.work?.sessionId).sort())===JSON.stringify(childIds),
+   JSON.stringify(activeRows.map(x=>x.work?.sessionId).sort())===JSON.stringify(childIds)&&
+   activeRows.every(x=>x.chat?.scope===sid&&typeof x.ownerScopeId==='string'&&x.ownerScopeId===bound.data.mainChat.scopeId),
    activeRows.map(x=>({status:x.status,workflowState:x.workflowState})));
  const headers=await waitFor(async()=>{try{const h=await Promise.all(childIds.map(realNativeHeaders));return h.every(Boolean)?h:null;}catch{return null;}},'actual durable child headers');
  check('actual native child headers are same exact parent/preset/origin',headers.every(h=>h.parentSession===sid&&h.origin==='subagent'&&h.agentPreset==='dsh-go-companion'));
@@ -255,7 +256,7 @@ try{
  check('actual native background children reserve under same owner ledger',ledgerBeforeForeground.tasksTotal===2,{tasksTotal:ledgerBeforeForeground.tasksTotal});
  for(const row of complete){
    const get=await exactTask(row.taskId);
-   check('actual exact task GET matches native workflow child',get.taskId===row.taskId&&get.work?.sessionId===row.work?.sessionId&&get.originType==='native-workflow'&&get.status===row.status);
+   check('actual exact task GET matches native workflow child',get.taskId===row.taskId&&get.work?.sessionId===row.work?.sessionId&&get.originType==='native-workflow'&&get.status===row.status&&get.chat?.scope===sid&&get.ownerScopeId===bound.data.mainChat.scopeId);
  }
  const modify=await http(taskPath+'/'+encodeURIComponent(complete[0].taskId),{method:'POST',body:{action:'retry'}});
  check('read-only workflow projection does not fabricate retry action',modify.status>=400&&modify.status<500);
