@@ -9,11 +9,7 @@ import 'pet_hub_data.dart';
 import 'pet_hub_tabs.dart';
 
 class HubMemoryManagementTab extends HubHostTab {
-  const HubMemoryManagementTab({
-    super.key,
-    required super.client,
-    required super.boundHost,
-  });
+  const HubMemoryManagementTab({super.key, required super.client, required super.boundHost});
   @override
   ConsumerState<HubMemoryManagementTab> createState() => _IdentityState();
 }
@@ -48,16 +44,12 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
     final q = query.text.trim();
     final a = HubRead.capture(() => api.memory(query: {'identity': '1'}));
     final b = HubRead.capture(() => api.memory());
-    final c = HubRead.capture(
-      () => api.memory(query: {'list': '1', 'limit': '30', 'q': q}),
-    );
+    final c = HubRead.capture(() => api.memory(query: {'list': '1', 'limit': '30', 'q': q}));
     final results = (await a, await b, await c);
     if (!mounted) return;
     setState(() {
       busy = false;
-      if (!hostCurrent() ||
-          generation == null ||
-          (g != null && !identical(generation, g))) {
+      if (!hostCurrent() || generation == null || (g != null && !identical(generation, g))) {
         persona = overview = memory = const HubRead(null, failed: true);
         entries = [];
         next = null;
@@ -67,12 +59,8 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
         memory = results.$3;
         currentQuery = q;
         final data = hubMap(memory?.value?['data']);
-        entries = memory?.value?['status'] == 'ok' && data['listLoaded'] == true
-            ? hubMaps(data['entries'])
-            : [];
-        next = memory?.value?['status'] == 'ok'
-            ? hubString(data['nextCursor'])
-            : null;
+        entries = memory?.value?['status'] == 'ok' && data['listLoaded'] == true ? hubMaps(data['entries']) : [];
+        next = memory?.value?['status'] == 'ok' ? hubString(data['nextCursor']) : null;
       }
     });
   }
@@ -88,16 +76,12 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
       pageError = null;
     });
     final response = await HubRead.capture(
-      () => api.memory(
-        query: {'list': '1', 'limit': '30', 'q': q, 'offset': ?offset},
-      ),
+      () => api.memory(query: {'list': '1', 'limit': '30', 'q': q, 'offset': ?offset}),
     );
     if (!mounted) return;
     setState(() {
       pageBusy = false;
-      if (!current(g) ||
-          response.value?['status'] != 'ok' ||
-          hubMap(response.value?['data'])['listLoaded'] != true) {
+      if (!current(g) || response.value?['status'] != 'ok' || hubMap(response.value?['data'])['listLoaded'] != true) {
         pageError = ht('记忆查询未成功，请刷新。', 'Memory query unsuccessful. Refresh.');
         if (!more) {
           memory = response;
@@ -107,9 +91,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
         return;
       }
       final data = hubMap(response.value!['data']);
-      final byId = {
-        for (final row in more ? entries : <HubMap>[]) row['id']: row,
-      };
+      final byId = {for (final row in more ? entries : <HubMap>[]) row['id']: row};
       for (final row in hubMaps(data['entries'])) {
         if (hubString(row['id']) != null) byId[row['id']] = row;
       }
@@ -123,48 +105,30 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
   String actionMessage(Object error) {
     if (error is PetHubActionError) {
       return switch (error.code) {
-        'version-conflict' => ht(
-          '设置或记忆已变化。请刷新后再编辑。',
-          'Record changed; refresh before editing.',
-        ),
-        'quota-confirmation-required' => ht(
-          '需要主人明确确认独立模型硬额度。',
-          'Owner must confirm independent model quota.',
-        ),
+        'version-conflict' => ht('设置或记忆已变化。请刷新后再编辑。', 'Record changed; refresh before editing.'),
+        'quota-confirmation-required' => ht('需要主人明确确认独立模型硬额度。', 'Owner must confirm independent model quota.'),
         'independent-route-unverified' || 'subject-verification-required' => ht(
           '宿主未核实当前独立模型和记忆主体，未确认写入。',
           'Independent model or memory subject is unverified.',
         ),
-        'memory-auth-required' => ht(
-          'MemOS 尚未在宿主侧完成认证。',
-          'Host MemOS authentication required.',
-        ),
+        'memory-auth-required' => ht('MemOS 尚未在宿主侧完成认证。', 'Host MemOS authentication required.'),
         _ => ht(
           '宿主未证实操作完成（${error.code}）。请刷新核对，不要重复提交。',
           'Host did not verify the action (${error.code}). Refresh before retrying.',
         ),
       };
     }
-    return ht(
-      '操作结果未知，已停止。请刷新真实记录。',
-      'Outcome unknown. Refresh actual records.',
-    );
+    return ht('操作结果未知，已停止。请刷新真实记录。', 'Outcome unknown. Refresh actual records.');
   }
 
   Future<void> detail(HubMap row) async {
     final g = generation, id = hubString(row['id']);
     if (!current(g) || id == null || changing) return;
-    final response = await HubRead.capture(
-      () => api.memory(query: {'detail': id}),
-    );
+    final response = await HubRead.capture(() => api.memory(query: {'detail': id}));
     if (!mounted || !current(g)) return;
     final entry = hubMap(hubMap(response.value?['data'])['entry']);
-    if (response.value?['status'] != 'ok' ||
-        entry['id'] != id ||
-        hubString(entry['version']) == null) {
-      notice(
-        ht('无法读取这条记忆的最新版本，请刷新。', 'Cannot read latest memory version. Refresh.'),
-      );
+    if (response.value?['status'] != 'ok' || entry['id'] != id || hubString(entry['version']) == null) {
+      notice(ht('无法读取这条记忆的最新版本，请刷新。', 'Cannot read latest memory version. Refresh.'));
       return;
     }
     await showModalBottomSheet<void>(
@@ -179,16 +143,11 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
           controller: scroll,
           padding: const EdgeInsets.all(20),
           children: [
-            Text(
-              ht('运行记忆记录', 'Run memory record'),
-              style: Theme.of(c).textTheme.titleLarge,
-            ),
+            Text(ht('运行记忆记录', 'Run memory record'), style: Theme.of(c).textTheme.titleLarge),
             const SizedBox(height: 4),
             Text(hubWhen(hubDate(entry['ts']))),
             const SizedBox(height: 12),
-            SelectableText(
-              hubString(entry['summary']) ?? ht('无摘要', 'No summary'),
-            ),
+            SelectableText(hubString(entry['summary']) ?? ht('无摘要', 'No summary')),
             for (final field in [
               ('userText', ht('主人原话（预览）', 'Owner text (preview)')),
               ('agentText', ht('知遥回复（预览）', 'Agent text (preview)')),
@@ -202,10 +161,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
               const SizedBox(height: 12),
               Wrap(
                 spacing: 6,
-                children: (entry['tags'] as List)
-                    .whereType<String>()
-                    .map((s) => Chip(label: Text(s)))
-                    .toList(),
+                children: (entry['tags'] as List).whereType<String>().map((s) => Chip(label: Text(s))).toList(),
               ),
             ],
             const SizedBox(height: 16),
@@ -224,11 +180,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
 
   Future<void> editLearning(HubMap learning) async {
     final g = generation;
-    if (!current(g) ||
-        changing ||
-        learning['canEditMode'] != true ||
-        hubString(learning['version']) == null)
-      return;
+    if (!current(g) || changing || learning['canEditMode'] != true || hubString(learning['version']) == null) return;
     var mode = learning['mode'] == 'full' ? 'full' : 'lightweight';
     final oldModel = hubString(learning['model']) ?? '';
     var modelText = oldModel;
@@ -238,6 +190,9 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
     var evolve = evolution['enabled'] == true;
     var calls = '${evolution['maxCallsPerDay'] ?? 24}';
     var tokens = '${evolution['maxTokensPerDay'] ?? 300000}';
+    bool requiresQuota() =>
+        modelText.trim() != oldModel ||
+        (mode == 'full' && !(learning['mode'] == 'full' && evolution['enabled'] == true && !evolve));
     final canChangeModel = learning['canChangeModel'] == true;
     final result = await showDialog<HubMap>(
       context: context,
@@ -258,14 +213,9 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: mode,
-                  decoration: InputDecoration(
-                    labelText: ht('学习模式', 'Learning mode'),
-                  ),
+                  decoration: InputDecoration(labelText: ht('学习模式', 'Learning mode')),
                   items: [
-                    DropdownMenuItem(
-                      value: 'lightweight',
-                      child: Text(ht('轻量', 'Lightweight')),
-                    ),
+                    DropdownMenuItem(value: 'lightweight', child: Text(ht('轻量', 'Lightweight'))),
                     DropdownMenuItem(
                       value: 'full',
                       enabled: learning['independentConfigured'] == true,
@@ -287,16 +237,12 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
                   TextFormField(
                     initialValue: oldModel,
                     onChanged: (value) => update(() => modelText = value),
-                    decoration: InputDecoration(
-                      labelText: ht('独立记忆模型', 'Independent memory model'),
-                    ),
+                    decoration: InputDecoration(labelText: ht('独立记忆模型', 'Independent memory model')),
                   ),
                 if (hasEvolution && mode == 'full') ...[
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      ht('从已核验任务自主学习技能', 'Learn skills from verified tasks'),
-                    ),
+                    title: Text(ht('从已核验任务自主学习技能', 'Learn skills from verified tasks')),
                     value: evolve,
                     onChanged: (v) => update(() => evolve = v),
                     subtitle: Text(
@@ -312,22 +258,14 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
                       keyboardType: TextInputType.number,
                       onChanged: (v) => update(() => calls = v),
                       decoration: InputDecoration(
-                        labelText: ht(
-                          '每日学习请求上限（1–1000）',
-                          'Daily learning requests (1–1000)',
-                        ),
+                        labelText: ht('每日学习请求上限（1–1000）', 'Daily learning requests (1–1000)'),
                       ),
                     ),
                     TextFormField(
                       initialValue: tokens,
                       keyboardType: TextInputType.number,
                       onChanged: (v) => update(() => tokens = v),
-                      decoration: InputDecoration(
-                        labelText: ht(
-                          '每日保守 Token 预算',
-                          'Daily conservative token budget',
-                        ),
-                      ),
+                      decoration: InputDecoration(labelText: ht('每日保守 Token 预算', 'Daily conservative token budget')),
                     ),
                     Text(
                       ht(
@@ -337,7 +275,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
                     ),
                   ],
                 ],
-                if (mode == 'full' || modelText.trim() != oldModel)
+                if (requiresQuota())
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     value: quota,
@@ -353,18 +291,13 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: Text(ht('取消', 'Cancel')),
-            ),
+            TextButton(onPressed: () => Navigator.pop(c), child: Text(ht('取消', 'Cancel'))),
             FilledButton(
-              onPressed:
-                  (mode == 'full' || modelText.trim() != oldModel) && !quota
+              onPressed: requiresQuota() && !quota
                   ? null
                   : () {
                       if (canChangeModel && modelText.trim().isEmpty) return;
-                      final cLimit = int.tryParse(calls),
-                          tLimit = int.tryParse(tokens);
+                      final cLimit = int.tryParse(calls), tLimit = int.tryParse(tokens);
                       if (hasEvolution &&
                           (cLimit == null ||
                               cLimit < 1 ||
@@ -386,8 +319,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
                             'maxCallsPerDay': cLimit!,
                             'maxTokensPerDay': tLimit!,
                           },
-                        if (canChangeModel && modelText.trim() != oldModel)
-                          'model': modelText.trim(),
+                        if (canChangeModel && modelText.trim() != oldModel) 'model': modelText.trim(),
                       });
                     },
               child: Text(ht('保存配置', 'Save configuration')),
@@ -401,16 +333,10 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
     try {
       final readback = await api.memoryAction(result);
       if (!current(g)) return;
-      if (readback['configurationSaved'] != true ||
-          readback['restartRequired'] != true) {
+      if (readback['configurationSaved'] != true || readback['restartRequired'] != true) {
         throw const PetHubActionError('configuration-not-verified');
       }
-      notice(
-        ht(
-          '原生配置已回读保存；需重启 MemOS 后才可能生效。',
-          'Configuration saved and verified; MemOS restart required.',
-        ),
-      );
+      notice(ht('原生配置已回读保存；需重启 MemOS 后才可能生效。', 'Configuration saved and verified; MemOS restart required.'));
     } catch (e) {
       if (current(g)) notice(actionMessage(e));
     } finally {
@@ -435,9 +361,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
     final mem = hubMap(overview?.value?['data']);
     final status = hubMap(mem['status']);
     final learning = hubMap(mem['learning']);
-    final listOk =
-        memory?.value?['status'] == 'ok' &&
-        hubMap(memory?.value?['data'])['listLoaded'] == true;
+    final listOk = memory?.value?['status'] == 'ok' && hubMap(memory?.value?['data'])['listLoaded'] == true;
     final namespace = hubMap(status['namespace']);
     return ListView(
       // Keep the final memory reachable above the transient status snackbar.
@@ -445,21 +369,14 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
       children: [
         HubSectionTitle(
           ht('记忆管理与宿主规则', 'Memory management & owner rules'),
-          ht(
-            '当前运行人格与原生运行记录（只读）',
-            'Active persona and native run traces (read-only)',
-          ),
+          ht('当前运行人格与原生运行记录（只读）', 'Active persona and native run traces (read-only)'),
           action: hubRefresh(busy || changing ? null : refresh),
         ),
         if (busy || changing || pageBusy) const LinearProgressIndicator(),
         if (persona == null)
           hubLoading()
         else if (p.isEmpty)
-          HubMessage(
-            ht('宿主当前人格无法读取。', 'Active Host persona unavailable.'),
-            error: true,
-            retry: refresh,
-          )
+          HubMessage(ht('宿主当前人格无法读取。', 'Active Host persona unavailable.'), error: true, retry: refresh)
         else
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -477,8 +394,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: SelectableText(
-                    hubString(p['identity']) ??
-                        ht('宿主未提供人格正文。', 'Host did not supply identity text.'),
+                    hubString(p['identity']) ?? ht('宿主未提供人格正文。', 'Host did not supply identity text.'),
                   ),
                 ),
               ],
@@ -496,17 +412,10 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
         ),
         HubSectionTitle(
           ht('MemOS 运行记忆记录', 'MemOS run memory records'),
-          ht(
-            '原生会话和任务记录，不等于主人长期记忆',
-            'Native task/conversation traces, not durable owner memory',
-          ),
+          ht('原生会话和任务记录，不等于主人长期记忆', 'Native task/conversation traces, not durable owner memory'),
         ),
         if (overview?.failed == true || status.isEmpty && overview != null)
-          HubMessage(
-            ht('记忆概览不可读取。', 'Memory overview unavailable.'),
-            error: true,
-            retry: refresh,
-          )
+          HubMessage(ht('记忆概览不可读取。', 'Memory overview unavailable.'), error: true, retry: refresh)
         else if (status.isNotEmpty)
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -532,16 +441,11 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
                 '${learning['mode'] == 'full' ? ht('完整模式', 'Full mode') : ht('轻量模式', 'Lightweight')} · ${learning['model'] ?? ht('未配置', 'Not configured')}\n${ht('配置值；实际运行需核实', 'Saved configuration; runtime application not proven')}',
               ),
               trailing: const Icon(Icons.chevron_right),
-              onTap: changing || learning['canEditMode'] != true
-                  ? null
-                  : () => unawaited(editLearning(learning)),
+              onTap: changing || learning['canEditMode'] != true ? null : () => unawaited(editLearning(learning)),
             ),
           )
         else if (overview != null)
-          HubMessage(
-            ht('原生学习配置不可读取；不会使用假设置。', 'Native learning settings unavailable.'),
-            icon: Icons.tune,
-          ),
+          HubMessage(ht('原生学习配置不可读取；不会使用假设置。', 'Native learning settings unavailable.'), icon: Icons.tune),
         if (hubMap(learning['evolution']).isNotEmpty)
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -572,22 +476,16 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
               suffixIcon: IconButton(
                 icon: const Icon(Icons.arrow_forward),
                 tooltip: ht('查找', 'Search'),
-                onPressed: busy || pageBusy || changing
-                    ? null
-                    : () => unawaited(search()),
+                onPressed: busy || pageBusy || changing ? null : () => unawaited(search()),
               ),
               border: const OutlineInputBorder(),
             ),
           ),
         ),
-        if (pageError != null)
-          HubMessage(pageError!, error: true, retry: () => unawaited(search())),
+        if (pageError != null) HubMessage(pageError!, error: true, retry: () => unawaited(search())),
         if (memory != null && !listOk)
           HubMessage(
-            ht(
-              '当前无法确认记忆列表，不能判断记忆是否为空。',
-              'Memory list unavailable; absence cannot be confirmed.',
-            ),
+            ht('当前无法确认记忆列表，不能判断记忆是否为空。', 'Memory list unavailable; absence cannot be confirmed.'),
             error: true,
             retry: refresh,
           ),
@@ -603,10 +501,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
             ),
           ),
         if (listOk && entries.isEmpty)
-          HubMessage(
-            ht('当前主体没有符合条件的记忆。', 'No matching memories for this subject.'),
-            icon: Icons.book_outlined,
-          ),
+          HubMessage(ht('当前主体没有符合条件的记忆。', 'No matching memories for this subject.'), icon: Icons.book_outlined),
         for (final entry in entries)
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -625,9 +520,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
           ),
         if (next != null)
           TextButton(
-            onPressed: busy || pageBusy || changing
-                ? null
-                : () => unawaited(search(more: true)),
+            onPressed: busy || pageBusy || changing ? null : () => unawaited(search(more: true)),
             child: Text(ht('加载更多记忆', 'Load more memories')),
           ),
       ],
@@ -660,9 +553,7 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
   Future<void> load() async {
     try {
       final result = await widget.host.read(route);
-      if (!widget.stillCurrent() ||
-          result['ok'] != true ||
-          result['items'] is! List) {
+      if (!widget.stillCurrent() || result['ok'] != true || result['items'] is! List) {
         throw const FormatException('native skill state unknown');
       }
       if (mounted)
@@ -676,20 +567,12 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
         setState(() {
           value = null;
           busy = false;
-          error = ht(
-            '技能状态未能核实，请刷新。',
-            'Could not verify native skills. Refresh.',
-          );
+          error = ht('技能状态未能核实，请刷新。', 'Could not verify native skills. Refresh.');
         });
     }
   }
 
-  Future<void> change(
-    HubMap item,
-    String action, {
-    String? name,
-    String? guide,
-  }) async {
+  Future<void> change(HubMap item, String action, {String? name, String? guide}) async {
     if (busy || !widget.stillCurrent()) return;
     if (await showDialog<bool>(
               context: context,
@@ -700,14 +583,8 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
                   '${item['name']} · v${item['version']}\n${ht('变更保留旧试用记录；停用可恢复。技能不会增加工具权限。', 'Previous trials are retained. Archive is reversible. Skills never grant permissions.')}',
                 ),
                 actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(c, false),
-                    child: Text(ht('取消', 'Cancel')),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(c, true),
-                    child: Text(ht('确认', 'Confirm')),
-                  ),
+                  TextButton(onPressed: () => Navigator.pop(c, false), child: Text(ht('取消', 'Cancel'))),
+                  FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ht('确认', 'Confirm'))),
                 ],
               ),
             ) !=
@@ -736,28 +613,19 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
       }
       if (!mounted) return;
       await load(); // exact owner readback, no optimistic success
-      if (!hubMaps(value?['items']).any(
-        (v) => v['id'] == saved['id'] && v['revision'] == saved['revision'],
-      )) {
+      if (!hubMaps(value?['items']).any((v) => v['id'] == saved['id'] && v['revision'] == saved['revision'])) {
         throw const FormatException('not verified');
       }
     } catch (_) {
       if (mounted) {
         await load();
-        if (mounted)
-          setState(
-            () => error = ht(
-              '变更未确认，请核对当前版本。',
-              'Change not confirmed. Check current version.',
-            ),
-          );
+        if (mounted) setState(() => error = ht('变更未确认，请核对当前版本。', 'Change not confirmed. Check current version.'));
       }
     }
   }
 
   Future<void> edit(HubMap item) async {
-    var name = hubString(item['name']) ?? '',
-        guide = hubString(item['guide']) ?? '';
+    var name = hubString(item['name']) ?? '', guide = hubString(item['guide']) ?? '';
     final accepted = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -778,28 +646,17 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
               minLines: 3,
               maxLines: 8,
               onChanged: (s) => guide = s,
-              decoration: InputDecoration(
-                labelText: ht('使用说明（需重新试用）', 'Guide (requires new trials)'),
-              ),
+              decoration: InputDecoration(labelText: ht('使用说明（需重新试用）', 'Guide (requires new trials)')),
             ),
           ],
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: Text(ht('取消', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: Text(ht('下一步', 'Continue')),
-          ),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(ht('取消', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ht('下一步', 'Continue'))),
         ],
       ),
     );
-    if (accepted == true &&
-        mounted &&
-        name.trim().isNotEmpty &&
-        guide.trim().isNotEmpty) {
+    if (accepted == true && mounted && name.trim().isNotEmpty && guide.trim().isNotEmpty) {
       await change(item, 'edit', name: name.trim(), guide: guide.trim());
     }
   }
@@ -810,18 +667,9 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
     final limits = hubMap(state['limits']);
     final status = switch (state['state']) {
       'ready' => ht('学习可用 · 等待可信任务', 'Ready for verified tasks'),
-      'learning-daily-budget-exhausted' => ht(
-        '今日学习限额已用完',
-        'Daily evolution budget exhausted',
-      ),
-      'learning-not-authorized' => ht(
-        '学习未授权或尚未生效',
-        'Evolution not authorized or not applied',
-      ),
-      'learning-disabled-or-route-changed' => ht(
-        '学习已暂停或模型路线变更',
-        'Evolution stopped or route changed',
-      ),
+      'learning-daily-budget-exhausted' => ht('今日学习限额已用完', 'Daily evolution budget exhausted'),
+      'learning-not-authorized' => ht('学习未授权或尚未生效', 'Evolution not authorized or not applied'),
+      'learning-disabled-or-route-changed' => ht('学习已暂停或模型路线变更', 'Evolution stopped or route changed'),
       _ => ht('运行状态未核实', 'Runtime state unverified'),
     };
     return AlertDialog(
@@ -844,17 +692,9 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
             Text(
               '${ht('供应商已回报 Token', 'Provider-reported tokens')}: ${state['reportedTokens'] ?? '—'} · ${ht('用量未知请求', 'Unknown-usage requests')}: ${state['unknownUsage'] ?? '—'}',
             ),
-            Text(
-              ht(
-                '仅学习链；基础记忆及实际费用另计。UTC 日界。',
-                'Evolution only; basic memory and billing separate. UTC day.',
-              ),
-            ),
+            Text(ht('仅学习链；基础记忆及实际费用另计。UTC 日界。', 'Evolution only; basic memory and billing separate. UTC day.')),
             const Divider(),
-            if (items.isEmpty)
-              Text(
-                ht('没有可展示的原生自主学习技能。', 'No native learned skills to display.'),
-              ),
+            if (items.isEmpty) Text(ht('没有可展示的原生自主学习技能。', 'No native learned skills to display.')),
             for (final item in items)
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
@@ -869,42 +709,22 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
                 ),
                 children: [
                   SelectableText(hubString(item['guide']) ?? '—'),
-                  Text(
-                    '${ht('依据策略', 'Source policies')}: ${(item['sourcePolicyIds'] as List? ?? []).join(', ')}',
-                  ),
-                  if (item['reusable'] != true)
-                    Text(
-                      ht(
-                        '来源不可用于当前自动复用。',
-                        'Source not eligible for automated reuse.',
-                      ),
-                    ),
+                  Text('${ht('依据策略', 'Source policies')}: ${(item['sourcePolicyIds'] as List? ?? []).join(', ')}'),
+                  if (item['reusable'] != true) Text(ht('来源不可用于当前自动复用。', 'Source not eligible for automated reuse.')),
                   Wrap(
                     children: [
-                      TextButton(
-                        onPressed: busy ? null : () => edit(item),
-                        child: Text(ht('修改', 'Edit')),
-                      ),
+                      TextButton(onPressed: busy ? null : () => edit(item), child: Text(ht('修改', 'Edit'))),
                       TextButton(
                         onPressed: busy
                             ? null
-                            : () => change(
-                                item,
-                                item['status'] == 'archived'
-                                    ? 'restore'
-                                    : 'archive',
-                              ),
+                            : () => change(item, item['status'] == 'archived' ? 'restore' : 'archive'),
                         child: Text(
-                          item['status'] == 'archived'
-                              ? ht('恢复候选', 'Restore candidate')
-                              : ht('停用', 'Archive'),
+                          item['status'] == 'archived' ? ht('恢复候选', 'Restore candidate') : ht('停用', 'Archive'),
                         ),
                       ),
                       if (item['hasPrevious'] == true)
                         TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => change(item, 'rollback'),
+                          onPressed: busy ? null : () => change(item, 'rollback'),
                           child: Text(ht('撤回上次修改', 'Roll back edit')),
                         ),
                     ],
@@ -924,10 +744,7 @@ class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
                 },
           child: Text(ht('刷新', 'Refresh')),
         ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(ht('关闭', 'Close')),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(ht('关闭', 'Close'))),
       ],
     );
   }

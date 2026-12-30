@@ -710,7 +710,7 @@
  export function wrapRetrievalRepos(repos, namespace) {
      // Retrieval only: keep owner-inspectable L2/L3 rows intact. Exact
      // native provenance is the only grounds for hiding a derived row;
-@@ -15,8 +16,9 @@
+@@ -15,13 +16,15 @@
      const forgottenIds = () => new Set(repos.traces.forgetTombstones()
          .filter(w => w.owner_agent_kind === namespace.agentKind && w.owner_profile_id === namespace.profileId)
          .map(w => w.target_id));
@@ -722,7 +722,13 @@
          (policyIds ?? []).some(id => policyBlocked(repos.policies.getById(id), ids));
      const worldBlocked = (row, ids) => policiesBlocked(row?.policyIds, ids);
      const skillBlocked = (row, ids) => policiesBlocked(row?.sourcePolicyIds, ids) ||
-@@ -34,7 +36,8 @@
+         (ids.size > 0 && (row?.sourceWorldModelIds ?? []).some(id => worldBlocked(repos.worldModel.getById(id), ids)));
+     return {
++        verifiedLearningSkills:!!repos.zyLearningControl,
+         skills: {
+             searchByVector(query, k, opts) {
+                 return repos.skills.searchByVector(query, k, opts ?? {});
+@@ -34,7 +37,8 @@
              },
              getById(id) {
                  const row = repos.skills.getById(id);
@@ -903,6 +909,60 @@
 +  return {guard,reservation:await guard.reserve(opts.body,signal)};
 +}
 +export function settleLearningPhysical(ticket,usage){ticket?.guard.settle(ticket.reservation,usage);}
+--- a/dist/core/retrieval/llm-filter.js
++++ b/dist/core/retrieval/llm-filter.js
+@@ -259,7 +259,7 @@
+     return Math.min(MAX_FILTER_OUTPUT_TOKENS, Math.max(MIN_FILTER_OUTPUT_TOKENS, candidateCount * 8 + 80));
+ }
+ function passthrough(ranked, outcome) {
+-    return { kept: [...ranked], dropped: [], outcome, sufficient: null };
++    return { kept: ranked.filter(x=>!x.learningFilterOnly), dropped:ranked.filter(x=>x.learningFilterOnly), outcome, sufficient: null };
+ }
+ // A request to store a fact can follow the value without a sentence
+ // boundary. Look at the supplied text before the request, not the identifier
+@@ -355,7 +355,7 @@
+     // both a lambda multiplier and a redundancy penalty, so use relevance
+     // for eligibility and preserve MMR order for the cap.
+     const top = ranked.reduce((max, item) => Math.max(max, item.relevance), 0);
+-    const eligible = ranked.filter(item => item.relevance >= top * 0.7);
++    const eligible = ranked.filter(item => !item.learningFilterOnly&&item.relevance >= top * 0.7);
+     const excluded = fallbackExclusions(query, eligible);
+     const kept = eligible.filter(item => !excluded.has(item))
+         .slice(0, Math.max(0, deps.config.llmFilterMaxKeep));
+--- a/dist/core/retrieval/ranker.js
++++ b/dist/core/retrieval/ranker.js
+@@ -261,6 +261,21 @@
+     // Sort the final list by score desc. MMR scores are not guaranteed
+     // monotone during greedy selection because redundancy changes after each pick.
+     out.sort((a, b) => b.score - a.score || b.rrf - a.rrf);
++    // One already owner/scope/eta/channel-qualified native skill is afforded
++    // a place in the SAME bounded semantic filter, even when abundant raw
++    // traces win the cross-tier relative score. It is not auto-injected: the
++    // ordinary semantic filter must select it, and all fail-open paths omit
++    // a reserve-only candidate. Exact identifier eligibility is unchanged.
++    if(input.reserveVerifiedSkillForFilter&&input.limit>=2&&!out.some(x=>x.candidate.refKind==="skill")){
++        const best=keywordEligible.filter(x=>x.candidate.refKind==="skill")
++            .sort((a,b)=>b.relevance-a.relevance)[0];
++        if(best){
++            if(out.length>=input.limit){const removed=out.pop();kept[removed.candidate.tier]--;}
++            best.learningFilterOnly=true;best.score=best.relevance;
++            if(best.scoreDetails){best.scoreDetails.finalScore=best.score;best.scoreDetails.reservedForSemanticFilter=true;}
++            out.push(best);kept.tier1++;
++        }
++    }
+     return {
+         ranked: out,
+         tierSizes,
+--- a/dist/core/retrieval/retrieve.js
++++ b/dist/core/retrieval/retrieve.js
+@@ -263,6 +263,7 @@
+             now: deps.now(),
+             profile,
+             exactIdentifiers,
++            reserveVerifiedSkillForFilter:deps.repos.verifiedLearningSkills===true&&opts.skipLlmFilter!==true&&deps.config.llmFilterEnabled&&!!deps.llm&&profile!=="personal_fact",
+         });
+         let mechanicalRanked = ranked.ranked;
+         let fuseLatencyMs = Date.now() - fuseStart;
 --- a/dist/core/reward/reward.js
 +++ b/dist/core/reward/reward.js
 @@ -55,7 +55,9 @@

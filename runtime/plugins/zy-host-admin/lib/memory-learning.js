@@ -142,9 +142,10 @@ export function memoryLearningPlan(body, before) {
   }
   const changingEndpoint=body.newEndpoint!==undefined;
   const changingModel=body.model!==undefined&&body.model!==before.model;
+  const stoppingEvolution=before.mode==='full'&&body.mode==='full'&&before.evolution?.enabled===true&&body.evolution?.enabled===false&&!changingModel&&!changingEndpoint;
   // Saving light mode restricts reward/L2/L3/skill, not all model use. Changing
   // an independent model/route, even in light mode, may therefore incur cost.
-  if(body.mode==='full'||changingModel||changingEndpoint){if(body.quotaConfirmed!==true)return {ok:false,code:'quota-confirmation-required'};}
+  if((body.mode==='full'&&!stoppingEvolution)||changingModel||changingEndpoint){if(body.quotaConfirmed!==true)return {ok:false,code:'quota-confirmation-required'};}
   if(changingEndpoint){
     if(!(before.hostLlm===false&&before.mode==='lightweight'&&before.credential==='absent'&&before.noHeaders&&before.inheritL3&&before.inheritSkill))return {ok:false,code:'endpoint-change-unsafe'};
     next.provider='openai_compatible';next.endpoint=safeEndpoint(body.newEndpoint,false);next.endpointPresent=true;
@@ -154,6 +155,6 @@ export function memoryLearningPlan(body, before) {
     if(!ready(before))return {ok:false,code:'independent-route-unverified'};
     next.model=body.model;patch.llm={model:next.model};
   }
-  if(body.mode==='full'&&!ready(next))return {ok:false,code:'independent-route-unverified'};
+  if(body.mode==='full'&&!stoppingEvolution&&!ready(next))return {ok:false,code:'independent-route-unverified'};
   return {ok:true,patch,next,target:memoryLearningVersion(next)};
 }
