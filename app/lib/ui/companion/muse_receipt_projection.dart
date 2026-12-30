@@ -61,6 +61,7 @@ List<MuseReceiptFallback> projectMuseReceipts({
     if (seq < 0 ||
         deliveredModels.contains(id) ||
         foreignIds.contains(id) ||
+        scoped[id]?.isNativeWorkflow == true ||
         !RegExp(r'^muse-[A-Za-z0-9_-]{1,64}$').hasMatch(id) ||
         receipt.reviewId != 'rcpt-$id' ||
         receipt.reviewMode != 'receipt' ||

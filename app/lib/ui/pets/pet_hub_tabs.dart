@@ -37,11 +37,22 @@ String hubActivitySource(HubActivitySource source) => switch (source) {
   HubActivitySource.owner => ht('主人手动', 'Owner-created'),
   HubActivitySource.chat => ht('聊天会话', 'Chat session'),
   HubActivitySource.autonomous => ht('自主任务', 'Autonomous task'),
+  HubActivitySource.nativeWorkflow => ht('原生子Agent', 'Native sub-agent'),
   HubActivitySource.unknown => ht('来源未核实', 'Origin unverified'),
 };
 String hubTaskStatus(MuseTask task) {
   if (task.outcome == 'unavailable') return ht('状态未核实', 'Status unverified');
   if (task.controlState == 'stopped') return ht('已停止', 'Stopped');
+  if (task.isNativeWorkflow) {
+    return switch (task.status) {
+      MuseTaskStatus.pending => ht('等待调度', 'Queued'),
+      MuseTaskStatus.running => task.nativeRunning == true ? ht('执行中', 'Running')
+        : ht('执行状态待核实', 'Execution state unverified'),
+      MuseTaskStatus.waitingApproval => ht('待原生审批', 'Native approval needed'),
+      MuseTaskStatus.completed => ht('原生执行结束 · 成果未另行核验', 'Native execution ended · result not separately verified'),
+      MuseTaskStatus.failed => ht('未完成', 'Failed'),
+    };
+  }
   return switch (task.status) {
     MuseTaskStatus.pending => ht('等待执行', 'Pending'),
     MuseTaskStatus.running => ht('进行中', 'Running'),
@@ -268,6 +279,8 @@ class HubActivityTab extends HubHostTab {
 
 class _ActivityState extends HubHostState<HubActivityTab> {
   HubRead<List<MuseTask>>? tasks;
+  String? workflowCoverage;
+  bool get workflowUncertain=>workflowCoverage=='unknown'||workflowCoverage=='bounded';
   HubRead<List<SessionSummary>>? sessions;
   bool busy = false;
   int filter = 0;
@@ -296,7 +309,7 @@ class _ActivityState extends HubHostState<HubActivityTab> {
     if (busy || !hostCurrent()) return;
     setState(() => busy = true);
     final g = generation;
-    final t = HubRead.capture(api.tasks);
+    final t = HubRead.capture(api.taskSnapshot);
     final s = HubRead.capture(api.sessions);
     final results = (await t, await s);
     if (!mounted) return;
@@ -306,9 +319,20 @@ class _ActivityState extends HubHostState<HubActivityTab> {
       // connection is actually current. Never leave stale rows to imply live.
       if (!hostCurrent() || generation == null || (g != null && !identical(g, generation))) {
         tasks = const HubRead(null, failed: true);
+        if(workflowCoverage!=null) workflowCoverage='unknown';
         sessions = const HubRead(null, failed: true);
       } else {
-        tasks = results.$1.failed ? HubRead(tasks?.value, failed: true) : results.$1;
+        if(results.$1.failed) {
+          // Retain ordinary old rows with the existing failure notice, but
+          // don't present stale native workflow states as current activity.
+          tasks=HubRead(tasks?.value?.where((t)=>!t.isNativeWorkflow).toList(),failed:true);
+          if(workflowCoverage!=null)workflowCoverage='unknown';
+        } else {
+          final snapshot=results.$1.value;
+          tasks=HubRead(snapshot?.tasks);
+          workflowCoverage=snapshot?.nativeWorkflowCoverage ??
+              (snapshot?.tasks.any((t)=>t.isNativeWorkflow)==true ? 'unknown' : null);
+        }
         sessions = results.$2.failed ? HubRead(sessions?.value, failed: true) : results.$2;
       }
     });
@@ -361,6 +385,7 @@ class _ActivityState extends HubHostState<HubActivityTab> {
               error: true,
               retry: refresh,
             ),
+          if (workflowUncertain) HubMessage(ht('原生子任务索引覆盖待核实，以下仅为已读取记录。','Native workflow coverage unverified; showing retrieved records only.')),
           if (sessions?.failed == true)
             HubMessage(
               ht('会话目录读取失败。索引记录仍可查看，关联会话暂未核实。', 'Session directory unavailable. Task links are not verified.'),
@@ -398,7 +423,7 @@ class _ActivityState extends HubHostState<HubActivityTab> {
               style: Theme.of(context).textTheme.labelMedium,
             ),
           ),
-          if (filtered.isEmpty && tasks?.failed != true && sessions?.failed != true)
+          if (!workflowUncertain && filtered.isEmpty && tasks?.failed != true && sessions?.failed != true)
             HubMessage(ht('暂无符合此筛选的活动。', 'No matching activity.'), icon: Icons.history),
           for (final row in filtered.take(show))
             Card(
@@ -971,6 +996,19 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     if (!current(g)) return;
     if (s == null) {
       notice(ht('无法核实原会话', 'Original session unverified'));
+      return;
+    }
+    final task = indexedTasks.where((t) => hubNativeWorkflowChild(t, s)).firstOrNull;
+    if (task != null || (hubChatSession(s) && (s.isSubagent || s.parentSessionId != null))) {
+      if (!mounted || g == null) return;
+      await showModalBottomSheet<HubActivityAction>(
+        context: context, useSafeArea: true, isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => HubActivityDetail(
+          row: HubActivityRow(source: task != null ? HubActivitySource.nativeWorkflow : HubActivitySource.unknown,
+            when: s.updatedAt, task: task, session: s),
+          client: client, boundHost: widget.boundHost, ownerGeneration: g),
+      );
       return;
     }
     openSession(id, chat: hubChatSession(s));

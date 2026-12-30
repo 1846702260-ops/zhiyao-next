@@ -205,6 +205,9 @@ class MuseTask {
     this.receipt,
     this.receiptEventSeq,
     this.createdAtMs,
+    this.nativeWorkflowId,
+    this.nativeWorkflowJobId,
+    this.workflowState,
   });
 
   final BrowserState? browser;
@@ -251,10 +254,16 @@ class MuseTask {
   final int? receiptEventSeq;
   final int? createdAtMs;
 
+  /// A read-only projection of an actual native workflow child, not a bridge
+  /// admission, a new manual Work conversation, or an execution receipt.
+  final String? nativeWorkflowId, nativeWorkflowJobId, workflowState;
+  bool get isNativeWorkflow => nativeWorkflowId != null;
+
   /// Merge a native `plugin:dsh-go-bridge/task-receipt` event into this DTO.
   /// Same taskId/reviewId stays one card; an older event never regresses a
   /// newer receipt sequence.
   MuseTask withReceiptEvent(MuseTaskReceipt event) {
+    if (isNativeWorkflow) return this;
     final existing = receipt;
     if (event.reviewId != 'rcpt-$taskId' ||
         event.reviewMode == 'model' ||
@@ -315,10 +324,14 @@ class MuseTask {
       receipt: event,
       receiptEventSeq: event.eventSeq ?? receiptEventSeq,
       createdAtMs: createdAtMs,
+      nativeWorkflowId: nativeWorkflowId,
+      nativeWorkflowJobId: nativeWorkflowJobId,
+      workflowState: workflowState,
     );
   }
 
-  bool get isTerminal => status == MuseTaskStatus.completed || status == MuseTaskStatus.failed;
+  bool get isTerminal => !(isNativeWorkflow && outcome == 'unavailable') &&
+      (status == MuseTaskStatus.completed || status == MuseTaskStatus.failed);
 }
 
 final _requestId = RegExp(r'^[A-Za-z0-9_-]{8,128}$');
@@ -513,14 +526,15 @@ MuseTask decodeMuseTask(Map<String, dynamic> map) {
     final created = work['created'];
     if (created is bool) workCreated = created;
   }
-  final receipt = map['receipt'];
+  final nativeWorkflow = map['originType'] == 'native-workflow';
+  final receipt = nativeWorkflow ? null : map['receipt'];
   String? summary;
   if (status == MuseTaskStatus.completed && receipt is Map) {
     final text = receipt['summary'] as String?;
     if (text != null && text.isNotEmpty) summary = text;
   }
   final pending = (map['pendingInput'] as List?)?.isNotEmpty == true;
-  final rawControl = map['control'];
+  final rawControl = nativeWorkflow ? null : map['control'];
   MuseTaskControl? control;
   if (rawControl != null) {
     control = _control(rawControl);
@@ -541,6 +555,37 @@ MuseTask decodeMuseTask(Map<String, dynamic> map) {
     nativeTurn = turn as int?;
     nativeEndSeq = endSeq as int?;
     nativeRunning = running as bool?;
+  }
+  if (nativeWorkflow) {
+    final workflowId = map['nativeWorkflowId'];
+    final jobId = map['nativeWorkflowJobId'];
+    final child = workSessionId;
+    final scope = chat is Map ? chat['scope'] : null;
+    if (workflowId is! String || !_sessionId.hasMatch(workflowId) ||
+        jobId is! String || !_sessionId.hasMatch(jobId) ||
+        child == null || !_sessionId.hasMatch(child) || child == chatSessionId ||
+        (scope != null && scope != chatSessionId) ||
+        workCreated != true || workLink != 'dsh-work://session/$child') {
+      throw const FormatException('invalid native workflow identity');
+    }
+    final taskState = map['controlState'];
+    final created = map['createdAtMs'];
+    final stateSeq = map['stateSeq'];
+    return MuseTask(
+      taskId: taskId, requestId: requestId, chatSessionId: chatSessionId,
+      chatScope: scope as String?, goal: goal, status: status,
+      outcome: _boundedText(map['outcome'], max: 80),
+      detail: _boundedText(map['detail'], max: 1200),
+      workSessionId: child, workLink: workLink, workCreated: true,
+      nativeWorkflowId: workflowId, nativeWorkflowJobId: jobId,
+      workflowState: _boundedText(map['workflowState'], max: 80),
+      originChatMessageId: _boundedText(map['originChatMessageId'], max: 200),
+      pendingApproval: status == MuseTaskStatus.waitingApproval,
+      nativeTurn: nativeTurn, nativeEndSeq: nativeEndSeq, nativeRunning: nativeRunning,
+      controlState: taskState == 'stopped' ? 'stopped' : null,
+      stateSeq: stateSeq is int && stateSeq >= 0 ? stateSeq : null,
+      createdAtMs: created is int && created > 0 ? created : null,
+    );
   }
   const controlStates = {
     'submitted',
@@ -694,7 +739,24 @@ Future<MuseTask?> latestMuseTask(DshClient client, String chat, {String? scope})
 }
 
 /// Find tasks for a Chat session after the app reopens.
-Future<List<MuseTask>> listMuseTasks(
+class MuseTaskSnapshot {
+  const MuseTaskSnapshot(this.tasks,this.nativeWorkflowCoverage,{this.nativeWorkflowObserved=false});
+  final List<MuseTask> tasks;
+  /// Null is an older host, not a verified empty workflow index.
+  final String? nativeWorkflowCoverage;
+  final bool nativeWorkflowObserved;
+  static String? coverage(Map data) {
+    if (!data.containsKey('nativeWorkflowCoverage')) return null;
+    final value=data['nativeWorkflowCoverage'];
+    return const {'complete','bounded','unknown'}.contains(value) ? value as String : 'unknown';
+  }
+}
+
+Future<List<MuseTask>> listMuseTasks(DshClient client, {
+  required String chatSessionId,String? scope,int limit=20,
+}) async => (await listMuseTaskSnapshot(client,chatSessionId:chatSessionId,scope:scope,limit:limit)).tasks;
+
+Future<MuseTaskSnapshot> listMuseTaskSnapshot(
   DshClient client, {
   required String chatSessionId,
   String? scope,
@@ -718,13 +780,16 @@ Future<List<MuseTask>> listMuseTasks(
     }
     tasks.add(task);
   }
-  return tasks;
+  return MuseTaskSnapshot(tasks,MuseTaskSnapshot.coverage(data),nativeWorkflowObserved:
+      data['nativeWorkflowRuns'] is List && (data['nativeWorkflowRuns'] as List).isNotEmpty);
 }
 
 /// Owner's aggregate activity index. Unlike [listMuseTasks], this is not
 /// scoped to one Chat nor to a local drawer/workspace. Only the authenticated
 /// Host supplies records; missing/invalid responses never become an empty list.
-Future<List<MuseTask>> listOwnerMuseTasks(DshClient client) async {
+Future<List<MuseTask>> listOwnerMuseTasks(DshClient client) async => (await listOwnerMuseTaskSnapshot(client)).tasks;
+
+Future<MuseTaskSnapshot> listOwnerMuseTaskSnapshot(DshClient client) async {
   final response = await _connection(client).getBounded(
     '/dsh-go/v1/muse/tasks',
     query: {'limit': '50'},
@@ -738,13 +803,15 @@ Future<List<MuseTask>> listOwnerMuseTasks(DshClient client) async {
     throw const FormatException('bad owner task index');
   }
   final seen = <String>{};
-  return [
+  final tasks = [
     for (final item in data['tasks'] as List)
       if (item is Map)
         decodeMuseTask(Map<String, dynamic>.from(item))
       else
         throw const FormatException('invalid owner task'),
   ].where((task) => seen.add(task.taskId)).toList(growable: false);
+  return MuseTaskSnapshot(tasks,MuseTaskSnapshot.coverage(data),nativeWorkflowObserved:
+      data['nativeWorkflowRuns'] is List && (data['nativeWorkflowRuns'] as List).isNotEmpty);
 }
 
 /// Build the idempotency key for one confirmed Chat work offer. The caller
@@ -903,6 +970,7 @@ class _LegacyTaskCardState extends ConsumerState<_LegacyTaskCard> with WidgetsBi
     if (value != null) _last = value;
     final task = value ?? _last;
     _poll(task);
+    if (task?.isNativeWorkflow == true) return const SizedBox.shrink();
     return _TaskFrame(
       task: task,
       control: false,
@@ -1090,6 +1158,9 @@ class _ControlTaskCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = context.l10n;
     final task = this.task;
+    if (task?.isNativeWorkflow == true) {
+      return const SizedBox.shrink(); // native child status lives in the read-only activity sheet
+    }
     final canCancel =
         task != null &&
         task.control != null &&

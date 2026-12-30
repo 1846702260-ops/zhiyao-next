@@ -150,6 +150,7 @@ class PetHubHost {
 
   Future<List<SessionSummary>> sessions() => client.listSessions();
   Future<List<MuseTask>> tasks() => listOwnerMuseTasks(client);
+  Future<MuseTaskSnapshot> taskSnapshot()=>listOwnerMuseTaskSnapshot(client);
 
   Future<List<HubMap>> growthRuns() async {
     final data = await read('/dsh-go/v1/zy/schedule/runs', query: {'limit': '20'});
@@ -176,7 +177,7 @@ class HubRead<T> {
   }
 }
 
-enum HubActivitySource { assigned, attached, owner, chat, autonomous, unknown }
+enum HubActivitySource { assigned, attached, owner, chat, autonomous, nativeWorkflow, unknown }
 
 class HubActivityRow {
   const HubActivityRow({required this.source, required this.when, this.task, this.session});
@@ -190,6 +191,12 @@ class HubActivityRow {
 
 bool hubChatSession(SessionSummary s) =>
     const {'dsh-go-companion', 'dsh-go-companion-full'}.contains(s.projections.agentPreset);
+
+bool hubNativeWorkflowChild(MuseTask task, SessionSummary? session) =>
+    task.isNativeWorkflow && session != null &&
+    session.sessionId == task.workSessionId &&
+    session.parentSessionId == task.chatSessionId &&
+    session.isSubagent;
 
 /// One row per authoritative handoff. A reused Work session can legitimately
 /// have multiple tasks; its original user-created session remains a separate
@@ -207,7 +214,9 @@ List<HubActivityRow> buildHubActivity(
     if (ws != null && task.workCreated == true) created.add(ws);
     rows.add(
       HubActivityRow(
-        source: task.workCreated == true
+        source: task.isNativeWorkflow
+            ? HubActivitySource.nativeWorkflow
+            : task.workCreated == true
             ? HubActivitySource.assigned
             : task.workCreated == false
             ? HubActivitySource.attached

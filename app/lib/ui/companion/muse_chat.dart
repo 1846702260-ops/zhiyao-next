@@ -66,6 +66,8 @@ import 'muse_chat_session.dart';
 import 'muse_main_chat_api.dart';
 import 'muse_model_route.dart';
 import 'muse_owner_intent.dart';
+import '../pets/pet_hub_activity_detail.dart';
+import '../pets/pet_hub_data.dart';
 import 'muse_intent.dart';
 
 /// Snapshot of an explicit follow-up send entered while the previous send was
@@ -439,6 +441,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   Timer? _controlPoll;
   final _controlSeen = <String>{};
   final _controlTasks = <String, MuseTask>{};
+  String? _workflowCoverage;
+  Set<String> _latestWorkflowIds=const {};
   final _ownerIntentIndex = MuseOwnerIntentIndex();
   String get storageKey => 'muse.work.v1.${widget.scope}';
   String get chatStorageKey => 'muse.chat.session.v1.${widget.hostKey}';
@@ -1063,6 +1067,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   void _clearControlPresentation() {
     _controlTasks.clear();
+    _workflowCoverage=null;
+    _latestWorkflowIds=const {};
     _controlPresentationRevision++;
     _receiptProjectionKey = null;
     _receiptProjection = const [];
@@ -1079,6 +1085,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     return (
       task.taskId, task.requestId, task.chatSessionId, task.chatScope,
       task.originChatMessageId, task.workSessionId, task.status,
+      task.nativeWorkflowId, task.nativeWorkflowJobId, task.workflowState, task.nativeRunning, task.outcome, task.controlState,
       task.reviewState ?? task.control?.review, task.reviewMode,
       task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq, task.deliverableReplySeq,
       task.deliverables.map((d)=>d.identity.toString()).join("|"),
@@ -1110,7 +1117,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       // Monotonic guards: an older read must never regress a terminal task,
       // a delivered review, or the server's stateSeq (which covers native
       // live state, terminal state and delivery, not only browser frames).
-      if (previousTask.isTerminal && !task.isTerminal) return false;
+      if (previousTask.isTerminal && !task.isTerminal &&
+          !(task.isNativeWorkflow && task.outcome=='unavailable')) return false;
       if (previousTask.stateSeq != null && (task.stateSeq ?? -1) < previousTask.stateSeq!) {
         return false;
       }
@@ -1175,7 +1183,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     _controlRefreshInFlight = true;
     final generation = connection.client.mux.generation;
     try {
-      final tasks = await listMuseTasks(
+      final snapshot = await listMuseTaskSnapshot(
         connection.client,
         chatSessionId: chatId,
         scope: _dshChat ? chatId : widget.scope,
@@ -1188,6 +1196,17 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           !_control) {
         return;
       }
+      final tasks=snapshot.tasks;
+      final latestWorkflowIds=tasks.where((t)=>t.isNativeWorkflow).map((t)=>t.taskId).toSet();
+      // A host can report unknown coverage before ever running a workflow.
+      // Do not add a permanent Chat banner without an observed workflow.
+      final knownWorkflow=latestWorkflowIds.isNotEmpty || snapshot.nativeWorkflowObserved || _workflowCoverage!=null;
+      final coverage=knownWorkflow ? snapshot.nativeWorkflowCoverage ?? 'unknown' : null;
+      final changedWorkflow=coverage!=_workflowCoverage ||
+          latestWorkflowIds.length!=_latestWorkflowIds.length ||
+          !_latestWorkflowIds.containsAll(latestWorkflowIds);
+      _workflowCoverage=coverage;
+      _latestWorkflowIds=latestWorkflowIds;
       final updates = <String, MuseTask>{};
       final marks = <MuseTask>[];
       for (final task in tasks) {
@@ -1197,7 +1216,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         final key = '${widget.hostKey}|$chatId|${task.taskId}';
         if (_controlSeen.add(key)) marks.add(task);
       }
-      var presentationChanged = false;
+      var presentationChanged = changedWorkflow;
       for (final entry in updates.entries) {
         if (_mergeControlTask(entry.key, entry.value)) presentationChanged = true;
       }
@@ -1206,7 +1225,16 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         _markTaskOrigin(task);
       }
     } on Object {
-      // The next foreground/turn-end refresh retries; keep the last known live state.
+      // Legacy Work cache remains available. A failed native index read is
+      // no proof the last child is still running or that there are none.
+      if (mounted && current(connection) && _chatSessionId==chatId &&
+          identical(generation,connection.client.mux.generation) && _workflowCoverage!=null &&
+          (_workflowCoverage!='unknown' || _latestWorkflowIds.isNotEmpty)) {
+        setState((){
+          _workflowCoverage='unknown';
+          _latestWorkflowIds=const {};
+        });
+      }
     } finally {
       _controlRefreshInFlight = false;
       if (mounted && _controlRefreshQueued) {
@@ -1365,11 +1393,31 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     return out;
   }
 
+  Future<void> _showNativeWorkflowTask(MuseTask task) async {
+    final connection = ref.read(activeConnectionProvider).asData?.value;
+    final generation = connection?.client.mux.generation;
+    if (!mounted || connection == null || generation == null ||
+        !current(connection) || !task.isNativeWorkflow ||
+        task.chatSessionId != _chatSessionId) { return; }
+    final host = ref.read(activeHostProvider);
+    // Read-only detail uses the same owner/host and authenticates the actual
+    // native child identity before reading its bounded log. Never select the
+    // child in Work or as the canonical Chat.
+    await showModalBottomSheet<HubActivityAction>(
+      context:context, useSafeArea:true, isScrollControlled:true, showDragHandle:true,
+      builder:(_) => HubActivityDetail(
+        row:HubActivityRow(source:HubActivitySource.nativeWorkflow,
+          when:hubDate(task.createdAtMs) ?? DateTime.fromMillisecondsSinceEpoch(0),task:task),
+        client:connection.client, boundHost:host, ownerGeneration:generation),
+    );
+  }
+
   /// Reopen recovery: read the bridge's own task list for this Chat session, so
   /// a task the Host already accepted comes back with the same taskId and is
   /// never dispatched a second time. Read-only; a failure leaves the persisted
   /// request id in place, which still makes the next confirmation idempotent.
   void _markTaskOrigin(MuseTask task) {
+    if (task.isNativeWorkflow) return; // read-only child is not a new manual Work session
     final workSessionId = task.workSessionId;
     if (workSessionId == null || workSessionId.isEmpty || task.chatSessionId.isEmpty) return;
     final chatSessionId = task.chatSessionId;
@@ -1406,10 +1454,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       for (final task in tasks) {
         _markTaskOrigin(task);
       }
-      final found = [for (final task in tasks) 'T${task.taskId}'].where((link) => !links.contains(link)).toList();
+      final found = [for (final task in tasks) if (!task.isNativeWorkflow) 'T${task.taskId}'].where((link) => !links.contains(link)).toList();
       // The confirmed goal reached the Host before the app left: its request id
       // is spent, so a later confirmation of the same words is a new task.
-      final settled = pendingRequestId != null && tasks.any((task) => task.requestId == pendingRequestId);
+      final settled = pendingRequestId != null && tasks.any((task) => !task.isNativeWorkflow && task.requestId == pendingRequestId);
       if (found.isEmpty && !settled) return;
       final prefs = await SharedPreferences.getInstance();
       if (found.isNotEmpty && !await prefs.setStringList(storageKey, [...links, ...found])) return;
@@ -2445,13 +2493,15 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         ? _ownerIntentIndex.update((widget.hostKey,_chatSessionId), events, snapshot)
         : const <MuseOwnerIntent>[];
     final workActivity = intentSurface ? _controlTasks.values.where((task) =>
-        task.chatSessionId == _chatSessionId).toList(growable: false) : const <MuseTask>[];
+        task.chatSessionId == _chatSessionId && (!task.isNativeWorkflow || _latestWorkflowIds.contains(task.taskId))).toList(growable: false) : const <MuseTask>[];
     final intentPill = MuseNativeActivityPill(
       intents: nativeIntents,
       tasks: workActivity,
+      workflowCoverage: intentSurface ? _workflowCoverage : null,
       current: connection != null && current(connection) && chatState?.controlReady == true &&
           chatState?.connection == DshConnectionState.connected,
       onWork: (id) => openMuseWork(ref,id),
+      onNativeTask: (task) => unawaited(_showNativeWorkflowTask(task)),
     );
     final nativeActivity = chatState != null
         ? museReplyActivity(chatState,

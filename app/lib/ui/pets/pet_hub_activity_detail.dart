@@ -101,17 +101,24 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
     final t = results.$2.value;
     final lookup = {for (final s in results.$1.value ?? <SessionSummary>[]) s.sessionId: s};
     final native = widget.row.task == null ? lookup[widget.row.session?.sessionId] : lookup[t?.workSessionId];
+    final initial = widget.row.task;
+    final workflow = initial?.isNativeWorkflow == true || t?.isNativeWorkflow == true;
+    final workflowIdentity = workflow && initial != null && t != null &&
+        initial.taskId == t.taskId && initial.nativeWorkflowId == t.nativeWorkflowId &&
+        initial.nativeWorkflowJobId == t.nativeWorkflowJobId &&
+        initial.workSessionId == t.workSessionId &&
+        initial.chatSessionId == t.chatSessionId && hubNativeWorkflowChild(t, native);
     final c = widget.row.task == null ? native : lookup[t?.chatSessionId];
-    final target = native == null
+    final target = native == null || (workflow && !workflowIdentity)
         ? null
         : t == null || t.workCreated == true || t.nativeTurn != null
         ? native.sessionId
         : null;
     setState(() {
-      task = t;
-      work = native != null && !hubChatSession(native) ? native : null;
-      chat = c != null && hubChatSession(c) ? c : null;
-      failed = results.$1.failed || results.$2.failed || (widget.row.task == null && native == null);
+      task = workflow && !workflowIdentity ? null : t;
+      work = !workflow && native != null && !hubChatSession(native) ? native : null;
+      chat = c != null && hubChatSession(c) && !c.isSubagent && c.parentSessionId == null && (!workflow || workflowIdentity) ? c : null;
+      failed = results.$1.failed || results.$2.failed || (widget.row.task == null && native == null) || (workflow && !workflowIdentity);
       if (target != logSession) {
         events = [];
         cursor = before = null;
@@ -167,6 +174,7 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
         p == null ||
         c == null ||
         changing ||
+        task?.isNativeWorkflow == true ||
         !hubChatSession(c) ||
         c.isSubagent ||
         c.parentSessionId != null ||
@@ -224,19 +232,19 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
       if (event is TurnStartedEvent) activeTurn = event.turn;
       if (event is UserMessageEvent && event.isHumanPrompt && (targetTurn == null || activeTurn == targetTurn)) {
         final text = hubSafeText(event.message.text);
-        if (text.trim().isNotEmpty) out.add((role: ht('主人', 'Owner'), text: text, time: event.time));
+        if (text.trim().isNotEmpty) out.add((role: task?.isNativeWorkflow == true ? ht('子任务输入', 'Child input') : ht('主人', 'Owner'), text: text, time: event.time));
         final files =
             event.message.parts.whereType<FilePart>().length + event.message.parts.whereType<ImagePart>().length;
         if (files > 0) {
           out.add((
-            role: ht('主人', 'Owner'),
+            role: task?.isNativeWorkflow == true ? ht('子任务输入', 'Child input') : ht('主人', 'Owner'),
             text: ht('$files 个附件（在原会话查看）', '$files attachments (open original session)'),
             time: event.time,
           ));
         }
       } else if (event is AssistantMessageEvent && (targetTurn == null || event.turn == targetTurn)) {
         final text = hubSafeText(companionWithoutMarks(event.message.text));
-        if (text.trim().isNotEmpty) out.add((role: ht('知遥', 'ZhiYao'), text: text, time: event.time));
+        if (text.trim().isNotEmpty) out.add((role: task?.isNativeWorkflow == true ? ht('子Agent', 'Sub-agent') : ht('知遥', 'ZhiYao'), text: text, time: event.time));
       } else if (event is ToolCallEvent && (targetTurn == null || event.turn == targetTurn)) {
         out.add((role: ht('原生工具', 'Native tool'), text: hubSafeText(event.name), time: event.time));
       } else if (event is ToolResultEvent &&
@@ -311,9 +319,11 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
                       Text(hubTaskStatus(t), style: Theme.of(context).textTheme.labelLarge),
                       if ((t.receipt?.summary ?? t.summary) case final text?) SelectableText(hubSafeText(text)),
                       if (t.detail case final text?) SelectableText(hubSafeText(text)),
-                      if (t.receipt == null && t.detail == null)
+                      if (t.isNativeWorkflow)
+                        Text(ht('此为原生工作流子任务的只读记录；不是独立聊天或手动Work，成果以父聊天真实交付为准。', 'Read-only native workflow child; not another Chat or manual Work. See the original Chat for actual delivery.')),
+                      if (!t.isNativeWorkflow && t.receipt == null && t.detail == null)
                         Text(ht('暂无可核验结果回执。', 'No verified result receipt yet.')),
-                      Text('${ht('任务编号', 'Task ID')}: ${t.taskId}'),
+                      Text('${t.isNativeWorkflow ? ht('记录编号', 'Record ID') : ht('任务编号', 'Task ID')}: ${t.taskId}'),
                       if (w != null && logSession == null)
                         Text(
                           ht(
@@ -333,10 +343,10 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
                               key: const ValueKey('pet-hub-open-chat-preview'),
                               onPressed: () => Navigator.pop(
                                 context,
-                                HubActivityAction(c.sessionId, chat: true, taskId: t?.taskId, workId: w?.sessionId),
+                                HubActivityAction(c.sessionId, chat: true, taskId: t?.isNativeWorkflow == true ? null : t?.taskId, workId: w?.sessionId),
                               ),
                               icon: const Icon(Icons.chat_bubble_outline),
-                              label: Text(ht('打开聊天', 'Open Chat')),
+                              label: Text(t?.isNativeWorkflow == true ? ht('打开原主聊天', 'Open original Chat') : ht('打开聊天', 'Open Chat')),
                             ),
                           if (w != null)
                             OutlinedButton.icon(
@@ -350,12 +360,13 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
                               pointer?.sessionId == c.sessionId)
                             Chip(
                               avatar: const Icon(Icons.check, size: 16),
-                              label: Text(ht('当前主聊天', 'Current main Chat')),
+                              label: Text(t?.isNativeWorkflow == true ? ht('父聊天为当前主聊天', 'Parent is main Chat') : ht('当前主聊天', 'Current main Chat')),
                             ),
                           // Bound GET omits the potentially large candidate
                           // directory. This row comes from native session/list;
                           // authenticated CAS validates the exact eligible Chat.
                           if (c != null &&
+                              t?.isNativeWorkflow != true &&
                               !c.isSubagent &&
                               c.parentSessionId == null &&
                               pointer != null &&
@@ -377,7 +388,7 @@ class _HubActivityDetailState extends ConsumerState<HubActivityDetail> {
                     if (logSession != null) ...[
                       const SizedBox(height: 12),
                       Text(
-                        ht('原会话内容 · 由新到旧', 'Original conversation · newest first'),
+                        t?.isNativeWorkflow == true ? ht('子Agent原生记录 · 由新到旧','Native child log · newest first') : ht('原会话内容 · 由新到旧', 'Original conversation · newest first'),
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       if (readingPage && events.isEmpty) hubLoading(),
