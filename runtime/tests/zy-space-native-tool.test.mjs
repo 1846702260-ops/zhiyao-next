@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,mkdirSync,writeFileSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createZyStore} from '../bridge/dsh-go-bridge/lib/zy-life/store.js';
@@ -109,8 +109,8 @@ function nativeCtx(agent,preset,extras={}){
   return {ctx,handlers,tools,replace:()=>{current={};}};
 }
 const nativeNotice=id=>({id,source:{kind:'plugin:dsh-go-bridge',plugin:'dsh-go-bridge',form:'notice'},content:[{type:'text',text:'fixture task prompt'}]});
-const nativeSchedule=(prompt,id='source-native-schedule')=>({id,source:{kind:'schedule'},content:[{type:'text',text:['[SCHEDULE REMINDER]','This is a scheduled message from the user',
-  'schedule_id_json: '+JSON.stringify(scheduleId),'occurrence_at: 2026-12-30T12:00:00.000Z','reminder_prompt_json: '+JSON.stringify(prompt)].join('\n')}]});
+const nativeSchedule=(prompt,id='source-native-schedule',at='2026-12-30T12:00:00.000Z')=>({id,source:{kind:'schedule'},content:[{type:'text',text:['[SCHEDULE REMINDER]','This is a scheduled message from the user',
+  'schedule_id_json: '+JSON.stringify(scheduleId),'occurrence_at: '+at,'reminder_prompt_json: '+JSON.stringify(prompt)].join('\n')}]});
 async function admit(f,agent,msg,turn=1){
   f.handlers.get('agent/inbox/claimed')({agent,message:msg,turn});
   await f.handlers.get('agent/pre-step')({agent,turn,step:1,signal:new AbortController().signal},async()=>({kind:'enter',messages:[msg]}));
@@ -131,23 +131,40 @@ test('scope proof uses claimed + admitted actual plugin origin, never model-gene
 });
 test('actual one-use Work mutation through native tool with scope-bound grant, denies cross-space and replay changes',async t=>{
   const l=lab(t),s=await l.create(),other=await l.create('另个空间');
+  const workspace=join(l.home,'work-artifacts');mkdirSync(workspace);writeFileSync(join(workspace,'report.txt'),'synthetic owner report');
+  symlinkSync(join(l.home,'outside.txt'),join(workspace,'escape.txt'));
   const cfg=(await l.service.execute({action:'configure',spaceId:s.id,expectedRevision:s.revision,requestId:'allow-work-test',permissions:{workEdit:true}},{actor:'owner'})).space;
-  const row={taskId:'task-native',chat:{sessionId:ownerSession},work:{sessionId:workSession,promptRequestId:'task-native-p'},standardWork:true,phase:'submitted',nativePromptDurable:true,originChatMessageId:'current-owner-event'};
+  const row={taskId:'task-native',chat:{sessionId:ownerSession},work:{sessionId:workSession,promptRequestId:'task-native-p'},cwd:workspace,standardWork:true,phase:'submitted',nativePromptDurable:true,originChatMessageId:'current-owner-event'};
   const granted=await l.service.linkWork({spaceId:s.id,expectedRevision:cfg.revision,requestId:'native-grant-1',taskId:row.taskId,chatSessionId:ownerSession,workSessionId:workSession,promptRequestId:row.work.promptRequestId},{actor:'chat',valid:()=>true});
-  const agent={id:workSession,session:{header:{origin:'user'}},status:'running'},f=nativeCtx(agent,'standard');
+  const agent={id:workSession,session:{header:{origin:'user',cwd:workspace}},status:'running'},f=nativeCtx(agent,'standard');
   const scoped=mountScopedSpaceAuthority(f.ctx),index={byId:async()=>row,byNativeWorkPrompts:async(s,ids)=>s===workSession&&ids.includes(row.work.promptRequestId)?[{taskId:row.taskId,promptRequestId:row.work.promptRequestId}]:[]};
   includeSpaceTools(f.ctx,()=>null,()=>scoped,()=>({ownerSpaceMainChat:l.mainChat,ownerSpaceServiceFor:async()=>l.service,index}));
   const tool=f.tools.get('zy_space',agent),exec={agent,signal:new AbortController().signal};
   const run=async a=>JSON.parse(await tool.execute(a,exec));
   assert(!(await run({action:'list'})).ok);
   await admit(f,agent,nativeNotice(row.work.promptRequestId));
+  const gate=(name,args={},host)=>f.handlers.get('tools/pre-execute')({...exec,name,arguments:args,host},()=>({kind:'allowed'}));
+  assert.equal((await gate('web_search',{query:'public topic'})).kind,'allowed');
   assert.equal((await run({action:'detail',spaceId:other.id})).code,'space-scope-mismatch');
   const detail=await run({action:'detail'});assert(detail.ok);
+  // This is the actual gate callback, not a substitute model policy. Private
+  // content cannot use external egress, but local verified artifacts and the
+  // same typed space tool remain usable. Normal Work before/after unaffected.
+  for(const name of ['web_search','zy_search','web_fetch','zy_browser','bash','pwsh','unknown_upload'])assert.equal((await gate(name,{query:'synthetic private'}) ).kind,'deny',name);
+  assert.equal((await gate('write',{file_path:'report.txt',content:'synthetic result'})).kind,'allowed');
+  assert.equal((await gate('read',{file_path:'report.txt'})).kind,'allowed');
+  assert.equal((await gate('present',{files:[{path:'report.txt'}]})).kind,'allowed');
+  assert.equal((await gate('write',{file_path:'../outside.txt',content:'x'})).kind,'deny');
+  assert.equal((await gate('write',{file_path:'escape.txt',content:'x'})).kind,'deny');
+  assert.equal((await gate('write',{file_path:'report.txt',content:'x'},'remote')).kind,'deny');
+  assert.equal((await gate('zy_space')).kind,'allowed');
   const a={action:'toggle',spaceId:s.id,expectedRevision:granted.space.revision,blockId:'check',itemId:'pack',checked:true};
   assert((await run(a)).ok);assert((await run(a)).deduplicated);
   assert(!(await run({...a,checked:false})).ok);
   assert((await l.service.get(s.id)).blocks[0].items[0].checked);
   assert(!(await l.service.get(other.id)).blocks[0].items[0].checked);
+  f.handlers.get('session/event')(agent.session,{type:'turn/end'});
+  assert.equal((await gate('web_search',{query:'normal next work'})).kind,'allowed');
 });
 test('native schedule config and committed occurrence must match stable space id, binding, prompt, target and history',async t=>{
   let mainChat,task,history=[];
@@ -177,6 +194,17 @@ test('native schedule config and committed occurrence must match stable space id
   assert((await l.service.get(s.id)).blocks[0].items[0].checked);
   task.status='paused';
   assert(!(await run({action:'detail',spaceId:s.id})).ok);
+  task.status='active';f.handlers.get('session/event')(agent.session,{type:'turn/end'});
+  const laterAt='2026-12-30T12:05:00.000Z',later=nativeSchedule(prompt,'source-native-next-schedule',laterAt);
+  await admit(f,agent,later,2);
+  history.push({messageId:later.id,targetSessionId:ownerSession,scheduledAt:laterAt,deliveredAt:'2026-12-30T12:05:01.000Z',prompt});
+  const current=await l.service.get(s.id);
+  const failed=await run({action:'toggle',spaceId:s.id,expectedRevision:current.revision,blockId:'missing',itemId:'pack',checked:false});
+  assert.equal(failed.code,'zy/space-not-found');
+  const recorded=await l.service.get(s.id);
+  assert.equal(recorded.refresh.status,'failed');assert.equal(recorded.refresh.lastError,'zy/space-not-found');
+  assert.equal(recorded.dataRevision,current.dataRevision);assert(recorded.blocks[0].items[0].checked);
+  assert.equal(recorded.refresh.lastSuccessAt,current.refresh.lastSuccessAt);
 });
 test('canonical native pointer isCurrent is false after owner rebind and stays read-only',async t=>{
   const home=mkdtempSync(join(tmpdir(),'space-pointer-'));t.after(()=>rmSync(home,{force:true,recursive:true}));

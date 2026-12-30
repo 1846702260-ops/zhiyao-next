@@ -1,6 +1,8 @@
 // One owner, one canonical native Chat, one existing Work and scheduler.
 // Operational space state is NOT a new memory source or a prompt authority.
 import { createHash } from 'node:crypto';
+import { lstat,realpath } from 'node:fs/promises';
+import { resolve,relative,isAbsolute,sep,join } from 'node:path';
 import { ZyLifeError } from './errors.js';
 import { parseScheduleDelivery, verifyScheduleDelivery } from '../companion/control-schedule.js';
 
@@ -173,6 +175,69 @@ export async function runChatSpace({service,proof,args,mainChat,pointer,index,po
   remember(proof,out.space);return d(out.space,{deduplicated:out.deduplicated===true});
 }
 
+// Typed scoped space operations never confer generic shell/network authority.
+// Once a native delegated Work/schedule has actually acquired private space
+// data, retain only this transient gate (no plaintext and no second store).
+// A genuine public research phase before the first private read is unchanged.
+// After read, keep native typed space/verification and, for Work only, locally
+// bounded artifacts. Arbitrary execution and unknown egress tools fail
+// explicitly rather than exporting private content through a different tool.
+const privateAllowed=new Set(['zy_space','zy_verify','zy_handbook','todo_write','ask_user_question']);
+const localFiles=new Set(['read','write','edit','present']);
+const denyPrivate=()=>({kind:'deny',reason:'当前原生空间任务已读取主人私有数据。后续仅可通过同一空间授权及本任务目录的本地文件/交付工具处理；未执行外网、浏览器、命令或其他不明数据出口。需要额外公开研究时先独立进行公开资料步骤，不外发空间资料。'});
+const inDir=(root,path)=>{const r=relative(root,path);return !!r&&r!=='..'&&!r.startsWith('..'+sep)&&!isAbsolute(r);};
+const boundedText=x=>typeof x==='string'&&Buffer.byteLength(x,'utf8')<=262144;
+async function safeSpaceArtifact(root,raw,{write=false}={}){
+  if(typeof root!=='string'||!isAbsolute(root)||typeof raw!=='string'||!raw||raw.length>400||
+     /[\\\u0000-\u001f\u007f]/u.test(raw)||raw.split('/').includes('..'))return false;
+  const target=resolve(root,raw);
+  if(!inDir(root,target))return false;
+  // Never allow raw owner-state/configuration files to be opened through the
+  // native FS route. Existing native approval and scope checks still apply.
+  const protectedRoot=process.env.DSH_HOME?.trim();
+  if(protectedRoot&&['zy-life','dsh-go','profiles','memos'].some(k=>{
+    const d=resolve(protectedRoot,k);return target===d||inDir(d,target);
+  }))return false;
+  const parts=relative(root,target).split(sep);
+  if(parts.some(x=>!x||x.startsWith('.')||x.length>120||!/^[\p{L}\p{N} _.()-]+$/u.test(x)||
+    /(?:credential|secret|password|token|private[._ -]?key|id_rsa|id_ed25519|密钥|密码|令牌)/iu.test(x)))return false;
+  try{
+    const base=await lstat(root);if(!base.isDirectory()||base.isSymbolicLink()||await realpath(root)!==root)return false;
+    let path=root,missing=false;
+    for(let i=0;i<parts.length;i++){
+      path=join(path,parts[i]);if(missing){if(!write)return false;continue;}
+      try{
+        const stat=await lstat(path);
+        if(stat.isSymbolicLink()||await realpath(path)!==path)return false;
+        if(i===parts.length-1){if(!stat.isFile()||stat.nlink!==1||stat.size>262144)return false;}
+        else if(!stat.isDirectory())return false;
+      }catch(e){if(e?.code!=='ENOENT'||!write)return false;missing=true;}
+    }
+    return true;
+  }catch{return false;}
+}
+async function privateSpaceGate(state,exec,next){
+  if(!state?.privateRead)return next();
+  if(exec.signal?.aborted)return denyPrivate();
+  if(privateAllowed.has(exec.name))return next();
+  const root=state.privateRead.workspace;
+  if(!root||!localFiles.has(exec.name)||exec.host!==undefined)return denyPrivate();
+  const args=exec.arguments;
+  if(!args||typeof args!=='object'||Array.isArray(args))return denyPrivate();
+  if(exec.name==='present'){
+    if(Object.keys(args).some(k=>k!=='files')||!Array.isArray(args.files)||args.files.length>4)return denyPrivate();
+    for(const f of args.files)if(!f||Object.keys(f).some(k=>!['path','description'].includes(k))||
+      !await safeSpaceArtifact(root,f.path)||f.description!==undefined&&!boundedText(f.description))return denyPrivate();
+    return next();
+  }
+  const fields={read:['file_path','offset','limit'],write:['file_path','content'],edit:['file_path','old_string','new_string','replace_all']}[exec.name];
+  if(!fields||Object.keys(args).some(k=>!fields.includes(k)))return denyPrivate();
+  if(exec.name==='read'&&![args.offset,args.limit].every(v=>v===undefined||Number.isSafeInteger(v)&&v>=1&&v<=262144))return denyPrivate();
+  if(exec.name==='write'&&!boundedText(args.content)||exec.name==='edit'&&(!boundedText(args.old_string)||!boundedText(args.new_string)||args.replace_all!==undefined&&typeof args.replace_all!=='boolean'))return denyPrivate();
+  if(!await safeSpaceArtifact(root,args.file_path,{write:exec.name==='write'}))return denyPrivate();
+  return next();
+}
+
 // Work and schedule admissions share the existing native inbox / pre-step
 // lifecycle. Captured messages that aren't admitted, stale/wrong native
 // prompts, subagents, or an owner's unrelated newer steer cannot grant access.
@@ -214,12 +279,20 @@ export function mountScopedSpaceAuthority(ctx){
     return out;
   });
   ctx.on('session/event',(session,event)=>{if(event?.type==='turn/end')stateBySession.delete(session);});
+  ctx.on('tools/pre-execute',(exec,next)=>privateSpaceGate(exec?.agent?.session&&stateBySession.get(exec.agent.session),exec,next),{prepend:true});
   return {get(exec){
     const agent=exec?.agent,s=agent?.session&&stateBySession.get(agent.session);
     const live=()=>root(agent)&&agent.status==='running'&&ctx.get('agents')?.currentInitiator?.()===agent&&!exec?.signal?.aborted&&stateBySession.get(agent.session)===s&&!s?.invalid;
     if(!s||!live()||!s.admitted.length)return null;
     const accepted=s.admitted;
-    return {entries:accepted,valid:()=>live()&&s.admitted===accepted,agent,signal:exec.signal};
+    const valid=()=>live()&&s.admitted===accepted;
+    const markPrivate=workspace=>{
+      if(!valid())return;
+      const root=typeof workspace==='string'&&isAbsolute(workspace)&&typeof agent.session.header?.cwd==='string'&&
+        resolve(workspace)===resolve(agent.session.header.cwd)?resolve(workspace):null;
+      s.privateRead={workspace:root};
+    };
+    return {entries:accepted,valid,markPrivate,agent,signal:exec.signal};
   }};
 }
 async function runScopedSpace({service,scope,args,mainChat,pointer,index,schedule,policy,planMode}){
@@ -254,12 +327,13 @@ async function runScopedSpace({service,scope,args,mainChat,pointer,index,schedul
     if(args.spaceId!==undefined&&args.spaceId!==grant.spaceId)return FAIL('space-scope-mismatch','不能读取或修改授权范围外的空间。');
     const s=await service.get(grant.spaceId);
     if(!valid())return FAIL('scope-ended','当前授权已失效。');
-    if(args.action==='list'||args.action==='detail')return d(s,{grant:{spaceId:s.id,expectedRevision:grant.expectedRevision,consumed:grant.consumed===true},note:'仅原生Work获准的单一空间，不是新授权。'});
+    if(args.action==='list'||args.action==='detail'){scope.markPrivate(verified.cwd);return d(s,{grant:{spaceId:s.id,expectedRevision:grant.expectedRevision,consumed:grant.consumed===true},note:'仅原生Work获准的单一空间，不是新授权。私有数据处理后不得外发；仅本任务本地交付。'});}
     if(planMode||!['update','toggle'].includes(args.action)||args.expectedRevision!==grant.expectedRevision||args.title!==undefined||args.description!==undefined||args.links!==undefined)return FAIL('work-write-scope','Work仅可按主人一次授权更新同一空间的数据及版本，不能变更权限、标题或创建空间。');
     const out=await service.execute({...onlyMutationArgs({...args,spaceId:grant.spaceId}),requestId:'space-work-'+SHA(grant.grantId)},
       {actor:'work',spaceId:grant.spaceId,expectedRevision:grant.expectedRevision,grantId:grant.grantId,taskId:verified.taskId,workSessionId:sessionId,
        promptRequestId:verified.work.promptRequestId,chatSessionId:pointer.sessionId,valid});
     if(!valid())return FAIL('scope-ended','授权结束，请主人在空间核实状态。');
+    scope.markPrivate(verified.cwd);
     return d(out.space,{deduplicated:out.deduplicated===true});
   }
   const scheduled=scope.entries.filter(e=>e.kind==='schedule');
@@ -276,21 +350,33 @@ async function runScopedSpace({service,scope,args,mainChat,pointer,index,schedul
   if(resolved.expectedRevision!==s.revision||!valid())return FAIL('schedule-space-not-authorized','原生日程绑定已变更、急停或不属于本空间。');
   const check=await verifyScheduleDelivery(schedule,entry,sessionId,{signal:scope.signal});
   if(!check.ok||!valid())return FAIL(check.kind??'schedule-unverified','原生定时发生尚未核实、已暂停或撤销。');
-  if(args.action==='list'||args.action==='detail')return d(s,{occurrenceRef:check.ref,occurrenceUpdated:resolved.lastOccurrenceRef===check.ref&&resolved.lastResult==='committed',note:'只读当前授权的空间与真实原生定时发生。'});
+  if(args.action==='list'||args.action==='detail'){scope.markPrivate(null);return d(s,{occurrenceRef:check.ref,occurrenceUpdated:resolved.lastOccurrenceRef===check.ref&&resolved.lastResult==='committed',note:'只读当前授权的空间与真实原生定时发生；后续只能按该空间授权处理，不外发。'});}
   if(planMode||!['update','toggle'].includes(args.action)||args.title!==undefined||args.description!==undefined||args.links!==undefined)return FAIL('schedule-write-scope','定时刷新仅更新本空间的数据，需准确读回版本，不改其他配置。');
   // Same native occurrence already committed a real update. Return current
   // readback, never apply a different payload on the same occurrence or
   // mistake the latest requested content for the previously committed data.
-  if(resolved.lastOccurrenceRef===check.ref&&resolved.lastResult==='committed')
-    return d(s,{deduplicated:true,occurrenceUpdated:true,occurrenceRef:check.ref,note:'该原生日程发生已提交刷新，以下是空间当前真实数据；本次未再次写入。'});
+  if(resolved.lastOccurrenceRef===check.ref&&resolved.lastResult==='committed'){scope.markPrivate(null);return d(s,{deduplicated:true,occurrenceUpdated:true,occurrenceRef:check.ref,note:'该原生日程发生已提交刷新，以下是空间当前真实数据；本次未再次写入。'});}
   if(args.expectedRevision!==s.revision)return FAIL('stale-target','空间已由其他设备更新，请读取当前版本再执行本次授权刷新。');
   // Re-read the exact committed occurrence after private state read; the
   // transactional space service independently enforces revocation/version.
   const final=await verifyScheduleDelivery(schedule,entry,sessionId,{signal:scope.signal});
   if(!final.ok||final.ref!==check.ref||!valid())return FAIL('schedule-revoked','原生定时发生已失效，未执行空间更新。');
-  const out=await service.execute({...onlyMutationArgs(args),requestId:'space-schedule-'+SHA([s.id,check.ref])},
-    {actor:'refresh',spaceId:s.id,expectedRevision:s.revision,scheduleId:entry.scheduleId,occurrenceRef:check.ref,occurrenceAt:entry.occurrenceAt,chatSessionId:sessionId,promptHash:hashPrompt(entry.prompt),valid});
+  const refreshScope={actor:'refresh',spaceId:s.id,expectedRevision:s.revision,scheduleId:entry.scheduleId,occurrenceRef:check.ref,occurrenceAt:entry.occurrenceAt,chatSessionId:sessionId,promptHash:hashPrompt(entry.prompt),valid};
+  let out;
+  try{out=await service.execute({...onlyMutationArgs(args),requestId:'space-schedule-'+SHA([s.id,check.ref])},refreshScope);}
+  catch(error){
+    // Only record a typed real mutation failure after this exact verified
+    // occurrence, never an authentication/revocation/CAS miss or raw content.
+    if(error instanceof ZyLifeError&&/^zy\/space-/.test(error.code)&&
+      ['zy/space-invalid','zy/space-not-found','zy/space-capacity','zy/space-forbidden'].includes(error.code)&&valid()){
+      try{const still=await verifyScheduleDelivery(schedule,entry,sessionId,{signal:scope.signal});
+        if(still.ok&&still.ref===check.ref&&valid())await service.recordRefreshFailure?.(refreshScope,error.code);
+      }catch{/* original typed failure remains truthful */}
+    }
+    throw error;
+  }
   if(!valid())return FAIL('scope-ended','定时授权结束，等待空间真实回读。');
+  scope.markPrivate(null);
   return d(out.space,{deduplicated:out.deduplicated===true});
 }
 const textSchema=maxLength=>({type:'string',maxLength});
