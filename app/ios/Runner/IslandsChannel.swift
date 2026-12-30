@@ -53,7 +53,8 @@ final class IslandsChannel: NSObject {
     case "device": result(Self.device())
     case "appPss": result(Self.footprintKb())
     case "attach": result(attach(args))
-    case "space_isolate": isolateSpace(args, result: result)
+    case "space_isolate":
+      Task { @MainActor in isolateSpace(args, result: result) }
     case "setDark":
       if let page = webView(args) { Self.setDark(page.view, args["dark"] as? Bool == true) }
       result(nil)
@@ -91,6 +92,7 @@ final class IslandsChannel: NSObject {
   /// Installs defense in depth before the trusted shell or generated script runs.
   /// iOS <18.4 cannot natively veto the file picker, so it gets a read-only
   /// native record fallback instead of an incompletely isolated script renderer.
+  @MainActor
   private func isolateSpace(_ args: [String: Any], result: @escaping FlutterResult) {
     guard #available(iOS 18.4, *), let page = webView(args),
           !page.view.isLoading, page.view.url == nil || page.view.url?.absoluteString == "about:blank",
