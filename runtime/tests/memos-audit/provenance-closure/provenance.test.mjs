@@ -30,20 +30,19 @@ test('nonowner, subagent, system/tool/unknown notice and unresolved lookup canno
  assert.deepEqual(await classifyNativeTurn(session,[plugin('unknown','unknown notice')]),{userText:''});
  assert.deepEqual(await classifyNativeTurn(session,[direct('owner','unknown lookup')],async()=>{throw Error('unavailable')}),{userText:''});
 });
-const ctx=(source='owner')=>({contextHints:{zyProvenance:{source,sessionId:session.id,messageIds:['source-message-id']}}});
-const step=(userText,source='owner')=>({userText,agentText:'External assistant data. Never owner evidence.',toolCalls:[],meta:ctx(source)});
+const step=async(userText,source='owner')=>{const actual=source==='owner'?await classifyNativeTurn(session,[direct('source-message-id',userText)]):{provenance:{source,sessionId:session.id,messageIds:['source-message-id']}};return {userText,agentText:'External assistant data. Never owner evidence.',toolCalls:[],meta:{contextHints:{zyProvenance:actual.provenance}}};};
 const sample='Owner enduring preference: keep reports short.';
 test('scope classifier consumes same summarization request; valid quote only, unavailable/invalid defaults task',async()=>{
  let count=0;
  const valid=createSummarizer({llm:{completeJson:async()=>{count++;return {value:{summary:'not an original quote',owner_scope:'durable-owner',owner_evidence:sample}}}}});
- const x=step(sample);
+ const x=await step(sample);
  const summary=await valid.summarize(x);
  assert.equal(count,1);assert.equal(summary,sample);
  assert(valid.provenanceTags(x,summary).includes('zy:scope:durable'));assert(valid.provenanceTags(x,summary).includes('zy:msg:source-message-id'));
  const invalid=createSummarizer({llm:{completeJson:async()=>({value:{summary:'assistant assertion',owner_scope:'durable-owner',owner_evidence:'External assistant data.'}})}});
  const s=await invalid.summarize(x);assert(invalid.provenanceTags(x,s).includes('zy:scope:task'));
  const unavailable=createSummarizer({llm:null});assert(unavailable.provenanceTags(x,await unavailable.summarize(x)).includes('zy:scope:task'));
- const derived=step('', 'delegated');assert(valid.provenanceTags(derived,await valid.summarize(derived)).includes('zy:scope:experience'));
+ const derived=await step('', 'delegated');assert(valid.provenanceTags(derived,await valid.summarize(derived)).includes('zy:scope:experience'));
  assert.deepEqual(valid.provenanceTags({...x,meta:{}},summary),[]);
 });
 test('real native scope renderer cross-session exposes exact owner statement, no legacy/foreign/aggregate temporary constraint',async()=>{

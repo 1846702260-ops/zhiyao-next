@@ -142,3 +142,30 @@ Real rc.4 loopback WebSocket tests (local synthetic provider):
   separately); the native surface transaction and provider request are real.
 * `ZY_PERF_SOFT_FAILURE_TEST=1`: one physical failed summary, no per-step
   retry loop, continuing native direct execution and intact source journal.
+
+## Capture quality: a real owner quote is not necessarily a durable statement
+
+Capture uses the same native single summarization request, owner message ID,
+source offset and digest. `owner_scope` now requires one unambiguous exact
+owner span, just like a native need. A current preview/confirm-before-save
+request applies to that owner message (not every spliced owner message).
+Pure referential fragments, acknowledgment/remember-this commands and current
+create/decline-goal/Work controls stay in native task history, not long-term
+owner facts/standalone needs. Explicit enduring instructions and negative
+preferences remain possible when they actually identify a lasting rule. A
+refusal of one proposed mechanism does not close the underlying concern. A
+referential resolution closes only a supplied existing native need source;
+concrete unlinked historical closures retain their previous representation.
+The original chat/trace is untouched. This narrow quality fence does not
+replace semantic reasoning, edit previous rows, delete user data, add an LLM
+call or change owner permission, explicit-confirm tools, or learning mode.
+
+`ZY_CAPTURE_BASELINE_PACKAGE=OLD ZY_CAPTURE_TEST_PACKAGE=NEW node --test native-capture-quality.test.mjs`
+uses actual native SQLite capture and native owner provenance, with synthetic
+host LLM responses. The old three-turn regression really persisted two
+additional meta/control records; the candidate's eighteen-turn readback
+checks raw messages, genuine long-term preferences, positive concerns, exact
+related closure, rejection of ambiguous/forged source and current preview,
+scope/proactive output and restart. Also run the prior owner-needs/provenance
+suite against the staged candidate. This is native behavior under deliberately
+bad classification output, not a claim about actual provider semantics.
