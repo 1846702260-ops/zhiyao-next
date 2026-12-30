@@ -14,7 +14,7 @@
   "v": 1,
   "contract": "zy-life/1",
   "capabilities": [
-    "feed-instruction", "feed-explore", "feed-items", "feed-feedback", "feed-to-idea",
+    "feed-instruction", "feed-explore", "feed-items", "feed-photos", "feed-feedback", "feed-to-idea",
     "ideas", "ideas-to-goal", "ideas-to-work",
     "goals", "goals-evidence", "goals-to-work", "work-outcome", "work-links",
     "schedule"
@@ -751,3 +751,11 @@ POST /dsh-go/v1/zy/feed/explore {"requestId":"r7-explore-01","maxItems":2,"autho
 
 ### 18.5 真实 rc.4 隔离宿主验证摘要
 详见 `docs/zy-goal-autonomy-verification.md`：真实隔离前缀副本 + 独立 DSH_HOME + 端口 3095 + 合成回环模型（免费，非真实模型质量），三次模拟日/多次真实服务重启完成三步目标（research 机械核验 / research 语义验收 / standard Work 真实文件交付与只读核验）→ planner done 自动完成；跨日账本、重放去重、重启持久化、Feed/Ideas/Goals 公平轮转、撤回真实取消与迟到结果均实测通过。0 新增付费/未动正式 3080/3081/未部署。
+
+## 动态配图（可选能力 `feed-photos`）
+
+动态列表、详情与反馈响应中的条目可带 `photos`（最多 6 个不透明 ID）。`photoSource` 为相关配图独立的 HTTPS 出处，须与原文链接分开展示。配图不增加证据。原文图来自本轮读到的网页，缺图时优先匹配同轮文章，再按预设公开主题查百科。限定单一来源的探索不额外联网取图。历史条目不回填，缺图、离线失败或旧宿主使用本地主题插画。
+
+`GET /dsh-go/v1/zy/feed/items/:id/photos/:photoId/thumb` 或 `.../full` 使用同一宿主鉴权，返回 `{"v":1,"data":"<base64>"}`，失效返回 404。列表不内嵌图片，客户端不直接向图片站发请求。
+
+宿主使用固定公网地址校验，禁跳转和带查询参数的图片，不接收客户端或模型指定的图片 URL。原文图片请求每轮最多 12 次，相关查询与下载另限 8 次，共用 7.5 秒中止信号。接收 JPEG、PNG、WebP 静态图，最多 4 MiB 和 1600 万像素。宿主需 `/usr/bin/python3 -I` 可导入 Pillow，失败不影响动态保存。缩略图长边不超过 640，原图和缩略图在主人目录 `state.json.photos` 保存 14 天以内，每轮写入后清理到 96 MiB，过期不可读取。

@@ -171,6 +171,7 @@ class FakeZyHost {
   bool catalogMissing = false;
   String catalogContract = 'zy-life/1';
   int? feedListErrorStatus;
+  Uint8List? feedImage;
   int exploreUpdated = 0;
   bool exploreConflict = false;
   String? exploreBlockedCode;
@@ -308,6 +309,9 @@ class FakeZyHost {
         instruction['updatedAt'] = '2026-12-26T02:00:00.000Z';
         return _json(request, 200, {'v': 1, 'instruction': instruction, 'note': '更改已保存，将在下一版动态生效'});
       }
+    }
+    if (method == 'GET' && sub.contains('/photos/') && feedImage != null) {
+      return _json(request, 200, {'v': 1, 'data': base64Encode(feedImage!)});
     }
     if (sub == '/feed/items' && method == 'GET') {
       if (feedListErrorStatus case final status?) {

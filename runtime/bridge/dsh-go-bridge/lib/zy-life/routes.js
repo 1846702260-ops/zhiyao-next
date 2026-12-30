@@ -5,6 +5,7 @@
 import { createZyLife, ROOT, CONTRACT, SCHEDULE_MODES, IDEA_STATUSES, IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS, IDEA_CONVERSION_STATES, GOAL_PHASES, GOAL_STAGES, FEED_VERIFICATIONS, FEED_ACTIONS } from './service.js';
 import {randomUUID} from 'node:crypto';
 import {redactSensitive,verifyCompanionChatSession} from './chat-context.js';
+import { attachPhotos, readPhoto } from './feed-photos.js';
 import { createZyStore } from './store.js';
 import { projectGrowthFeedback } from './chat-feedback-context.js';
 import { runGrowthAction } from './chat-growth-tool.js';
@@ -83,7 +84,7 @@ function ownerOf(webCtx, req, peer) {
 export const CATALOG = Object.freeze({
   contract: CONTRACT,
   capabilities: [
-    'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
+    'feed-photos', 'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
     'feed-quality-time', 'feed-corrections', 'feed-dedup-semantic',
     'ideas', 'ideas-to-goal', 'ideas-to-work',
     'ideas-generate', 'ideas-feedback', 'ideas-discuss', 'ideas-work-outcome', 'ideas-work-sync', 'ideas-owner-note',
@@ -352,7 +353,17 @@ export function createZyLifeRoutes(webCtx, deps) {
         const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
         const readFilter = q('read') === 'true' ? true : q('read') === 'false' ? false : undefined;
         const out = await svc.listFeedItems({ cursor: q('cursor'), limit, status: q('status'), read: readFilter });
+        await attachPhotos(svc.store.path, out.items);
         send(res, 200, { v: 1, ...out });
+        return true;
+      }
+      const photo = /^\/feed\/items\/([^/]+)\/photos\/([0-5]-[a-f0-9]{64}(?:-r)?)\/(thumb|full)$/.exec(sub);
+      if (photo) {
+        if (!get) return methodNotAllowed(send,res,['GET','HEAD']), true;
+        const item = await svc.getFeedItem(decodeURIComponent(photo[1]));
+        const data = await readPhoto(svc.store.path,item,photo[2],photo[3] === 'full');
+        if (!data) fail('zy/not-found',404,'配图已失效');
+        send(res,200,{v:1,data});
         return true;
       }
       const feedItemMatch = /^\/feed\/items\/([^/]+)(?:\/(feedback|to-idea))?$/.exec(sub);
@@ -361,13 +372,16 @@ export function createZyLifeRoutes(webCtx, deps) {
         const action = feedItemMatch[2];
         if (!action) {
           if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
-          send(res, 200, { v: 1, item: await svc.getFeedItem(id) });
+          const item = await svc.getFeedItem(id);
+          await attachPhotos(svc.store.path,[item]);
+          send(res, 200, { v: 1, item });
           return true;
         }
         if (action === 'feedback') {
           if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
           const body = await readJson(req);
           const item = await svc.feedbackFeedItem(id, body.action, { chatSessionId: body.chatSessionId, eventVersion: body.eventVersion });
+          await attachPhotos(svc.store.path,[item]);
           if(body.action==='discuss'&&body.chatSessionId&&item.discuss&&!item.discuss.chatRefRejected&&item.chatSessionId===body.chatSessionId){
             const key=randomUUID();
             for(const [id,g] of discussions)if(g.until<=now())discussions.delete(id);

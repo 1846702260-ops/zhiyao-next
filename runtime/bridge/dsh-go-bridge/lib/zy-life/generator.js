@@ -14,6 +14,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { terms } from '../companion/search-relevance.js';
 import { publicSearch } from '../companion/public-search.js';
 import { readPublic, strictPublicHttp, htmlToText, publication } from '../companion/control-web.js';
+import {articlePhotos,photoPlans} from './feed-photos.js';
 import {privateAddress,confirmedDate} from './feed-evidence.js';
 import { queryLeakViolation } from './chat-context.js';
 import {containsPrivateReference,safePublicValue,hasPublicTopicAnchor} from '../companion/public-web-policy.js';
@@ -369,7 +370,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         const body=html?articleText(text,14000):text.slice(0,14000);
         const meta = html ? publication(text,new URL(href).hostname,true) : null;
         if(body.trim())items.push({url:href,title:href,summary:compact(body,220),
-          page:{url:response.url,text:body,ok:true,publication:meta?.date,instant:meta?.instant,conflict:meta?.conflict}});
+          page:{url:response.url,text:body,ok:true,photos:html ? articlePhotos(text,href,articleRegion(text)) : [],publication:meta?.date,instant:meta?.instant,conflict:meta?.conflict}});
       }
       if (contentType==='html' && kind==='web' && response.url===href) {
         items.push(...indexArticles(text,href,officialPaths));
@@ -390,10 +391,14 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
     const started = Date.now();
     try {
       const provider=strictPublicHttp(web,allow,{feedDocument:true});
-      const raw=await readPublic({selectFetchProvider:()=>provider},url,signal,14000,undefined,articleText);
+      let photos = [];
+      const raw=await readPublic({selectFetchProvider:()=>provider},url,signal,14000,undefined,(html,limit)=>{
+        photos = articlePhotos(html,url,articleRegion(html));
+        return articleText(html,limit);
+      });
       const parsed = JSON.parse(raw);
       if (parsed?.ok === true && typeof parsed.text === 'string' && parsed.text.trim().length > 0) {
-        return { ok: true, text: parsed.text, publication:parsed.publication?.date, instant:parsed.publication?.instant, conflict:parsed.publication?.conflict, url: parsed.url ?? url, latencyMs: Date.now() - started };
+        return { ok: true, photos, text: parsed.text, publication:parsed.publication?.date, instant:parsed.publication?.instant, conflict:parsed.publication?.conflict, url: parsed.url ?? url, latencyMs: Date.now() - started };
       }
       return { ok: false, url, latencyMs: Date.now() - started, error: parsed?.kind ?? 'read-failed' };
     } catch (error) {
@@ -447,7 +452,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
     const sourceOps = { checks: [], controls: [] };
     const candidates = [];
     const seenUrls = new Set();
-    const pages=new Map(),entries=new Map();
+    const pages=new Map(),entries=new Map(),photosByUrl=new Map();
     const addCandidate = (source, extra) => {
       if (!source || typeof source.url !== 'string') return;
       const href = validPublicUrl(source.url);
@@ -751,6 +756,13 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         item.needsBrowser = !page?.ok && ['access_restricted','no_results'].includes(page?.error) &&
           item.url.startsWith('https://');
         if(page?.ok&&page.text){
+          if (page.url === item.url && page.photos?.length && !exclusive && item.url.startsWith('https://')) {
+            // Same-origin media paths often contain long content hashes. Only accept
+            // these literal URLs from the downloaded HTML, never from the model.
+            const origin = new URL(item.url).origin;
+            photosByUrl.set(item.url,page.photos.filter(href => validPublicUrl(href) &&
+              (new URL(href).origin === origin || allow(href))));
+          }
           item.excerpt=compact(page.text,EXCERPT_CHARS);
           const date = confirmedDate(page,entries.get(item.url));
           item.publishedAt = date && page.instant?.startsWith(date) ? page.instant : date;
@@ -864,6 +876,22 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         });
       }
 
+      for (const item of items) {
+        if (exclusive || !item.source.url.startsWith('https://')) continue;
+        const topic = String(item.title ?? '');
+        const words = terms(String(topic)).filter(w => w.length > 1 && !/^\d+$/.test(w));
+        const related = finalSources
+          .filter(s => s.url !== item.source.url && photosByUrl.get(s.url)?.length)
+          .map(s => ({url:s.url, urls:photosByUrl.get(s.url),
+            hits:words.filter(w => String(s.title).toLowerCase().includes(w)).length}))
+          .filter(s => s.hits >= Math.max(2, words.length * .35))
+          .sort((a,b) => b.hits - a.hits).slice(0,2);
+        const urls = photosByUrl.get(item.source.url) || [];
+        const media = new Set([...urls,...related.flatMap(s => s.urls)]);
+        const allowPhoto = href => media.has(href) || allow(href);
+        photoPlans.set(item, {topic, related, urls,
+          request:(target,abort) => strictPublicHttp(webCtx.get('web'), allowPhoto).requestOnce(target,abort)});
+      }
       const searches = trace.filter((t) => ['search','refineSearch','fallbackSearch'].includes(t.step));
       const usage = {
         provider: selection.provider,

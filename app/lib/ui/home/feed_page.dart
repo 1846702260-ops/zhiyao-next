@@ -8,7 +8,7 @@ import '../../state/home_tabs_state.dart';
 import '../../state/hosts_state.dart';
 import 'growth_chat.dart';
 import '../../state/work_session_source_state.dart';
-import 'feed_source_art.dart';
+import 'feed_photos.dart';
 import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../community/community_widgets.dart' show communityDate, openCommunityLink;
@@ -502,6 +502,8 @@ class _FeedRowState extends State<_FeedRow> {
         if (item.timeNotice?.trim().isNotEmpty == true) Text(item.timeNotice!, style: small),
         if (item.verification == 'corrected' && item.previousTitle != null)
           Text(l.zyFeedPrevious(item.previousTitle!), style: small),
+        const SizedBox(height: 12),
+        FeedPhotos(item: item, onSource: canOpenSource ? widget.onOpenSource : null),
         if (canOpenSource) ...[
           const SizedBox(height: 12),
           Material(
@@ -514,13 +516,6 @@ class _FeedRowState extends State<_FeedRow> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (widget.lead)
-                    const RepaintBoundary(
-                      child: AspectRatio(
-                        aspectRatio: 360 / 128,
-                        child: ClipRect(child: CustomPaint(painter: FeedSourceArt())),
-                      ),
-                    ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
                     child: Row(

@@ -9,6 +9,7 @@
 
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart';
 
@@ -64,6 +65,8 @@ class ZyLifeCatalog {
   bool supports(String capability) => capabilities.contains(capability);
 }
 
+final _photoId = RegExp(r'^[0-5]-[0-9a-f]{64}(-r)?$');
+
 class ZyFeedItem {
   const ZyFeedItem({
     required this.id,
@@ -77,6 +80,8 @@ class ZyFeedItem {
     required this.linkedTaskIds,
     this.sourceTitle,
     this.sourceUrl,
+    this.photos = const [],
+    this.photoSource,
     this.timeNotice,
     this.createdAt,
     this.publishedAt,
@@ -105,6 +110,8 @@ class ZyFeedItem {
   final String? feedback;
   final String? sourceTitle;
   final String? sourceUrl;
+  final List<String> photos;
+  final String? photoSource;
   final String? timeNotice;
   final DateTime? createdAt;
   final DateTime? publishedAt;
@@ -126,6 +133,14 @@ class ZyFeedItem {
     if (id == null) return null;
     final source = _map(m['source']);
     final status = _map(m['status']);
+    final photoIds = m['photos'];
+    final related = _textOrNull(m['photoSource']);
+    final link = Uri.tryParse(related ?? '');
+    final hasAttribution = link != null && link.isScheme('https') && link.host.isNotEmpty && link.userInfo.isEmpty;
+    final photos = photoIds is List
+        ? photoIds.whereType<String>().where((id) => _photoId.hasMatch(id) && id.endsWith('-r') == hasAttribution)
+            .toSet().take(6).toList(growable: false)
+        : const <String>[];
     final goals = m['linkedGoalIds'];
     final tasks = m['linkedTaskIds'];
     String? previousTitle;
@@ -149,6 +164,8 @@ class ZyFeedItem {
       feedback: _textOrNull(status?['feedback']),
       sourceTitle: _textOrNull(source?['title']),
       sourceUrl: _textOrNull(source?['url']),
+      photos: photos,
+      photoSource: hasAttribution ? related : null,
       timeNotice: _textOrNull(m['timeNotice']),
       createdAt: _time(m['createdAt']),
       publishedAt: _time(m['publishedAt']),
@@ -755,6 +772,17 @@ class ZyLifeApi {
       updatedAt: _time(instruction?['updatedAt']),
       note: _textOrNull(instruction?['effectiveText']) ?? _textOrNull(data['note']),
     );
+  }
+
+  Future<Uint8List> feedPhoto(String itemId, String id, {required bool full}) async {
+    if (!_photoId.hasMatch(id)) throw const FormatException('Invalid feed image');
+    final result = await _request('GET',
+      '/feed/items/${Uri.encodeComponent(itemId)}/photos/$id/${full ? 'full' : 'thumb'}');
+    final data = result['data'];
+    if (data is! String || data.isEmpty || data.length > (full ? 5592408 : 699052)) {
+      throw const FormatException('Invalid feed image data');
+    }
+    return base64Decode(data);
   }
 
   Future<ZyPage<ZyFeedItem>> listFeed({String? cursor, int limit = 30}) async {
