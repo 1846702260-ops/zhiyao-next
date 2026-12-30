@@ -75,6 +75,8 @@ void main() {
         );
         await pumpFrames(t);
         expect(find.byKey(const ValueKey('goal-global-followup')), findsOneWidget);
+        await t.tap(find.byKey(const ValueKey('goal-details-goal-follow')));
+        await pumpFrames(t);
         expect(find.text('后台模型尚未获得此用途授权。'), findsOneWidget);
         expect(find.textContaining('计划检查：'), findsOneWidget);
         expect(find.text('今日剩余额度： 2 · 免费模型'), findsOneWidget);
@@ -128,6 +130,8 @@ void main() {
           overrides: [activeConnectionProvider.overrideWithValue(AsyncData(host.hostConnection))],
         ),
       );
+      await pumpFrames(t);
+      await t.tap(find.byKey(const ValueKey('goal-details-goal-follow')));
       await pumpFrames(t);
       expect(find.textContaining('知遥自动计划: 原生合成计划'), findsOneWidget);
       expect(find.textContaining('验收标准: 真实回读标准'), findsOneWidget);

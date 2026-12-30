@@ -51,6 +51,7 @@ import 'composer_toast.dart';
 import 'dsh_ui/dsh_ui.dart';
 import 'model_sheet.dart' show shortModelName;
 import 'render/markdown_image.dart';
+import '../common/conversation_controls.dart';
 import 'trajectory_sheet.dart';
 import 'turn_summary.dart' show forgetToolSummaries;
 import 'widgets/approval_card.dart';
@@ -430,20 +431,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     _leaveBottom();
     _returning = true;
     final p = _scroll.position;
-    final duration = AppMotion.of(context, AppMotion.standard);
-    if (duration == Duration.zero) {
-      p.jumpTo(p.maxScrollExtent);
-    } else if (p.extentAfter > p.viewportDimension * 1.8) {
-      // Far history: reuse the landing veil instead of racing past every row.
-      _veilShift = -10;
-      await _veil.animateTo(0, duration: AppMotion.quick, curve: AppMotion.exit);
-      if (!current()) return;
-      p.jumpTo(p.maxScrollExtent);
-      _veilShift = 10;
-      await _veil.animateTo(1, duration: AppMotion.quick, curve: AppMotion.enter);
-    } else {
-      await p.animateTo(p.maxScrollExtent, duration: duration, curve: AppMotion.glide);
-    }
+    await returnToLatest(context, p, reversed: false);
     if (!current()) return;
     _returning = false;
     _pinned = true;
@@ -1203,11 +1191,11 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
                   ),
                 ),
               ),
-              // 浮层与阅读列边缘、与输入条之间都是 12(和顶栏、输入条同一层);
+              // 右侧对齐输入条，向上避开底部渐变。
               // 手机上阅读列就是整屏宽。
               Positioned(
                 right: math.max(0.0, (constraints.maxWidth - AppSpace.readingWidth) / 2) + AppSpace.floatInset,
-                bottom: widget.bottomInset + 12,
+                bottom: widget.bottomInset + ConversationBottomButton.gap,
                 child: _jumpButton(s),
               ),
             ],
@@ -2132,7 +2120,7 @@ class _JumpToBottom extends StatelessWidget {
   final VoidCallback onTap;
   final ValueChanged<bool> onPress;
 
-  static const _size = 44.0;
+  static const _size = ConversationBottomButton.size;
   static const _fluidOffset = 10.0;
 
   @override
@@ -2176,15 +2164,7 @@ class _JumpToBottom extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned.fill(
-            child: GlassSurface(
-              tier: GlassTier.chrome,
-              blur: false,
-              circle: true,
-              onTap: onTap,
-              child: Center(child: Icon(AppIcons.scrollToBottom, size: 22, color: colors.onSurface)),
-            ),
-          ),
+          ConversationBottomButton(onTap: onTap),
           // 无新增计数但有流式续写时，角标圆心落在圆钮 45° 的边上(离右上角 22·(1−cos45°) ≈ 6.4)。
           Positioned(
             top: 2,

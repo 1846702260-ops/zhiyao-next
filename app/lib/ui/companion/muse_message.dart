@@ -13,6 +13,8 @@ import '../chat/widgets/theme_role_tag.dart';
 import '../../state/shell_skin_state.dart' show ShellSkinScope;
 import '../common/guarded_selectable_text.dart';
 import '../theme/theme.dart';
+import '../theme/app_icons.dart';
+import 'muse_stream_text.dart';
 import 'muse_message_presentation.dart';
 import '../spaces/space_chat_reference.dart';
 
@@ -65,9 +67,11 @@ class MuseMessage extends StatelessWidget {
     required this.onReact,
     required this.onReply,
     this.time,
+    this.streaming = false,
   });
   final String text;
   final bool mine;
+  final bool streaming;
   final String? reaction;
   final ValueChanged<String?> onReact;
   final ValueChanged<String> onReply;
@@ -95,8 +99,9 @@ class MuseMessage extends StatelessWidget {
         ? SpaceChatReferences.parse(text)
         : SpaceChatReferences(text, const []);
     final shown = reference.text;
+    final live = streaming && !mine && !preview && !selecting && !AppMotion.reduced(context);
     final body = !mine && !selecting && !preview && _richSyntax.hasMatch(shown)
-        ? MarkdownBody(text: shown, passive: true, replyTypography: true, selectable: false)
+        ? _MuseMarkdown(text: shown, live: live)
         : selecting || (isDesktop && !preview)
         ? GuardedSelectableText(
             shown,
@@ -104,7 +109,7 @@ class MuseMessage extends StatelessWidget {
             style: style,
             onSelectionChanged: onSelectionChanged,
           )
-        : Text(shown, style: style);
+        : live ? MuseStreamText(shown, style: style) : Text(shown, style: style);
     final content = reference.ids.isEmpty
         ? body
         : Column(
@@ -203,7 +208,7 @@ class MuseMessage extends StatelessWidget {
                                   ),
                                 IconButton(
                                   tooltip: l.commonMore,
-                                  icon: const Icon(Icons.add_circle_outline),
+                                  icon: const Icon(AppIcons.addEntry),
                                   onPressed: () => pick(_Action.more),
                                 ),
                               ],
@@ -294,10 +299,10 @@ class MuseMessage extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     for (final (action, icon, label) in [
-                                      (_Action.reply, Icons.reply_rounded, l.commonReply),
-                                      (_Action.copy, Icons.copy_rounded, l.commonCopy),
-                                      (_Action.select, Icons.select_all, l.chatSelectText),
-                                      (_Action.share, Icons.ios_share, l.commonShare),
+                                      (_Action.reply, AppIcons.reply, l.commonReply),
+                                      (_Action.copy, AppIcons.copy, l.commonCopy),
+                                      (_Action.select, AppIcons.selectText, l.chatSelectText),
+                                      (_Action.share, AppIcons.share, l.commonShare),
                                     ])
                                       InkWell(
                                         onTap: () {
@@ -428,6 +433,33 @@ class MuseMessage extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _MuseMarkdown extends StatefulWidget {
+  const _MuseMarkdown({required this.text, required this.live});
+  final String text;
+  final bool live;
+
+  @override
+  State<_MuseMarkdown> createState() => _MuseMarkdownState();
+}
+
+class _MuseMarkdownState extends State<_MuseMarkdown> {
+  bool _reveal = false;
+
+  @override
+  Widget build(BuildContext context) {
+    // Keep the rendered blocks mounted on the streaming-to-final handoff.
+    _reveal = !AppMotion.reduced(context) && (_reveal || widget.live);
+    return MarkdownBody(
+      text: widget.text,
+      streaming: widget.live,
+      reveal: _reveal,
+      passive: true,
+      replyTypography: true,
+      selectable: false,
     );
   }
 }

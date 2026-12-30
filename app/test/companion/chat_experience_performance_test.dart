@@ -1,3 +1,8 @@
+import 'package:dsh_app/ui/companion/muse_stream_text.dart';
+import 'package:dsh_app/ui/common/conversation_controls.dart';
+import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/chat/chat_list.dart';
+import '../chat/support/sample_chat.dart' as sample;
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:collection';
@@ -110,7 +115,7 @@ class _Peer extends HostModelRoute {
 ChatState _state({List<ChatItem> items = const [], bool running = false, List<PendingPrompt> pending = const []}) =>
     ChatState(loading: false, connection: DshConnectionState.connected, items: items, running: running, pending: pending);
 
-Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bool legacyLinks = false, GlobalKey? capture, Brightness brightness = Brightness.light, bool small = false, bool shimmer = false, bool withPet = false}) async {
+Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bool legacyLinks = false, GlobalKey? capture, Brightness brightness = Brightness.light, bool small = false, bool shimmer = false, bool withPet = false, bool blur = false}) async {
   usePhoneView(tester);
   if(small) tester.view.physicalSize = const Size(640, 1136);
   final scope = jsonEncode([HostRef.local.kind.name, HostRef.local.id, _work]);
@@ -128,7 +133,7 @@ Future<ProviderContainer> _open(WidgetTester tester, _Peer peer, _Chat chat, {bo
     addTearDown(() => PetSheets.enabled = false);
   }
   await tester.pumpWidget(RepaintBoundary(key: capture, child: testApp(
-    AppMotionScope(fluid: false, textShimmer: shimmer,
+    AppMotionScope(fluid: false, progressiveBlur: blur, textShimmer: shimmer,
       child: Scaffold(body: MuseChat(onOpenLeft: () {}, onOpenRight: () {}, drawerAction: action))),
     brightness: brightness,
     overrides: [
@@ -160,6 +165,112 @@ SessionLogEvent _receipt(int seq, String text, {String state = 'unverified', boo
         'resultRef': {'workSessionId': _receiptWork, 'link': 'dsh-work://session/$_receiptWork'}}});
 
 void main() {
+  testWidgets('live appends fade independently and replacement drops the old text', (tester) async {
+    Future<void> show(String text) => tester.pumpWidget(testApp(MuseStreamText(text)));
+    TextSpan body() => tester.widget<Text>(find.descendant(
+      of: find.byType(MuseStreamText), matching: find.byType(Text),
+    )).textSpan! as TextSpan;
+    await show('已读');
+    await show('已读第一段');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    await show('已读第一段第二段');
+    expect(body().text, '已读');
+    final chunks = body().children!;
+    expect(chunks.first.style!.color!.a, greaterThan(chunks.last.style!.color!.a));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('已读第一段第二段'), findsOneWidget);
+    await show('已读第一段第二段末尾');
+    await show('替换');
+    expect(find.text('替换'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final work in [false, true]) {
+    for (final brightness in Brightness.values) {
+      final page = work ? 'work' : 'chat';
+      testWidgets('conversation chrome $page ${brightness.name}', (tester) async {
+        final capture = GlobalKey();
+        final turns = [
+          ('想安排一次周末骑行，别太赶。', '从海滨公园出发，沿着绿道向西骑。海边有几段开阔的路，可以随时停下来看风景。'),
+          ('带些什么比较好？', '头盔、饮用水和一件轻便的防风外套就够了。出发前再检查一下车灯和轮胎。'),
+          ('想拍到日落，在哪里停？', '去灯塔旁边的木栈桥。提前半小时到，先找一个顺光的位置，再留一点时间等晚霞。'),
+          ('如果风太大呢？', '可以改走公园内侧的林荫道。那段路短一些，树木也能挡住一部分海风。'),
+          ('回程想找个安静的地方休息。', '沿原路回到公园东门，那里有一片树荫和长椅，离停车点也近。'),
+        ];
+        final items = <ChatItem>[
+          for (var i = 0; i < 10; i++) ...[
+            sample.user(2*i+1, turns[i%turns.length].$1),
+            sample.assistant(2*i+2, turns[i%turns.length].$2),
+          ],
+        ];
+        final state = _state(items: items);
+        late final FakeChatController live;
+        if (work) {
+          usePhoneView(tester);
+          SharedPreferences.setMockInitialValues({});
+          final harness = ChatHarness(session: 's1', states: {'s1': state});
+          await tester.pumpWidget(RepaintBoundary(key: capture, child: testApp(
+            AppMotionScope(fluid: true, progressiveBlur: true, child: ChatScreen(onOpenDrawer: () {})),
+            brightness: brightness, overrides: harness.overrides,
+          )));
+          await _settle(tester);
+          live = harness.controllers['s1']!;
+        } else {
+          final chat = _Chat(state);
+          live = chat;
+          await _open(tester, _Peer(), chat, brightness: brightness, capture: capture, blur: true);
+        }
+        final controller = work
+            ? tester.widget<CustomScrollView>(find.descendant(of: find.byType(ChatList), matching: find.byType(CustomScrollView)).first).controller!
+            : tester.widget<ListView>(find.byWidgetPredicate((w) => w is ListView && w.reverse)).controller!;
+        final p = controller.position;
+        p.jumpTo(work ? p.maxScrollExtent - 410 : p.minScrollExtent + 410);
+        await pumpFrames(tester, 8);
+        final button = find.byType(ConversationBottomButton).hitTestable();
+        expect(tester.getSize(button), const Size.square(44));
+        Future<void> shot(String phase) async {
+          final out = Platform.environment['ZY_GROWTH_TEST_SHOTS'];
+          if (out == null) return;
+          final box = capture.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+          await tester.runAsync(() async {
+            final image = await box.toImage(pixelRatio: 2);
+            final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            await File('$out/$page-${brightness.name}-$phase.png').writeAsBytes(bytes!.buffer.asUint8List());
+          });
+        }
+        await shot('history');
+        double distance() => work ? p.extentAfter : p.extentBefore;
+        final start = distance();
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(distance(), inExclusiveRange(0, start));
+        await shot('glide');
+        await pumpFrames(tester);
+        expect(distance(), lessThan(1));
+        await shot('latest');
+        void append(String text) => live.emit(_state(running: true, items: [
+          ...items,
+          sample.user(21, '最后帮我整理一份行程吧。'),
+          sample.assistant(22, text, rowKey: 'live', streaming: true),
+        ]));
+        const startText = '下午四点从公园出发，沿海岸向西骑行。';
+        append(startText);
+        await pumpFrames(tester);
+        append('$startText到灯塔时，留半小时看日落。');
+        await tester.pump();
+        for (var frame = 0; frame < 8; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await shot('stream');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+    }
+  }
   test('four-character phase vocabulary follows exact native active tool and reply evidence', () {
     final at=DateTime(2026,12,29);
     final human=UserChatItem(seq:1,time:at,text:'合成请求',images:const[],files:const[]);

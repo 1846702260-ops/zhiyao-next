@@ -123,19 +123,14 @@ class _AssistantMessageState extends State<AssistantMessage> {
   static bool _waiting(AssistantChatItem item) =>
       item.streaming && item.text.trimRight().isEmpty && item.reasoning.trim().isEmpty;
 
-  /// This reply started empty here, so all of it can be revealed as it arrives. One
-  /// mounted halfway (the chat opened mid-stream, scrolled back to) shows what is there.
-  bool _startedEmpty = false;
-
-  /// The fluid tier's reveal, once it started it stays for this reply: see
-  /// [MarkdownBody.reveal].
+  // The renderer mounts any initial prefix fully visible, then animates
+  // only appends. Keep the same subtree when the final chunk arrives.
   bool _reveal = false;
 
   @override
   void initState() {
     super.initState();
     _waited = _waiting(widget.item);
-    _startedEmpty = widget.item.text.trimRight().isEmpty;
   }
 
   @override
@@ -169,7 +164,7 @@ class _AssistantMessageState extends State<AssistantMessage> {
   /// 同一段文字只建一次 Markdown 子树:列表每 32ms 重建一次时,
   /// 没变的消息直接复用同一个 widget 实例,Flutter 不会再往下走。
   Widget _markdown(String text, bool streaming) {
-    final reveal = _reveal = _reveal || (streaming && _startedEmpty && AppMotion.fluid(context));
+    final reveal = _reveal = !AppMotion.reduced(context) && (_reveal || streaming);
     if (_body == null || _bodyText != text || _bodyStreaming != streaming || _bodyReveal != reveal) {
       // Selection is the message's own (MessageSelection around the text).
       // repairBareViews: a model that forgets the ```dsh-ui fence still gets

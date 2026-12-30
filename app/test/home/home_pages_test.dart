@@ -132,7 +132,11 @@ void main() {
 
       expect(find.text('阳江今日天气与出行提示'), findsOneWidget);
       expect(find.text('旧闻更正版'), findsOneWidget);
-      expect(find.text('为什么推荐：你关注本地天气与出行'), findsNWidgets(2));
+      expect(find.text('你关注本地天气与出行'), findsNothing);
+      await _tapKey(tester, 'feed-why-feed-0001');
+      expect(find.text('你关注本地天气与出行'), findsOneWidget);
+      await _tapKey(tester, 'feed-why-feed-0001');
+      expect(find.text('你关注本地天气与出行'), findsNothing);
       expect(find.text('已核实'), findsOneWidget);
       expect(find.text('已更正'), findsOneWidget);
       expect(find.text('背景资料'), findsOneWidget);
@@ -339,6 +343,8 @@ void main() {
 
       expect(find.text('每周跑步三次'), findsOneWidget);
       expect(find.text('学习 Flutter 动画'), findsOneWidget);
+      await _tapKey(tester, 'goal-details-goal-0001');
+      await _tapKey(tester, 'goal-details-goal-0002');
       expect(find.text('已暂停'), findsOneWidget);
       expect(find.text('复核中'), findsOneWidget);
       expect(find.text('1 条证据'), findsNWidgets(2));
@@ -443,6 +449,7 @@ void main() {
       // Remount the page/provider tree, not a new storage. This models a
       // client restart with the retained request ID and the same Host.
       await _pumpPage(tester, const GoalsPage(), host: host);
+      await _tapKey(tester, 'goals-new');
       await tester.enterText(title, '合成目标：原请求');
       await _tapKey(tester, 'home-goals-create');
       final posts = host.calls.where((c) => c.method == 'POST' && c.path.endsWith('/goals')).toList();
@@ -528,9 +535,12 @@ void main() {
       ]);
       await _pumpPage(tester, const GoalsPage(), host: host);
 
-      expect(find.text('自主推进中'), findsOneWidget);
+      expect(find.text('已授权 · 待核实'), findsOneWidget);
+      await _tapKey(tester, 'goal-details-goal-0001');
+      await _tapKey(tester, 'goal-details-goal-0002');
+      expect(find.text('自主推进中'), findsNothing);
       final second = find.byKey(const ValueKey('zy-goal-item-goal-0002'));
-      expect(find.descendant(of: second, matching: find.text('暂停自主')), findsOneWidget);
+      expect(find.descendant(of: second, matching: find.text('暂停自动推进')), findsOneWidget);
       expect(find.descendant(of: second, matching: find.text('撤回授权')), findsOneWidget);
       expect(find.byKey(const ValueKey('home-goal-autonomy-enable-goal-0001')), findsOneWidget);
 

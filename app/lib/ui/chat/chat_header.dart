@@ -907,7 +907,7 @@ class ChatHeaderBackdrop extends ConsumerWidget {
         height: height,
         child: ValueListenableBuilder<double>(
           valueListenable: progress,
-          child: TopFade(height: height, feather: feather),
+          child: TopFade(height: height, feather: feather, conversation: !isDesktop),
           builder: (context, t, child) {
             if (t <= 0) return const SizedBox.shrink();
             return Stack(

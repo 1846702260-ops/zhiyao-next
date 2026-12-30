@@ -91,7 +91,7 @@ class MarkdownBody extends StatefulWidget {
   final String text;
   final bool streaming;
 
-  /// The fluid tier's streamed reply: gpt_markdown paces the text itself, fades in
+  /// Streamed reply: gpt_markdown paces the text itself, fades in
   /// the newest words, and only rebuilds the part that can still change, so an update
   /// costs the same however long the reply is. No cursor and no tail repair: it holds
   /// back half-written markup on its own. Keep it on after [streaming] ends, for the
@@ -627,10 +627,10 @@ class MarkdownBody extends StatefulWidget {
   /// Characters a second when the model is slower than this; the reveal goes faster
   /// by itself when it would fall behind. Near a comfortable reading pace, so the text
   /// flows evenly instead of catching up in bursts.
-  static const _revealPace = 120.0;
+  static const _revealPace = 150.0;
 
   /// How long the newest words take to fade in.
-  static const _revealFade = 0.24;
+  static const _revealFade = 0.18;
 
   /// Shared preparation before tail repair. The reveal uses [streaming] false:
   /// formulas are left to the library's own hold, while table headers become

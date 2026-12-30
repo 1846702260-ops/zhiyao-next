@@ -341,7 +341,7 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
             ),
             Positioned(
               right: math.max(0.0, (constraints.maxWidth - AppSpace.readingWidth) / 2) + AppSpace.floatInset,
-              bottom: widget.bottomInset + 12,
+              bottom: widget.bottomInset + ConversationBottomButton.gap,
               child: _jumpButtonFor(widget.waiting),
             ),
           ],
