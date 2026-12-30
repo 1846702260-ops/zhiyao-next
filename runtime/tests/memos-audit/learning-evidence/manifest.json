@@ -8,7 +8,7 @@
     {
       "path": "dist/adapters/deepseek-harness/index.js",
       "beforeSha256": "fbe40bfff714378525f1da202b6a895e54bde1c4d78208977fc3a79dbdd02c7f",
-      "afterSha256": "5ba724cccd8207eb5a33a051ea5731ab86c7f64ae420177eab5a18926f978b0a"
+      "afterSha256": "c08ba50e79e7b8992af8f170ac78bf87766d7fbd2a0341ca76cdfba5b2a63c9e"
     },
     {
       "path": "dist/core/config/defaults.js",
@@ -31,9 +31,19 @@
       "afterSha256": "45e5cc2da30cdff2a52c2aee3f5de33f5b56b835eb4d6d46e5dad35ac9efff3c"
     },
     {
+      "path": "dist/core/memory/l2/candidate-pool.js",
+      "beforeSha256": "86aa532dca3b1f947385798d4746d7017bfb7986832acf3dda5174e0b9d2025b",
+      "afterSha256": "1b707c69754328fa5a0b4ea51bac38acb2870d179ae1b5de5a271725e90ea7b7"
+    },
+    {
       "path": "dist/core/memory/l2/l2.js",
       "beforeSha256": "995e7bdd492fe17a254f537c3f996400896d1dae5f83961cb7db36a36f512d31",
-      "afterSha256": "eedee1bd33c201127f87932000206f7939a42063aaebb3e1a1e224aaedd74533"
+      "afterSha256": "283fdcbff0d42112cfe6b12cf087e620e8311cf66c6fcfa2a58f1a1c0d706bcb"
+    },
+    {
+      "path": "dist/core/memory/l3/l3.js",
+      "beforeSha256": "cca228761d28004803a13d7b62e73ad110e22158e5bf06e12e7ac4836fb1608f",
+      "afterSha256": "a00cffff705dafd90bd410ae12c9841efde04edc8df45445a4fcf83571eea3b2"
     },
     {
       "path": "dist/core/pipeline/deps.js",
@@ -43,12 +53,12 @@
     {
       "path": "dist/core/pipeline/memory-core.js",
       "beforeSha256": "f7166644cbe79dcb82fb50c85f2bff275921e425cdda819b78c02d835a4aa3c6",
-      "afterSha256": "4ae64b3977c7e2fd434add82bf76dba3f0e6461c264862ae3bb74526481e2be7"
+      "afterSha256": "83cca7ba5ae7531ef7fbd2446914fb912120f81410482b5a7516161ad1523997"
     },
     {
       "path": "dist/core/pipeline/orchestrator.js",
       "beforeSha256": "5c3409d32a23efbd1f1e4e06b2e166efcf901b7b6963d883a920d5a3baa8188c",
-      "afterSha256": "06b7127e7e55ecfe42551a4048b1dffcaaa7b02aff7b84b7a088488ca51e222e"
+      "afterSha256": "bbcd8af053eda9f6b0d31acc57c4765103a413a4aaa16c4d544e5be6c16536e6"
     },
     {
       "path": "dist/core/pipeline/retrieval-repos.js",
@@ -58,7 +68,7 @@
     {
       "path": "dist/core/pipeline/zy-learning.js",
       "beforeSha256": null,
-      "afterSha256": "c834c03deefc6dbac8c2f3f0457992c56da3f62a761ee07e3b124d5e8597efe2"
+      "afterSha256": "6974d9cc0ee6f61c9011cb1def97c55cfe67bb33e16c74d196e207f7eb9e88d7"
     },
     {
       "path": "dist/core/reward/reward.js",
@@ -73,7 +83,7 @@
     {
       "path": "dist/core/skill/skill.js",
       "beforeSha256": "8a409465d0a9163d1a152197c4dea4f02440d79bce2c1772bcfa85dfc196be0e",
-      "afterSha256": "bb0b5a2a3df3736ccf628240995b8fc86e2ea80969083336110734aebf9b075b"
+      "afterSha256": "6b8a4f7eb4eca94d87c4b8a4430b79dcf12a6de6d15ae7de3cb447e90a51b025"
     },
     {
       "path": "dist/core/skill/subscriber.js",

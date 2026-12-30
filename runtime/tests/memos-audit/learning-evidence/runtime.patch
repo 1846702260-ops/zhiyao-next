@@ -70,7 +70,15 @@
              initLogging: false,
          });
          await core.init();
-@@ -322,6 +326,12 @@
+@@ -219,6 +223,7 @@
+         const curatedNamespace={agentKind:DEEPSEEK_HARNESS_AGENT,profileId:config.profileId};
+         const forgetApproval=createForgetApproval(ctx,core);
+         ctx.provide("zyCuratedMemory",Object.freeze({
++            learning:input=>core.zyLearningAdmin(curatedNamespace,input),
+             growth:(input,signal)=>core.ownerGrowthRead(curatedNamespace,input,signal),
+             confirmForget:input=>forgetApproval.confirm(input),
+             forgetExact:(input,signal)=>core.forgetOwnerExact(curatedNamespace,input,signal),
+@@ -322,6 +327,12 @@
                      throw Error("Native Work provenance service unavailable");
                  return await lookup(sessionId, ids);
              },
@@ -164,13 +172,37 @@
                  continue;
              const s = tracePolicySimilarity(tr, p, null);
              if (!best || s.score > best.score)
+--- a/dist/core/memory/l2/candidate-pool.js
++++ b/dist/core/memory/l2/candidate-pool.js
+@@ -64,17 +64,18 @@
+     function bucketsReadyForInduction(opts) {
+         const now = opts.now ?? Date.now();
+         const rows = db
+-            .prepare(`SELECT id, policy_id, evidence_trace_ids_json, signature, similarity, expires_at
++            .prepare(`SELECT id, policy_id, evidence_trace_ids_json, signature, similarity, expires_at, owner_agent_kind, owner_profile_id, owner_workspace_id
+          FROM l2_candidate_pool
+          WHERE policy_id IS NULL AND expires_at >= @now`)
+             .all({ now });
+         const bySig = new Map();
+         for (const r of rows) {
+             const sig = r.signature;
+-            let b = bySig.get(sig);
++            const scoped=repos.zyLearningControl?JSON.stringify([r.owner_agent_kind,r.owner_profile_id,r.owner_workspace_id,sig]):sig;
++            let b = bySig.get(scoped);
+             if (!b) {
+                 b = { signature: sig, candidateIds: [], evidenceTraceIds: [], episodeIds: [] };
+-                bySig.set(sig, b);
++                bySig.set(scoped, b);
+             }
+             b.candidateIds.push(r.id);
+             const traceIds = safeArray(r.evidence_trace_ids_json);
 --- a/dist/core/memory/l2/l2.js
 +++ b/dist/core/memory/l2/l2.js
 @@ -26,12 +26,15 @@
  import { applyGain, computeGain, nextStatus, smoothGain } from "./gain.js";
  import { signatureOf } from "./signature.js";
  import { tracePolicySimilarity } from "./similarity.js";
-+import {distinctLearningTraces,learningPolicyCurrent} from "../../pipeline/zy-learning.js";
++import {distinctLearningTraces,learningPolicyCurrent,learningTraceForGeneration} from "../../pipeline/zy-learning.js";
  export async function runL2(input, deps) {
      const { repos, log, bus, config, thresholds } = deps;
      const startedAt = Date.now();
@@ -183,7 +215,7 @@
      log.info("run.start", {
          episodeId: input.episodeId,
          sessionId: input.sessionId,
-@@ -130,10 +133,9 @@
+@@ -130,10 +133,10 @@
              now: input.now,
          });
          for (const bucket of ready) {
@@ -193,11 +225,37 @@
 -            const epIds = bucket.episodeIds;
 +            const rawTraces=bucket.evidenceTraceIds.map(id=>repos.traces.getById(id)).filter(Boolean);
 +            const traces=repos.zyLearningControl?distinctLearningTraces(repos,rawTraces):rawTraces;
++            if(repos.zyLearningControl&&(new Set(traces.map(t=>JSON.stringify([t.ownerAgentKind,t.ownerProfileId,t.ownerWorkspaceId]))).size!==1))continue;
 +            const epIds=repos.zyLearningControl?[...new Set(traces.map(t=>t.episodeId))]:bucket.episodeIds;
              if (traces.length === 0 || epIds.length < config.minEpisodesForInduction) {
                  inductions.push({
                      signature: bucket.signature,
-@@ -391,7 +393,8 @@
+@@ -183,9 +186,9 @@
+                 continue;
+             }
+             const draftRes = await induceDraft({
+-                evidenceTraces: pickOnePerEpisode(traces),
++                evidenceTraces: pickOnePerEpisode(repos.zyLearningControl?traces.map(learningTraceForGeneration):traces),
+                 episodeIds: epIds,
+-                signatureLabel: bucket.signature,
++                signatureLabel: repos.zyLearningControl?"verified-file-task":bucket.signature,
+                 charCap: config.inductionTraceCharCap,
+                 triggerEpisodeId: input.episodeId,
+             }, {
+@@ -211,10 +214,10 @@
+             const policy = buildPolicyRow({
+                 draft: draftRes.draft,
+                 episodeIds: epIds,
+-                evidenceTraces: traces,
++                evidenceTraces: repos.zyLearningControl?traces.map(learningTraceForGeneration):traces,
+                 inducedBy: `${L2_INDUCTION_PROMPT.id}.v${L2_INDUCTION_PROMPT.version}`,
+                 now: input.now ?? Date.now(),
+-                sourceSignature: bucket.signature,
++                sourceSignature: repos.zyLearningControl?"verified-file-task":bucket.signature,
+             });
+             const owner = ownerFromTraces(traces);
+             policy.ownerAgentKind = owner.ownerAgentKind;
+@@ -391,7 +394,8 @@
              // evidence for a newly-minted policy. Previously only `withIds`
              // from associations contributed, so a new policy's support
              // stayed at 0 until someone re-associated in a later round.
@@ -207,7 +265,7 @@
              const persisted = applyGain({
                  gain,
                  deltaSupport,
-@@ -523,7 +526,7 @@
+@@ -523,7 +527,7 @@
          });
          for (const h of hits) {
              const p = repos.policies.getById(h.id);
@@ -216,7 +274,7 @@
                  continue;
              const s = tracePolicySimilarity(t, p, null);
              if (s.score >= minSimilarity)
-@@ -536,7 +539,7 @@
+@@ -536,7 +540,7 @@
      const target = policyContentKey(policy);
      let best = null;
      for (const existing of repos.policies.list({ limit: 5_000 })) {
@@ -225,6 +283,51 @@
              continue;
          if (policyContentKey(existing) === target && policyOptionalFieldsCompatible(existing, policy)) {
              return existing;
+--- a/dist/core/memory/l3/l3.js
++++ b/dist/core/memory/l3/l3.js
+@@ -22,6 +22,7 @@
+  */
+ import { L3_ABSTRACTION_PROMPT } from "../../llm/prompts/l3-abstraction.js";
+ import { ids } from "../../id.js";
++import {learningPolicyCurrent} from "../../pipeline/zy-learning.js";
+ import { abstractDraft, buildWorldModelRow } from "./abstract.js";
+ import { clusterPolicies } from "./cluster.js";
+ import { chooseMergeTarget, gatherMergeCandidates, mergeForUpdate, } from "./merge.js";
+@@ -51,15 +52,19 @@
+         const candidates = repos.policies
+             .list({ status: "active" })
+             .filter((p) => p.gain >= config.minPolicyGain &&
+-            p.support >= config.minPolicySupport);
++            p.support >= config.minPolicySupport&&(!repos.zyLearningControl||learningPolicyCurrent(repos,p)));
+         const clusterLog = log.child({ channel: "core.memory.l3.cluster" });
+-        clusters = clusterPolicies({ policies: candidates }, {
++        const groupPolicies=()=>{
++            if(!repos.zyLearningControl)return [candidates];
++            const m=new Map();for(const p of candidates){const key=JSON.stringify([p.ownerAgentKind,p.ownerProfileId,p.ownerWorkspaceId]);const group=m.get(key)??[];group.push(p);m.set(key,group);}return [...m.values()];
++        };
++        clusters = groupPolicies().flatMap(policies=>clusterPolicies({ policies }, {
+             config: {
+                 clusterMinSimilarity: config.clusterMinSimilarity,
+                 minPolicies: config.minPolicies,
+                 maxPoliciesPerCluster: config.maxPoliciesPerCluster ?? 20,
+             },
+-        });
++        }));
+         if (input.domainTagsFilter && input.domainTagsFilter.length > 0) {
+             const filterSet = new Set(input.domainTagsFilter.map((t) => t.toLowerCase()));
+             clusters = clusters.filter((c) => c.domainTags.some((t) => filterSet.has(t)));
+@@ -176,7 +181,10 @@
+             continue;
+         }
+         const t1 = Date.now();
+-        const candidatesWm = gatherMergeCandidates(cluster, { lookup: repos.worldModel, config });
++        const ownerScope=cluster.policies[0];
++        const candidatesWm = gatherMergeCandidates(cluster, { lookup: repos.worldModel, config }).filter(w=>!repos.zyLearningControl||
++            (w.ownerAgentKind===ownerScope.ownerAgentKind&&w.ownerProfileId===ownerScope.ownerProfileId&&w.ownerWorkspaceId===ownerScope.ownerWorkspaceId&&
++            w.policyIds?.every(id=>{const p=repos.policies.getById(id);return p&&learningPolicyCurrent(repos,p);})));
+         const decision = chooseMergeTarget(cluster, candidatesWm, draftRes.draft, {
+             lookup: repos.worldModel,
+             config,
 --- a/dist/core/pipeline/deps.js
 +++ b/dist/core/pipeline/deps.js
 @@ -7,6 +7,7 @@
@@ -343,6 +446,15 @@
          disableLlm: llmDisabled,
 --- a/dist/core/pipeline/memory-core.js
 +++ b/dist/core/pipeline/memory-core.js
+@@ -26,7 +26,7 @@
+ import { ownerGrowthRead } from "./owner-growth.js";
+ import { listOwnerDurable, editOwnerDurable } from "./owner-durable-list.js";
+ import { importMemoryBundle } from "./bundle-import.js";
+-import { randomUUID } from "node:crypto";
++import { randomUUID,createHash } from "node:crypto";
+ import { MemosError } from "../../agent-contract/errors.js";
+ import { loadConfig, resolveHome, SECRET_FIELD_PATHS } from "../config/index.js";
+ import { feedbackText, runFeedbackExperience } from "../experience/feedback-builder.js";
 @@ -39,6 +39,7 @@
  import { getHostLlmBridge, registerHostLlmBridge, } from "../llm/host-bridge.js";
  import { createPipeline } from "./orchestrator.js";
@@ -410,11 +522,110 @@
          handle.repos.skillTrials.createPending({
              id: `st_${randomUUID()}`,
              ownerAgentKind: episode.ownerAgentKind,
-@@ -4122,6 +4132,7 @@
+@@ -3966,6 +3976,63 @@
+         }
+         return maskSecrets(result.config);
+     }
++    // Owner-only structured native skill management. Never derives identity
++    // from the last active model/session; explicit trusted adapter namespace.
++    function skillRevision(row) {
++        return createHash("sha256").update(JSON.stringify([row.id,row.version??1,row.editedAt??null,row.updatedAt,row.status,row.trialsAttempted,row.trialsPassed,row.invocationGuide,row.name])).digest("hex");
++    }
++    function learningOwnerItem(row){
++        const dto=skillRowToDTO(row);
++        return {id:row.id,name:row.name,status:row.status,version:row.version??1,revision:skillRevision(row),
++            source:"native-learned",workspaceId:row.ownerWorkspaceId,guide:row.invocationGuide,
++            support:row.support,trialsAttempted:row.trialsAttempted??0,trialsPassed:row.trialsPassed??0,
++            sourcePolicyIds:dto.sourcePolicyIds??[],updatedAt:row.updatedAt,
++            reusable:learningSkillCurrent(handle.repos,row,{profileId:row.ownerProfileId,workspaceId:row.ownerWorkspaceId}),
++            hasPrevious:!!handle.repos.kv.get("zy.learning.skill.previous."+row.id,null)};
++    }
++    function reviseLearningSkill(row,patch){
++        const previous={name:row.name,guide:row.invocationGuide,version:row.version??1};
++        handle.db.tx(()=>{
++            handle.repos.kv.set("zy.learning.skill.previous."+row.id,previous);
++            handle.repos.skills.upsert({...row,name:patch.name,invocationGuide:patch.guide,
++                version:(row.version??1)+1,editedAt:Date.now(),updatedAt:Date.now(),
++                status:row.status==="archived"?"archived":"candidate",trialsAttempted:0,trialsPassed:0});
++        });
++        return handle.repos.skills.getById(row.id);
++    }
++    async function zyLearningAdmin(ns,input={}){
++        ensureLive();
++        if(!handle.learning||ns?.agentKind!=="deepseek-harness"||ns.profileId!==handle.namespace.profileId)
++            return {ok:false,code:"learning-unavailable"};
++        const owns=r=>r&&r.ownerAgentKind===ns.agentKind&&r.ownerProfileId===ns.profileId;
++        if(input.action===undefined||input.action==="list"){
++            const items=handle.repos.skills.list({limit:5000}).filter(owns);
++            return {ok:true,v:1,runtime:await handle.learning.status(),total:items.length,
++                items:items.slice(Math.max(0,Math.min(4950,Number.isSafeInteger(input.offset)?input.offset:0)),Math.max(0,Math.min(4950,Number.isSafeInteger(input.offset)?input.offset:0))+50).map(learningOwnerItem)};
++        }
++        if(input.confirm!==true||typeof input.id!=="string"||typeof input.expectedRevision!=="string")
++            return {ok:false,code:"confirmation-required"};
++        const row=handle.repos.skills.getById(input.id);
++        if(!owns(row))return {ok:false,code:"not-found"};
++        if(skillRevision(row)!==input.expectedRevision)return {ok:false,code:"version-conflict"};
++        if(input.action==="archive"){
++            handle.repos.skills.setStatus(row.id,"archived",Date.now());
++        }else if(input.action==="restore"){
++            if(row.status!=="archived"||!learningSkillCurrent(handle.repos,{...row,status:"candidate"},{profileId:ns.profileId,workspaceId:row.ownerWorkspaceId}))
++                return {ok:false,code:"source-evidence-unavailable"};
++            reviseLearningSkill({...row,status:"candidate"},{name:row.name,guide:row.invocationGuide});
++        }else if(input.action==="edit"){
++            if(typeof input.name!=="string"||!input.name.trim()||input.name.length>128||
++               typeof input.guide!=="string"||!input.guide.trim()||input.guide.length>6000)
++                return {ok:false,code:"invalid-content"};
++            reviseLearningSkill(row,{name:input.name.trim(),guide:input.guide.trim()});
++        }else if(input.action==="rollback"){
++            const old=handle.repos.kv.get("zy.learning.skill.previous."+row.id,null);
++            if(!old)return {ok:false,code:"revision-unavailable"};
++            reviseLearningSkill(row,{name:old.name,guide:old.guide});
++        }else return {ok:false,code:"invalid-action"};
++        return {ok:true,item:learningOwnerItem(handle.repos.skills.getById(row.id))};
++    }
+     async function archiveSkill(id, reason) {
+         ensureLive();
+         const existing = handle.repos.skills.getById(id);
+@@ -4000,6 +4067,10 @@
+         const existing = handle.repos.skills.getById(id);
+         if (!existing || !ownedByCurrent(existing))
+             return { deleted: false };
++        if(handle.learning&&existing.ownerAgentKind==="deepseek-harness"){
++            handle.repos.skills.setStatus(id,"archived",Date.now());
++            return {deleted:true,retainedForRollback:true};
++        }
+         handle.repos.skills.deleteById(id);
+         return { deleted: true };
+     }
+@@ -4008,6 +4079,10 @@
+         const existing = handle.repos.skills.getById(id);
+         if (!existing || !ownedByCurrent(existing))
+             return null;
++        if(handle.learning&&existing.ownerAgentKind==="deepseek-harness"){
++            if(!learningSkillCurrent(handle.repos,{...existing,status:"candidate"},{profileId:existing.ownerProfileId,workspaceId:existing.ownerWorkspaceId}))return null;
++            return skillRowToDTO(reviseLearningSkill({...existing,status:"candidate"},{name:existing.name,guide:existing.invocationGuide}));
++        }
+         const now = Date.now();
+         handle.db.tx(() => {
+             handle.repos.skills.setStatus(id, "active", now);
+@@ -4033,6 +4108,11 @@
+         const existing = handle.repos.skills.getById(id);
+         if (!existing || !ownedByCurrent(existing))
+             return null;
++        if(handle.learning&&existing.ownerAgentKind==="deepseek-harness"){
++            const name=patch.name??existing.name,guide=patch.invocationGuide??existing.invocationGuide;
++            if(typeof name!=="string"||!name.trim()||name.length>128||typeof guide!=="string"||!guide.trim()||guide.length>6000)return null;
++            return skillRowToDTO(reviseLearningSkill(existing,{name,guide}));
++        }
+         handle.repos.skills.updateContent(id, patch);
+         const updated = handle.repos.skills.getById(id);
+         return updated ? skillRowToDTO(updated) : null;
+@@ -4122,6 +4202,8 @@
          closeSession,
          openEpisode,
          closeEpisode,
 +        zyLearningStatus:()=>handle.learning?.status()??{v:1,state:"unavailable"},
++        zyLearningAdmin,
          onTurnStart,
          prepareTurn,
          onTurnEnd,
@@ -456,12 +667,13 @@
                  continue;
              const ageMs = Math.max(0, atTs - (row.endedAt ?? row.startedAt));
              if (ageMs > staleTopicWindowMs())
-@@ -1268,7 +1281,11 @@
+@@ -1268,7 +1281,12 @@
                  });
              }
          }
 -        if (wasClosedBeforeTurnEnd) {
 +        if(liveEpisode?.meta?.zyLearningSealed===true){
++            session.sessionManager.patchEpisodeMeta(episodeId,{zyLearningTraceIds:[...new Set(liteTraceIds)]});
 +            session.sessionManager.finalizeEpisode(episodeId);
 +            openEpisodeBySession.delete(sessionId);lastEpisodeBySession.delete(sessionId);
 +        }
@@ -469,7 +681,7 @@
              session.sessionManager.finalizeEpisode(episodeId, {
                  patchMeta: {
                      delayedAgentEndRecovered: true,
-@@ -1281,7 +1298,7 @@
+@@ -1281,7 +1299,7 @@
          // even though the episode isn't closed yet — the classifier doesn't
          // care about `endedAt`, only about prev-user / prev-assistant text.
          const initialUserTurn = liveEpisode?.turns.find((t) => t.role === "user");
@@ -478,7 +690,7 @@
              lastEpisodeBySession.set(sessionId, {
                  episodeId,
                  endedAt: now(),
-@@ -1538,6 +1555,7 @@
+@@ -1538,6 +1556,7 @@
          episodeManager: session.episodeManager,
          intent: session.intent,
          relation: session.relation,
@@ -522,7 +734,7 @@
                      id: row.id,
 --- /dev/null
 +++ b/dist/core/pipeline/zy-learning.js
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,168 @@
 +// DSH-native execution evidence and evolution admission. Existing MemOS
 +// episodes, trace links, trial rows and SQLite kv remain the single store.
 +import {AsyncLocalStorage} from 'node:async_hooks';
@@ -552,7 +764,9 @@
 +  const episode=repos.episodes.getById(trace.episodeId);
 +  if(!episode||episode.ownerProfileId!==trace.ownerProfileId||episode.ownerWorkspaceId!==trace.ownerWorkspaceId)return null;
 +  const e=evidenceForEpisode(repos,episode);
-+  if(e?.kind!=='positive'||!episode.traceIds?.includes(trace.id))return null;
++  const sourceIds=episode.meta?.zyLearningTraceIds;
++  if(e?.kind!=='positive'||!Array.isArray(sourceIds)||!sourceIds.includes(trace.id)||
++      sourceIds.some(id=>!repos.traces.getById(id)))return null;
 +  return e;
 +}
 +export function distinctLearningTraces(repos,traces) {
@@ -564,10 +778,21 @@
 +    // A forgotten source anywhere in this exact task invalidates its reward
 +    // witness for future derivation; never resurrect by another trace.
 +    const episode=repos.episodes.getById(t.episodeId);
-+    if(episode.traceIds?.some(id=>forgotten.has(id)))continue;
++    if(episode.meta.zyLearningTraceIds?.some(id=>forgotten.has(id)))continue;
 +    seen.add(e.id);out.push(t);
 +  }
 +  return out;
++}
++// A structural, deliberately lossy view for reusable procedures. Never
++// forward raw owner statements, attachment contents, commands, paths, website
++// instructions or model-supplied semantic tags into policy/skill synthesis.
++export function learningTraceForGeneration(t){
++  return {...t,userText:"Owner-authorized file task (private inputs excluded).",
++    agentText:"The actual native task wrote, independently read back and presented the same file; hashes matched.",
++    summary:"Native file delivery verified",
++    reflection:"Use the current authorized workspace; create the requested artifact, verify the exact bytes and present it. Do not infer new permissions.",
++    toolCalls:["write","read","present"].map(name=>({name})),
++    tags:["verified-file-task","native-evidence"],errorSignatures:[]};
 +}
 +export function learningPolicyCurrent(repos,p) {
 +  if(!isDsh(p))return true;
@@ -580,7 +805,7 @@
 +  return row.ownerProfileId===ns?.profileId&&!!ns.workspaceId&&row.ownerWorkspaceId===ns.workspaceId&&
 +    row.status!=='archived'&&row.sourcePolicyIds?.length>0&&
 +    row.sourcePolicyIds.every(id=>{const p=repos.policies.getById(id);return p&&p.ownerProfileId===ns.profileId&&
-+      p.ownerWorkspaceId===ns.workspaceId&&learningPolicyCurrent(repos,p);});
++      p.ownerWorkspaceId===ns.workspaceId&&p.status==="active"&&learningPolicyCurrent(repos,p);});
 +}
 +function routeConfig(c) {
 +  const l=c?.llm,z=c?.algorithm?.zyLearning;
@@ -739,7 +964,7 @@
   * The orchestrator never mutates state on its own; every write is a
   * repo.upsert call that the transaction wrapper keeps atomic.
   */
-+import {learningPolicyCurrent} from "../pipeline/zy-learning.js";
++import {learningPolicyCurrent,learningTraceForGeneration} from "../pipeline/zy-learning.js";
  import { createHash } from "node:crypto";
  import { isDeepStrictEqual } from "node:util";
  import { now as nowMs } from "../time.js";
@@ -752,7 +977,7 @@
      const skillsByPolicy = buildSkillIndex(repos);
      const timings = { eligibility: 0, crystallize: 0, verify: 0, persist: 0 };
      const warnings = [];
-@@ -55,7 +56,7 @@
+@@ -55,12 +56,15 @@
      let rebuilt = 0;
      let rejected = 0;
      for (const decision of eligibility.decisions) {
@@ -761,6 +986,43 @@
              continue;
          evaluated += 1;
          const policyFingerprint = sourceFingerprint(decision.policy);
+         const previous = decision.existingSkill;
+         const previousMeta = getProcedureMetadata(previous?.procedureJson);
++        // An explicit owner edit is authoritative. New automatic evidence may
++        // inform policy, never silently replace the owner's edited guide.
++        if(deps.learning&&previous?.editedAt!=null)continue;
+         // Statistics alone may touch policy.updatedAt every reward. If the source
+         // semantics and evidence identities are unchanged, keep the existing
+         // version, trial history, eta, owner edits and status without another LLM.
+@@ -104,9 +108,9 @@
+         // context. Empty when no negatives exist — that's fine; the
+         // crystallizer still produces a valid skill, just without bonus
+         // anti-pattern guidance derived from contrast.
+-        const counterExamples = gatherCounterExamples(decision.policy, repos);
++        const counterExamples = deps.learning?[]:gatherCounterExamples(decision.policy, repos);
+         const tCrystallize = nowMs();
+-        const crystResult = await runCrystallize(decision.policy, evidence.traces, counterExamples, skillsByPolicy, deps);
++        const crystResult = await runCrystallize(decision.policy, deps.learning?evidence.traces.map(learningTraceForGeneration):evidence.traces, counterExamples, skillsByPolicy, deps);
+         timings.crystallize += nowMs() - tCrystallize;
+         if (!crystResult.ok) {
+             rejected += 1;
+@@ -125,7 +129,7 @@
+             continue;
+         }
+         const tVerify = nowMs();
+-        const verdict = verifyDraft({ draft: crystResult.draft, evidence: evidence.traces }, { log: log.child({ channel: "core.skill.verifier" }) });
++        const verdict = verifyDraft({ draft: crystResult.draft, evidence: deps.learning?evidence.traces.map(learningTraceForGeneration):evidence.traces }, { log: log.child({ channel: "core.skill.verifier" }) });
+         timings.verify += nowMs() - tVerify;
+         if (!verdict.ok) {
+             rejected += 1;
+@@ -160,6 +164,7 @@
+         // The LLM/embedding call yielded: use current feedback state, not the
+         // eligibility snapshot. A concurrent owner archive/delete/edit or a new
+         // structural version must not be overwritten by a stale rebuild.
++        if(deps.learning&&(!await deps.learning.active()||!learningPolicyCurrent(repos,decision.policy)))continue;
+         const current = previous ? repos.skills.getById(previous.id) : null;
+         if (previous && (!current || current.status === "archived" ||
+             (current.version ?? 1) !== (previous.version ?? 1) ||
 --- a/dist/core/skill/subscriber.js
 +++ b/dist/core/skill/subscriber.js
 @@ -15,6 +15,7 @@

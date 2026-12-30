@@ -2396,8 +2396,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     // after resolving the exact same file's immutable native present, write
     // SHA and read-after-write. The public receipt remains unchanged.
     const delivered=verifiedArtifacts;
-    const negative=evidence.terminal!=='completed'&&work.some(f=>f.resultSeq!==null&&['failed','cancelled'].includes(f.status));
     const positive=evidence.terminal==='completed'&&delivered.length>0;
+    const negative=!positive&&work.some(f=>f.resultSeq!==null&&['failed','cancelled'].includes(f.status))&&
+      (evidence.terminal!=='completed'||['failed','cancelled'].includes(work.at(-1)?.status));
     if(!positive&&!negative)return unknown('no-independent-task-verification');
     const skillCalls=usedSkill.filter(c=>work.some(f=>f.callSeq>c.seq&&f.resultSeq!==null&&
       (positive?f.kind==='file-write'&&delivered.some(p=>p.writeSeq===f.callSeq):['failed','cancelled'].includes(f.status)))).map(c=>c.data.callId);

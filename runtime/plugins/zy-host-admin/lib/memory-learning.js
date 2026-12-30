@@ -42,6 +42,9 @@ function safeEndpoint(value, existing = true) {
 function credential(value) {
   return value === '' ? 'absent' : MASK.has(value) ? 'configured-or-referenced' : 'unknown';
 }
+const validEvolution=x=>isObject(x)&&typeof x.enabled==='boolean'&&Number.isSafeInteger(x.maxCallsPerDay)&&
+  x.maxCallsPerDay>=1&&x.maxCallsPerDay<=1000&&Number.isSafeInteger(x.maxTokensPerDay)&&x.maxTokensPerDay>=10000&&x.maxTokensPerDay<=10000000;
+const evolutionConfig=x=>({enabled:x.enabled,maxCallsPerDay:x.maxCallsPerDay,maxTokensPerDay:x.maxTokensPerDay});
 const noHeaders = slot => slot?.headers == null || (isObject(slot.headers) && Object.keys(slot.headers).length === 0);
 const inherited = slot => slot == null || (isObject(slot) && !slot.provider && !slot.model && !slot.endpoint && !slot.apiKey && noHeaders(slot));
 function snapshot(raw, adapter, subject) {
@@ -59,6 +62,7 @@ function snapshot(raw, adapter, subject) {
     credential: credential(llm.apiKey), noHeaders: noHeaders(llm), fallbackToHost: llm.fallbackToHost,
     inheritL3: inherited(raw.l3Llm), inheritSkill: inherited(raw.skillEvolver),
     hostLlm: adapter?.hostLlmEnabled ?? null,
+    ...(validEvolution(raw.algorithm?.zyLearning)?{evolution:evolutionConfig(raw.algorithm.zyLearning)}:{}),
   };
 }
 export const memoryLearningVersion = snapshot => hash(snapshot);
@@ -78,12 +82,13 @@ function reasons(s) {
 export function publicMemoryLearning(s, adapter) {
   // Endpoint is shown as origin only. Model, provider, mode are saved config,
   // not effective runtime values: native health mirrors saved model names.
-  const depth=s.mode==='lightweight'?'disabled-in-saved-lightweight-mode':ready(s)?'configured-awaiting-eligible-experience':'full-mode-route-not-confirmed';
+  const depth=s.mode==='lightweight'?'disabled-in-saved-lightweight-mode':ready(s)?(s.evolution?.enabled===false?'learning-budget-not-authorized':'configured-awaiting-eligible-experience'):'full-mode-route-not-confirmed';
   return { learningLayers:{policies:depth,worldModel:depth,skills:depth,evidence:'saved-settings-not-execution'}, version:memoryLearningVersion(s), mode:s.mode, provider:s.provider, model:s.model || null,
     endpointOrigin:s.endpoint ? new URL(s.endpoint).origin : null, credential:s.credential,
     fallbackToHost:s.fallbackToHost, hostLlmEnabled:s.hostLlm, profile:s.profile,
     independentConfigured:ready(s), reasons:reasons(s), needsRestartOnSave:true,
     runtimeApplied:'not-proven-by-config-or-health', hardQuota:'not-verified-by-host',
+    ...(s.evolution?{evolution:s.evolution,evolutionScope:'additional-native-skill-learning-only',billingVerified:false}:{}),
     canPrepareEndpoint:s.hostLlm===false && s.mode==='lightweight' && s.credential==='absent' && s.noHeaders && s.inheritL3 && s.inheritSkill,
     canChangeModel:ready(s), canEditMode:!!adapter,
     pluginConfigAvailable:!!adapter, pluginConfigWritable:adapter?.writable===true,
@@ -115,9 +120,10 @@ export async function readMemoryLearning(ctx, trustedSubject) {
 // Validate before hashing request or accepting a durable ledger entry. The API
 // never accepts any raw secret, native options, arbitrary headers or token URL.
 export function validLearningRequest(body) {
-  if(!isObject(body)||Object.keys(body).some(k=>!['action','requestId','expectedVersion','mode','model','newEndpoint','confirm','quotaConfirmed'].includes(k))||
+  if(!isObject(body)||Object.keys(body).some(k=>!['action','requestId','expectedVersion','mode','model','newEndpoint','confirm','quotaConfirmed','evolution'].includes(k))||
      !safeVersion(body.expectedVersion)||!MODES.includes(body.mode)||body.confirm!==true) return false;
   if(body.quotaConfirmed!==undefined&&typeof body.quotaConfirmed!=='boolean')return false;
+  if(body.evolution!==undefined&&(!validEvolution(body.evolution)||Object.keys(body.evolution).some(k=>!['enabled','maxCallsPerDay','maxTokensPerDay'].includes(k))||(body.mode==='lightweight'&&body.evolution.enabled)))return false;
   if(body.model!==undefined&&!validModel(body.model))return false;
   if(body.newEndpoint!==undefined&&(!safeEndpoint(body.newEndpoint,false)||!body.model||body.mode!=='lightweight'))return false;
   return true;
@@ -127,6 +133,13 @@ export function memoryLearningPlan(body, before) {
   if(memoryLearningVersion(before)!==body.expectedVersion)return {ok:false,code:'version-conflict'};
   if(before.hostLlm===null)return {ok:false,code:'subject-verification-required'};
   const next={...before,mode:body.mode}; const patch={algorithm:{lightweightMemory:{enabled:body.mode==='lightweight'}}};
+  if(body.evolution!==undefined){
+    if(!before.evolution)return {ok:false,code:'learning-budget-unsupported'};
+    if(body.evolution.enabled&&body.quotaConfirmed!==true)return {ok:false,code:'quota-confirmation-required'};
+    next.evolution=evolutionConfig(body.evolution);patch.algorithm.zyLearning=next.evolution;
+  }else if(before.evolution&&body.mode==='lightweight'){
+    next.evolution={...before.evolution,enabled:false};patch.algorithm.zyLearning=next.evolution;
+  }
   const changingEndpoint=body.newEndpoint!==undefined;
   const changingModel=body.model!==undefined&&body.model!==before.model;
   // Saving light mode restricts reward/L2/L3/skill, not all model use. Changing

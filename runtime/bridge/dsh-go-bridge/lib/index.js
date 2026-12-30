@@ -1048,6 +1048,23 @@ export function apply(ctx, config) {
       if (path === '/dsh-go/v1/zy/persona'||path === '/dsh-go/v1/zy/memory'||path === '/dsh-go/v1/zy/memory-forget-confirm') {
         return ownerIdentityRoute({path,url,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',profile:personaProfile,ownerPolicy:ownerSettings,getMemory:()=>webCtx.get('zyCuratedMemory'),send,readBody});
       }
+      if(path==='/dsh-go/v1/zy/skill-learning'){
+        if(requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner')return send(res,403,{error:'denied'});
+        res.setHeader('Cache-Control','no-store');
+        const svc=webCtx.get('zyCuratedMemory');
+        if(typeof svc?.learning!=='function')return send(res,503,{ok:false,code:'learning-unavailable'});
+        try{
+          let input={action:'list',offset:Number(url.searchParams.get('offset')??0)};
+          if(req.method==='POST'){
+            if(req.headers['content-type']?.split(';')[0]!=='application/json')return send(res,415);
+            input=JSON.parse((await readBody(req,16*1024)).toString('utf8'));
+            if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['action','id','expectedRevision','confirm','name','guide'].includes(k)))
+              return send(res,400,{ok:false,code:'invalid-action'});
+          }else if(req.method!=='GET')return send(res,405);
+          const result=await svc.learning(input);
+          return send(res,result.ok?200:result.code==='version-conflict'?409:result.code==='not-found'?404:400,{v:1,...result});
+        }catch{return send(res,503,{v:1,ok:false,code:'learning-unavailable'});}
+      }
       if (path === '/dsh-go/v1/owner-policy') {
         res.setHeader('Cache-Control','no-store');
         if (requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner') return send(res,403,{error:'denied'});
