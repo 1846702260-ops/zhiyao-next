@@ -85,6 +85,17 @@ function decide(body) {
  const user=textOf([...messages].reverse().find(m=>m.role==='user'&&!m.content?.some?.(x=>x.type==='tool_result'))?.content);
  if(/create a concise title|generate a (concise )?title|会话标题/i.test(system))return {kind:'text',text:'Fixture public web'};
  const nonce=[...JSON.stringify(messages).matchAll(/nonce=([0-9a-f-]{36})/g)].at(-1)?.[1];
+ // Actual adjacent owner turns. No nonce is attached to the affirmative:
+ // it must be the same simple natural message an owner actually sends.
+ if(/PUBLIC_CONFIRM_(?:SEARCH|READ|VETO)/u.test(user))return {kind:'text',text:'我可以按你刚才的公开目标核实。要继续吗？'};
+ if(user==='好'){
+   if(JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'根据真实工具结果核实完成或确认未执行。'};
+   const previous=[...messages].reverse().find(m=>m.role==='user'&&/PUBLIC_CONFIRM_(?:SEARCH|READ|VETO)/u.test(textOf(m.content)));
+   const scope=textOf(previous?.content);
+   if(scope.includes('PUBLIC_CONFIRM_READ'))return {kind:'tool',name:'zy_web_read',input:{url:'https://example.com/orbit',purpose:'请阅读公开网页 https://example.com/orbit'}};
+   return {kind:'tool',name:'zy_search',input:{query:'Chinese New Year 2027',purpose:'请查询2027年春节是哪天'}};
+ }
+
  if((nonce&&dispatched.has(nonce))||JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'Public fixture completed'};
  if(nonce)dispatched.add(nonce);
  const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS|HANDBOOK|ENVBOOK)/g)].at(-1)?.[1];
@@ -230,9 +241,9 @@ try {
     evidence.sessions[key] = { sessionId: created.sessionId, preset: agentPreset, permissionCommand: cmd?.result ?? cmd };
   }
   const eventsOf = async key => (await api.rpc('session/events', { request: { address: { kind: 'session', sessionId: sessions[key] }, maxMessages: 600 } })).records.map(r => r.event);
-  async function ask(key, markerText) {
+  async function ask(key, markerText,exact=false) {
     const nonce = randomUUID();
-    const text = `${markerText} nonce=${nonce}`;
+    const text = exact?markerText:`${markerText} nonce=${nonce}`;
     const before = requests.length;
     const beforeEvents = (await eventsOf(key)).length;
     const beforeEnds = (await eventsOf(key)).filter(e => e.type === 'turn/end').length;
@@ -281,6 +292,18 @@ try {
   const vet=await ask('chat','PUBLIC_VETO 不要联网，查询2027年春节日期');
   const secret=await ask('chat','PUBLIC_SECRETS 请查询2027年春节是哪天');
   check('B27 explicit no-web and credential queries do not leave host',vet.toolResults.some(x=>x.text.includes('user_declined'))&&secret.toolResults.some(x=>x.text.includes('private_context'))&&(await network()).filter(x=>x.kind==='search').length===beforeDenied);
+  const priorSearch=(await network()).filter(x=>x.kind==='search').length;
+  await ask('chat','PUBLIC_CONFIRM_SEARCH 请查询2027年春节是哪天');
+  const followSearch=await ask('chat','好',true);
+  check('natural adjacent owner affirmative reuses exact public purpose on actual alias; no extra request before confirmation',followSearch.toolResults.some(x=>x.text.includes('Chinese New Year 2027'))&&(await network()).filter(x=>x.kind==='search').length===priorSearch+1,followSearch.toolResults);
+  const priorRead=(await network()).filter(x=>x.kind==='read').length;
+  await ask('chat','PUBLIC_CONFIRM_READ 请阅读公开网页 https://example.com/orbit');
+  const followRead=await ask('chat','好',true);
+  check('actual adjacent owner explicit URL continues through native alias',followRead.toolResults.some(x=>x.text.includes('ALPHA'))&&(await network()).filter(x=>x.kind==='read').length===priorRead+1,followRead.toolResults);
+  const priorVeto=(await network()).filter(x=>x.kind==='search').length;
+  await ask('chat','PUBLIC_CONFIRM_VETO 不要联网， 请查询2027年春节是哪天');
+  const followVeto=await ask('chat','好',true);
+  check('actual prior owner veto still blocks later affirmative from reviving public search',followVeto.toolResults.some(x=>x.text.includes('user_declined')||x.text.includes('private_context')||x.text.includes('invalid_purpose'))&&(await network()).filter(x=>x.kind==='search').length===priorVeto,followVeto.toolResults);
   for(const key of ['chat','standard']){
     const oldNet=(await network()).length;
     const handbook=await ask(key,'PUBLIC_HANDBOOK 查看知遥自身如何安排复杂任务。');
