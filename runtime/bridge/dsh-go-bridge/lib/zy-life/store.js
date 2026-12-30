@@ -8,7 +8,7 @@
 // and every mutating call is serialized through an in-process queue so concurrent
 // requests cannot interleave a stale snapshot.
 import * as fsp from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -155,11 +155,32 @@ export function createZyStore({ filePath, owner = 'owner', home, io = fsp, now =
     return parsed;
   }
 
-  async function save(doc) {
+  function verifyCommit(guard) {
+    // This must be synchronous: the check immediately before rename is the
+    // last local authority fence before the atomic file commit begins.
+    if(!guard)return;
+    const checked=guard();
+    if(checked&&typeof checked.then==='function')throw new TypeError('commitGuard must verify synchronously');
+    if(checked===false)throw Object.assign(new Error('owner intent no longer valid'),{code:'zy/owner-intent-revoked',status:409});
+  }
+
+  async function save(doc,commitGuard) {
     await io.mkdir(dirname(path), { recursive: true });
-    const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-    await io.writeFile(temporary, JSON.stringify(doc, null, 2), { mode: 0o600 });
-    await io.rename(temporary, path);
+    const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+    let owned=false;
+    try{
+      await io.writeFile(temporary, JSON.stringify(doc, null, 2), { mode: 0o600,flag:'wx' });
+      owned=true;
+      verifyCommit(commitGuard);
+      await io.rename(temporary, path);
+      owned=false;
+    }catch(error){
+      // A failed/revoked commit must not expose a constructed successful result.
+      // Remove only the exclusively created temporary for this invocation,
+      // never the existing state file or another request's temporary.
+      if(owned)try{await (typeof io.unlink==='function'?io.unlink(temporary):fsp.unlink(temporary));}catch{}
+      throw error;
+    }
   }
 
   async function read() {
@@ -168,7 +189,7 @@ export function createZyStore({ filePath, owner = 'owner', home, io = fsp, now =
   }
 
   /** Apply a mutation against the latest persisted document; persist only when it returns normally. */
-  async function mutate(fn, { commitIf, protectOwner = false } = {}) {
+  async function mutate(fn, { commitIf, commitGuard, protectOwner = false } = {}) {
     return serialized(path, async () => {
       const raw = await load();
       if(protectOwner && raw && raw.owner !== owner) {
@@ -177,9 +198,10 @@ export function createZyStore({ filePath, owner = 'owner', home, io = fsp, now =
       const doc = normalizeDoc(raw, { owner, now: now() });
       const result = await fn(doc);
       if(commitIf && !commitIf(result)) return result;
+      verifyCommit(commitGuard);
       doc.revision = (doc.revision ?? 0) + 1;
       doc.updatedAt = now();
-      await save(doc);
+      await save(doc,commitGuard);
       return result;
     });
   }

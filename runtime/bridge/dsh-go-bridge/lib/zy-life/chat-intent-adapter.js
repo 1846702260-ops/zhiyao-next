@@ -54,9 +54,13 @@ export async function finishToolIntent(proof,verified,result){
 export async function invokeToolIntent(proof,verified,fn){
   try{return await fn();}
   catch(e){
-    // A later exception is not proof of zero side effects; native receipt
-    // remains unknown until actual state is reconciled, never blindly replays.
-    await finishToolIntent(proof,verified,{state:'unknown',code:typeof e?.code==='string'?e.code:'operation_unconfirmed'});
+    // Only guards/validation with proven pre-commit semantics count as
+    // rejection; other I/O and dispatch errors stay unknown. No blind retry.
+    const raw=typeof e?.code==='string'?e.code:'operation_unconfirmed';
+    const precommit=/^zy\/space-(?:invalid|forbidden|stale|capacity|not-found|archived|grant-conflict|request-conflict)$/u.test(raw)||
+      ['zy/owner-intent-revoked','zy/owner-intent-target-stale','zy/owner-scope','zy/growth-stopped'].includes(raw);
+    await finishToolIntent(proof,verified,{state:precommit?'rejected':'unknown',code:raw.replaceAll('/','-'),
+      ...(precommit&&raw==='zy/space-invalid'?{repairable:true}:{})});
     throw e;
   }
 }

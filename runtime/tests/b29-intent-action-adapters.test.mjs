@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -67,7 +68,7 @@ test('real growth transactional admission rejects policy change after authorize 
    authorize:async()=>({ok:true,requestId:'b29-goal-denied-1',confirmation:'direct',valid:()=>false}),
    finish:async(_a,x)=>{finish=x;return true;}});
  await assert.rejects(runGrowthAction(l.growth,{action:'create-goal',title:'读书'},denied),e=>e.code==='zy/owner-intent-revoked');
- assert.equal((await l.store.read()).goals.length,0);assert.equal(finish.state,'unknown');
+ assert.equal((await l.store.read()).goals.length,0);assert.equal(finish.state,'rejected');
  const made=(await l.growth.createGoal({title:'可变目标',description:'原始'})).goal;
  const version={version:made.proposalBinding?.proposalVersion??null,updatedAt:made.updatedAt,phase:made.phase,contentHash:goalContentHash(made),policyVersion:made.autonomy?.policyVersion??0};
  await l.growth.updateGoal(made.id,{title:'已修改目标'});
@@ -83,4 +84,33 @@ test('ordinary growth short confirmation restores frozen goal fields and only re
  const result=await runGrowthAction(l.growth,{action:'create-goal',intentId:'original-goal',title:'替换'},proof);
  assert(result.ok);assert.equal(result.goal.title,input.title);assert.equal(result.goal.stage,'planned');
  assert.equal(result.autonomousExecutionEnabled,false);assert.equal((await l.store.read()).goals.length,1);
+});
+
+
+test('actual durable store rechecks authorization after temp write immediately before rename',async t=>{
+ const home=mkdtempSync(join(tmpdir(),'b29-commit-fence-'));t.after(()=>rmSync(home,{recursive:true,force:true}));
+ let alive=true,trigger=false,wrote=0;
+ const io={...fsp,writeFile:async(...args)=>{await fsp.writeFile(...args);wrote++;if(trigger)alive=false;}};
+ const store=createZyStore({home,owner:'owner',io});
+ const life=createZyLife({store,chatValidator:id=>({ok:true,sessionId:id})});
+ await life.createGoal({title:'existing'});
+ trigger=true;
+ await assert.rejects(life.createGoal({title:'revoked after temp write',admission:{valid:()=>alive}}),e=>e.code==='zy/owner-intent-revoked');
+ assert.equal(wrote,2);assert.equal((await store.read()).goals.length,1);
+ assert.deepEqual((await fsp.readdir(store.path.slice(0,store.path.lastIndexOf('/')))).filter(n=>n.endsWith('.tmp')),[]);
+});
+test('actual Space and Rich atomic rename guard rejects late revocation without returning constructed success',async t=>{
+ const home=mkdtempSync(join(tmpdir(),'b29-space-commit-fence-'));t.after(()=>rmSync(home,{recursive:true,force:true}));
+ let alive=true,trigger=false;
+ const io={...fsp,writeFile:async(...args)=>{await fsp.writeFile(...args);if(trigger)alive=false;}};
+ const store=createZyStore({home,owner:'owner',io});
+ const spaces=createSpaceService({store}),rich=createRichSpaceService({store});
+ await spaces.execute({action:'create',title:'existing',requestId:'seed-space'},{actor:'owner'});
+ trigger=true;
+ await assert.rejects(spaces.execute({action:'create',title:'revoked typed',requestId:'revoked-space'},{actor:'chat',valid:()=>alive}),e=>e.code==='zy/space-forbidden');
+ assert.equal((await spaces.list()).spaces.length,1);
+ alive=true;
+ await assert.rejects(rich.execute({...frozen,action:'create',requestId:'revoked-rich'},{actor:'chat',valid:()=>alive}),e=>e.code==='zy/space-forbidden');
+ assert.equal((await spaces.list()).spaces.length,1);
+ assert.deepEqual((await fsp.readdir(store.path.slice(0,store.path.lastIndexOf('/')))).filter(n=>n.endsWith('.tmp')),[]);
 });

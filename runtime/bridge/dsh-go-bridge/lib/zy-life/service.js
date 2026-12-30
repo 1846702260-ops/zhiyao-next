@@ -93,7 +93,8 @@ function validateGrowthAdmission(admission,kind,row,relatedGoal=null){
   if(typeof admission?.valid!=='function'||admission.signal?.aborted||admission.valid()!==true)
     fail('zy/owner-intent-revoked',409,'当前主人授权或会话已变化，未执行该写入。');
   const expected=admission.expectedTargetVersion;
-  if(!kind||!expected)return;
+  if(!kind)return;
+  if(!expected)fail('zy/owner-intent-target-stale',409,'缺少已绑定的真实目标版本，未执行。');
   if(!row)notFound('授权目标不存在');
   const version=kind==='feed'?row.eventVersion??1:kind==='idea'?row.proposalVersion??1:row.proposalBinding?.proposalVersion??null;
   const mismatch=expected.version!==version||expected.updatedAt!==(row.updatedAt??null)||
@@ -1550,7 +1551,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (relatedItem) { relatedItem.linkedIdeaId = idea.id; relatedItem.updatedAt = at; }
       idemStore(doc, requestId, scope, { id: idea.id, at });
       return { idea: ideaView(idea), deduplicated: false };
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
   async function feedItemToIdea(itemId, { requestId, chatSessionId, admission } = {}) {
@@ -1767,7 +1768,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (relatedItem && !relatedItem.linkedGoalIds.includes(goal.id)) { relatedItem.linkedGoalIds.push(goal.id); relatedItem.updatedAt = at; }
       idemStore(doc, requestId, scope, { id: goal.id, at });
       return { goal: goalView(goal), deduplicated: false };
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
   async function ideaToWork(ideaId, { confirmedTargets, requestId, chatSessionId, retry = false, expectedVersion, chatIntent, admission } = {}) {
@@ -2640,7 +2641,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       doc.goals.unshift(goal);
       idemStore(doc, requestId, requestScope, { id: goal.id, at });
       return { goal: goalView(goal), deduplicated: false };
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
   async function listGoals({ cursor, limit, phase, status } = {}) {
@@ -2776,7 +2777,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       goal.updatedAt = at;
       return goalView(goal);
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
   async function resumeGoal(id,{admission}={}) {
@@ -2800,7 +2801,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       goal.updatedAt = at;
       return goalView(goal);
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
   /** Internal-only trusted completion: called exclusively by autonomy acceptance after native verification. */
@@ -3757,7 +3758,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       goal.autonomy = a;
       goal.updatedAt = at;
       return { goal: goalView(goal), taskIds };
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
     const cancellations = [];
     if (out.taskIds.length && workAdapter && typeof workAdapter.cancelWork === 'function') {
       for (const taskId of out.taskIds) {

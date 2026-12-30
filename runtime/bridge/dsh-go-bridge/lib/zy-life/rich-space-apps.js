@@ -450,7 +450,7 @@ export function createRichSpaceService({store,now=Date.now}={}){
       authorization(scope);checkCapacity(doc);
       remember(doc,key,fingerprint,s);
       return result(doc,s,now,{deduplicated:false,operationRevision:s.revision,...(operationResults?{operationResults}:{})});
-    },{protectOwner:true,commitIf:r=>!r.deduplicated});
+    },{protectOwner:true,commitIf:r=>!r.deduplicated,commitGuard:()=>authorization(scope)});
   }
   return {owner,get,exportApp,execute};
 }
