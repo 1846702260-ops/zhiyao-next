@@ -85,17 +85,22 @@ export function workIntent(args, origin) {
   if (credential.test(origin.text) || links(origin.text).some(url=>!URL.canParse(url)||new URL(url).username))
     return '未执行，已保留主人的限制。';
   const browser=Array.isArray(args.steps)&&args.steps.some(s=>s?.proof==='browser');
-  let target=withoutUrls(authText).replace(/(?:不要|排除|不含|忽略|无需|不在|不用)[^，。；\n]{0,30}(?:手机|windows|macos)/ig,'');
-  if(browser&&links(grounding).length){
-    // A current-host browser task with an owner-provided URL serves the
-    // viewer's device; it does not operate that device. Exclude only a
-    // standalone first-person viewing-location clause. Do not remove actual
-    // instructions to access another host/device, paths, IPs or its files.
-    const selfView=/^(?:(?:现在|目前|此刻|刚才)\s*)?(?:我|本人)\s*(?:(?:现在|目前|此刻|正在)\s*)?(?:在|用|使用|通过)\s*(?:我(?:的)?|自己(?:的)?)?\s*(?:手机|windows|macos|macbook|电脑|平板)(?:上|端|里)?(?:\s*(?:看|查看|浏览|阅读|接收)(?:页面|画面|对话|消息)?)?$/iu;
-    const englishSelfView=/^(?:i(?:'m| am)|i am currently|i'm currently)\s+(?:on|using)\s+(?:my\s+|a\s+)?(?:phone|mobile|tablet|computer|desktop|windows|macbook)(?:\s+(?:right now|at the moment))?$/iu;
-    target=target.split(/([，,。；;！？\n])/u).map(clause=>selfView.test(clause.trim())||englishSelfView.test(clause.trim())?' ':clause).join('');
-  }
-  if (/另一台|其他电脑|远程桌面|(?:在|到|操作|查看|连接|检查)(?:我的)?(?:手机|windows|macos|macbook)|(?:windows|手机|macos)(?:上|里|的进程)|\b[a-z]:[\\/]|\b\d+\.\d+\.\d+\.\d+\b/i.test(target))
+  const target=withoutUrls(authText).replace(/(?:不要|排除|不含|忽略|无需|不在|不用)[^，。；\n]{0,30}(?:手机|windows|macos)/ig,'');
+  const externalHost=/另一台|其他电脑|远程桌面|\b[a-z]:[\\/]|\b\d+\.\d+\.\d+\.\d+\b/i;
+  const ordinaryDevice=/(?:在|到|操作|查看|连接|检查)(?:我的)?(?:手机|windows|macos|macbook)|(?:windows|手机|macos)(?:上|里|的进程)/i;
+  // A browser plan has an explicit current-host target and cannot operate the
+  // viewing device. A location/device reference is NOT an execution target
+  // merely because the viewer is using a phone. Only actual device/OS
+  // operations remain grounds for clarification. A negated device operation
+  // is a constraint, not an instruction to execute it.
+  const browserWithOwnerUrl=browser&&links(grounding).length>0;
+  let wrongDevice;
+  if(browserWithOwnerUrl){
+    const positive=target.split(/[，,。；;！？\n]/u).filter(clause=>!/^\s*(?:不是|并非|不需要|不用|不想|不要|别|无需|不必|禁止|不许|never\b|do not\b|not asking\b)/iu.test(clause)).join('；');
+    const deviceOperation=/(?:操作|连接|检查|控制|管理|诊断|读取|访问|修改|扫描)(?:我的|你的|其)?(?:手机|windows|macos|macbook|电脑)(?!布局|版式|视口|模式|页面)|(?:在|到)(?:我的|你的)?(?:手机|windows|macos|macbook|电脑)(?:上|里|端)?[^，。；\n]{0,24}(?:执行|运行|安装|卸载|查看进程|读取文件|修改设置|系统命令)|(?:手机|windows|macos|macbook)(?:的|上|里)?(?:进程|文件系统|文件夹|系统设置|硬件|权限|命令行)/iu;
+    wrongDevice=deviceOperation.test(positive);
+  }else wrongDevice=ordinaryDevice.test(target);
+  if(externalHost.test(target)||wrongDevice)
     return '请确认是否指当前连接的宿主，仅可操作当前已授权目标。';
   const original=browser?grounding:withoutUrls(grounding);
   const objective=browser&&typeof args.objective==='string'
