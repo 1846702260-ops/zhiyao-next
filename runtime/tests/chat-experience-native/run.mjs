@@ -27,6 +27,7 @@ const markerCount=(text,key)=>String(text).split(key).length-1;
 const samples=Number(process.env.ZY_PERF_SAMPLES??6);assert.ok(Number.isInteger(samples)&&samples<=(10)&&samples>=(process.env.ZY_PERF_INSTRUMENTED==='1'?1:5));
 const firstDelay=130,chunkDelay=30;
 const ownerDuringWorkers=process.env.ZY_PERF_B27_FOLLOWUP==='1';
+const nativeYield=ownerDuringWorkers&&process.env.ZY_B31_NATIVE_YIELD==='1';
 const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
 const browserBranch=process.env.ZY_B30_INDEPENDENT_BROWSER==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
@@ -200,6 +201,7 @@ const mock=createServer(async(req,res)=>{
  // Same delay for both simple Chat and Work; longer workers intentionally
  // expose parallelism and leave actual time for a natural short acknowledgement.
  await sleep(idleCancel&&plan.kind==='compaction'?2500:plan.kind.startsWith('worker-')?firstDelay+120:firstDelay);
+ if(nativeYield&&plan.kind==='ack')await sleep(3500);
  if(holdWorkers&&plan.kind==='worker-result')await Promise.race([workerGate.promise,sleep(20000)]);
  rec.firstSseAt=clock();
  if(openAI){
@@ -688,7 +690,11 @@ try{
  const acceptReceived=parallel.frames.filter(f=>accepts.some(e=>e.seq===f.event.seq));
  if(ownerDuringWorkers){
   const physicalChat=requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='ack');
-  check('B30 native Work admission is durable and foreground naturally reports the fully settled batch before yielding',durableAck&&physicalChat.length===1&&physicalChat[0].batchOutcomeHint&&initialEnd.event.data.reason.kind==='completed',{nativeAdmissions:admissions.length,naturalModelAck:physicalChat.length});
+  if(nativeYield){
+    const yieldEvent=ev.find(e=>e.type==='plugin:dsh-go-bridge/foreground-yield'&&e.data?.turn===initialEnd.event.data.turn);
+    const intents=ev.filter(e=>e.type==='plugin:dsh-go-bridge/owner-intent'&&e.data?.phase==='accepted');
+    check('native runtime actually releases foreground at settled batch boundary without invoking a delayed acknowledgement model; two exact native intents and admissions',durableAck&&physicalChat.length===0&&yieldEvent?.data?.accepted===2&&yieldEvent.data.unknown===0&&yieldEvent.data.rejected===0&&yieldEvent.seq<initialEnd.event.seq&&intents.length===2&&intents.every(i=>rows.some(r=>r.taskId===i.data.resultId&&r.requestId===i.data.requestId))&&initialEnd.event.data.reason.kind==='completed',{nativeAdmissions:admissions.length,physicalAcknowledgementRequests:physicalChat.length,yieldSeq:yieldEvent?.seq,acceptedIntents:intents.length});
+  }else check('B30 native Work admission is durable and foreground naturally reports the fully settled batch before yielding',durableAck&&physicalChat.length===1&&physicalChat[0].batchOutcomeHint&&initialEnd.event.data.reason.kind==='completed',{nativeAdmissions:admissions.length,naturalModelAck:physicalChat.length});
  }
  evidence.parallel={during,initialEndMs:ms(initialEnd.t-req.t),ackVisibleMs:ms((ackFrame?.t??ack?.deltas[0]?.at)-req.t),taskAcceptVisibleMs:acceptReceived.map(x=>ms(x.t-req.t)),firstWorkerProviderMs:ms(Math.min(a[0].requestAt,b[0].requestAt)-req.t),overlapMs:ms(overlap),workerFirstProviderGapMs:ms(Math.abs(a[0].requestAt-b[0].requestAt)),allResultVisibleMs:ms(Math.max(...reportAttempts.flatMap(r=>r.deltas.map(d=>d.at)))-req.t),workTasks:rows.length,physicalWorkRequests:w.length,reviewPhysicalRequests:requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='review').length};
  if(ownerDuringWorkers){

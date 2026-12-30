@@ -651,7 +651,7 @@ export function createControl(getRoutes, controlOptions = {}) {
         const ownerScope=createHash('sha256').update(ownerDelegationScope(origin,args)).digest('hex');
         const refs=[{kind:'owner-work-scope',id:ownerScope}];
         if(payload.browserRevision!==undefined&&payload.browserRevision!==null)
-          for(const url of payload.planUrls??[])refs.push({kind:'url',url,source:'owner-confirmed-proposal'});
+          for(const url of payload.planUrls??[])refs.push(url.startsWith('https://')?{kind:'url',url,source:'owner-confirmed-proposal'}:{kind:'browser-target-digest',id:createHash('sha256').update(url).digest('hex')});
         const v=await authority.authorize('work.'+kind,{payload,targetRefs:refs,
           targetVersion:payload.browserRevision??null,ownerIntent:priorIntent?claimedOrigin.text:
             (claimedOrigin.text.includes(sourceObjective)?sourceObjective:claimedOrigin.text),
