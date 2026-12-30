@@ -330,7 +330,8 @@ class MuseTask {
     );
   }
 
-  bool get isTerminal => status == MuseTaskStatus.completed || status == MuseTaskStatus.failed;
+  bool get isTerminal => !(isNativeWorkflow && outcome == 'unavailable') &&
+      (status == MuseTaskStatus.completed || status == MuseTaskStatus.failed);
 }
 
 final _requestId = RegExp(r'^[A-Za-z0-9_-]{8,128}$');
@@ -738,7 +739,24 @@ Future<MuseTask?> latestMuseTask(DshClient client, String chat, {String? scope})
 }
 
 /// Find tasks for a Chat session after the app reopens.
-Future<List<MuseTask>> listMuseTasks(
+class MuseTaskSnapshot {
+  const MuseTaskSnapshot(this.tasks,this.nativeWorkflowCoverage,{this.nativeWorkflowObserved=false});
+  final List<MuseTask> tasks;
+  /// Null is an older host, not a verified empty workflow index.
+  final String? nativeWorkflowCoverage;
+  final bool nativeWorkflowObserved;
+  static String? coverage(Map data) {
+    if (!data.containsKey('nativeWorkflowCoverage')) return null;
+    final value=data['nativeWorkflowCoverage'];
+    return const {'complete','bounded','unknown'}.contains(value) ? value as String : 'unknown';
+  }
+}
+
+Future<List<MuseTask>> listMuseTasks(DshClient client, {
+  required String chatSessionId,String? scope,int limit=20,
+}) async => (await listMuseTaskSnapshot(client,chatSessionId:chatSessionId,scope:scope,limit:limit)).tasks;
+
+Future<MuseTaskSnapshot> listMuseTaskSnapshot(
   DshClient client, {
   required String chatSessionId,
   String? scope,
@@ -762,13 +780,16 @@ Future<List<MuseTask>> listMuseTasks(
     }
     tasks.add(task);
   }
-  return tasks;
+  return MuseTaskSnapshot(tasks,MuseTaskSnapshot.coverage(data),nativeWorkflowObserved:
+      data['nativeWorkflowRuns'] is List && (data['nativeWorkflowRuns'] as List).isNotEmpty);
 }
 
 /// Owner's aggregate activity index. Unlike [listMuseTasks], this is not
 /// scoped to one Chat nor to a local drawer/workspace. Only the authenticated
 /// Host supplies records; missing/invalid responses never become an empty list.
-Future<List<MuseTask>> listOwnerMuseTasks(DshClient client) async {
+Future<List<MuseTask>> listOwnerMuseTasks(DshClient client) async => (await listOwnerMuseTaskSnapshot(client)).tasks;
+
+Future<MuseTaskSnapshot> listOwnerMuseTaskSnapshot(DshClient client) async {
   final response = await _connection(client).getBounded(
     '/dsh-go/v1/muse/tasks',
     query: {'limit': '50'},
@@ -782,13 +803,15 @@ Future<List<MuseTask>> listOwnerMuseTasks(DshClient client) async {
     throw const FormatException('bad owner task index');
   }
   final seen = <String>{};
-  return [
+  final tasks = [
     for (final item in data['tasks'] as List)
       if (item is Map)
         decodeMuseTask(Map<String, dynamic>.from(item))
       else
         throw const FormatException('invalid owner task'),
   ].where((task) => seen.add(task.taskId)).toList(growable: false);
+  return MuseTaskSnapshot(tasks,MuseTaskSnapshot.coverage(data),nativeWorkflowObserved:
+      data['nativeWorkflowRuns'] is List && (data['nativeWorkflowRuns'] as List).isNotEmpty);
 }
 
 /// Build the idempotency key for one confirmed Chat work offer. The caller

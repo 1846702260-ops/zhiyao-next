@@ -279,6 +279,8 @@ class HubActivityTab extends HubHostTab {
 
 class _ActivityState extends HubHostState<HubActivityTab> {
   HubRead<List<MuseTask>>? tasks;
+  String? workflowCoverage;
+  bool get workflowUncertain=>workflowCoverage=='unknown'||workflowCoverage=='bounded';
   HubRead<List<SessionSummary>>? sessions;
   bool busy = false;
   int filter = 0;
@@ -307,7 +309,7 @@ class _ActivityState extends HubHostState<HubActivityTab> {
     if (busy || !hostCurrent()) return;
     setState(() => busy = true);
     final g = generation;
-    final t = HubRead.capture(api.tasks);
+    final t = HubRead.capture(api.taskSnapshot);
     final s = HubRead.capture(api.sessions);
     final results = (await t, await s);
     if (!mounted) return;
@@ -317,9 +319,20 @@ class _ActivityState extends HubHostState<HubActivityTab> {
       // connection is actually current. Never leave stale rows to imply live.
       if (!hostCurrent() || generation == null || (g != null && !identical(g, generation))) {
         tasks = const HubRead(null, failed: true);
+        if(workflowCoverage!=null) workflowCoverage='unknown';
         sessions = const HubRead(null, failed: true);
       } else {
-        tasks = results.$1.failed ? HubRead(tasks?.value, failed: true) : results.$1;
+        if(results.$1.failed) {
+          // Retain ordinary old rows with the existing failure notice, but
+          // don't present stale native workflow states as current activity.
+          tasks=HubRead(tasks?.value?.where((t)=>!t.isNativeWorkflow).toList(),failed:true);
+          if(workflowCoverage!=null)workflowCoverage='unknown';
+        } else {
+          final snapshot=results.$1.value;
+          tasks=HubRead(snapshot?.tasks);
+          workflowCoverage=snapshot?.nativeWorkflowCoverage ??
+              (snapshot?.tasks.any((t)=>t.isNativeWorkflow)==true ? 'unknown' : null);
+        }
         sessions = results.$2.failed ? HubRead(sessions?.value, failed: true) : results.$2;
       }
     });
@@ -372,6 +385,7 @@ class _ActivityState extends HubHostState<HubActivityTab> {
               error: true,
               retry: refresh,
             ),
+          if (workflowUncertain) HubMessage(ht('原生子任务索引覆盖待核实，以下仅为已读取记录。','Native workflow coverage unverified; showing retrieved records only.')),
           if (sessions?.failed == true)
             HubMessage(
               ht('会话目录读取失败。索引记录仍可查看，关联会话暂未核实。', 'Session directory unavailable. Task links are not verified.'),
@@ -409,7 +423,7 @@ class _ActivityState extends HubHostState<HubActivityTab> {
               style: Theme.of(context).textTheme.labelMedium,
             ),
           ),
-          if (filtered.isEmpty && tasks?.failed != true && sessions?.failed != true)
+          if (!workflowUncertain && filtered.isEmpty && tasks?.failed != true && sessions?.failed != true)
             HubMessage(ht('暂无符合此筛选的活动。', 'No matching activity.'), icon: Icons.history),
           for (final row in filtered.take(show))
             Card(

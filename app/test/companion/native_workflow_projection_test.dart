@@ -104,6 +104,10 @@ void main() {
     expect(t.summary, isNull);
     final unknown = decodeMuseTask({...dto(status: 'failed'), 'outcome': 'unavailable'});
     expect(hubTaskStatus(unknown), anyOf('状态未核实', 'Status unverified'));
+    expect(unknown.isTerminal, isFalse);
+    expect(MuseTaskSnapshot.coverage({}), isNull);
+    expect(MuseTaskSnapshot.coverage({'nativeWorkflowCoverage': 'bounded'}), 'bounded');
+    expect(MuseTaskSnapshot.coverage({'nativeWorkflowCoverage': 'invented'}), 'unknown');
     expect(
       () => decodeMuseTask({
         ...dto(),
@@ -155,6 +159,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(normal, 0);
     expect(selected?.taskId, t.taskId);
+  });
+  testWidgets('missing workflow coverage does not claim no jobs or stale running', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MuseNativeActivityPill(
+            intents: const [],
+            tasks: const [],
+            current: true,
+            workflowCoverage: 'unknown',
+            onWork: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Sub-agents unverified'), findsOneWidget);
+    expect(find.textContaining('Work 1'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('muse-native-intent-status')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('native index coverage is unverified'), findsOneWidget);
   });
   for (final size in [320.0, 390.0, 430.0]) {
     for (final b in Brightness.values) {

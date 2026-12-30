@@ -150,6 +150,7 @@ class PetHubHost {
 
   Future<List<SessionSummary>> sessions() => client.listSessions();
   Future<List<MuseTask>> tasks() => listOwnerMuseTasks(client);
+  Future<MuseTaskSnapshot> taskSnapshot()=>listOwnerMuseTaskSnapshot(client);
 
   Future<List<HubMap>> growthRuns() async {
     final data = await read('/dsh-go/v1/zy/schedule/runs', query: {'limit': '20'});

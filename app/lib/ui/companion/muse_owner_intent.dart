@@ -166,17 +166,20 @@ class MuseNativeActivityPill extends StatelessWidget {
     required this.current,
     required this.onWork,
     this.onNativeTask,
+    this.workflowCoverage,
   });
   final List<MuseOwnerIntent> intents;
   final List<MuseTask> tasks;
   final bool current;
   final ValueChanged<String> onWork;
   final ValueChanged<MuseTask>? onNativeTask;
+  final String? workflowCoverage;
+  bool get workflowUncertain => workflowCoverage=='bounded'||workflowCoverage=='unknown';
 
   bool _pending(MuseOwnerIntent i, DateTime now) =>
       i.phase == MuseIntentPhase.proposed && (i.expiresAt == null || i.expiresAt!.isAfter(now));
-  bool _running(MuseTask t) => !t.isTerminal && t.nativeRunning == true;
-  bool get hasActivity => intents.any((i) => i.unresolved) || tasks.any((t) => !t.isTerminal || t.isNativeWorkflow);
+  bool _running(MuseTask t) => !t.isTerminal && t.nativeRunning == true && t.outcome!='unavailable';
+  bool get hasActivity => workflowUncertain || intents.any((i) => i.unresolved) || tasks.any((t) => !t.isTerminal || t.isNativeWorkflow);
 
   String _phase(MuseOwnerIntent i, bool zh, DateTime now) => switch (i.phase) {
     MuseIntentPhase.proposed => _pending(i, now) ? (zh ? '待确认' : 'Confirm') : (zh ? '确认已过期，待核实' : 'Expired, recheck'),
@@ -231,7 +234,8 @@ class MuseNativeActivityPill extends StatelessWidget {
             if (unclear > 0) zh ? '未核实 $unclear' : 'Unknown $unclear',
             if (pending + running + unclear == 0 && submitted > 0) zh ? '受理状态' : 'Admission',
             if (nativeCount > 0 && running == 0) zh ? '子任务 $nativeCount' : 'Sub-agents $nativeCount',
-            if (pending + running + unclear + submitted + nativeCount == 0) zh ? '查看后台' : 'Work status',
+            if (workflowUncertain) zh?'子任务待核实':'Sub-agents unverified',
+            if (!workflowUncertain && pending + running + unclear + submitted + nativeCount == 0) zh ? '查看后台' : 'Work status',
           ].join(' · ');
     final colors = Theme.of(context).colorScheme;
     return Material(
@@ -257,6 +261,7 @@ class MuseNativeActivityPill extends StatelessWidget {
                   const SizedBox(height: 8),
                   if (!current)
                     Text(zh ? '以下为上次宿主状态，当前待核实。' : 'Last observed host state; current status is unverified.'),
+                  if (workflowUncertain) Text(zh?'仅显示本次实际获取的子任务；原生任务索引尚未完整核实。':'Only retrieved child tasks are shown; native index coverage is unverified.'),
                   if (pending > 0)
                     Text(
                       zh ? '请在原对话按自然语言确认具体事项；原生权限审批仍须单独处理。' : 'Confirm the specific action naturally in the original chat; native permission approvals remain separate.',
