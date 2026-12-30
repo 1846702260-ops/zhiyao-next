@@ -60,12 +60,35 @@ function dispatchIdentity(origin, kind, payload, selection) {
 // Python vs Rust, etc.) can ground separately delegated work even when the
 // objective is a natural paraphrase rather than a verbatim clause. Identity
 // is not authority: permissions still undergo workIntent/validatePlan.
+// Use the authenticated owner's actual separated clauses, not a model's
+// paraphrase or a guessed task title. Preserve URL query punctuation.
+function ownerClauses(text){
+  text=String(text??'');const spans=links(text).map(u=>{const start=text.indexOf(u);return [start,start+u.length];});
+  const parts=[];let start=0;
+  for(const m of text.matchAll(/[。；;！？\n]/gu)){
+    if(spans.some(([a,b])=>m.index>=a&&m.index<b))continue;
+    const part=text.slice(start,m.index).trim();if(part)parts.push(part);start=m.index+1;
+  }
+  const rest=text.slice(start).trim();if(rest)parts.push(rest);return parts;
+}
+const uniqueOwnerClause=(clauses,quote)=>{const q=typeof quote==='string'?quote.trim():'';if(!q)return null;const matches=clauses.filter(c=>c.includes(q));return matches.length===1?matches[0]:null;};
+// Existing explicit browser-use safety signal; not a general complexity or
+// dispatch classifier. A genuine browser plan remains required for this goal.
+const liveView=/(?:使用|用|通过|在|启动|打开)(?:真实|可视化|受控)?浏览器(?:中|里)?(?:打开|访问|查看|浏览|登录|操作|展示)|(?:展示|给我看|让我看)(?:一下)?(?:实时|真实)?浏览器画面|(?:open|visit|navigate).{0,64}in (?:a |the )?(?:live )?browser/iu;
+const browserRequested=text=>String(text??'').split(/[，。；,;\n]/u).some(part=>
+  !/(?:不用|不要|不必|禁止|无需|别)(?:再)?(?:使用|用|打开)?浏览器/u.test(part)&&liveView.test(part));
 export function ownerDelegationScope(origin,args){
   const owner=String(origin.authText||origin.text||'');
   const obj=String(args.objective??'').trim(),cite=String(args.ownerObjective??'').trim();
   const explicit=cite&&owner.includes(cite)?cite:null;
   const text=explicit||obj;
   const normalize=s=>s.normalize('NFKC').toLowerCase();
+  if(Array.isArray(args.steps)&&args.steps.some(step=>step?.proof==='browser')){
+    const clauses=ownerClauses(owner),goals=clauses.filter(browserRequested);
+    const exactClause=uniqueOwnerClause(goals,explicit);
+    const browserClause=exactClause??(goals.length===1?goals[0]:null);
+    if(browserClause)return 'owner-browser-clause:'+normalize(browserClause.replace(/\s+/g,' '));
+  }
   const anchors=[...new Set(normalize(owner).match(/[a-z0-9][a-z0-9._-]{1,79}/g)??[])]
     .filter(t=>normalize(text).includes(t)&&!['and','the','http','https','www','please','for','with','txt','com','org'].includes(t))
     .sort();
@@ -583,6 +606,14 @@ export function createControl(getRoutes, controlOptions = {}) {
       // When the model already supplied an exact owner objective in this very message,
       // reuse that verified text (all downstream private/target scope checks still apply).
       // Otherwise return an actionable validation error, never guess a new authority.
+      if(dispatchAction&&args.action==='standard-work'&&args.steps?.some?.(s=>s?.proof==='browser')&&
+        typeof args.ownerObjective==='string'&&!String(origin.authText||origin.text).includes(args.ownerObjective.trim())){
+        // A verbatim presentation quote is only a locator: use it to find
+        // one actual owner clause explicitly requesting browser interaction.
+        // It does not grant destination/operations or override later gates.
+        const located=uniqueOwnerClause(ownerClauses(origin.text),args.browserPresentationQuote);
+        if(located&&browserRequested(located))args={...args,ownerObjective:located};
+      }
       if(dispatchAction&&args.purpose!==undefined&&!purpose(origin,args)&&
         typeof args.ownerObjective==='string'&&args.ownerObjective.trim()&&origin.text.includes(args.ownerObjective.trim()))
         args={...args,purpose:args.ownerObjective.trim()};
@@ -591,6 +622,7 @@ export function createControl(getRoutes, controlOptions = {}) {
       const previousAttempt=attempts?.get(key);
       const fingerprint=dispatchAction?JSON.stringify(canonicalJson(args)):null;
       if(previousAttempt?.state==='unknown')return JSON.stringify({...previousAttempt.result,ok:false,kind:'admission_unconfirmed',message:'同一目标上次受理未确认；请用 status 核对原任务，不要再提交。'});
+      if(previousAttempt?.state==='rejected'&&previousAttempt.result.taskId)return JSON.stringify({...previousAttempt.result,ok:false,canRepair:false,duplicate:true,message:'同一目标已明确未受理；请告知主人原因，不重新提交或消耗预算。'});
       if(previousAttempt?.state==='repair'&&(previousAttempt.count>=2||previousAttempt.fingerprint===fingerprint))
         return JSON.stringify({...previousAttempt.result,ok:false,canRepair:previousAttempt.count<2,
           message:previousAttempt.count>=2?'同一目标一次修正后仍未受理；请准确告知主人实际原因，不重复派发。':'同一参数尚未受理，请依据返回的具体字段修正一次，不要原样重试。'});
@@ -720,20 +752,16 @@ export function createControl(getRoutes, controlOptions = {}) {
           const usingBrowser=Array.isArray(args.steps)&&args.steps.some(s=>s?.proof==='browser');
           // A delegated live browser interaction needs a viewer-capable route.
           // Do not treat mentions in ordinary coding/discussion tasks as an interaction.
-          const liveView=/(?:使用|用|通过|在|启动|打开)(?:真实|可视化|受控)?浏览器(?:中|里)?(?:打开|访问|查看|浏览|登录|操作|展示)|(?:展示|给我看|让我看)(?:一下)?(?:实时|真实)?浏览器画面|(?:open|visit|navigate).{0,64}in (?:a |the )?(?:live )?browser/iu;
-          const requested=text=>String(text??'').split(/[，。；,;\n]/u).some(part=>
-            !/(?:不用|不要|不必|禁止|无需|别)(?:再)?(?:使用|用|打开)?浏览器/u.test(part) && liveView.test(part));
-          // Independent, explicitly separated owner tasks must not inherit another
-          // worker's browser requirement. Match the selected objective exactly
-          // inside a separate owner clause, never infer separation from new text.
-          const ownerClauses=String(origin.text??'').split(/[。；;！？!?\n]/u).map(x=>x.trim()).filter(Boolean);
-          const exactClause=ownerClauses.find(x=>typeof args.objective==='string' && args.objective.trim() && x.includes(args.objective.trim()));
-          const separateNonBrowser=Boolean(exactClause && ownerClauses.length>1 &&
-            !requested(exactClause) && !links(exactClause).length &&
-            ownerClauses.some(x=>x!==exactClause && requested(x)) &&
-            /^(?:另(?:外|一项)?|同时|并(?:且|另外)?|独立|分别|再|请|把|查看|读取|整理|生成|创建|写|检查|计算|统计|分析)/u.test(exactClause));
-          const requiresBrowser=requested(args.objective)||requested(args.criteria)||
-            ((requested(origin.text)||origin.requiresBrowser)&&!separateNonBrowser);
+          // Exact owner citation is the authority, even when objective is
+          // a normal paraphrase. Separate owner clauses must not inherit a
+          // sibling's required browser capability.
+          const clauses=ownerClauses(origin.text);
+          const exactClause=uniqueOwnerClause(clauses,sourceObjective);
+          const separateNonBrowser=Boolean(exactClause&&clauses.length>1&&
+            !browserRequested(exactClause)&&!links(exactClause).length&&
+            clauses.some(x=>x!==exactClause&&browserRequested(x)));
+          const requiresBrowser=browserRequested(args.objective)||browserRequested(args.criteria)||
+            ((browserRequested(origin.text)||origin.requiresBrowser)&&!separateNonBrowser);
           if(usingBrowser||requiresBrowser)origin.requiresBrowser=true;
           if(requiresBrowser&&!usingBrowser)return JSON.stringify({ok:false,kind:'browser_plan_required',
             message:'尚未派活。实时浏览必须使用 standard-work 并提供 steps，每步 proof=browser。没有网址时先 search，选本轮 HTTPS 原文链接填入 url，目标保留主人原话。不可改用普通 Work。'});
@@ -747,7 +775,7 @@ export function createControl(getRoutes, controlOptions = {}) {
           if (denied) return denied;
           const planOrigin=selected
             ? {...origin, targetUrls:[...(Array.isArray(origin.targetUrls)?origin.targetUrls:[]),selected]}
-            : origin;
+            : separateNonBrowser?{...origin,targetUrls:[]}:origin;
           const {plan,error}=validatePlan(args,planOrigin,budget,routes.browser);
           if(error) return JSON.stringify({ok:false,kind:'invalid_plan',message:error});
           if(usingBrowser && plan && !routes.browser?.supports(plan.urls)){
@@ -833,7 +861,7 @@ export function createControl(getRoutes, controlOptions = {}) {
         // Strictly one in-turn correction of a pre-admission validation
         // failure. Completed/accepted identities remain native-idempotent.
         // Unknown is never repaired as if it were a rejection.
-        if(outcome.state==='repair'||outcome.state==='unknown')attempts.set(key,{
+        if(outcome.state==='repair'||outcome.state==='unknown'||outcome.state==='rejected'&&outcome.result.taskId)attempts.set(key,{
           state:outcome.state,result:outcome.result,count:(previousAttempt?.count??0)+1,fingerprint});
         else attempts.delete(key);
       }

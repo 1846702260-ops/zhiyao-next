@@ -848,7 +848,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const wrapped = error instanceof MuseTaskError ? error : controllerFailure('prompt', error);
       await index.mutate((doc) => {
         const row = doc.tasks.find((task) => task.taskId === entry.taskId);
-        if (row) { row.phase = (entry.standardWork||entry.research)&&nativeSubmitPossible?'unknown':'submit_failed'; row.lastError = wrapped.message; if(row.research||row.standardWork)row.lastErrorCode=browserOpening?'browser_unavailable':wrapped.code; row.updatedAtMs = now(); bumpStateSeq(row); }
+        if (row) { row.phase = (entry.standardWork||entry.research)&&nativeSubmitPossible?'unknown':'submit_failed'; row.lastError = wrapped.message; if(row.research||row.standardWork){row.lastErrorCode=browserOpening?'browser_unavailable':wrapped.code;row.lastStatus='failed';row.lastOutcome=row.phase==='unknown'?'admission_unconfirmed':'submit_failed';} row.updatedAtMs = now(); bumpStateSeq(row); }
       });
       throw wrapped;
     }
@@ -894,6 +894,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if(!same&&!browserTerminal.has(browser.state)){
       browser={...browser,state:'failed',actionLabel:'浏览器会话已结束，历史记录保留'};
     }
+    if(browser.state==='failed'&&['unknown','submit_failed'].includes(row.phase))
+      browser={...browser,actionLabel:'浏览器未成功启动'};
     if(!same)browser={...browser,previewAvailable:false,shareUrl:null,shareableUrl:null,
       ...(browser.presentation?{presentation:{...browser.presentation,viewers:0,retainUntil:null,
         currentFrameAt:null,frameAcked:false}}:{})};
@@ -1055,7 +1057,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         row.phase='submitted';row.anchorSeq=exact.seq;row.nativePromptDurable=true;
         row.acceptedAtMs=Number.isFinite(exact.time)?Math.max(row.createdAtMs,exact.time):now();
         row.lastError=null;row.lastErrorCode=null;
-      }else {row.phase='unknown';row.lastErrorCode='admission_unconfirmed';}
+      }else {row.phase='unknown';row.lastErrorCode='admission_unconfirmed';row.lastStatus='failed';row.lastOutcome='admission_unconfirmed';}
       row.updatedAtMs=now();bumpStateSeq(row);
       Object.assign(entry,row);
     });

@@ -28,11 +28,12 @@ const samples=Number(process.env.ZY_PERF_SAMPLES??6);assert.ok(Number.isInteger(
 const firstDelay=130,chunkDelay=30;
 const ownerDuringWorkers=process.env.ZY_PERF_B27_FOLLOWUP==='1';
 const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
+const browserBranch=process.env.ZY_B30_INDEPENDENT_BROWSER==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
 const effortOnly=process.env.ZY_B29_EFFORT_FIXTURE==='1';
 const customEffort=effortOnly&&process.env.ZY_B29_CUSTOM_EFFORT==='1';
 const workerGate=Promise.withResolvers();
-let holdWorkers=ownerDuringWorkers||mixedOnly||slotPressure;
+let holdWorkers=ownerDuringWorkers||mixedOnly||browserBranch||slotPressure;
 const prefix=resolve(process.env.DSH_PREFIX??'');
 assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
 const root=await mkdtemp(join(tmpdir(),'zy-chat-experience-native-')), home=join(root,'home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
@@ -59,6 +60,12 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,ms=40000){const end=Date.now()+ms;while(Date.now()<end){const r=await fn();if(r)return r;await sleep(100);}throw Error('timeout '+label);}
 const textOf=v=>typeof v==='string'?v:Array.isArray(v)?v.map(textOf).join('\n'):v&&typeof v==='object'?(v.type==='text'&&typeof v.text==='string'?v.text:textOf(v.content)):'';
 const patch=join(root,'overlay.yml');
+let browserFixture,browserOrigin;
+if(browserBranch){
+ browserFixture=createServer((req,res)=>res.end('<html><title>合成公开活动目录</title><p>读书会</p></html>'));
+ await new Promise(r=>browserFixture.listen(0,'127.0.0.1',r));browserOrigin='http://127.0.0.1:'+browserFixture.address().port+'/';
+}
+
 async function selectBridge(bridgeDir){
  const patchText=await readFile(join(bridgeDir,'cordis.patch.yml'),'utf8');
  let shared=patchText.split('    # --- shared rows ---\n')[1];
@@ -66,6 +73,11 @@ async function selectBridge(bridgeDir){
  const {controlOverlay}=await import(pathToFileURL(join(bridgeDir,'lib/companion/control-overlay.js')));
  shared=controlOverlay(shared,bridgeDir)+'\n    - id: owner-test-budget\n      name: '+plugin+'\n';
  if(forgetPressure)shared+='\n    - id: test-compaction-forget-witness\n      name: '+join(here,'forget-witness-fixture.mjs')+'\n';
+ if(browserBranch){
+  const browser=resolve(here,'../../browser/plugin.mjs');
+  shared+='\n    - id: test-native-failed-browser\n      name: '+browser+'\n      config: '+JSON.stringify({root:join(root,'browser-profiles'),allowedOrigins:[browserOrigin.slice(0,-1)],fixture:browserOrigin.slice(0,-1),ownerId:'qa-owner',hostId:'qa-host',profileId:'qa-browser',chrome:join(root,'missing-chromium'),xserver:'/usr/bin/Xtigervnc'})+'\n';
+ }
+
  await writeFile(patch,'- id: llm-deepseek\n  config:\n    retryPolicy:\n      mode: normal\n      maxRetries: 1\n      retryableCodes: [SERVER]\n      backoff: {initialDelayMs: 20, maxDelayMs: 20, jitterRatio: 0}\n- insert:\n    - id: dsh-go-bridge\n      name: '+join(bridgeDir,'lib/index.js')+'\n      config:\n        appExecHosts: true\n'+shared);
 }
 await selectBridge(migrating?oldBridge:bridge);
@@ -133,6 +145,17 @@ function decide(body){
   if(!two)return {kind:'pressure-tool-2',calls:[{name:'read',input:{file_path:betaFile}}],id,role:'chat'};
   if(!wire.includes('主Chat目前已经历'))return {kind:'pressure-missing',text:'未获得当前执行压力提示',id,role:'chat'};
   return {kind:'pressure-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectiveA,criteria:'给出 alpha 整理结果'}}],id,role:'chat'};
+ }
+ if(browserBranch&&isChat&&id==='PERF_PAIR_BROWSER_INDEPENDENT'){
+   if(!results.length)return {kind:'observed-browser-plus-local',calls:[
+     {name:'zy_read',input:{action:'standard-work',operation:'workspace',steps:[{goal:'查看活动目录',expect:'真实浏览器读取',proof:'browser',url:browserOrigin}],
+        browserMode:'auto',browserPresentation:'show',browserPresentationQuote:'用受控浏览器查看这个活动目录并让我看真实画面',
+        ownerObjective:'用受控浏览器打开 '+browserOrigin+' 查看活动目录并展示真实浏览器画面',
+        objective:'用受控浏览器打开 '+browserOrigin+' 查看活动目录并展示真实画面',criteria:'实际浏览器画面与目录内容'}},
+     {name:'zy_read',input:{action:'standard-work',operation:'workspace',ownerObjective:objectiveA,objective:'整理 alpha 的报告内容',criteria:'提供实际文件读取证据'}}],id,role:'chat'};
+   const a=results.map(r=>textOf(r.content));
+   const exact=a.some(t=>t.includes('"status":"rejected"')&&t.includes('browser_unavailable'))&&a.some(t=>t.includes('"status":"accepted"'));
+   return {kind:'browser-local-report',text:exact?'浏览器没有受理，另一项报告已实际安排。':'不能确认这两项的实际状态。',id,role:'chat'};
  }
  if(mixedOnly&&isChat&&id?.startsWith('PERF_PAIR_MIXED')){
   const call=(objective,extra={})=>({name:'zy_read',input:{action:'standard-work',operation:'workspace',ownerObjective:objective,objective,criteria:'读取并核对实际报告内容',...extra}});
@@ -295,7 +318,24 @@ async function simple(obs,id,phase,kind){
 }
 try{
  const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
- if(mixedOnly){
+ if(browserBranch){
+   const obs=await openFollow(await create('dsh-go-companion'));
+   const q=await sendPrompt(obs,'PERF_PAIR_BROWSER_INDEPENDENT 这次用当前合成页面 '+browserOrigin+'。请把两件独立的事情交给后台Work：用受控浏览器查看这个活动目录并让我看真实画面；另外整理 alpha 报告。我还想继续聊天，先确认受理。');
+   await waitFor(()=>obs.frames.find(f=>f.event.type==='tool/call'&&f.event.data?.name==='zy_read'),'actual browser/local dispatch');
+   const next=await sendPrompt(obs,'PERF_PAIR_DURING_WORK 现在回答一个简单的问候，不要打断或取消刚才两个任务。');
+   const end=await waitFor(()=>actualEnd(obs,q.t),'real initial native turn');
+   const es=await events(obs.sessionId),rows=(await readIndex()).filter(r=>r.chat.sessionId===obs.sessionId);
+   const browser=rows.find(r=>r.browser),work=rows.find(r=>!r.browser);
+   const natural=es.filter(e=>e.type==='assistant/message'&&e.data.turn===end.event.data.turn).map(e=>textOf(e.data.message.content)).join(' ');
+   check('observed V4.1 paraphrased objective and exact sibling citation admitted independently',rows.length===2&&browser?.phase==='submit_failed'&&work?.phase==='submitted'&&browser.lastErrorCode==='browser_unavailable'&&browser.browser.state==='failed'&&work.goal.includes('本次唯一执行目标：'+objectiveA)&&!browser.acceptedAtMs);
+   check('actual model sees exact mixed results and naturally reports both branches',natural.includes('浏览器没有受理，另一项报告已实际安排。')&&requests.some(r=>r.kind==='browser-local-report'&&r.batchOutcomeHint&&r.queuedOwnerHint));
+   const nextStart=await waitFor(()=>obs.frames.find(f=>f.event.type==='turn/start'&&f.event.data.turn!==end.event.data.turn&&f.t>=q.t),'next real owner turn');
+   await waitFor(()=>actualEnd(obs,next.t,nextStart.event.data.turn),'owner reply with independent native Work');
+   check('new owner native turn while successful sibling still live, no cancellation or duplicate',next.acceptedAt<end.t&&(await readIndex()).filter(r=>r.chat.sessionId===obs.sessionId).length===2&&(await readIndex()).find(r=>r.taskId===work.taskId).review!=='delivered');
+   holdWorkers=false;workerGate.resolve();
+   const delivered=await waitFor(async()=>{const r=(await readIndex()).find(r=>r.taskId===work.taskId);return r?.review==='delivered'?r:null;},'actual sibling natural result',30000);
+   check('real local Work read and original Chat natural result, failed browser not reviewed',JSON.stringify(await events(delivered.work.sessionId)).includes('PERF_ALPHA_CONTENT')&&delivered.reviewMode==='model'&&!(await readIndex()).find(r=>r.taskId===browser.taskId).review);
+ }else if(mixedOnly){
    const scenario=async(id,expected,acceptedCount,nextOwner=false)=>{
     const obs=await openFollow(await create('dsh-go-companion'));
     const q=await sendPrompt(obs,id+' 请独立整理 alpha 报告；另独立整理 beta 报告。做的时候我想继续与你聊天。');
@@ -663,4 +703,4 @@ try{
  }
  evidence.success=true;
 }catch(e){evidence.success=false;evidence.error=String(e.message).slice(0,300);if(effortOnly&&customEffort)evidence.localAdapterDiagnostics=hostLog.split('\n').filter(x=>/pi-ai|synthetic-effort|model-unavailable|invalid.*model|reasoningEfforts/i.test(x)).map(x=>x.replace(/token=[A-Za-z0-9_-]+/g,'token=[redacted]').slice(0,250)).slice(-10);console.error('FAIL',evidence.error);process.exitCode=1;}
-finally{evidence.finishedAt=new Date().toISOString();evidence.syntheticModelRequestCount=requests.length;evidence.providerRequests=requests.map(r=>({kind:r.kind,role:r.role,id:r.id,model:r.model,thinkingType:r.thinkingType,reasoningEffort:r.reasoningEffort,wireHasEffort:r.wireHasEffort,wireProtocol:r.wireProtocol,reasoningBudget:r.reasoningBudget,totalJsonBytes:r.totalJsonBytes,systemBytes:r.systemBytes,toolsBytes:r.toolsBytes,messagesBytes:r.promptBytes,toolsCount:r.toolsCount,ruleCounts:r.ruleCounts,firstTextMs:r.firstTextAt===undefined?null:ms(r.firstTextAt-r.requestAt),totalMs:r.endAt===undefined?null:ms(r.endAt-r.requestAt)}));for(const ws of follows)ws.terminate();await stop().catch(()=>{});mock.closeAllConnections();await new Promise(r=>mock.close(r));const out=process.env.ZY_PERF_EVIDENCE;if(out)await writeFile(out,JSON.stringify(evidence,null,2));console.log(JSON.stringify(evidence,null,2));await rm(root,{recursive:true,force:true});}
+finally{evidence.finishedAt=new Date().toISOString();evidence.syntheticModelRequestCount=requests.length;evidence.providerRequests=requests.map(r=>({kind:r.kind,role:r.role,id:r.id,model:r.model,thinkingType:r.thinkingType,reasoningEffort:r.reasoningEffort,wireHasEffort:r.wireHasEffort,wireProtocol:r.wireProtocol,reasoningBudget:r.reasoningBudget,totalJsonBytes:r.totalJsonBytes,systemBytes:r.systemBytes,toolsBytes:r.toolsBytes,messagesBytes:r.promptBytes,toolsCount:r.toolsCount,ruleCounts:r.ruleCounts,firstTextMs:r.firstTextAt===undefined?null:ms(r.firstTextAt-r.requestAt),totalMs:r.endAt===undefined?null:ms(r.endAt-r.requestAt)}));for(const ws of follows)ws.terminate();await stop().catch(()=>{});mock.closeAllConnections();await new Promise(r=>mock.close(r));if(browserFixture){browserFixture.closeAllConnections();await new Promise(r=>browserFixture.close(r));}const out=process.env.ZY_PERF_EVIDENCE;if(out)await writeFile(out,JSON.stringify(evidence,null,2));console.log(JSON.stringify(evidence,null,2));await rm(root,{recursive:true,force:true});}
