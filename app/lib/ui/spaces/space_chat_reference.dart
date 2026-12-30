@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../state/hosts_state.dart';
 import 'space_api.dart';
 import 'spaces_page.dart';
+import 'rich_space_page.dart';
 
 class SpaceChatReferences {
   const SpaceChatReferences(this.text, this.ids);
@@ -92,7 +93,13 @@ class _SpaceChatCardState extends ConsumerState<SpaceChatCard> {
               verifying
                   ? spText(context, '正在向宿主确认', 'Verifying with Host')
                   : confirmed
-                  ? spText(context, '已确认 · 数据版本 ${space.dataRevision}', 'Verified · Data rev ${space.dataRevision}')
+                  ? space.app != null
+                        ? spText(context, '小应用 · 已确认', 'Mini app · Verified')
+                        : spText(
+                            context,
+                            '已确认 · 数据版本 ${space.dataRevision}',
+                            'Verified · Data rev ${space.dataRevision}',
+                          )
                   : spaceError(context, snap.error ?? const SpaceException('unknown')),
             ),
             trailing: confirmed
@@ -107,7 +114,11 @@ class _SpaceChatCardState extends ConsumerState<SpaceChatCard> {
                     tooltip: spText(context, '重试验证', 'Verify again'),
                   ),
             // Never auto-open from model text or trust a model-supplied label.
-            onTap: confirmed ? () => openOwnerSpaces(context, spaceId: space.id) : null,
+            onTap: confirmed
+                ? () => space.app != null && !space.archived
+                      ? openRichSpace(context, space.id)
+                      : openOwnerSpaces(context, spaceId: space.id)
+                : null,
           ),
         );
       },

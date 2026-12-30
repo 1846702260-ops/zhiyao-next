@@ -211,10 +211,11 @@ class SpaceBlock {
 }
 
 class SpaceLink {
-  const SpaceLink(this.kind, this.id, this.resolved, this.title);
+  const SpaceLink(this.kind, this.id, this.resolved, this.title, {this.status, this.updatedAt});
   final String kind, id;
   final bool resolved;
-  final String? title;
+  final String? title, status;
+  final DateTime? updatedAt;
   factory SpaceLink.decode(Object? raw) {
     final m = _map(raw), kind = m['kind'];
     if (!const ['feed', 'idea', 'goal'].contains(kind)) throw const FormatException('invalid native Space link');
@@ -223,6 +224,8 @@ class SpaceLink {
       _id(m['id']),
       _bool(m['resolved']),
       m['title'] == null ? null : _text(m['title'], max: 200, empty: true),
+      status: m['status'] is String ? _text(m['status'], max: 100, empty: true) : null,
+      updatedAt: spaceTime(m['updatedAt']),
     );
   }
 }
@@ -246,6 +249,7 @@ class OwnerSpace {
     this.activeWorkGrants = 0,
     this.links = const [],
     this.lastUpdate,
+    this.app,
   });
   final String id, title, description;
   final int revision, viewVersion, dataRevision, order;
@@ -257,6 +261,7 @@ class OwnerSpace {
   final int activeWorkGrants;
   final List<SpaceLink> links;
   final Map<String, dynamic>? lastUpdate;
+  final Map<String, dynamic>? app;
 
   factory OwnerSpace.decode(Object? raw) {
     final map = _map(raw);
@@ -283,6 +288,7 @@ class OwnerSpace {
       lastUpdate: map['lastUpdate'] == null ? null : Map.unmodifiable(_map(map['lastUpdate'])),
       activeWorkGrants: map['activeWorkGrants'] == null ? 0 : _revision(map['activeWorkGrants']),
       refresh: map['refresh'] == null ? null : Map.unmodifiable(_map(map['refresh'])),
+      app: map['app'] == null ? null : Map.unmodifiable(_map(map['app'])),
     );
   }
 }
@@ -404,6 +410,29 @@ class SpacesApi {
     final space = OwnerSpace.decode(data['space']);
     if (space.id != id) throw const FormatException('mismatched Space export');
     return space;
+  }
+
+  Future<Map<String, dynamic>> exportRich(String id) async {
+    if (!validSpaceId(id)) throw const FormatException('invalid Space id');
+    final data = _decode(await _connection().exportOwnerSpace(id));
+    if (data['format'] != 'zy-space-export/1' || OwnerSpace.decode(data['space']).id != id)
+      throw const FormatException('invalid rich Space export');
+    return data;
+  }
+
+  Future<Map<String, dynamic>> readRich(String id) async {
+    if (!validSpaceId(id)) throw const FormatException('invalid Space id');
+    final data = _decode(await _connection().getOwnerRichSpace(id));
+    if (OwnerSpace.decode(data['space']).id != id) throw const FormatException('mismatched rich Space readback');
+    return data;
+  }
+
+  Future<Map<String, dynamic>> actionRich(String id, Map<String, Object?> payload) async {
+    if (!validSpaceId(id) || !_validRequestId(payload['requestId']))
+      throw const FormatException('invalid rich Space write');
+    final data = _decode(await _connection().postOwnerRichSpaceAction(id, payload));
+    if (OwnerSpace.decode(data['space']).id != id) throw const FormatException('mismatched rich Space writeback');
+    return data;
   }
 
   Future<OwnerSpace> action(Map<String, Object?> payload) async {

@@ -519,7 +519,7 @@ class DshConnection {
       throw const DshProtocolException('owner Space export requires trusted connection and valid id');
     }
     return _exchange('GET', resolve('/dsh-go/v1/zy/spaces/$spaceId/export'),
-      followRedirects: false, maxResponseBytes: 512 * 1024,
+      followRedirects: false, maxResponseBytes: 4 * 1024 * 1024,
       timeout: const Duration(seconds: 18));
   }
 
@@ -538,6 +538,29 @@ class DshConnection {
       maxResponseBytes: 512 * 1024,
       timeout: const Duration(seconds: 25),
     );
+  }
+
+  /// Rich private Space documents and typed records, on the same owner Host.
+  Future<DshHttpResponse> getOwnerRichSpace(String spaceId) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https') ||
+        !RegExp(r'^space-[a-f0-9]{32}$').hasMatch(spaceId)) {
+      throw const DshProtocolException('owner rich Space requires trusted Host and valid id');
+    }
+    return _exchange('GET', resolve('/dsh-go/v1/zy/spaces/$spaceId/app'),
+      followRedirects: false, maxResponseBytes: 4 * 1024 * 1024,
+      timeout: const Duration(seconds: 18));
+  }
+
+  /// Fixed owner endpoint; generated source supplies no URL or headers.
+  Future<DshHttpResponse> postOwnerRichSpaceAction(String spaceId, Object? body) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https') ||
+        !RegExp(r'^space-[a-f0-9]{32}$').hasMatch(spaceId)) {
+      throw const DshProtocolException('owner rich Space requires trusted Host and valid id');
+    }
+    return _exchange('POST', resolve('/dsh-go/v1/zy/spaces/$spaceId/app'),
+      body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
+      maxResponseBytes: 4 * 1024 * 1024, timeout: const Duration(seconds: 25));
   }
 
   /// Owner history search is private and read-only. Its query goes in a JSON

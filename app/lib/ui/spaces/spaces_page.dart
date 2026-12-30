@@ -13,6 +13,7 @@ import '../chat/dsh_ui/dsh_ui_block.dart';
 import '../companion/muse_main_chat_api.dart';
 import '../features/schedules_page.dart';
 import 'space_api.dart';
+import 'rich_space_page.dart';
 import 'space_record_editor.dart';
 import 'space_strings.dart';
 export 'space_strings.dart' show spText;
@@ -891,6 +892,24 @@ class _SpaceSurfaceState extends State<_SpaceSurface> {
             compact: true,
             detail: space.description.isEmpty ? spText(context, '主人私有空间', 'Private owner Space') : space.description,
           ),
+          if (space.app != null)
+            Card(
+              child: ListTile(
+                key: const ValueKey('open-rich-space'),
+                leading: const Icon(Icons.web_asset_rounded),
+                title: Text(spText(context, '打开小应用', 'Open mini app')),
+                subtitle: Text(
+                  'V${space.app?['appRevision'] ?? '—'} · ${spText(context, '私人交互空间', 'Private interactive Space')}',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: locked
+                    ? null
+                    : () async {
+                        await openRichSpace(context, space.id);
+                        if (mounted) await _load(manual: true);
+                      },
+              ),
+            ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
