@@ -1629,14 +1629,14 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       review:review==='delivered'?'queued':review,reviewState:review}};
   }
 
-  async function ownerWorkflowView(req,peer,chatSessionId,taskId,limit){
+  async function ownerWorkflowView(req,peer,chatSessionId,taskId,limit,scopeFilter){
     try{
       const principal=requestAdmission(webCtx,req,peer)?.peer?.principal;
       if(principal?.kind!=='owner'||typeof getMainChat!=='function')return {rows:[],runs:[],coverage:'unknown'};
       const service=getMainChat(),pointer=await service?.get?.({signal:AbortSignal.timeout(1800)});
-      if(pointer?.status!=='bound'||!service.isCurrent(pointer)||chatSessionId!==undefined&&chatSessionId!==pointer.sessionId)return {rows:[],runs:[],coverage:'unknown'};
+      if(pointer?.status!=='bound'||!service.isCurrent(pointer)||chatSessionId!==undefined&&chatSessionId!==pointer.sessionId||scopeFilter!==undefined&&scopeFilter!==pointer.sessionId&&scopeFilter!==pointer.scopeId)return {rows:[],runs:[],coverage:'unknown'};
       const projected=await readNativeWorkflowTasks(webCtx,pointer.sessionId,{taskId,limit,owner:principal.id});
-      return service.isCurrent(pointer)?projected:{rows:[],runs:[],coverage:'unknown'};
+      return service.isCurrent(pointer)?{...projected,rows:projected.rows.map(t=>({...t,chat:{...t.chat,scope:pointer.scopeId}}))}:{rows:[],runs:[],coverage:'unknown'};
     }catch{return {rows:[],runs:[],coverage:'unknown'};}
   }
 
@@ -1680,7 +1680,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
               const view={...baseView(row),status:'failed',outcome:'state_unavailable',detail:'无法核对原生状态，请勿推测或重复提交。',pendingInput:[],native:null,receipt:null};return {...view,...controlledViewExtras(row,view)};
             }
           }));
-          const native=await ownerWorkflowView(req,peer,taskIdFilter??scopeFilter,undefined,limit);
+          const native=await ownerWorkflowView(req,peer,taskIdFilter,undefined,limit,scopeFilter);
           const merged=[...tasks.map(wireTask),...native.rows.filter(t=>!tasks.some(x=>x.work?.sessionId===t.work.sessionId))].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).slice(0,limit);
           send(res, 200, { v: 1, tasks:merged,nativeWorkflowRuns:native.runs,nativeWorkflowCoverage:native.coverage });
           return true;

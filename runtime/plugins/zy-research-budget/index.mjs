@@ -654,12 +654,12 @@ export function apply(ctx, options = {}) {
     for(let depth=0;depth<64;depth++){
       if(signal?.aborted||seen.has(header.id))return 'unknown';seen.add(header.id);
       const parentId=header.parentSession;
-      if(!parentId)return header.agentPreset==='dsh-go-companion'||header.agentPreset==='dsh-go-companion-full'?'chat':'ordinary';
+      if(!parentId)return ['dsh-go-companion','dsh-go-companion-full'].includes(header.agentPreset)?'chat':typeof header.agentPreset==='string'?'ordinary':'unknown';
       const live=ctx.get?.('sessions')?.get?.(parentId)??ctx.get?.('agents')?.get?.(parentId)?.session;
       if(live?.header?.id===parentId){
         header=live.header;
         if(!header.parentSession){const preset=ctx.get?.('agentPresets')?.presetForSession?.(live)??header.agentPreset;
-          return ['dsh-go-companion','dsh-go-companion-full'].includes(preset)?'chat':'ordinary';}
+          return ['dsh-go-companion','dsh-go-companion-full'].includes(preset)?'chat':typeof preset==='string'?'ordinary':'unknown';}
       }else{
         let stored;try{stored=await ctx.get?.('sessionPersistence')?.stat?.(parentId,{signal});}catch{return 'unknown';}
         if(stored?.header?.id!==parentId)return 'unknown';header=stored.header;
