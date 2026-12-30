@@ -199,3 +199,33 @@ test('verified native occurrence refreshes rich app after actual delivery, one c
   assert(lifecycle.ok,JSON.stringify(lifecycle));assert.equal(lifecycle.app.records.trips.length,1);
   assert((await l.service.rich.get(a.space.id)).app.deletedIds.trips.includes('trip-one'));
 });
+
+test('owner code grant is explicit, purpose-bound, revision-bound, once-only and revoked by owner',async t=>{
+  const l=lab(t),a=await l.create(),cwd=join(l.home,'artifacts');mkdirSync(cwd);
+  const cfg=(await l.service.execute({action:'configure',spaceId:a.space.id,expectedRevision:a.space.revision,requestId:'code-work-enable',permissions:{workEdit:true}},{actor:'owner'})).space;
+  const row={taskId:'code-work-task',chat:{sessionId:ownerSession},work:{sessionId:workSession,promptRequestId:'code-work-prompt'},cwd,standardWork:true,phase:'submitted',nativePromptDurable:true,originChatMessageId:'owner-rich-event'};
+  const index={byId:async()=>row,byNativeWorkPrompts:async(s,ids)=>s===workSession&&ids.includes(row.work.promptRequestId)?[{taskId:row.taskId,promptRequestId:row.work.promptRequestId}]:[]};
+  const explicit='授权此Work修改并发布旅行规划空间小应用代码';
+  const grantArgs={action:'grant-work',spaceId:cfg.id,expectedRevision:cfg.revision,taskId:row.taskId,purpose:'app-publish',ownerIntent:explicit};
+  const ordinary='授权此Work更新旅行规划空间记录';
+  assert.equal((await l.run({...grantArgs,ownerIntent:ordinary},l.proof(ordinary),{index})).code,'owner-code-confirmation-required');
+  await assert.rejects(()=>l.run(grantArgs,l.proof(explicit),{index}),e=>e.status===403);
+  const enabled=await l.service.rich.execute({action:'configure',spaceId:a.space.id,expectedRevision:cfg.revision,expectedAppRevision:a.app.appRevision,requestId:'owner-enable-code',permissions:{workPublish:true}},{actor:'owner'});
+  const granted=await l.run({...grantArgs,expectedRevision:enabled.space.revision},l.proof(explicit),{index});
+  assert(granted.ok,JSON.stringify(granted));assert.equal(granted.purpose,'app-publish');
+  const agent={id:workSession,session:{header:{origin:'user',cwd}},status:'running'};
+  const f=scopedTool(l,agent,'standard',{},index);await admit(f,agent,nativeNotice(row.work.promptRequestId));
+  const before=await f.run({action:'app-detail',spaceId:a.space.id,includeSource:true});
+  assert(before.ok&&before.app.source===html);assert.equal(before.grant.purpose,'app-publish');
+  const source=html+'<section>新页</section>';
+  const publish=directArgs('app-publish',before,{source,schema});
+  assert.equal((await f.run({...publish,expectedAppRevision:0})).code,'work-write-scope');
+  assert.equal((await f.run(directArgs('app-mutate',before,{operations}))).code,'work-write-scope');
+  const changed=await f.run(publish);assert(changed.ok,JSON.stringify(changed));
+  assert.equal(changed.app.appRevision,a.app.appRevision+1);assert.deepEqual(changed.app.records.trips,initialRecords.trips);
+  const retry=await f.run(publish);assert(retry.ok&&retry.deduplicated,JSON.stringify(retry));
+  assert.equal((await f.run({...publish,source:source+'<p>第二次</p>'})).ok,false);
+  const actual=await l.service.rich.get(a.space.id);assert.equal(actual.app.source,source);
+  await l.service.rich.execute({action:'configure',spaceId:a.space.id,expectedRevision:actual.space.revision,expectedAppRevision:actual.app.appRevision,requestId:'owner-disable-code',permissions:{workPublish:false}},{actor:'owner'});
+  assert.equal((await f.run(publish)).ok,false);
+});
