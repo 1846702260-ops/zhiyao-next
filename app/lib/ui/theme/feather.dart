@@ -35,9 +35,10 @@ LinearGradient featherFade({
 /// Callers fade it in only once content has scrolled under the bar, so at rest
 /// the page is one uninterrupted surface.
 class TopFade extends StatelessWidget {
-  const TopFade({super.key, required this.height, this.feather = 16, this.progressiveBlur = false, this.blurSigma = 8});
+  const TopFade({super.key, this.conversation = false, required this.height, this.feather = 16, this.progressiveBlur = false, this.blurSigma = 8});
 
   final double height;
+  final bool conversation;
 
   /// 底部羽化过渡高度（默认 16dp，聊天顶栏等可加宽以消除硬分界）。
   final double feather;
@@ -55,6 +56,7 @@ class TopFade extends StatelessWidget {
       height: height,
       width: double.infinity,
       child: BackdropVeil.top(
+        conversation: conversation,
         height: math.max(0.0, height - effectiveFeather),
         feather: effectiveFeather,
         progressiveBlur: progressiveBlur,

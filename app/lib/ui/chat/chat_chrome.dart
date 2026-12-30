@@ -170,6 +170,7 @@ class ChatChrome extends StatelessWidget {
           child: !veiled
               ? const SizedBox.shrink()
               : BackdropVeil(
+                  conversation: !isDesktop,
                   solidHeight: edges.veilHeight,
                   featherListenable: BackdropVeil.lerpFeather(
                     edges.bottomScrolled,

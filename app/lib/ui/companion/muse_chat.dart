@@ -32,6 +32,8 @@ import '../theme/app_icons.dart';
 import '../common/header_action.dart';
 import '../common/session_sync_hint.dart';
 import '../common/progressive_blur.dart';
+import '../common/conversation_controls.dart';
+import '../theme/conversation_gradient.dart';
 import '../shell/home_header.dart';
 import '../features/schedules_page.dart';
 import '../pets/pet_stage.dart';
@@ -330,14 +332,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   Object? _nativeDeliveryProjectionKey;
   Map<String,List<MuseDeliveryGroup>> _nativeDeliveryProjection = const {};
   Map<int,List<String>> _nativeAdmissionProjection = const {};
-  void _refreshNativeDeliveryProjection(ChatState? chatState,List<String> ids,List<(bool,String)> display) {
+  void _refreshNativeDeliveryProjection(ChatState? chatState,List<String> ids,List<(bool,String)> display, Iterable<SessionLogEvent> events) {
     final id = _chatSessionId;
     if (!_control || id == null || chatState == null || _mainUnavailable || _previewMain) {
       _nativeDeliveryProjectionKey = null;
       _nativeDeliveryProjection = const {}; _nativeAdmissionProjection = const {};
       return;
     }
-    final events = ref.read(chatProvider(id).notifier).events;
     final direct = ref.watch(sessionArtifactsProvider(id));
     final eventVersion = events is SessionLogView ? (events.epoch,events.newestSeq) : null;
     final k = (widget.hostKey,id,events,eventVersion,
@@ -430,7 +431,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   MuseReadReceiptIndex _readReceipts = MuseReadReceiptIndex();
   // Reuse the exact immutable message widget for unchanged history, even
   // when the streaming tail or an unrelated task update rebuilds this page.
-  final _messageWidgets = <(String?, String), ({String text, bool mine, String? reaction, DateTime? time, Widget widget})>{};
+  final _messageWidgets = <(String?, String), ({String text, bool mine, bool streaming, String? reaction, DateTime? time, Widget widget})>{};
   // zy-control-v1: Chat is the master controller and never routes a Muse
   // message into a Work dialog or a legacy submit.
   bool _control = false;
@@ -1255,10 +1256,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   /// The durable receipt fold is unchanged during a pure stream update.
-  List<MuseReceiptFallback> _currentReceipts(ChatState state) {
+  List<MuseReceiptFallback> _currentReceipts(ChatState state, Iterable<SessionLogEvent>? snapshot) {
     final sessionId = _chatSessionId;
     if (!_control || sessionId == null) return const [];
-    final events = ref.read(chatProvider(sessionId).notifier).events;
+    final events = snapshot ?? ref.read(chatProvider(sessionId).notifier).events;
     // The production event source exposes an epoch and cursor. Unknown
     // sources are not assumed immutable and take the full correctness path.
     final key = events is SessionLogView
@@ -1277,9 +1278,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   }
 
   /// Plain text bubbles; persona marks must not leak into the conversation.
-  List<(bool, String)> _dshDisplay(ChatState state, [List<String>? ids, Map<int, Widget>? media, Map<int, MuseReceiptFallback>? receipts, List<DateTime?>? times, Set<int>? timeGroups]) {
+  List<(bool, String)> _dshDisplay(ChatState state, [List<String>? ids, Map<int, Widget>? media, Map<int, MuseReceiptFallback>? receipts, List<DateTime?>? times, Set<int>? timeGroups, Set<int>? streamingRows, Iterable<SessionLogEvent>? snapshot]) {
     final out = <(bool, String)>[];
-    final fallbacks = _currentReceipts(state);
+    final fallbacks = _currentReceipts(state, snapshot);
     var cursor = 0;
     var start = 0;
     DateTime? previousTime;
@@ -1343,6 +1344,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       } else if (item is AssistantChatItem) {
         final text = companionWithoutMarks(item.text, streaming: item.streaming);
         if (text.isNotEmpty) {
+          if (item.streaming) streamingRows?.add(out.length);
           ids?.add('a:${item.rowKey ?? item.id}');
           appendTime(item.time);
           out.add((false, text));
@@ -2359,7 +2361,12 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final receipts = <int, MuseReceiptFallback>{};
     final times = <DateTime?>[];
     final timeGroups = <int>{};
-    final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts, times, timeGroups);
+    // Read an unversioned source once per build. Do not cache mutable host
+    // events across frames. Native logs retain their epoch/cursor fast path.
+    final source = chatState == null ? null : ref.read(chatProvider(_chatSessionId!).notifier).events;
+    final events = source is SessionLogView ? source : source?.toList(growable: false) ?? const <SessionLogEvent>[];
+    final streamingRows = <int>{};
+    final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts, times, timeGroups, streamingRows, events);
     if (chatState == null) times.addAll(List<DateTime?>.filled(display.length, null));
     final connection = ref.watch(activeConnectionProvider).asData?.value;
     final nativeActivity = chatState != null
@@ -2409,7 +2416,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
             if (item.messageId != null) {
               _readReceipts.update(
                 sessionId: _chatSessionId!,
-                events: ref.read(chatProvider(_chatSessionId!).notifier).events,
+                events: events,
               );
               readStatus = _readReceipts.statusFor(item);
             } else {
@@ -2421,7 +2428,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
     }
     final outputs = surfaceReplies(_chatSessionId, _controlTasks.values, chatState?.items ?? const []);
-    _refreshNativeDeliveryProjection(chatState, ids, display);
+    _refreshNativeDeliveryProjection(chatState, ids, display, events);
     final deliveryGroups = _nativeDeliveryProjection;
     final admissions = _nativeAdmissionProjection;
     final visibleMessageKeys = {
@@ -2457,11 +2464,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         );
       }
       final reaction = _reactions[id];
+      final streaming = streamingRows.contains(index);
       final cached = _messageWidgets[id];
-      if (cached != null && cached.text == text && cached.mine == mine && cached.reaction == reaction && cached.time == times[index]) {
+      if (cached != null && cached.streaming == streaming && cached.text == text && cached.mine == mine && cached.reaction == reaction && cached.time == times[index]) {
         return cached.widget;
       }
       final bubble = MuseMessage(
+        streaming: streaming,
         key: ValueKey(id),
         text: text,
         mine: mine,
@@ -2484,7 +2493,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           focus.requestFocus();
         },
       );
-      _messageWidgets[id] = (text: text, mine: mine, reaction: reaction, time: times[index], widget: bubble);
+      _messageWidgets[id] = (streaming: streaming, text: text, mine: mine, reaction: reaction, time: times[index], widget: bubble);
       return bubble;
     }
 
@@ -2619,14 +2628,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
               !current(connection) || _chatSessionId != browserTask.chatSessionId ||
               ref.read(homeTabProvider) != HomeTab.companion || input.text.isNotEmpty ||
               _drafts.isNotEmpty || focus.hasFocus || !(ModalRoute.of(context)?.isCurrent ?? true) ||
-              (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) != AppLifecycleState.resumed) return;
+              (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) != AppLifecycleState.resumed) {
+            return;
+          }
           final latest = _controlTasks['T${browserTask.taskId}'];
           if (latest?.browser?.id != browser.id || latest?.browser?.active != true) return;
           _browserOpening = true;
           try {
-            if (!await _reserveAutoBrowser(auto) || !mounted || !current(connection) ||
+            if (!await _reserveAutoBrowser(auto) || !mounted || !context.mounted || !current(connection) ||
                 _chatSessionId != browserTask.chatSessionId || focus.hasFocus || input.text.isNotEmpty ||
-                !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+                !(ModalRoute.of(context)?.isCurrent ?? true)) {
+              return;
+            }
             await openMuseBrowser(context, ref, latest!);
           } finally {
             _browserOpening = false;
@@ -2707,7 +2720,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
               TextButton.icon(
                 key: const ValueKey('muse-session'),
                 onPressed: busy ? null : chooseSession,
-                icon: const Icon(Icons.folder_outlined),
+                icon: const Icon(AppIcons.files),
                 label: Text(l.museSession),
               ),
             // zy-control 聊天页不再展示「任务进度」入口（主人反馈移除）；
@@ -2716,7 +2729,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
               TextButton.icon(
                 key: const ValueKey('muse-progress'),
                 onPressed: busy || !ready ? null : () => send(query: true),
-                icon: const Icon(Icons.fact_check_outlined),
+                icon: const Icon(AppIcons.todo),
                 label: Text(l.museProgress),
               ),
           ],
@@ -2952,24 +2965,21 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                       ),
                     ),
                     Positioned(
-                      right: 16, bottom: bottom + 12,
+                      right: AppSpace.floatInset, bottom: bottom + ConversationBottomButton.gap,
                       child: ValueListenableBuilder<bool>(
                         valueListenable: _awayFromBottom,
                         builder: (context, away, _) => IgnorePointer(
                           ignoring: !away || display.isEmpty,
                           child: AnimatedOpacity(
                             duration: const Duration(milliseconds: 160), opacity: away && display.isNotEmpty ? 1 : 0,
-                            child: Material(
-                              color: colors.surfaceContainerHigh, elevation: 2, shape: const CircleBorder(),
-                              child: IconButton(
+                            child: Tooltip(
+                              message: l.museJumpBottom,
+                              child: ConversationBottomButton(
                                 key: const ValueKey('muse-scroll-bottom'),
-                                tooltip: l.museJumpBottom,
-                                icon: const Icon(AppIcons.scrollToBottom),
-                                onPressed: () {
+                                onTap: () {
                                   if (!_scroll.hasClients) return;
                                   HapticFeedback.selectionClick();
-                                  unawaited(_scroll.animateTo(_scroll.position.minScrollExtent,
-                                    duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic));
+                                  unawaited(returnToLatest(context, _scroll.position, reversed: true));
                                 },
                               ),
                             ),
@@ -3007,16 +3017,7 @@ class _EdgeGlass extends StatelessWidget {
         child: Container(
           height: height,
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: top ? Alignment.topCenter : Alignment.bottomCenter,
-              end: top ? Alignment.bottomCenter : Alignment.topCenter,
-              colors: [
-                surface.withValues(alpha: 0.78),
-                surface.withValues(alpha: protectText ? 0.96 : 0.48),
-                surface.withValues(alpha: 0),
-              ],
-              stops: protectText ? [0, 1 - 20 / height, 1] : const [0, 0.6, 1],
-            ),
+            gradient: conversationGradient(surface, top: top, height: height, protectText: protectText),
           ),
         ),
       ),

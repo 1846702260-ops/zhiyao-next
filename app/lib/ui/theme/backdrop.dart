@@ -16,6 +16,7 @@ import '../../wallpaper/wallpaper_frames.dart';
 import '../../wallpaper/wallpaper_render.dart' show WallpaperBake;
 import '../common/progressive_blur.dart';
 import 'backdrop_frame.dart';
+import 'conversation_gradient.dart';
 import 'motion.dart';
 import 'surfaces.dart';
 import 'theme_style.dart';
@@ -966,6 +967,7 @@ class BackdropVeil extends StatelessWidget {
     double? feather,
     this.featherListenable,
     this.glow = true,
+    this.conversation = false,
     this.progressiveBlur = false,
     this.blurSigma = 8,
   }) : _feather = feather ?? 14,
@@ -979,6 +981,7 @@ class BackdropVeil extends StatelessWidget {
     double? feather,
     this.featherListenable,
     this.glow = true,
+    this.conversation = false,
     this.progressiveBlur = false,
     this.blurSigma = 8,
   }) : solidHeight = _FixedHeight(height),
@@ -1002,6 +1005,7 @@ class BackdropVeil extends StatelessWidget {
   /// 可选动态羽化高度监听源；传入时覆盖 [feather]，仅触发重绘而不重建组件树。
   final ValueListenable<double>? featherListenable;
   final bool glow;
+  final bool conversation;
 
   /// 在羽化淡出区下方叠一层 [ProgressiveBlur]（受 `AppMotion.progressiveBlur` 门控）。
   final bool progressiveBlur;
@@ -1027,6 +1031,7 @@ class BackdropVeil extends StatelessWidget {
         solidHeight: solidHeight,
         feather: featherSignal,
         fromTop: fromTop,
+        conversation: conversation,
         backdrop: _BackdropPainter(
           top: s.backdropTop,
           bottom: s.backdropBottom,
@@ -1312,7 +1317,7 @@ class _FixedHeight implements ValueListenable<double> {
 
 /// [BackdropVeil] 的一条:底部实心,往上缓缓淡出(顶部版反过来)。
 class _VeilPainter extends CustomPainter {
-  _VeilPainter({required this.solidHeight, required this.feather, required this.backdrop, this.fromTop = false})
+  _VeilPainter({required this.conversation, required this.solidHeight, required this.feather, required this.backdrop, this.fromTop = false})
     : super(repaint: _repaintOf(solidHeight, feather, backdrop.signals));
 
   static Listenable _repaintOf(ValueListenable<double> solidHeight, ValueListenable<double> feather, Listenable? bg) {
@@ -1324,6 +1329,7 @@ class _VeilPainter extends CustomPainter {
   final ValueListenable<double> solidHeight;
   final ValueListenable<double> feather;
   final _BackdropPainter backdrop;
+  final bool conversation;
   final bool fromTop;
 
   /// Transparent cushion beyond the feathered edge so Impeller's rounded-out
@@ -1338,6 +1344,26 @@ class _VeilPainter extends CustomPainter {
     final rect = fromTop
         ? Rect.fromLTWH(0, 0, size.width, band)
         : Rect.fromLTWH(0, size.height - band, size.width, band);
+    final gradient = conversation
+        ? conversationGradient(Colors.black, top: fromTop, height: band, protectText: !fromTop)
+        : _standardGradient(f, band);
+    canvas.saveLayer(rect, Paint());
+    if (f <= 0) canvas.clipRect(rect);
+    // Paint only the veil band of the backdrop so live animated blurs filter the strip, not the whole screen.
+    backdrop.paintRegion(canvas, size, rect);
+    // Cover the entire subpass (including any rounded-out fractional edge) with
+    // the clamped gradient anchored to [rect] so every pixel beyond the feather
+    // boundary multiplies strictly to alpha == 0 while keeping [saveLayer] at
+    // [rect]'s exact origin (preserving dither phase).
+    canvas.drawPaint(
+      Paint()
+        ..blendMode = BlendMode.dstIn
+        ..shader = gradient.createShader(rect),
+    );
+    canvas.restore();
+  }
+
+  LinearGradient _standardGradient(double f, double band) {
     final fade = (f / band).clamp(0.0, 1.0);
     // Eased ramp: a linear one reads as a crease at both ends.
     final samples = f > 16 ? 16 : 8;
@@ -1358,29 +1384,12 @@ class _VeilPainter extends CustomPainter {
       colors.add(Colors.black);
     }
 
-    canvas.saveLayer(rect, Paint());
-    if (f <= 0) canvas.clipRect(rect);
-    // Paint only the veil band of the backdrop so live animated blurs filter the strip, not the whole screen.
-    backdrop.paintRegion(canvas, size, rect);
-    // Cover the entire subpass (including any rounded-out fractional edge) with
-    // the clamped gradient anchored to [rect] so every pixel beyond the feather
-    // boundary multiplies strictly to alpha == 0 while keeping [saveLayer] at
-    // [rect]'s exact origin (preserving dither phase).
-    canvas.drawPaint(
-      Paint()
-        ..blendMode = BlendMode.dstIn
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: colors,
-          stops: stops,
-        ).createShader(rect),
-    );
-    canvas.restore();
+    return LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: colors, stops: stops);
   }
 
   @override
   bool shouldRepaint(_VeilPainter old) =>
+      old.conversation != conversation ||
       old.solidHeight != solidHeight ||
       old.feather != feather ||
       old.fromTop != fromTop ||

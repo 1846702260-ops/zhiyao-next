@@ -41,7 +41,7 @@ List<MuseReceiptFallback> projectMuseReceipts({
   required bool hasMoreHistory,
 }) {
   final byTask = <String, MuseReceiptFallback>{};
-  final log = events.toList();
+  final log = events is List<SessionLogEvent> ? events : events.toList();
   final scoped = {
     for (final task in tasks)
       if (task.chatSessionId == chatSessionId && (task.chatScope == null || task.chatScope == chatSessionId))

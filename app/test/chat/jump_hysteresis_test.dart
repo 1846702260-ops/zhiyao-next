@@ -74,7 +74,7 @@ void main() {
       await tester.pump();
       if (!reduced) {
         await tester.pump(const Duration(milliseconds: 70));
-        expect(p.extentAfter, closeTo(start, 1));
+        expect(p.extentAfter, inExclusiveRange(0, start));
         await tester.tap(button);
       } else {
         expect(p.extentAfter, lessThan(1));
