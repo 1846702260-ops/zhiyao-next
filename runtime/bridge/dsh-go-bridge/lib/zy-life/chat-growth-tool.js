@@ -129,6 +129,12 @@ export async function runGrowthAction(svc,args,proof,{policy,planMode=false}={})
     const saved=await finishToolIntent(proof,auth,receipt?.ok&&typeof resultId==='string'?{state,resultId}:{state:'unknown',code:receipt?.code??'growth_readback_unconfirmed'});
     return saved?receipt:{...receipt,intentReceiptState:'unknown',note:(receipt?.note??'')+' 原生意图回执尚未核实；按实际状态查询，不重复执行。'};
   };
+  const staleReply=async(auth,resultId,state='completed')=>{
+    const actual=typeof resultId==='string'&&resultId.length>0;
+    await finishToolIntent(proof,auth,actual?{state,resultId}:{state:'unknown',code:'growth_readback_unconfirmed'});
+    return failure('owner-turn-ended',actual?'主人范围已改变；原操作已取得实际回执，详情在当前主人窗口核对，不重复执行。':
+      '主人范围已改变；原操作结果尚未核实，先查实际状态。');
+  };
   const makeTargetVersion=(kind,row,relatedGoal)=>row?{version:readVersion(kind,row),updatedAt:row.updatedAt??null,
     ...(kind==='goal'?{contentHash:goalContentHash(row),phase:row.phase,policyVersion:row.autonomy?.policyVersion??0}:{}),
     ...(relatedGoal?{relatedGoal:{id:relatedGoal.id,contentHash:goalContentHash(relatedGoal),phase:relatedGoal.phase,updatedAt:relatedGoal.updatedAt??null}}:{})}:null;
@@ -170,7 +176,8 @@ export async function runGrowthAction(svc,args,proof,{policy,planMode=false}={})
     if(auth.replay)return replay(auth);
     const valid=intentStillValid(proof,auth,policy);
     const out=await invokeToolIntent(proof,auth,()=>svc.createGoal({...payload,requestId:auth.requestId,admission:{valid,signal:proof.signal}}));
-    if(!valid()||!out.goal)return reply(auth,failure('goal-readback-unconfirmed','主人或目标回读未确认，先核对实际状态。'),null);
+    if(!valid())return staleReply(auth,out.goal?.id);
+    if(!out.goal)return reply(auth,failure('goal-readback-unconfirmed','主人或目标回读未确认，先核对实际状态。'),null);
     remember('goal',out.goal);
     return reply(auth,done({goal:compactRow('goal',out.goal,true),deduplicated:out.deduplicated,autonomousExecutionEnabled:false}),out.goal.id);
   }
@@ -242,23 +249,27 @@ export async function runGrowthAction(svc,args,proof,{policy,planMode=false}={})
   const common={requestId:auth.requestId,chatSessionId:origin.sessionId,admission};
   if(action==='feed-to-idea'){
     const out=await invokeToolIntent(proof,auth,()=>svc.feedItemToIdea(id,common));
-    if(!valid()||!out.idea)return reply(auth,failure('growth-readback-unconfirmed','动态转换未确认；先核对原生状态。'),null);
+    if(!valid())return staleReply(auth,out.idea?.id);
+    if(!out.idea)return reply(auth,failure('growth-readback-unconfirmed','动态转换未确认；先核对原生状态。'),null);
     remember('idea',out.idea);return reply(auth,done({idea:compactRow('idea',out.idea,true),deduplicated:out.deduplicated}),out.idea.id);
   }
   if(action==='idea-to-goal'){
     const out=await invokeToolIntent(proof,auth,()=>svc.ideaToGoal(id,{...common,expectedVersion:readVersion(kind,row),important}));
-    if(!valid()||!out.goal)return reply(auth,failure('growth-readback-unconfirmed','点子转目标未确认；先核对实际状态。'),null);
+    if(!valid())return staleReply(auth,out.goal?.id);
+    if(!out.goal)return reply(auth,failure('growth-readback-unconfirmed','点子转目标未确认；先核对实际状态。'),null);
     remember('goal',out.goal);return reply(auth,done({goal:compactRow('goal',out.goal,true),deduplicated:out.deduplicated,adjusted:out.adjusted??false}),out.goal.id);
   }
   if(action==='pause-goal'||action==='resume-goal'){
     const value=await invokeToolIntent(proof,auth,()=>svc[action==='pause-goal'?'pauseGoal':'resumeGoal'](id,{admission}));
-    if(!valid()||!value?.id)return reply(auth,failure('growth-readback-unconfirmed','目标状态未确认；先核对实际状态。'),null);
+    if(!valid())return staleReply(auth,value?.id);
+    if(!value?.id)return reply(auth,failure('growth-readback-unconfirmed','目标状态未确认；先核对实际状态。'),null);
     remember('goal',value);return reply(auth,done({goal:compactRow('goal',value,true)}),value.id);
   }
   if(action==='revoke-goal-autonomy'){
-    if(!row.autonomy||row.autonomy.state==='revoked')return reply(auth,done({goal:compactRow('goal',row,true),deduplicated:true}),row.id);
+    if(!row.autonomy||row.autonomy.state==='revoked'){if(!valid())return staleReply(auth,row.id);return reply(auth,done({goal:compactRow('goal',row,true),deduplicated:true}),row.id);}
     const out=await invokeToolIntent(proof,auth,()=>svc.updateGoalAutonomy(id,{action:'revoke',expectedPolicyVersion:row.autonomy.policyVersion??0,admission}));
-    if(!valid()||!out.goal)return reply(auth,failure('growth-readback-unconfirmed','目标撤销未确认；先核对实际状态。'),null);
+    if(!valid())return staleReply(auth,out.goal?.id);
+    if(!out.goal)return reply(auth,failure('growth-readback-unconfirmed','目标撤销未确认；先核对实际状态。'),null);
     remember('goal',out.goal);return reply(auth,done({goal:compactRow('goal',out.goal,true),cancellations:arr(out.cancellations,10).map(c=>({taskId:c.taskId,cancelled:c.cancelled===true}))}),out.goal.id);
   }
   const out=await invokeToolIntent(proof,auth,()=>svc[action==='idea-to-work'?'ideaToWork':'goalToWork'](id,{...common,
@@ -267,8 +278,10 @@ export async function runGrowthAction(svc,args,proof,{policy,planMode=false}={})
       ownerEventRef:auth.ownerEventRef??createHash('sha256').update(origin.rpcId).digest('hex'),
       targetRefs:targets.filter(url=>origin.text.includes(url)||auth.confirmation==='confirmed').map(url=>({kind:'url',url,source:origin.text.includes(url)?'current-owner-message':'owner-confirmed-proposal'}))},
     ...(kind==='goal'?{requireActive:true,expectedContentHash:goalContentHash(row)}:{} )}));
-  if(!valid())return reply(auth,failure('growth-readback-unconfirmed','主人范围已改变；原Work受理结果仍需核实。'),null);
-  remember(kind,await get(kind,id));
+  if(!valid())return staleReply(auth,['submitted','accepted','running','completed','failed','cancelled'].includes(out.work?.status)?out.work?.taskId:null,'accepted');
+  const after=await get(kind,id);
+  if(!valid())return staleReply(auth,['submitted','accepted','running','completed','failed','cancelled'].includes(out.work?.status)?out.work?.taskId:null,'accepted');
+  remember(kind,after);
   if(kind==='goal'&&out.work?.taskId)setImmediate(()=>{void svc.syncWorkOutcome({goalId:id,taskId:out.work.taskId,requestId:'auto-sync:'+out.work.taskId}).catch(()=>{});});
   const result=done({work:{taskId:out.work?.taskId??null,status:out.work?.status??null,kind,refId:id},deduplicated:out.deduplicated,executionFinished:['completed','failed','cancelled'].includes(out.work?.status)});
   if(!out.work?.taskId||!['submitted','accepted','running','completed','failed','cancelled'].includes(out.work.status)){

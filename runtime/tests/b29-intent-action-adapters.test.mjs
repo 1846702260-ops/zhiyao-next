@@ -114,3 +114,15 @@ test('actual Space and Rich atomic rename guard rejects late revocation without 
  assert.equal((await spaces.list()).spaces.length,1);
  assert.deepEqual((await fsp.readdir(store.path.slice(0,store.path.lastIndexOf('/')))).filter(n=>n.endsWith('.tmp')),[]);
 });
+
+
+test('actual completed commit followed by owner change keeps terminal receipt but not private result body',async t=>{
+ const l=lab(t);let active=true,finish;
+ const orig=l.growth.createGoal.bind(l.growth);
+ l.growth.createGoal=async(...a)=>{const actual=await orig(...a);active=false;return actual;};
+ const p=l.p('帮我建立一个长期目标',{valid:()=>active,resume:noPending,authorize:async()=>({ok:true,requestId:'b29-after-commit',valid:()=>active}),finish:async(_a,r)=>{finish=r;return true;}});
+ const response=await runGrowthAction(l.growth,{action:'create-goal',title:'已经实际提交'},p);
+ assert.equal(response.code,'owner-turn-ended');assert.equal(response.goal,undefined);
+ const goals=(await l.store.read()).goals;assert.equal(goals.length,1);
+ assert.deepEqual(finish,{state:'completed',resultId:goals[0].id});
+});

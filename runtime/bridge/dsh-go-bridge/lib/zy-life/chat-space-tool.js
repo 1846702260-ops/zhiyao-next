@@ -227,20 +227,32 @@ async function startSpace(proof,args,payload,{space,app,work,direct,legacyKey,ri
   return startToolIntent(proof,'space.'+action,{payload,targetRefs,targetVersion:version,risk,ownerIntent:args.ownerIntent,
     intentId:args.intentId,direct,label,toolName:'zy_space'},legacyKey);
 }
-async function replaySpace(service,verified,args,proof){
+async function replaySpace(service,verified,args,proof,valid){
   const problem=replayIntentFailure(verified);if(problem)return problem;
+  if(!valid())return FAIL('owner-turn-ended','当前主人对话已变更。');
   const id=verified.resultId??verified.outcome?.resultId;
   if(!isSpaceId(id))return FAIL('intent-result-unconfirmed','原请求有完成记录，但实际空间编号未核实；未重复执行。');
   if(isRichAction(args.action)){
     const result=await service.rich.get(id);
-    if(!proof.valid())return FAIL('owner-turn-ended','当前主人对话已变更。');
+    if(!valid())return FAIL('owner-turn-ended','当前主人对话已变更。');
     const receipt=richResult(result,args,{requireApp:true,extra:{deduplicated:true,replayedIntent:true}});
     if(receipt.ok)rememberRich(proof,result.space,result.app,{detail:true});
     return receipt;
   }
   const space=await service.get(id);
-  if(!proof.valid())return FAIL('owner-turn-ended','当前主人对话已变更。');
+  if(!valid())return FAIL('owner-turn-ended','当前主人对话已变更。');
   remember(proof,space);return d(space,{deduplicated:true,replayedIntent:true,note:'原请求已完成；这是当前真实空间回读，未重复执行写入。'});
+}
+// A real commit can precede a later owner steer. Preserve the actual
+// completed receipt even then; do not disclose private result data into an
+// obsolete Chat binding, mislabel it unknown, or repeat the action.
+async function staleSpaceReceipt(proof,verified,args,out){
+  const id=out?.space?.id;
+  const actual=isSpaceId(id)&&(!isRichAction(args.action)||(out?.app?.spaceId===id&&Number.isSafeInteger(out.app.appRevision)&&Array.isArray(out.app.schema?.collections)&&out.app.records&&typeof out.app.records==='object'))&&
+    (args.action!=='grant-work'||typeof out.grantId==='string');
+  await finishToolIntent(proof,verified,actual?{state:'completed',resultId:id}:{state:'unknown',code:'space_readback_unconfirmed'});
+  return FAIL('owner-turn-ended',actual?'主人对话已变更；原操作已取得实际回读，详情请在当前主人窗口核对，未重复执行。':
+    '主人对话已变更；原操作结果尚未核实，请查实际状态，未重复执行。');
 }
 async function spaceReceipt(proof,verified,receipt,resultId){
   const known=receipt?.ok===true&&isSpaceId(resultId);
@@ -290,10 +302,10 @@ export async function runChatSpace({service,proof,args,mainChat,pointer,index,po
       const payload=richMutationArgs(args);
       const auth=await startSpace(proof,args,payload,{direct:directSpace(args,origin),legacyKey:requestId(origin,args.action,String(args.title??'').normalize('NFKC').trim().toLowerCase())});
       if(!auth.ok)return auth;
-      if(auth.replay)return replaySpace(service,auth,args,proof);
+      if(auth.replay)return replaySpace(service,auth,args,proof,valid);
       const boundValid=intentStillValid(proof,auth,policy,valid);
       const out=await invokeToolIntent(proof,auth,()=>service.rich.execute({...payload,requestId:auth.requestId},{actor:'chat',valid:boundValid}));
-      if(!boundValid())return spaceReceipt(proof,auth,FAIL('owner-turn-ended','当前主人对话已结束；请重新核实实际应用。'),null);
+      if(!boundValid())return staleSpaceReceipt(proof,auth,args,out);
       const receipt=richResult(out,args,{requireApp:true,extra:{deduplicated:out.deduplicated===true,...(out.operationResults?{operationResults:out.operationResults}:{})}});
       if(receipt.ok)rememberRich(proof,out.space,out.app,{detail:true});
       return spaceReceipt(proof,auth,receipt,out.space?.id);
@@ -319,11 +331,11 @@ export async function runChatSpace({service,proof,args,mainChat,pointer,index,po
     if(args.action==='app-mutate'&&!before.app)return FAIL('rich-app-required','此空间尚无已发布的小应用。');
     const auth=await startSpace(proof,args,mutation,{space:s,app:before.app,direct,legacyKey:mutationKey,risk:sensitiveRecords?'approval':'ordinary'});
     if(!auth.ok)return auth;
-    if(auth.replay)return replaySpace(service,auth,args,proof);
+    if(auth.replay)return replaySpace(service,auth,args,proof,valid);
     const boundValid=intentStillValid(proof,auth,policy,valid);
     proof.seen.set('space-operation:'+mutationKey,fingerprint);
     const out=await invokeToolIntent(proof,auth,()=>service.rich.execute({...mutation,requestId:auth.requestId},{actor:'chat',valid:boundValid}));
-    if(!boundValid())return spaceReceipt(proof,auth,FAIL('owner-turn-ended','当前主人对话已改变，请核对实际应用。'),null);
+    if(!boundValid())return staleSpaceReceipt(proof,auth,args,out);
     const receipt=richResult(out,args,{requireApp:true,extra:{deduplicated:out.deduplicated===true,...(out.operationResults?{operationResults:out.operationResults}:{})}});
     if(receipt.ok)rememberRich(proof,out.space,out.app,{detail:true});
     return spaceReceipt(proof,auth,receipt,out.space?.id);
@@ -342,10 +354,10 @@ export async function runChatSpace({service,proof,args,mainChat,pointer,index,po
     const payload=onlyMutationArgs(args),legacyKey=requestId(origin,'create',String(args.title??'').normalize('NFKC').trim().toLowerCase());
     const auth=await startSpace(proof,args,payload,{direct,legacyKey});
     if(!auth.ok)return auth;
-    if(auth.replay)return replaySpace(service,auth,args,proof);
+    if(auth.replay)return replaySpace(service,auth,args,proof,valid);
     const boundValid=intentStillValid(proof,auth,policy,valid);
     const out=await invokeToolIntent(proof,auth,()=>service.execute({...payload,requestId:auth.requestId},{actor:'chat',valid:boundValid}));
-    if(!boundValid())return spaceReceipt(proof,auth,FAIL('owner-turn-ended','主人对话已改变；请由新对话核对实际空间状态。'),null);
+    if(!boundValid())return staleSpaceReceipt(proof,auth,args,out);
     if(!out.space)return spaceReceipt(proof,auth,FAIL('space-readback-unverified','原生空间回读缺失；未确认完成。'),null);
     remember(proof,out.space);return spaceReceipt(proof,auth,d(out.space,{deduplicated:out.deduplicated===true}),out.space.id);
   }
@@ -385,22 +397,22 @@ export async function runChatSpace({service,proof,args,mainChat,pointer,index,po
       chatSessionId:origin.sessionId,promptRequestId:row.work.promptRequestId,purpose};
     const auth=await startSpace(proof,args,payload,{space:s,work:row,direct,legacyKey:mutationKey,risk:purpose==='app-publish'?'approval':'ordinary'});
     if(!auth.ok)return auth;
-    if(auth.replay)return replaySpace(service,auth,args,proof);
+    if(auth.replay)return replaySpace(service,auth,args,proof,valid);
     const boundValid=intentStillValid(proof,auth,policy,valid);
     proof.seen.set('space-operation:'+mutationKey,fingerprint);
     const grant=await invokeToolIntent(proof,auth,()=>service.linkWork({...payload,requestId:auth.requestId},{actor:'chat',valid:boundValid}));
-    if(!boundValid())return spaceReceipt(proof,auth,FAIL('owner-turn-ended','主人对话已改变；请核对空间实际授权。'),null);
+    if(!boundValid())return staleSpaceReceipt(proof,auth,args,grant);
     if(!grant.space||!grant.grantId)return spaceReceipt(proof,auth,FAIL('work-grant-unconfirmed','实际空间授权回读未确认。'),null);
     remember(proof,grant.space);return spaceReceipt(proof,auth,d(grant.space,{grantId:grant.grantId,taskId:row.taskId,purpose,deduplicated:grant.deduplicated===true,note:'已绑定原生Work对同一空间的单次写入授权；仅实际更新回读后可声称完成。'}),grant.space.id);
   }
   const payload=onlyMutationArgs(args);
   const auth=await startSpace(proof,args,payload,{space:s,direct,legacyKey:mutationKey});
   if(!auth.ok)return auth;
-  if(auth.replay)return replaySpace(service,auth,args,proof);
+  if(auth.replay)return replaySpace(service,auth,args,proof,valid);
   const boundValid=intentStillValid(proof,auth,policy,valid);
   proof.seen.set('space-operation:'+mutationKey,fingerprint);
   const out=await invokeToolIntent(proof,auth,()=>service.execute({...payload,requestId:auth.requestId},{actor:'chat',valid:boundValid}));
-  if(!boundValid())return spaceReceipt(proof,auth,FAIL('owner-turn-ended','当前主人对话已改变，请重新核对空间真实状态。'),null);
+  if(!boundValid())return staleSpaceReceipt(proof,auth,args,out);
   if(!out.space)return spaceReceipt(proof,auth,FAIL('space-readback-unverified','原生空间回读缺失；未确认完成。'),null);
   remember(proof,out.space);return spaceReceipt(proof,auth,d(out.space,{deduplicated:out.deduplicated===true}),out.space.id);
 }
