@@ -47,9 +47,28 @@ const stripQuote=s=>normalized(s).replace(/^[“”"'‘’「」『』]+|[“�
 // action; actual task meaning is supplied by the model + native scope.
 const noConfirm=s=>/(?:不(?:要|用了|必|同意|确认|支持|行|能|可以)|别|算了|取消|撤销|暂停|停下|暂缓|拒绝|先不|等一下|等会|等等|later|not now|don.t|stop|cancel|no\b)/iu.test(s);
 const positive=/^(?:(?:嗯+|那|哦|噢|ok|okay|好)[，,\s]*)?(?:好(?:的|啊|呀|吧)?|可以(?:了|啊|吧|呀)?|行(?:了|啊|吧)?|对(?:的|啊|就是)?|确认|同意|批准|没问题|没错|是的|继续(?:做|吧|执行)?|(?:就)?(?:按|照)(?:你(?:刚才|上面)?(?:所)?说的|刚才的|上面说的|这个|这个方案|这样|这个计划)(?:来|做|办|继续|执行)?(?:吧|就行)?|就这样(?:吧|做|办|继续)?|(?:开始|做|办|执行|来)(?:吧|就行)|嗯+|yes|sure|ok(?:ay)?|go ahead|proceed|do it)(?:[啊呀吧哈了]|[,，。.!！\s])*$/iu;
-export function naturalOwnerConfirmation(value){
+// A terse affirmative can include a verb referring to the single frozen
+// operation (e.g. “好，建吧”). Treat it as action-restricted, never as an
+// authorization for a different kind of write or a newly supplied object.
+const elliptical=/^(?:(?:好(?:的)?|行|可以|对|嗯+|ok(?:ay)?|yes)[，,\s]*)?(?:那|就|先)?(新建|创建|建立|建|生成|制作|保存|更新|修改|改|启用|开启|安排|交办|派|查询|搜索|查)(?:吧|就行|啊|呀)(?:[,，。.!！\s])*$/iu;
+function ellipticalMatches(verb,action){
+ if(typeof action!=='string')return true; // recognizes the utterance, not authority
+ if(action==='__generic-only__')return false;
+ if(/^(?:新建|创建|建立|建|生成|制作)$/.test(verb))
+   return /(?:^|\.)(?:create(?:-|$)|app-create$|feed-to-idea$|idea-to-goal$|generate(?:-|$))/.test(action);
+ if(verb==='保存'||/^(?:更新|修改|改)$/.test(verb))
+   return /(?:^|\.)(?:update(?:-|$)|edit(?:-|$)|save(?:-|$)|app-update$|record-(?:create|update)$)/.test(action);
+ if(/^(?:启用|开启)$/.test(verb))return /(?:^|\.)(?:enable(?:-|$)|resume(?:-|$))/.test(action);
+ if(/^(?:安排|交办|派)$/.test(verb))return action==='work.standard-work'||action==='work.research';
+ if(/^(?:查询|搜索|查)$/.test(verb))return /(?:^|\.)(?:search|read|lookup)$/.test(action);
+ return false;
+}
+export function naturalOwnerConfirmation(value,action){
  const s=normalized(value);
- return s.length>0&&s.length<=90&&!noConfirm(s)&&!isRevocationText(s)&&positive.test(s);
+ if(!s||s.length>90||noConfirm(s)||isRevocationText(s))return false;
+ if(positive.test(s))return true;
+ const match=elliptical.exec(s);
+ return !!match&&ellipticalMatches(match[1],action);
 }
 const secretLike=s=>/(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{25,}|sk-[A-Za-z0-9_-]{24,}|Bearer\s+\S+|-----BEGIN .*PRIVATE KEY-----|(?:密码|密钥|令牌|password|secret|api[_ -]?key)\s*[:=：])/iu.test(s);
 const safeLabel=(label,action)=>{
@@ -153,7 +172,7 @@ function selectedPending(data,origin,revision,now,action,intentId){
  if(candidates.length!==1)return fail(candidates.length>1?'intent_ambiguous':'no_pending_intent',candidates.length>1?'有多个待确认动作，请明确选择。':'没有唯一有效待确认动作，请先核实。');
  const r=candidates[0];
  if(intentId&&r.intentId!==intentId)return fail('intent_reference_mismatch','待确认对象不匹配。');
- if(r.action!==action)return fail('intent_action_mismatch','本轮确认并非该动作，不能变为其他操作。');
+ if(r.action!==action||!naturalOwnerConfirmation(origin.text,r.action))return fail('intent_action_mismatch','本轮确认并非该动作，不能变为其他操作。');
  return {ok:true,record:r};
 }
 function nativeCall(data,callId,toolName,{before,maxSeq}={}){
@@ -189,7 +208,7 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
   if(phase==='proposed'){
    if(now>r.expiresAtMs){phase='revoked';code='intent_expired';projected=true;}
    else if(Number.isSafeInteger(policyRevision)&&policyRevision!==r.ownerPolicyRevision){phase='revoked';code='owner_policy_changed';projected=true;}
-   else if(latestOwner?.seq>r.seq&&(!naturalOwnerConfirmation(text(latestOwner.data))||isRevocationText(text(latestOwner.data)))){phase='revoked';code='intent_superseded';projected=true;}
+   else if(latestOwner?.seq>r.seq&&(!naturalOwnerConfirmation(text(latestOwner.data),r.action)||isRevocationText(text(latestOwner.data)))){phase='revoked';code='intent_superseded';projected=true;}
   }
   // Only whitelisted receipt fields, no original native tool payload.
   return {v:1,seq:r.seq,intentId:r.intentId,phase,action:r.action,actionHash:r.actionHash,requestId:r.requestId,
@@ -217,7 +236,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
    * This returns raw source only to the native tool driver. */
   async previousOwnerEvidence(){
    try{
-    if(!live()||!naturalOwnerConfirmation(origin.text)||isRevocationText(origin.text))return null;
+    if(!live()||!naturalOwnerConfirmation(origin.text,'__generic-only__')||isRevocationText(origin.text))return null;
     const d=await state(),p=d?.previous;
     if(!p||nativeOwnerId(p.data)!==origin.owner||isRevocationText(text(p.data))||
       !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))return null;
@@ -257,7 +276,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      const exact=normalizeAction(action,options);
      if(deniedAction(origin.text,action)||(isRevocationText(origin.text)&&!(shrinkAction(action)&&options.direct===true)))return fail('intent_revoked','主人已取消或明确禁止该具体操作，未继续。');
      let verifiedPrior=null;
-     if(options.directFromPrior&&options.direct===true&&exact.risk!=='approval'&&naturalOwnerConfirmation(origin.text)){
+     if(options.directFromPrior&&options.direct===true&&exact.risk!=='approval'&&naturalOwnerConfirmation(origin.text,'__generic-only__')){
        const p=d.previous,pr=options.directFromPrior;
        if(!p||nativeOwnerId(p.data)!==origin.owner||p.data.id!==pr.messageId||
          typeof pr.quote!=='string'||!normalized(text(p.data)).includes(normalized(pr.quote))||

@@ -57,6 +57,20 @@ test('actual cancellation, expiry, policy change, frozen object modification can
   assert.equal(result.ok,false,variant);
  }
 });
+test('ordinary elliptical affirmative binds only the matching frozen operation',async()=>{
+ assert(naturalOwnerConfirmation('好，建吧。','growth.create-goal'));
+ assert(naturalOwnerConfirmation('行，新建吧','space.app-create'));
+ assert(!naturalOwnerConfirmation('好，建吧。','space.update'));
+ assert(!naturalOwnerConfirmation('好，建吧。','__generic-only__'));
+ assert(!naturalOwnerConfirmation('好，建一个新的目标','growth.create-goal'));
+ assert(!naturalOwnerConfirmation('好，建吧，不过别执行','growth.create-goal'));
+ let f=fixture(),p=await propose(f);f.assistant('确认创建合成项目板？');
+ let o=f.user('好，建吧。');let a=f.authority(o,f.call({intentId:p.intentId}));
+ assert((await a.resume('space.app-create',{intentId:p.intentId,toolName:'zy_space'})).ok);
+ f=fixture();p=await propose(f);f.assistant('确认创建合成项目板？');
+ o=f.user('好，修改吧。');a=f.authority(o,f.call({intentId:p.intentId}));
+ assert.equal((await a.resume('space.app-create',{intentId:p.intentId,toolName:'zy_space'})).kind,'intent_action_mismatch');
+});
 test('direct action binds real owner, native call, authorization revision; uncertain cannot be replayed; fresh distinct owner event',async()=>{
  const f=fixture(),o=f.user('制作一张用于每日练习的表格');
  const auth=f.authority(o,f.call(payload));const a=await auth.authorize('space.app-create',{...options,direct:true});

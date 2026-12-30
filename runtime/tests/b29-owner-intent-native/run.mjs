@@ -220,7 +220,7 @@ try{
  const beforeGoal=await goalCount();
  const g=proposal(await ask(sid,'我希望有一项长期读书安排。',{call:growthCall({action:'create-goal',title:'合成读书目标',description:'长期规划，不自动执行'})}));
  check('growth proposal pending without mutation',!!g?.intentId&&await goalCount()===beforeGoal);
- const gres=result(await ask(sid,'行',{call:growthCall({action:'create-goal',intentId:g.intentId,title:'不应替换'})}));
+ const gres=result(await ask(sid,'好，建吧。',{call:growthCall({action:'create-goal',intentId:g.intentId,title:'不应替换'})}));
  check('growth short confirmation creates actual frozen planned Goal, not hidden auto-execution',gres?.ok===true&&gres.goal?.title==='合成读书目标'&&gres.goal?.stage==='planned'&&gres.autonomousExecutionEnabled===false&&await goalCount()===beforeGoal+1);
  const bad=await ask(sid,'这句话是“创建目标”，只是引用。',{call:growthCall({action:'create-goal',title:'引文不得执行'})});
  check('quoted external/action wording cannot mutate growth state',!result(bad)?.ok&&await goalCount()===beforeGoal+1);
