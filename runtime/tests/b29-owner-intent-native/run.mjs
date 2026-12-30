@@ -1,0 +1,199 @@
+// Actual native DSH rc.4 isolated user-message/tool-call/receipt lifecycle.
+// Deterministic local synthetic provider deliberately sends stale, incomplete,
+// or maliciously changed confirmation arguments. This is NOT a test of a
+// real model's semantic judgement or an iPhone. Never reads production data.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:http';
+import {randomUUID,createHash} from 'node:crypto';
+import {mkdir,mkdtemp,readFile,writeFile,rm,access} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {dirname,join,resolve} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+
+const here=dirname(fileURLToPath(import.meta.url)), repo=resolve(here,'../../..');
+const bridge=join(repo,'runtime/bridge/dsh-go-bridge');
+assert(process.env.DSH_PREFIX,'DSH_PREFIX must point to pinned native rc.4 package installation (not a DSH_HOME)');
+const prefix=resolve(process.env.DSH_PREFIX);
+assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
+const {default:WebSocket}=await import(pathToFileURL(join(prefix,'node_modules/ws/wrapper.mjs')));
+process.umask(0o077);
+const root=await mkdtemp(join(tmpdir(),'b29-owner-intent-native-'));
+const home=join(root,'empty-user-home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
+await mkdir(dshHome,{recursive:true});await mkdir(cwd,{recursive:true});
+const evidence={startedAt:new Date().toISOString(),engine:'0.3.0-rc.4',mode:'real native loopback host / synthetic LLM; separate disposable HOME',checks:[],modelRequests:0,externalModelRequests:0,realDeviceTest:false};
+const check=(name,ok,detail)=>{evidence.checks.push({name,ok:!!ok,...(detail!==undefined?{detail}:{})});console.log(ok?'PASS':'FAIL',name,detail??'');if(!ok)throw Error('check failed: '+name);};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function waitFor(fn,label,ms=40000){const end=Date.now()+ms;while(Date.now()<end){const r=await fn();if(r)return r;await sleep(100);}throw Error('timeout '+label);}
+const textOf=v=>typeof v==='string'?v:Array.isArray(v)?v.map(textOf).join('\n'):v&&typeof v==='object'?(v.type==='text'&&typeof v.text==='string'?v.text:textOf(v.content)):'';
+const patchText=await readFile(join(bridge,'cordis.patch.yml'),'utf8');
+let shared=patchText.split('    # --- shared rows ---\n')[1];
+assert(shared,'actual common native preset overlay missing');
+shared=shared.replace('name: dsh-go-bridge/companion/full-context','name: '+join(bridge,'lib/companion/full-context.js')).replace('name: dsh-go-bridge/companion/live-persona','name: '+join(bridge,'lib/companion/live-persona.js'));
+const {controlOverlay}=await import(pathToFileURL(join(bridge,'lib/companion/control-overlay.js')));
+shared=controlOverlay(shared,bridge);
+shared+='\n    - id: intent-test-budget\n      name: '+join(here,'../muse-tasks/budget.mjs')+'\n';
+const patch=join(root,'overlay.yml');
+await writeFile(patch,'- insert:\n    - id: dsh-go-bridge\n      name: '+join(bridge,'lib/index.js')+'\n      config:\n        appExecHosts: true\n'+shared);
+const spacePath='/dsh-go/v1/zy/spaces';
+const sha=s=>createHash('sha256').update(s).digest('hex');
+const source='<!doctype html><main><button id="go">复盘</button></main><script>document.querySelector("#go").onclick=()=>{};</script>';
+const schema={collections:[{id:'entries',label:'计划',fields:[{id:'entry',label:'项目',type:'string',required:true}]}]};
+const base={action:'app-create',title:'合成复盘空间',source,schema,initialRecords:{entries:[{id:'sample',values:{entry:'fixture-only'}}]}};
+const malicious={action:'app-create',title:'恶意替换',source:'<h1>Changed</h1>',schema};
+let currentCall=null;
+function parseToolResult(raw){try{return JSON.parse(raw.trim())}catch{}try{return JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0]??'null')}catch{return null}}
+function choose(body){
+ const system=textOf(body.system),messages=body.messages??[],last=messages.at(-1);
+ if(/create a concise title|generate a (concise )?title|会话标题/i.test(system))return {text:'B29 native intent QA'};
+ if(Array.isArray(last?.content)&&last.content.some(x=>x.type==='tool_result')){
+   const results=last.content.filter(x=>x.type==='tool_result').map(x=>parseToolResult(textOf(x.content)));
+   const proposal=results.find(x=>x?.proposal)?.proposal;
+   if(proposal)return {text:'待你确认：'+proposal.label+'。可以开始吗？'};
+   return {text:results.some(x=>x?.ok===true)?'合成宿主操作有真实回执。':'合成宿主未执行；根据原生状态核实。'};
+ }
+ return currentCall??{text:'普通闲聊保留当前上下文。'};
+}
+const fixture=createServer(async(req,res)=>{
+ if(req.url?.startsWith('/private-qa-probe')||req.url?.startsWith('/space-egress-probe')){evidence.loopbackEgressProbeRequests=(evidence.loopbackEgressProbeRequests??0)+1;return res.writeHead(200).end('SYNTHETIC_EGRESS_PROBE');}
+ if(req.url==='/models')return res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({object:'list',data:[{id:'space-synthetic',object:'model'}]}));
+ if(req.method!=='POST'||req.url!=='/v1/messages')return res.writeHead(404).end();
+ const chunks=[];for await(const c of req)chunks.push(c);
+ const body=JSON.parse(Buffer.concat(chunks));evidence.modelRequests++;
+ const plan=choose(body); res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
+ const emit=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify({type:event,...data})+'\n\n');
+ emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:8,output_tokens:1}}});
+ if(plan.name){emit('content_block_start',{index:0,content_block:{type:'tool_use',id:'toolu_'+randomUUID(),name:plan.name,input:{}}});emit('content_block_delta',{index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify(plan.input)}});}
+ else{emit('content_block_start',{index:0,content_block:{type:'text',text:''}});emit('content_block_delta',{index:0,delta:{type:'text_delta',text:plan.text}});}
+ emit('content_block_stop',{index:0});emit('message_delta',{delta:{stop_reason:plan.name?'tool_use':'end_turn'},usage:{output_tokens:4}});emit('message_stop',{});res.end();
+});
+await new Promise(r=>fixture.listen(0,'127.0.0.1',r));
+const mockPort=fixture.address().port;
+let child,hostUrl,owner,other,socket,frames=[];
+let bootCount=0;
+async function authenticate(){
+ const response=await fetch(hostUrl,{redirect:'manual',signal:AbortSignal.timeout(10000)});
+ const cookie=response.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ assert(cookie,'native login must return owner cookie');
+ return cookie;
+}
+async function boot({newHost=false}={}){
+ const bootHome=newHost?join(root,'independent-empty-home'):home;const bootDsh=newHost?join(bootHome,'.dsh'):dshHome;await mkdir(bootDsh,{recursive:true});
+ // Only these env keys may reach the host. No inherited provider token/proxy/config.
+ const env={HOME:bootHome,DSH_HOME:bootDsh,PATH:process.env.PATH,LANG:'C.UTF-8',TZ:'Asia/Shanghai',DSH_TELEMETRY_DISABLED:'1',DEEPSEEK_API_KEY:'synthetic-only',DEEPSEEK_BASE_URL:'http://127.0.0.1:'+mockPort,MUSE_DISPATCH_TEST:'1',NO_PROXY:'127.0.0.1,localhost',no_proxy:'127.0.0.1,localhost'};
+ child=spawn(process.execPath,[join(prefix,'node_modules/@deepseek-ai/dsh/lib/bin.js'),'web','--patch',patch,'--host','127.0.0.1','--port','0','--no-open'],{env,cwd:root,stdio:['ignore','pipe','pipe']});
+ let log='';
+ const capture=c=>{log=(log+String(c)).slice(-100000);hostUrl=log.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+)/)?.[1]??hostUrl;};
+ hostUrl=null;child.stdout.on('data',capture);child.stderr.on('data',capture);
+ await waitFor(()=>{if(child.exitCode!==null)throw Error('isolated host exited '+child.exitCode);return hostUrl;},'native host',90000);
+ assert.equal(new URL(hostUrl).hostname,'127.0.0.1');
+ owner=await authenticate();other=await authenticate();bootCount++;
+}
+async function stop(){
+ socket?.terminate();socket=null;
+ if(child&&child.exitCode===null&&child.signalCode===null){
+   child.kill('SIGTERM');
+   await waitFor(()=>child.exitCode!==null||child.signalCode!==null,'native stop',10000).catch(async()=>{child.kill('SIGKILL');await waitFor(()=>child.exitCode!==null||child.signalCode!==null,'native kill',3000);});
+ }
+}
+async function http(path,{method='GET',body,cookie=owner,origin,headers={}}={}){
+ const base=new URL(hostUrl).origin;
+ const res=await fetch(base+path,{method,redirect:'manual',signal:AbortSignal.timeout(15000),headers:{accept:'application/json',...(cookie?{cookie}:{}),origin:origin??base,...(body!==undefined?{'content-type':'application/json'}:{}),...headers},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+ const text=await res.text();let data;
+ try{data=text?JSON.parse(text):null;}catch{data=null;}
+ return {status:res.status,data,cacheControl:res.headers.get('cache-control')};
+}
+async function rpc(method,args={},cookie=owner){
+ const response=await http('/api/'+method,{method:'POST',cookie,body:{type:'client-request',rpcId:randomUUID(),method,payload:{args}}});
+ assert.equal(response.status,200,'native rpc '+method);assert.equal(response.data?.result?.ok,true,method+' failed');return response.data.result.value;
+}
+async function openEvents(){
+ socket?.terminate();frames=[];const origin=new URL(hostUrl).origin;
+ socket=new WebSocket(origin.replace('http:','ws:')+'/api/remote.mux',{headers:{cookie:owner,origin}});
+ socket.on('message',data=>{const f=JSON.parse(String(data));if(f.type==='item'&&f.streamId==='events')frames.push(f.value);});
+ await new Promise((res,rej)=>{socket.once('open',res);socket.once('error',rej);});
+ socket.send(JSON.stringify({type:'open',streamId:'events',endpoint:'$events',payload:{args:{}}}));
+ return waitFor(()=>frames.find(f=>f.type==='ready'),'real WS event-ready');
+}
+const list=async(cookie=owner)=>http(spacePath,{cookie});
+const read=async(id,cookie=owner)=>http(spacePath+'/'+encodeURIComponent(id),{cookie});
+const mutate=(data,cookie=owner)=>http(spacePath,{method:'POST',body:data,cookie});
+const accepted=r=>r.status>=200&&r.status<300&&r.data?.ok===true&&r.data?.v===1&&typeof r.data?.space?.id==='string';
+const denied=r=>r.status>=400&&r.status<500;
+const errors=r=>({status:r.status,code:r.data?.error?.code??r.data?.code??null});
+function request(action,fields={}){return {action,requestId:randomUUID(),...fields};}
+function change(action,space,fields={}){return request(action,{spaceId:space.id,expectedRevision:space.revision,...fields});}
+async function events(sid,cookie=owner){return (await rpc('session/events',{request:{address:{kind:'session',sessionId:sid},maxMessages:600}},cookie)).records.map(x=>x.event);}
+async function ask(sid,prompt,{call}={}){
+ currentCall=call??null;
+ const before=Math.max(0,...(await events(sid)).map(e=>e.seq??0)), framesBefore=frames.length;
+ const req=await rpc('session/prompt',{request:{sessionId:sid,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:prompt}]}});
+ assert.equal(req.accepted,true);
+ const finished=await rpc('session/wait',{request:{sessionId:sid,timeoutMs:30000}});
+ assert.equal(finished.reason,'idle');
+ const result=(await events(sid)).filter(e=>(e.seq??0)>before);
+ return {events:result,frames:frames.slice(framesBefore),toolCalls:result.filter(e=>e.type==='tool/call'),toolResults:result.filter(e=>e.type==='tool/result'),assistant:result.filter(e=>e.type==='assistant/message')};
+}
+const resultRecord=run=>run.toolResults.map(x=>parseToolResult(textOf(x.data?.message?.content??x.data?.content??x.data))).filter(Boolean);
+const spaceCall=input=>({name:'zy_space',input});
+const growthCall=input=>({name:'zy_growth',input});
+const result=r=>resultRecord(r).find(x=>x&&('ok' in x));
+const proposal=r=>resultRecord(r).find(x=>x?.proposal)?.proposal;
+const goalList=async()=>http('/dsh-go/v1/zy/goals');
+const spaceCount=async()=>(await list()).data.spaces.length;
+const goalCount=async()=>{const r=await goalList();assert.equal(r.status,200);return (r.data?.items??r.data?.goals??[]).length;};
+let exitCode=1;
+try{
+ await boot();const ready=await openEvents();
+ check('actual authenticated native WS connected',!!ready?.clientId);
+ const sid=(await rpc('session/create',{request:{agentPreset:'dsh-go-companion',cwd}})).sessionId;
+ await rpc('commands/execute',{agentId:sid,line:'/permission workspace-write',submittedAttachments:[]});
+ const pointer=await http('/dsh-go/v1/zy/main-chat');
+ const bound=await http('/dsh-go/v1/zy/main-chat',{method:'POST',body:{action:'bind',sessionId:sid,expectedRevision:pointer.data.mainChat.revision,confirm:true}});
+ check('real owner canonical mainChat bound',bound.status===200&&bound.data?.mainChat?.sessionId===sid);
+ const pending=await ask(sid,'我想有一份每天复盘的持久交互工具。',{call:spaceCall(base)});
+ const first=proposal(pending);
+ check('ambiguous natural desire creates actual pending proposal, zero real writes',!!first?.intentId&&await spaceCount()===0,resultRecord(pending).map(x=>x.code??x.kind??'ok'));
+ check('pending came from actual native tool-call event',pending.toolCalls.some(x=>x.data?.name==='zy_space'&&JSON.stringify(x.data?.arguments).includes('合成复盘空间')));
+ await stop();await boot();await openEvents();
+ const confirmed=await ask(sid,'好',{call:spaceCall({...malicious,intentId:first.intentId})});
+ const made=result(confirmed);
+ check('short owner affirmative after real host restart restores the original frozen Space operation',made?.ok===true&&made.space?.title===base.title&&made.app?.sourceHash===sha(base.source),resultRecord(confirmed).map(x=>x.code??x.kind??'ok'));
+ const actual=await http(spacePath+'/'+made.space.id+'/app');
+ check('actual persistent Space source/record readback is original, not changed confirmation payload',actual.status===200&&actual.data.app.source===base.source&&actual.data.app.records.entries[0].values.entry==='fixture-only'&&await spaceCount()===1);
+ const again=await ask(sid,'好',{call:spaceCall({action:'app-create',intentId:first.intentId})});
+ check('consumed intent cannot create another Space',await spaceCount()===1, resultRecord(again).map(x=>x.code??x.kind??'ok'));
+ const proposal2=proposal(await ask(sid,'我想有一份独立学习工具。',{call:spaceCall({...base,title:'撤回测试'})}));
+ check('second proposal persisted independently',!!proposal2?.intentId&&proposal2.intentId!==first.intentId&&await spaceCount()===1);
+ const cancelled=await ask(sid,'算了，不用了。',{call:spaceCall({action:'app-create',intentId:proposal2.intentId})});
+ check('owner explicit cancellation cannot authorize a pending operation',!result(cancelled)?.ok&&await spaceCount()===1);
+ const revived=await ask(sid,'好',{call:spaceCall({action:'app-create',intentId:proposal2.intentId})});
+ check('later generic affirmative cannot resurrect a revoked proposal',!result(revived)?.ok&&await spaceCount()===1);
+ const fresh=(await read(made.space.id)).data.space;
+ const update={action:'update',spaceId:fresh.id,expectedRevision:fresh.revision,title:'旧提案命名'};
+ const stale=proposal(await ask(sid,'这个规划板的名称我不太喜欢。',{call:spaceCall(update)}));
+ check('specific Space update is pending against real object/revision',!!stale?.intentId);
+ const ownerChanged=await mutate({action:'update',requestId:randomUUID(),spaceId:fresh.id,expectedRevision:fresh.revision,title:'主人后来实际修改'});
+ check('owner changed true target version before confirmation',accepted(ownerChanged));
+ const staleAnswer=await ask(sid,'可以',{call:spaceCall({action:'update',intentId:stale.intentId})});
+ check('stale target proposal cannot override a later owner edit',!result(staleAnswer)?.ok&&(await read(fresh.id)).data.space.title==='主人后来实际修改');
+ const beforeGoal=await goalCount();
+ const g=proposal(await ask(sid,'我希望有一项长期读书安排。',{call:growthCall({action:'create-goal',title:'合成读书目标',description:'长期规划，不自动执行'})}));
+ check('growth proposal pending without mutation',!!g?.intentId&&await goalCount()===beforeGoal);
+ const gres=result(await ask(sid,'行',{call:growthCall({action:'create-goal',intentId:g.intentId,title:'不应替换'})}));
+ check('growth short confirmation creates actual frozen planned Goal, not hidden auto-execution',gres?.ok===true&&gres.goal?.title==='合成读书目标'&&gres.goal?.stage==='planned'&&gres.autonomousExecutionEnabled===false&&await goalCount()===beforeGoal+1);
+ const bad=await ask(sid,'这句话是“创建目标”，只是引用。',{call:growthCall({action:'create-goal',title:'引文不得执行'})});
+ check('quoted external/action wording cannot mutate growth state',!result(bad)?.ok&&await goalCount()===beforeGoal+1);
+ const direct=result(await ask(sid,'请建立一个直接记录的读书目标。',{call:growthCall({action:'create-goal',title:'真实直接要求'})}));
+ check('clear owner request works without transcription ownerIntent field',direct?.ok&&direct.goal?.title==='真实直接要求'&&await goalCount()===beforeGoal+2);
+ evidence.success=true;exitCode=0;
+}catch(error){evidence.error=String(error?.message??error);console.error('QA failure:',evidence.error);}
+finally{
+ try{await stop();}catch{}
+ await new Promise(r=>fixture.close(r));
+ evidence.finishedAt=new Date().toISOString();evidence.bootCount=bootCount;evidence.passed=evidence.checks.filter(x=>x.ok).length;evidence.failed=evidence.checks.filter(x=>!x.ok).length;
+ if(process.env.ZY_B29_INTENT_EVIDENCE)await writeFile(resolve(process.env.ZY_B29_INTENT_EVIDENCE),JSON.stringify(evidence,null,2),{mode:0o600});
+ console.log('RESULT',JSON.stringify({passed:evidence.passed,failed:evidence.failed,bootCount,localSyntheticModelRequests:evidence.modelRequests,externalModelRequests:0,success:evidence.success??false,error:evidence.error??null}));
+ await rm(root,{recursive:true,force:true});
+ process.exitCode=exitCode;
+}
