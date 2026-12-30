@@ -211,6 +211,8 @@ try{
  check('owner explicit cancellation cannot authorize a pending operation',!result(cancelled)?.ok&&await spaceCount()===1);
  const revived=await ask(sid,'好',{call:spaceCall({action:'app-create',intentId:proposal2.intentId})});
  check('later generic affirmative cannot resurrect a revoked proposal',!result(revived)?.ok&&await spaceCount()===1);
+ const revokedView=(await intentProjection()).data;
+ check('actual owner intent GET remains revoked after a later compatible owner message',revokedView.items.some(x=>x.intentId===proposal2.intentId&&x.phase==='revoked'));
  const fresh=(await read(made.space.id)).data.space;
  const update={action:'update',spaceId:fresh.id,expectedRevision:fresh.revision,title:'旧提案命名'};
  const stale=proposal(await ask(sid,'这个规划板的名称我不太喜欢。',{call:spaceCall(update)}));

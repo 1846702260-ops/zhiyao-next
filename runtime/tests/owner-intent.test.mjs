@@ -116,3 +116,19 @@ test('actual conversational goal pause confirmation cannot become a different op
  const f2=fixture(),unrelated=f2.user(phrase),auth=f2.authority(unrelated,f2.call(op,'zy_growth'));
  assert(!(await auth.authorize('growth.pause-goal',{...opt,direct:true})).ok); // requires actual unique frozen proposal
 });
+
+test('cancelled old proposal cannot be revived in read-only projection by later compatible owner request',async()=>{
+ const f=fixture(),old=await propose(f);f.assistant('是否创建这个项目板？');
+ f.user('算了，不用了。');f.assistant('知道了。');
+ const project=()=>projectOwnerIntents(f.session.events,f.session.id,{coverage:'complete',now:1000,policyRevision:2});
+ assert.equal(project().items.find(x=>x.intentId===old.intentId)?.phase,'revoked');
+ const replacement=await propose(f);f.assistant('是否创建另一个项目板？');
+ const o=f.user('好，建吧。');const authority=f.authority(o,f.call({action:'app-create',intentId:replacement.intentId}));
+ const restored=await authority.resume('space.app-create',{intentId:replacement.intentId,toolName:'zy_space'});assert(restored.ok);
+ assert.equal((await authority.resume('space.app-create',{intentId:old.intentId,toolName:'zy_space'})).ok,false);
+ assert.equal(project().items.find(x=>x.intentId===old.intentId)?.phase,'revoked');
+ assert.equal(project().items.find(x=>x.intentId===replacement.intentId)?.phase,'proposed');
+ const allowed=await authority.authorize('space.app-create',{...options,intentId:replacement.intentId});assert(allowed.ok);await authority.finish(allowed,{state:'completed',resultId:'new-space'});
+ assert.equal(project().items.find(x=>x.intentId===old.intentId)?.phase,'revoked');
+ assert.equal(project().items.find(x=>x.intentId===replacement.intentId)?.phase,'completed');
+});

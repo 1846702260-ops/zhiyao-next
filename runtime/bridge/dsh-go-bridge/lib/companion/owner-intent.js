@@ -224,7 +224,19 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
   if(phase==='proposed'){
    if(now>r.expiresAtMs){phase='revoked';code='intent_expired';projected=true;}
    else if(Number.isSafeInteger(policyRevision)&&policyRevision!==r.ownerPolicyRevision){phase='revoked';code='owner_policy_changed';projected=true;}
-   else if(latestOwner?.seq>r.seq&&(!naturalOwnerConfirmation(text(latestOwner.data),r.action)||(isRevocationText(text(latestOwner.data))&&!pauseConfirmation(text(latestOwner.data),r.action)))){phase='revoked';code='intent_superseded';projected=true;}
+   else {
+    // A proposal is eligible only for the immediately following owner
+    // request. Project the FIRST superseding request, not merely the most
+    // recent utterance. Later generic agreement must not make a cancelled
+    // historical proposal appear pending again, even after a cold restart.
+    const nextOwners=owners.filter(e=>e.seq>r.seq);
+    const first=nextOwners[0];
+    const replaced=first&&nextOwners.some(e=>e.data.source.rpcId!==first.data.source.rpcId);
+    if(first&&(replaced||!naturalOwnerConfirmation(text(first.data),r.action)||
+      (isRevocationText(text(first.data))&&!pauseConfirmation(text(first.data),r.action)))){
+      phase='revoked';code='intent_superseded';projected=true;
+    }
+   }
   }
   // Only whitelisted receipt fields, no original native tool payload.
   return {v:1,seq:r.seq,intentId:r.intentId,phase,action:r.action,actionHash:r.actionHash,requestId:r.requestId,
