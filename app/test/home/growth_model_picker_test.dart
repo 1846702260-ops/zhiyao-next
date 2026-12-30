@@ -126,6 +126,52 @@ class _GrowthStatusApi extends ZyLifeApi {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   setUpAll(loadTestFonts);
+  for (final brightness in Brightness.values) {
+    testWidgets('动态信息流与推荐详情 ${brightness.name}', (tester) async {
+      final host = await FakeZyHost.inMemory(
+        instructionText: '关注周末出行、城市活动和开源工具',
+        feedItems: [
+          {
+            ...sampleFeedItem(
+              title: '沿着海岸线，找一条周末骑行路线',
+              summary: '从海滨公园出发，沿绿道向西骑到灯塔。前半程有树荫，后半程紧贴海岸，适合傍晚慢慢骑，在栈桥看日落。',
+              whyCreated: '你想找一条不赶时间、沿途能看海的周末短途路线。',
+            ),
+            'source': {'url': 'https://example.org/coast', 'title': '城市骑行指南 · 海滨绿道地图'},
+          },
+          {
+            ...sampleFeedItem(
+              id: 'feed-0002',
+              title: '把闲置的小主机变成家庭相册',
+              summary: '用开源工具整理手机照片，按拍摄时间归档，在家里的电脑和平板上都能浏览。',
+              whyCreated: '你关注家庭存储和开源工具。',
+            ),
+            'createdAt': '2026-12-26T00:20:00Z',
+            'source': {'url': 'https://example.org/photos', 'title': '开源手册 · 本地相册'},
+          },
+        ],
+      );
+      addTearDown(host.close);
+      usePhoneView(tester);
+      await tester.pumpWidget(testApp(
+        RepaintBoundary(key: _boundaryKey, child: Material(child: FeedPage(onOpenLeft: () {}))),
+        brightness: brightness,
+        overrides: _overrides(host),
+      ));
+      await _settle(tester);
+      await _capture(tester, 'stream-${brightness.name}');
+      await _tapVisible(tester, find.byKey(const ValueKey('feed-why-feed-0001')));
+      expect(find.textContaining('你想找一条'), findsOneWidget);
+      expect(find.textContaining('你关注家庭'), findsNothing);
+      await _capture(tester, 'reason-${brightness.name}');
+      tester.view.physicalSize = const Size(640, 1440);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('窄屏大字可选择结束时间，保存前不提交', (tester) async {
     final host = await FakeZyHost.inMemory();
     addTearDown(host.close);

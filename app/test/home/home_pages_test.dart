@@ -132,7 +132,11 @@ void main() {
 
       expect(find.text('阳江今日天气与出行提示'), findsOneWidget);
       expect(find.text('旧闻更正版'), findsOneWidget);
-      expect(find.text('为什么推荐：你关注本地天气与出行'), findsNWidgets(2));
+      expect(find.text('你关注本地天气与出行'), findsNothing);
+      await _tapKey(tester, 'feed-why-feed-0001');
+      expect(find.text('你关注本地天气与出行'), findsOneWidget);
+      await _tapKey(tester, 'feed-why-feed-0001');
+      expect(find.text('你关注本地天气与出行'), findsNothing);
       expect(find.text('已核实'), findsOneWidget);
       expect(find.text('已更正'), findsOneWidget);
       expect(find.text('背景资料'), findsOneWidget);

@@ -8,7 +8,7 @@ import '../../state/home_tabs_state.dart';
 import '../../state/hosts_state.dart';
 import 'growth_chat.dart';
 import '../../state/work_session_source_state.dart';
-import '../../state/shell_skin_state.dart';
+import 'feed_source_art.dart';
 import '../../state/zy_life_state.dart';
 import '../../zy_life/zy_life_api.dart';
 import '../community/community_widgets.dart' show communityDate, openCommunityLink;
@@ -33,18 +33,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   final _busyItems = <String>{};
   int? _instructionVersion;
   bool _instructionDirty = false;
-  bool _applyingInstruction = false;
   String? _syncScheduledFor;
   bool _savingInstruction = false;
   bool _exploring = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _instruction.addListener(() {
-      if (!_applyingInstruction) _instructionDirty = true;
-    });
-  }
 
   @override
   void dispose() {
@@ -60,9 +51,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     _syncScheduledFor = stamp;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _instructionDirty) return;
-      _applyingInstruction = true;
       if (_instruction.text != instruction.text) _instruction.text = instruction.text;
-      _applyingInstruction = false;
       _instructionVersion = instruction.version;
     });
   }
@@ -140,7 +129,8 @@ class _FeedPageState extends ConsumerState<FeedPage> {
           );
       if (!mounted) return;
       final newCount = result.run.zeroOutputReason != null && result.run.produced == 0
-          ? 0 : (result.items.isNotEmpty ? result.items.length : result.run.produced);
+          ? 0
+          : (result.items.isNotEmpty ? result.items.length : result.run.produced);
       final updated = result.run.updated;
       final l = context.l10n;
       final message = switch ((newCount, updated)) {
@@ -155,22 +145,35 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       final l = context.l10n;
       if (error.code == 'zy/conflict' && (error.details?['status'] != null || error.message.contains('正在运行'))) {
         showZySnack(context, l.zyFeedExploreBusy);
-      } else if (['zy/model-not-configured', 'zy/model-unavailable', 'zy/model-purpose-not-authorized',
-          'zy/model-budget-exhausted'].contains(error.code)) {
+      } else if ([
+        'zy/model-not-configured',
+        'zy/model-unavailable',
+        'zy/model-purpose-not-authorized',
+        'zy/model-budget-exhausted',
+      ].contains(error.code)) {
         final message = switch (error.code) {
           'zy/model-not-configured' => '请先设置独立后台模型',
           'zy/model-unavailable' => '后台模型不可用，请检查配置',
           'zy/model-purpose-not-authorized' => '后台用途授权未生效，请核对模型、档位及剩余次数',
           _ => '今日探索额度不足，每轮至少需要 2 次调用',
         };
-        ScaffoldMessenger.of(context)..removeCurrentSnackBar()..showSnackBar(SnackBar(
-          content: Text(message),
-          action: identical(api, ref.read(zyLifeApiProvider)) ? SnackBarAction(label: '去设置', onPressed: () {
-            if (mounted && identical(api, ref.read(zyLifeApiProvider))) {
-              openGrowthSettings(context, api);
-            }
-          }) : null,
-        ));
+        ScaffoldMessenger.of(context)
+          ..removeCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(message),
+              action: identical(api, ref.read(zyLifeApiProvider))
+                  ? SnackBarAction(
+                      label: '去设置',
+                      onPressed: () {
+                        if (mounted && identical(api, ref.read(zyLifeApiProvider))) {
+                          openGrowthSettings(context, api);
+                        }
+                      },
+                    )
+                  : null,
+            ),
+          );
       } else if (error.code.startsWith('zy/model-') ||
           error.conflict ||
           ['zy/running', 'zy/not-received', 'zy/declined', 'zy/recovery'].contains(error.code)) {
@@ -229,7 +232,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final theme = Theme.of(context);
-    final glass = ref.watch(glassSkinProvider);
+    final palette = theme.colorScheme;
     final feedAsync = zyLifeVisibleList(ref.watch(zyFeedProvider), ref.watch(activeHostProvider));
     final instruction = ref.watch(zyFeedInstructionProvider);
     _scheduleInstructionSync(instruction.value);
@@ -258,55 +261,21 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 fallback: ZyLifeErrorView(error: feedAsync.error!, onRetry: _retry),
               )
             else ...[
-              if (instruction.hasValue) ...[
-                TextField(
-                  key: const ValueKey('home-feed-interest'),
-                  controller: _instruction,
-                  enabled: !_savingInstruction && !_exploring,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _saveInstruction(),
-                  decoration: InputDecoration(
-                    hintText: l.homeFeedInterestHint,
-                    prefixIcon: const Icon(Icons.search, size: 20),
-                    suffixIcon: IconButton(
-                      key: const ValueKey('home-feed-interest-send'),
-                      tooltip: l.zySave,
-                      icon: _savingInstruction
-                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.send, size: 19),
-                      onPressed: _savingInstruction ? null : _saveInstruction,
-                    ),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    filled: glass,
-                    fillColor: glass ? theme.colorScheme.surface.withValues(alpha: 0.55) : null,
-                    border: OutlineInputBorder(
-                      borderRadius: AppShape.radiusLg,
-                      borderSide: BorderSide(color: theme.dividerColor.withValues(alpha: 0.5), width: 0.5),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: AppShape.radiusLg,
-                      borderSide: BorderSide(color: theme.dividerColor.withValues(alpha: 0.5), width: 0.5),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  instruction.value?.text.isEmpty == true
-                      ? instruction.value?.note ?? l.zyFeedInstructionNote
-                      : l.zyFeedInstructionNote,
-                  style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
-                ),
-              ] else if (instruction.hasError) ...[
-                Text(
-                  l.zyLoadFailedHint(zyActionErrorMessage(context, instruction.error!)),
-                  style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
-                ),
-              ],
-              const SizedBox(height: 12),
               Row(
                 children: [
-                  OutlinedButton.icon(
+                  Expanded(
+                    child: Text(
+                      Localizations.localeOf(context).languageCode == 'zh' ? '为你发现' : 'Discover',
+                      style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 15),
+                      textStyle: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+                    ),
                     key: const ValueKey('home-feed-explore'),
                     onPressed: _exploring ? null : _explore,
                     icon: _exploring
@@ -314,10 +283,56 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                         : const Icon(Icons.auto_awesome_outlined, size: 18),
                     label: Text(_exploring ? l.zyFeedExploring : l.zyFeedExplore),
                   ),
-                  const Spacer(),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 8),
+              if (instruction.hasValue) ...[
+                TextField(
+                  key: const ValueKey('home-feed-interest'),
+                  controller: _instruction,
+                  onChanged: (_) {
+                    if (!_instructionDirty) setState(() => _instructionDirty = true);
+                  },
+                  minLines: 1,
+                  maxLines: 3,
+                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
+                  enabled: !_savingInstruction && !_exploring,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _saveInstruction(),
+                  decoration: InputDecoration(
+                    hintText: l.homeFeedInterestHint,
+                    prefixIcon: const Icon(Icons.tune_rounded, size: 20),
+                    suffixIcon: IconButton(
+                      key: const ValueKey('home-feed-interest-send'),
+                      tooltip: l.zySave,
+                      icon: _savingInstruction
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.check_circle_outline_rounded, size: 22),
+                      onPressed: _savingInstruction ? null : _saveInstruction,
+                    ),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    filled: true,
+                    fillColor: palette.surfaceContainerHighest.withValues(alpha: .45),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+                if (_instructionDirty || instruction.value?.text.isEmpty == true)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(instruction.value?.note ?? l.zyFeedInstructionNote, style: theme.textTheme.bodySmall),
+                  ),
+              ] else if (instruction.hasError) ...[
+                Text(
+                  l.zyLoadFailedHint(zyActionErrorMessage(context, instruction.error!)),
+                  style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+                ),
+              ],
+              const SizedBox(height: 4),
               ZyLifeListBody<ZyFeedItem>(
                 async: feedAsync,
                 onRetry: _retry,
@@ -329,6 +344,8 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 itemBuilder: (context, items) => [
                   for (final item in items)
                     _FeedRow(
+                      key: ValueKey((item.id, item.eventVersion)),
+                      lead: identical(item, items.first),
                       item: item,
                       busy: _busyItems.contains(item.id),
                       onOpenSource: item.sourceUrl == null
@@ -366,8 +383,10 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   }
 }
 
-class _FeedRow extends StatelessWidget {
+class _FeedRow extends StatefulWidget {
   const _FeedRow({
+    super.key,
+    required this.lead,
     required this.item,
     required this.busy,
     required this.onOpenSource,
@@ -378,6 +397,7 @@ class _FeedRow extends StatelessWidget {
     required this.onToIdea,
   });
 
+  final bool lead;
   final ZyFeedItem item;
   final bool busy;
   final VoidCallback? onOpenSource;
@@ -388,179 +408,232 @@ class _FeedRow extends StatelessWidget {
   final VoidCallback? onToIdea;
 
   @override
+  State<_FeedRow> createState() => _FeedRowState();
+}
+
+class _FeedRowState extends State<_FeedRow> {
+  bool expanded = false;
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
     final l = context.l10n;
     final theme = Theme.of(context);
-    final colors = DshColors.of(context);
-    final date = item.createdAt ?? item.publishedAt;
-    final badgeColor = switch (item.verification) {
-      'verified' => theme.colorScheme.primary,
-      'corrected' => colors.warning,
-      'rumor' => theme.colorScheme.error,
-      _ => colors.textTertiary,
-    };
+    final type = theme.textTheme;
+    final colors = theme.colorScheme;
+    final muted = colors.onSurfaceVariant;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final date = (item.createdAt ?? item.publishedAt)?.toLocal();
     final liked = item.feedback == 'like';
     final disliked = item.feedback == 'dislike';
-    final canOpenSource = onOpenSource != null && _httpsUri(item.sourceUrl);
+    final canOpenSource = widget.onOpenSource != null && _httpsUri(item.sourceUrl);
+    final (statusIcon, tone) = switch (item.verification) {
+      'verified' => (
+        Icons.verified_rounded,
+        theme.brightness == Brightness.dark ? const Color(0xff74dcc6) : const Color(0xff067963),
+      ),
+      'corrected' => (Icons.history_rounded, DshColors.of(context).warning),
+      'rumor' => (Icons.warning_amber_rounded, colors.error),
+      _ => (Icons.help_outline_rounded, muted),
+    };
+    final small = type.bodySmall?.copyWith(color: muted);
+    final hasReason = item.whyCreated.trim().isNotEmpty;
+    final why = zh ? '为什么推荐' : 'Why this post';
+    Widget action(String id, IconData icon, String label, VoidCallback callback, {bool active = false}) => IconButton(
+      key: ValueKey('$id-${item.id}'),
+      tooltip: label,
+      color: active ? colors.primary : muted,
+      icon: Icon(icon, size: 21),
+      onPressed: widget.busy ? null : callback,
+    );
     return Column(
       key: ValueKey('zy-feed-item-${item.id}'),
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  ZyTag(label: zyVerificationLabel(l, item.verification), color: badgeColor),
-                  if (item.freshness == 'background') ...[
-                    const SizedBox(width: 6),
-                    ZyTag(label: l.zyFeedBackground),
-                  ] else if (item.freshness == 'unknown-date') ...[
-                    const SizedBox(width: 6),
-                    ZyTag(label: l.zyFeedTimeUnknown),
-                  ],
-                  const Spacer(),
-                  if (date != null)
-                    Text(communityDate(date), style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary)),
-                ],
+        const SizedBox(height: 18),
+        Wrap(
+          spacing: 10,
+          runSpacing: 5,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(statusIcon, size: 16, color: tone),
+                const SizedBox(width: 4),
+                Text(
+                  zyVerificationLabel(l, item.verification),
+                  style: small?.copyWith(color: tone, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+            if (date != null)
+              Text(
+                '${communityDate(date)}  ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date), alwaysUse24HourFormat: true)}',
+                style: small,
               ),
-              const SizedBox(height: 7),
-              if (!item.read && !item.unreadUpdate) const ZyTag(label: '未读'),
-              if (item.majorUpdate) const ZyTag(label: "目标重大进展"),
-              if (item.unreadUpdate) ZyTag(label: "有更新 · 第 ${item.eventVersion} 版"),
-              Text(item.title, style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
-              if (item.summary.trim().isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(item.summary, style: theme.textTheme.bodyMedium),
-              ],
-              if (item.whyCreated.trim().isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Text(
-                  l.zyFeedWhy(item.whyCreated),
-                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                ),
-              ],
-              if (item.timeNotice != null && item.timeNotice!.trim().isNotEmpty) ...[
-                const SizedBox(height: 3),
-                Text(item.timeNotice!, style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary)),
-              ],
-              if (item.verification == 'corrected' && item.previousTitle != null) ...[
-                const SizedBox(height: 3),
-                Text(
-                  l.zyFeedPrevious(item.previousTitle!),
-                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                ),
-              ],
-              if (canOpenSource) ...[
-                const SizedBox(height: 4),
-                InkWell(
-                  key: ValueKey('home-feed-source-${item.id}'),
-                  onTap: onOpenSource,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
+            if (!item.read && !item.unreadUpdate)
+              Semantics(
+                label: zh ? '未读' : 'Unread',
+                child: Icon(Icons.circle, size: 7, color: colors.primary),
+              ),
+            if (item.freshness == 'background') Text(l.zyFeedBackground, style: small),
+            if (item.freshness == 'unknown-date') Text(l.zyFeedTimeUnknown, style: small),
+            if (item.majorUpdate) const ZyTag(label: '目标重大进展'),
+            if (item.unreadUpdate) ZyTag(label: '有更新 · 第 ${item.eventVersion} 版'),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          item.title,
+          style: type.titleLarge?.copyWith(fontSize: widget.lead ? 21 : 18, height: 1.36, fontWeight: FontWeight.w700),
+        ),
+        if (item.summary.trim().isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            item.summary,
+            style: type.bodyLarge?.copyWith(
+              fontSize: 15.5,
+              height: 1.58,
+              color: colors.onSurface.withValues(alpha: .86),
+            ),
+          ),
+        ],
+        if (item.timeNotice?.trim().isNotEmpty == true) Text(item.timeNotice!, style: small),
+        if (item.verification == 'corrected' && item.previousTitle != null)
+          Text(l.zyFeedPrevious(item.previousTitle!), style: small),
+        if (canOpenSource) ...[
+          const SizedBox(height: 12),
+          Material(
+            color: colors.surfaceContainerHighest.withValues(alpha: .48),
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: ValueKey('home-feed-source-${item.id}'),
+              onTap: widget.onOpenSource,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.lead)
+                    const RepaintBoundary(
+                      child: AspectRatio(
+                        aspectRatio: 360 / 128,
+                        child: ClipRect(child: CustomPaint(painter: FeedSourceArt())),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.link, size: 15, color: theme.colorScheme.primary),
-                        const SizedBox(width: 4),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 240),
+                        Icon(Icons.article_outlined, size: 18, color: colors.primary),
+                        const SizedBox(width: 8),
+                        Expanded(
                           child: Text(
                             item.sourceTitle ?? l.zyFeedSource,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary),
+                            style: type.labelLarge?.copyWith(color: colors.onSurface),
                           ),
                         ),
+                        const SizedBox(width: 6),
+                        Icon(Icons.arrow_outward_rounded, size: 17, color: colors.primary),
                       ],
                     ),
                   ),
-                ),
-              ],
-              if (canOpenSource && item.needsBrowser)
-                TextButton(onPressed: busy ? null : onBrowser, child: const Text('去聊天确认浏览器查阅')),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 2,
-                runSpacing: 2,
-                children: [
-                  _ActionButton(
-                    key: ValueKey('home-feed-like-${item.id}'),
-                    icon: liked ? Icons.thumb_up : Icons.thumb_up_outlined,
-                    label: l.zyFeedLike,
-                    active: liked,
-                    onPressed: busy ? null : onLike,
-                  ),
-                  _ActionButton(
-                    key: ValueKey('home-feed-dislike-${item.id}'),
-                    icon: disliked ? Icons.thumb_down : Icons.thumb_down_outlined,
-                    label: l.zyFeedDislike,
-                    active: disliked,
-                    onPressed: busy ? null : onDislike,
-                  ),
-                  _ActionButton(
-                    key: ValueKey('feed-discuss-${item.id}'),
-                    icon: Icons.chat_bubble_outline,
-                    label: '讨论',
-                    onPressed: busy ? null : onDiscuss,
-                  ),
-                  if (onToIdea == null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                      child: Text(
-                        l.zyFeedToIdeaAlready,
-                        style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
-                      ),
-                    )
-                  else
-                    _ActionButton(
-                      key: ValueKey('home-feed-to-idea-${item.id}'),
-                      icon: Icons.lightbulb_outline,
-                      label: l.zyFeedToIdea,
-                      onPressed: busy ? null : onToIdea,
-                    ),
                 ],
               ),
+            ),
+          ),
+          if (item.needsBrowser)
+            TextButton(onPressed: widget.busy ? null : widget.onBrowser, child: const Text('去聊天确认浏览器查阅')),
+        ],
+        if (hasReason && expanded)
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: colors.primary.withValues(alpha: .07),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome_outlined, size: 16, color: colors.primary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        why,
+                        style: type.labelLarge?.copyWith(color: colors.primary, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(item.whyCreated, style: type.bodyMedium?.copyWith(height: 1.5, color: muted)),
+              ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              action(
+                'home-feed-like',
+                liked ? Icons.thumb_up : Icons.thumb_up_outlined,
+                l.zyFeedLike,
+                widget.onLike,
+                active: liked,
+              ),
+              action(
+                'home-feed-dislike',
+                disliked ? Icons.thumb_down : Icons.thumb_down_outlined,
+                l.zyFeedDislike,
+                widget.onDislike,
+                active: disliked,
+              ),
+              TextButton.icon(
+                key: ValueKey('feed-discuss-${item.id}'),
+                style: TextButton.styleFrom(foregroundColor: muted, padding: const EdgeInsets.symmetric(horizontal: 6)),
+                icon: const Icon(Icons.chat_bubble_outline_rounded, size: 19),
+                label: Text(zh ? '讨论' : 'Discuss'),
+                onPressed: widget.busy ? null : widget.onDiscuss,
+              ),
+              if (widget.onToIdea == null)
+                Text(l.zyFeedToIdeaAlready, style: small)
+              else
+                TextButton.icon(
+                  key: ValueKey('home-feed-to-idea-${item.id}'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: muted,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  icon: const Icon(Icons.lightbulb_outline_rounded, size: 21),
+                  label: Text(l.zyFeedToIdea),
+                  onPressed: widget.busy ? null : widget.onToIdea,
+                ),
+              if (hasReason)
+                Semantics(
+                  expanded: expanded,
+                  child: IconButton(
+                    key: ValueKey('feed-why-${item.id}'),
+                    tooltip: why,
+                    icon: Icon(
+                      expanded ? Icons.info_rounded : Icons.info_outline_rounded,
+                      size: 21,
+                      color: expanded ? colors.primary : muted,
+                    ),
+                    onPressed: () => setState(() => expanded = !expanded),
+                  ),
+                ),
             ],
           ),
         ),
-        Divider(height: 1, thickness: 0.5, color: theme.dividerColor.withValues(alpha: 0.35)),
+        Divider(height: 1, thickness: .7, color: colors.outlineVariant.withValues(alpha: .66)),
       ],
-    );
-  }
-}
-
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-    this.active = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onPressed;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = active ? theme.colorScheme.primary : DshColors.of(context).textTertiary;
-    return TextButton.icon(
-      onPressed: onPressed,
-      style: TextButton.styleFrom(
-        foregroundColor: color,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        minimumSize: const Size(0, 32),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: theme.textTheme.labelMedium,
-      ),
-      icon: Icon(icon, size: 16),
-      label: Text(label),
     );
   }
 }
