@@ -25,11 +25,12 @@ const markerCount=(text,key)=>String(text).split(key).length-1;
 const samples=Number(process.env.ZY_PERF_SAMPLES??6);assert.ok(Number.isInteger(samples)&&samples<=(10)&&samples>=(process.env.ZY_PERF_INSTRUMENTED==='1'?1:5));
 const firstDelay=130,chunkDelay=30;
 const ownerDuringWorkers=process.env.ZY_PERF_B27_FOLLOWUP==='1';
+const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
 const effortOnly=process.env.ZY_B29_EFFORT_FIXTURE==='1';
 const customEffort=effortOnly&&process.env.ZY_B29_CUSTOM_EFFORT==='1';
 const workerGate=Promise.withResolvers();
-let holdWorkers=ownerDuringWorkers;
+let holdWorkers=ownerDuringWorkers||mixedOnly;
 const prefix=resolve(process.env.DSH_PREFIX??'');
 assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
 const root=await mkdtemp(join(tmpdir(),'zy-chat-experience-native-')), home=join(root,'home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
@@ -131,6 +132,25 @@ function decide(body){
   if(!wire.includes('主Chat目前已经历'))return {kind:'pressure-missing',text:'未获得当前执行压力提示',id,role:'chat'};
   return {kind:'pressure-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectiveA,criteria:'给出 alpha 整理结果'}}],id,role:'chat'};
  }
+ if(mixedOnly&&isChat&&id?.startsWith('PERF_PAIR_MIXED')){
+  const call=(objective,extra={})=>({name:'zy_read',input:{action:'standard-work',operation:'workspace',ownerObjective:objective,objective,criteria:'读取并核对实际报告内容',...extra}});
+  const mixed=id.endsWith('_MIXED');
+  const repair=id.endsWith('_REPAIR');
+  const limit=id.endsWith('_LIMIT');
+  const bothDenied=id.endsWith('_DENIED');
+  if(!results.length)return {kind:'mixed-batch',calls:[
+    call(objectiveA,mixed||repair||limit||bothDenied?{purpose:'不是主人原话的合成测试引用',ownerObjective:'并非真实主人目标'}:{}),
+    call(objectiveB,bothDenied?{purpose:'另一个无依据合成引用',ownerObjective:'另一个并非真实目标'}:{})],id,role:'chat'};
+  const receipt=results.map(r=>textOf(r.content));
+  if((repair||limit)&&receipt.length===2&&receipt.some(t=>t.includes('invalid_purpose'))&&receipt.some(t=>t.includes('"status":"accepted"')))
+    return {kind:'repair-one',calls:[call(objectiveA,limit?{purpose:'第二次仍非主人原话',ownerObjective:'另一个错误目标'}:{})],id,role:'chat'};
+  if(limit&&receipt.length===1&&receipt[0].includes('invalid_purpose')&&!receipt[0].includes('"canRepair":false'))
+    return {kind:'repeat-denied-probe',calls:[call(objectiveA,{purpose:'第三次试图重新申请',ownerObjective:'第三个错误目标'})],id,role:'chat'};
+  if(limit)return {kind:'mixed-report',text:receipt.some(t=>t.includes('"canRepair":false'))?'一项实际受理，另一项修正后仍未受理。':'受理情况未确认。',id,role:'chat'};
+  const accepted=receipt.filter(t=>t.includes('"status":"accepted"')).length;
+  const denied=receipt.filter(t=>t.includes('invalid_purpose')||t.includes('owner-source-mismatch')).length;
+  return {kind:'mixed-report',text:repair&&accepted===1&&all.includes('invalid_purpose')?'已修正未受理的独立任务，两项分别已受理。':accepted===2?'两项分别已受理。':accepted===1&&denied===1?'一项实际受理，另一项未受理。':denied===2?'两项均未受理。':'受理情况未确认。',id,role:'chat'};
+ }
  if(id==='PERF_PARALLEL'){
   if(results.length)return {kind:'ack',text:'两项工作已分别安排，核实后把结果告诉你。',id,role:'chat'};
   return {kind:'dispatch',calls:[
@@ -146,7 +166,7 @@ const mock=createServer(async(req,res)=>{
  const openAI=req.url==='/v1/chat/completions';
  const bufs=[];for await(const b of req)bufs.push(b);
  const raw=Buffer.concat(bufs),body=JSON.parse(raw),plan=decide(body);
- const rec={orchestrationInstruction:JSON.stringify(body).includes('主Chat目前已经历')||JSON.stringify(body).includes('主人当前对话优先'),orchestrationAccepted:JSON.stringify(body).includes('本轮已有原生 Work 受理回执'),requestAt,bodyReadyAt:clock(),sessionId:req.headers['x-deepseek-harness-session-id']??null,id:plan.id,kind:plan.kind,role:plan.role,model:body.model,thinkingType:body.thinking?.type??null,reasoningEffort:body.reasoning_effort??body.output_config?.effort??null,wireHasEffort:Object.hasOwn(body,'reasoning_effort')||Object.hasOwn(body,'output_config'),wireProtocol:openAI?'openai-completions':'deepseek-messages',reasoningBudget:body.thinking?.budget_tokens??null,totalJsonBytes:raw.length,promptBytes:Buffer.byteLength(JSON.stringify(body.messages??[])),systemBytes:Buffer.byteLength(JSON.stringify(body.system??'')),toolsCount:body.tools?.length??0,toolsBytes:Buffer.byteLength(JSON.stringify(body.tools??[]))};
+ const rec={batchOutcomeHint:JSON.stringify(body).includes('最近一次已结算原生派活批次'),queuedOwnerHint:JSON.stringify(body).includes('条真实主人新消息进入下一轮队列'),orchestrationInstruction:JSON.stringify(body).includes('主Chat目前已经历')||JSON.stringify(body).includes('主人当前对话优先'),orchestrationAccepted:JSON.stringify(body).includes('本轮已有原生 Work 受理回执'),requestAt,bodyReadyAt:clock(),sessionId:req.headers['x-deepseek-harness-session-id']??null,id:plan.id,kind:plan.kind,role:plan.role,model:body.model,thinkingType:body.thinking?.type??null,reasoningEffort:body.reasoning_effort??body.output_config?.effort??null,wireHasEffort:Object.hasOwn(body,'reasoning_effort')||Object.hasOwn(body,'output_config'),wireProtocol:openAI?'openai-completions':'deepseek-messages',reasoningBudget:body.thinking?.budget_tokens??null,totalJsonBytes:raw.length,promptBytes:Buffer.byteLength(JSON.stringify(body.messages??[])),systemBytes:Buffer.byteLength(JSON.stringify(body.system??'')),toolsCount:body.tools?.length??0,toolsBytes:Buffer.byteLength(JSON.stringify(body.tools??[]))};
  rec.pressureMarkers=[...new Set(JSON.stringify(body.messages??[]).match(/SYNTH_PRESSURE_(?:NOTE_[0-9]+|CHECKPOINT|LATEST)/g)??[])];
  rec.ruleCounts={oldSystem:markerCount(JSON.stringify(body.system??''),oldRuleMarker),newSystem:markerCount(JSON.stringify(body.system??''),newRuleMarker),oldMessages:markerCount(JSON.stringify(body.messages??[]),oldRuleMarker),newMessages:markerCount(JSON.stringify(body.messages??[]),newRuleMarker)};
  requests.push(rec);
@@ -273,7 +293,54 @@ async function simple(obs,id,phase,kind){
 }
 try{
  const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
- if(effortOnly){
+ if(mixedOnly){
+   const scenario=async(id,expected,acceptedCount,nextOwner=false)=>{
+    const obs=await openFollow(await create('dsh-go-companion'));
+    const q=await sendPrompt(obs,id+' 请独立整理 alpha 报告；另独立整理 beta 报告。做的时候我想继续与你聊天。');
+    let next=null;
+    if(nextOwner){
+      await waitFor(()=>obs.frames.find(f=>f.event.type==='tool/call'&&f.event.data?.name==='zy_read'),'actual first dispatch');
+      next=await sendPrompt(obs,'PERF_PAIR_DURING_WORK 现在回答一个简单的问候，不要打断或取消刚才两个任务。');
+    }
+    const end=await waitFor(()=>actualEnd(obs,q.t),'initial native turn terminal');
+    const es=await events(obs.sessionId);
+    const natural=es.filter(e=>e.type==='assistant/message'&&e.data.turn===end.event.data.turn).map(e=>textOf(e.data.message.content)).join(' ');
+    const rows=(await readIndex()).filter(x=>x.chat.sessionId===obs.sessionId);
+    check(id+' native terminal response faithfully includes every branch result',natural.includes(expected)&&rows.filter(x=>x.phase==='submitted').length===acceptedCount,{natural,admissions:rows.map(x=>({phase:x.phase,nativePromptDurable:x.nativePromptDurable}))});
+    check(id+' no accepted duplicate',rows.length===acceptedCount&&new Set(rows.map(r=>r.work.sessionId)).size===acceptedCount);
+    check(id+' actual model receives settled native branch state',requests.some(r=>r.sessionId===obs.sessionId&&r.kind==='mixed-report'&&r.batchOutcomeHint));
+    if(next){
+      const nextStart=await waitFor(()=>obs.frames.find(f=>f.event.type==='turn/start'&&f.event.data.turn!==end.event.data.turn&&f.t>=q.t),'next real turn');
+      await waitFor(()=>actualEnd(obs,next.t,nextStart.event.data.turn),'separate real owner reply');
+      const nextRows=(await readIndex()).filter(x=>x.chat.sessionId===obs.sessionId);
+      check('queued owner message independent while native Work still executing',next.acceptedAt<end.t&&nextRows.length===acceptedCount&&nextRows.every(r=>r.review!=='delivered'),{queueBeforeEnd:ms(end.t-next.acceptedAt)});
+      check('actual post-batch wire is aware of separately queued owner input',requests.some(r=>r.sessionId===obs.sessionId&&r.kind==='mixed-report'&&r.queuedOwnerHint));
+    }
+    return obs;
+   };
+   const mixed=await scenario('PERF_PAIR_MIXED','一项实际受理，另一项未受理。',1,true);
+   holdWorkers=false;workerGate.resolve();
+   const worker=await waitFor(async()=>{const a=(await readIndex()).filter(r=>r.chat.sessionId===mixed.sessionId);return a.length===1&&a[0].review==='delivered'?a[0]:null;},'real Work review',30000);
+   check('successful branch actual native read & durable natural report',JSON.stringify(await events(worker.work.sessionId)).includes('PERF_BETA_CONTENT')&&worker.reviewMode==='model');
+   await scenario('PERF_PAIR_MIXED_REPAIR','已修正未受理的独立任务，两项分别已受理。',2);
+   await scenario('PERF_PAIR_MIXED_BOTH','两项分别已受理。',2);
+   await scenario('PERF_PAIR_MIXED_DENIED','两项均未受理。',0);
+   await scenario('PERF_PAIR_MIXED_LIMIT','一项实际受理，另一项修正后仍未受理。',1);
+   // Real worker already completed; simulate only the old crash-window
+   // admission metadata on its isolated index, then reboot the native host.
+   await waitFor(async()=>{const a=await readIndex();return a.every(r=>r.phase!=='submitted'||r.review==='delivered');},'all real Work terminal',30000);
+   const beforeEvents=await events(worker.work.sessionId);
+   await stop();
+   const path=join(dshHome,'dsh-go/muse-tasks.json'),doc=JSON.parse(await readFile(path,'utf8'));
+   const lost=doc.tasks.find(r=>r.taskId===worker.taskId);
+   lost.phase='unknown';lost.acceptedAtMs=null;lost.nativePromptDurable=false;lost.anchorSeq=null;lost.lastErrorCode='admission_unconfirmed';
+   await writeFile(path,JSON.stringify(doc));await boot();
+   const b=new URL(hostUrl).origin,r=await fetch(b+'/dsh-go/v1/muse/tasks/'+worker.taskId,{headers:{cookie,origin:b}});
+   const loaded=(await r.json()).task;
+   const afterEvents=await events(worker.work.sessionId),after=(await readIndex()).filter(r=>r.chat.sessionId===mixed.sessionId);
+   check('real accepted native prompt recovered across crash-window metadata and host restart',r.status===200&&loaded.admissionPhase==='accepted'&&loaded.nativePromptDurable&&loaded.status==='completed'&&after.length===1&&after[0].phase==='submitted'&&after[0].work.sessionId===worker.work.sessionId);
+   check('reconciliation never resends original native prompt or rewrites actual worker results',beforeEvents.filter(e=>e.type==='tool/result').length===afterEvents.filter(e=>e.type==='tool/result').length&&beforeEvents.filter(e=>e.type==='turn/start').length===afterEvents.filter(e=>e.type==='turn/start').length);
+ }else if(effortOnly){
    const session=await openFollow(await create('dsh-go-companion'));
    const chosen=customEffort?{provider:'custom-go',model:'synthetic-effort'}:{provider:'deepseek-official',model:'deepseek-flash'};
    const wire=async(effort,marker,text)=>{
@@ -557,7 +624,7 @@ try{
  const acceptReceived=parallel.frames.filter(f=>accepts.some(e=>e.seq===f.event.seq));
  if(ownerDuringWorkers){
   const physicalChat=requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='ack');
-  check('B29 native Work admission is durable and foreground yields without an extra model acknowledgement',durableAck&&physicalChat.length===0&&initialEnd.event.data.reason.kind==='completed',{nativeAdmissions:admissions.length,extraModelAck:physicalChat.length});
+  check('B30 native Work admission is durable and foreground naturally reports the fully settled batch before yielding',durableAck&&physicalChat.length===1&&physicalChat[0].batchOutcomeHint&&initialEnd.event.data.reason.kind==='completed',{nativeAdmissions:admissions.length,naturalModelAck:physicalChat.length});
  }
  evidence.parallel={during,initialEndMs:ms(initialEnd.t-req.t),ackVisibleMs:ms((ackFrame?.t??ack?.deltas[0]?.at)-req.t),taskAcceptVisibleMs:acceptReceived.map(x=>ms(x.t-req.t)),firstWorkerProviderMs:ms(Math.min(a[0].requestAt,b[0].requestAt)-req.t),overlapMs:ms(overlap),workerFirstProviderGapMs:ms(Math.abs(a[0].requestAt-b[0].requestAt)),allResultVisibleMs:ms(Math.max(...reportAttempts.flatMap(r=>r.deltas.map(d=>d.at)))-req.t),workTasks:rows.length,physicalWorkRequests:w.length,reviewPhysicalRequests:requests.filter(r=>r.sessionId===parallel.sessionId&&r.kind==='review').length};
  if(ownerDuringWorkers){

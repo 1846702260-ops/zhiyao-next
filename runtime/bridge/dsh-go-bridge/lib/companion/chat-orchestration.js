@@ -2,17 +2,35 @@
 // planner, scheduler, model call, task store, or permission. The existing
 // Work dispatch and receipt service remains the only background executor.
 // The model sees real native progress and makes the route decision.
+import {dispatchOutcome} from './control.js';
 const NAME='zy-chat:orchestration';
-const TEXT_READY='主人当前对话优先。先判断任务是否能一次直接完成；普通问答、轻量查询与单次工具直接处理。需要多阶段、可能长期等待、编程/调查/多次命令、持续核验或并行工作的任务，默认选择原生独立 Work: zy_read 的 standard-work 或 research；你仍拥有原生全部工具。用本轮真实主人目标创建独立任务，不重复已完成的副作用。受理后用自然简短正文告诉主人已接手/实际派发状态，立即结束主Chat当前轮，允许主人继续交流；任务在宿主后台运行，真实回执返回此Chat。先给必要的自然确认，不把长串内部工具链留在聊天里。独立任务可并行派发；短任务不为派发而派发。';
+const TEXT_READY='主人当前对话优先。先判断任务是否能一次直接完成；普通问答、轻量查询与单次工具直接处理。需要多阶段、可能长期等待、编程/调查/多次命令、持续核验或并行工作的任务，尤其主人希望干活期间继续自由聊天，优先选择原生独立 Work: zy_read 的 standard-work 或 research；你仍拥有原生全部工具。用本轮真实主人目标创建独立任务，不重复已完成的副作用。同一批独立派活要等每个真实受理结果都返回，再逐项用自然简短正文告诉主人实际状态（受理、明确未受理、受理未确认）；仅明确未提交的可修复参数允许纠正一次，成功或未知严禁盲目重派。不要等子任务执行完，及时结束主Chat当前轮，允许主人继续交流；任务在宿主后台运行，真实回执返回此Chat。先给必要的自然确认，不把长串内部工具链留在聊天里。独立任务可并行派发；短任务不为派发而派发。';
 export function orchestrationHint(state, now=Date.now()) {
-  if(!state || state.owner!==true)return '';
+  if(!state||state.owner!==true)return '';
   const elapsed=Math.max(0,Math.floor((now-state.startedAt)/1000));
-  // These are reminders, never a capability cap or a hard task classifier.
-  // A model may perform more steps locally if that really is the right route.
-  if(state.steps<3 && state.directTools<2 && elapsed<12 && !state.workAccepted)return '';
-  if(state.workAccepted)return '本轮已有原生 Work 受理回执。仅在确有另一独立目标时继续派活；不要等待/轮询运行中的子任务。现在用自然语言报告已确认的受理或进度并结束本轮，让主Chat可接收新消息；最终结果由原生回执返回。若尚有未受理步骤，不能说已派出。';
-  return '主Chat目前已经历 '+state.steps+' 个实际模型步骤、'+state.directTools+' 次直接工具操作，约 '+elapsed+' 秒。请重估尚未完成的部分：若仍需多步、等待或独立探索，将剩余范围交给真实原生 Work，保留已完成的证据和副作用，不重做；若当前已有可靠答案，直接结束。若确有必要继续一次短操作，先自然说明真实进度，不编造工具或回执。不要在主Chat反复试同一失败路径。';
+  const queue=Number.isSafeInteger(state.queuedOwner)?state.queuedOwner:0;
+  const batch=state.lastBatch?.length?state.lastBatch:null;
+  const lines=[];
+  if(batch){
+    const names={accepted:'确已受理',repair:'明确未受理，可修正一次',rejected:'明确未受理',unknown:'受理未确认'};
+    const stages=batch.map((r,i)=>'第'+(i+1)+'项 '+(names[r.state]??'尚无确认')+
+      (r.taskId?'（任务ID '+r.taskId+'）':'')+(r.kind?' ['+r.kind+']':''));
+    lines.push('最近一次已结算原生派活批次：'+stages.join('；')+'。逐项依据各自工具结果自然报告；只有明确未提交且可修复的分支才可纠正一次。受理/未知分支不能重新提交。');
+  }
+  if(queue>0)lines.push('已有 '+queue+' 条真实主人新消息进入下一轮队列。它们不是取消旧任务，也不属于旧任务授权；尽快报告已受理/未受理/未知，适合独立执行的剩余范围按原任务授权交给Work，勿轮询或等待；保留未完成范围，不宣称没做过的事。随后让新消息独立处理。');
+  if(state.workAccepted)lines.push('本轮已有原生 Work 受理回执。仅在确有另一独立目标或可明确修正的未提交项时继续派活；不要等待/轮询运行中的子任务。现在用自然语言报告已确认的受理或进度并结束本轮，让主Chat可接收新消息；最终结果由原生回执返回。若尚有未受理步骤，不能说已派出。');
+  else if(state.steps>=3||state.directTools>=2||elapsed>=12)
+    lines.push('主Chat目前已经历 '+state.steps+' 个实际模型步骤、'+state.directTools+' 次直接工具操作，约 '+elapsed+' 秒。请重估尚未完成的部分：若仍需多步、等待或独立探索，将剩余范围交给真实原生 Work，保留已完成的证据和副作用，不重做；若当前已有可靠答案，直接结束。若确有必要继续一次短操作，先自然说明真实进度，不编造工具或回执。不要在主Chat反复试同一失败路径。');
+  return lines.join('\n');
 }
+const ownerMessage=m=>m?.source?.kind==='user'&&typeof m.source.rpcId==='string'&&!!m.source.rpcId&&(!m.source.principal||m.source.principal.kind==='owner');
+const delegation=(name,args)=>{
+  if(name!=='zy_read')return false;
+  if(typeof args==='string')try{args=JSON.parse(args);}catch{return false;}
+  return ['standard-work','research'].includes(args?.action)&&args.operation!=='applications';
+};
+const resultText=content=>Array.isArray(content)?content.filter(x=>x?.type==='text').map(x=>x.text??'').join('\n'):String(content??'');
+const safeId=v=>typeof v==='string'&&/^[a-zA-Z0-9_/-]{1,128}$/.test(v)?v:null;
 export function mountChatOrchestration(ctx,{now=Date.now}={}){
   const states=new WeakMap();
   const active=agent=>agent?.session&&ctx.get('agents')?.get(agent.id)===agent&&
@@ -22,7 +40,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     const s=message.source;
     const owner=typeof s.rpcId==='string'&&!!s.rpcId&&(!s.principal||s.principal.kind==='owner');
     const old=states.get(agent.session);
-    if(!old||old.turn!==turn)states.set(agent.session,{turn,owner,startedAt:now(),steps:0,directTools:0,workAccepted:false,toolCalls:new Map()});
+    if(!old||old.turn!==turn)states.set(agent.session,{turn,owner,startedAt:now(),steps:0,directTools:0,workAccepted:false,toolCalls:new Map(),stepsByCall:new Map(),batches:new Map(),lastBatch:null});
     else if(!owner)old.owner=false;
     // New owner messages in the same native turn are not cancellation.
     // Start fresh only if previous scope was unrelated/new turn; keep actual
@@ -37,9 +55,29 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     if(event.type==='tool/call'){
       state.toolCalls.set(d.callId,d.name);
       if(d.name!=='zy_read')state.directTools++;
+      if(delegation(d.name,d.arguments)){
+        const batch=state.batches.get(d.step)??new Map();
+        batch.set(d.callId,{state:'unknown',kind:null,taskId:null});
+        state.batches.set(d.step,batch);state.stepsByCall.set(d.callId,d.step);
+      }
     }
-    if(event.type==='tool/result'&&state.toolCalls.get(d.message?.toolCallId)==='zy_read')state.directTools++;
-
+    if(event.type==='tool/result'){
+      const id=d.message?.toolCallId;
+      if(state.toolCalls.get(id)==='zy_read')state.directTools++;
+      const batch=state.batches.get(state.stepsByCall.get(id));
+      if(batch?.has(id)){
+        const outcome=dispatchOutcome(resultText(d.message?.content));
+        const kind=safeId(outcome.result.kind??outcome.result.code);
+        batch.set(id,{state:d.message?.isError?'unknown':outcome.state,kind,taskId:safeId(outcome.result.taskId)});
+        if(outcome.state==='accepted'&&!d.message?.isError)state.workAccepted=true;
+      }
+    }
+    if(event.type==='step/end'&&state.batches.has(d.step)){
+      // By native step/end every sibling tool result is durable or marked
+      // unknown. Never derive the batch from one successful tool's promise.
+      state.lastBatch=[...state.batches.get(d.step).values()];
+      state.batches.delete(d.step);
+    }
   });
   ctx.on('agent/disposed',({agent})=>states.delete(agent.session));
   ctx.inject(['systemPrompt'],scope=>{
@@ -49,7 +87,11 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
       interpolate:false,text:({agent}={})=>{
         if(!active(agent))return '';
         const s=states.get(agent.session);if(!s||s.owner!==true)return '';
-        const hint=orchestrationHint(s,now());
+        // Native next-turn queue is authoritative; only count authenticated
+        // owner messages, never inspect or merge their content into this turn.
+        let queuedOwner=0;
+        try{queuedOwner=agent.inbox?.nextTurn?.filter(ownerMessage).length??0;}catch{/* runtime may not expose queue */}
+        const hint=orchestrationHint({...s,queuedOwner},now());
         // Required context is projected/replaced by the original DSH
         // runtime-context mechanism. No accumulating per-step notices.
         return TEXT_READY+(hint?'\n'+hint:'');

@@ -407,7 +407,40 @@ try {
         try { return JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks; }
         catch (error) { if (error.code==='ENOENT') return []; throw error; }
       };
-      if(process.env.MUSE_B29_REASONING_POLICY_TEST){
+      if(process.env.MUSE_B30_ADMISSION_FAILURE){
+        // Intentionally invoke the actual Chromium launcher at a nonexistent
+        // executable, within the isolated fixture. No spoof of native Work.
+        let [failed]=await rows();
+        check('actual browser launch failure before native Work submission',failed?.phase==='submit_failed'&&failed?.browser?.state==='failed'&&failed?.lastErrorCode==='browser_unavailable'&&!failed.acceptedAtMs);
+        const workEvents=async()=> (await api.rpc('session/events',{request:{address:{kind:'session',sessionId:failed.work.sessionId},maxMessages:180}})).records.map(r=>r.event);
+        const nativePrompt=ev=>ev.some(e=>e.type==='agent/inbox/spliced'&&e.data?.inserted?.some(m=>m.id===failed.work.promptRequestId)||e.type==='user/message'&&e.data?.id===failed.work.promptRequestId);
+        check('no actual native Work prompt on pre-submission launch failure',!nativePrompt(await workEvents()));
+        let single=(await api.get(TASKS+'/'+failed.taskId)).body.task;
+        check('legacy HTTP display safe failure, explicit admission rejected+browser failure',single.status==='failed'&&single.admissionPhase==='rejected'&&single.lastError==='browser_unavailable'&&single.browserState==='failed'&&!single.admissionDurable);
+        const queryStatus=async text=>{
+          const before=(await events()).at(-1)?.seq??0;await say(text);
+          return waitFor(async()=>{
+            const es=await events();
+            const call=es.find(e=>e.seq>before&&e.type==='tool/call'&&e.data.name==='zy_read'&&(typeof e.data.arguments==='string'?JSON.parse(e.data.arguments):e.data.arguments)?.action==='status');
+            const result=call&&es.find(e=>e.type==='tool/result'&&e.data.message?.toolCallId===call.data.callId);
+            return result&&es.some(e=>e.type==='turn/end'&&e.data.turn===call.data.turn&&e.data.reason.kind==='completed')?result:null;
+          },'exact native status result and terminal owner turn',25000);
+        };
+        let last=await queryStatus('帮我查看星河任务状态');
+        check('actual Chat status tool projects rejected (not pending/running)',JSON.stringify(last.data).includes('admissionPhase')&&JSON.stringify(last.data).includes('rejected'),{hasResult:!!last});
+        check('no fabricated execution review/model admission for a pre-launch rejection',!(await rows())[0].review&&!(await events()).some(e=>e.type==='plugin:dsh-go-bridge/task-admission'));
+        // Exercise the exact observed B29 legacy migration state in the
+        // isolated index while the disposable Host is stopped.
+        await stopHost(host);
+        const path=join(dshHome,'dsh-go','muse-tasks.json');
+        const legacy=JSON.parse(await readFile(path,'utf8'));
+        const row=legacy.tasks.find(r=>r.taskId===failed.taskId);row.phase='unknown';delete row.lastErrorCode;await writeFile(path,JSON.stringify(legacy));
+        host=startHost(0);await waitFor(()=>host.url,'restart unconfirmed admission',25000);cookie=await login(host.url);api=client(host.url,cookie);
+        single=(await api.get(TASKS+'/'+failed.taskId)).body.task;
+        check('legacy actual unknown with no native anchor stays explicitly unconfirmed after restart',single.status==='failed'&&single.admissionPhase==='unknown'&&single.outcome==='admission_unconfirmed'&&single.browserState==='failed'&&!single.nativePromptDurable);
+        last=await queryStatus('再核对一次星河任务状态');
+        check('actual Chat status tool reports unknown and no new Work',JSON.stringify(last.data).includes('admissionPhase')&&JSON.stringify(last.data).includes('unknown')&&(await rows()).length===1&&!nativePrompt(await workEvents()));
+      }else if(process.env.MUSE_B29_REASONING_POLICY_TEST){
         const active=await waitFor(async()=>{
           const r=(await rows())[0];return r?.browser&&['agent','waiting_user','human'].includes(r.browser.state)&&r;
         },'actual original native browser before reasoning preference CAS',20000);
@@ -423,7 +456,9 @@ try {
         check('B29 true browser/owner permission still unchanged',disabled.body.mode===policy.mode&&JSON.stringify(disabled.body.sites)===JSON.stringify(policy.sites)&&
           JSON.stringify(disabled.body.disabled)===JSON.stringify(policy.disabled)&&disabled.body.rules===policy.rules);
       }
-      if(process.env.MUSE_B28_FLUTTER){
+      if(process.env.MUSE_B30_ADMISSION_FAILURE){
+        // Assertions above have closed this isolated failure-mode scenario.
+      }else if(process.env.MUSE_B28_FLUTTER){
         const active=await waitFor(async()=>{
           const r=(await rows())[0];return r?.browser?.state==='agent'&&r.browser.previewAvailable&&r;
         },'B28 real public agent page and preview',20000);

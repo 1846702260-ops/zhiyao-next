@@ -306,6 +306,8 @@ export async function findNativeReceiptRecord(ctx, session, { reviewId, taskId, 
 /** Whether a controlled Work row still needs its single review outcome / native receipt. */
 function needsReviewOutcome(row) {
   if (!row || !(row.research || row.standardWork)) return false;
+  // A failed launch or uncertain admission is not an executed Work outcome.
+  if(row.phase&&row.phase!=='submitted')return false;
   if (row.review === 'delivered'||row.preparationReportSuppressed) return false;
   if (!row.review) return true;
   if (row.review === 'blocked') return row.receiptDelivered !== true;
@@ -524,6 +526,7 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
         }
       }
       const result = await liveView(row);
+      if(result.admissionPhase&&result.admissionPhase!=='accepted')return 'not-terminal';
       if (!['completed', 'failed'].includes(result.status)) return 'not-terminal';
       if (row.plan) {
         const plan = await observe(row);

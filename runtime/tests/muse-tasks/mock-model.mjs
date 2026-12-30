@@ -73,9 +73,16 @@ function decide(body) {
     const all=messages.map(m=>textOf(m.content)).join('\n');
     const call=(tool,input)=>({kind:'approval',tool,input});
     if(body.tools.some(t=>t.name==='zy_read')){
+      if(process.env.MUSE_B30_ADMISSION_FAILURE&&textOf([...messages].reverse().find(m=>m.role==='user'&&!m.content?.some?.(c=>c.type==='tool_result'))?.content).includes('星河任务状态')){
+        if(lastUser?.content?.some?.(c=>c.type==='tool_result')){
+          const last=textOf(lastUser.content);
+          return {kind:'text',text:last.includes('"admissionPhase":"rejected"')?'明确未受理，不会重新提交。':last.includes('"admissionPhase":"unknown"')?'原生受理未确认，不会重新提交。':'状态不明确。'};
+        }
+        return call('zy_read',{action:'status'});
+      }
       if(all.includes('原生验收记录'))return {kind:'text',text:all.includes('verified')?'37GB，10:15':'未验收'};
       if(lastUser?.content?.some?.(c=>c.type==='tool_result')){
-        const confirmed=process.env.MUSE_B28_FLUTTER&&all.includes('"taskId"')&&all.includes('"status":"accepted"');
+        const confirmed=textOf(lastUser.content).includes('"taskId"')&&textOf(lastUser.content).includes('"status":"accepted"');
         return {kind:'text',text:confirmed?'已受理浏览任务，你可以打开画面查看。':'未受理'};
       }
       return call('zy_read',{action:'standard-work',target:'current',operation:'workspace',objective:'帮我查星河用量和更新时间',criteria:'显示额度及时间',
