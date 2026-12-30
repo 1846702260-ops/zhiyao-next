@@ -3,6 +3,7 @@
 // grants a task or permission. Use the real native claimed direct-user event.
 import {redactSensitive} from './chat-context.js';
 import {activeFeedDislike,activeMoreLike,normalizeKey} from './idea-engine.js';
+import {createOwnerIntentAuthority} from '../companion/owner-intent.js';
 
 const clean=(x,max)=>redactSensitive(String(x??'')
   .replace(/https?:\/\/[^\s]+/gi,'[来源链接]')
@@ -148,9 +149,15 @@ export function mountGrowthFeedbackContext(ctx,getProjection,{timeoutMs=180}={})
     const state=states.get(agent.session);
     if(!state?.admitted||state.denied||!state.origin)return null;
     const origin=state.origin;
-    return {origin,seen:state.seen,signal:exec.signal,
-      valid:()=>states.get(agent.session)===state&&state.origin===origin&&state.admitted&&!state.denied&&
-        current(agent)&&agent.status==='running'&&ctx.get('agents')?.currentInitiator?.()===agent&&
-        !exec.signal?.aborted};
+    const valid=()=>states.get(agent.session)===state&&state.origin===origin&&state.admitted&&!state.denied&&
+      current(agent)&&agent.status==='running'&&ctx.get('agents')?.currentInitiator?.()===agent&&
+      !exec.signal?.aborted;
+    // In the live adapter only actual native admitted owner claims and the
+    // actual native call ID can bind the shared authority. Nothing in the
+    // incoming tool arguments can name an owner, call, or grant.
+    const authority=createOwnerIntentAuthority({ctx,session:agent.session,origin,valid,
+      callId:exec.callId,toolName:exec.name,policyRevision:()=>ctx.get('zyOwnerPolicy')?.snapshot?.()?.revision});
+    return {origin,seen:state.seen,signal:exec.signal,valid,
+      authorize:authority.authorize,resume:authority.resume,finish:authority.finish};
   }};
 }

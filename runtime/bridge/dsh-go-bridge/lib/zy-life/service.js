@@ -84,6 +84,31 @@ const copy = (value) => structuredClone(value);
 const iso = (ms) => new Date(ms).toISOString();
 const pad = (n, width = 4) => String(n).padStart(width, '0');
 
+// Optional, internal-only live Chat admission. Existing authenticated owner UI
+// and schedule calls have no admission parameter and retain their native
+// behavior. Check inside the actual serial store transaction, not just
+// before its asynchronous queue. Source ID and persisted state are not grants.
+function validateGrowthAdmission(admission,kind,row,relatedGoal=null){
+  if(admission===undefined)return;
+  if(typeof admission?.valid!=='function'||admission.signal?.aborted||admission.valid()!==true)
+    fail('zy/owner-intent-revoked',409,'当前主人授权或会话已变化，未执行该写入。');
+  const expected=admission.expectedTargetVersion;
+  if(!kind)return;
+  if(!expected)fail('zy/owner-intent-target-stale',409,'缺少已绑定的真实目标版本，未执行。');
+  if(!row)notFound('授权目标不存在');
+  const version=kind==='feed'?row.eventVersion??1:kind==='idea'?row.proposalVersion??1:row.proposalBinding?.proposalVersion??null;
+  const mismatch=expected.version!==version||expected.updatedAt!==(row.updatedAt??null)||
+    kind==='goal'&&(expected.contentHash!==goalContentHash(row)||expected.phase!==row.phase||expected.policyVersion!==(row.autonomy?.policyVersion??0));
+  if(mismatch)fail('zy/owner-intent-target-stale',409,'授权目标已更新，不能从旧提案继续操作。');
+  if(expected.relatedGoal){
+    const g=expected.relatedGoal;
+    if(!relatedGoal||relatedGoal.id!==g.id||goalContentHash(relatedGoal)!==g.contentHash||
+      relatedGoal.phase!==g.phase||(relatedGoal.updatedAt??null)!==g.updatedAt)
+      fail('zy/owner-intent-target-stale',409,'关联目标已更新，不能从旧提案继续调整。');
+  }
+}
+
+
 function requireText(value, name, max) {
   if (typeof value !== 'string') invalid(`${name} 必须是字符串`);
   const text = value.trim();
@@ -1486,7 +1511,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     };
   }
 
-  async function createIdea({ title, description, source, relatedFeedId, chatSessionId, requestId } = {}) {
+  async function createIdea({ title, description, source, relatedFeedId, chatSessionId, requestId, admission } = {}) {
     const cleanTitle = requireText(title, 'title', 140);
     const cleanDescription = optionalText(description, 'description', 2000);
     const kind = source?.kind === 'feed' ? 'feed' : 'manual';
@@ -1494,6 +1519,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const chatRef = resolvedChat.chatRef;
     const scope = idemScope('idea-create', 'ideas', { title: cleanTitle, description: cleanDescription, kind, relatedFeedId: relatedFeedId ?? null, chatRef });
     return store.mutate((doc) => {
+      validateGrowthAdmission(admission,relatedFeedId?'feed':null,relatedFeedId?doc.feedItems.find(i=>i.id===relatedFeedId):null);
       const seen = idemHit(doc, requestId, scope);
       if (seen) {
         const idea = doc.ideas.find((i) => i.id === seen.id);
@@ -1525,10 +1551,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (relatedItem) { relatedItem.linkedIdeaId = idea.id; relatedItem.updatedAt = at; }
       idemStore(doc, requestId, scope, { id: idea.id, at });
       return { idea: ideaView(idea), deduplicated: false };
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
-  async function feedItemToIdea(itemId, { requestId, chatSessionId } = {}) {
+  async function feedItemToIdea(itemId, { requestId, chatSessionId, admission } = {}) {
     const doc = await store.read();
     const item = doc.feedItems.find((i) => i.id === itemId);
     if (!item) notFound('动态不存在');
@@ -1540,7 +1566,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       source: { kind: 'feed', feedItemId: item.id },
       relatedFeedId: item.id,
       chatSessionId: chatSessionId ?? item.chatSessionId ?? undefined,
-      requestId,
+      requestId,admission,
     });
   }
 
@@ -1642,7 +1668,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (idea.conversionState === 'converting' && !allowConverting) fail('zy/idea-converting', 409, '该点子正在转换中，请等待结果', { conversionState: 'converting' });
   }
 
-  async function ideaToGoal(ideaId, { requestId, title, important = false, chatSessionId, expectedVersion } = {}) {
+  async function ideaToGoal(ideaId, { requestId, title, important = false, chatSessionId, expectedVersion, admission } = {}) {
     const resolvedChat = resolveChatRef(optionalChatRef(chatSessionId));
     const chatRef = resolvedChat.chatRef;
     const scope = idemScope('idea-to-goal', `idea:${ideaId}`, {
@@ -1651,6 +1677,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return store.mutate((doc) => {
       const idea = doc.ideas.find((i) => i.id === ideaId);
       if (!idea) notFound('点子不存在');
+      validateGrowthAdmission(admission,'idea',idea,idea.relatedGoalId?doc.goals.find(g=>g.id===idea.relatedGoalId):null);
       const seen = idemHit(doc, requestId, scope);
       if (seen) {
         const goal = doc.goals.find((g) => g.id === seen.id);
@@ -1741,7 +1768,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (relatedItem && !relatedItem.linkedGoalIds.includes(goal.id)) { relatedItem.linkedGoalIds.push(goal.id); relatedItem.updatedAt = at; }
       idemStore(doc, requestId, scope, { id: goal.id, at });
       return { goal: goalView(goal), deduplicated: false };
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
   async function ideaToWork(ideaId, { confirmedTargets, requestId, chatSessionId, retry = false, expectedVersion, chatIntent, admission } = {}) {
@@ -2585,7 +2612,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
 
   // ------------------------------------------------------------ goals
 
-  async function createGoal({ title, description, category, nextStep, important, source, chatSessionId, requestId } = {}) {
+  async function createGoal({ title, description, category, nextStep, important, source, chatSessionId, requestId, admission } = {}) {
     const cleanTitle = requireText(title, 'title', 140);
     const cleanDescription = optionalText(description, 'description', 2000);
     const cleanNextStep = optionalText(nextStep, 'nextStep', 500);
@@ -2597,6 +2624,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       important: important === true, source: source ?? { kind: 'manual' }, chatRef,
     });
     return store.mutate((doc) => {
+      validateGrowthAdmission(admission);
       const seen = idemHit(doc, requestId, requestScope);
       if (seen) {
         const goal = doc.goals.find((g) => g.id === seen.id);
@@ -2613,7 +2641,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       doc.goals.unshift(goal);
       idemStore(doc, requestId, requestScope, { id: goal.id, at });
       return { goal: goalView(goal), deduplicated: false };
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
   async function listGoals({ cursor, limit, phase, status } = {}) {
@@ -2729,10 +2757,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     });
   }
 
-  async function pauseGoal(id) {
+  async function pauseGoal(id,{admission}={}) {
     return store.mutate((doc) => {
       const goal = doc.goals.find((g) => g.id === id);
       if (!goal) notFound('目标不存在');
+      validateGrowthAdmission(admission,'goal',goal);
       if (goal.phase === 'completed') conflict('已完成目标不能暂停');
       if (goal.phase === 'paused') return goalView(goal);
       goal.phase = 'paused';
@@ -2748,13 +2777,15 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       goal.updatedAt = at;
       return goalView(goal);
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
-  async function resumeGoal(id) {
+  async function resumeGoal(id,{admission}={}) {
     return store.mutate((doc) => {
       const goal = doc.goals.find((g) => g.id === id);
       if (!goal) notFound('目标不存在');
+      validateGrowthAdmission(admission,'goal',goal);
+      if(admission&&doc.schedule?.emergencyStopped===true)fail('zy/growth-stopped',409,'后台已紧急停止，未恢复该目标。');
       if (goal.phase === 'completed') conflict('已完成目标不能恢复');
       if (goal.phase === 'active') return goalView(goal);
       goal.phase = 'active';
@@ -2770,7 +2801,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       goal.updatedAt = at;
       return goalView(goal);
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
   }
 
   /** Internal-only trusted completion: called exclusively by autonomy acceptance after native verification. */
@@ -3636,7 +3667,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return Math.min(360, 30 * Math.max(1, consecutiveFailures)) * 60e3;
   }
 
-  async function updateGoalAutonomy(goalId, { action, autoComplete, allowedTargets, expectedPolicyVersion, limits } = {}) {
+  async function updateGoalAutonomy(goalId, { action, autoComplete, allowedTargets, expectedPolicyVersion, limits, admission } = {}) {
     if (!['enable', 'disable', 'pause', 'resume', 'revoke'].includes(action)) invalid('action 必须是 enable/disable/pause/resume/revoke');
     let parsedLimits = null;
     if (limits !== undefined) {
@@ -3649,6 +3680,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const out = await store.mutate((doc) => {
       const goal = doc.goals.find((g) => g.id === goalId);
       if (!goal) notFound('目标不存在');
+      validateGrowthAdmission(admission,'goal',goal);
       if (goal.phase === 'completed') conflict('已完成目标不能修改自主推进');
       const current = normalizeGoalAutonomy(goal);
       const currentVersion = current?.policyVersion ?? 0;
@@ -3726,7 +3758,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       goal.autonomy = a;
       goal.updatedAt = at;
       return { goal: goalView(goal), taskIds };
-    });
+    },{protectOwner:admission!==undefined,commitGuard:admission?()=>validateGrowthAdmission(admission):undefined});
     const cancellations = [];
     if (out.taskIds.length && workAdapter && typeof workAdapter.cancelWork === 'function') {
       for (const taskId of out.taskIds) {

@@ -24,8 +24,22 @@ export function links(text) {
 
 /** Owner explicitly cancels/revokes the previous instruction or target. */
 const REVOCATION = /(?:^|[\s，。,.!?！？])(?:算了|取消|撤销|不要了|不用了|别做了|停止|停下|不需要了|作废|不查了|不看了|不打开了|别开了)|(?:取消|撤销|作废|停止)(?:刚才|上面|这个|那个|之前的?|的)?(?:任务|请求|网址|链接|页面|操作|指令|它|工作)/u;
+// Backstop for concrete page/URL vetoes. The semantic owner-intent resolver
+// may interpret richer language, but a literal known URL is not authority to
+// ignore an explicit refusal. Do not prohibit independent work merely because
+// the owner also says not to open an unrelated local file.
+export function explicitReadVeto(text) {
+  return String(text ?? '').split(/[，。！？；\n,;!?]+/u).some(clause => {
+    const t=clause.trim();
+    const verb=/(?:不要|不许|不准|禁止|暂不|先不|不必|无需|不想|别)(?:(?:再|先|帮我|给我|直接|继续|去|真的?)){0,4}(?:打开|点开|访问|浏览|读取|阅读|查看|看)/u;
+    if (/(?:do not|don't|never)\s+(?:open|visit|browse|read|click)\s+(?:https?:\/\/|(?:this |that |the )?(?:url|link|website|webpage))/i.test(t)) return true;
+    if (!verb.test(t)) return false;
+    return links(t).length>0 || /(?:网址|链接|网页|网站|这个页面|那个页面|外网)/u.test(t) ||
+      /^(?:不要|不许|不准|禁止|暂不|先不|不必|无需|别)(?:再|去|继续)?(?:打开|点开|访问|浏览|读取|阅读|查看|看)(?:这个|那个|它|了)?[\s！!。]*$/u.test(t);
+  });
+}
 export function isRevocationText(text) {
-  return REVOCATION.test(String(text ?? '').trim());
+  return REVOCATION.test(String(text ?? '').trim()) || explicitReadVeto(text);
 }
 
 /** Explicit actionable command words (a bare "它/那个/继续" is NOT enough to auto-execute). */
@@ -97,8 +111,13 @@ export function resolveOwnerTargets({
     targetRefs: urls.map((url) => ({ kind: 'url', url, source: 'current-owner-message', messageId: currentMessageId ?? null, eventRef: currentEventRef ?? null })),
   });
   const currentUrls = links(currentText);
+  // The owner can cancel a request while repeating the URL. Cancellation
+  // precedes positive reference resolution; never revive a cancelled target
+  // solely because its literal address happens to be present.
+  if (isRevocationText(currentText) || (currentUrls.length && publicWebDeclined(currentText))) {
+    return { ...base, continuation: isOwnerContinuation(currentText), revoked: true };
+  }
   if (currentUrls.length) return currentFrom(currentUrls);
-  if (isRevocationText(currentText)) return { ...base, continuation: isOwnerContinuation(currentText), revoked: true };
   if (!isOwnerContinuation(currentText)) return base;
 
   // A prior owner revocation stays effective until the owner supplies a new URL or target.
@@ -142,6 +161,9 @@ export function resolveOwnerTargets({
       return { ...common, ambiguous: true, ambiguousCandidates: urls, needsClarification: true };
     }
     const url = urls[index];
+    // The selected ordinal is subject to the same exact-target consumption
+    // fence. Another address from that list is still independently eligible.
+    if (Number.isFinite(consumed?.[url]) && !repeat) return { ...common, consumed: true, needsClarification: true };
     return { ...common, source: 'ordinal', targetUrls: [url], targetRefs: [ref(url)], allowPriorGrounding: true };
   }
   if (urls.length > 1) {
@@ -171,9 +193,20 @@ export function extractConstraints(text) {
 
 const denied = kind=>JSON.stringify({ok:false,kind,message:'仅拒绝本次操作，请保留其他步骤。公开参数须来自主人指定的公开主题或来源，不可外发本机或记忆内容。'});
 const deniedRef = (kind, message) => JSON.stringify({ ok: false, kind, message });
+// Only a host-verified immediately adjacent owner scope is eligible here.
+// ownerCorpus is useful for understanding; it is not permission to export
+// arbitrary prior memory, file contents, or private information.
+export function verifiedPurpose(origin,action) {
+  const p=origin?.verifiedPurpose;
+  return p?.source==='native-adjacent-owner'&&p.action===action&&
+    typeof p.ownerMessageId==='string'&&p.ownerMessageId.length>0&&
+    typeof p.text==='string'&&p.text.trim().length>0?p:null;
+}
 export function purpose(origin,args) {
   const quote=typeof args.purpose==='string' && args.purpose.trim();
-  return quote && origin.text.includes(quote) ? quote : undefined;
+  const verified=verifiedPurpose(origin,args.action);
+  if (quote) return (origin.text.includes(quote)||verified?.text.includes(quote))?quote:undefined;
+  return args.purpose===undefined?verified?.text:undefined;
 }
 export function authorize(origin,args) {
   const {action}=args;
@@ -187,8 +220,17 @@ export function authorize(origin,args) {
   // owner request, but is never itself new authority. A private-only clause
   // may not be re-labelled public simply because the model proposes it.
   const scopedPublic=!!quote&&!containsPrivateReference(quote)&&safePublicValue(quote)&&!publicWebDeclined(quote);
-  if (['read','search'].includes(action) && publicWebDeclined(origin.authText??origin.text)) return denied('user_declined');
+  if (['read','search'].includes(action) && (publicWebDeclined(origin.authText??origin.text)||
+      publicWebDeclined(verifiedPurpose(origin,action)?.text))) return denied('user_declined');
+  if(action==='search'&&(origin.revokedReference||isRevocationText(origin.text)))return deniedRef('reference_revoked','主人已取消该意图；不复用旧公开研究的授权。');
   if (action==='read') {
+    if (explicitReadVeto(origin.text)||explicitReadVeto(verifiedPurpose(origin,action)?.text)) return denied('user_declined');
+    // Authorization state is a prerequisite, not a fallback after the address
+    // check. A known URL cannot bypass explicit revocation/consumption/expiry.
+    if (origin.revokedReference) return deniedRef('reference_revoked', '主人已撤销/取消之前的指令或目标，不能自动复活旧链接；请主人重新明确目标。');
+    if (origin.ambiguousTargets?.length) return deniedRef('ambiguous_reference', '近期主人消息里有多个网址，请先向主人确认要打开哪一个，不能猜测或改写。');
+    if (origin.consumedReference) return deniedRef('reference_consumed', '刚才针对该目标的操作已受理/执行，不自动重复；请主人明确要再做哪一步。');
+    if (origin.expiredReference) return deniedRef('reference_expired', '主人之前给的网址已超出近期上下文有效期，请主人重新提供或确认目标。');
     // Owner URLs: this turn's explicit URLs, or the UNIQUE current owner target resolved from an
     // explicit continuation. Search-result URLs already surfaced in this turn stay readable too.
     const ownerUrls = links(origin.text).concat(Array.isArray(origin.targetUrls) ? origin.targetUrls : []);
@@ -204,10 +246,6 @@ export function authorize(origin,args) {
       !usesPrivateEvidence(origin,args.url,quote);
     const allowed=known||inferred;
     if (!allowed) {
-      if (origin.revokedReference) return deniedRef('reference_revoked', '主人已撤销/取消之前的指令或目标，不能自动复活旧链接；请主人重新明确目标。');
-      if (origin.ambiguousTargets?.length) return deniedRef('ambiguous_reference', '近期主人消息里有多个网址，请先向主人确认要打开哪一个，不能猜测或改写。');
-      if (origin.consumedReference) return deniedRef('reference_consumed', '刚才针对该目标的操作已受理/执行，不自动重复；请主人明确要再做哪一步。');
-      if (origin.expiredReference) return deniedRef('reference_expired', '主人之前给的网址已超出近期上下文有效期，请主人重新提供或确认目标。');
       if (origin.needsClarification) return deniedRef('clarify_reference', '“它/那个/继续”等指代缺少明确动作或唯一目标，请先向主人确认要打开或操作哪个目标。');
       return denied('private_context');
     }
@@ -216,8 +254,7 @@ export function authorize(origin,args) {
     const query=args.query?.trim();
     const owner=purpose(origin,args)??origin.hot??origin.text;
     // Only authorization-scoped owner text (current + explicitly continued owner context).
-    const corpus=typeof origin.authText==='string' && origin.authText ? origin.authText
-      : (typeof origin.ownerCorpus==='string' && origin.ownerCorpus ? origin.ownerCorpus : owner);
+    const corpus=typeof origin.authText==='string' && origin.authText ? origin.authText : owner;
     // Public search phrases may omit punctuation and connective verbs. Do not
     // join arbitrary spans, separate messages or private tool results.
     const compact=s=>s.replace(/[ \t]+/g,'').replace(/[，,](?:请)?(?:查看|查询|打开|浏览|查阅|阅读)/gu,'');
@@ -248,9 +285,12 @@ export async function record(origin,args,execute) {
     search:'public',read:'public',weather:'public'})[args.operation==='applications'?'applications':args.action];
   if (!visibility) return execute();
   const quote=purpose(origin,args);
-  const start=quote?origin.text.indexOf(quote):0;
+  const prior=quote&&!origin.text.includes(quote)?verifiedPurpose(origin,args.action):null;
+  const proofText=prior?.text??origin.text;
+  const start=quote?proofText.indexOf(quote):0;
   const item={visibility,action:args.action,ref:origin.calls,ok:false,
-    ownerSpan:[start,start+(quote??origin.text).length]};
+    ownerSpan:[Math.max(0,start),Math.max(0,start)+(quote??proofText).length],
+    ...(prior?{ownerMessageId:prior.ownerMessageId,ownerScope:'verified-adjacent'}:{ownerScope:'current'})};
   // Register before awaiting, including parallel calls in the same model step.
   origin.ledger.push(item);
   const raw=await execute();

@@ -1,5 +1,6 @@
 // Use the installed MemOS adapter's namespace, deadlines and deletion semantics.
 // No transcript scan, result cache, writable tool or caller-supplied scope.
+import {verifiedPurpose} from './control-scope.js';
 const sensitive = /密码|令牌|私钥|密钥|身份证|bearer\s|api[_-]?key|sk-[\w-]+|\d{11}/i;
 const EXPLICIT_MEMORY = /(?:记得|记忆|回忆|回想|上次|之前|以前|说过|提过|聊过|我喜欢|我爱|我的偏好|我的习惯|了解我|知道我|我的(?:偏好|习惯|情况|资料))/;
 const NEGATED_MEMORY = /(?:不要|禁止|不许|别|无需|不用|不准)(?:再|先|帮我|给我|为我|替我|直接|自己|擅自|用|使用|调用|进行|做|开启|继续|去|在|随便|翻|查|回忆|记住|检索|搜索){1,4}(?:记忆|回忆|检索|搜索|查)|(?:不要|别|禁止)(?:提及|调用|使用)?记忆/;
@@ -21,9 +22,18 @@ function queryTokens(text) {
 export async function recall(tools, origin, query, exec) {
   const deny = kind => JSON.stringify({ ok: false, kind });
   const ownerText = String(origin.text ?? '');
-  const corpus = typeof origin.ownerCorpus === 'string' && origin.ownerCorpus ? origin.ownerCorpus : ownerText;
-  if (!origin.owner || origin.memoryUsed ||
-      /^(你好|嗨|谢谢)[！!。]*$/.test(ownerText) || NEGATED_MEMORY.test(ownerText)) return deny('memory_not_requested');
+  const verified=verifiedPurpose(origin,'memory-search');
+  // Prior ordinary conversation is a semantic hint only, not authority.
+  // For an authenticated adjacent continuation use just its proven topic,
+  // never unrelated ownerCorpus. Opt-out in either scope still wins.
+  const corpus=verified?[ownerText,verified.text].join('\n'):
+    // When the current owner expressly asks private recall, bounded actual
+    // owner history may provide topical clues (e.g. earlier preference and
+    // now asking what one likes). This is private MemOS lookup, not egress.
+    (EXPLICIT_MEMORY.test(ownerText)&&typeof origin.ownerCorpus==='string'?origin.ownerCorpus:
+      (origin.continuation===true&&typeof origin.authText==='string'&&origin.authText?origin.authText:ownerText));
+  if (!origin.owner || origin.memoryUsed || origin.revokedReference ||
+      /^(你好|嗨|谢谢)[！!。]*$/.test(ownerText) || NEGATED_MEMORY.test(ownerText)||NEGATED_MEMORY.test(verified?.text??'')) return deny('memory_not_requested');
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 64 ||
       sensitive.test(query + ownerText)) return deny('invalid_query');
   const q = query.trim();
@@ -33,7 +43,7 @@ export async function recall(tools, origin, query, exec) {
   // Natural on-demand recall: the query shares real topical tokens with this owner's bounded
   // recent context, OR the owner explicitly asked to recall and the query only uses generic
   // memory descriptors ("偏好"/"资料"/...). No full-library scan; arbitrary probes are refused.
-  const explicit = EXPLICIT_MEMORY.test(ownerText) || (origin.continuation === true && EXPLICIT_MEMORY.test(corpus));
+  const explicit = EXPLICIT_MEMORY.test(ownerText) || (verified&&EXPLICIT_MEMORY.test(verified.text)) || (origin.continuation === true && EXPLICIT_MEMORY.test(corpus));
   const meaningful = [...qTokens].filter((t) => !GENERIC_MEMORY_TOKENS.has(t));
   if (!overlap && !(explicit && meaningful.length === 0)) return deny('clarify_memory_subject');
   const tool = tools?.get('memos_search');

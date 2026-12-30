@@ -399,7 +399,7 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
       if(grant)grant.committedRevision=s.revision;
       remember(doc,key,fingerprint,s);
       return {space:publicSpace(s,doc,now),deduplicated:false,operationRevision:s.revision};
-    },{protectOwner:true,commitIf:result=>!result.deduplicated});
+    },{protectOwner:true,commitIf:result=>!result.deduplicated,commitGuard:()=>authorization(scope)});
   }
 
   // Link exactly one already admitted native Work prompt, with a short-lived
@@ -434,7 +434,7 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
       if(doc.spaceWorkGrants.length>MAX_GRANTS)doc.spaceWorkGrants=doc.spaceWorkGrants.filter(g=>!g.revoked&&!g.consumed&&g.expiresAt>now()).slice(-MAX_GRANTS);
       remember(doc,key,fingerprint,s,{grantId:g.grantId});
       return {space:publicSpace(s,doc,now),grantId:g.grantId,deduplicated:false};
-    },{protectOwner:true,commitIf:result=>!result.deduplicated});
+    },{protectOwner:true,commitIf:result=>!result.deduplicated,commitGuard:()=>authorization(scope)});
   }
   async function resolveWorkGrant({taskId,workSessionId,promptRequestId}={}){
     if(!taskId||!workSessionId||!promptRequestId)return null;
@@ -468,7 +468,7 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
       expireGrants(doc,s,'space-revision-changed');
       authorization(scope);
       return {recorded:true,space:publicSpace(s,doc,now)};
-    },{protectOwner:true,commitIf:result=>result.recorded===true});
+    },{protectOwner:true,commitIf:result=>result.recorded===true,commitGuard:()=>authorization(scope)});
   }
   // Resolve exact bound schedule from trusted native receipt. Not an HTTP API.
   async function resolveRefresh({scheduleId,chatSessionId,promptHash}={}){
