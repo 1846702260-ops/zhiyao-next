@@ -63,8 +63,23 @@ function ellipticalMatches(verb,action){
  if(/^(?:查询|搜索|查)$/.test(verb))return /(?:^|\.)(?:search|read|lookup)$/.test(action);
  return false;
 }
+// Narrowing a single frozen Goal is not cancellation of the proposal to
+// narrow it. Accept conversational pause + later-resume/retain-history
+// expressions only for that exact action, never for starting work, deleting,
+// revoking unrelated authority, or a new object. All other clauses fail closed.
+function pauseConfirmation(value,action){
+ if(action!==undefined&&action!=='growth.pause-goal')return false;
+ const s=normalized(value);
+ if(!s||s.length>90||deniedAction(s,'growth.pause-goal'))return false;
+ const clauses=s.split(/[，,。.!！；;？?]+/u).map(c=>c.trim()).filter(Boolean);
+ if(/^(?:好(?:的|吧|啊)?|嗯+|行|可以|对(?:的)?|那|ok(?:ay)?)$/iu.test(clauses[0]??''))clauses.shift();
+ if(!/^(?:嗯+|好|那)?(?:就)?(?:先|暂时|暂且)?(?:放着|放一放|放放|暂停|停一下|缓一缓|搁一搁|搁置)(?:吧|就行|一下)?$/u.test(clauses.shift()??''))return false;
+ return clauses.every(c=>/^(?:等|待)我(?:忙完|有空|回来|想清楚|确认)(?:咱|咱们|我们)?再(?:继续|处理|说|谈|决定)(?:吧)?$/u.test(c)||
+   /^(?:还是|也|仍|继续)?(?:请)?保留(?:原来|原有|现有|之前|已有)(?:的)?(?:记录|进度|历史|内容)(?:吧)?$/u.test(c));
+}
 export function naturalOwnerConfirmation(value,action){
  const s=normalized(value);
+ if(pauseConfirmation(s,action))return true;
  if(!s||s.length>90||noConfirm(s)||isRevocationText(s))return false;
  if(positive.test(s))return true;
  const match=elliptical.exec(s);
@@ -166,8 +181,9 @@ function pendingView(data,now,revision,origin){
 }
 function selectedPending(data,origin,revision,now,action,intentId){
  const candidates=pendingView(data,now,revision,origin);
- if(!intentId&&shrinkAction(action)&&isRevocationText(origin.text)&&!deniedAction(origin.text,action))return fail('no_pending_intent','当前是新的具体缩权请求，交当前主人明确授权判断。');
- if(isRevocationText(origin.text)||(intentId&&noConfirm(normalized(origin.text))))return fail('intent_revoked','主人已取消或没有确认原操作。');
+ const confirmedPause=pauseConfirmation(origin.text,action);
+ if(!confirmedPause&&!intentId&&shrinkAction(action)&&isRevocationText(origin.text)&&!deniedAction(origin.text,action))return fail('no_pending_intent','当前是新的具体缩权请求，交当前主人明确授权判断。');
+ if(!confirmedPause&&(isRevocationText(origin.text)||(intentId&&noConfirm(normalized(origin.text)))))return fail('intent_revoked','主人已取消或没有确认原操作。');
  if(!naturalOwnerConfirmation(origin.text))return intentId?fail('owner_confirmation_required','本轮不是对原拟议操作的明确确认。'):fail('no_pending_intent','本轮没有可自动承接的确认。');
  if(candidates.length!==1)return fail(candidates.length>1?'intent_ambiguous':'no_pending_intent',candidates.length>1?'有多个待确认动作，请明确选择。':'没有唯一有效待确认动作，请先核实。');
  const r=candidates[0];
@@ -208,7 +224,7 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
   if(phase==='proposed'){
    if(now>r.expiresAtMs){phase='revoked';code='intent_expired';projected=true;}
    else if(Number.isSafeInteger(policyRevision)&&policyRevision!==r.ownerPolicyRevision){phase='revoked';code='owner_policy_changed';projected=true;}
-   else if(latestOwner?.seq>r.seq&&(!naturalOwnerConfirmation(text(latestOwner.data),r.action)||isRevocationText(text(latestOwner.data)))){phase='revoked';code='intent_superseded';projected=true;}
+   else if(latestOwner?.seq>r.seq&&(!naturalOwnerConfirmation(text(latestOwner.data),r.action)||(isRevocationText(text(latestOwner.data))&&!pauseConfirmation(text(latestOwner.data),r.action)))){phase='revoked';code='intent_superseded';projected=true;}
   }
   // Only whitelisted receipt fields, no original native tool payload.
   return {v:1,seq:r.seq,intentId:r.intentId,phase,action:r.action,actionHash:r.actionHash,requestId:r.requestId,
@@ -274,7 +290,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      if(q===null)return fail('owner_source_mismatch','必须引用当前真实主人消息。');
      const rev=revision(),stamp=now(),d=await state();if(!d||rev===null)return fail('intent_evidence_unavailable','原生主人授权记录不可核实。');
      const exact=normalizeAction(action,options);
-     if(deniedAction(origin.text,action)||(isRevocationText(origin.text)&&!(shrinkAction(action)&&options.direct===true)))return fail('intent_revoked','主人已取消或明确禁止该具体操作，未继续。');
+     if(deniedAction(origin.text,action)||(isRevocationText(origin.text)&&!pauseConfirmation(origin.text,action)&&!(shrinkAction(action)&&options.direct===true)))return fail('intent_revoked','主人已取消或明确禁止该具体操作，未继续。');
      let verifiedPrior=null;
      if(options.directFromPrior&&options.direct===true&&exact.risk!=='approval'&&naturalOwnerConfirmation(origin.text,'__generic-only__')){
        const p=d.previous,pr=options.directFromPrior;

@@ -99,3 +99,20 @@ test('a crashed submitting row is unknown unless its precise durable native Work
  assert.equal(reconciled.items[0].phase,'accepted');assert.equal(reconciled.items[0].resultId,'native-task-1');
  assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,1);
 });
+
+test('actual conversational goal pause confirmation cannot become a different operation or permission expansion',async()=>{
+ const phrase='嗯，就先放着，等我忙完咱再继续。还是保留原来的记录';
+ assert(naturalOwnerConfirmation(phrase,'growth.pause-goal'));
+ for(const other of ['growth.create-goal','growth.revoke-goal-autonomy','growth.resume-goal','space.update','work.standard-work','__generic-only__'])assert(!naturalOwnerConfirmation(phrase,other));
+ for(const bad of ['嗯，先放着，但别暂停这个目标','嗯，先放着，再删除历史','先放着，马上执行新的任务','嗯，等我忙完再说','算了，不用了。'])assert(!naturalOwnerConfirmation(bad,'growth.pause-goal'));
+ const f=fixture(),first=f.user('我想把这项安排先放一放，先让我看拟议动作');
+ const op={action:'pause-goal',id:'goal-real-1'},opt={...options,toolName:'zy_growth',payload:op,targetRefs:[{kind:'goal',id:'goal-real-1'}]};
+ const p=(await f.authority(first,f.call(op,'zy_growth')).authorize('growth.pause-goal',opt)).proposal;
+ f.assistant('拟议暂停这项目标，保留原记录。现在确认吗？');
+ const o=f.user(phrase),a=f.authority(o,f.call({action:'pause-goal',intentId:p.intentId},'zy_growth'));
+ const restored=await a.resume('growth.pause-goal',{intentId:p.intentId,toolName:'zy_growth'});assert(restored.ok);
+ const allowed=await a.authorize('growth.pause-goal',{...opt,intentId:p.intentId});assert(allowed.ok);assert.equal(allowed.confirmation,'confirmed');
+ assert((await a.finish(allowed,{state:'completed',resultId:'goal-real-1'})).ok);
+ const f2=fixture(),unrelated=f2.user(phrase),auth=f2.authority(unrelated,f2.call(op,'zy_growth'));
+ assert(!(await auth.authorize('growth.pause-goal',{...opt,direct:true})).ok); // requires actual unique frozen proposal
+});

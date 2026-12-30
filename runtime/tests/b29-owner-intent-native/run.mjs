@@ -230,6 +230,10 @@ try{
  // confirmation of a previous proposal or an expansion of permission.
  const paused=result(await ask(sid,'停止目标 '+direct.goal.id,{call:growthCall({action:'pause-goal',id:direct.goal.id})}));
  check('actual exact owner stop command narrows the named goal rather than reviving a proposal',paused?.ok===true&&paused.goal?.status==='paused');
+ const pauseProposal=proposal(await ask(sid,'我想把前面那项安排先放一放。先拟议，别修改记录。',{call:growthCall({action:'pause-goal',id:gres.goal.id})}));
+ check('natural goal pause initially remains one exact unmodified proposal',!!pauseProposal?.intentId);
+ const pausedConfirmed=result(await ask(sid,'嗯，就先放着，等我忙完咱再继续。还是保留原来的记录',{call:growthCall({action:'pause-goal',intentId:pauseProposal.intentId})}));
+ check('actual owner-scope conversational pause confirms original native Goal and keeps its records',pausedConfirmed?.ok===true&&pausedConfirmed.goal?.id===gres.goal.id&&pausedConfirmed.goal?.status==='paused');
  const sCount=await spaceCount(),gCount=await goalCount();
  const multiple=await ask(sid,'我希望有个生活记录工具，也有个长期安排。',{call:{calls:[spaceCall({...base,title:'多意图空间'}),growthCall({action:'create-goal',title:'多意图目标'})]}});
  check('two actual concurrent pending proposals create no private state',resultRecord(multiple).filter(x=>x.proposal?.intentId).length===2&&await spaceCount()===sCount&&await goalCount()===gCount,resultRecord(multiple).map(x=>x.kind??x.code??'ok'));
