@@ -5,7 +5,7 @@
 import {dispatchOutcome} from './control.js';
 import {appendNativeForegroundYield,TASK_ADMISSION_EVENT} from './control-review.js';
 const NAME='zy-chat:orchestration';
-const TEXT_READY='主人当前对话优先。先判断任务是否能一次直接完成；普通问答、轻量查询与单次工具直接处理。需要多阶段、可能长期等待、编程/调查/多次命令、持续核验或并行工作的任务，尤其主人希望干活期间继续自由聊天，优先选择原生独立 Work: zy_read 的 standard-work 或 research；你仍拥有原生全部工具。用本轮真实主人目标创建独立任务，不重复已完成的副作用。同一批独立派活要等每个真实受理结果都返回，再逐项用自然简短正文告诉主人实际状态（受理、明确未受理、受理未确认）；仅明确未提交的可修复参数允许纠正一次，成功或未知严禁盲目重派。不要等子任务执行完，及时结束主Chat当前轮，允许主人继续交流；任务在宿主后台运行，真实回执返回此Chat。先给必要的自然确认，不把长串内部工具链留在聊天里。独立任务可并行派发；短任务不为派发而派发。';
+const TEXT_READY='对话优先。日常直接答/办；适合长期、多阶段或并行的目标交给真实原生Work。同批只在全部受理结果返回后逐项自然报告，拒绝可修复项限一次，已受理/未知不重派。后台继续工作，主Chat及时结束并接收新消息；最后只按真实回执汇报。';
 export function orchestrationHint(state, now=Date.now()) {
   if(!state||state.owner!==true)return '';
   const elapsed=Math.max(0,Math.floor((now-state.startedAt)/1000));

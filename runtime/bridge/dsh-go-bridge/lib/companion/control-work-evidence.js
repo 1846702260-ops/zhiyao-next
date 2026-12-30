@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {isAbsolute,relative,resolve} from 'node:path';
 import {fileEvidence} from './control-plan.js';
 import {nativeDigestReadback} from './native-file-readback.js';
+import {verifiedNativeWrite} from './native-write-readback.js';
 import {calibrateDeliveredResult} from './result-calibration.js';
 import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
 import {preparationArtifactPath} from './proactive-preparation.js';
@@ -68,7 +69,7 @@ function terminalKind(event){
 }
 
 /** Plain committed event evidence (turn/call/step/source sequence). */
-export async function collectWorkEvidence({row,events,coverage,location,nativeBashTrusted=false,verifyFile,readOwnerSource,onVerifiedArtifact}={}) {
+export async function collectWorkEvidence({row,events,coverage,location,nativeBashTrusted=false,nativeWriteTrusted=false,verifyFile,readOwnerSource,onVerifiedArtifact}={}) {
   const out=emptyEvidence();
   const add=code=>{if(!out.limitations.includes(code))out.limitations.push(code);};
   if(!safeId(row?.work?.sessionId)||!safeId(row?.work?.promptRequestId)||!Array.isArray(events)){
@@ -201,7 +202,9 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
           f.lastRead={fact,resultSeq:result.seq,callSeq:call.seq};
           if(f.lastWrite&&f.lastWrite.resultSeq<call.seq)fact.readAfterWrite=f.lastWrite.resultSeq;
         }else{
-          f.lastWrite={fact,resultSeq:result.seq,expectedHash:info.expectedHash,content:info.writeContent,callSeq:call.seq};
+          f.lastWrite={fact,resultSeq:result.seq,expectedHash:info.expectedHash,content:info.writeContent,callSeq:call.seq,
+            nativeReadback:verifiedNativeWrite(call,result,{trusted:nativeWriteTrusted})};
+          if(f.lastWrite.nativeReadback)fact.nativeWriteReadback='matches-write';
           f.lastRead=null;
         }
       }else{
@@ -282,8 +285,13 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       // read-after-write and native presentation chain. Never add raw path or
       // extra SHA to the public/model receipt just to learn a procedure.
       const f=files.get(item.path),w=f?.lastWrite,r=f?.lastRead;
-      if(verified&&expected===m.sha256&&w?.fact?.readback?.status==='matches-write'&&r?.callSeq>w.resultSeq&&r.resultSeq<item.seq)
-        onVerifiedArtifact?.({writeSeq:w.callSeq,writeResultSeq:w.resultSeq,readResultSeq:r.resultSeq,presentSeq:item.seq});
+      if(verified&&expected===m.sha256&&w?.fact?.readback?.status==='matches-write'){
+        const separate=r?.callSeq>w.resultSeq&&r.resultSeq<item.seq;
+        const native=w.nativeReadback?.sha256===m.sha256&&w.nativeReadback.bytes===m.bytes&&w.resultSeq<item.seq;
+        if(separate||native)onVerifiedArtifact?.({writeSeq:w.callSeq,writeResultSeq:w.resultSeq,
+          readResultSeq:separate?r.resultSeq:w.resultSeq,presentSeq:item.seq,
+          ...(native&&!separate?{readbackKind:'native-write-readback'}:{})});
+      }
 
     }
     if(deliverables.length)out.deliverables=deliverables;

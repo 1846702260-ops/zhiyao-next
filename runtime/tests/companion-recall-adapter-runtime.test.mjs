@@ -22,7 +22,7 @@ test('0.3 recall adapter loads before its loop is mounted and reports the missin
     'dsh-session-data-persisted', 'dsh-tools', 'dsh-subagent', 'dsh-session-title-llm', 'dsh-compaction-basic']) {
     assert.equal(JSON.parse(await readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.4');
     for (const [path, pin] of Object.entries(pins.patches[`companion/${name}.diff`]['0.3.0-rc.4'])) {
-      assert.equal(createHash('sha256').update(await readFile(join(root, path))).digest('hex'), pin.after);
+      assert.equal(createHash('sha256').update(await readFile(join(root, path))).digest('hex'), pins.patches['companion/zy-native-write-readback.diff']['0.3.0-rc.4'][path]?.after??pin.after);
     }
   }
   const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')).href);

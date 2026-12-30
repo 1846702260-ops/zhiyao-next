@@ -27,13 +27,14 @@ export function createCompanionSignals(ctx) {
   const streams = new Set();
   let enginePromise, engine, closed = false, subscribed, unsubscribe, subscriptionToken;
   const ready = () => enginePromise ??= loadEngine(ctx).then((value) => { engine = value; }).catch(() => {});
-  function current(scope, requireProducer=true) {
+  function current(scope, requireProducer=true,kind='bash') {
     if (closed || !engine) return { reason: 'engine-unavailable' };
     try {
       const tools = (scope?.loopCtx??scope?.ctx)?.get?.('tools')??ctx.get('tools'), owner = raw(tools), api = tools?.dshGoCompanionResults;
       if (!(owner instanceof engine.ToolsService) || owner.ctx.fiber.state !== 2 || api?.version !== 1
         || typeof api.subscribe !== 'function' || typeof api.hasProducer !== 'function') return { reason: 'engine-unavailable' };
-      if (requireProducer&&!api.hasProducer(tools.get('bash',scope))) return { reason: 'producer-unavailable' };
+      if(kind==='write'&&typeof api.write!=='function')return {reason:'producer-unavailable'};
+      if (requireProducer&&!api.hasProducer(tools.get(kind,scope),kind)) return { reason: 'producer-unavailable' };
       return { api, reason: null };
     } catch { return { reason: 'engine-unavailable' }; }
   }
@@ -117,6 +118,9 @@ export function createCompanionSignals(ctx) {
     // same patched native runtime, but the completed worker may be disposed.
     async commandEvidence(scope,{historical=false}={}) {
       await ready();return current(scope,!historical).reason===null;
+    },
+    async writeEvidence(scope,{historical=false}={}) {
+      await ready();return current(scope,!historical,'write').reason===null;
     },
     async handle(req, res, path, send) {
       if (path !== ROOT && !path.startsWith(`${ROOT}/`)) return false;

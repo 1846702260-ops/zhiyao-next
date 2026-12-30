@@ -33,7 +33,7 @@
     "node_modules/@deepseek-ai/dsh-storage/lib/index.js": "1289574c24ecfa5b134e2750d578c00ae59654de7d00133e117c4cc34095f3a3",
     "node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js": "d2f07177bf08949a855ef6a215c6f0ea30101ea771a2833662d3a13053fa0b8e",
     "node_modules/@deepseek-ai/dsh-tool-registry-native/lib/index.js": "0053269e4b34d53a249060f9b7df364fb1d0eba9425e29c35a84141e1683ca2a",
-    "node_modules/@deepseek-ai/dsh-tools/lib/index.js": "d14d4585497633637f0d88dc0599735a42c48f5fcb21b24c7d08acd76f29874c",
+    "node_modules/@deepseek-ai/dsh-tools/lib/index.js": "d7694ede75a1e43973d81130bba5f46e73f43d4891ecd8faa4164b58c7fc2c2e",
     "node_modules/@deepseek-ai/dsh-typert-registry/lib/index.js": "03371d2381c56785ef0885810dd427820cc11b66b436025095f83f8a76c631ed",
     "node_modules/@deepseek-ai/dsh-user-approval/lib/index.js": "84c3289303e51cd44d54623a3b2ae7e83dbecc1502f591fc198b03922c56471e",
     "node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js": "821179c034a07444abb1354b2ea26f28f74b65da0a7439211bdd87933f92df90",

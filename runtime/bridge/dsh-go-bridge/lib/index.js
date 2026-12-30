@@ -802,7 +802,7 @@ export function apply(ctx, config) {
       };
     };
 
-    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody,getMainChat:()=>mainChat, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options) });
+    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody,getMainChat:()=>mainChat, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options), nativeWriteCapability:(agent,options)=>companionSignals.writeEvidence(agent,options) });
     currentTasks = museTaskRoutes;
     museTaskRoutes.browser?.setPolicy?.(ownerSettings.snapshot());
     const browserViewer=()=>museTaskRoutes.browser?.viewer;

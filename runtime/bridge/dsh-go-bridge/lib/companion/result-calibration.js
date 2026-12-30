@@ -33,11 +33,17 @@ export async function calibrateDeliveredResult({row,evidence,presented,files,fac
     typeof readOwnerSource!=='function')return null;
  const [item]=presented.values(),d=evidence.deliverables?.find(x=>x.path===item.path);
  const file=files.get(item.path),w=file?.lastWrite,r=file?.lastRead;
- // Only a closed one-artifact plan can replace the natural model review.
- // Mixed or qualitative work continues through the previous review path.
- const verified=r&&row.plan.steps.every(s=>s.proof==='artifact'&&s.refs?.includes(r.resultSeq))&&
-   facts.find(f=>f.kind==='verification'&&f.verificationResult==='accepted'&&f.resultSeq>r.resultSeq);
- if(!w?.content||!r||r.callSeq<=w.resultSeq||!verified)return null;
+ // Prefer the actual proof selected by the verifier, not just an arbitrary
+ // additional read. Native same-call readback still has an independent
+ // filesystem byte witness; semantic arithmetic is verified below against
+ // the real owner source and current file.
+ const selections=ref=>row.plan.steps.every(s=>s.proof==='artifact'&&s.refs?.includes(ref));
+ const separate=r&&r.callSeq>w?.resultSeq&&selections(r.resultSeq);
+ const native=!!w?.nativeReadback&&w.nativeReadback.sha256===w.expectedHash&&w?.nativeReadback?.resultSeq===w?.resultSeq&&selections(w.resultSeq);
+ if(!w?.content||!separate&&!native)return null;
+ const readSeq=separate?r.resultSeq:w.resultSeq;
+ const verified=facts.find(f=>f.kind==='verification'&&f.verificationResult==='accepted'&&f.resultSeq>readSeq);
+ if(!verified)return null;
  let source;try{source=await readOwnerSource();}catch{/* fail closed */}
  const bound=source?.sessionId===row.chat?.sessionId&&source.messageId===row.originChatMessageId&&idx(source.seq);
  const version=Boolean(d&&w.fact.readback?.status==='matches-write'&&d.readback==='verified'&&
@@ -47,7 +53,8 @@ export async function calibrateDeliveredResult({row,evidence,presented,files,fac
   const result=v.inspect({content:w.content,source:bound?source:null});if(!result)continue;
   const reason=!bound?'source-mismatch':!version?'artifact-version-unavailable':result.state==='verified'?null:result.reason;
   const proof={kind:'native-artifact',source:bound?{kind:'owner-message',sessionId:source.sessionId,messageId:source.messageId,seq:source.seq,match:'ordered-values-and-unit'}:null,
-    writeSeq:w.resultSeq,readSeq:r.resultSeq,verificationSeq:verified.resultSeq,presentSeq:item.seq,
+    writeSeq:w.resultSeq,readSeq,verificationSeq:verified.resultSeq,presentSeq:item.seq,
+    ...(!separate&&native?{readKind:'native-write-readback'}:{}),
     ...(version?{artifact:d}:{})};
   assertions.push({type:v.type,method:v.method,state:reason?'unverified':'verified',
     ...(reason?{reason}:{value:result}),proof});
@@ -65,7 +72,8 @@ export function calibratedReceipt(row){
   const p=a.proof;
   if(p?.kind!=='native-artifact'||p.source?.kind!=='owner-message'||p.source.sessionId!==row.chat.sessionId||
     p.source.messageId!==row.originChatMessageId||!idx(p.source.seq)||!idx(p.readSeq)||!idx(p.writeSeq)||
-    !idx(p.verificationSeq)||p.readSeq<=p.writeSeq||p.verificationSeq<=p.readSeq||
+    !idx(p.verificationSeq)||p.verificationSeq<=p.readSeq||
+    !(p.readKind==='native-write-readback'?p.readSeq===p.writeSeq&&e.facts?.some(f=>f.kind==='file-write'&&f.resultSeq===p.writeSeq&&f.nativeWriteReadback==='matches-write'):p.readKind===undefined&&p.readSeq>p.writeSeq)||
     p.presentSeq!==p.artifact?.seq||p.artifact?.turn!==e.turn||p.artifact?.endSeq!==e.endSeq||
     !e.deliverables?.some(d=>sameArtifact(p.artifact,d)))return null;
  }

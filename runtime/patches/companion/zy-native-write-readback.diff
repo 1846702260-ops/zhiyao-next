@@ -1,0 +1,188 @@
+# Native byte readback from exact same write backend; existing trusted result registry and commit boundary.
+--- a/node_modules/@deepseek-ai/dsh-tool-fs/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-tool-fs/lib/index.js
+@@ -7,6 +7,7 @@
+ import { assertNever } from "@deepseek-ai/dsh-util-values";
+ import { HarnessError } from "@deepseek-ai/dsh-llm";
+ import { basename, extname } from "node:path";
++import { createHash } from "node:crypto";
+ import { AttachmentError } from "@deepseek-ai/dsh-attachment";
+ import { HarnessError as HarnessError$1 } from "@deepseek-ai/dsh-error";
+ import { brandString } from "@deepseek-ai/dsh-brand";
+@@ -565,12 +566,30 @@
+ * @param outcome - the write outcome; its `operation` selects the Created/Updated wording.
+ * @returns the model-facing confirmation envelope (no file content is echoed back).
+ */
++// A full-text write already knows its intended bytes. Verify the just-written
++// version through the SAME native filesystem backend, without a new model
++// round or reading arbitrary files. Failure is not a failed write/retry.
++async function verifiedWriteReadback(fs, target, outcome, input, signal) {
++  const expected=Buffer.from(input.content,"utf8");
++  if(expected.length>262144||signal?.aborted||typeof outcome.version!=="string")return;
++  try {
++    const before=await fs.stat(target,signal);
++    if(before?.type!=="file"||before.version!==outcome.version||before.size!==expected.length)
++      return {v:1,status:"changed"};
++    const actual=Buffer.from(await fs.readBytes(target,signal,expected.length+1));
++    const after=await fs.stat(target,signal);
++    if(signal?.aborted||after?.type!=="file"||after.version!==before.version||after.size!==actual.length)
++      return {v:1,status:"changed"};
++    if(!expected.equals(actual))return {v:1,status:"mismatch"};
++    return {v:1,status:"matches-write",bytes:actual.length,sha256:createHash("sha256").update(actual).digest("hex")};
++  } catch { return {v:1,status:"unavailable"}; }
++}
+ function formatWriteOutput(displayPath, outcome) {
+-	return `<path>${displayPath}</path>
+-<type>file</type>
+-<content>
+-${outcome.operation === "create" ? "Created" : "Updated"} file
+-</content>`;
++    const proof=outcome.zyWriteReadback;
++    const verified=proof?.status==="matches-write"
++      ? `\nNative byte readback matched the exact write (${proof.bytes} bytes, SHA-256 ${proof.sha256}). This proves bytes, not semantic correctness.`
++      : proof ? `\nNative byte readback: ${proof.status}; write succeeded but final bytes are not confirmed.` : "";
++    return `<path>${displayPath}</path>\n<type>file</type>\n<content>\n${outcome.operation === "create" ? "Created" : "Updated"} file${verified}\n</content>`;
+ }
+ /**
+ * Register the `write` tool and its system-prompt guidance with the same lifetime.
+@@ -580,14 +599,14 @@
+ * @param selection - the plugin's selection of each call's files.
+ */
+ function applyWriteTool(ctx, sandbox, withEdit, selection) {
+-	ctx.tools.register(defineTool({
++	const definition=defineTool({
+ 		name: "write",
+ 		guidance: {
+ 			order: "TOOL_WRITE",
+ 			text: `Read an existing file before overwriting it with write${withEdit ? " and prefer edit for targeted changes" : ""}.`,
+ 			retirement: "The write tool is no longer available. Its guidance no longer applies."
+ 		},
+-		description: "Create or fully replace a UTF-8 text file.",
++		description: "Create or fully replace a UTF-8 text file. For small full writes the native filesystem independently checks the resulting bytes in this same call; a matched result needs no redundant read/hash merely to prove byte equality. Read or test when semantic/source verification is needed.",
+ 		parameters: {
+ 			file_path: {
+ 				type: "string",
+@@ -623,7 +642,16 @@
+ 					after: {
+ 						type: "string",
+ 						required: true
+-					}
++					},
++                    zyWriteReadback: {
++                      type:"object",additionalProperties:false,
++                      properties:{
++                        v:{type:"integer",required:true},
++                        status:{type:"string",required:true,enum:["matches-write","changed","mismatch","unavailable"]},
++                        bytes:{type:"integer"},
++                        sha256:{type:"string"}
++                      }
++                    }
+ 				}
+ 			},
+ 			render: (_args, value) => [{
+@@ -653,7 +681,9 @@
+ 			} catch (error) {
+ 				throw remediateFsError(sandbox.mapError(error, policy), target.displayPath);
+ 			}
+-			return mutationResult(ctx, files.fs, target, outcome, exec);
++			const result=mutationResult(ctx, files.fs, target, outcome, exec);
++            const readback=await verifiedWriteReadback(files.fs,target,outcome,input,exec.signal);
++            return readback?{...result,zyWriteReadback:readback}:result;
+ 		},
+ 		presentCall(args) {
+ 			return {
+@@ -680,7 +710,8 @@
+ 				diffs
+ 			};
+ 		}
+-	}));
++	});
++	ctx.tools.register(ctx.tools.dshGoCompanionResults?.write?.(definition) ?? definition);
+ }
+ //#endregion
+ //#region lib/types/patch/plan.js
+--- a/node_modules/@deepseek-ai/dsh-tools/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-tools/lib/index.js
+@@ -7,6 +7,7 @@
+ import { snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
+ //#region dsh-go companion execution facts
+ const COMPANION_RESULT_META = "dsh-go/companion-result";
++const NATIVE_WRITE_META = "dsh-go/native-write-readback";
+ function companionRunKind(command) {
+ 	if (typeof command !== "string" || command.length > 4096 || !/^[A-Za-z0-9_./:@+ -]+$/.test(command)) return "command";
+ 	const words = command.trim().split(/ +/);
+@@ -26,9 +27,10 @@
+ 	// can retain it; replacement execute functions and metadata cannot mint it.
+ 	const producers = new WeakMap(), executions = new WeakMap(), finalized = new WeakMap(), listeners = new Set();
+ 	const strip = (result) => {
+-		if (result.meta === null || typeof result.meta !== "object" || !Object.hasOwn(result.meta, COMPANION_RESULT_META)) return result;
++		if (result.meta === null || typeof result.meta !== "object" || !Object.hasOwn(result.meta, COMPANION_RESULT_META) && !Object.hasOwn(result.meta, NATIVE_WRITE_META)) return result;
+ 		const meta = { ...result.meta };
+ 		delete meta[COMPANION_RESULT_META];
++		delete meta[NATIVE_WRITE_META];
+ 		const { meta: ignored, ...rest } = result;
+ 		return Object.freeze({ ...rest, ...Object.keys(meta).length === 0 ? {} : { meta: Object.freeze(meta) } });
+ 	};
+@@ -66,22 +68,49 @@
+ 					throw error;
+ 				}
+ 			} };
+-			producers.set(wrapped.execute, { token, execute: wrapped.execute });
++			producers.set(wrapped.execute, { token, execute: wrapped.execute, kind: "bash" });
+ 			return wrapped;
+ 		},
+-		hasProducer(definition) {
++        // Reuse this native result provenance/commit lifecycle for a new
++        // deterministic fact type. Tool args, text and presentation meta
++        // cannot manufacture a reserved write proof.
++        write(definition) {
++            const token={}, execute=definition.execute;
++            const wrapped={...definition,async execute(args,exec){
++                const slot=executions.get(exec);
++                const value=await execute.call(definition,args,exec);
++                const p=value?.zyWriteReadback;
++                if(slot?.token===token && p?.v===1 && p.status==="matches-write" &&
++                    integer(p.bytes,0,262144) && typeof p.sha256==="string" && /^[a-f0-9]{64}$/.test(p.sha256)){
++                    slot.writeProof={bytes:p.bytes,sha256:p.sha256};
++                }
++                return value;
++            }};
++            producers.set(wrapped.execute,{token,execute:wrapped.execute,kind:"write"});
++            return wrapped;
++        },
++		hasProducer(definition,kind="bash") {
+ 			const producer = producers.get(definition?.execute);
+-			return producer !== void 0 && definition.execute === producer.execute;
++			return producer !== void 0 && definition.execute === producer.execute && producer.kind===kind;
+ 		},
+ 		capture(exec, definition) {
+ 			const producer = producers.get(definition?.execute);
+ 			if (producer === void 0 || definition.execute !== producer.execute) return;
+ 			executions.set(exec, { token: producer.token, agent: exec.agent, session: exec.agent?.session, callId: exec.callId,
+-				signal: exec.signal, runKind: companionRunKind(exec.arguments?.command), started: false });
++				signal: exec.signal, kind:producer.kind, runKind: companionRunKind(exec.arguments?.command), started: false });
+ 		},
+ 		finalize(exec, supplied) {
+ 			const result = strip(supplied), slot = executions.get(exec);
+ 			if (slot === void 0 || slot.agent !== exec.agent || slot.session !== exec.agent?.session || slot.callId !== exec.callId) return result;
++            if(slot.kind==="write"){
++                executions.delete(exec);
++                if(!slot.writeProof||slot.signal.aborted||result.isError!==false)return result;
++                const metadata=Object.freeze({v:1,callId:slot.callId,status:"matches-write",...slot.writeProof});
++                const retained=result.meta!==null&&typeof result.meta==="object"&&!Array.isArray(result.meta)?result.meta:{};
++                const final=Object.freeze({...result,meta:Object.freeze({...retained,[NATIVE_WRITE_META]:metadata})});
++                finalized.set(final,{agent:slot.agent,session:slot.session,callId:slot.callId,metadata,kind:"write"});
++                return final;
++            }
+ 			let data = slot.facts ?? { runKind: slot.runKind, result: slot.started ? "unknown" : "not_run", exitCode: null, durationMs: null };
+ 			if (slot.started && slot.signal.aborted) data = { ...data, result: "cancelled" };
+ 			const metadata = Object.freeze({ v: 1, runId: slot.callId, ...data, passed: null, failed: null, skipped: null });
+@@ -102,7 +131,7 @@
+ 			if (record === void 0 || record.agent !== agent || record.session !== session || agent.session !== session || record.callId !== block.id || event.type !== "tool/result"
+ 				|| event.data.message.toolCallId !== record.callId || event.data.message.source.callId !== record.callId) return;
+ 			finalized.delete(result);
+-			if (listeners.size === 0) return;
++			if (record.kind==="write" || listeners.size === 0) return;
+ 			const data = Object.freeze({ source: Object.freeze({ sessionId: session.id, turn: event.data.turn,
+ 				step: event.data.step, callId: record.callId, seq: event.seq }), metadata: record.metadata });
+ 			for (const listener of [...listeners]) try { listener(data); } catch { /* Metadata observers never fail the tool. */ }

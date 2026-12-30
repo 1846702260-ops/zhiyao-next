@@ -33,6 +33,7 @@ const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
 const browserBranch=process.env.ZY_B30_INDEPENDENT_BROWSER==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
 const numericOnly=process.env.ZY_B29_NUMERIC_FIXTURE==='1';
+const nativeWriteFast=numericOnly&&process.env.ZY_NATIVE_WRITE_FAST==='1';
 const longWork=process.env.ZY_B29_LONG_WORK==='1';
 const attachmentOnly=process.env.ZY_B29_ATTACHMENT_WORK==='1';
 const attachmentImplicit=attachmentOnly&&process.env.ZY_B29_ATTACHMENT_IMPLICIT==='1';
@@ -153,7 +154,7 @@ function decide(body){
        if(!art)return {kind:'numeric-test-bad-proof',text:'没有取得真实回读。',role:'numeric-worker'};
        return {kind:'numeric-verify',calls:[{name:'zy_verify',input:{decision:'accept',checks:[{step:1,refs:[art[0]],finding:'表格存在且完整回读。'},{step:2,refs:[art[0]],finding:'合计已核对。'}]}}],role:'numeric-worker'};
      }
-     if(out.includes(n.path)&&out.includes('合计'))return {kind:'numeric-present',calls:[{name:'present',input:{files:[{path:n.path,description:'实际合成比较表'}]}}],role:'numeric-worker'};
+     if(out.includes(n.path)&&(out.includes('合计')||nativeWriteFast&&out.includes('Native byte readback matched the exact write')&&refs.some(r=>r[1]==='artifact'&&r[2]===n.path)))return {kind:'numeric-present',calls:[{name:'present',input:{files:[{path:n.path,description:'实际合成比较表'}]}}],role:'numeric-worker'};
      if(results.length)return {kind:'numeric-readback',calls:[{name:'read',input:{file_path:n.path}}],role:'numeric-worker'};
      return {kind:'numeric-write',calls:[{name:'write',input:{file_path:n.path,content:n.csv}}],role:'numeric-worker'};
    }
@@ -464,6 +465,13 @@ try{
        check('numeric verified source, unit, independent result and exact artifact '+c.key,!!f&&f.source.sessionId===chat.sessionId&&f.source.messageId===owner.data.id&&f.source.seq===owner.seq&&f.unit==='页'&&JSON.stringify([f.target,f.actual,f.difference])===JSON.stringify(c.expect)&&f.artifact.sha256===createHash('sha256').update(current).digest('hex')&&f.artifact.bytes===current.length&&receipt.data.reportText.includes(c.expect[0]+'页')&&receipt.data.reportText.includes(c.expect[1]+'页')&&receipt.data.reportText.includes(c.expect[2]+'页')&&receipt.data.deliverables.length===1&&receipt.data.summary===receipt.data.reportText,{values:c.expect,bytes:current.length,sha256:f?.artifact?.sha256});
      }else{
        check('numeric false verification rejected '+c.key,receipt.data.executionEvidence?.resultCalibration?.assertions?.[0]?.state==='unverified'&&receipt.data.executionEvidence?.resultCalibration?.assertions?.[0]?.reason===c.reason&&receipt.data.verified===false&&receipt.data.reportText.includes('暂不确认合计')&&!receipt.data.reportText.includes('9999')&&(c.key!=='modified'||(receipt.data.deliverables??[]).length===0),{reason:receipt?.data?.executionEvidence?.resultCalibration?.assertions?.[0]?.reason,report:receipt?.data?.reportText});
+     }
+     if(nativeWriteFast){
+       const writes=workerEvents.filter(e=>e.type==='tool/call'&&e.data.name==='write'),reads=workerEvents.filter(e=>e.type==='tool/call'&&e.data.name==='read');
+       const proof=workerEvents.find(e=>e.type==='tool/result'&&e.sourceEventSeqs?.includes(writes[0]?.seq))?.data?.meta?.['dsh-go/native-write-readback'];
+       check('native same-write verified version proof skips separate model read '+c.key,writes.length===1&&reads.length===0&&proof?.status==='matches-write'&&Number.isInteger(proof.bytes)&&/^[a-f0-9]{64}$/.test(proof.sha256)&&
+         receipt.data.executionEvidence?.resultCalibration?.assertions?.[0]?.proof?.readKind==='native-write-readback',
+         {writes:writes.length,reads:reads.length,proof:proof?.status,readKind:receipt.data.executionEvidence?.resultCalibration?.assertions?.[0]?.proof?.readKind});
      }
      captured.push({key:c.key,taskId:row.taskId,receipt,detail,file:{path:c.path,base64:current.toString('base64')}});
    }

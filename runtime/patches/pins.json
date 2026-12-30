@@ -208,6 +208,18 @@
         }
       }
     },
+    "companion/zy-native-write-readback.diff": {
+      "0.3.0-rc.4": {
+        "node_modules/@deepseek-ai/dsh-tool-fs/lib/index.js": {
+          "after": "d3fc0c7de833ef83488b885d471dccca17f00a89bb903a81c64bd76c0f78ba4a",
+          "before": "7c2f02c547c6461d06b97fdde291a619ee36b935c2782a6c352511516c8a40b5"
+        },
+        "node_modules/@deepseek-ai/dsh-tools/lib/index.js": {
+          "after": "d7694ede75a1e43973d81130bba5f46e73f43d4891ecd8faa4164b58c7fc2c2e",
+          "before": "d14d4585497633637f0d88dc0599735a42c48f5fcb21b24c7d08acd76f29874c"
+        }
+      }
+    },
     "cordis-plugin-loader.diff": {
       "0.3.0-rc.4": {
         "node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js": {
@@ -1772,7 +1784,8 @@
       "companion/dsh-storage-json.diff",
       "companion/dsh-web-deepseek-api.diff",
       "companion/dsh-llm-pi-ai.diff",
-      "companion/zy-foreground-yield.diff"
+      "companion/zy-foreground-yield.diff",
+      "companion/zy-native-write-readback.diff"
     ],
     "ohos": [
       "cordis.diff",
@@ -1896,6 +1909,7 @@
       "companion/dsh-web-deepseek-api.diff",
       "companion/dsh-llm-pi-ai.diff",
       "companion/zy-foreground-yield.diff",
+      "companion/zy-native-write-readback.diff",
       "ohos/node-addon-system.diff",
       "ohos/node-addon-native-custom-loader.diff",
       "ohos/dsh-subprocess-local.diff",

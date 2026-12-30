@@ -572,7 +572,7 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
 /**
  * 创建 Muse 任务路由（挂在 dsh-go-bridge 的 /dsh-go 前缀 handler 内，已由宿主鉴权为 owner）。
  */
-export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, getMainChat,nativeCommandCapability } = {}) {
+export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, getMainChat,nativeCommandCapability,nativeWriteCapability } = {}) {
   const index = createTaskIndex({ filePath, io, now });
   const inflight = new Map();
   const controller = () => {
@@ -802,6 +802,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const events=await readEvents(row.work.sessionId);
     const location=locateTaskTurn(events,row.work.promptRequestId);
+    let nativeWriteTrusted=false;
+    try{nativeWriteTrusted=typeof nativeWriteCapability==='function'&&await nativeWriteCapability(webCtx.get('agents')?.get(row.work.sessionId),{historical:!enter})===true;}catch{}
     return index.mutate(doc=>{
       const target=doc.tasks.find(t=>t.key===row.key);
       if (!target?.plan || target.work.sessionId!==row.work.sessionId) return;
@@ -809,7 +811,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       // Review recovery must be able to read it even after the model review
       // failed. Do not re-fold later manual Work or spend its plan rounds.
       if(target.review)return enter?undefined:{...target.plan,supplement:target.supplement};
-      advance(target.plan,events,location,row.cwd);
+      advance(target.plan,events,location,row.cwd,{nativeWriteTrusted});
       if(enter && !target.plan.stopReason && target.plan.cursor<target.plan.steps.length){
         if(target.plan.remaining<=0) target.plan.stopReason='budget';
         else target.plan.remaining--;
@@ -2342,7 +2344,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         nativeBashTrusted=await nativeCommandCapability(agent,{historical:true})===true;
       }
     }catch{/* no current, proved native producer */}
-    return collectWorkEvidence({row,events:window.events,coverage:{covered},location,nativeBashTrusted,
+    let nativeWriteTrusted=false;
+    try{nativeWriteTrusted=typeof nativeWriteCapability==='function'&&await nativeWriteCapability(webCtx.get('agents')?.get(row.work.sessionId),{historical:true})===true;}catch{}
+    return collectWorkEvidence({row,events:window.events,coverage:{covered},location,nativeBashTrusted,nativeWriteTrusted,
       verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),
       readOwnerSource:()=>numericOwnerSource(row)});
   }
@@ -2399,7 +2403,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       // still must match its ACTUAL current scoped native tool capability.
       nativeBashTrusted=typeof nativeCommandCapability==='function'&&await nativeCommandCapability(actual,{historical:true})===true;
     }catch{/* absent producer cannot certify digest readback */}
-    const evidence=await collectWorkEvidence({row,events:window.events,coverage:{covered:true},location,nativeBashTrusted,
+    let nativeWriteTrusted=false;
+    try{nativeWriteTrusted=typeof nativeWriteCapability==='function'&&await nativeWriteCapability(actual,{historical:true})===true;}catch{}
+    const evidence=await collectWorkEvidence({row,events:window.events,coverage:{covered:true},location,nativeBashTrusted,nativeWriteTrusted,
       verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),onVerifiedArtifact:p=>verifiedArtifacts.push(p)});
     if(evidence.coverage!=='complete'||evidence.turn!==turn||evidence.endSeq!==location.end.seq)
       return unknown('native-evidence-incomplete');

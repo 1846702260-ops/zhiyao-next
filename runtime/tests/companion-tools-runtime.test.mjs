@@ -23,7 +23,7 @@ async function fixture(t) {
   for (const name of ['dsh-llm', 'dsh-session', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-tools', 'dsh-tool-bash']) {
     assert.equal(JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.4');
     for (const [relative, pin] of Object.entries(pins.patches[`companion/${name}.diff`]['0.3.0-rc.4'])) {
-      assert.equal(createHash('sha256').update(await fs.readFile(join(resolve(prefix), relative))).digest('hex'), pin.after);
+      assert.equal(createHash('sha256').update(await fs.readFile(join(resolve(prefix), relative))).digest('hex'), pins.patches['companion/zy-native-write-readback.diff']['0.3.0-rc.4'][relative]?.after??pin.after);
     }
   }
   const load = (name, file = 'index.js') => import(pathToFileURL(join(base, name, 'lib', file)).href);
