@@ -248,13 +248,12 @@ try {
     const nonce = randomUUID();
     const text = exact?markerText:`${markerText} nonce=${nonce}`;
     const before = requests.length;
-    const beforeEvents = (await eventsOf(key)).length;
-    const beforeEnds = (await eventsOf(key)).filter(e => e.type === 'turn/end').length;
+    const beforeEvents = Math.max(-1,...(await eventsOf(key)).map(e=>e.seq));
     const started = Date.now();
     await api.rpc('session/prompt', { request: { sessionId: sessions[key], requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text }] } });
-    await waitFor(async () => (await eventsOf(key)).filter(e => e.type === 'turn/end').length > beforeEnds, `turn end ${key} ${markerText}`, 60000);
+    await waitFor(async () => (await eventsOf(key)).some(e=>e.seq>beforeEvents&&e.type==='turn/end'), `turn end ${key} ${markerText}`, 60000);
     const reqs = requests.slice(before).filter(r => r.nonce === nonce);
-    const events = (await eventsOf(key)).slice(beforeEvents);
+    const events = (await eventsOf(key)).filter(e=>e.seq>beforeEvents);
     const toolCalls = events.filter(e => e.type === 'tool/call').map(e => ({ name: e.data.name, args: e.data.arguments ?? e.data.input ?? null }));
     const toolResults = events.filter(e => e.type === 'tool/result').map(e => ({ isError: e.data.isError ?? e.data.message?.isError ?? null, text: textOf(e.data.message?.content ?? e.data.content ?? e.data).replace(/\s+/g, ' ').slice(0, 2500) }));
     evidence.timing[`${key}:${markerText}:${nonce}`] = { requestCount: reqs.length, totalMs: Date.now() - started, synthetic: true };
