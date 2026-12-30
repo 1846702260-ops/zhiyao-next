@@ -37,11 +37,22 @@ String hubActivitySource(HubActivitySource source) => switch (source) {
   HubActivitySource.owner => ht('主人手动', 'Owner-created'),
   HubActivitySource.chat => ht('聊天会话', 'Chat session'),
   HubActivitySource.autonomous => ht('自主任务', 'Autonomous task'),
+  HubActivitySource.nativeWorkflow => ht('原生子Agent', 'Native sub-agent'),
   HubActivitySource.unknown => ht('来源未核实', 'Origin unverified'),
 };
 String hubTaskStatus(MuseTask task) {
   if (task.outcome == 'unavailable') return ht('状态未核实', 'Status unverified');
   if (task.controlState == 'stopped') return ht('已停止', 'Stopped');
+  if (task.isNativeWorkflow) {
+    return switch (task.status) {
+      MuseTaskStatus.pending => ht('等待调度', 'Queued'),
+      MuseTaskStatus.running => task.nativeRunning == true ? ht('执行中', 'Running')
+        : ht('执行状态待核实', 'Execution state unverified'),
+      MuseTaskStatus.waitingApproval => ht('待原生审批', 'Native approval needed'),
+      MuseTaskStatus.completed => ht('原生执行结束 · 成果未另行核验', 'Native execution ended · result not separately verified'),
+      MuseTaskStatus.failed => ht('未完成', 'Failed'),
+    };
+  }
   return switch (task.status) {
     MuseTaskStatus.pending => ht('等待执行', 'Pending'),
     MuseTaskStatus.running => ht('进行中', 'Running'),
@@ -971,6 +982,19 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     if (!current(g)) return;
     if (s == null) {
       notice(ht('无法核实原会话', 'Original session unverified'));
+      return;
+    }
+    final task = indexedTasks.where((t) => hubNativeWorkflowChild(t, s)).firstOrNull;
+    if (task != null || (hubChatSession(s) && (s.isSubagent || s.parentSessionId != null))) {
+      if (!mounted || g == null) return;
+      await showModalBottomSheet<HubActivityAction>(
+        context: context, useSafeArea: true, isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => HubActivityDetail(
+          row: HubActivityRow(source: task != null ? HubActivitySource.nativeWorkflow : HubActivitySource.unknown,
+            when: s.updatedAt, task: task, session: s),
+          client: client, boundHost: widget.boundHost, ownerGeneration: g),
+      );
       return;
     }
     openSession(id, chat: hubChatSession(s));

@@ -165,16 +165,18 @@ class MuseNativeActivityPill extends StatelessWidget {
     required this.tasks,
     required this.current,
     required this.onWork,
+    this.onNativeTask,
   });
   final List<MuseOwnerIntent> intents;
   final List<MuseTask> tasks;
   final bool current;
   final ValueChanged<String> onWork;
+  final ValueChanged<MuseTask>? onNativeTask;
 
   bool _pending(MuseOwnerIntent i, DateTime now) =>
       i.phase == MuseIntentPhase.proposed && (i.expiresAt == null || i.expiresAt!.isAfter(now));
   bool _running(MuseTask t) => !t.isTerminal && t.nativeRunning == true;
-  bool get hasActivity => intents.any((i) => i.unresolved) || tasks.any((t) => !t.isTerminal);
+  bool get hasActivity => intents.any((i) => i.unresolved) || tasks.any((t) => !t.isTerminal || t.isNativeWorkflow);
 
   String _phase(MuseOwnerIntent i, bool zh, DateTime now) => switch (i.phase) {
     MuseIntentPhase.proposed => _pending(i, now) ? (zh ? '待确认' : 'Confirm') : (zh ? '确认已过期，待核实' : 'Expired, recheck'),
@@ -187,6 +189,16 @@ class MuseNativeActivityPill extends StatelessWidget {
   };
 
   String _taskState(MuseTask t, bool zh) {
+    if (t.isNativeWorkflow) {
+      if (t.outcome == 'unavailable') return zh ? '子Agent状态待核实' : 'Sub-agent state unverified';
+      if (t.controlState == 'stopped') return zh ? '子Agent已停止' : 'Sub-agent stopped';
+      if (t.isTerminal) return t.status == MuseTaskStatus.completed
+          ? (zh ? '原生执行已结束 · 成果见原聊天' : 'Native execution ended · see original Chat')
+          : (zh ? '子Agent未完成' : 'Sub-agent failed');
+      if (_running(t)) return zh ? '子Agent执行中' : 'Sub-agent running';
+      if (t.pendingApproval) return zh ? '子Agent等待原生审批' : 'Sub-agent awaiting approval';
+      return zh ? '子Agent等待或进度待核实' : 'Sub-agent queued or progress unverified';
+    }
     if (t.status == MuseTaskStatus.waitingApproval || t.pendingApproval) return zh ? '等待原生审批' : 'Awaiting approval';
     if (_running(t)) return zh ? '后台执行中' : 'Running in Work';
     if (t.isTerminal) return zh ? '已结束，请看原任务结果' : 'Ended; inspect result';
@@ -202,7 +214,8 @@ class MuseNativeActivityPill extends StatelessWidget {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final now = DateTime.now();
     final pending = intents.where((i) => _pending(i, now)).length;
-    final activeTasks = tasks.where((t) => !t.isTerminal).toList();
+    final activeTasks = tasks.where((t) => !t.isTerminal || t.isNativeWorkflow).toList();
+    final nativeCount = activeTasks.where((t) => t.isNativeWorkflow).length;
     final running = activeTasks.where(_running).length;
     final unclear = intents
         .where((i) => i.phase == MuseIntentPhase.unknown || i.phase == MuseIntentPhase.proposed && !_pending(i, now))
@@ -217,7 +230,8 @@ class MuseNativeActivityPill extends StatelessWidget {
             if (running > 0) zh ? '后台 $running' : 'Work $running',
             if (unclear > 0) zh ? '未核实 $unclear' : 'Unknown $unclear',
             if (pending + running + unclear == 0 && submitted > 0) zh ? '受理状态' : 'Admission',
-            if (pending + running + unclear + submitted == 0) zh ? '查看后台' : 'Work status',
+            if (nativeCount > 0 && running == 0) zh ? '子任务 $nativeCount' : 'Sub-agents $nativeCount',
+            if (pending + running + unclear + submitted + nativeCount == 0) zh ? '查看后台' : 'Work status',
           ].join(' · ');
     final colors = Theme.of(context).colorScheme;
     return Material(
@@ -260,11 +274,17 @@ class MuseNativeActivityPill extends StatelessWidget {
                       title: Text(task.goal, maxLines: 2, overflow: TextOverflow.ellipsis),
                       subtitle: Text(_taskState(task, zh)),
                       leading: const Icon(Icons.work_outline),
-                      trailing: current && task.workSessionId != null ? const Icon(Icons.chevron_right) : null,
-                      onTap: current && task.workSessionId != null
+                      trailing: current && task.workSessionId != null &&
+                          (!task.isNativeWorkflow || onNativeTask != null) ? const Icon(Icons.chevron_right) : null,
+                      onTap: current && task.workSessionId != null &&
+                          (!task.isNativeWorkflow || onNativeTask != null)
                           ? () {
                               Navigator.of(sheet).pop();
-                              onWork(task.workSessionId!);
+                              if (task.isNativeWorkflow) {
+                                onNativeTask?.call(task);
+                              } else {
+                                onWork(task.workSessionId!);
+                              }
                             }
                           : null,
                     ),

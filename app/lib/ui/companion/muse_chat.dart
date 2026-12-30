@@ -66,6 +66,8 @@ import 'muse_chat_session.dart';
 import 'muse_main_chat_api.dart';
 import 'muse_model_route.dart';
 import 'muse_owner_intent.dart';
+import '../pets/pet_hub_activity_detail.dart';
+import '../pets/pet_hub_data.dart';
 import 'muse_intent.dart';
 
 /// Snapshot of an explicit follow-up send entered while the previous send was
@@ -1079,6 +1081,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     return (
       task.taskId, task.requestId, task.chatSessionId, task.chatScope,
       task.originChatMessageId, task.workSessionId, task.status,
+      task.nativeWorkflowId, task.nativeWorkflowJobId, task.workflowState, task.nativeRunning, task.outcome, task.controlState,
       task.reviewState ?? task.control?.review, task.reviewMode,
       task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq, task.deliverableReplySeq,
       task.deliverables.map((d)=>d.identity.toString()).join("|"),
@@ -1365,11 +1368,31 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     return out;
   }
 
+  Future<void> _showNativeWorkflowTask(MuseTask task) async {
+    final connection = ref.read(activeConnectionProvider).asData?.value;
+    final generation = connection?.client.mux.generation;
+    if (!mounted || connection == null || generation == null ||
+        !current(connection) || !task.isNativeWorkflow ||
+        task.chatSessionId != _chatSessionId) { return; }
+    final host = ref.read(activeHostProvider);
+    // Read-only detail uses the same owner/host and authenticates the actual
+    // native child identity before reading its bounded log. Never select the
+    // child in Work or as the canonical Chat.
+    await showModalBottomSheet<HubActivityAction>(
+      context:context, useSafeArea:true, isScrollControlled:true, showDragHandle:true,
+      builder:(_) => HubActivityDetail(
+        row:HubActivityRow(source:HubActivitySource.nativeWorkflow,
+          when:hubDate(task.createdAtMs) ?? DateTime.fromMillisecondsSinceEpoch(0),task:task),
+        client:connection.client, boundHost:host, ownerGeneration:generation),
+    );
+  }
+
   /// Reopen recovery: read the bridge's own task list for this Chat session, so
   /// a task the Host already accepted comes back with the same taskId and is
   /// never dispatched a second time. Read-only; a failure leaves the persisted
   /// request id in place, which still makes the next confirmation idempotent.
   void _markTaskOrigin(MuseTask task) {
+    if (task.isNativeWorkflow) return; // read-only child is not a new manual Work session
     final workSessionId = task.workSessionId;
     if (workSessionId == null || workSessionId.isEmpty || task.chatSessionId.isEmpty) return;
     final chatSessionId = task.chatSessionId;
@@ -1406,10 +1429,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       for (final task in tasks) {
         _markTaskOrigin(task);
       }
-      final found = [for (final task in tasks) 'T${task.taskId}'].where((link) => !links.contains(link)).toList();
+      final found = [for (final task in tasks) if (!task.isNativeWorkflow) 'T${task.taskId}'].where((link) => !links.contains(link)).toList();
       // The confirmed goal reached the Host before the app left: its request id
       // is spent, so a later confirmation of the same words is a new task.
-      final settled = pendingRequestId != null && tasks.any((task) => task.requestId == pendingRequestId);
+      final settled = pendingRequestId != null && tasks.any((task) => !task.isNativeWorkflow && task.requestId == pendingRequestId);
       if (found.isEmpty && !settled) return;
       final prefs = await SharedPreferences.getInstance();
       if (found.isNotEmpty && !await prefs.setStringList(storageKey, [...links, ...found])) return;
@@ -2452,6 +2475,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       current: connection != null && current(connection) && chatState?.controlReady == true &&
           chatState?.connection == DshConnectionState.connected,
       onWork: (id) => openMuseWork(ref,id),
+      onNativeTask: (task) => unawaited(_showNativeWorkflowTask(task)),
     );
     final nativeActivity = chatState != null
         ? museReplyActivity(chatState,
