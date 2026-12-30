@@ -1664,13 +1664,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   const liveViewCache = new Map();
   const recoveryAdmissions=new Set();
   function admissionFields(row){
-    return {admissionPhase:row.phase==='submitted'&&row.acceptedAtMs?'accepted':row.phase==='unknown'?'unknown':
-      row.phase==='submit_failed'?'rejected':'preparing',
-      lastError:admissionError(row),nativePromptDurable:row.nativePromptDurable===true,
+    const accepted=row.phase==='submitted'&&Number.isFinite(row.acceptedAtMs);
+    return {admissionPhase:accepted?'accepted':row.phase==='submit_failed'?'rejected':row.phase==='submitting'?'preparing':'unknown',
+      lastError:admissionError(row),nativePromptDurable:accepted&&row.nativePromptDurable===true,
       ...(row.browser?{browserState:row.browser.state??null}:{}),
-      ...(row.admissionEventSeq!=null?{admissionEventSeq:row.admissionEventSeq,admissionDurable:true,
+      ...(accepted&&Number.isInteger(row.admissionEventSeq)?{admissionEventSeq:row.admissionEventSeq,admissionDurable:true,
         admissionText:row.admissionText}:{}),
-      ...(Number.isInteger(row.anchorSeq)?{acceptedWorkEventSeq:row.anchorSeq}:{})};
+      ...(accepted&&Number.isInteger(row.anchorSeq)?{acceptedWorkEventSeq:row.anchorSeq}:{})};
   }
   // Same native task index and original Chat log, no second foreground queue.
   // Write-ahead this announcement before appending. An uncertain append is
@@ -1738,7 +1738,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
   }
   function admissionStatus(row,view) {
-    if(row.phase==='unknown')return 'unknown';
+    if(row.phase==='unknown'||row.phase==='submitted'&&!Number.isFinite(row.acceptedAtMs))return 'unknown';
     if(row.phase==='submit_failed')return 'rejected';
     if(row.phase==='submitting')return 'preparing';
     return view?.status??'accepted';
