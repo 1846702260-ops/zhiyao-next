@@ -13,7 +13,7 @@ const text=m=>(m?.content??[]).filter(x=>x?.type==='text').map(x=>x.text).join('
 const safeName=n=>typeof n==='string'&&n.length>0&&n.length<=240&&basename(n)===n&&n!=='.'&&n!=='..'&&!/[\\/\x00-\x1f\x7f]/u.test(n);
 const validRef=r=>r&&/^sha256:[a-f0-9]{64}$/.test(r.attachmentId)&&safeName(r.name)&&Number.isSafeInteger(r.bytes)&&r.bytes>=0;
 const same=(a,b)=>a?.attachmentId===b?.attachmentId&&a?.name===b?.name&&a?.bytes===b?.bytes;
-const veto=t=>deniesRecovery(t)||/(?:不要|不许|禁止|别|停止|取消|暂不|无需)(?:再|继续|使用|处理|读取|打开|分析|复制|查看|整理|传递|交给|交办|委派|这个|该|刚才|刚上传的|本轮|附件|文件|CSV|\s){1,12}(?:附件|文件|CSV|交办|委派)|(?:do not|don't|never|stop)\s+(?:read|use|process|copy|delegate)\s+(?:the |this |that )?(?:attachment|file|csv)/iu.test(String(t??''));
+const veto=t=>deniesRecovery(t)||/(?:不要|不许|禁止|别|停止|取消|暂不|无需)(?:再|继续|使用|处理|读取|读|打开|分析|复制|查看|看|整理|传递|交给|交办|委派|这个|该|刚才|刚上传的|本轮|附件|文件|CSV|\s){1,12}(?:附件|文件|CSV|交办|委派)|(?:do not|don't|never|stop|ignore)\s+(?:read|use|process|copy|delegate|look at)\s+(?:the |this |that )?(?:attachment|file|csv)/iu.test(String(t??''));
 export function claimedAttachments(message){
  if(!owner(message)||typeof message.id!=='string'||veto(text(message)))return [];
  const refs=(message.content??[]).filter(x=>x?.type==='file').map(x=>x.attachment).filter(validRef)
@@ -38,17 +38,23 @@ const exactPathReplace=(value,path,label)=>{
 // Only references to the store-returned exact path or native file ID are
 // repaired; arbitrary user/model-supplied store paths are not transferable.
 // We don't widen opaque/path checks for any other provider/tool.
-export function prepareAttachmentBrief(args,origin,store,cwd){
- if(args.action!=='standard-work')return marker.test(strings(args).join('\n'))?{error:'attachment_scope_unverified'}:{args};
+export function prepareAttachmentBrief(args,origin,store,cwd,sourceObjective){
  const refs=origin?.attachmentClaims??[], raw=strings(args), corpus=raw.join('\n');
- if(!marker.test(corpus)&&!refs.some(r=>raw.some(v=>v.includes(r.name)||v.includes(r.attachmentId))))return {args};
+ const explicitlyReferenced=marker.test(corpus)||refs.some(r=>raw.some(v=>v.includes(r.name)||v.includes(r.attachmentId)));
+ // A complete current owner utterance plus its native file blocks is one
+ // scoped input envelope. A model need not repeat raw paths just to use it.
+ // A separate cited clause does not automatically inherit sibling files.
+ const completeOwnerScope=refs.length>0&&typeof sourceObjective==='string'&&sourceObjective.trim()===String(origin.text??'').trim();
+ const browser=args.steps?.some?.(s=>s?.proof==='browser');
+ if(args.action!=='standard-work')return explicitlyReferenced||completeOwnerScope?{error:'attachment_scope_unverified'}:{args};
+ if(!explicitlyReferenced&&(!completeOwnerScope||browser))return {args};
  if(!origin.owner||!origin.nativeMessageId||!origin.nativeRpcId||origin.revokedReference||veto(origin.text)||
     !refs.length||typeof store?.fileHostPath!=='function'||args.steps?.some?.(s=>s?.proof==='browser'))return {error:'attachment_scope_unverified'};
  const candidates=[];
  for(const r of refs){
   let path;try{path=store.fileHostPath(r);}catch{continue;}
   if(typeof path!=='string'||!isAbsolute(path))continue;
-  if(corpus.includes(path)||corpus.includes(r.attachmentId)||raw.some(v=>v.includes(r.name)))candidates.push({ref:r,path});
+  if(completeOwnerScope&&!explicitlyReferenced||corpus.includes(path)||corpus.includes(r.attachmentId)||raw.some(v=>v.includes(r.name)))candidates.push({ref:r,path});
  }
  if(!candidates.length)return {error:'attachment_scope_unverified'};
  const replace=value=>{
@@ -166,4 +172,20 @@ export async function cleanupAttachmentScope(row){
  const root=resolve(row.cwd,'.zy-work-inputs',stableTaskPart(row.taskId));
  try{await plainPath(root,'directory');await fs.rmdir(root);}catch{}
  return true;
+}
+
+/** Re-verify the exact task inputs at acceptance. A standard Work may use
+ * normal shell tools under its native permission; if anything touched the
+ * staged source, the plan cannot attest to the original attachment bytes. */
+export async function intactAttachmentInputs(row){
+ const refs=row?.plan?.ownerAttachments?.refs;
+ if(!Array.isArray(refs)||!refs.length||!refs.every(validRef))return false;
+ try{
+  for(const [i,ref] of refs.entries()){
+   const p=resolve(row.cwd,attachmentRelative(row.taskId,i,ref.name));await plainPath(p,'file');
+   const st=await fs.lstat(p);
+   if((st.mode&0o222)!==0||await hashFile(p,ref.bytes)!==ref.attachmentId.slice(7))return false;
+  }
+  return true;
+ }catch{return false;}
 }

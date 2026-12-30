@@ -4,8 +4,8 @@ import {createHash} from 'node:crypto';
 import {mkdtemp,mkdir,readFile,writeFile,lstat,symlink,chmod,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {claimedAttachments,prepareAttachmentBrief,exactAttachmentClaim,mountAttachmentScope,attachmentRelative,cleanupAttachmentScope} from '../bridge/dsh-go-bridge/lib/companion/control-attachments.js';
-import {inScope} from '../bridge/dsh-go-bridge/lib/companion/control-plan.js';
+import {claimedAttachments,prepareAttachmentBrief,exactAttachmentClaim,mountAttachmentScope,attachmentRelative,cleanupAttachmentScope,intactAttachmentInputs} from '../bridge/dsh-go-bridge/lib/companion/control-attachments.js';
+import {inScope,bindPlan,verdict} from '../bridge/dsh-go-bridge/lib/companion/control-plan.js';
 
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const bytes=Buffer.from('synthetic fixture csv\n'),name='stock-synthetic.csv',ref={attachmentId:'sha256:'+sha(bytes),name,bytes:bytes.length};
@@ -92,4 +92,38 @@ test('only verified durably delivered task snapshot is retired; retained uploads
  await f.mount();await chmod(target,0o600);await writeFile(target,'changed by local user');
  assert.equal(await cleanupAttachmentScope(row),false);
  assert.equal(await readFile(target,'utf8'),'changed by local user');
+});
+
+test('attachment acceptance requires each actual exact source rather than a neighboring file',()=>{
+ const proposed={version:2,steps:[{goal:'实际读取主人附件',expect:'原始资料',proof:'source',dependsOn:[]}],ownerAttachments:scope};
+ const plan=bindPlan(proposed,'task-real-01');
+ plan.evidence=[{seq:10,kind:'source',file:'unrelated.csv'},{seq:12,kind:'source',file:attachmentRelative('task-real-01',0,name)}];
+ const args={decision:'accept',checks:[{step:1,refs:[10],finding:'核实'}]};
+ assert.equal(verdict(plan,args).ok,false);
+ args.checks[0].refs=[12];assert.equal(verdict(plan,args).ok,true);
+});
+test('snapshot integrity is rechecked at native acceptance; mutated input cannot verify',async t=>{
+ const f=await fixture(t);const paths=await f.mount();const target=join(f.cwd,paths[0].path);
+ const row={cwd:f.cwd,taskId:'task-real-01',plan:{ownerAttachments:scope}};
+ assert.ok(await intactAttachmentInputs(row));
+ await chmod(target,0o600);await writeFile(target,Buffer.alloc(bytes.length,1));await chmod(target,0o400);
+ assert.equal(await intactAttachmentInputs(row),false);
+});
+
+test('whole current owner scope uses actual attachment envelope without model paths; sibling clauses and browser do not inherit it',async t=>{
+ const f=await fixture(t);
+ const args={action:'standard-work',objective:'整理附件',criteria:'根据原资料核验'};
+ assert.deepEqual(prepareAttachmentBrief(args,origin,f.store,f.cwd,ownerText).scope,scope);
+ assert.equal(prepareAttachmentBrief(args,origin,f.store,f.cwd,'另办一件事情').scope,undefined);
+ assert.equal(prepareAttachmentBrief({...args,action:'research'},origin,f.store,f.cwd,ownerText).error,'attachment_scope_unverified');
+ assert.equal(prepareAttachmentBrief({...args,steps:[{proof:'browser'}]},origin,f.store,f.cwd,ownerText).scope,undefined);
+ assert.deepEqual(claimedAttachments({...msg,content:[{type:'text',text:'别看这个附件'},msg.content[1]]}),[]);
+});
+
+test('literal owner-approved copy uses exact task input and matched native byte comparison',()=>{
+ const plan=bindPlan({version:2,copy:{source:name,destination:'copy.csv'},steps:[
+  {goal:'读取原始附件',expect:'实际源',proof:'source',dependsOn:[]},{goal:'复制实际附件',expect:'字节一致',proof:'artifact',dependsOn:[1]}],ownerAttachments:scope},'task-real-01');
+ assert.equal(plan.copy.source,attachmentRelative('task-real-01',0,name));
+ plan.evidence=[{seq:10,kind:'write',file:'copy.csv',compared:true},{seq:12,kind:'artifact',file:'copy.csv',write:10}];
+ assert.ok(verdict(plan,{decision:'accept',checks:[{step:1,refs:[12],finding:'真实原文件cmp核验'},{step:2,refs:[12],finding:'真实副本回读'}]}).ok);
 });

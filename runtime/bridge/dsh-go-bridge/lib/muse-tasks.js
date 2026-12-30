@@ -19,7 +19,7 @@ import {normalizePreparation,samePreparation,nativePreparationOrigin,createPrepa
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
 import {requestAdmission} from './companion/request-admission.js';
-import {mountAttachmentScope,cleanupAttachmentScope} from './companion/control-attachments.js';
+import {mountAttachmentScope,cleanupAttachmentScope,intactAttachmentInputs} from './companion/control-attachments.js';
 import {readNativeWorkflowTasks} from './companion/native-workflow-projection.js';
 import {inspectResearchReadiness} from './companion/runtime-capabilities.js';
 import {selectAnalysis,applyApprovedSelection,routeAllowsSelection,canonicalDispatchSelection,dispatchRoute,resolveDispatchSelection} from './companion/control-model.js';
@@ -733,6 +733,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if(!hasPlan(agent)||exec.signal.aborted) return {ok:false};
     const row=planned.get(agent.session);
     if(nativePolicy(agent.session)!==row.permission || agent.session.header.cwd!==row.cwd) return {ok:false};
+    if(args.decision==='accept'&&row.plan?.ownerAttachments&&!await intactAttachmentInputs(row))
+      return {ok:false,message:'本次任务的只读附件输入已变化或无法核实，不能验收为原附件的结果。'};
     return index.mutate(doc=>{
       const target=doc.tasks.find(t=>t.key===row.key);
       if(!target?.plan || target.review || exec.signal.aborted || !hasPlan(agent) ||

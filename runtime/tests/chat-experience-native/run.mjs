@@ -32,6 +32,7 @@ const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
 const browserBranch=process.env.ZY_B30_INDEPENDENT_BROWSER==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
 const attachmentOnly=process.env.ZY_B29_ATTACHMENT_WORK==='1';
+const attachmentImplicit=attachmentOnly&&process.env.ZY_B29_ATTACHMENT_IMPLICIT==='1';
 const effortOnly=process.env.ZY_B29_EFFORT_FIXTURE==='1';
 const customEffort=effortOnly&&process.env.ZY_B29_CUSTOM_EFFORT==='1';
 const workerGate=Promise.withResolvers();
@@ -119,7 +120,7 @@ function decide(body){
      // matching committed source and artifact references, not guessed seqs.
      const src=refs.find(r=>r[1]==='source'&&r[2]===input.path),art=refs.find(r=>r[1]==='artifact'&&r[2]===attachmentDeliverable);
      if(!src||!art)return {kind:'attachment-worker-error',text:'找不到实际原生验收证据。',role:'attachment-worker'};
-     return {kind:'attachment-worker-verify',calls:[{name:'zy_verify',input:{decision:'accept',checks:[{step:1,refs:[src[0]],finding:'两条原始记录实际读取'},{step:2,refs:[art[0]],finding:'HTML文件实际写入及完整回读，合计57667'},{step:3,refs:[art[0]],finding:'内容核对一致'}]}}],role:'attachment-worker'};
+     return {kind:'attachment-worker-verify',calls:[{name:'zy_verify',input:{decision:'accept',checks:attachmentImplicit?[{step:1,refs:[src[0],art[0]],finding:'两条原始记录实际读取，HTML文件写入及完整回读，合计57667'}]:[{step:1,refs:[src[0]],finding:'两条原始记录实际读取'},{step:2,refs:[art[0]],finding:'HTML文件实际写入及完整回读，合计57667'},{step:3,refs:[art[0]],finding:'内容核对一致'}]}}],role:'attachment-worker'};
    }
    if(out.includes('Orchid-A')&&out.includes('Orchid-B'))return {kind:'attachment-worker-write',calls:[{name:'write',input:{file_path:attachmentDeliverable,content:attachmentHtml}}],role:'attachment-worker'};
    if(results.length)return {kind:'attachment-worker-readback',calls:[{name:'read',input:{file_path:attachmentDeliverable}}],role:'attachment-worker'};
@@ -133,6 +134,7 @@ function decide(body){
      const result=textOf(results.at(-1).content);
      return {kind:'attachment-dispatch-report',text:result.includes('"status":"accepted"')?'库存汇总已交给独立后台Work。':'附件来源未核实，未交办任务。',role:'chat'};
    }
+   if(attachmentImplicit&&chosen===attachmentOwner)return {kind:'attachment-dispatch-implicit',calls:[{name:'zy_read',input:{action:'standard-work',ownerObjective:chosen,objective:chosen,criteria:'按原始资料准确核实实际成果',delivery:'direct',foreground:'yield'}}],role:'chat'};
    return {kind:'attachment-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',browserPresentation:'available',criteria:'工作区内实际存在可独立打开的单文件 HTML；完整展示 CSV 中两条记录的检验结果、数量与准确合计；未外传任何数据；给出文件绝对路径与读回核验证据。',delivery:'direct',foreground:'yield',
      objective:'读取附件 CSV（源路径：'+attachmentPath+'），在当前测试工作区 '+cwd+' 生成一个可独立打开的 HTML 汇总页，准确呈现两条记录的检验结果、数量与合计；只写本地工作区，不上传外部。完成后给出文件绝对路径与读回校验结果。',
      ownerObjective:chosen,purpose:'把主人刚上传的合成库存 CSV 整理为本地独立 HTML 汇总附件',
@@ -375,14 +377,14 @@ try{
    const input=chatEvents.find(e=>e.type==='user/message'&&e.data.source?.rpcId===requestId);
    check('native owner file event exists with exact hash, filename and size',input?.data.content.some(c=>c.type==='file'&&c.attachment?.attachmentId==='sha256:'+attachmentHash&&c.attachment.name===attachmentName&&c.attachment.bytes===attachmentBytes.length));
    const row=await waitFor(async()=>{const x=(await readIndex()).find(x=>x.chat.sessionId===chat.sessionId);return x?.phase==='submitted'||x?.phase==='submit_failed'?x:null;},'real attachment Work admission',30000);
-   check('actual Work separately admitted with one native source and confirmed task',row.phase==='submitted'&&row.originChatMessageId===input.data.id&&row.plan?.ownerAttachments?.refs?.[0]?.attachmentId==='sha256:'+attachmentHash,{phase:row.phase,reason:row.lastErrorCode,step:row.plan?.steps?.length});
+   check('actual Work separately admitted with one native source and confirmed task',row.phase==='submitted'&&row.originChatMessageId===input.data.id&&row.plan?.ownerAttachments?.refs?.[0]?.attachmentId==='sha256:'+attachmentHash&&row.plan.steps.length===(attachmentImplicit?1:3),{phase:row.phase,reason:row.lastErrorCode,step:row.plan?.steps?.length});
    const snapshotRel=join('.zy-work-inputs',createHash('sha256').update(String(row.taskId)).digest('hex').slice(0,32),'1',attachmentName);
    const mountedHash=createHash('sha256').update(await readFile(join(cwd,snapshotRel))).digest('hex');
    const delivered=await waitFor(async()=>{const x=(await readIndex()).find(x=>x.taskId===row.taskId);return x?.review==='delivered'&&Number.isSafeInteger(x.deliveryManifestSeq)?x:null;},'actual attachment Work report delivered',90000);
    const workerEvents=await events(row.work.sessionId),chatAfter=await events(chat.sessionId);
    const snapshot=workerEvents.filter(e=>e.type==='tool/call'&&e.data.name==='read').map(e=>JSON.parse(e.data.arguments).file_path).find(x=>x.includes('.zy-work-inputs'));
    check('independent native Work reads exact scoped immutable input and SHA bytes',snapshot===snapshotRel&&mountedHash===attachmentHash&&JSON.stringify(workerEvents).includes('57655'));
-   check('actual native Work verified three planned steps and generated/presented real output',delivered.plan?.stopReason==='verified'&&workerEvents.some(e=>e.type==='deliverables/presented'&&e.data.files.some(f=>f.path.endsWith(attachmentDeliverable)))&&await readFile(join(cwd,attachmentDeliverable),'utf8')===attachmentHtml,{stop:delivered.plan?.stopReason,review:delivered.review});
+   check('actual native Work verified all planned steps and generated/presented real output',delivered.plan?.stopReason==='verified'&&workerEvents.some(e=>e.type==='deliverables/presented'&&e.data.files.some(f=>f.path.endsWith(attachmentDeliverable)))&&await readFile(join(cwd,attachmentDeliverable),'utf8')===attachmentHtml,{stop:delivered.plan?.stopReason,review:delivered.review});
    check('natural result plus exact original Chat durable delivery',delivered.reviewMode==='model'&&chatAfter.some(e=>e.type==='assistant/message'&&e.data.message.id===delivered.deliveredMessageId)&&chatAfter.some(e=>e.type==='plugin:dsh-go-bridge/task-receipt'&&e.data.taskId===row.taskId));
    await waitFor(async()=>{const x=(await readIndex()).find(x=>x.taskId===row.taskId);return x?.attachmentInputsRetired===true;},'cleanup after durable original Chat receipt',30000);
    const retired=await readFile(join(cwd,snapshotRel)).then(()=>false,e=>e.code==='ENOENT');

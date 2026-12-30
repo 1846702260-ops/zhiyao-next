@@ -829,10 +829,17 @@ export function createControl(getRoutes, controlOptions = {}) {
         if(args.browserPresentation==='available'&&!args.steps?.some?.(s=>s?.proof==='browser')){
           delete args.browserPresentation;delete args.browserPresentationQuote;
         }
-        const attachment=prepareAttachmentBrief(args,origin,serviceOf('attachments'),exec.agent.session?.header?.cwd);
+        const attachment=prepareAttachmentBrief(args,origin,serviceOf('attachments'),exec.agent.session?.header?.cwd,sourceObjective);
         if(attachment.error)return JSON.stringify({ok:false,kind:'invalid_brief',field:'objective',reason:attachment.error,canRepair:false,
           message:'附件未能由本轮原生主人文件引用核实，未提交。请在本轮附上实际文件；不能从旧附件、任意路径或模型生成的标识推断授权。'});
         args=attachment.args;
+        // Missing steps are not a missing owner authorization. Provide a
+        // generic exact-source acceptance plan; the worker may contribute
+        // additional native artifact evidence for whatever it actually creates.
+        if(attachment.scope&&args.steps===undefined)args={...args,steps:[{
+          goal:'读取本次主人明确附上的实际文件，按原主人要求完成任务。',
+          expect:'引用已核实附件的真实来源证据；如有实际成果，必须完整回读核验。',
+          proof:'source'}]};
         const repaired=repairWorkBrief(args,origin,routes.browser);
         if(repaired.error)return JSON.stringify({ok:false,kind:'browser_unavailable',message:repaired.error});
         args=repaired.args;

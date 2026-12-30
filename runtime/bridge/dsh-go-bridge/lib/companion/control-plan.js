@@ -4,7 +4,7 @@ import {lstatSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {browserTool,browserEvidence} from './control-browser.js';
 import {credential,links} from './control-scope.js';
-import {attachmentInput} from './control-attachments.js';
+import {attachmentInput,attachmentRelative} from './control-attachments.js';
 import {usesPrivateEvidence,safePublicValue} from './public-web-policy.js';
 
 // Only a digest lives in the plan. Descriptions are not part of the operation.
@@ -170,7 +170,11 @@ export function validatePlan(args,origin,budget={},browser=null) {
 
 export function bindPlan(proposed,taskId) {
   const planId=taskId+'/plan';
-  return {...proposed,planId,cursor:0,revision:0,lastSeq:-1,stopReason:null,evidence:[],
+  // A literal, owner-authorized byte-for-byte native copy must use the
+  // scoped task-local source, not a same-named unrelated workspace file.
+  const copyIndex=proposed.copy&&proposed.ownerAttachments?.refs?.findIndex(r=>r.name===proposed.copy.source);
+  const copy=Number.isInteger(copyIndex)&&copyIndex>=0?{...proposed.copy,source:attachmentRelative(taskId,copyIndex,proposed.copy.source)}:proposed.copy;
+  return {...proposed,...(copy?{copy}:{}),planId,cursor:0,revision:0,lastSeq:-1,stopReason:null,evidence:[],
     steps:proposed.steps.map((s,i)=>({...s,stepId:planId+'/'+i,status:'pending'}))};
 }
 
@@ -296,13 +300,24 @@ export function verdict(plan,args) {
       !(r.compared && refs.some(a=>a?.kind==='artifact' && a.write===r.seq))));
     if(unsupported || !refs.some(r=>r.kind===s.proof ||
         (plan.copy && s.proof==='source' && r.kind==='artifact' && r.file===plan.copy.destination) ||
-        (plan.copy && s.proof==='artifact' && r.kind==='source' && r.file===plan.copy.source && s.goal.includes(plan.copy.source) && !s.goal.includes(plan.copy.destination))))
+        (plan.copy && s.proof==='artifact' && r.kind==='source' && r.file===plan.copy.source && (s.goal.includes(plan.copy.source)||plan.ownerAttachments?.refs?.some(a=>s.goal.includes(a.name)&&plan.copy.source.endsWith('/'+a.name))) && !s.goal.includes(plan.copy.destination))))
       return {ok:false,message:'第 '+(i+1)+' 项证据不存在或类型不符，需要 '+s.proof+'。source 是已有资料读取，artifact 必须是本任务实际写入后完整回读的成果。不要为满足错误选中的类型去创建、修改或复制无关文件；若不符合原主人目标，提交 insufficient 并如实报告已有证据。',step:i+1,expectedProof:s.proof,availableRefs:evidence.filter(e=>e.kind!=='write').slice(-24).map(e=>({seq:e.seq,kind:e.kind}))};
     const last=Math.max(...check.refs);
     if(s.dependsOn.some(d=>checked[d-1].last>last)) return fail('依赖证据顺序不符。');
     checked.push({last,refs:[...new Set(check.refs)],finding:check.finding});
   }
   const used=new Set(checked.flatMap(c=>c.refs));
+  if(plan.ownerAttachments){
+    const taskId=typeof plan.planId==='string'&&plan.planId.endsWith('/plan')?plan.planId.slice(0,-5):null;
+    if(!taskId)return fail('附件任务原生验收范围未核实。');
+    for(const [i,ref] of plan.ownerAttachments.refs.entries()){
+      const source=attachmentRelative(taskId,i,ref.name);
+      const actualRead=evidence.some(r=>r.kind==='source'&&r.file===source&&used.has(r.seq));
+      const actualCopy=plan.copy?.source===source&&evidence.some(r=>r.kind==='artifact'&&r.file===plan.copy.destination&&used.has(r.seq)&&
+        evidence.some(w=>w.kind==='write'&&w.seq===r.write&&w.compared&&w.file===r.file));
+      if(!actualRead&&!actualCopy)return fail('须引用本次主人原生附件本身的实际读取证据，或已授权按字节复制及完整回读证据，不可拿其他文件代替。');
+    }
+  }
   if(plan.copy){
     const last=evidence.findLast(e=>e.file===plan.copy.destination && e.kind==='write');
     if(!last?.compared || !evidence.some(e=>e.kind==='artifact' && e.write===last.seq && used.has(e.seq)))
