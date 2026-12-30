@@ -79,3 +79,13 @@ test('ordinary current exact quote and earlier explicit shared topic remain comp
  const h=validate(state('记住之前说的风扇也总转得很响'),args({instruction:'记住之前说的风扇也总转得很响',sourceMessageId:'prior',sourceSeq:5,reference:'风扇也总转得很响'}));
  assert.equal(h.ok,true);assert.equal(h.contextualRemember,undefined);
 });
+
+test('actual declarative single-item proposal after one explicit preview-only clarification resolves original native owner source',async()=>{
+ const earlier=priorText,previous='你说替我记着，是准备真的存一条长期困扰记录吗？先告诉我你打算记什么，别先写入，等我确认。';
+ const assistant='我打算记一条：电脑开机慢，进桌面之前要等很久，风扇一直转得很响。记成还没解决的困扰，留着以后提醒你。\n\n别的都不写，等你点头我再存。';
+ const {resolved}=await checkContext({earlier,previous,assistant,current:'好，记吧。'},{sourceMessageId:'earlier',sourceSeq:2,reference:'风扇也总转得很响'});
+ assert.equal(resolved.source.messageId,'earlier');assert.equal(resolved.quote,oldQuote);
+ const direct=await checkContext({assistant,current:'好，记吧。'});assert.equal(direct.resolved.source.messageId,'prior');
+ const u=await checkContext({earlier,previous:'不要记住这件事，先聊别的。',assistant,current:'好，记吧。'},{sourceMessageId:'earlier',sourceSeq:2});assert.equal(u.resolved,null);
+ const vague=await checkContext({assistant:'我帮你记着。',current:'好。'});assert.equal(vague.resolved,null);
+});

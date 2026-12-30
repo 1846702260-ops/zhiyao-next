@@ -567,17 +567,17 @@
  }
 -const rememberRequest=/(?:记住|记下|记起来|保存|写入.{0,8}记忆|存入.{0,8}记忆|remember|store.{0,12}memory|save.{0,12}memory)/iu;
 -const deniedRemember=/(?:不(?:要|用|必|需要)|别|禁止|无需|拒绝).{0,8}(?:记住|记下|保存|写入|存入)|(?:do not|don.t|never|not to)\s+(?:remember|store|save)/iu;
-+const rememberRequest=/(?:记住|记下|记一下|记起来|记录(?:下来)?|保存|写入.{0,8}记忆|存入.{0,8}记忆|remember|store.{0,12}memory|save.{0,12}memory)/iu;
++const rememberRequest=/(?:记住|记下|记一下|记起来|记一条|记这条|记那条|记吧|记录(?:下来)?|保存|写入.{0,8}记忆|存入.{0,8}记忆|remember|store.{0,12}memory|save.{0,12}memory)/iu;
 +const shortAffirm=text=>/^(?:好(?:的|呀|吧|啊)?|可以|对(?:的)?|行(?:啊)?|嗯(?:嗯)?|是的|yes|sure|okay|ok)[.!！。？?\s]*$/iu.test(text.trim());
-+const deniedRemember=/(?:不(?:要|用|必|需要)|别|禁止|无需|拒绝)[^，。！？；,;.!?]{0,8}(?:记住|记下|记一下|记起来|记录|保存|写入|存入)|(?:不记|别记)(?:了|这|那|[。！!\s]|$)|(?:do not|don.t|never|not to)\s+(?:remember|store|save)/iu;
++const deniedRemember=/(?:不(?:要|用|必|需要)|别|禁止|无需|拒绝)[^，。！？；,;.!?]{0,8}(?:记住|记下|记一下|记起来|记一条|记这条|记那条|记吧|记录|保存|写入|存入)|(?:不记|别记)(?:了|这|那|[。！!\s]|$)|(?:do not|don.t|never|not to)\s+(?:remember|store|save)/iu;
 +const positiveRemember=text=>!deniedRemember.test(text)&&(rememberRequest.test(text)||shortAffirm(text));
 +// Pure references request remembering but do not state the fact/preference/
 +// need themselves. Do not persist a command as if it were the requested fact.
-+const referenceOnly=text=>/^(?:(?:我(?:刚才|刚刚)?(?:聊|说|提|讲|问|谈)(?:过)?的|(?:刚才|刚刚|上一(?:句|条|段|次)|上面|前面|先前|之前)(?:(?:聊|说|提|讲|问|谈)(?:过)?的)?))?(?:那|这)(?:个|件|条|段|点|句|些)?(?:事(?:情)?|困扰|问题|内容|偏好|需求|想法|话|一句话)?[。！!?.\s]*$/u.test(text.trim())||/^(?:请(?:你)?|帮我|给我|你)?把(?:刚才|刚刚|上一(?:句|条|段|次)|上面|前面|先前|之前)?(?:(?:聊|说|提|讲|问|谈)(?:过)?的)?(?:那|这)(?:个|件|条|段|点|句|些)?(?:事(?:情)?|困扰|问题|内容|偏好|需求|想法|话|一句话)?(?:记住|记下来|记下|记一下|记录下来|保存)(?:就好|就行|吧)?[。！!?.\s]*$/u.test(text.trim())||/^(?:it|that(?: thing| preference| concern)?|this(?: thing| preference| concern)?|what (?:i|we) (?:just )?said)[.!\s]*$/iu.test(text.trim())||/^(?:我(?:明确)?(?:要|想让|希望)?你|请(?:你)?|帮我|给我|先|就|好[，,]?|你)?[\s，,]*(?:记住|记下|记一下|记起来|记录(?:下来)?|保存)(?:一下|一下子)?[\s]*(?:(?:刚才|刚刚|上一(?:句|条|段|次)|上面|前面|先前|之前)(?:聊|说|提|讲|问|谈)(?:过)?的|刚才|刚刚|上一(?:句|条|段|次)|上面|前面|先前|之前)?(?:那|这)?(?:个|件|条|段|点|句|些)?(?:事(?:情)?|困扰|问题|内容|偏好|需求|事情|想法|话|一句话|那个|这个|它)?(?:就好|即可|就行|吧|下来)?[。！!?.\s]*$/u.test(text.trim())||/^(?:please\s+)?(?:remember|save|store)\s+(?:it|that|this|what (?:i|we) (?:just )?said)[.!\s]*$/iu.test(text.trim());
++const referenceOnly=text=>/^(?:(?:我(?:刚才|刚刚)?(?:聊|说|提|讲|问|谈)(?:过)?的|(?:刚才|刚刚|上一(?:句|条|段|次)|上面|前面|先前|之前)(?:(?:聊|说|提|讲|问|谈)(?:过)?的)?))?(?:那|这)(?:个|件|条|段|点|句|些)?(?:事(?:情)?|困扰|问题|内容|偏好|需求|想法|话|一句话)?[。！!?.\s]*$/u.test(text.trim())||/^(?:请(?:你)?|帮我|给我|你)?把(?:刚才|刚刚|上一(?:句|条|段|次)|上面|前面|先前|之前)?(?:(?:聊|说|提|讲|问|谈)(?:过)?的)?(?:那|这)(?:个|件|条|段|点|句|些)?(?:事(?:情)?|困扰|问题|内容|偏好|需求|想法|话|一句话)?(?:记住|记下来|记下|记一下|记录下来|保存)(?:就好|就行|吧)?[。！!?.\s]*$/u.test(text.trim())||/^(?:it|that(?: thing| preference| concern)?|this(?: thing| preference| concern)?|what (?:i|we) (?:just )?said)[.!\s]*$/iu.test(text.trim())||/^(?:我(?:明确)?(?:要|想让|希望)?你|请(?:你)?|帮我|给我|先|就|好[，,]?|你)?[\s，,]*(?:记住|记下|记一下|记起来|记一条|记这条|记那条|记吧|记录(?:下来)?|保存)(?:一下|一下子)?[\s]*(?:(?:刚才|刚刚|上一(?:句|条|段|次)|上面|前面|先前|之前)(?:聊|说|提|讲|问|谈)(?:过)?的|刚才|刚刚|上一(?:句|条|段|次)|上面|前面|先前|之前)?(?:那|这)?(?:个|件|条|段|点|句|些)?(?:事(?:情)?|困扰|问题|内容|偏好|需求|事情|想法|话|一句话|那个|这个|它)?(?:就好|即可|就行|吧|下来)?[。！!?.\s]*$/u.test(text.trim())||/^(?:please\s+)?(?:remember|save|store)\s+(?:it|that|this|what (?:i|we) (?:just )?said)[.!\s]*$/iu.test(text.trim());
  const external=/网页(?:说|写|内容)|文件(?:说|写)|别人说|转述|以下(?:网页|日志|引用)|quoted from|website says/iu;
  // Only a current accepted owner statement is eligible. A tool result,
  // external page, worker brief or past model-generated quote cannot qualify.
-@@ -53,27 +58,88 @@
+@@ -53,27 +58,111 @@
   if(action!=="forget"&&(!["fact","preference","need"].includes(args.category)||quote.length<3||quote.length>140||args.confidence!=="explicit"))
     return {...fail("insufficient-evidence","仅明确长期事实、偏好、需求可持久保存，请按动作补齐字段。"),requiredFields:["category","quote","confidence"],allowed:{category:["fact","preference","need"],confidence:["explicit"]}};
   if(action==="forget"&&historical)return fail("invalid-source-reference","遗忘授权必须来自本轮主人，不使用历史指令。");
@@ -631,12 +631,27 @@
 +// never the stored evidence. Match at least one concrete fragment from the
 +// actual preceding owner quote, excluding generic/deictic fragments.
 +const genericFragments=new Set(["刚才","刚刚","那件","这件","事情","这事","那事","问题","困扰","内容","偏好","记住","记下","记录","主人","一下","之前","前面","这个","那个","一条","那条","这条","已经","可以"]);
++function previewBridge(text){
++ // The owner's own immediate clarification asks to see *one* proposed
++ // memory before storing it. This is temporary deferral, not a permission.
++ return rememberRequest.test(text)&&
++   /(?:先|请先)[^。！？]{0,16}(?:告诉我|说|展示|说明)[^。！？]{0,20}(?:记|存|写)/u.test(text)&&
++   /(?:别先|先别|暂时不要|先不要)[^，。！？]{0,8}(?:写入|保存|记录|记下|存)/u.test(text)&&
++   /(?:等|待)我(?:再)?(?:确认|点头|同意)|我确认后/u.test(text)&&
++   !/(?:永远不|绝对不要|不准|禁止|拒绝|别记这|不要记住这|别记那|不要记住那)/u.test(text);
++}
 +function proposalMatches(text,quote){
-+ const allQuestions=String(text??"").split(/[？?]/u).slice(0,-1);
++ const body=String(text??"");
++ const allQuestions=body.split(/[？?]/u).slice(0,-1);
 + const questions=allQuestions.filter(clause=>rememberRequest.test(clause)&&
 +   /(?:要不要|是否|需要我|要我|可以.{0,12}帮你|我(?:能|可以).{0,16}吗|would you like|shall I|want me to|should I)/iu.test(clause));
-+ if(allQuestions.length!==1||questions.length!==1||/(?:或者|还是|分别|各自|两条|两件|二选一|\bor\b)/iu.test(questions[0]))return false;
-+ const clause=questions[0].toLowerCase(),value=String(quote??"").toLowerCase();
++ const declaration=allQuestions.length===0&&
++   /(?:打算|准备|拟|计划|我会)[^。！？]{0,18}(?:记一条|记住|记下|记录|保存|存入)/iu.test(body)&&
++   /(?:一条|一个|这条|这一条)/u.test(body)&&
++   /(?:等你(?:的)?(?:确认|点头|同意)|你(?:先)?(?:确认|点头|同意)(?:后|以后)?)[^。！？]{0,20}(?:再|才|就)(?:存|记|写|保存)/u.test(body);
++ const proposal=declaration?body:allQuestions.length===1&&questions.length===1?questions[0]:null;
++ if(!proposal||/(?:或者|还是|分别|各自|两条|两件|二选一|另外一条|还有一条|\bor\b)/iu.test(proposal))return false;
++ const clause=proposal.toLowerCase(),value=String(quote??"").toLowerCase();
 + for(const phrase of value.match(/[\p{Script=Han}]+/gu)??[]){
 +   const chars=Array.from(phrase);
 +   for(let i=0;i+1<chars.length;i++){const pair=chars.slice(i,i+2).join("");if(!genericFragments.has(pair)&&clause.includes(pair))return true;}
@@ -653,15 +668,23 @@
 + const direct=e=>e.type==="user/message"&&e.surfaceOp?.op!=="replace"&&e.data?.source?.kind==="user"&&typeof e.data.source.rpcId==="string"&&e.data.source.rpcId;
 + const current=events.find(e=>direct(e)&&e.data.id===prepared.source.messageId);
 + if(!current)return null;
-+ const previous=events.filter(e=>direct(e)&&e.seq<current.seq).at(-1);
++ const owners=events.filter(e=>direct(e)&&e.seq<current.seq);
++ const proposalOwner=owners.at(-1);
++ if(!proposalOwner||state.provenance.messageIds.includes(proposalOwner.data.id))return null;
++ const preview=await classifyNativeTurn(session,[proposalOwner.data],bridge.workLookup);
++ if(preview.provenance?.source!=="owner"||preview.provenance.surface!=="chat"||preview.provenance.messageIds?.length!==1||external.test(preview.userText)||secret.test(preview.userText))return null;
++ // Only one immediately adjacent owner preview/deferral turn may intervene.
++ // It must explicitly ask to hear the proposal first, then confirm. A model
++ // cannot select arbitrary older facts through a deictic reply.
++ const previous=previewBridge(preview.userText)?owners.at(-2):proposalOwner;
 + if(!previous||state.provenance.messageIds.includes(previous.data.id))return null;
 + if(prepared.historicalReference&&(prepared.historicalReference.seq!==previous.seq||prepared.historicalReference.messageId!==previous.data.id))return null;
-+ const prior=await classifyNativeTurn(session,[previous.data],bridge.workLookup);
++ const prior=previous===proposalOwner?preview:await classifyNativeTurn(session,[previous.data],bridge.workLookup);
 + if(prior.provenance?.source!=="owner"||prior.provenance.surface!=="chat"||prior.provenance.messageIds?.length!==1||
 +    external.test(prior.userText)||secret.test(prior.userText)||deniedRemember.test(prior.userText))return null;
 + const quote=span(prior.userText,prepared.quote);
 + if(!quote||referenceOnly(quote))return null;
-+ const between=events.filter(e=>e.seq>previous.seq&&e.seq<current.seq);
++ const between=events.filter(e=>e.seq>proposalOwner.seq&&e.seq<current.seq);
 + const assistant=between.filter(e=>e.type==="assistant/message").at(-1);
 + if(!assistant||!between.some(e=>e.type==="turn/end"&&e.seq>assistant.seq&&e.data?.turn===assistant.data?.turn&&e.data?.reason?.kind==="completed"))return null;
 + const blocks=assistant.data?.message?.content??[];
@@ -673,7 +696,7 @@
  // One indexed history event, exact native owner message and same Chat only.
  // No assistant, copied page, plugin, Work or inherited event can be selected.
  async function historicalSource(bridge,state,prepared,exec){
-@@ -89,6 +155,11 @@
+@@ -89,6 +178,11 @@
   return {quote,source:{sessionId:session.id,messageId:ref.messageId,userText:prior.userText,turn:state.turn,historical:true}};
  }
  async function mutationContext(bridge,state,prepared,exec){
@@ -685,7 +708,7 @@
   const previous=prepared.historicalReference?await historicalSource(bridge,state,prepared,exec):null;
   if(prepared.historicalReference&&!previous)return fail("source-mismatch","历史来源未能核实为同一主Chat真实主人原话，请重新查找原生消息。");
   if(prepared.action==="remember")return previous?{...prepared,...previous}:prepared;
-@@ -165,9 +236,21 @@
+@@ -165,9 +259,21 @@
         if(signal.aborted||await sessions.flush(session)!==true)throw Error("memory approval not durable");
         asked=true;
       }});
@@ -710,7 +733,7 @@
       // Consume before the sole fenced mutation. Re-read exact version after the
       // UI confirmation and native outcome: late answers and changed targets fail.
       pending.delete(eventId);
-@@ -182,7 +265,7 @@
+@@ -182,7 +288,7 @@
   return Object.freeze({confirm,ask});
  }
  export function registerOwnerMemoryTool(ctx,{bridge,core,forgetApproval}){

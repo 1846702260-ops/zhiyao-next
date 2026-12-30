@@ -68,7 +68,7 @@
     {
       "path": "dist/adapters/deepseek-harness/owner-memory.js",
       "beforeSha256": "2aae3827566d63e31559363c7a70204e42eda3bd81490f6b0849bf3b1fc8f5bd",
-      "afterSha256": "1ce0947f260e6144328bd67ea5bb872b559c972c8e79795a68279f1b901ba423"
+      "afterSha256": "7d070ba4a04855d665f298eec850a33fcfbfad3f2e18efd632d096335f917283"
     }
   ]
 }
