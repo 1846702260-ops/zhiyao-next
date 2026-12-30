@@ -102,7 +102,7 @@ function sanitizeIntent(intent) {
   const ownerEventRef = typeof intent.ownerEventRef === 'string' && /^[a-f0-9]{16,64}$/.test(intent.ownerEventRef) ? intent.ownerEventRef : null;
   const targetRefs = Array.isArray(intent.targetRefs)
     ? intent.targetRefs.slice(0, 6).filter((t) => t && t.kind === 'url' && typeof t.url === 'string' && /^https?:\/\//i.test(t.url))
-      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : t.source==='owner-confirmed-proposal'?'owner-confirmed-proposal':t.source==='scheduled-owner-task'?'scheduled-owner-task':'current-owner-message' }))
+      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : t.source==='owner-confirmed-proposal'?'owner-confirmed-proposal':t.source==='scheduled-owner-task'?'scheduled-owner-task':'current-owner-message', ...(idOk(t.messageId)&&ownerEventIds.includes(t.messageId)?{messageId:t.messageId}:{}) }))
     : [];
   if (!currentEventId && ownerEventIds.length === 0 && intentRevision === null && targetRefs.length === 0 && !ownerEventRef) return null;
   // Native scheduler origin is not a freshly spoken user message. This
