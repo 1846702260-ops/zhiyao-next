@@ -8,6 +8,7 @@ import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import 'owner_model_budget_page.dart';
 import 'owner_public_search_section.dart';
+import 'owner_builtin_skills_section.dart';
 
 const _path = '/dsh-go/v1/owner-policy';
 
@@ -54,6 +55,8 @@ class _EditorState extends State<_Editor> {
   bool? chatAutoReasoning;
   OwnerPublicSearchDraft? searchDraft;
   bool searchDirty = false;
+  OwnerBuiltinSkillsDraft? builtinSkills;
+  bool builtinDirty = false;
 
   @override
   void initState() {
@@ -83,10 +86,13 @@ class _EditorState extends State<_Editor> {
       }
       final changedSearch = save && searchDirty && searchDraft != null;
       final requestedSearch = searchDraft?.configuration;
+      final changedBuiltin = save && builtinDirty && builtinSkills != null;
+      final requestedBuiltin = builtinSkills?.selection;
       var response = save
           ? await c.postJson(_path, {
               'revision': revision,
               if (changedSearch) 'searchProviders': requestedSearch,
+              if (changedBuiltin) 'disabledBuiltinSkills': requestedBuiltin,
               if (chatAutoReasoning != null) 'chatAutoReasoning': chatAutoReasoning,
               'mode': mode,
               'rules': rules.text,
@@ -100,9 +106,9 @@ class _EditorState extends State<_Editor> {
         return;
       }
       if (response.statusCode != 200) throw StateError('policy');
-      // Search ordering/closure changes are only confirmed after a separate
-      // host GET with the exact owner setting, never from a local draft.
-      if (changedSearch) {
+      // Search routes and builtin skill changes are confirmed by a separate
+      // host GET with the exact owner setting, never a local draft.
+      if (changedSearch || changedBuiltin) {
         // If independent verification fails, do not resend the potentially
         // committed write. Reload the host's current revision instead.
         stale = true;
@@ -116,7 +122,14 @@ class _EditorState extends State<_Editor> {
         stale = true;
         return;
       }
+      if (changedBuiltin && (!data.containsKey('disabledBuiltinSkills') ||
+          jsonEncode(data['disabledBuiltinSkills']) != jsonEncode(requestedBuiltin))) {
+        stale = true;
+        return;
+      }
       stale = false;
+      builtinSkills = OwnerBuiltinSkillsDraft.parse(data);
+      builtinDirty = false;
       searchDraft = OwnerPublicSearchDraft.parse(data);
       searchDirty = false;
       revision = data['revision'] as int;
@@ -205,6 +218,9 @@ class _EditorState extends State<_Editor> {
                       OwnerPublicSearchSection(draft: searchDraft!, enabled: !disabled.contains('search'),
                         changed: () => setState(() => searchDirty = true)),
                   ],
+                  if (builtinSkills != null)
+                    OwnerBuiltinSkillsSection(draft: builtinSkills!,
+                      changed: () => setState(() => builtinDirty = true)),
                   if (chatAutoReasoning != null)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
