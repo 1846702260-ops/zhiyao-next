@@ -9,6 +9,8 @@ import { createZyStore } from './store.js';
 import { projectGrowthFeedback } from './chat-feedback-context.js';
 import { runGrowthAction } from './chat-growth-tool.js';
 import { ZyLifeError, invalid, fail } from './errors.js';
+import { createSpaceService } from './spaces.js';
+import { requestAdmission } from '../companion/request-admission.js';
 
 export { ROOT };
 
@@ -88,7 +90,7 @@ export const CATALOG = Object.freeze({
     'goals', 'goals-evidence', 'goals-to-work', 'work-outcome', 'work-sync', 'work-auto-sync', 'work-links',
     'sources', 'source-controls', 'autonomous-retrieval', 'source-evolution', 'instruction-versioning',
     'growth-model-selection', 'growth-model-delegation', 'work-link-reconcile',
-    'schedule', 'main-chat', 'approval-history',
+    'schedule', 'main-chat', 'approval-history', 'spaces-v1',
   ],
   media: {
     supported: false,
@@ -136,6 +138,7 @@ export function createZyLifeRoutes(webCtx, deps) {
   const { send, readBody, now = Date.now, io, filePath, home, service, generator, workAdapter, isForegroundBusy } = deps;
   const readJson = makeReadJson(readBody);
   const services = new Map();
+  const spaceServices = new Map();
   const discussions=new Map();
   const ideaDiscussions=new Map();
   function storeDiscussion(map, key, grant) {
@@ -222,6 +225,20 @@ export function createZyLifeRoutes(webCtx, deps) {
     return await svc.preparationAuthority?.(scope,phase)===true;
   }
 
+  // Spaces share the same zy-life owner store and serialization queue. Only
+  // trusted native tool context or an authenticated owner HTTP principal
+  // chooses this key; never accept an owner field from a request.
+  function ownerSpaceServiceFor(ownerKey) {
+    if(typeof ownerKey!=='string'||!ownerKey) return null;
+    if(spaceServices.has(ownerKey))return spaceServices.get(ownerKey);
+    const svc=serviceFor(ownerKey);
+    if(svc?.store?.owner!==ownerKey)return null;
+    const spaces=createSpaceService({store:svc.store,now,validateSchedule:
+      typeof deps.validateSpaceSchedule==='function'?(scheduleId,spaceId)=>deps.validateSpaceSchedule(ownerKey,scheduleId,spaceId):undefined});
+    spaceServices.set(ownerKey,spaces);
+    return spaces;
+  }
+
   // In-process native Chat access only. An HTTP/model payload cannot choose
   // another owner, forge a current turn, or bypass the existing service.
   async function ownerGrowthOperation(args,proof,options){
@@ -238,6 +255,36 @@ export function createZyLifeRoutes(webCtx, deps) {
     const q = (name) => query?.get(name) ?? undefined;
     const get = method === 'GET' || method === 'HEAD';
     try {
+      // Explicit owner-only native admission for the new private data surface.
+      // Older hosts without a proven principal do not get a false owner fallback.
+      if(sub==='/spaces'||sub.startsWith('/spaces/')){
+        let admission;
+        try{admission=requestAdmission(webCtx,req,peer);}catch{}
+        const principal=admission?.peer?.principal;
+        if(admission?.rejection!==undefined||principal?.kind!=='owner'){
+          fail('zy/space-forbidden',admission?.rejection??403,'空间需要当前宿主主人鉴权。');
+        }
+        const ownerKey=typeof principal.id==='string'&&principal.id.length?principal.id:'owner';
+        const spaces=ownerSpaceServiceFor(ownerKey);
+        if(!spaces)fail('zy/space-unavailable',503,'主人空间不可用。');
+        if(sub==='/spaces'){
+          if(get){send(res,200,{v:1,ok:true,...await spaces.list()});return true;}
+          if(method!=='POST')return methodNotAllowed(send,res,['GET','HEAD','POST']),true;
+          const input=await readJson(req);
+          const header=req.headers?.['idempotency-key'];
+          if(typeof header==='string'&&input.requestId!==undefined&&header!==input.requestId)invalid('请求编号不一致。');
+          const out=await spaces.execute({...input,requestId:input.requestId??header},
+            {actor:'owner',valid:()=>!req.aborted&&!admission.peer.signal?.aborted});
+          send(res,input.action==='create'&&!out.deduplicated?201:200,{v:1,ok:true,...out});return true;
+        }
+        const match=/^\/spaces\/(space-[a-f0-9]{32})(?:\/(versions|export))?$/.exec(sub);
+        if(!match)fail('zy/space-not-found',404,'空间路由不存在。');
+        if(!get)return methodNotAllowed(send,res,['GET','HEAD']),true;
+        if(match[2]==='versions')send(res,200,{v:1,ok:true,...await spaces.versions(match[1])});
+        else if(match[2]==='export')send(res,200,{v:1,ok:true,format:'zy-space-export/1',space:await spaces.get(match[1])});
+        else send(res,200,{v:1,ok:true,space:await spaces.get(match[1])});
+        return true;
+      }
       if (sub === '' || sub === '/catalog') {
         if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
         send(res, 200, { v: 1, contract: CONTRACT, ...CATALOG });
@@ -673,7 +720,7 @@ export function createZyLifeRoutes(webCtx, deps) {
   }
 
   return {
-    handle, services, discussion, ownerGrowthFeedback, ownerGrowthOperation, preparationAuthority, onSessionTurnEnd, recover,
+    handle, services, discussion, ownerGrowthFeedback, ownerGrowthOperation, ownerSpaceServiceFor, preparationAuthority, onSessionTurnEnd, recover,
     dispose() {
       if (timer) clearInterval(timer);
       clearTimeout(recoveryTimer);
