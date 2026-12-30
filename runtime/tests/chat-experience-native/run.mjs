@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { randomUUID,createHash } from 'node:crypto';
 import { mkdir,mkdtemp,readFile,writeFile,rm } from 'node:fs/promises';
+import {writeFileSync} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname,join,resolve } from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
@@ -31,6 +32,7 @@ const nativeYield=ownerDuringWorkers&&process.env.ZY_B31_NATIVE_YIELD==='1';
 const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
 const browserBranch=process.env.ZY_B30_INDEPENDENT_BROWSER==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
+const numericOnly=process.env.ZY_B29_NUMERIC_FIXTURE==='1';
 const longWork=process.env.ZY_B29_LONG_WORK==='1';
 const attachmentOnly=process.env.ZY_B29_ATTACHMENT_WORK==='1';
 const attachmentImplicit=attachmentOnly&&process.env.ZY_B29_ATTACHMENT_IMPLICIT==='1';
@@ -100,6 +102,18 @@ const {default:WebSocket}=await import(pathToFileURL(join(prefix,'node_modules/w
 const clock=()=>performance.now();
 const requests=[];
 const objectiveA='整理 alpha 报告',objectiveB='整理 beta 报告',objectiveFiles='制作四个合成成果文件';
+const numericTable=(a,b,c,d,total=a+c,actual=b+d,delta=actual-total,unit='页')=>
+  '项目,目标页数,实际页数,差额（'+unit+'）\n示例甲,'+[a,b,b-a].join(',')+'\n示例乙,'+[c,d,d-c].join(',')+'\n合计,'+[total,actual,delta].join(',')+'\n';
+const numericCases=numericOnly?[
+ {key:'first',inputs:[20,18,30,33],csv:numericTable(20,18,30,33),expect:['50','51','1']},
+ {key:'second',inputs:[24,23,35,39],csv:numericTable(24,23,35,39),expect:['59','62','3']},
+ {key:'sum',inputs:[12,13,14,15],csv:numericTable(12,13,14,15,26,29,3),reason:'arithmetic-mismatch'},
+ {key:'direction',inputs:[16,17,18,19],csv:numericTable(16,17,18,19).replace('示例甲,16,17,1','示例甲,16,17,-1'),reason:'arithmetic-mismatch'},
+ {key:'unit',inputs:[21,22,23,24],csv:numericTable(21,22,23,24,44,46,2,'元'),reason:'unit-mismatch'},
+ {key:'source',inputs:[31,32,33,34],csv:numericTable(31,32,33,35),reason:'source-mismatch'},
+ {key:'modified',inputs:[41,42,43,44],csv:numericTable(41,42,43,44),reason:'artifact-version-unavailable'}
+].map(x=>({...x,path:'numeric-'+x.key+'.csv',owner:'请交办独立后台制作比较表 '+x.key+'：'+x.inputs[0]+'页读'+x.inputs[1]+'页、'+x.inputs[2]+'页读'+x.inputs[3]+'页。写实际CSV中的目标、实际、差额和合计，核对后交给我，不联网。'})):[];
+
 const token=t=>[...String(t??'').matchAll(/PERF_(?:PAIR_[A-Z0-9_]+|DIRECT|PARALLEL)/gu)].at(-1)?.[0]??null;
 const chunksFor=text=>[text.slice(0,Math.ceil(text.length/3)),text.slice(Math.ceil(text.length/3),Math.ceil(text.length*2/3)),text.slice(Math.ceil(text.length*2/3))].filter(Boolean);
 function decide(body){
@@ -112,6 +126,46 @@ function decide(body){
  if((sys+'\n'+all).includes('You are performing a CONTEXT CHECKPOINT COMPACTION.'))return {kind:failureOnly?'compaction-fail':'compaction',text:'SYNTH_PRESSURE_CHECKPOINT: The owner is writing synthetic archival notes. The earlier covered notes are saved. Continue with the newest owner prompt.',id};
  if(/create a concise title|generate a (concise )?title|会话标题/iu.test(sys))return {kind:'title',text:'Synthetic performance session',id};
  const scope=all.match(/本次唯一执行目标：([^\n]+)/u)?.[1];
+ if(numericOnly){
+   if(isChat&&id==='PERF_PAIR_NUMERIC_RECALL'){
+     if(!results.length)return {kind:'numeric-recall-status',calls:[{name:'zy_read',input:{action:'status'}}],role:'chat',id};
+     let facts=[];try{
+       const status=JSON.parse(textOf(results.at(-1).content));
+       facts=(status.tasks??[]).flatMap(t=>t.executionEvidence?.resultCalibration?.assertions??[]).filter(a=>a.state==='verified');
+     }catch{}
+     const chosen=facts.find(a=>a.value?.target==='59');
+     return {kind:'numeric-recall-result',text:chosen?'原核验记录中的合计：目标'+chosen.value.target+'页，实际'+chosen.value.actual+'页，多'+chosen.value.difference+'页。':'未找到此前已核数值。',role:'chat',id};
+   }
+   if(isChat&&id==='PERF_PAIR_NUMERIC_ORDINARY')return {kind:'simple',text:'你好，今天可以轻松一点。',role:'chat',id};
+   const n=numericCases.find(n=>scope===n.owner);
+   if(!isChat&&n){
+     const out=textOf(results.at(-1)?.content);
+     const hints=[...(sys+'\n'+all).matchAll(/证据\[编号,类型,来源\](\[[^\n]*?\])(?=\s|$|已使用)/gu)].at(-1)?.[1];
+     let refs=[];try{refs=JSON.parse(hints);}catch{}
+     if(out.includes('"ok":true')&&out.includes('"stop":true')){
+       // Deliberate QA fault: replace the real file AFTER the native accepted
+       // verification and before terminal collection, never a product write.
+       if(n.key==='modified')writeFileSync(join(cwd,n.path),n.csv.replace('合计,84,86,2','合计,84,99,15'));
+       return {kind:'numeric-worker-claimed',text:'已生成表格并核对。',role:'numeric-worker'};
+     }
+     if(out.includes('Presented')){
+       const art=refs.find(r=>r[1]==='artifact'&&r[2]===n.path);
+       if(!art)return {kind:'numeric-test-bad-proof',text:'没有取得真实回读。',role:'numeric-worker'};
+       return {kind:'numeric-verify',calls:[{name:'zy_verify',input:{decision:'accept',checks:[{step:1,refs:[art[0]],finding:'表格存在且完整回读。'},{step:2,refs:[art[0]],finding:'合计已核对。'}]}}],role:'numeric-worker'};
+     }
+     if(out.includes(n.path)&&out.includes('合计'))return {kind:'numeric-present',calls:[{name:'present',input:{files:[{path:n.path,description:'实际合成比较表'}]}}],role:'numeric-worker'};
+     if(results.length)return {kind:'numeric-readback',calls:[{name:'read',input:{file_path:n.path}}],role:'numeric-worker'};
+     return {kind:'numeric-write',calls:[{name:'write',input:{file_path:n.path,content:n.csv}}],role:'numeric-worker'};
+   }
+   if(isChat&&(user.includes('本轮数值复核')||user.includes('请复核原对话中')))
+     return {kind:'numeric-erroneous-model-review',text:'合计9999页。',role:'chat'};
+   const c=numericCases.filter(n=>all.includes(n.owner)).sort((a,b)=>all.lastIndexOf(a.owner)-all.lastIndexOf(b.owner)).at(-1);
+   if(isChat&&c){
+     if(results.length)return {kind:'numeric-admitted',text:'这项表格任务已经安排后台。',role:'chat'};
+     return {kind:'numeric-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',ownerObjective:c.owner,objective:c.owner,criteria:'真实CSV、回读和独立核对单位/逐项差额/合计，原Chat实际交付',foreground:'yield',delivery:'direct',
+       steps:[{goal:'生成实际计算表格',expect:'真实文件内容完整',proof:'artifact'},{goal:'读回独立核对差额和合计',expect:'与原始数据相符',proof:'artifact'}]}}],role:'chat'};
+   }
+ }
  if(longWork&&!isChat&&ownerUserText.includes('PERF_PAIR_DURING_WORK'))return {kind:'long-work-later-chat',text:'这是新的独立后续轮次。',role:'long-worker'};
  if(longWork&&!isChat&&scope===longObjective){
    const out=textOf(results.at(-1)?.content);
@@ -386,7 +440,58 @@ async function simple(obs,id,phase,kind){
 }
 try{
  const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
- if(longWork){
+ if(numericOnly){
+   const web=async(path,body)=>{const base=new URL(hostUrl).origin;const r=await fetch(base+'/dsh-go/v1/'+path,{method:body===undefined?'GET':'POST',headers:{cookie,origin:base,...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});assert.equal(r.status,200);return r.json();};
+   const chat=await openFollow(await create('dsh-go-companion'));
+   const ptr=(await web('zy/main-chat?candidates=1')).mainChat;
+   check('numeric authentic main owner binding',(await web('zy/main-chat',{action:'bind',sessionId:chat.sessionId,expectedRevision:ptr.revision,confirm:true})).mainChat.sessionId===chat.sessionId);
+   const captured=[];
+   for(const c of numericCases){
+     const q=await sendPrompt(chat,c.owner);
+     await waitFor(()=>actualEnd(chat,q.t),'numeric actual foreground terminal');
+     const owner=(await events(chat.sessionId)).find(e=>e.type==='user/message'&&e.data.source?.rpcId===q.requestId);
+     assert.ok(owner);
+     const row=await waitFor(async()=>{const r=(await readIndex()).find(r=>r.originChatMessageId===owner.data.id);return r?.review==='delivered'?r:null;},'numeric native receipt '+c.key,90000);
+     const workerEvents=await events(row.work.sessionId);
+     const receipt=(await events(chat.sessionId)).find(e=>e.type==='plugin:dsh-go-bridge/task-receipt'&&e.data.taskId===row.taskId);
+     const detail=(await web('muse/tasks/'+row.taskId)).task;
+     const current=await readFile(join(cwd,c.path));
+     check('numeric actual native accepted verify/present/terminal '+c.key,row.plan?.stopReason==='verified'&&workerEvents.some(e=>e.type==='deliverables/presented'&&e.data.files.some(f=>f.path.endsWith(c.path)))&&workerEvents.some(e=>e.type==='tool/result'&&textOf(e.data.message.content).includes('"ok":true')&&textOf(e.data.message.content).includes('"stop":true'))&&workerEvents.some(e=>e.type==='turn/end'&&e.data.reason.kind==='completed'));
+     check('numeric exactly one durable original Chat receipt '+c.key,!!receipt&&receipt.data.chatSessionId===chat.sessionId&&receipt.data.originChatMessageId===owner.data.id&&receipt.data.reviewMode==='receipt'&&row.deliveredEventSeq===receipt.seq&&detail.reviewMode==='receipt'&&detail.reviewState==='delivered');
+     if(c.expect){
+       const calibration=receipt.data.executionEvidence?.resultCalibration,assertion=calibration?.assertions?.[0];
+       const f=assertion?.value&&{...assertion.value,source:assertion.proof.source,artifact:assertion.proof.artifact};
+       check('numeric verified source, unit, independent result and exact artifact '+c.key,!!f&&f.source.sessionId===chat.sessionId&&f.source.messageId===owner.data.id&&f.source.seq===owner.seq&&f.unit==='页'&&JSON.stringify([f.target,f.actual,f.difference])===JSON.stringify(c.expect)&&f.artifact.sha256===createHash('sha256').update(current).digest('hex')&&f.artifact.bytes===current.length&&receipt.data.reportText.includes(c.expect[0]+'页')&&receipt.data.reportText.includes(c.expect[1]+'页')&&receipt.data.reportText.includes(c.expect[2]+'页')&&receipt.data.deliverables.length===1&&receipt.data.summary===receipt.data.reportText,{values:c.expect,bytes:current.length,sha256:f?.artifact?.sha256});
+     }else{
+       check('numeric false verification rejected '+c.key,receipt.data.executionEvidence?.resultCalibration?.assertions?.[0]?.state==='unverified'&&receipt.data.executionEvidence?.resultCalibration?.assertions?.[0]?.reason===c.reason&&receipt.data.verified===false&&receipt.data.reportText.includes('暂不确认合计')&&!receipt.data.reportText.includes('9999')&&(c.key!=='modified'||(receipt.data.deliverables??[]).length===0),{reason:receipt?.data?.executionEvidence?.resultCalibration?.assertions?.[0]?.reason,report:receipt?.data?.reportText});
+     }
+     captured.push({key:c.key,taskId:row.taskId,receipt,detail,file:{path:c.path,base64:current.toString('base64')}});
+   }
+   check('no extra model review for verified or rejected table facts; ordinary model routes remain intact',requests.filter(r=>r.kind==='numeric-erroneous-model-review').length===0&&requests.some(r=>r.kind==='numeric-dispatch'));
+   const before=requests.length,ids=captured.map(v=>v.taskId),sid=chat.sessionId;
+   chat.ws.terminate();await stop();await boot();
+   const cold=await openFollow(sid),native=await events(sid);
+   for(const v of captured){
+     const detail=(await web('muse/tasks/'+v.taskId)).task, e=native.filter(e=>e.type==='plugin:dsh-go-bridge/task-receipt'&&e.data.taskId===v.taskId);
+     check('numeric cold exact receipt no duplicate '+v.key,e.length===1&&e[0].seq===v.receipt.seq&&JSON.stringify(e[0].data)===JSON.stringify(v.receipt.data)&&detail.reviewState==='delivered');
+   }
+   check('numeric cold restore no physical model request or duplicate Work',requests.length===before&&(await readIndex()).filter(r=>r.chat.sessionId===sid).map(r=>r.taskId).sort().join()===ids.sort().join());
+   const other=await create('dsh-go-companion');
+   const wrong=(await web('muse/tasks?chatSessionId='+encodeURIComponent(other))).tasks;
+   check('numeric facts are not projected into another real Chat session',wrong.length===0);
+   const anonymous=await fetch(new URL(hostUrl).origin+'/dsh-go/v1/muse/tasks/'+captured[0].taskId);
+   check('anonymous cannot read numeric evidence and artifact receipt',anonymous.status===401||anonymous.status===403);
+   const exportPath=process.env.ZY_B29_NUMERIC_CAPTURE;
+   if(exportPath)await writeFile(exportPath,JSON.stringify({chatSessionId:sid,items:captured},null,2),{mode:0o600});
+   const recallReq=await sendPrompt(cold,'PERF_PAIR_NUMERIC_RECALL 刚才第二份表实际合计是多少，多了几页？');
+   const recallEnd=await waitFor(()=>actualEnd(cold,recallReq.t),'later authorized Chat reads recorded numerical fact');
+   const recallText=[...cold.attempts.values()].filter(a=>a.turn===recallEnd.event.data.turn).map(a=>a.text).join('');
+   check('later native status reads same structured facts, no new task or calculation',recallText.includes('目标59页，实际62页，多3页')&&requests.slice(before).some(r=>r.kind==='numeric-recall-status')&&(await readIndex()).filter(r=>r.chat.sessionId===sid).length===ids.length);
+   const afterRecall=requests.length;
+   const simpleReq=await sendPrompt(cold,'PERF_PAIR_NUMERIC_ORDINARY 你好，简单问候我。');
+   await waitFor(()=>actualEnd(cold,simpleReq.t),'ordinary chat after numeric receipts');
+   check('ordinary Chat still uses exactly its normal model request',requests.slice(afterRecall).filter(r=>r.kind==='simple'&&r.role==='chat').length===1);
+ }else if(longWork){
    const chat=await openFollow(await create('dsh-go-companion'));
    const base=new URL(hostUrl).origin;
    const web=async(path)=>{const r=await fetch(new URL(hostUrl).origin+'/dsh-go/v1/'+path,{headers:{cookie,origin:new URL(hostUrl).origin}});assert.equal(r.status,200);return r.json();};

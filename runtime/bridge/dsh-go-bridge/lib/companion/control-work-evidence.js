@@ -4,6 +4,7 @@
 import {createHash} from 'node:crypto';
 import {isAbsolute,relative,resolve} from 'node:path';
 import {fileEvidence} from './control-plan.js';
+import {calibrateDeliveredResult} from './result-calibration.js';
 import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
 import {preparationArtifactPath} from './proactive-preparation.js';
 
@@ -53,7 +54,7 @@ function safePath(call,text,cwd) {
   // Only known write args may supply an expected byte digest. This is never
   // exposed to Chat; the hash remains private to the optional readback check.
   const expectedHash=call.name==='write'&&typeof args.content==='string'&&Buffer.byteLength(args.content)<=262144?hash(args.content):null;
-  return {relativePath,expectedHash};
+  return {relativePath,expectedHash,writeContent:expectedHash&&/\.csv$/iu.test(relativePath)&&Buffer.byteLength(args.content)<=65536?args.content:null};
 }
 function emptyEvidence() {
   return {v:1,coverage:'unknown',anchorSeq:null,turn:null,endSeq:null,terminal:null,
@@ -66,7 +67,7 @@ function terminalKind(event){
 }
 
 /** Plain committed event evidence (turn/call/step/source sequence). */
-export async function collectWorkEvidence({row,events,coverage,location,nativeBashTrusted=false,verifyFile}={}) {
+export async function collectWorkEvidence({row,events,coverage,location,nativeBashTrusted=false,verifyFile,readOwnerSource}={}) {
   const out=emptyEvidence();
   const add=code=>{if(!out.limitations.includes(code))out.limitations.push(code);};
   if(!safeId(row?.work?.sessionId)||!safeId(row?.work?.promptRequestId)||!Array.isArray(events)){
@@ -189,7 +190,7 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
           f.lastRead={fact,resultSeq:result.seq,callSeq:call.seq};
           if(f.lastWrite&&f.lastWrite.resultSeq<call.seq)fact.readAfterWrite=f.lastWrite.resultSeq;
         }else{
-          f.lastWrite={fact,resultSeq:result.seq,expectedHash:info.expectedHash,callSeq:call.seq};
+          f.lastWrite={fact,resultSeq:result.seq,expectedHash:info.expectedHash,content:info.writeContent,callSeq:call.seq};
           f.lastRead=null;
         }
       }else{
@@ -268,6 +269,8 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       deliverables.push({...item,bytes:m.bytes,...(verified?{sha256:m.sha256}:{}),readback:verified?'verified':'metadata-only'});
     }
     if(deliverables.length)out.deliverables=deliverables;
+    const calibration=await calibrateDeliveredResult({row,evidence:out,presented,files,facts,readOwnerSource});
+    if(calibration)out.resultCalibration=calibration;
     if(presented.size>deliverables.length)add('native-present-readback-incomplete');
   }
   if([...files.values()].some(f=>f.lastWrite&&!f.lastWrite.fact.readback))add('durable-file-unverified');

@@ -3,6 +3,7 @@ import {digest} from './companion/control-browser.js';
 import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {reviewReply} from './companion/control-work.js';
 import {collectWorkEvidence} from './companion/control-work-evidence.js';
+import {calibrationCurrent,calibrationForModel} from './companion/result-calibration.js';
 import {createWorkspaceDeliverableReader} from './zy-life/deliverable-reader.js';
 import {normalizePreparation,samePreparation,nativePreparationOrigin,createPreparationWorkspace,createPreparationScope,preparationWorkerPolicy,safePreparationFile,verifyPreparationWorkspace,preparationOutcome} from './companion/proactive-preparation.js';
 // Muse Chat→Work 任务桥接（宿主侧，最薄一层）。
@@ -2262,7 +2263,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         return {taskId:row.taskId,title:row.title,workSessionId:row.work.sessionId,status:state,outcome:t.outcome,
           ...admissionFields(row),detail:t.detail??null,acceptedAt:t.acceptedAt??null,
           review:row.review??null,stateSeq:t.stateSeq??row.stateSeq??0,receipt:t.receipt??null,
-          ...(row.executionEvidence?{executionEvidence:row.executionEvidence}:{}),...(t.budgetDenial?{budgetDenial:t.budgetDenial}:{}),...recoveryProgress(row),
+          ...(row.executionEvidence?{executionEvidence:{...row.executionEvidence,resultCalibration:calibrationForModel(row)??undefined}}:{}),...(t.budgetDenial?{budgetDenial:t.budgetDenial}:{}),...recoveryProgress(row),
           ...(row.plan?{planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason}:{})};
       }catch{return {taskId:row.taskId,title:row.title,status:'unknown',outcome:'state_unavailable',...admissionFields(row),...recoveryProgress(row),detail:'无法核对原生状态，不要推测或重派。'};}
     }));
@@ -2301,6 +2302,29 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return readNativeHistoryWindow(sessionId,anchor);
   }
   const deliverableMetadataReader=createWorkspaceDeliverableReader({webCtx});
+  async function taskFileMetadata(row,relativePath) {
+    // Same witnessed workspace path and existing owner gates; no new file access.
+    if(row.preparation){
+      if(!await preparationAuthorized(row.preparation,'report')||!await safePreparationFile(index.path,row,relativePath))return {exists:false,reason:'preparation-unverified'};
+      return deliverableMetadataReader.readMetadata({chatSessionId:row.work.sessionId,path:relativePath,expectedCwd:row.cwd});
+    }
+    const owner=webCtx.get('agents')?.get(row.chat.sessionId);
+    if(!row.cwd||owner?.session?.header?.cwd!==row.cwd)return {exists:false,reason:'workspace-changed'};
+    if(webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')||
+      webCtx.get('zyResearchBudget')?.snapshot?.()?.stopped===true)return {exists:false,reason:'owner-stopped'};
+    return deliverableMetadataReader.readMetadata({chatSessionId:row.chat.sessionId,path:relativePath,expectedCwd:row.cwd});
+  }
+  async function numericOwnerSource(row){
+    if(!row.originChatMessageId||!Array.isArray(row.ownerEventIds)||!row.ownerEventIds.includes(row.originChatMessageId))return null;
+    const window=await readNativeHistoryWindow(row.chat.sessionId,null);
+    if(!window.integrity)return null;
+    const matches=window.events.filter(e=>e.type==='user/message'&&e.data?.id===row.originChatMessageId&&e.data.source?.kind==='user');
+    if(matches.length!==1)return null;
+    const e=matches[0],blocks=e.data.content;
+    if(!Array.isArray(blocks)||blocks.some(b=>b?.type!=='text'||typeof b.text!=='string'))return null;
+    return {sessionId:row.chat.sessionId,messageId:e.data.id,seq:e.seq,text:blocks.map(b=>b.text).join('\n')};
+  }
+  const currentCalibratedResult=row=>calibrationCurrent(row,path=>taskFileMetadata(row,path));
   async function workExecutionEvidence(row,result) {
     const missing=()=>collectWorkEvidence({row,events:[],coverage:false,location:null});
     if(!row.work?.created||!Number.isSafeInteger(result.native?.endSeq))return missing();
@@ -2319,21 +2343,10 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
     }catch{/* no current, proved native producer */}
     return collectWorkEvidence({row,events:window.events,coverage:{covered},location,nativeBashTrusted,
-      verifyFile:async({relativePath})=>{
-        // This is a current metadata read of a witnessed task file, not a
-        // new permission or a search of the user's files. Same original cwd.
-        if(row.preparation){
-          if(!await preparationAuthorized(row.preparation,'report')||!await safePreparationFile(index.path,row,relativePath))return {exists:false,reason:'preparation-unverified'};
-          return deliverableMetadataReader.readMetadata({chatSessionId:row.work.sessionId,path:relativePath,expectedCwd:row.cwd});
-        }
-        const owner=webCtx.get('agents')?.get(row.chat.sessionId);
-        if(!row.cwd||owner?.session?.header?.cwd!==row.cwd)return {exists:false,reason:'workspace-changed'};
-        if(webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')||
-          webCtx.get('zyResearchBudget')?.snapshot?.()?.stopped===true)return {exists:false,reason:'owner-stopped'};
-        return deliverableMetadataReader.readMetadata({chatSessionId:row.chat.sessionId,path:relativePath,expectedCwd:row.cwd});
-      }});
+      verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),
+      readOwnerSource:()=>numericOwnerSource(row)});
   }
-  const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents, inspectRecovery,workExecutionEvidence,preparationAuthorized);
+  const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents, inspectRecovery,workExecutionEvidence,preparationAuthorized,currentCalibratedResult);
   function reviewTurnEnded(events,i) {
     const start=events.slice(0,i).findLast(e=>e.type==='turn/start'||e.type==='turn/end');
     if(start?.type!=='turn/start'||!Number.isInteger(start.data?.turn))return false;
@@ -2366,7 +2379,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(!reply||!proof.integrity)return false;
       const candidates=proof.events.filter(e=>e.type===RECEIPT_EVENT_TYPE&&e.data?.taskId===row.taskId);
       const exact=candidates.find(e=>e.data?.reviewMode==='model'&&e.data?.reviewId==='rcpt-'+row.taskId&&
-        e.data?.requestId===row.requestId&&e.data?.originChatMessageId===row.originChatMessageId&&
+        e.data?.requestId===row.requestId&&(e.data?.originChatMessageId??null)===(row.originChatMessageId??null)&&
         e.data?.resultRef?.workSessionId===row.work.sessionId&&e.data?.deliverableReplySeq===row.deliverableReplySeq&&
         e.data?.deliveredMessageId===row.deliveredMessageId);
       if(candidates.length&&!exact)return false; // unknown/conflicting native record
@@ -2389,7 +2402,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const seq=await appendNativeReceiptRecord(webCtx,agent.session,{
         v:1,kind:'task-receipt',reviewId:'rcpt-'+row.taskId,reviewMode:'model',
         taskId:row.taskId,requestId:row.requestId,chatSessionId:row.chat.sessionId,
-        originChatMessageId:row.originChatMessageId,state:'completed',verified:false,
+        originChatMessageId:row.originChatMessageId??null,state:'completed',verified:false,
         summary:'',message:'原生交付文件引用；自然结果已另行回报。',reportText:null,
         nativeTurn:e.turn,nativeEndSeq:e.endSeq,deliverables:e.deliverables,
         deliverableReplySeq:row.deliverableReplySeq,deliveredMessageId:row.deliveredMessageId,

@@ -1,4 +1,5 @@
 import {calculationHint} from './control-check.js';
+import {calibratedReceipt,invalidateCalibration} from './result-calibration.js';
 import {routeAllowsSelection} from './control-model.js';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
@@ -145,6 +146,7 @@ function evidenceReport(row){
 
 /** Deterministic native receipt payload (explicit execution receipt, never a fake model answer). */
 export function naturalReceiptText(row,receiptState,summary,blockedReason=null){
+  if(receiptState?.calibratedResult===true)return summary;
   let text;
   if(receiptState?.state==='verified'&&receiptState.verified===true)
     text='这项工作已按原生计划核验。'+(summary?' 执行侧结论：'+summary:'');
@@ -375,7 +377,7 @@ function needsReviewOutcome(row) {
 
 // Exactly one review outcome per Work row (deterministic native receipt OR model review).
 // Durable admission + native log read-back keep delivery exactly-once across crash windows.
-export function createReview(ctx, index, liveView, observe, readEvents, inspectRecovery,collectExecutionEvidence,preparationAuthority) {
+export function createReview(ctx, index, liveView, observe, readEvents, inspectRecovery,collectExecutionEvidence,preparationAuthority,validateCalibratedResult) {
   const inflight = new Set();
   const bump = (row) => { if (row && (row.research || row.standardWork)) row.stateSeq = (Number.isInteger(row.stateSeq) ? row.stateSeq : 0) + 1; };
   const update = (key, fields) => index.mutate((doc) => {
@@ -452,7 +454,7 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
       return { delivered: false, reason: 'already-delivered' };
     }
     const reviewId = `rcpt-${row.taskId}`;
-    const data = buildReceiptData({ row, view: result, receiptState, reviewId, blockedReason });
+    let data = buildReceiptData({ row, view: result, receiptState, reviewId, blockedReason });
     const priorDelivered = row.receiptDelivered === true && Number.isInteger(row.deliveredEventSeq);
     const priorAdmission = row.receiptAdmission && typeof row.receiptAdmission === 'object' ? row.receiptAdmission : null;
     const lookup = () => findNativeReceiptRecord(ctx, agent.session, {
@@ -538,6 +540,21 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
     let seq = null;
     let appendError = null;
     if(!await preparationReportAllowed(row)){await suppressPreparationReport(row);return {delivered:false,reason:'preparation-revoked'};}
+    // Historical receipts already proven above remain immutable. Before a
+    // NEW append, recheck the exact file version: a later edit or revocation
+    // must not receive the earlier snapshot's current-delivery claim.
+    if(receiptState.calibratedResult===true&&calibratedReceipt(row)?.artifact){
+      let current=false;try{current=await validateCalibratedResult?.(row)===true;}catch{}
+      if(!current){
+        const executionEvidence=invalidateCalibration(row);
+        await index.mutate(doc=>{const t=doc.tasks.find(t=>t.key===row.key);if(t&&t.review!=='delivered'){t.executionEvidence=executionEvidence;bump(t);}});
+        row={...row,executionEvidence};
+        receiptState={...receiptState,state:'unverified',verified:false,
+          verificationLevel:'native-evidence-incomplete',
+          summary:calibratedReceipt(row)?.text??'成果的当前版本或权限未能再次核对，暂不确认结果。',needsConclusion:true};
+        data=buildReceiptData({row,view:result,receiptState,reviewId,blockedReason});
+      }
+    }
     try {
       seq = await appendNativeReceiptRecord(ctx, agent.session, data);
     } catch (error) { appendError = error; }
@@ -662,6 +679,20 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
         receiptState.needsConclusion=prep.state!=='prepared';
       }
       const executionEvidence=fresh.executionEvidence??null;
+      // A registered host validator may own a closed, independently
+      // checkable result; never ask a model to retype objective facts. All
+      // other reviews still use the existing model/receipt authority.
+      const calibrated=calibratedReceipt(fresh);
+      if(!prep&&result.status==='completed'&&calibrated&&typeof validateCalibratedResult==='function'&&
+        fresh.review!=='queued'&&fresh.review!=='pending'&&fresh.review!=='unconfirmed'&&!fresh.reviewId){
+        if(calibrated.state==='verified'&&receiptState.verificationLevel==='plan-verified')
+          return await deliverReceipt({row:fresh,agent,result,receiptState:{...receiptState,mode:'receipt',
+            state:'verified',verified:true,calibratedResult:true,summary:calibrated.text,needsConclusion:false}});
+        if(calibrated.state==='unverified')
+          return await deliverReceipt({row:fresh,agent,result,receiptState:{...receiptState,mode:'receipt',
+            state:'unverified',verified:false,verificationLevel:'result-unverified',calibratedResult:true,
+            summary:calibrated.text+(executionEvidence.deliverables?.length?'已保留实际文件供查看。':''),needsConclusion:true}});
+      }
       if(executionEvidence&&!fresh.plan){
         receiptState.verificationLevel=executionEvidence.coverage!=='complete'?'native-evidence-incomplete':
           executionEvidence.tools?.failed>0?'native-tool-failure-observed':
@@ -673,7 +704,7 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
       const reportEvidence=executionEvidence?{...executionEvidence,
         // Native deliverable bytes are only in the owner task DTO; the
         // review model needs the verified count, not file paths or hashes.
-        deliverables:undefined,deliveryCount:executionEvidence.deliverables?.length??0,
+        deliverables:undefined,resultCalibration:undefined,deliveryCount:executionEvidence.deliverables?.length??0,
         facts:executionEvidence.facts.map(f=>{
         if(!f.readback)return f;
         const {sha256:_privateDigest,...readback}=f.readback;return {...f,readback};
