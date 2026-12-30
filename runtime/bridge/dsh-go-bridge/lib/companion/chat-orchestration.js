@@ -26,8 +26,9 @@ export function orchestrationHint(state, now=Date.now()) {
 }
 const ownerMessage=m=>m?.source?.kind==='user'&&typeof m.source.rpcId==='string'&&!!m.source.rpcId&&(!m.source.principal||m.source.principal.kind==='owner');
 const delegation=(name,args)=>{
-  if(name!=='zy_read')return false;
+  if(!['zy_read','workflow'].includes(name))return false;
   if(typeof args==='string')try{args=JSON.parse(args);}catch{return false;}
+  if(name==='workflow')return args?.run_in_background===true;
   return ['standard-work','research'].includes(args?.action)&&args.operation!=='applications';
 };
 const resultText=content=>Array.isArray(content)?content.filter(x=>x?.type==='text').map(x=>x.text??'').join('\n'):String(content??'');
@@ -41,7 +42,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     const s=message.source;
     const owner=typeof s.rpcId==='string'&&!!s.rpcId&&(!s.principal||s.principal.kind==='owner');
     const old=states.get(agent.session);
-    if(!old||old.turn!==turn)states.set(agent.session,{turn,owner,startedAt:now(),steps:0,directTools:0,workAccepted:false,toolCalls:new Map(),stepsByCall:new Map(),batches:new Map(),lastBatch:null,admittedTasks:new Set(),lastBatchStep:null,stepOtherCalls:new Set(),keepForeground:new Set(),yielded:false});
+    if(!old||old.turn!==turn)states.set(agent.session,{turn,owner,startedAt:now(),steps:0,directTools:0,workAccepted:false,toolCalls:new Map(),stepsByCall:new Map(),batches:new Map(),lastBatch:null,admittedTasks:new Set(),nativeWorkflowJobs:new Map(),lastBatchStep:null,stepOtherCalls:new Set(),keepForeground:new Set(),yielded:false});
     else if(!owner)old.owner=false;
     // New owner messages in the same native turn are not cancellation.
     // Start fresh only if previous scope was unrelated/new turn; keep actual
@@ -53,6 +54,10 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     const d=event.data??{};
     if(d.turn!==undefined&&d.turn!==state.turn)return;
     if(event.type==='step/start')state.steps++;
+    if(event.type==='job/registered'&&d.kind==='workflow'&&d.owner===session.id&&safeId(d.jobId)&&d.toolCall?.callId===d.toolCall?.rootCallId&&
+      state.toolCalls.get(d.toolCall.callId)==='workflow'&&state.stepsByCall.has(d.toolCall.callId)){
+      state.nativeWorkflowJobs.set(d.toolCall.callId,d.jobId);
+    }
     if(event.type===TASK_ADMISSION_EVENT&&d.chatSessionId===session.id&&d.status==='accepted'&&safeId(d.taskId)){
       state.admittedTasks.add(d.taskId);
     }
@@ -65,7 +70,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
         // tool batches; no forced loss of unsubmitted scope.
         try{const a=typeof d.arguments==='string'?JSON.parse(d.arguments):d.arguments;if(a?.foreground==='continue')state.keepForeground.add(d.step);}catch{state.keepForeground.add(d.step);}
         const batch=state.batches.get(d.step)??new Map();
-        batch.set(d.callId,{callId:d.callId,state:'unknown',kind:null,taskId:null});
+        batch.set(d.callId,{callId:d.callId,state:'unknown',kind:null,taskId:null,originType:d.name==='workflow'?'native-workflow':null});
         state.batches.set(d.step,batch);state.stepsByCall.set(d.callId,d.step);
       }else state.stepOtherCalls.add(d.step);
     }
@@ -74,10 +79,19 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
       if(state.toolCalls.get(id)==='zy_read')state.directTools++;
       const batch=state.batches.get(state.stepsByCall.get(id));
       if(batch?.has(id)){
-        const outcome=dispatchOutcome(resultText(d.message?.content));
-        const kind=safeId(outcome.result.kind??outcome.result.code);
-        batch.set(id,{callId:id,state:d.message?.isError?'unknown':outcome.state,kind,taskId:safeId(outcome.result.taskId)});
-        if(outcome.state==='accepted'&&!d.message?.isError)state.workAccepted=true;
+        if(state.toolCalls.get(id)==='workflow'){
+          const jobId=state.nativeWorkflowJobs.get(id);
+          // Actual top-level native job/registered with exact owner/call and
+          // settled native success, not the model renderer's 'started' prose.
+          const accepted=!!jobId&&d.message?.isError===false;
+          batch.set(id,{callId:id,state:accepted?'accepted':'unknown',kind:accepted?'native-workflow-job':'admission_unconfirmed',taskId:null,nativeJobId:jobId??null,originType:'native-workflow'});
+          if(accepted)state.workAccepted=true;
+        }else{
+          const outcome=dispatchOutcome(resultText(d.message?.content));
+          const kind=safeId(outcome.result.kind??outcome.result.code);
+          batch.set(id,{callId:id,state:d.message?.isError?'unknown':outcome.state,kind,taskId:safeId(outcome.result.taskId)});
+          if(outcome.state==='accepted'&&!d.message?.isError)state.workAccepted=true;
+        }
       }
     }
     if(event.type==='step/end'&&state.batches.has(d.step)){
@@ -118,7 +132,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     if(!Array.isArray(queue)||!Array.isArray(next)||next.length!==0)return false;
     const queued=queue.filter(ownerMessage).length;if(queued<1)return false;
     const settled=s.lastBatch;
-    const accepted=settled.filter(r=>r.state==='accepted'&&r.taskId&&s.admittedTasks.has(r.taskId));
+    const accepted=settled.filter(r=>r.state==='accepted'&&(r.taskId&&s.admittedTasks.has(r.taskId)||r.originType==='native-workflow'&&r.nativeJobId&&s.nativeWorkflowJobs.get(r.callId)===r.nativeJobId));
     if(accepted.length===0||accepted.length!==settled.filter(r=>r.state==='accepted').length)return false;
     const refused=settled.filter(r=>['repair','rejected'].includes(r.state)).length;
     const unknown=settled.filter(r=>r.state==='unknown').length;
@@ -132,7 +146,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
       await appendNativeForegroundYield(ctx,agent.session,{v:1,sessionId:agent.id,turn,step,
         phase:'handoff-ready',reason:'owner-next-turn',queuedOwnerMessages:queued,
         accepted:accepted.length,rejected:refused,unknown,
-        outcomes:settled.map(r=>({...(safeId(r.callId)?{callId:r.callId}:{}),state:r.state,kind:r.kind??null,taskId:r.taskId??null})),
+        outcomes:settled.map(r=>({...(safeId(r.callId)?{callId:r.callId}:{}),state:r.state,kind:r.kind??null,taskId:r.taskId??null,...(r.nativeJobId?{nativeJobId:r.nativeJobId,originType:'native-workflow'}:{})})),
         message:label});
       // A newly steered message for THIS turn must remain in this turn.
       if(signal?.aborted||agent.inbox?.nextStep?.length!==0||!agent.inbox?.nextTurn?.some(ownerMessage))return false;
