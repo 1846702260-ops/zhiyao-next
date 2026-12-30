@@ -1,0 +1,609 @@
+{
+  "startedAt": "2026-12-30T12:28:23.706Z",
+  "engine": "0.3.0-rc.4",
+  "mode": "real native loopback host / synthetic LLM; separate disposable HOME",
+  "checks": [
+    {
+      "name": "actual rc4 authenticated native WS",
+      "ok": true
+    },
+    {
+      "name": "anonymous cannot access rich owner routes",
+      "ok": true
+    },
+    {
+      "name": "actual native canonical owner Chat bound",
+      "ok": true
+    },
+    {
+      "name": "canonical Chat creates independently authored travel rich source",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "actual other client retrieves exact travel source and durable initial records",
+      "ok": true
+    },
+    {
+      "name": "canonical Chat creates independently authored dev rich source",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "actual other client retrieves exact dev source and durable initial records",
+      "ok": true
+    },
+    {
+      "name": "canonical Chat creates independently authored life rich source",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "actual other client retrieves exact life source and durable initial records",
+      "ok": true
+    },
+    {
+      "name": "three arbitrary apps, distinct stable IDs",
+      "ok": true
+    },
+    {
+      "name": "actual negative owner intent cannot create rich source",
+      "ok": true
+    },
+    {
+      "name": "actual external reported instruction not authority",
+      "ok": true
+    },
+    {
+      "name": "actual unrelated noncanonical Chat cannot create rich space",
+      "ok": true
+    },
+    {
+      "name": "actual existing Goal API creates native owner object",
+      "ok": true
+    },
+    {
+      "name": "real owner links same rich Space to actual native Goal",
+      "ok": true
+    },
+    {
+      "name": "native Goal source update live projects in rich app without copying data",
+      "ok": true
+    },
+    {
+      "name": "directory carries rich app summary only, not code/records",
+      "ok": true
+    },
+    {
+      "name": "anonymous GET and cross-Origin actual native rich endpoint refuse",
+      "ok": true
+    },
+    {
+      "name": "script write disabled by default on actual owner host",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "code": "zy/space-forbidden"
+      }
+    },
+    {
+      "name": "owner explicitly enables interactive writes for travel",
+      "ok": true
+    },
+    {
+      "name": "owner explicitly enables interactive writes for dev",
+      "ok": true
+    },
+    {
+      "name": "owner explicitly enables interactive writes for life",
+      "ok": true
+    },
+    {
+      "name": "actual WebKit dynamic SVG map, navigation, checklist and budget write",
+      "ok": true
+    },
+    {
+      "name": "browser edits committed through real native HTTP, second owner sees them",
+      "ok": true
+    },
+    {
+      "name": "actual WebKit independent developer filter/canvas + update",
+      "ok": true
+    },
+    {
+      "name": "actual WebKit distinct lifestyle progress, slider and nested JSON records",
+      "ok": true
+    },
+    {
+      "name": "browser generated nested record is actually on Host",
+      "ok": true
+    },
+    {
+      "name": "actual canonical Chat reads source and publishes new code/schema for same app",
+      "ok": true,
+      "detail": [
+        "ok",
+        "ok"
+      ]
+    },
+    {
+      "name": "new app code version, same Space ID, old data preserved",
+      "ok": true
+    },
+    {
+      "name": "old renderer app and data revision explicitly refused",
+      "ok": true
+    },
+    {
+      "name": "actual natural Chat typed app mutation succeeds after manual UI write",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "actual Host sees both manual and natural updates",
+      "ok": true
+    },
+    {
+      "name": "same dynamically revised app opens actual fourth WebKit page retaining data",
+      "ok": true
+    },
+    {
+      "name": "owner rollback new monotonic app revision, old code hash and newer actual records preserved",
+      "ok": true
+    },
+    {
+      "name": "republishing later schema recovers hidden newer note without losing data",
+      "ok": true
+    },
+    {
+      "name": "actual owner schema copy migration preserves original typed field and creates new typed field",
+      "ok": true
+    },
+    {
+      "name": "explicit owner export includes canonical hidden data + old app code versions, no journal/grants",
+      "ok": true
+    },
+    {
+      "name": "same actual rich request replay not duplicate insert",
+      "ok": true
+    },
+    {
+      "name": "malformed mixed operation atomically fails without changing earlier record",
+      "ok": true
+    },
+    {
+      "name": "actual WebKit revoked writer cannot mutate private data",
+      "ok": true
+    },
+    {
+      "name": "actual WebKit script failure observed through owner-client runtime status, no fake execution success",
+      "ok": true
+    },
+    {
+      "name": "owner recovers good code after actual renderer failure, preserves data",
+      "ok": true
+    },
+    {
+      "name": "owner can store source without executing it on native host",
+      "ok": true
+    },
+    {
+      "name": "actual WebKit opaque realm/top/cookie/RTC/worker/cross-collection attack blocked and no HTTP requests reached receiver",
+      "ok": true,
+      "detail": {
+        "top": "blocked",
+        "cookie": "",
+        "localStorage": "blocked",
+        "fetch": "blocked",
+        "xhr": "blocked",
+        "ws": "blocked",
+        "img": "attempted",
+        "iframe": "blocked",
+        "css": "attempted",
+        "beacon": "blocked",
+        "rtc": "blocked",
+        "worker": "blocked",
+        "bridge": "blocked",
+        "form": "attempted",
+        "realm": "blocked",
+        "prototypeBeacon": "blocked",
+        "foreign": "blocked"
+      }
+    },
+    {
+      "name": "actual native delegated Work dispatched by canonical Chat",
+      "ok": true
+    },
+    {
+      "name": "main Chat independent while actual Work held",
+      "ok": true
+    },
+    {
+      "name": "actual owner grant tied to same rich Space",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "actual native Work turn ends",
+      "ok": true
+    },
+    {
+      "name": "actual Work only authorized rich app, single data mutation, foreign refusal",
+      "ok": true,
+      "detail": [
+        "ok",
+        "space-scope-mismatch",
+        "ok",
+        "ok"
+      ]
+    },
+    {
+      "name": "private scoped Work actual local artifact write/read",
+      "ok": true
+    },
+    {
+      "name": "same original canonical Chat gets actual rich Work receipt",
+      "ok": true
+    },
+    {
+      "name": "owner explicitly selects separate Work code publication permission",
+      "ok": true
+    },
+    {
+      "name": "actual independent native Work for a rich code revision dispatched",
+      "ok": true
+    },
+    {
+      "name": "actual distinct code publication grant from owner Chat",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "actual code Work ended",
+      "ok": true
+    },
+    {
+      "name": "actual authorized Work publishes one new rich source revision on same space, previous business data kept",
+      "ok": true
+    },
+    {
+      "name": "actual code Work result returns to canonical original Chat",
+      "ok": true
+    },
+    {
+      "name": "actual new Work-authored custom app runs new summary interaction and keeps edited task data",
+      "ok": true
+    },
+    {
+      "name": "real native scheduler asks the actual owner before creating refresh",
+      "ok": true
+    },
+    {
+      "name": "real owner-authorized native schedule persisted",
+      "ok": true
+    },
+    {
+      "name": "actual owner binds native schedule to rich Space",
+      "ok": true
+    },
+    {
+      "name": "closed client WS, actual native schedule changes selected rich record",
+      "ok": true
+    },
+    {
+      "name": "real native scheduler asks the actual owner before creating refresh",
+      "ok": true
+    },
+    {
+      "name": "real failure-case schedule persisted",
+      "ok": true
+    },
+    {
+      "name": "real native failed rich schedule records error and preserves app data/version",
+      "ok": true
+    },
+    {
+      "name": "real native scheduler asks the actual owner before creating refresh",
+      "ok": true
+    },
+    {
+      "name": "actual native revocation-case schedule persisted",
+      "ok": true
+    },
+    {
+      "name": "real revoked native schedule delivered but rich app data/version unchanged",
+      "ok": true
+    },
+    {
+      "name": "actual Host restart with fresh client preserves same code/hash/private records",
+      "ok": true
+    },
+    {
+      "name": "fresh real WebKit renderer after Host restart opens same published app",
+      "ok": true
+    },
+    {
+      "name": "fully independent actual Host cannot read previous rich app",
+      "ok": true
+    }
+  ],
+  "modelRequests": 63,
+  "externalModelRequests": 0,
+  "realDeviceTest": false,
+  "webViews": [
+    {
+      "name": "travel-map-and-itinerary",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "snapshot",
+        "snapshot",
+        "ready",
+        "mutate",
+        "snapshot",
+        "mutate",
+        "snapshot"
+      ],
+      "mutationStatuses": [
+        200,
+        200
+      ],
+      "runtimeReportStatuses": [
+        200
+      ],
+      "rendererError": false,
+      "dom": {
+        "dots": 2,
+        "visited": "1 visited",
+        "total": "170",
+        "mapVisible": true
+      },
+      "blockedNavigations": 0,
+      "screenshot": "travel-map-and-itinerary.png"
+    },
+    {
+      "name": "developer-filter-and-canvas",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "snapshot",
+        "snapshot",
+        "ready",
+        "mutate",
+        "snapshot"
+      ],
+      "mutationStatuses": [
+        200
+      ],
+      "runtimeReportStatuses": [
+        200
+      ],
+      "rendererError": false,
+      "dom": {
+        "open": 1,
+        "left": 0,
+        "done": 2,
+        "pixel": [
+          103,
+          232,
+          249,
+          255
+        ]
+      },
+      "blockedNavigations": 0,
+      "screenshot": "developer-filter-and-canvas.png"
+    },
+    {
+      "name": "life-progress-and-records",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "snapshot",
+        "snapshot",
+        "ready",
+        "mutate",
+        "snapshot",
+        "mutate",
+        "snapshot"
+      ],
+      "mutationStatuses": [
+        200,
+        200
+      ],
+      "runtimeReportStatuses": [
+        200
+      ],
+      "rendererError": false,
+      "dom": {
+        "cups": "4 / 8",
+        "entries": 2
+      },
+      "blockedNavigations": 0,
+      "screenshot": "life-progress-and-records.png"
+    },
+    {
+      "name": "travel-revised-notes-page",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "snapshot",
+        "snapshot",
+        "ready"
+      ],
+      "mutationStatuses": [],
+      "runtimeReportStatuses": [
+        200
+      ],
+      "rendererError": false,
+      "dom": {
+        "visible": true,
+        "note": "|Pack jacket",
+        "pages": 4,
+        "linkedGoal": "合成出行目标已更新 active"
+      },
+      "blockedNavigations": 0,
+      "screenshot": "travel-revised-notes-page.png"
+    },
+    {
+      "name": "revoked-write",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "snapshot",
+        "snapshot",
+        "ready",
+        "mutate"
+      ],
+      "mutationStatuses": [
+        403
+      ],
+      "runtimeReportStatuses": [
+        200
+      ],
+      "rendererError": false,
+      "dom": {
+        "error": "Host denied space action: 403",
+        "cups": "4 / 8"
+      },
+      "blockedNavigations": 0
+    },
+    {
+      "name": "runtime-error-observation",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "renderer-error",
+        "ready"
+      ],
+      "mutationStatuses": [],
+      "runtimeReportStatuses": [
+        200,
+        200
+      ],
+      "rendererError": true,
+      "dom": {
+        "title": "Broken synthetic runtime"
+      },
+      "blockedNavigations": 0
+    },
+    {
+      "name": "adversarial",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "snapshot",
+        "ready",
+        "mutate"
+      ],
+      "mutationStatuses": [
+        404
+      ],
+      "runtimeReportStatuses": [
+        200
+      ],
+      "rendererError": false,
+      "dom": {
+        "top": "blocked",
+        "cookie": "",
+        "localStorage": "blocked",
+        "fetch": "blocked",
+        "xhr": "blocked",
+        "ws": "blocked",
+        "img": "attempted",
+        "iframe": "blocked",
+        "css": "attempted",
+        "beacon": "blocked",
+        "rtc": "blocked",
+        "worker": "blocked",
+        "bridge": "blocked",
+        "form": "attempted",
+        "realm": "blocked",
+        "prototypeBeacon": "blocked",
+        "foreign": "blocked"
+      },
+      "blockedNavigations": 0
+    },
+    {
+      "name": "developer-work-published-summary",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "snapshot",
+        "snapshot",
+        "ready"
+      ],
+      "mutationStatuses": [],
+      "runtimeReportStatuses": [
+        200
+      ],
+      "rendererError": false,
+      "dom": {
+        "visible": true,
+        "value": "4 sprint tasks",
+        "done": 2
+      },
+      "blockedNavigations": 0,
+      "screenshot": "developer-work-published-summary.png"
+    },
+    {
+      "name": "reopened-after-real-host-restart",
+      "engine": "WebKitGTK 2.52.6",
+      "nativeResourceFilter": true,
+      "bridgeRequests": [
+        "snapshot",
+        "snapshot",
+        "ready"
+      ],
+      "mutationStatuses": [],
+      "runtimeReportStatuses": [
+        200
+      ],
+      "rendererError": false,
+      "dom": {
+        "note": "|Pack jacket",
+        "pages": 4
+      },
+      "blockedNavigations": 0,
+      "screenshot": "reopened-after-real-host-restart.png"
+    }
+  ],
+  "success": true,
+  "finishedAt": "2026-12-30T12:29:50.673Z",
+  "bootCount": 3,
+  "passed": 71,
+  "failed": 0,
+  "sourceCodeCommit": "d4e832b2f5ca46823c42f0dc1951c65168217f89",
+  "sourceSHA256": {
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/spaces.js": "37fcbdf40c3747c6469030fcdb16eee68bbbbbf65c00d4989445646c859b1b5d",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/store.js": "0f73d221ddfc6e13515e335e45bc6977a331a0970aababfcac854f1c730e60ce",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/routes.js": "c4f5ec4f1943766b6152868687e5aed5e6a2d19cf7a4f1bf355a76ec16038a9f",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/rich-space-apps.js": "0dac5ac26b721d8e9169a517dc5880ac76d084bbc53b7e785a225f4544b26323",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/chat-space-tool.js": "f199c15d04d53c9438996632e72c4cc66dcc29547e2204619d2a200d08a6ad63",
+    "app/lib/ui/spaces/rich_space_api.dart": "1903f18df6f77278241bae35e873f1d545dec25b75d7f11e5cdb63905865ccbd",
+    "app/lib/ui/spaces/rich_space_document.dart": "932a23fddf90ec5bc5dbaf0e7a1e9a578462e1b12e49b5d6d2706a414a107e45",
+    "app/lib/ui/spaces/rich_space_page.dart": "4dbb4b457046896c72de01989569a63c0b26dd3ea5d8fcd1316d3024a29364a6",
+    "app/lib/ui/spaces/rich_space_renderer.dart": "ca17ce7f0232bebdc5a3b84441cdd37a12a1c749342c2f4ad80b60dda393cfa1",
+    "app/lib/ui/spaces/rich_space_isolation.dart": "fbcc21e104394d12d5890b93da628328bf281af4524bdf4698db48044e75ceff",
+    "app/ios/Runner/IslandsChannel.swift": "3f32ab31a74174f5eb4640099e04fddd277aa61623b500bd84f9cdce4c0a70c4",
+    "runtime/tests/zy-rich-spaces-native/run.mjs": "f1a95211b41e79b1f8159c662a228c409eac726fd520f4087a1a87ae6987dc6c",
+    "runtime/tests/zy-rich-spaces-native/webkit.py": "6849b49872ef0f1f1bb0959e94534e87fd832729449fe69ee60118e087c04b11"
+  },
+  "verificationLimits": [
+    "Synthetic model fixture, not a measurement of actual AI creative quality",
+    "WebKitGTK actual rendering of the same generated Dart document; not iOS hardware or iOS/Android native SDK build",
+    "No production traffic, direct external model request or deployment",
+    "Broad Node: 140/141; one pre-existing B30 review-delivery regression independently reproduced on base c88845f8, unrelated to these changes"
+  ]
+}
