@@ -14,6 +14,8 @@ const bridge=resolve(process.env.ZY_BRIDGE_DIR??join(here,'../../bridge/dsh-go-b
 const plugin=resolve(process.env.ZY_BUDGET_PLUGIN??join(here,'../../plugins/zy-research-budget/index.mjs'));
 const rulesOnly=process.env.ZY_PERF_RULES_ONLY==='1';
 const pressureOnly=process.env.ZY_PERF_PRESSURE_ONLY==='1';
+const moderatePressure=pressureOnly&&process.env.ZY_PERF_MODERATE_PRESSURE==='1';
+const slotPressure=process.env.ZY_PERF_SLOT_PRESSURE==='1';
 const idleCancel=process.env.ZY_PERF_IDLE_CANCEL==='1';
 const forgetRace=idleCancel&&process.env.ZY_PERF_FORGET_RACE==='1';
 const forgetPressure=(pressureOnly&&process.env.ZY_PERF_FORGET_WITNESS==='1')||forgetRace;
@@ -30,7 +32,7 @@ const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
 const effortOnly=process.env.ZY_B29_EFFORT_FIXTURE==='1';
 const customEffort=effortOnly&&process.env.ZY_B29_CUSTOM_EFFORT==='1';
 const workerGate=Promise.withResolvers();
-let holdWorkers=ownerDuringWorkers||mixedOnly;
+let holdWorkers=ownerDuringWorkers||mixedOnly||slotPressure;
 const prefix=resolve(process.env.DSH_PREFIX??'');
 assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
 const root=await mkdtemp(join(tmpdir(),'zy-chat-experience-native-')), home=join(root,'home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
@@ -181,7 +183,7 @@ const mock=createServer(async(req,res)=>{
    const chunk=(delta,finish_reason=null)=>res.write('data: '+JSON.stringify({id:'mock_'+randomUUID(),object:'chat.completion.chunk',created:Math.floor(Date.now()/1000),model:body.model,choices:[{index:0,delta,finish_reason}]})+'\n\n');
    rec.firstTextAt=clock();chunk({role:'assistant',content:'你好，合成档位测试完成。'});chunk({},'stop');res.write('data: [DONE]\n\n');rec.endAt=clock();res.end();return;
  }
- emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:(pressureOnly||failureOnly||idleCancel)?Math.ceil(raw.length/3):8,output_tokens:1}}});
+ emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:(pressureOnly||failureOnly||idleCancel||slotPressure)?Math.ceil(raw.length/3):8,output_tokens:1}}});
  if(plan.calls){
   const early=plan.kind==='dispatch'?'我先分别处理这两份报告。':null;
   if(early){emit('content_block_start',{index:0,content_block:{type:'text',text:''}});rec.firstTextAt=clock();emit('content_block_delta',{index:0,delta:{type:'text_delta',text:early}});emit('content_block_stop',{index:0});}
@@ -399,6 +401,28 @@ try{
      await new Promise((resolve,reject)=>{const c=spawn(hook,{shell:true,env,stdio:'inherit'});c.once('error',reject);c.once('exit',code=>code===0?resolve():reject(Error('real Flutter file hook exit '+code)));});
      check('real Flutter Chat reads the same native artifacts after host restart',true);
    }
+ }else if(slotPressure){
+   const dispatcher=await openFollow(await create('dsh-go-companion'));
+   const task=await sendPrompt(dispatcher,'PERF_PARALLEL 请独立整理 alpha 报告；另独立整理 beta 报告。');
+   await waitFor(()=>actualEnd(dispatcher,task.t),'foreground dispatch');
+   await waitFor(()=>requests.filter(r=>r.kind==='worker-result').length===2,'two real native Work provider requests held');
+   const chat=await openFollow(await create('dsh-go-companion'));
+   for(let i=0;i<5;i++){
+     const t=await sendPrompt(chat,'PERF_PAIR_SLOT_PRESSURE_'+i+' '+('合成归档资料，完全保留原始记录。'.repeat(600)));
+     await waitFor(()=>actualEnd(chat,t.t),'foreground under shared-slot pressure');
+     await sleep(100);
+   }
+   check('optional idle summary does not take a shared provider slot while two actual Work requests are live',
+     requests.filter(r=>r.kind==='worker-result').every(r=>r.endAt===undefined)&&
+     !requests.some(r=>r.kind==='compaction'&&r.sessionId===chat.sessionId));
+   holdWorkers=false;workerGate.resolve();
+   await waitFor(async()=>{const list=(await readIndex()).filter(t=>t.chat.sessionId===dispatcher.sessionId);return list.length===2&&list.every(t=>t.review==='delivered')?list:null;},'both original Work receipts delivered',60000);
+   const t=await sendPrompt(chat,'PERF_PAIR_SLOT_RELEASE 帮我回顾上述合成记录。');await waitFor(()=>actualEnd(chat,t.t),'foreground after shared-slot release');
+   await waitFor(()=>requests.some(r=>r.kind==='compaction'&&r.sessionId===chat.sessionId),'idle maintenance uses released capacity');
+   await waitFor(async()=>(await events(chat.sessionId)).some(e=>e.type==='compaction/summary'),'actual durable checkpoint');
+   const raw=await events(chat.sessionId);
+   check('maintenance resumes only with spare capacity and all original prompt records remain',
+     raw.filter(e=>e.type==='user/message'&&e.data?.source?.kind==='user'&&JSON.stringify(e.data).includes('PERF_PAIR_SLOT_PRESSURE_')).length===5);
  }else if(idleCancel){
    const chat=await openFollow(await create('dsh-go-companion'));
    let slow;
@@ -453,7 +477,7 @@ try{
    await waitFor(()=>actualEnd(permanentChat,taskReq.t),'permanent original dispatch');
    const tasksBefore=await waitFor(async()=>{const r=(await readIndex()).filter(t=>t.chat.sessionId===permanentChat.sessionId);return r.length===2&&r.every(t=>t.review==='delivered')?r:null;},'durable two original tasks delivered',60000);
    const baselineTaskIds=tasksBefore.map(t=>t.taskId).sort();
-   const longText=(i)=>'SYNTH_PRESSURE_NOTE_'+i+' PERF_PAIR_PRESSURE_'+i+' 以下为合成归档记录：\n'+Array.from({length:450},(_,j)=>'归档样本'+i+'-'+j+'：设备测试记录，任务分配，实际观测，核对结果，历史资料完整保留。').join('\n');
+   const longText=(i)=>'SYNTH_PRESSURE_NOTE_'+i+' PERF_PAIR_PRESSURE_'+i+' 以下为合成归档记录：\n'+Array.from({length:moderatePressure?130:450},(_,j)=>'归档样本'+i+'-'+j+'：设备测试记录，任务分配，实际观测，核对结果，历史资料完整保留。').join('\n');
    for(const [kind,obs] of pair){
      const short=await sendPrompt(obs,'PERF_PAIR_PRESSURE_SHORT 简单问候。');await waitFor(()=>actualEnd(obs,short.t),'short turn');
      for(let i=0;i<8;i++){

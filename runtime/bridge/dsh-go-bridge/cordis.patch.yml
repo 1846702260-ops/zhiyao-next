@@ -80,8 +80,8 @@
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
-                  softThresholdTokens: 65536
-                  softRetainTokens: 24576
+                  softThresholdTokens: 32768
+                  softRetainTokens: 16384
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner

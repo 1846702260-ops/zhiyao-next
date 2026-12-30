@@ -27,7 +27,7 @@
  		headroomTokens: override?.headroomTokens ?? config.headroomTokens,
  		...resolveRetention(override ?? {}, inheritedRetention),
  		summarizationProvider: override?.summarizationProvider ?? config.summarizationProvider,
-@@ -160,14 +166,21 @@
+@@ -160,14 +166,24 @@
  	if (messageBudgetTokens <= 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens of its ${contextWindow}-token context window, leaving no message budget; configure the adapter model's contextWindow above the effective request maxTokens`);
  	const pressureBudgetTokens = messageBudgetTokens - policy.headroomTokens;
  	if (pressureBudgetTokens <= 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens and ${policy.headroomTokens} headroom tokens of its ${contextWindow}-token context window, leaving no pressure budget; reduce the effective request maxTokens or compaction headroomTokens, or configure a larger adapter model contextWindow`);
@@ -37,7 +37,10 @@
 +	// compaction transaction decides whether a safe range can be summarized.
 +	// Never reduce a model's actual capacity or discard original history.
 +	const hardThreshold = Math.floor(Math.min(contextWindow * policy.thresholdRatio, pressureBudgetTokens));
-+	const thresholdTokens = Math.min(hardThreshold, policy.softThresholdTokens ?? Infinity);
++	// Soft budget follows genuine route capacity, capped for interactive latency.
++	// The ordinary hard threshold remains entirely independent.
++	const thresholdTokens = Math.min(hardThreshold, policy.softThresholdTokens === void 0
++		? Infinity : Math.min(policy.softThresholdTokens, Math.max(8192,Math.floor(messageBudgetTokens * .18))));
 +	const nativeRetainTokens = policy.retainTokens === void 0 ? Math.floor(messageBudgetTokens * policy.retainRatio) : policy.retainTokens;
 +	const retainTokens = policy.softThresholdTokens === void 0 ? nativeRetainTokens :
 +		Math.max(0, Math.min(nativeRetainTokens, policy.softRetainTokens ?? Infinity, Math.floor(thresholdTokens * .6)));
@@ -51,7 +54,7 @@
  		retainTokens,
  		summarizationProvider: policy.summarizationProvider,
  		summarizationModel: policy.summarizationModel,
-@@ -217,6 +230,8 @@
+@@ -217,6 +233,8 @@
  	const compactionRetries = config.compactionRetries;
  	const maxOverflowRetries = config.maxOverflowRetries;
  	if (thresholdRatio !== void 0) assertRatio(`${name}.thresholdRatio`, thresholdRatio);
@@ -60,7 +63,7 @@
  	if (headroomTokens !== void 0) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens);
  	if (retainRatio !== void 0) assertRatio(`${name}.retainRatio`, retainRatio);
  	if (retainTokens !== void 0) assertNonNegativeInteger(`${name}.retainTokens`, retainTokens);
-@@ -276,7 +291,8 @@
+@@ -276,7 +294,8 @@
  	"",
  	"Include:",
  	"- Current progress and key decisions made",
@@ -70,7 +73,7 @@
  	"- What remains to be done (clear next steps)",
  	"- Any critical data, examples, or references needed to continue",
  	"",
-@@ -484,6 +500,7 @@
+@@ -484,6 +503,7 @@
  		const summarized = await summarizeCompaction(dependencies, prepareCompaction(dependencies, session, selection), agent, compactionId, options.sourceCommandId, assertStable, signal);
  		if (options.owner === null) signal?.throwIfAborted();
  		assertStable(dependencies, session, summarized);
@@ -78,7 +81,7 @@
  		stage = "commit";
  		const pending = commitCompactionBody(session, startEvent, summarized);
  		closing = true;
-@@ -576,13 +593,15 @@
+@@ -576,13 +596,15 @@
  	const measurement = dependencies.meter.measure(session);
  	const selectedNodes = measurement.nodes.slice(selection.startIdx, selection.endIdx + 1);
  	if (selectedNodes.length !== selection.shadowedSeqs.length || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) throw new SurfaceChangedError("compaction: selected surface changed before summarization began");
@@ -95,7 +98,7 @@
  	};
  }
  /** Run the summarizer and frame its replacement checkpoint. */
-@@ -699,11 +718,48 @@
+@@ -699,11 +721,48 @@
  * @param shadowedSeqs - the surface-node seqs, in order, being compacted.
  * @returns the replayed conversation prefix to condense.
  */
@@ -146,7 +149,7 @@
  	return {
  		...header?.tools === void 0 ? {} : { tools: header.tools },
  		messages: system === null ? regionMessages : [system, ...regionMessages]
-@@ -813,6 +869,8 @@
+@@ -813,6 +872,8 @@
  	provider: z.string().required(),
  	model: z.string().required(),
  	thresholdRatio: thresholdRatioSchema,
@@ -155,7 +158,7 @@
  	headroomTokens: headroomTokensSchema,
  	retainRatio: retainRatioSchema,
  	retainTokens: retainTokensSchema,
-@@ -839,6 +897,8 @@
+@@ -839,6 +900,8 @@
  	];
  	static Config = z.object({
  		thresholdRatio: thresholdRatioSchema,
@@ -164,7 +167,7 @@
  		headroomTokens: headroomTokensSchema,
  		retainRatio: retainRatioSchema,
  		retainTokens: retainTokensSchema,
-@@ -855,6 +915,10 @@
+@@ -855,6 +918,10 @@
  	warnedPressureConfigTargets = /* @__PURE__ */ new Set();
  	overflowRetries = /* @__PURE__ */ new WeakMap();
  	overflowAgents = /* @__PURE__ */ new WeakMap();
@@ -175,7 +178,7 @@
  	/** Registered at construction; `summarize()` awaits it, so no read precedes readiness. */
  	answeredRoute;
  	constructor(ctx, config = {}) {
-@@ -906,8 +970,21 @@
+@@ -906,8 +973,21 @@
  			return next();
  		});
  		ctx.on("agent/status", ({ agent, status }) => {
@@ -198,7 +201,7 @@
  		ctx.on("session/event", (session, event) => {
  			if (event.type !== "assistant/message") return;
  			const agent = this.overflowAgents.get(session);
-@@ -941,6 +1018,48 @@
+@@ -941,6 +1021,60 @@
  			return { kind: "retry" };
  		});
  	}
@@ -208,6 +211,11 @@
 +    const session=agent.session;
 +    if(routedTarget(session)?.provider!==request.provider||
 +      routedTarget(session)?.model!==request.model)return;
++    // A shared provider may have as few as two slots. Preserve the spare for
++    // the next owner request when any sibling is already running. This only
++    // skips optional maintenance; never throttle or cancel real Work.
++    if(this.ctx.agents?.list().some(other=>other!==agent&&other.status==="running"&&
++      routedTarget(other.session)?.provider===request.provider))return;
 +    const controller=new AbortController();
 +    this.idleSoftAbort.set(agent,controller);
 +    let job;
@@ -218,8 +226,15 @@
 +        const meter=this.ctx.tokenMeter;
 +        const measurement=meter.measure(session);
 +        if(measurement.totalTokens<request.threshold)return;
-+        const range=selectCompactableRange(session,measurement,request.retain);
++        // Reprice the completed foreground turn, including its final provider
++        // usage. Static prompt/tools alone must not trigger repeated summaries.
++        const density=Math.max(1,measurement.totalTokens/Math.max(1,measurement.surfaceTokens));
++        const retain=Math.max(4096,Math.floor(request.retain/density));
++        const range=selectCompactableRange(session,measurement,retain);
 +        if(!range)return;
++        const start=measurement.nodes.findIndex(n=>n.seq===range.start);
++        const end=measurement.nodes.findIndex(n=>n.seq===range.end);
++        if(start<0||end<start||measurement.nodes.slice(start,end+1).reduce((sum,n)=>sum+n.tokens,0)<4096)return;
 +        const deps=this.regionDependencies();
 +        const summarize=deps.summarize;
 +        // Some transports cannot interrupt an in-flight request. Release the
@@ -247,7 +262,7 @@
  	/**
  	* Summarize the replayed conversation region through a direct one-shot
  	* `ctx.llm.stream()` call whose prefix reuses the conversation's own system
-@@ -996,7 +1115,9 @@
+@@ -996,7 +1130,17 @@
  		assertNoActiveCompaction(agent.session, "automatic pressure compaction");
  		const targetKey = `${target.provider}/${target.model}`;
  		if (info.context === void 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: no context capacity for ${targetKey}; configure contextWindow on that adapter model`);
@@ -255,10 +270,18 @@
 +		// Model switches must respect actual capacity, not the Chat soft target.
 +		const hardPolicy = requireBelowThreshold ? { ...policy, softThresholdTokens: void 0, softRetainTokens: void 0 } : policy;
 +		const spec = resolveCompactSpec(hardPolicy, info.context.contextWindow, reservedCompletionTokens(header, info.defaultMaxTokens));
++		// Remember the actual route budget even below pressure, so a long final
++		// response can qualify after completion without needing another user turn.
++		if(!requireBelowThreshold && spec.thresholdTokens<spec.hardThreshold &&
++			agent.session.header?.agentPreset==="dsh-go-companion" && typeof agent.runMaintenance==="function" &&
++			Date.now()>=(this.softFailureUntil.get(agent)??0)){
++			this.deferredSoft.set(agent,{provider:target.provider,model:target.model,
++				threshold:spec.thresholdTokens,retain:spec.retainTokens});
++		}
  		if (measurement.totalTokens < spec.thresholdTokens) return null;
  		if (prune !== void 0) {
  			prune.pruneSession(agent.session);
-@@ -1004,15 +1125,38 @@
+@@ -1004,15 +1148,39 @@
  		}
  		if (measurement.totalTokens < spec.thresholdTokens) return null;
  		let result = null;
@@ -280,10 +303,11 @@
 +      // extra model route, proactive timer, retry loop, or increased authority.
 +      if(Date.now()>=(this.softFailureUntil.get(agent)??0))this.deferredSoft.set(agent,{
 +        provider:target.provider,model:target.model,
-+        threshold:spec.thresholdTokens,retain:retainedTail
++        threshold:spec.thresholdTokens,retain:spec.retainTokens
 +      });
 +      return null;
 +    }
++		if(!softOnly)this.deferredSoft.delete(agent);
 +		for (let attempt = 0; attempt <= (softOnly ? 0 : spec.compactionRetries); attempt += 1) {
 +			const range = selectCompactableRange(agent.session, measurement, retainedTail);
  			if (range === null) {
@@ -300,7 +324,7 @@
  		}
  		throw new Error(`compaction still above threshold after ${spec.compactionRetries + 1} compaction attempts (${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`);
  	}
-@@ -1070,6 +1214,13 @@
+@@ -1070,6 +1238,13 @@
  	regionDependencies() {
  		return {
  			meter: this.ctx.tokenMeter,

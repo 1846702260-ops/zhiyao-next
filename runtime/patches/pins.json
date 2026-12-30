@@ -195,7 +195,7 @@
     "companion/zy-chat-soft-pressure.diff": {
       "0.3.0-rc.4": {
         "node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js": {
-          "after": "1707015ff87a07d6bfe64662515a6892c890a574a5e9cebf491cab080b39bf95",
+          "after": "bc40505c4517a0d59e437dfb870775b83a26ef0301997b078e1016754f4c1847",
           "before": "0143e78d128405e72a978dce4fa43a48915829e06c73161d48e14ce1fa070b3a"
         }
       }
