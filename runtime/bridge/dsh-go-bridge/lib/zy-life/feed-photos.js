@@ -175,8 +175,15 @@ async function readContainer(dir,name) {
     try {
       const st=await file.stat();
       if(!currentFile(st)||st.size>maxContainer||st.size<6)return null;
-      const data=await file.readFile();
-      if(data.length!==st.size||digest(data)!==namePattern.exec(name)[3]||!await cacheDir(dir))return null;
+      const data=Buffer.alloc(st.size);
+      let read=0;
+      while(read<data.length){
+        const {bytesRead}=await file.read(data,read,data.length-read,read);
+        if(!bytesRead)return null;
+        read+=bytesRead;
+      }
+      const after=await file.stat();
+      if(after.size!==st.size||after.mtimeMs!==st.mtimeMs||digest(data)!==namePattern.exec(name)[3]||!await cacheDir(dir))return null;
       let offset=0,source;
       if(name.endsWith('-r')) {
         offset=data.subarray(0,512).indexOf(10)+1;

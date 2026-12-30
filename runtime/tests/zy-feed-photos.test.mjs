@@ -126,3 +126,20 @@ test('literal public content IDs do not grant credentials, query, private host o
     'https://example.org/photo.jpg#x','https://user:pass@example.org/photo.jpg','https://127.0.0.1/p.jpg',
     'https://localhost/p.jpg','https://example.local/p.jpg','https://example.org/p%252Fsecret.jpg'])assert.equal(safePhotoUrl(u),false,u);
 });
+
+test('next-day cached images stay available, 14-day expiry removes only cache',async t=>{
+  const {utimes}=await import('node:fs/promises');
+  const path=join(await home(t),'state.json'),item={id:'day-1',eventVersion:1,source:{url:base}};
+  let physical=0;
+  await cachePhotos(path,[{item,plan:{urls:['https://example.org/a.jpg'],request:()=>{physical++;return photo();}}}],new AbortController().signal);
+  await attachPhotos(path,[item]);
+  const [name]=await readdir(path+'.photos'),file=join(path+'.photos',name),id=item.photos[0];
+  const yesterday=new Date(Date.now()-86400000);
+  await utimes(file,yesterday,yesterday);
+  assert.equal(Buffer.from(await readPhoto(path,item,id,true),'base64').equals(jpg),true);
+  const expired=new Date(Date.now()-15*86400000);await utimes(file,expired,expired);
+  assert.equal(await readPhoto(path,item,id,true),null);
+  await attachPhotos(path,[item]);assert.equal(item.photos,undefined);
+  await trimPhotos(path+'.photos');assert.deepEqual(await readdir(path+'.photos'),[]);
+  assert.equal(physical,1);
+});
