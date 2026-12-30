@@ -137,7 +137,7 @@ function publicSpace(s,doc,now=Date.now){
   // The native prompt hash, internal grant identity, and request journal are not
   // exposed to components or model text; only a user's exact scoped surface.
   const {creationFingerprint,refresh,...p}=s;
-  const {promptHash,chatSessionId,lastOccurrenceRef,...refreshView}=refresh??defaultRefresh();
+  const {promptHash,chatSessionId,lastOccurrenceRef,lastAttemptRef,...refreshView}=refresh??defaultRefresh();
   const activeWorkGrants=doc.spaceWorkGrants.filter(g=>g.spaceId===s.id&&!g.consumed&&!g.revoked&&g.expiresAt>now()&&g.baseRevision===s.revision).length;
   return clone({...p,links:projectLinks(p.links,doc),refresh:refreshView,activeWorkGrants});
 }
@@ -347,7 +347,7 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
               issue('schedule-conflict',409,'该原生日程已绑定另一个空间。');
             if(s.refresh.mode!=='scheduled'||s.refresh.scheduleId!==schedule.scheduleId||
               s.refresh.promptHash!==schedule.promptHash||s.refresh.chatSessionId!==schedule.chatSessionId)
-              s.refresh={mode:'scheduled',status:'configured',scheduleId:schedule.scheduleId,chatSessionId:schedule.chatSessionId,promptHash:schedule.promptHash,lastRunAt:null,lastResult:null,nextRunAt:schedule.nextRunAt??null};
+              s.refresh={mode:'scheduled',status:'configured',scheduleId:schedule.scheduleId,chatSessionId:schedule.chatSessionId,promptHash:schedule.promptHash,lastRunAt:null,lastResult:null,lastSuccessAt:null,lastAttemptAt:null,lastError:null,nextRunAt:schedule.nextRunAt??null};
           } else if(input.refresh?.mode==='off'){s.refresh=defaultRefresh();s.permissions.refreshEnabled=false;}
           if(!s.permissions.refreshEnabled&&s.refresh.mode==='scheduled')s.refresh={...s.refresh,status:'paused'};
           else if(s.permissions.refreshEnabled&&s.refresh.mode==='scheduled'&&s.refresh.status==='paused')s.refresh={...s.refresh,status:'configured'};
@@ -361,7 +361,8 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
         grant.consumed=true;grant.consumedAt=iso(now);
       }
       if(scope.actor==='refresh'){
-        s.refresh={...s.refresh,status:'updated',lastRunAt:iso(now),lastResult:'committed',lastOccurrenceRef:scope.occurrenceRef,lastOccurrenceAt:scope.occurrenceAt};
+        s.refresh={...s.refresh,status:'updated',lastRunAt:iso(now),lastSuccessAt:iso(now),lastAttemptAt:iso(now),lastResult:'committed',lastError:null,
+          lastOccurrenceRef:scope.occurrenceRef,lastOccurrenceAt:scope.occurrenceAt,lastAttemptRef:scope.occurrenceRef,lastAttemptOccurrenceAt:scope.occurrenceAt,nextRunAt:null};
       }
       if(oldView!==digest(viewShape(s)))s.viewVersion++;
       if(oldData!==digest(dataShape(s))||oldLinks!==digest(s.links??[]))s.dataRevision++;
@@ -421,6 +422,27 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
     return {spaceId:g.spaceId,grantId:g.grantId,expectedRevision:g.baseRevision,chatSessionId:g.chatSessionId,
       taskId:g.taskId,workSessionId:g.workSessionId,promptRequestId:g.promptRequestId,consumed:g.consumed};
   }
+  // Persist a failure only for a real currently authorized native occurrence
+  // that attempted a typed operation but did not commit. Never accept a model
+  // assertion of failure, an arbitrary error string, or a stale/revoked scope.
+  async function recordRefreshFailure(scope,errorCode){
+    if(scope?.actor!=='refresh'||!['zy/space-invalid','zy/space-not-found','zy/space-capacity','zy/space-forbidden'].includes(errorCode))
+      return {recorded:false};
+    authorization(scope);await checkOwner();
+    return store.mutate(doc0=>{
+      const doc=state(doc0);const s=find(doc,scope.spaceId);
+      if(s.revision!==scope.expectedRevision||s.refresh.lastAttemptRef===scope.occurrenceRef)return {recorded:false};
+      try{checkScope({action:'update',expectedRevision:scope.expectedRevision},s,doc,scope,now);}catch{return {recorded:false};}
+      const stamp=iso(now);
+      s.refresh={...s.refresh,status:'failed',lastResult:'failed',lastError:errorCode,lastAttemptAt:stamp,lastRunAt:stamp,
+        lastAttemptRef:scope.occurrenceRef,lastAttemptOccurrenceAt:scope.occurrenceAt,nextRunAt:null};
+      s.revision++;s.updatedAt=stamp;doc.spaceRevision++;
+      s.lastUpdate={actor:'refresh',action:'failed-attempt',at:stamp,scheduleId:scope.scheduleId,occurrenceAt:scope.occurrenceAt};
+      expireGrants(doc,s,'space-revision-changed');
+      authorization(scope);
+      return {recorded:true,space:publicSpace(s,doc,now)};
+    },{protectOwner:true,commitIf:result=>result.recorded===true});
+  }
   // Resolve exact bound schedule from trusted native receipt. Not an HTTP API.
   async function resolveRefresh({scheduleId,chatSessionId,promptHash}={}){
     const doc=await read();
@@ -429,5 +451,5 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
       s.refresh.scheduleId===scheduleId&&s.refresh.chatSessionId===chatSessionId&&s.refresh.promptHash===promptHash);
     return matches.length===1?{spaceId:matches[0].id,expectedRevision:matches[0].revision,lastOccurrenceRef:matches[0].refresh.lastOccurrenceRef??null,lastRunAt:matches[0].refresh.lastRunAt??null,lastResult:matches[0].refresh.lastResult??null}:null;
   }
-  return {owner,list,get,versions,execute,linkWork,resolveWorkGrant,resolveRefresh};
+  return {owner,list,get,versions,execute,linkWork,resolveWorkGrant,resolveRefresh,recordRefreshFailure};
 }

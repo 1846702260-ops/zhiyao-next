@@ -210,3 +210,21 @@ test('links are live same-owner native references, not duplicate feed data',asyn
   await store.mutate(d=>{d.feedItems[0].title='动态已更正';d.ideas=[];});
   const b=await svc.get(a.id);assert.equal(b.revision,a.revision);assert.equal(b.links[0].title,'动态已更正');assert.equal(b.links[1].resolved,false);
 });
+
+test('only real scoped refresh failure recorded; preserves data and last success, explicit same-occurrence retry',async t=>{
+  const {svc,bindSchedule}=await fixture(t);
+  const a=(await svc.execute(create(),owner)).space;bindSchedule(a);
+  const b=(await svc.execute(config(a,{refreshEnabled:true},'request-fail-schedule',{mode:'scheduled',scheduleId}),owner)).space;
+  const scope={actor:'refresh',valid:()=>true,spaceId:b.id,expectedRevision:b.revision,scheduleId,chatSessionId,promptHash,occurrenceRef:'e'.repeat(64),occurrenceAt:'2026-12-30T00:09:00.000Z'};
+  await assert.rejects(()=>svc.execute(toggle(b,true,'request-fail-real'),{...scope,promptHash:'a'.repeat(64)}),code('forbidden'));
+  assert.equal((await svc.recordRefreshFailure({...scope,promptHash:'a'.repeat(64)},'zy/space-forbidden')).recorded,false);
+  const invalid={...toggle(b,true,'request-fail-real'),itemId:'missing'};
+  await assert.rejects(()=>svc.execute(invalid,scope),code('not-found'));
+  const failResult=await svc.recordRefreshFailure(scope,'zy/space-not-found');
+  assert.equal(failResult.recorded,true);
+  const c=failResult.space;
+  assert.equal(c.refresh.status,'failed');assert.equal(c.refresh.lastError,'zy/space-not-found');assert.equal(c.dataRevision,b.dataRevision);assert.deepEqual(c.blocks,b.blocks);
+  assert.equal((await svc.recordRefreshFailure({...scope,expectedRevision:c.revision},'zy/space-not-found')).recorded,false);
+  const d=(await svc.execute(toggle(c,true,'request-retry-real'),{...scope,expectedRevision:c.revision})).space;
+  assert.equal(d.refresh.status,'updated');assert.equal(d.refresh.lastError,null);assert.ok(d.refresh.lastSuccessAt);assert.equal(d.dataRevision,c.dataRevision+1);
+});
