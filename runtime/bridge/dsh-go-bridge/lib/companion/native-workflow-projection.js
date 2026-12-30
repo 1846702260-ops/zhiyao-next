@@ -14,7 +14,7 @@ const str=(x,n=120)=>typeof x==='string'?x.replace(/[\u0000-\u001f\u007f]/g,' ')
 const label=(x,fallback='原生后台子任务')=>{const s=str(x);return !s||/(?:Bearer\s|sk-[a-z0-9_-]+|(?:密码|密钥|令牌|secret|password|api[_ -]?key)\s*[:：=])/iu.test(s)?fallback:s;};
 const empty=()=>({rows:[],runs:[],coverage:'unknown'});
 const nativeOwner=d=>d?.role==='user'&&d.source?.kind==='user'&&isId(d.id)&&typeof d.source.rpcId==='string'&&!!d.source.rpcId&&(!d.source.principal||d.source.principal.kind==='owner');
-const terminalJob=x=>typeof x==='string'&&/^(?:completed|failed|stopped|cancelled|interrupted|error|aborted)$/u.test(x);
+const terminalJob=x=>typeof x==='string'&&/^(?:completed|failed|stopped|killed|cancelled|interrupted|error|aborted)$/u.test(x);
 const ownerId=d=>typeof d.source?.principal?.id==='string'&&isId(d.source.principal.id)?d.source.principal.id:'owner';
 const asMs=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:typeof v==='string'&&Number.isFinite(Date.parse(v))?Date.parse(v):null;
 function stateSchema(value){
@@ -32,11 +32,26 @@ function viewSchema(value){
 }
 export function initWorkflowProjection(header,inheritedEventCount=0){
  return {v:1,sessionId:header.id,eligible:header.isSeeded!==true&&!header.parentSession&&inheritedEventCount===0,
-  preset:header.agentPreset??null,turn:null,owner:null,calls:[],candidate:null,runs:[],truncated:false};
+  preset:header.agentPreset??null,turn:null,owner:null,calls:[],candidate:null,runs:[],truncated:false,
+  childProof:header.origin==='subagent'&&header.agentPreset===CHAT&&isId(header.parentSession)&&inheritedEventCount===0?{parentId:header.parentSession,turn:null,startSeq:null,relaySeq:null,endSeq:null,reason:null}:null};
 }
 export function applyWorkflowProjection(state,event){
  const d=event.data??{},seq=event.seq;
- if(!state.eligible||!Number.isSafeInteger(seq))return state;
+ if(!Number.isSafeInteger(seq))return state;
+ // A workflow child uses its original first delegated native turn only.
+ // Native projection retains the exact proof across cold history windows and
+ // any later manual messages; no last-turn guess can green an earlier job.
+ if(state.childProof){
+  const p=state.childProof;
+  if(p.startSeq===null&&event.type==='turn/start'&&Number.isSafeInteger(d.turn))
+   return {...state,childProof:{...p,turn:d.turn,startSeq:seq}};
+  if(p.startSeq!==null&&p.endSeq===null&&p.relaySeq===null&&event.type==='user/message'&&d.source?.kind==='agent-message'&&d.source.senderSessionId===p.parentId)
+   return {...state,childProof:{...p,relaySeq:seq}};
+  if(p.startSeq!==null&&p.endSeq===null&&event.type==='turn/end'&&p.turn===d.turn)
+   return {...state,childProof:{...p,endSeq:seq,reason:str(d.reason?.kind,40)||'unknown'}};
+  return state;
+ }
+ if(!state.eligible)return state;
  if(event.type==='agent-preset/selected')return {...state,preset:d.agentPreset??null};
  // Registered workflows continue receiving lifecycle facts after the owner
  // turn ends. A later manual/Chat turn is not additional workflow authority.
@@ -87,9 +102,9 @@ export function applyWorkflowProjection(state,event){
  if(next===r)return state;
  const runs=state.runs.slice();runs[i]=next;return {...state,runs,truncated};
 }
-export const workflowProjectionDefinition={key:KEY,stateVersion:1,stateSchema:{parse:stateSchema},
+export const workflowProjectionDefinition={key:KEY,stateVersion:2,stateSchema:{parse:stateSchema},
  init:initWorkflowProjection,apply:applyWorkflowProjection,wire:{summary:false,viewSchema:{parse:viewSchema},
- view:s=>({v:1,sessionId:s.sessionId,truncated:s.truncated,runs:s.runs})}};
+ view:s=>({v:1,sessionId:s.sessionId,truncated:s.truncated,runs:s.runs,childProof:s.childProof??null})}};
 export function mountNativeWorkflowProjection(ctx){
  ctx.inject(['sessionProjections'],scope=>{
   let handle,closed=false;
@@ -114,23 +129,23 @@ async function childHeader(ctx,id,signal){
 const nativeChildCache=new Map();
 async function childState(ctx,parent,r,c,workflowState,signal){
  const header=await childHeader(ctx,c.childId,signal);
- if(header?.parentSession!==parent||header.origin!=='subagent'||!isId(header.id))return null;
+ if(header?.parentSession!==parent||header.origin!=='subagent'||header.agentPreset!==CHAT||!isId(header.id))return null;
  const controller=ctx.get('sessionController');let state=null,events=[];
  let status='failed',outcome='unavailable',detail='原生子任务状态未核实；不要重复提交。',end=null;
  try{
   state=await controller.state({sessionId:c.childId},signal);
   const key=parent+'\0'+c.childId+'\0'+String(state?.cursor);
-  const cached=nativeChildCache.get(key);
-  if(cached&&c.endSeq!==undefined)events=cached;
-  else if(c.endSeq!==undefined||state?.running!==true){
-   const page=await controller.events({address:{kind:'session',sessionId:c.childId},maxMessages:60},signal);
-   events=(page?.records??[]).map(x=>x.event).filter(Boolean);
-   if(c.endSeq!==undefined&&Number.isSafeInteger(state?.cursor)){
+  let proof=nativeChildCache.get(key);
+  if(!proof&&(c.endSeq!==undefined||state?.running!==true)){
+   const p=await controller.projections({sessionId:c.childId},signal);
+   proof=p?.kind==='sequenced'?p.values?.[KEY]?.childProof:null;
+   if(proof?.parentId===parent&&Number.isSafeInteger(proof.startSeq)&&Number.isSafeInteger(proof.relaySeq)&&
+      Number.isSafeInteger(proof.endSeq)&&proof.startSeq<proof.relaySeq&&proof.relaySeq<proof.endSeq&&Number.isSafeInteger(proof.turn)){
     if(nativeChildCache.size>=128)nativeChildCache.delete(nativeChildCache.keys().next().value);
-    nativeChildCache.set(key,events.filter(e=>e.type==='turn/end'));
-   }
+    nativeChildCache.set(key,proof);
+   }else proof=null;
   }
-  end=events.findLast(e=>e.type==='turn/end')??null;
+  if(proof)end={seq:proof.endSeq,data:{turn:proof.turn,reason:{kind:proof.reason}}};
   if(c.outcome==='completed'&&end?.data?.reason?.kind==='completed'){
    status='completed';outcome='native_workflow_child_completed_unverified';detail='原生子任务已结束；此状态不代表已单独核验成果或父任务最终交付。';
   }else if(c.endSeq!==undefined&&c.outcome!=='completed'){
@@ -148,8 +163,8 @@ async function childState(ctx,parent,r,c,workflowState,signal){
   chat:{sessionId:parent},work:{sessionId:c.childId,created:true,link:'dsh-work://session/'+c.childId},
   title:c.label,goal:c.label,status,outcome,detail,createdAtMs,createdAt:new Date(createdAtMs).toISOString(),
   updatedAt:new Date(r.finishedAtMs??createdAtMs).toISOString(),pendingInput:status==='waiting_approval'?['native-approval']:[],
-  native:{active:state?.active??null,running:typeof state?.running==='boolean'?state.running:null,turn:end?.data?.turn??null,endSeq:end?.seq??null},
-  ...(outcome.includes('stopped')||outcome.includes('cancelled')?{controlState:'stopped'}:{})};
+  native:{active:state?.active??null,running:c.endSeq!==undefined?false:typeof state?.running==='boolean'?state.running:null,turn:end?.data?.turn??null,endSeq:end?.seq??null},
+  ...(outcome.includes('stopped')||outcome.includes('killed')||outcome.includes('cancelled')?{controlState:'stopped'}:{})};
 }
 export async function readNativeWorkflowTasks(ctx,parent,{limit=20,taskId,signal=AbortSignal.timeout(5000),owner}={}){
  if(!isId(parent))return empty();

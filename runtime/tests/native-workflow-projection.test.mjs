@@ -36,12 +36,20 @@ test('duplicate child and uncorrelated terminal records never add or green a chi
 });
 test('native projection reads exact real parent/header and terminal conjunction; missing end stays unknown, never fake receipt or deliverables',async()=>{
  const s=fold([ev(1,'turn/start',{turn:1}),owner,call,start,job,childStart,childEnd,finished]);
- const controller={projections:async()=>({kind:'sequenced',values:{dshGoOwnerNativeWorkflows:{v:1,sessionId:parent,truncated:false,runs:s.runs}}}),
+ const controller={projections:async({sessionId})=>({kind:'sequenced',values:{dshGoOwnerNativeWorkflows:sessionId===parent?{v:1,sessionId:parent,truncated:false,runs:s.runs}:{childProof:missing?null:{parentId:parent,startSeq:0,relaySeq:1,endSeq:4,turn:1,reason:'completed'}}}}),
   state:async()=>({cursor:5,active:false,running:false,pendingInput:[]}),events:async()=>({records:[{event:{type:'turn/end',seq:4,data:{turn:1,reason:{kind:'completed'}}}}]})};
  let wrong=false,missing=false;
- const ctx={get:(k)=>k==='sessionController'?controller:k==='sessionPersistence'?{stat:async(id)=>({header:id===parent?{id,parentSession:undefined,agentPreset:'dsh-go-companion'}:{id,parentSession:wrong?'different':parent,origin:'subagent',createdAt:1000}})}:null};
+ const ctx={get:(k)=>k==='sessionController'?controller:k==='sessionPersistence'?{stat:async(id)=>({header:id===parent?{id,parentSession:undefined,agentPreset:'dsh-go-companion'}:{id,parentSession:wrong?'different':parent,origin:'subagent',agentPreset:'dsh-go-companion',createdAt:1000}})}:null};
  const t=(await readNativeWorkflowTasks(ctx,parent)).rows[0];assert.equal(t.taskId,nativeWorkflowTaskId(parent,child));assert.equal(t.status,'completed');assert.equal(t.outcome,'native_workflow_child_completed_unverified');assert.equal(t.work.sessionId,child);assert.equal(t.originChatMessageId,'owner-message');assert(!('receipt'in t)&&!('deliverables'in t));
  wrong=true;assert.equal((await readNativeWorkflowTasks(ctx,parent)).rows.length,0);wrong=false;
- controller.state=async()=>({cursor:6,active:false,running:false});controller.events=async()=>({records:[]});
+ missing=true;controller.state=async()=>({cursor:6,active:false,running:false});controller.events=async()=>({records:[]});
  const u=(await readNativeWorkflowTasks(ctx,parent)).rows[0];assert.equal(u.status,'failed');assert.equal(u.outcome,'unavailable');
+});
+
+test('child proof pins original native parent relay and first turn end despite subsequent independent turn',()=>{
+ const events=[ev(1,'turn/start',{turn:1}),ev(2,'user/message',{source:{kind:'agent-message',senderSessionId:parent}}),ev(4,'turn/end',{turn:1,reason:{kind:'error'}}),ev(5,'turn/start',{turn:2}),ev(6,'user/message',{source:{kind:'user',rpcId:'later'}}),ev(7,'turn/end',{turn:2,reason:{kind:'completed'}})];
+ const p=fold(events,{id:child,origin:'subagent',agentPreset:'dsh-go-companion',parentSession:parent}).childProof;
+ assert.deepEqual(p,{parentId:parent,turn:1,startSeq:1,relaySeq:2,endSeq:4,reason:'error'});
+ const wrong=fold([{...events[0]}, {...events[1],data:{source:{kind:'agent-message',senderSessionId:'wrong'}}},...events.slice(2)],{id:child,origin:'subagent',agentPreset:'dsh-go-companion',parentSession:parent}).childProof;
+ assert.equal(wrong.relaySeq,null);assert.equal(wrong.reason,'error');
 });
