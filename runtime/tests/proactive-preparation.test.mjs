@@ -44,7 +44,7 @@ async function setup(t,{active=true,reportModel=false}={}){
      async events({address}){const e=events.get(address.sessionId)??[];return {records:e.map(event=>({event})),cursor:e.at(-1)?.seq??0,hasMore:false};}
    }
  };
- const open=()=>{const r=createMuseTaskRoutes({get:n=>service[n]},{filePath});r.setPreparationAuthority(async(p,phase)=>{calls.authority.push(phase);assert.deepEqual(p,prep);return authorized;});return r;};
+ const open=()=>{const r=createMuseTaskRoutes({get:n=>service[n]},{filePath,send:(res,status,body)=>Object.assign(res,{status,body})});r.setPreparationAuthority(async(p,phase)=>{calls.authority.push(phase);assert.deepEqual(p,prep);return authorized;});return r;};
  let routes=open();
  const dispatch=patch=>routes.standardWork({...input,...patch},async(id,opts)=>{calls.reserve.push({id,opts});return true;},signal());
  const finish=async row=>{
@@ -210,4 +210,37 @@ for(const change of ['deleted','modified'])test('queued prepared notice is reval
  assert.equal(latest.executionEvidence.facts[0].readback.status,'matches-write');
  h.restart();const resumed=await h.routes.preparationReportGate(h.owner,enter);
  assert.match(resumed.messages[1].content[0].text,/unverified/);assert.equal(h.calls.create.length,1);
+});
+
+test('prepared result GET is live owner/source/Work-bound, distinct from native present and fail-closed when bytes change',async t=>{
+ const h=await setup(t,{reportModel:true});const out=JSON.parse(await h.dispatch({})),row=await h.routes.index.byId(out.taskId),p=join(row.cwd,'solution.txt');
+ await h.finish(row);await h.routes.onEnd(row.work.sessionId);
+ const original=await readFile(p),sha256=createHash('sha256').update(original).digest('hex');
+ // Preserve original natural report anchor without manufacturing a native
+ // present event. This unit isolates projection; real native scheduler test
+ // separately proves the actual anchor and model report.
+ await h.routes.index.mutate(doc=>{const r=doc.tasks.find(x=>x.taskId===row.taskId);r.review='delivered';r.reviewMode='model';r.deliveredMessageId='actual-report';r.reportSeq=88;});
+ const get=async({principal={kind:'owner',id:'owner'},list=false,filter=row.chat.sessionId}={})=>{
+   const path='/dsh-go/v1/muse/tasks'+(list?'':'/'+row.taskId),req={method:'GET',headers:{}},res={setHeader:(n,v)=>{res[n]=v;}};
+   await h.routes.handle(req,res,path,new URL('http://example.invalid'+path+'?chatSessionId='+filter),{principal,signal:signal()});
+   return res;
+ };
+ const exact=await get();assert.equal(exact.status,200);assert.equal(exact['Cache-Control'],'no-store');
+ const item=exact.body.task;assert.equal(item.preparationDeliveryState,'verified');
+ assert.deepEqual(item.preparedDeliverables,[{path:'solution.txt',bytes:original.length,sha256,source:'preparation-verified'}]);
+ assert.deepEqual(item.deliverables,[]);assert.equal(item.reportMessageId,'actual-report');assert.equal(item.reportSeq,88);assert.equal(item.workSessionId,row.work.sessionId);
+ assert.ok(!item.executionEvidence.facts[0].readback.artifactPath);
+ assert.deepEqual((await get({list:true})).body.tasks[0].preparedDeliverables,item.preparedDeliverables);
+ for(const principal of [{kind:'guest',id:'owner'},{kind:'owner',id:'other'}]){
+   assert.equal((await get({principal})).status,404);assert.equal((await get({principal,list:true})).body.tasks.length,0);
+ }
+ assert.equal((await get({list:true,filter:'wrong-chat'})).body.tasks.length,0);
+ assert.equal((await get({filter:'wrong-chat'})).status,404);
+ // Same-size replacement is still not the actual prepared artifact.
+ await writeFile(p,Buffer.alloc(original.length,88));let changed=(await get()).body.task;
+ assert.equal(changed.preparationDeliveryState,'unverified');assert.deepEqual(changed.preparedDeliverables,[]);
+ await writeFile(p,original);assert.equal((await get()).body.task.preparationDeliveryState,'verified');
+ h.restart();assert.equal((await get()).body.task.preparationDeliveryState,'verified');
+ h.revoke();const revoked=(await get()).body.task;assert.equal(revoked.preparationDeliveryState,'revoked');assert.deepEqual(revoked.preparedDeliverables,[]);
+ assert.equal(revoked.reportMessageId,'actual-report');assert.equal(revoked.reportSeq,88);
 });

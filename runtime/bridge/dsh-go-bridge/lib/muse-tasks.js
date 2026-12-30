@@ -1665,6 +1665,73 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }catch{return {rows:[],runs:[],coverage:'unknown'};}
   }
 
+  // Private preparation results are not native "present" deliverables.
+  // The current authenticated owner, original native source and exact Work
+  // execution receipt must still agree before returning an openable reference.
+  function preparationOwner(req,peer,row){
+    try{
+      const p=requestAdmission(webCtx,req,peer)?.peer?.principal;
+      return p?.kind==='owner'&&(typeof p.id==='string'&&p.id?p.id:'owner')===row.preparation?.owner;
+    }catch{return false;}
+  }
+  async function withPreparationDelivery(req,peer,row,view){
+    const result=(state,files=[])=>({...view,preparedDeliverables:files,preparationDeliveryState:state});
+    if(!row.preparation)return result('none');
+    view={...view,deliverables:[]};
+    // The historical evidence retains proof of work, but no stale ordinary
+    // attachment fallback may expose an openable preparation path.
+    if(view.executionEvidence){
+      view={...view,executionEvidence:{...view.executionEvidence,deliverables:[],
+        facts:(view.executionEvidence.facts??[]).map(f=>{
+          if(!f?.readback?.artifactPath)return f;
+          const {artifactPath:_path,...readback}=f.readback;
+          return {...f,readback};
+        })}};
+    }
+    if(!preparationOwner(req,peer,row)||row.preparationReportSuppressed)return result('revoked');
+    try{
+      const p=normalizePreparation(row.preparation);
+      if(p.origin.sessionId!==row.chat?.sessionId||p.origin.messageId!==row.originChatMessageId||
+        !row.work?.created||typeof row.ownerEventRef!=='string')return result('unverified');
+      if(!await preparationAuthorized(p,'report'))return result('revoked');
+      if(row.preparationArtifactsStale||row.phase!=='submitted'||view.status!=='completed'||
+        view.outcome!=='completed')return result('unverified');
+      const evidence=row.executionEvidence;
+      if(evidence?.coverage!=='complete'||!Number.isSafeInteger(evidence.turn)||!Number.isSafeInteger(evidence.endSeq)||
+        evidence.turn!==view.native?.turn||evidence.endSeq!==view.native?.endSeq)return result('unverified');
+      const prep=preparationOutcome(row,view,evidence);
+      if(prep?.state!=='prepared'||!prep.artifacts.length)return result('unverified');
+      // A saved existence-only observation is not a proved write identity.
+      // A later replacement cannot become the task's original result.
+      if(!prep.artifacts.every(a=>evidence.facts.some(f=>f?.kind==='file-write'&&f.status==='returned'&&
+        f.readback?.artifactPath===a.path&&f.readback.status==='matches-write'&&f.readback.hashVerified===true&&
+        f.readback.bytes===a.bytes&&f.readback.sha256===a.sha256)))return result('unverified');
+      const proof=await preparationOriginProof(p);
+      if(!proof||proof.messageId!==row.originChatMessageId||proof.ownerEventRef!==row.ownerEventRef)return result('unverified');
+      const files=[];
+      for(const artifact of prep.artifacts){
+        if(!await safePreparationFile(index.path,row,artifact.path))return result('unverified');
+        const meta=await deliverableMetadataReader.readMetadata({chatSessionId:row.work.sessionId,path:artifact.path,expectedCwd:row.cwd});
+        if(!meta.exists||meta.bytes!==artifact.bytes||meta.sha256!==artifact.sha256||
+          !await safePreparationFile(index.path,row,artifact.path))return result('unverified');
+        files.push({...artifact,source:'preparation-verified'});
+      }
+      // Re-read permission after filesystem/native lookups. No cached positive
+      // result carries through a source correction or owner setting change.
+      const latest=await index.byId(row.taskId);
+      if(!latest||!samePreparation(latest.preparation,p)||latest.cwd!==row.cwd||
+        latest.chat?.sessionId!==row.chat?.sessionId||latest.work?.sessionId!==row.work.sessionId||
+        latest.originChatMessageId!==row.originChatMessageId||latest.ownerEventRef!==row.ownerEventRef||
+        latest.preparationReportSuppressed||!preparationOwner(req,peer,latest)||
+        !await preparationAuthorized(p,'report'))return result('revoked');
+      if(latest.preparationArtifactsStale||latest.executionEvidence?.turn!==evidence.turn||
+        latest.executionEvidence?.endSeq!==evidence.endSeq||
+        JSON.stringify(preparationOutcome(latest,view,latest.executionEvidence)?.artifacts)!==JSON.stringify(prep.artifacts))return result('unverified');
+      if(!preparationOwner(req,peer,latest))return result('revoked');
+      return result('verified',files);
+    }catch{return result('unverified');}
+  }
+
   async function handle(req, res, path, url,peer) {
     if (path !== MUSE_TASKS_PATH && !path.startsWith(`${MUSE_TASKS_PATH}/`)) return false;
     try {
@@ -1695,14 +1762,17 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           const scopeFilter = url?.searchParams?.get('scope') ?? undefined;
           const rawLimit = Number(url?.searchParams?.get('limit') ?? '20');
           const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 50 ? rawLimit : 20;
+          res.setHeader?.('Cache-Control','no-store');
           const rows = (await index.list())
+            .filter(task=>!task.preparation||preparationOwner(req,peer,task))
             .filter((task) => taskIdFilter === undefined || task.chat?.sessionId === taskIdFilter)
-            .filter((task) => scopeFilter === undefined || (task.chat?.scope ?? task.chat?.sessionId) === scopeFilter)
+            .filter((task) => scopeFilter === undefined || (task.chat?.scope ?? task.chat?.sessionId) === scopeFilter || task.preparation&&task.chat?.sessionId===scopeFilter)
             .sort((a, b) => b.createdAtMs - a.createdAtMs)
             .slice(0, limit);
           const tasks = await Promise.all(rows.map(async (row) => {
-            try { return await liveView(row); } catch (error) {
-              const view={...baseView(row),status:'failed',outcome:'state_unavailable',detail:'无法核对原生状态，请勿推测或重复提交。',pendingInput:[],native:null,receipt:null};return {...view,...controlledViewExtras(row,view)};
+            try { return await withPreparationDelivery(req,peer,row,await liveView(row)); } catch (error) {
+              const view={...baseView(row),status:'failed',outcome:'state_unavailable',detail:'无法核对原生状态，请勿推测或重复提交。',pendingInput:[],native:null,receipt:null};
+              return await withPreparationDelivery(req,peer,row,{...view,...controlledViewExtras(row,view)});
             }
           }));
           const native=await ownerWorkflowView(req,peer,taskIdFilter,undefined,limit,scopeFilter);
@@ -1718,8 +1788,13 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if (req.method !== 'GET' && req.method !== 'HEAD') { send(res, 405, { v: 1, error: { code: 'method-not-allowed', message: 'method not allowed' } }); return true; }
       const entry = await index.byId(taskId);
       if(entry===undefined&&taskId.startsWith('muse-wf-')){const native=await ownerWorkflowView(req,peer,undefined,taskId,1);if(native.rows[0]){send(res,200,{v:1,task:native.rows[0]});return true;}}
-      if (entry === undefined) { send(res, 404, { v: 1, error: { code: 'muse/task-not-found', message: '任务不存在' } }); return true; }
-      send(res, 200, { v: 1, task: wireTask(await liveView(entry)) });
+      const askedChat=url?.searchParams?.get('chatSessionId')??null,askedScope=url?.searchParams?.get('scope')??null;
+      if (entry === undefined||entry.preparation&&(!preparationOwner(req,peer,entry)||
+        askedChat!==null&&askedChat!==entry.chat?.sessionId||askedScope!==null&&askedScope!==entry.chat?.scope&&askedScope!==entry.chat?.sessionId)) {
+        send(res, 404, { v: 1, error: { code: 'muse/task-not-found', message: '任务不存在' } }); return true;
+      }
+      res.setHeader?.('Cache-Control','no-store');
+      send(res, 200, { v: 1, task: wireTask(await withPreparationDelivery(req,peer,entry,await liveView(entry))) });
       return true;
     } catch (error) {
       const { status, body } = errorOf(error);
