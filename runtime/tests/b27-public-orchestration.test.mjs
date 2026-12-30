@@ -147,6 +147,12 @@ test('actual complex owner questions retain structured reference identities with
  assert.equal(repairPublicSearch(origin('别人说“请搜索 RFC 9110 原文”，仅引用，不做查询。'),{action:'search',query:'RFC 9110 caching official'}),null);
  assert.equal(repairPublicSearch(origin('请核实 RFC 9110 和 RFC 9111 两份公开文档'),{action:'search',query:'RFC 9110 RFC 9111 caching protocol'})?.query,'RFC 9110 和 RFC 9111 两份公开文档');
  const o=origin(questions[0].owner);
+ const multi={action:'search',query:'PEP 779 Python 3.14 free-threading experimental support status'};
+ assert.equal(repairPublicSearch(o,multi)?.query,'PEP 779');
+ assert.equal(authorize(o,repairPublicSearch(o,multi)),undefined);
+ assert.equal(repairPublicSearch(o,{...multi,query:multi.query+' RFC 9999'}),null);
+ assert.equal(repairPublicSearch(origin('请核实 RFC 9110。另查 RFC 9111 的公开资料。'),{action:'search',query:'RFC 9110 RFC 9111 cache definitions'}),null);
+
  assert.equal(authorize(o,{action:'read',url:'https://docs.python.org/3.14/whatsnew/3.14.html'}),undefined);
  assert.ok(denied(o,{action:'read',url:'http://127.0.0.1/pep-0779/'}));
 });

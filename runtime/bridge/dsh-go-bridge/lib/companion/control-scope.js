@@ -279,12 +279,25 @@ function structuredSearchReference(origin,args){
   const hinted=new Set(structuredPublicReferences(hint).map(r=>r.key));
   if(hint&&(!safePublicValue(hint)||credential.test(hint)||containsPrivateReference(hint)||
      !source.text.includes(hint)&&!requested.some(r=>hinted.has(r.key))))return null;
-  // Several actual requested identifiers can coexist. Search only a unique
-  // requested reference, never concatenate arbitrary clauses or guess which
-  // same-number subject the model meant.
-  const unique=[...new Set(requested.map(r=>r.key))];
-  if(unique.length!==1)return null;
-  const ref=source.refs.find(r=>r.key===unique[0]);
+  // Several owner references may describe one question (e.g. a document
+  // identity and the version to which it applies). Prefer the unique reference
+  // that occurs inside the owner's actual explicit research sentence; do not
+  // concatenate across sentences or select arbitrarily between competing IDs.
+  const unique=[...new Map(requested.map(r=>[r.key,source.refs.find(x=>x.key===r.key)])).values()];
+  let ref=unique.length===1?unique[0]:null;
+  if(!ref&&new Set(unique.map(r=>r.name)).size===unique.length){
+    const explicit=splitOutsideQuotes(source.text,/[。；;！？\n]/gu).filter(actualPublicQuestion);
+    const inRequest=unique.filter(r=>explicit.some(s=>structuredPublicReferences(maskQuoted(s)).some(x=>x.key===r.key)));
+    if(inRequest.length===1)ref=inRequest[0];
+    // For a document/standard number scoped alongside contextual product
+    // versions, the unique numbered reference is the conservative query;
+    // versions alone do not choose a different document. This is structural
+    // (integer vs dotted version), not a list of special product/topic names.
+    else{
+      const numbered=inRequest.filter(r=>!r.version.includes('.'));
+      if(numbered.length===1&&unique.every(r=>r===numbered[0]||r.version.includes('.')))ref=numbered[0];
+    }
+  }
   if(!ref||!source.text.includes(ref.span)||usesPrivateEvidence(origin,ref.span,ref.span))return null;
   return ref.span;
 }
