@@ -30,7 +30,9 @@ export function pinnedHttp(provider,allow,{feedDocument=false,allowQuery=false,a
        !['http:','https:'].includes(url.protocol)||url.hostname.startsWith('['))deny();
     const addresses=await lookup(url.hostname,{all:true,family:4,signal});
     signal.throwIfAborted();
-    if(!addresses.length||addresses.some(a=>!isIPv4(a.address)||reserved.check(a.address)))deny();
+    // Owner capability can change while DNS was pending. Recheck before
+    // creating a socket, not just before starting resolver work.
+    if(!allow(url.href)||!addresses.length||addresses.some(a=>!isIPv4(a.address)||reserved.check(a.address)))deny();
     return new Promise((resolve,reject)=>{
       const get=url.protocol==='https:'?https:http;
       get(url,{agent:false,family:4,signal,lookup:(_name,_opts,cb)=>cb(null,addresses[0].address,4),

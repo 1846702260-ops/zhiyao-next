@@ -228,6 +228,7 @@ void main() {
               whyCreated: '你想找一条不赶时间、沿途能看海的周末短途路线。',
             ),
             'source': {'url': 'https://example.org/coast', 'title': '城市骑行指南 · 海滨绿道地图'},
+            'photos': ["0-${'a' * 64}"],
           },
           {
             ...sampleFeedItem(
@@ -242,12 +243,17 @@ void main() {
         ],
       );
       addTearDown(host.close);
+      host.feedImage = File('test/wallpaper/fixtures/bright.jpg').readAsBytesSync();
       usePhoneView(tester);
       await tester.pumpWidget(testApp(
         RepaintBoundary(key: _boundaryKey, child: Material(child: FeedPage(onOpenLeft: () {}))),
         brightness: brightness,
         overrides: _overrides(host),
       ));
+      await _settle(tester);
+      await tester.runAsync(() async {
+        await precacheImage(tester.widget<Image>(find.byType(Image).first).image, tester.element(find.byType(FeedPage)));
+      });
       await _settle(tester);
       await _capture(tester, 'stream-${brightness.name}');
       await _tapVisible(tester, find.byKey(const ValueKey('feed-why-feed-0001')));

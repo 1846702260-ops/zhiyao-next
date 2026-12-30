@@ -7,6 +7,7 @@
 //     in isolated drills: synthetic data / simulated model)
 //   - workAdapter: submits Work to the existing EC0.13 task system and reports
 //     task outcomes back
+import { photoPlans, cachePhotos, attachPhotos } from './feed-photos.js';
 import { createHash } from 'node:crypto';
 import { invalid, notFound, conflict, unsupported, fail } from './errors.js';
 import { loadRecentChatContext } from './chat-context.js';
@@ -1269,7 +1270,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       usageNote = 'unknown usage after failure; conservative reserved upper bound applied';
     }
 
-    return store.mutate((doc) => {
+    const photoJobs = [];
+    const committed = await store.mutate((doc) => {
       const run = doc.runs.find((r) => r.id === pre.run.id);
       if (!run) notFound('运行记录丢失');
       if (run.status !== 'running') {
@@ -1342,6 +1344,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
             markGoalUpdate(doc, existing, at);
             byCanonical.set(value.canonicalUrl,existing);
             updatedItemIds.push(existing.id);
+            if (photoPlans.has(candidate)) photoJobs.push({item:existing,plan:photoPlans.get(candidate)});
             progressUpdated++;
             continue;
           }
@@ -1353,6 +1356,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           item.runId = run.id;
           if (value.entity) byEntity.set(value.entity, item);
           created.push(item);
+          if (photoPlans.has(candidate)) photoJobs.push({item,plan:photoPlans.get(candidate)});
         }
       }
       const sourceOpsStats = (!cancelledFinal && !failedFinal && !overBudget && produced)
@@ -1424,6 +1428,24 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (doc.activeRun?.runId === run.id) doc.activeRun = null;
       return { run: copy(run), items: created.map(itemView) };
     });
+    // No network or image decoding while the owner store is locked.
+    if (photoJobs.length) {
+      const boundJobs=photoJobs.map(({item,plan})=>({item,plan:{...plan,valid:async()=>{
+        if(controller.signal.aborted||(flight?.token===token&&flight.cancelRequested)||plan.live?.()===false)return false;
+        const doc=await store.read();
+        const current=doc.feedItems.find(i=>i.id===item.id);
+        // A committed run may finish text before optional media. A stop,
+        // changed instruction or revision invalidates the remaining media
+        // work without rolling back the already committed article.
+        return !controller.signal.aborted&&!doc.schedule.emergencyStopped&&
+          doc.feedInstruction.version===pre.run.instructionVersion&&
+          current?.createdAt===item.createdAt&&current.eventVersion===item.eventVersion&&
+          current.source?.url===item.source?.url&&(!plan.valid||await plan.valid());
+      }}}));
+      await cachePhotos(store.path, boundJobs, controller.signal).catch(() => {});
+      await attachPhotos(store.path, committed.items);
+    }
+    return committed;
   }
 
   async function listFeedItems({ cursor, limit, status, read } = {}) {

@@ -5,6 +5,7 @@
 import { createZyLife, ROOT, CONTRACT, SCHEDULE_MODES, IDEA_STATUSES, IDEA_PROPOSAL_TYPES, IDEA_FEASIBILITIES, IDEA_FEEDBACK_ACTIONS, IDEA_CONVERSION_STATES, GOAL_PHASES, GOAL_STAGES, FEED_VERIFICATIONS, FEED_ACTIONS } from './service.js';
 import {randomUUID} from 'node:crypto';
 import {redactSensitive,verifyCompanionChatSession} from './chat-context.js';
+import { attachPhotos, readPhoto } from './feed-photos.js';
 import { createZyStore } from './store.js';
 import { projectGrowthFeedback } from './chat-feedback-context.js';
 import { runGrowthAction } from './chat-growth-tool.js';
@@ -83,7 +84,7 @@ function ownerOf(webCtx, req, peer) {
 export const CATALOG = Object.freeze({
   contract: CONTRACT,
   capabilities: [
-    'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
+    'feed-photos', 'feed-instruction', 'feed-explore', 'feed-items', 'feed-feedback', 'feed-to-idea',
     'feed-quality-time', 'feed-corrections', 'feed-dedup-semantic',
     'ideas', 'ideas-to-goal', 'ideas-to-work',
     'ideas-generate', 'ideas-feedback', 'ideas-discuss', 'ideas-work-outcome', 'ideas-work-sync', 'ideas-owner-note',
@@ -95,7 +96,8 @@ export const CATALOG = Object.freeze({
   ],
   media: {
     supported: false,
-    note: 'zy-life/1 本轮不产出图片/图表等媒体字段；动态仅含文本、来源、证据与时间字段。E 端可忽略可选 media 字段，未来若启用将作为兼容的附加字段（仅真实可访问素材/可靠数据）。',
+    note: '不生成图片/图表。可选动态原文配图或明确标注的相关示意图，均不是事实证据。',
+    sourcePhotos: { supported: true, maxPerItem: 6, ownerScoped: true },
   },
   editing: {
     corrections: 'Work 复核发现错误时，原动态自动变为 verification="corrected"，标题加【已更正】，摘要改写为更正版，旧内容保存在 revisions 与 updates。',
@@ -257,6 +259,20 @@ export function createZyLifeRoutes(webCtx, deps) {
     const query = url?.searchParams;
     const q = (name) => query?.get(name) ?? undefined;
     const get = method === 'GET' || method === 'HEAD';
+    function photoOwner() {
+      try {
+        const a=requestAdmission(webCtx,req,peer),p=a?.peer?.principal;
+        return !req.aborted&&a?.rejection===undefined&&p?.kind==='owner'&&
+          typeof p.id==='string'&&p.id.length>0&&p.id===svc.store.owner&&!a.peer.signal?.aborted;
+      } catch { return false; }
+    }
+    async function ownerPhotos(items) {
+      if(photoOwner()){
+        await attachPhotos(svc.store.path,items);
+        if(photoOwner())return;
+      }
+      for(const item of items??[]){delete item.photos;delete item.photoSource;}
+    }
     try {
       // Explicit owner-only native admission for the new private data surface.
       // Older hosts without a proven principal do not get a false owner fallback.
@@ -336,7 +352,9 @@ export function createZyLifeRoutes(webCtx, deps) {
         return methodNotAllowed(send, res, ['GET', 'HEAD', 'PUT']), true;
       }
       if (sub === '/feed/explore' && get) {
-        send(res,200,{v:1,...await svc.lookupExplore(q('requestId'))});
+        const out=await svc.lookupExplore(q('requestId'));
+        await ownerPhotos(out.items??[]);
+        send(res,200,{v:1,...out});
         return true;
       }
       if (sub === '/feed/explore') {
@@ -352,6 +370,7 @@ export function createZyLifeRoutes(webCtx, deps) {
           }
           fail('zy/explore-failed', 502, `探索生成失败：${result.run.error ?? '未知原因'}`, { runId: result.run.id, reason: result.run.reason });
         }
+        await ownerPhotos(result.items??[]);
         send(res, result.deduplicated ? 200 : 201, { v: 1, run: result.run, items: result.items, deduplicated: Boolean(result.deduplicated) });
         return true;
       }
@@ -360,7 +379,23 @@ export function createZyLifeRoutes(webCtx, deps) {
         const limit = q('limit') !== undefined ? Number(q('limit')) : undefined;
         const readFilter = q('read') === 'true' ? true : q('read') === 'false' ? false : undefined;
         const out = await svc.listFeedItems({ cursor: q('cursor'), limit, status: q('status'), read: readFilter });
+        await ownerPhotos(out.items);
         send(res, 200, { v: 1, ...out });
+        return true;
+      }
+      const photo = /^\/feed\/items\/([^/]+)\/photos\/([0-5]-[a-f0-9]{64}(?:-r)?)\/(thumb|full)$/.exec(sub);
+      if (photo) {
+        if (!get) return methodNotAllowed(send,res,['GET','HEAD']), true;
+        if(!photoOwner())fail('zy/feed-photo-forbidden',403,'配图需要当前宿主主人鉴权。');
+        const item = await svc.getFeedItem(decodeURIComponent(photo[1]));
+        const data = await readPhoto(svc.store.path,item,photo[2],photo[3] === 'full');
+        if(!photoOwner())fail('zy/feed-photo-forbidden',403,'配图需要当前宿主主人鉴权。');
+        const current=await svc.getFeedItem(item.id);
+        if(!photoOwner())fail('zy/feed-photo-forbidden',403,'配图需要当前宿主主人鉴权。');
+        if (!data||current.createdAt!==item.createdAt||current.eventVersion!==item.eventVersion||
+            current.source?.url!==item.source?.url) fail('zy/not-found',404,'配图已失效');
+        res.setHeader?.('cache-control','no-store');
+        send(res,200,{v:1,data});
         return true;
       }
       const feedItemMatch = /^\/feed\/items\/([^/]+)(?:\/(feedback|to-idea))?$/.exec(sub);
@@ -369,13 +404,16 @@ export function createZyLifeRoutes(webCtx, deps) {
         const action = feedItemMatch[2];
         if (!action) {
           if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
-          send(res, 200, { v: 1, item: await svc.getFeedItem(id) });
+          const item = await svc.getFeedItem(id);
+          await ownerPhotos([item]);
+          send(res, 200, { v: 1, item });
           return true;
         }
         if (action === 'feedback') {
           if (method !== 'POST') return methodNotAllowed(send, res, ['POST']), true;
           const body = await readJson(req);
           const item = await svc.feedbackFeedItem(id, body.action, { chatSessionId: body.chatSessionId, eventVersion: body.eventVersion });
+          await ownerPhotos([item]);
           if(body.action==='discuss'&&body.chatSessionId&&item.discuss&&!item.discuss.chatRefRejected&&item.chatSessionId===body.chatSessionId){
             const key=randomUUID();
             for(const [id,g] of discussions)if(g.until<=now())discussions.delete(id);

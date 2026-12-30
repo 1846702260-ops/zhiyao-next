@@ -14,6 +14,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { terms } from '../companion/search-relevance.js';
 import { routedPublicSearch } from '../companion/search-router.js';
 import { readPublic, strictPublicHttp, htmlToText, publication } from '../companion/control-web.js';
+import {articlePhotos,photoPlans,safePhotoUrl,photoPrivacyUrl,photoContentIds} from './feed-photos.js';
 import {privateAddress,confirmedDate} from './feed-evidence.js';
 import { queryLeakViolation,inheritRecentPublicProof } from './chat-context.js';
 import {containsPrivateReference,safePublicValue,hasPublicTopicAnchor} from '../companion/public-web-policy.js';
@@ -388,7 +389,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         const body=html?articleText(text,14000):text.slice(0,14000);
         const meta = html ? publication(text,new URL(href).hostname,true) : null;
         if(body.trim())items.push({url:href,title:href,summary:compact(body,220),
-          page:{url:response.url,text:body,ok:true,publication:meta?.date,instant:meta?.instant,conflict:meta?.conflict}});
+          page:{url:response.url,text:body,ok:true,photos:html ? articlePhotos(text,href,articleRegion(text)) : [],publication:meta?.date,instant:meta?.instant,conflict:meta?.conflict}});
       }
       if (contentType==='html' && kind==='web' && response.url===href) {
         items.push(...indexArticles(text,href,officialPaths));
@@ -408,10 +409,16 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
     if (!web) return { ok: false, url, latencyMs: 0, error: 'web-unavailable' };
     const started = Date.now();
     try {
-      const raw=await readPublic(web,url,signal,14000,undefined,articleText,{allow,allowQuery:false,allowTruncated:false,feedDocument:true});
+      let photos=[];
+      // Keep the current native public reader's redirect/DNS/permission and
+      // text evidence policy; capture only literal media from this same HTML.
+      const raw=await readPublic(web,url,signal,14000,undefined,(html,limit)=>{
+        photos=articlePhotos(html,url,articleRegion(html));
+        return articleText(html,limit);
+      },{allow,allowQuery:false,allowTruncated:false,feedDocument:true});
       const parsed = JSON.parse(raw);
       if (parsed?.ok === true && typeof parsed.text === 'string' && parsed.text.trim().length > 0) {
-        return { ok: true, text: parsed.text, publication:parsed.publication?.date, instant:parsed.publication?.instant, conflict:parsed.publication?.conflict, url: parsed.url ?? url, latencyMs: Date.now() - started };
+        return { ok: true, photos, text: parsed.text, publication:parsed.publication?.date, instant:parsed.publication?.instant, conflict:parsed.publication?.conflict, url: parsed.url ?? url, latencyMs: Date.now() - started };
       }
       return { ok: false, url, latencyMs: Date.now() - started, error: parsed?.kind ?? 'read-failed' };
     } catch (error) {
@@ -467,7 +474,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
     const sourceOps = { checks: [], controls: [] };
     const candidates = [];
     const seenUrls = new Set();
-    const pages=new Map(),entries=new Map();
+    const pages=new Map(),entries=new Map(),photosByUrl=new Map();
     const addCandidate = (source, extra) => {
       if (!source || typeof source.url !== 'string') return;
       const href = validPublicUrl(source.url);
@@ -765,6 +772,20 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         item.needsBrowser = !page?.ok && ['access_restricted','no_results'].includes(page?.error) &&
           item.url.startsWith('https://');
         if(page?.ok&&page.text){
+          if(page.url===item.url&&page.photos?.length&&item.url.startsWith('https://')&&allow(item.url)){
+            // Literal images on a retrieved page may have a public hexadecimal
+            // content-id. Only the comparison representation is normalized,
+            // not the outbound URL. Private owner spans and all other checks
+            // remain. Exclusive source plans never discover external images.
+            const origin=new URL(item.url).origin;
+            photosByUrl.set(item.url,page.photos.filter(href=>{
+              if(!safePhotoUrl(href)||!validPublicUrl(href))return false;
+              const same=new URL(href).origin===origin;
+              if(exclusive&&!same)return false;
+              return same?!photoContentIds(href).some(id=>privateInputs.some(input=>String(input?.text??'').toLowerCase().includes(id)))&&
+                !privateAddress(photoPrivacyUrl(href),privateInputs,true):allow(href);
+            }));
+          }
           item.excerpt=compact(page.text,EXCERPT_CHARS);
           const date = confirmedDate(page,entries.get(item.url));
           item.publishedAt = date && page.instant?.startsWith(date) ? page.instant : date;
@@ -878,6 +899,37 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         });
       }
 
+      // Image retrieval is optional, separate from article evidence and model
+      // usage. Bind it to the actual retrieved/accepted source, never to a
+      // model-generated URL, title, private memory or a new open-ended search.
+      const photoPolicy=webCtx?.get?.('zyOwnerPolicy');
+      const policyRevision=photoPolicy?.snapshot?.()?.revision;
+      const photoLive=()=>typeof photoPolicy?.blocked==='function'&&
+        !photoPolicy.blocked('read')&&photoPolicy.snapshot?.()?.revision===policyRevision;
+      const relatedLive=()=>photoLive()&&!exclusive&&!photoPolicy.blocked('search');
+      for(const item of items){
+        const source=fetchedByUrl.get(item.source.url);
+        if(!photoLive()||!source?.fingerprint||!source.excerpt||!item.source.url.startsWith('https://')||!allow(item.source.url))continue;
+        // Both the related article title and the query topic derive from
+        // independently retrieved public pages, not generated owner content.
+        const topic=String(source.title??'')+' '+String(source.summary??'');
+        const words=terms(String(source.title??'')).filter(w=>w.length>1&&!/^\d+$/.test(w));
+        const related=relatedLive()?finalSources
+          .filter(s=>s.url!==item.source.url&&s.fingerprint&&s.excerpt&&allow(s.url)&&photosByUrl.get(s.url)?.length)
+          .map(s=>({url:s.url,urls:photosByUrl.get(s.url),hits:words.filter(w=>String(s.title).toLowerCase().includes(w)).length}))
+          .filter(s=>s.hits>=Math.max(2,words.length*.45))
+          .sort((a,b)=>b.hits-a.hits).slice(0,2):[];
+        const urls=photosByUrl.get(item.source.url)??[];
+        if(!urls.length&&!relatedLive())continue;
+        const exactMedia=new Set([...urls,...related.flatMap(r=>r.urls)]);
+        const allowPhoto=href=>photoLive()&&safePhotoUrl(href)&&
+          (exactMedia.has(href)||(relatedLive()&&allow(href)));
+        photoPlans.set(item,{topic,related,urls,live:photoLive,relatedLive,
+          // No redirect following or unscoped fetch: a redirect is simply
+          // an unavailable optional image. Every network connection uses
+          // the same resolved-public-IP pinned native transport.
+          request:(target,abort)=>strictPublicHttp(webCtx.get('web'),allowPhoto).requestOnce(target,abort)});
+      }
       const searches = trace.filter((t) => ['search','refineSearch','fallbackSearch'].includes(t.step));
       const usage = {
         provider: selection.provider,
