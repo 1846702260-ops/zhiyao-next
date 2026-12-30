@@ -1,3 +1,4 @@
+import {links} from './companion/control-scope.js';
 import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools } from './companion/owner-policy.js';
 import {selectedSearchRoutes} from './companion/search-router.js';
 import {isPreparationCwd} from './companion/proactive-preparation.js';
@@ -556,7 +557,13 @@ export function apply(ctx, config) {
       // policy uses its durable scoped brief, never a new model purpose.
       return {kind:'managed',text:row.scheduleDelivery||row.growthSnapshotId?row.goal:null};
     }
-    const ids=new Set([row.originChatMessageId,...(row.ownerEventIds??[])]),found=new Map();
+    // ownerEventIds is a recent context/provenance list, not a set of
+    // simultaneous permissions. Prior unrelated refusal, private material
+    // or old tasks must not be concatenated into the current admitted owner
+    // request. Only explicit, already-resolved prior URL references can add
+    // a narrowly scoped target, and only if their original message matches.
+    const refs=(row.intentTargets??[]).filter(ref=>ref?.kind==='url'&&ref.source==='previous-owner-message'&&typeof ref.messageId==='string'&&row.ownerEventIds?.includes(ref.messageId));
+    const ids=new Set([row.originChatMessageId,...refs.map(r=>r.messageId)]),found=new Map();
     const ctl=ctx.get('sessionController');if(!ctl?.events)return null;
     const address={kind:'session',sessionId:row.chat.sessionId};let before=null,through=null;
     for(let i=0;i<6;i++){
@@ -574,7 +581,11 @@ export function apply(ctx, config) {
       const first=Math.min(...records.map(e=>e.seq));if(before!==null&&first>=before)return null;before=first;
     }
     if(!found.has(row.originChatMessageId))return null;
-    return {kind:'managed',text:[...found.values()].sort((a,b)=>a.seq-b.seq).map(x=>x.text).filter(Boolean).join('\n')};
+    const current=found.get(row.originChatMessageId);
+    if(!current.text)return null;
+    const targetUrls=refs.filter(ref=>{const prior=found.get(ref.messageId);return prior&&prior.seq<current.seq&&links(prior.text).includes(ref.url);}).map(ref=>ref.url);
+    if(targetUrls.length!==refs.length)return null;
+    return {kind:'managed',text:current.text,targetUrls};
   });
   ctx.provide('zyResearchBudgetSessionLookup',async sessionId=>{
     const row=await currentTasks?.index?.byBudgetWorkSession?.(sessionId);

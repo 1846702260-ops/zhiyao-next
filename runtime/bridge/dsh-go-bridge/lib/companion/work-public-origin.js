@@ -36,7 +36,7 @@ export function trackWorkPublicOrigin(ctx,acceptAgent,{allowManual=true}={}){
   if(turns.get(exec.agent.session)!==s||exec.signal.aborted)return null;
   if(bound?.kind==='managed'){
    if(!bound.text)return null;
-   s.text=bound.text;s.authText=bound.text;s.manualWork=false;
+   s.text=bound.text;s.authText=bound.text;s.targetUrls=bound.targetUrls??[];s.manualWork=false;
   }else{
    // Explicit bridge notices, ambiguous exact work matches or failed
    // provenance are never treated as a manual owner's public scope.
