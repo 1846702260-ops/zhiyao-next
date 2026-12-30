@@ -219,7 +219,7 @@ async function childTool(bin,args,{env,cwd:wd,ms=45000}={}){
   proc.stdout.on('data',b=>{stdout=(stdout+String(b)).slice(-120000)});
   proc.stderr.on('data',b=>{stderr=(stderr+String(b)).slice(-120000)});
   proc.on('error',e=>{clearTimeout(timer);reject(e)});
-  proc.on('exit',status=>{clearTimeout(timer);resolve({status,stdout,stderr});});
+  proc.on('close',(status,signal)=>{clearTimeout(timer);resolve({status,signal,stdout,stderr});});
  });
 }
 const screenshotDir=process.env.ZY_RICH_SCREENSHOTS?resolve(process.env.ZY_RICH_SCREENSHOTS):null;
@@ -232,13 +232,13 @@ async function webkit(name,r,driver,{width=390,height=844,screenshot=true}={}){
  if(gen.status!==0)throw Error('Dart actual renderer document generation failed: '+gen.stderr.slice(-500));
  const output=screenshot&&screenshotDir?join(screenshotDir,name+'.png'):null;
  await writeFile(manifest,JSON.stringify({base:new URL(hostUrl).origin,cookie:owner,spaceId:r.space.id,nonce,outer,driver,width,height,...(output?{screenshot:output}:{})}),{mode:0o600});
- const nativeEnv={PATH:'/usr/local/bin:/usr/bin:/bin',HOME:home,LANG:'C.UTF-8',GDK_BACKEND:'x11',WEBKIT_DISABLE_COMPOSITING_MODE:'1',LIBGL_ALWAYS_SOFTWARE:'1',DISPLAY:process.env.DISPLAY??':10.0',...(process.env.XAUTHORITY?{XAUTHORITY:process.env.XAUTHORITY}:{}),NO_PROXY:'127.0.0.1,localhost',no_proxy:'127.0.0.1,localhost'};
+ const nativeEnv={PATH:'/usr/local/bin:/usr/bin:/bin',HOME:home,LANG:'C.UTF-8',GDK_BACKEND:'x11',WEBKIT_DISABLE_COMPOSITING_MODE:'1',LIBGL_ALWAYS_SOFTWARE:'1',NO_AT_BRIDGE:'1',DISPLAY:process.env.DISPLAY??':10.0',...(process.env.XAUTHORITY?{XAUTHORITY:process.env.XAUTHORITY}:{}),NO_PROXY:'127.0.0.1,localhost',no_proxy:'127.0.0.1,localhost'};
  let out;
  try{out=await childTool('/usr/bin/python3',[join(here,'webkit.py'),manifest],{env:nativeEnv,ms:35000});}
  finally{await rm(manifest,{force:true});}
- const actual=JSON.parse(out.stdout.trim().split('\n').at(-1)??'null');
+ let actual=null;try{actual=JSON.parse(out.stdout.trim().split('\n').at(-1)||'null');}catch{}
  if(!actual||out.status!==0||!actual.dom?.ok){
-  console.log('WebKit failure metadata:',JSON.stringify({name,exit:out.status,dom:actual?.dom?.error??null,detail:actual?.error??actual?.bridgeError??null,stderr:out.stderr.slice(-300),timeout:actual?.timeout??false}));
+  console.log('WebKit failure metadata:',JSON.stringify({name,exit:out.status,signal:out.signal,dom:actual?.dom?.error??null,detail:actual?.error??actual?.bridgeError??null,stderr:out.stderr.slice(-300),timeout:actual?.timeout??false}));
   throw Error('actual WebKit DOM/bridge failed for '+name);
  }
  evidence.webViews??=[];

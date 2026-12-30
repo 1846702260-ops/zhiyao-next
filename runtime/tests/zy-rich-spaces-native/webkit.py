@@ -110,6 +110,6 @@ view.load_html(Path(cfg['outer']).read_text(),'https://qa-private-space.invalid/
 def timeout():result['timeout']=True;return finish()
 GLib.timeout_add_seconds(22,timeout)
 loop.run()
+print(json.dumps(result,ensure_ascii=False),flush=True)
 window.destroy();store.cleanup()
-print(json.dumps(result,ensure_ascii=False))
 sys.exit(0 if result.get('dom',{}).get('ok') and not result.get('bridgeError') else 1)
