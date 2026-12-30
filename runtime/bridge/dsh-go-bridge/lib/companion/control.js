@@ -2,7 +2,7 @@ import {validatePlan} from './control-plan.js';
 import {repairWorkBrief} from './control-brief.js';
 import {claimedAttachments,prepareAttachmentBrief} from './control-attachments.js';
 import {authorize,record,purpose,repairPublicSearch,privateOwnerEvidence,credential,links,isOwnerContinuation,resolveOwnerTargets,extractConstraints,isRevocationText,OWNER_CONTEXT_TTL_MS,explicitReadVeto} from './control-scope.js';
-import {applications,workIntent,groundingText} from './control-work.js';
+import {applications,workIntent,groundingText,restoreOwnerWorkCitation} from './control-work.js';
 import {recall} from './control-memory.js';
 import {buildCapabilityCatalog, catalogDetail} from './control-catalog.js';
 import {dispatchModel,workModelDirectory} from './control-dispatch-model.js';
@@ -684,6 +684,7 @@ export function createControl(getRoutes, controlOptions = {}) {
         return raw;
       };
 
+      if(dispatchAction&&!priorIntent&&origin===claimedOrigin)args=restoreOwnerWorkCitation(args,origin);
       // A purpose is an authorization citation, not the model's free-form explanation.
       // When the model already supplied an exact owner objective in this very message,
       // reuse that verified text (all downstream private/target scope checks still apply).

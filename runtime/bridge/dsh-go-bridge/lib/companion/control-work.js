@@ -60,6 +60,48 @@ export function groundedRewrite({ objective, ownerText }) {
   return shared >= 3 && shared / ta.size >= 0.5;
 }
 
+/** A model's shortened citation is a locator, never authority. For one fresh
+ * native owner message, restore the entire exact source when the citation is
+ * demonstrably an ordered near-verbatim excerpt with a bounded number of
+ * omitted spans. Do not synthesize omitted text or accept substitutions. If
+ * a caller needs separately scoped siblings, it must still use exact clauses.
+ * Full-source recovery retains omitted constraints and coalesces the same
+ * overall task; it never extends a historic, revoked or unresolved target. */
+export function restoreOwnerWorkCitation(args, origin) {
+  const source=String(origin?.text??'').trim();
+  const citation=typeof args.ownerObjective==='string'?args.ownerObjective.trim():'';
+  if (!['standard-work','research'].includes(args.action)||!origin?.owner||!origin?.id||
+      origin.external||origin.discussion||origin.continuationContextText||
+      origin.revokedReference||origin.consumedReference||origin.expiredReference||
+      origin.ambiguousTargets?.length||origin.needsClarification||
+      !citation||source.includes(citation)||source.length>800||citation.length>800||
+      credential.test(source)||credential.test(citation)||
+      (origin.authText&&String(origin.authText).trim()!==source))return args;
+  // Only display punctuation (never punctuation inside opaque paths/URLs or
+  // decimal values) is ignored for matching. The very same original message,
+  // NOT the normalized representation, will be the authority and task goal.
+  const display=s=>s.replace(/[\s，、。！？；：“”‘’…]/gu,'');
+  const actual=display(source),given=display(citation);
+  const minAnchor=12;
+  if(given.length<30||given.length<actual.length*0.65||given.length>actual.length||
+     actual.slice(0,minAnchor)!==given.slice(0,minAnchor))return args;
+  let a=0,b=0,gaps=0;
+  while (b<given.length) {
+    if(actual[a]===given[b]){a++;b++;continue;}
+    if(++gaps>3||given.length-b<minAnchor)return args;
+    const anchor=given.slice(b,b+minAnchor),found=actual.indexOf(anchor,a+1);
+    if(found<0||actual.indexOf(anchor,found+1)>=0)return args;
+    a=found;
+  }
+  if(a<actual.length&&++gaps>3)return args;
+  // Do not use an unrelated model objective to give the recovered whole
+  // citation a new meaning. Existing destination/action/plan gates still run.
+  if(typeof args.objective==='string'&&args.objective.trim()&&
+      !source.includes(args.objective.trim())&&
+      !groundedRewrite({objective:args.objective,ownerText:source}))return args;
+  return {...args,ownerObjective:source};
+}
+
 export function workIntent(args, origin) {
   if (!origin.owner || !origin.text?.trim() ||
       !['applications','workspace',undefined].includes(args.operation) ||

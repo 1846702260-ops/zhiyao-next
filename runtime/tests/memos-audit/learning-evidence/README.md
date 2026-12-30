@@ -41,10 +41,18 @@ upstream or the previous nine-stage package when issuing this candidate.
   Owner edits/archival/stale version/forgotten source cannot credit a new
   version. Learned guidance is not execution permission.
 - Scoped, mechanically relevant verified skill candidates may reserve one
-  of the existing semantic filter's bounded candidates. They must still be
-  selected by the semantic filter; no filter, reject, timeout or cancellation
-  does not force them into context. Personal fact and exact-identifier
-  protections remain. No new model request is added to recall.
+  of the existing semantic filter's bounded candidates. A learned procedure's
+  generated language/embedding can differ from the language of its actual
+  verified tasks. When direct Tier-1 retrieval finds none, follow a strong,
+  already hydrated Tier-3 world → currently verified policy → exact
+  owner/workspace skill edge to offer at most one short **optional discovery
+  descriptor**. The actual model chooses whether it is useful and loads the
+  procedure via native skill_get; a timeout may preserve only that descriptor
+  within existing spare candidate capacity, never a full guide, verified
+  current-task fact, policy decision guidance, authorization or claimed use.
+  A completed semantic rejection/cancellation is never overridden. All
+  normal current-version, tombstone and scope checks remain; personal fact
+  queries opt out. No new model request or embedding model is added to recall.
 
 ## Explicit owner-controlled setup
 

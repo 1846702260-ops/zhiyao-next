@@ -82,3 +82,29 @@ test('owner quote and safe brief repair keep identity; changed scope conflicts b
   assert.equal(denied.reason,'owner-source-mismatch');
   assert.equal(r.standard.length,3);
 });
+
+test('near-verbatim fresh owner citation omission restores exact source and all original constraints',async()=>{
+ const r=rig();
+ const owner='请安排后台把虚构文艺社团活动整理成报表，我随后还想接着聊天：整理三项原始金额。生成 learn-arts.csv，把明细和合计全部写清楚。保存以后实际重新打开核对，最后交付附件，不联网，也不要删除原文件。';
+ r.claim(owner);
+ const args={action:'standard-work',operation:'workspace',ownerObjective:'请安排后台把虚构文艺社团活动整理成报表……生成 learn-arts.csv，把明细和合计全部写清楚。保存以后实际重新打开核对，最后交付附件，不联网。',purpose:'整理文艺社团报表并核对'};
+ const result=JSON.parse(await r.run(args));
+ assert.equal(result.status,'accepted');
+ assert.equal(r.standard.length,1);
+ assert.ok(r.standard[0].goal.includes('本次唯一执行目标：'+owner));
+ assert.ok(r.standard[0].goal.includes('也不要删除原文件'));
+ await r.run({...args,ownerObjective:owner,purpose:owner});
+ assert.equal(r.standard[0].requestId,r.standard[1].requestId);
+ assert.equal(r.standard[0].requestHash,r.standard[1].requestHash);
+});
+test('near-verbatim locator cannot replace targets or invent owner actions',async()=>{
+ const r=rig();
+ const owner='帮我整理工作区里面的虚构文档，稍后继续聊天。交付 report.csv，并准确核对所有原始内容，最后给我附件。不要删除原文件。';
+ r.claim(owner);
+ const args={action:'standard-work',operation:'workspace',ownerObjective:owner.replace('report.csv','other.csv')};
+ assert.equal(JSON.parse(await r.run(args)).reason,'owner-source-mismatch');
+ assert.equal(r.standard.length,0);
+ const changed={...args,ownerObjective:owner.replace('不要删除','请直接删除')};
+ assert.equal(JSON.parse(await r.run(changed)).reason,'owner-source-mismatch');
+ assert.equal(r.standard.length,0);
+});

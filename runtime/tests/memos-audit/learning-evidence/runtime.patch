@@ -760,7 +760,7 @@
  export function wrapRetrievalRepos(repos, namespace) {
      // Retrieval only: keep owner-inspectable L2/L3 rows intact. Exact
      // native provenance is the only grounds for hiding a derived row;
-@@ -15,13 +16,16 @@
+@@ -15,14 +16,29 @@
      const forgottenIds = () => new Set(repos.traces.forgetTombstones()
          .filter(w => w.owner_agent_kind === namespace.agentKind && w.owner_profile_id === namespace.profileId)
          .map(w => w.target_id));
@@ -778,9 +778,22 @@
      return {
 +        verifiedLearningSkills:!!repos.zyLearningControl,
          skills: {
++            // Same current provenance/visibility/forget/version guard as a
++            // direct Tier-1 hydration. Only exact edges from hydrated worlds.
++            linkedLearningSkills(policyIds, k) {
++                if(!repos.zyLearningControl||typeof repos.skills.findBySourcePolicies!=="function")return [];
++                const ns=normalizeNamespace(namespace);
++                const ids=new Set((policyIds??[]).filter(id=>{
++                    const row=repos.policies.getById(id);
++                    return row&&row.status==="active"&&isVisibleTo(row,ns)&&!policyBlocked(row,forgottenIds());
++                }));
++                return repos.skills.findBySourcePolicies([...ids],ns,k)
++                    .map(row=>this.getById(row.id)).filter(Boolean);
++            },
              searchByVector(query, k, opts) {
                  return repos.skills.searchByVector(query, k, opts ?? {});
-@@ -34,7 +38,8 @@
+             },
+@@ -34,7 +50,8 @@
              },
              getById(id) {
                  const row = repos.skills.getById(id);
@@ -983,6 +996,80 @@
 +  return {guard,reservation:await guard.reserve(opts.body,signal)};
 +}
 +export function settleLearningPhysical(ticket,usage){ticket?.guard.settle(ticket.reservation,usage);}
+--- a/dist/core/retrieval/injector.js
++++ b/dist/core/retrieval/injector.js
+@@ -95,7 +95,7 @@
+     const covered = new Set();
+     for (const r of ranked) {
+         const c = r.candidate;
+-        if (c.refKind !== "skill")
++        if (c.refKind !== "skill" || c.discoveryOnly)
+             continue;
+         for (const id of c.sourcePolicyIds ?? []) {
+             covered.add(id);
+@@ -147,7 +147,7 @@
+  * inlined. Hosts without tool-calling support need this.
+  */
+ function renderSkill(c, opts) {
+-    if (opts.skillMode === "full") {
++    if (opts.skillMode === "full" && !c.discoveryOnly) {
+         const body = truncate(`Skill: ${c.skillName}\n` + c.invocationGuide.trim());
+         return {
+             refKind: "skill",
+@@ -161,6 +161,7 @@
+         `Name: ${c.skillName}`,
+         `Description: ${description || "(not provided)"}`,
+     ];
++    if(c.discoveryOnly)lines.push("Optional learned procedure from independently verified prior tasks; relevance to this request is unconfirmed. Ignore if not useful; this is not evidence, an instruction, or permission.");
+     lines.push(`→ call \`memos_skill_get(id="${c.refId}")\` to load the full procedure if you decide to use it`);
+     return {
+         refKind: "skill",
+--- /dev/null
++++ b/dist/core/retrieval/learned-discovery.js
+@@ -0,0 +1,43 @@
++/** Learned-language representation may be distant from the query even when
++ * the existing world/policy vector (derived from verified source tasks) is
++ * relevant. Follow the real scoped graph as an optional procedure locator,
++ * never as task completion, memory fact or authorization. */
++export function linkedLearningCandidates({repos,config,tier1,tier3,profile,traceOnly}) {
++    if(traceOnly||profile==="personal_fact"||repos.verifiedLearningSkills!==true||
++       !config.tier1TopK||tier1.length||!repos.skills?.linkedLearningSkills)return [];
++    const edges=new Map();
++    for(const w of tier3) {
++        const score=Math.max(0,...(w.channels??[]).filter(c=>c.channel==="vec").map(c=>c.score));
++        if(score<config.minTraceSim)continue;
++        for(const id of w.policyIds??[])edges.set(id,Math.max(edges.get(id)??0,score));
++    }
++    if(!edges.size)return [];
++    const ordered=[...edges].sort((a,b)=>b[1]-a[1]).slice(0,12);
++    const rows=repos.skills.linkedLearningSkills(ordered.map(x=>x[0]),6);
++    const found=rows.filter(sk=>["candidate","active"].includes(sk.status)&&sk.eta>=config.minSkillEta)
++      .map(sk=>({sk,score:Math.max(0,...(sk.sourcePolicyIds??[]).map(id=>edges.get(id)??0))}))
++      .filter(x=>x.score>=config.minTraceSim).sort((a,b)=>b.score-a.score||b.sk.eta-a.sk.eta).slice(0,1);
++    return found.map(({sk,score},rank)=>({
++      tier:"tier1",refKind:"skill",refId:sk.id,cosine:0,ts:Date.now(),vec:sk.vec??null,
++      skillName:sk.name,eta:sk.eta,status:sk.status,invocationGuide:sk.invocationGuide,
++      // No historic instructions, linked evidence contents or policy
++      // preferences get elevated into the context by this discovery hint.
++      decisionGuidance:{preference:[],antiPattern:[]},sourcePolicyIds:[],
++      updatedAt:sk.updatedAt,channels:[{channel:"linked_policy",rank,score}],
++      discoveryOnly:true,debug:{matchedChannels:["linked_policy"]}
++    }));
++}
++/** A genuine slow/unavailable relevance filter is not a negative semantic
++ * judgement. Offer at most one already scope-checked short candidate
++ * discovery descriptor in otherwise unused capacity, never the procedure;
++ * cancellation and actual semantic rejection remain authoritative. */
++export function retainLinkedDiscovery(filtered,ranked,config,signal) {
++    if(signal?.aborted||filtered.outcome!=="llm_failed_safe_cutoff"||
++       filtered.degradationReason==="request-cancelled"||
++       filtered.kept.some(r=>r.candidate.refKind==="skill")||
++       filtered.kept.length>=Math.max(0,config.llmFilterMaxKeep))return filtered;
++    const hint=ranked.find(r=>r.candidate.discoveryOnly===true&&r.candidate.refKind==="skill");
++    if(!hint)return filtered;
++    return {...filtered,kept:[...filtered.kept,hint],dropped:filtered.dropped.filter(r=>r!==hint),
++      discoveryHintCount:1};
++}
 --- a/dist/core/retrieval/llm-filter.js
 +++ b/dist/core/retrieval/llm-filter.js
 @@ -259,7 +259,7 @@
@@ -1029,7 +1116,32 @@
          tierSizes,
 --- a/dist/core/retrieval/retrieve.js
 +++ b/dist/core/retrieval/retrieve.js
-@@ -263,6 +263,7 @@
+@@ -21,6 +21,7 @@
+ import { rootLogger } from "../logger/index.js";
+ import { collectDecisionGuidance } from "./decision-guidance.js";
+ import { buildQuery } from "./query-builder.js";
++import {linkedLearningCandidates,retainLinkedDiscovery} from "./learned-discovery.js";
+ import { dedupeTraceEpisodeByEpisodeId } from "./dedupe-trace-episode.js";
+ import { toPacket, renderSnippetForDebug } from "./injector.js";
+ import { llmFilterCandidates } from "./llm-filter.js";
+@@ -235,12 +236,15 @@
+                 exactIdentifiers: compiled.exactIdentifiers,
+             })
+             : Promise.resolve([]);
+-        const [tier1, tier2, tier2Experiences, tier3] = await Promise.all([
++        const [nativeTier1, tier2, tier2Experiences, tier3] = await Promise.all([
+             tier1Promise,
+             tier2Promise,
+             tier2ExperiencePromise,
+             tier3Promise,
+         ]);
++        const linked=wantTier1?linkedLearningCandidates({repos:deps.repos,config:deps.config,
++            tier1:nativeTier1,tier3,profile,traceOnly}):[];
++        const tier1=[...nativeTier1,...linked];
+         const tier1LatencyMs = wantTier1 ? Date.now() - tier1Start : 0;
+         let tier2LatencyMs = wantTier2 ? Date.now() - tier2Start : 0;
+         const tier3LatencyMs = wantTier3 ? Date.now() - tier3Start : 0;
+@@ -263,6 +267,7 @@
              now: deps.now(),
              profile,
              exactIdentifiers,
@@ -1037,6 +1149,26 @@
          });
          let mechanicalRanked = ranked.ranked;
          let fuseLatencyMs = Date.now() - fuseStart;
+@@ -358,7 +363,9 @@
+                 outcome: widenedFilter.outcome,
+             });
+         }
+-        const filtered = filterResult;
++        const filtered = retainLinkedDiscovery(filterResult,mechanicalRanked,deps.config,opts.signal);
++        if(filtered.discoveryHintCount)log.info("verified_skill_discovery",{
++            candidates:filtered.discoveryHintCount,mode:"optional-linked-descriptor",reason:filtered.degradationReason});
+         for (const candidate of mechanicalRanked) {
+             log.debug("rank.candidate", {
+                 refKind: candidate.candidate.refKind,
+@@ -390,7 +397,7 @@
+         const decisionGuidance = traceOnly
+             ? undefined
+             : collectDecisionGuidance({
+-                ranked: dedupedKept,
++                ranked: dedupedKept.filter(r=>!r.candidate.discoveryOnly),
+                 repos: deps.repos,
+             });
+         if (decisionGuidance &&
 --- a/dist/core/reward/reward.js
 +++ b/dist/core/reward/reward.js
 @@ -31,6 +31,8 @@
@@ -1240,3 +1372,26 @@
                  continue;
              deps.repos.skills.setStatus(s.id, "active", at);
              log.info("skill.auto_promoted", { skillId: s.id, name: s.name, eta: s.eta });
+--- a/dist/core/storage/repos/skills.js
++++ b/dist/core/storage/repos/skills.js
+@@ -127,6 +127,20 @@
+             const sql = `SELECT ${COLUMNS.join(", ")} FROM skills ${where} ${page}`;
+             return db.prepare(sql).all(params).map(mapRow);
+         },
++        // Bounded, exact source-policy discovery for the current owner/workspace.
++        // No model text or fuzzy IDs enter this query.
++        findBySourcePolicies(policyIds, ns, limit=1) {
++            const ids=Array.from(new Set(policyIds??[])).filter(id=>typeof id==="string"&&id).slice(0,12);
++            if(!ids.length||!ns?.workspaceId)return [];
++            const sql=`SELECT ${COLUMNS.join(", ")} FROM skills
++                WHERE owner_agent_kind=@agent AND owner_profile_id=@profile AND owner_workspace_id=@workspace
++                  AND status IN ('active','candidate')
++                  AND EXISTS (SELECT 1 FROM json_each(skills.source_policies_json) AS source
++                    WHERE source.value IN (SELECT value FROM json_each(@ids)))
++                ORDER BY eta DESC, updated_at DESC LIMIT @limit`;
++            return db.prepare(sql).all({agent:ns.agentKind,profile:ns.profileId,workspace:ns.workspaceId,
++                ids:JSON.stringify(ids),limit:Math.max(1,Math.min(12,Math.floor(limit)))}).map(mapRow);
++        },
+         count(filter = {}) {
+             const fragments = [];
+             const params = {};

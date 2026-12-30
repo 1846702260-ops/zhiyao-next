@@ -78,3 +78,36 @@ test('one actual scoped tier1 candidate gets a bounded semantic filter slot, not
   const allow=await llmFilterCandidates({query:'文件核对交付',ranked:reserved},{config,llm:{completeJson:async()=>({value:{ranked:[idx],sufficient:true}})},log,timeoutMs:2000});
   assert.equal(allow.kept[0].candidate.refId,skill.candidate.refId);
 });
+
+test('linked learned skill discovery is optional bounded and never a negative-filter override',async()=>{
+ const {linkedLearningCandidates,retainLinkedDiscovery}=await load('core/retrieval/learned-discovery.js');
+ const {renderSnippetForDebug,toPacket}=await load('core/retrieval/injector.js');
+ const config={tier1TopK:3,minTraceSim:0.25,minSkillEta:0.1,llmFilterMaxKeep:4};
+ const guide='Short transferable summary.\n'+('Do not inline hidden procedure details. '.repeat(100));
+ let looked;
+ const repos={verifiedLearningSkills:true,skills:{linkedLearningSkills(ids,k){
+   looked={ids,k};return [
+     {id:'native-1',name:'verified-artifact',status:'candidate',eta:.6,sourcePolicyIds:['p1'],invocationGuide:guide},
+     {id:'foreign',name:'no',status:'candidate',eta:.9,sourcePolicyIds:['p-other'],invocationGuide:guide},
+     {id:'old',name:'old',status:'archived',eta:.9,sourcePolicyIds:['p1'],invocationGuide:guide}
+   ];
+ }}};
+ const world=[{policyIds:['p1'],channels:[{channel:'vec',score:.55}]}];
+ const base={repos,config,tier1:[],tier3:world,profile:'default',traceOnly:false};
+ const linked=linkedLearningCandidates(base);assert.deepEqual(looked.ids,['p1']);assert.equal(linked.length,1);assert.equal(linked[0].refId,'native-1');
+ assert.equal(linked[0].cosine,0);assert.equal(linked[0].channels[0].channel,'linked_policy');
+ assert.deepEqual(linked[0].sourcePolicyIds,[]);assert.deepEqual(linked[0].decisionGuidance.preference,[]);
+ for(const change of [{profile:'personal_fact'},{traceOnly:true},{tier1:[{}]},{tier3:[{policyIds:['p1'],channels:[{channel:'fts',score:.9}]}]},
+   {tier3:[{policyIds:['p1'],channels:[{channel:'vec',score:.18}]}]},{repos:{...repos,verifiedLearningSkills:false}}])assert.deepEqual(linkedLearningCandidates({...base,...change}),[]);
+ const r={candidate:linked[0],relevance:.55,score:.55};
+ const filtered={kept:[],dropped:[r],outcome:'llm_failed_safe_cutoff',degradationReason:'foreground-timeout'};
+ assert.equal(retainLinkedDiscovery(filtered,[r],config).discoveryHintCount,1);
+ assert.equal(retainLinkedDiscovery({...filtered,outcome:'llm_filtered_empty'},[r],config).kept.length,0);
+ assert.equal(retainLinkedDiscovery({...filtered,degradationReason:'request-cancelled'},[r],config).kept.length,0);
+ assert.equal(retainLinkedDiscovery(filtered,[r],{...config,llmFilterMaxKeep:0}).kept.length,0);
+ const ac=new AbortController();ac.abort();assert.equal(retainLinkedDiscovery(filtered,[r],config,ac.signal).kept.length,0);
+ const {packet}=toPacket({ranked:[r],reason:'turn_start',tierLatencyMs:{},now:Date.now(),sessionId:'s',episodeId:'e',skillInjectionMode:'full'});
+ assert.match(packet.rendered,/relevance to this request is unconfirmed/);
+ assert.match(packet.rendered,/memos_skill_get/);
+ assert.ok(!packet.rendered.includes('Do not inline hidden procedure details. '.repeat(20)));
+});

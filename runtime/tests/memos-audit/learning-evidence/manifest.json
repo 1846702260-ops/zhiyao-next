@@ -63,12 +63,22 @@
     {
       "path": "dist/core/pipeline/retrieval-repos.js",
       "beforeSha256": "ee96315a3b1caf1f6e2c64d4a728439e309796ba4a09559e25367a06755d8937",
-      "afterSha256": "29991cf6b382a59e9915714786ba90070b9a671fca86565d7b390d4c8d1987a1"
+      "afterSha256": "b32b77745d15611575e6d8df09369ec9724b30da2ba9a7a3bfa2283e3ec349df"
     },
     {
       "path": "dist/core/pipeline/zy-learning.js",
       "beforeSha256": null,
       "afterSha256": "b227afb8c2a6aa90ab2697e099b0c6d018ecbfa5489df57b58ef0c6010b8dcd1"
+    },
+    {
+      "path": "dist/core/retrieval/injector.js",
+      "beforeSha256": "e8f4b00f95f7f3b88471ef271f348eee84c4f9e01eff05fa9acdb6ca15d53ab9",
+      "afterSha256": "38ceeb76b3bef70a85b07ce8d2a9e064fbeaa36205197d4d17aefced5ada227d"
+    },
+    {
+      "path": "dist/core/retrieval/learned-discovery.js",
+      "beforeSha256": null,
+      "afterSha256": "6695bb126dbb2e8e6776198549820e42d7afbd65e5d0c089bf2062584a1477b1"
     },
     {
       "path": "dist/core/retrieval/llm-filter.js",
@@ -83,7 +93,7 @@
     {
       "path": "dist/core/retrieval/retrieve.js",
       "beforeSha256": "6fa23ee0b23b292a91498c30e88a952535576d6c37c47e59ceb61e42a734354b",
-      "afterSha256": "46cdae1255fec5c9ff846b4a726eeafb0706a8e51d8992876aa8ee3535939c5c"
+      "afterSha256": "42290a8573401100d0b550bfc3ce3eb3ef5ef5d01bb13a1637296a663f01bc3e"
     },
     {
       "path": "dist/core/reward/reward.js",
@@ -104,6 +114,11 @@
       "path": "dist/core/skill/subscriber.js",
       "beforeSha256": "b3ada454d4f4935bdc43b6b132689e99cd2a77d50f55e4efd222263ef416e7ba",
       "afterSha256": "7ee51717e01cb1617d4a86e3a9f5411a7e1d08ddd8ad80d538170f18763f0648"
+    },
+    {
+      "path": "dist/core/storage/repos/skills.js",
+      "beforeSha256": "a714bb297335db22df447885b40879c26e7a7ab33314defc175bf4e67bf781e4",
+      "afterSha256": "d37e3626f4dfe4bd855e37033cc2b0d8ca2de8145267ec249f9cbda067f704a8"
     }
   ]
 }
