@@ -214,7 +214,7 @@ function newApp(input,stamp){
   return {appRevision:1,schemaRevision:1,dataRevision:1,source:input.source,sourceHash:sourceHash(input.source),schema,catalog:buildCatalog(null,schema),
     records,permissions:appPermissions(),status:'published',runtimeStatus:null,publishedAt:stamp,lastUpdate:{actor:'owner',action:'publish',at:stamp},versions:[]};
 }
-function validRequest(raw,spaceId){
+export function validateRichSpaceRequest(raw,spaceId){
   object(raw,['action','requestId','spaceId','expectedRevision','expectedAppRevision','title','description','source','schema','initialRecords','migrations','operations','permissions','versionRevision','interactive','runtimeStatus','sourceHash'],['action','requestId']);
   if(!ACTIONS.includes(raw.action))bad('未知小应用动作。');
   if(spaceId&&owns(raw,'spaceId')&&spaceId!==raw.spaceId)forbid('应用请求范围不匹配。');
@@ -333,7 +333,7 @@ export function createRichSpaceService({store,now=Date.now}={}){
   }
   async function execute(raw,scope,pathSpaceId){
     authorization(scope);
-    const input=validRequest(raw,pathSpaceId);
+    const input=validateRichSpaceRequest(raw,pathSpaceId);
     await checkOwner();
     const key=digest(input.requestId),fingerprint=digest(['rich-space',actorKey(scope),input]);
     return store.mutate(doc0=>{

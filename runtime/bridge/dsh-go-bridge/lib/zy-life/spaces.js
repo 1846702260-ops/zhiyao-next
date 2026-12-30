@@ -47,7 +47,10 @@ export function validateSpaceBlocks(raw){
   const result=unique(boundedArray(raw,spaceLimits.maxBlocks,b=>{
     if(!b||!TYPES.has(b.type))bad('不支持该空间组件。使用文本、清单、表格、指标或图表，不可执行任意HTML/JS。');
     const fields={text:['text'],checklist:['items'],table:['columns','rows'],metric:['value','unit'],chart:['points']}[b.type];
-    object(b,['id','type','title',...fields],['id','type','title',...fields.filter(k=>k!=='unit')]);
+    const required=['id','type','title',...fields.filter(k=>k!=='unit')];
+    const missing=required.filter(k=>!owns(b,k));
+    if(missing.length)bad('空间组件 '+b.type+' 缺少必填字段 '+missing.join('、')+'。空清单用 items:[]，空表格用真实 columns 和 rows:[]，空图表用 points:[]。请修正参数后再拟议。');
+    object(b,['id','type','title',...fields],required);
     const out={id:id(b.id),type:b.type,title:text(b.title,140)};
     if(b.type==='text')out.text=text(b.text,8000);
     if(b.type==='checklist')out.items=unique(boundedArray(b.items,spaceLimits.maxItems,r=>{
@@ -151,7 +154,7 @@ function publicSpace(s,doc,now=Date.now){
     permissions:app.permissions,status:app.status,runtimeStatus:app.runtimeStatus??null}:null;
   return clone({...p,links:projectLinks(p.links,doc),refresh:refreshView,activeWorkGrants,app:summary});
 }
-function validateRequest(input){
+export function validateSpaceRequest(input){
   object(input,['action','requestId','spaceId','expectedRevision','title','description','blocks','pinned','order','permissions','blockId','itemId','checked','refresh','links','versionRevision'],['action','requestId']);
   if(!ACTIONS.has(input.action))bad('不支持该空间操作。');
   const allowed={
@@ -285,7 +288,7 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
   }
   async function execute(raw,scope){
     authorization(scope);
-    const input=validateRequest(raw);
+    const input=validateSpaceRequest(raw);
     await checkOwner();
     let schedule=null;
     // Resolve actual native schedule before entering serialized storage. No user

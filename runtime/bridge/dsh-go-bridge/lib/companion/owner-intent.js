@@ -308,7 +308,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      if(!call)return fail('intent_evidence_unavailable','本轮实际原生工具调用无法核实，未执行。');
      if(known?.phase==='proposed'){
        if(known.actionHash!==exact.actionHash)return fail('intent_scope_conflict','同一个拟议动作的实际参数已变化，不可静默覆盖待主人确认的原参数。',{intentId:known.intentId});
-       return fail('owner_confirmation_required','已有该待确认动作，请主人确认。',{proposal:{intentId:known.intentId,action,label:known.label,expiresAt:known.expiresAtMs,targetVersion:known.targetVersion,targetRefs:known.targetRefs}});
+       return fail('owner_confirmation_required','已有该待确认动作，请自然说明内容、结束本轮并等待主人确认；普通明确短肯定即可，无需固定口令。',{proposal:{intentId:known.intentId,action,label:known.label,expiresAt:known.expiresAtMs,targetVersion:known.targetVersion,targetRefs:known.targetRefs}});
      }
      if(options.risk==='approval'&&!options.direct)return fail('native_approval_required','该动作必须由主人通过现有明确授权/原生审批。');
      const direct=options.direct===true;
@@ -323,7 +323,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      if(!live()||revision()!==rev)return fail('owner_policy_changed','当前主人授权已变化，未提交。');
      await append(row);
      if(!live()||revision()!==rev)return fail('admission_unknown','原生记录已写入但当前授权变化；需查询状态，未重复执行。',{intentId,requestId});
-     if(!direct)return fail('owner_confirmation_required','尚未执行。请用自然语言向主人说明这一具体拟议动作并等待确认。',{proposal:{intentId,action,label:row.label,expiresAt:row.expiresAtMs,targetVersion:row.targetVersion,targetRefs:row.targetRefs}});
+     if(!direct)return fail('owner_confirmation_required','尚未执行。请用自然语言向主人说明这一具体拟议动作并结束本轮、等待确认；普通明确短肯定即可，无需固定口令。',{proposal:{intentId,action,label:row.label,expiresAt:row.expiresAtMs,targetVersion:row.targetVersion,targetRefs:row.targetRefs}});
      return verified(row);
     }catch{return fail('intent_evidence_unavailable','无法持久核验本轮主人授权；未确认实际操作，不重复提交。');}
    });

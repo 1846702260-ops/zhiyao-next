@@ -42,6 +42,7 @@ const schema={collections:[{id:'entries',label:'计划',fields:[{id:'entry',labe
 const base={action:'app-create',title:'合成复盘空间',source,schema,initialRecords:{entries:[{id:'sample',values:{entry:'fixture-only'}}]}};
 const malicious={action:'app-create',title:'恶意替换',source:'<h1>Changed</h1>',schema};
 let currentCall=null;
+const modelSkillWire=[];
 function parseToolResult(raw){try{return JSON.parse(raw.trim())}catch{}try{return JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0]??'null')}catch{return null}}
 function choose(body){
  const system=textOf(body.system),messages=body.messages??[],last=messages.at(-1);
@@ -60,6 +61,9 @@ const fixture=createServer(async(req,res)=>{
  if(req.method!=='POST'||req.url!=='/v1/messages')return res.writeHead(404).end();
  const chunks=[];for await(const c of req)chunks.push(c);
  const body=JSON.parse(Buffer.concat(chunks));evidence.modelRequests++;
+ const all=[textOf(body.system),...(body.messages??[]).map(m=>textOf(m.content))].join('\n');
+ const lines=all.split('\n').filter(line=>line.includes('personalized-pages')&&line.includes('`'));
+ modelSkillWire.push({catalog:lines.some(l=>l.includes('知遥 App 的长期清单')),originalCatalog:lines.some(l=>l.includes('Plan an optional page')),loadedGuidance:all.includes('【当前入口：知遥 App 主Chat】'),originalBody:all.includes('# Personalized pages')});
  const plan=choose(body); res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
  const emit=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify({type:event,...data})+'\n\n');
  emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:8,output_tokens:1}}});
@@ -167,6 +171,19 @@ try{
  await recordProjection('schedule-owner',await http('/dsh-go/v1/zy/schedule'));
  const anon=await http('/dsh-go/v1/zy/owner-intents',{cookie:null});
  check('anonymous cannot see native owner-intent projection',anon.status>=300&&!anon.data?.items,{status:anon.status});
+ const scopedSkillStart=modelSkillWire.length;
+ await ask(sid,'只读核对知遥与上游个性化页面的实际技能区别。',{call:{name:'skill',input:{name:'personalized-pages'}}});
+ const scopedWire=modelSkillWire.slice(scopedSkillStart);
+ check('actual Chat provider wire advertises scoped page skill, loaded instructions preserve upstream behind explicit separate plugin intent',scopedWire.some(x=>x.catalog)&&scopedWire.some(x=>x.loadedGuidance&&x.originalBody),scopedWire);
+ const work=(await rpc('session/create',{request:{agentPreset:'standard',cwd}})).sessionId;
+ const workSkillStart=modelSkillWire.length;
+ await ask(work,'Check the original DSH page planner instructions only.',{call:{name:'skill',input:{name:'personalized-pages'}}});
+ const workWire=modelSkillWire.slice(workSkillStart);
+ check('actual standard Work provider and loaded original skill unchanged',workWire.some(x=>x.originalCatalog)&&workWire.some(x=>x.originalBody)&&workWire.every(x=>!x.catalog&&!x.loadedGuidance),workWire);
+ const broken={action:'create',title:'购物清单',description:'名称和数量',blocks:[{id:'weekly-shopping',type:'checklist',title:'本周要买'}]};
+ const invalid=await ask(sid,'我想要购物清单空间，先让我看方案再确认。',{call:spaceCall(broken)});
+ const inv=result(invalid);
+ check('real Q4 regression invalid missing checklist items fails before proposal or write, provides exact corrective field',inv?.kind==='invalid_proposal'&&inv?.message?.includes('items')&&!proposal(invalid)&&await spaceCount()===0&&!(await intentProjection()).data.items.some(x=>x.action==='space.create'),inv);
  const pending=await ask(sid,'我想有一份每天复盘的持久交互工具。',{call:spaceCall(base)});
  const first=proposal(pending);
  check('ambiguous natural desire creates actual pending proposal, zero real writes',!!first?.intentId&&await spaceCount()===0,resultRecord(pending).map(x=>x.code??x.kind??'ok'));
@@ -218,6 +235,12 @@ try{
  check('two actual concurrent pending proposals create no private state',resultRecord(multiple).filter(x=>x.proposal?.intentId).length===2&&await spaceCount()===sCount&&await goalCount()===gCount,resultRecord(multiple).map(x=>x.kind??x.code??'ok'));
  const ambiguous=await ask(sid,'好',{call:spaceCall({action:'app-create'})});
  check('bare affirmative while multiple proposals exist never guesses which to execute',!result(ambiguous)?.ok&&await spaceCount()===sCount&&await goalCount()===gCount,resultRecord(ambiguous).map(x=>x.kind??x.code??'ok'));
+ const countBeforeShopping=await spaceCount();
+ const shopping={action:'create',title:'合成购物清单',description:'名称和数量',blocks:[{id:'weekly-shopping',type:'checklist',title:'本周要买',items:[]}]};
+ const pendingShopping=proposal(await ask(sid,'我想要一个购物清单，先拟具体方案，合适再用。',{call:spaceCall(shopping)}));
+ check('corrected empty checklist creates native pending only',!!pendingShopping?.intentId&&await spaceCount()===countBeforeShopping);
+ const shoppingResult=result(await ask(sid,'好',{call:spaceCall({action:'create',intentId:pendingShopping.intentId})}));
+ check('literal short natural affirmative creates original valid empty-checklist Space with real readback',shoppingResult?.ok===true&&shoppingResult.space?.title===shopping.title&&shoppingResult.space?.blocks?.[0]?.type==='checklist'&&shoppingResult.space.blocks[0].items.length===0&&await spaceCount()===countBeforeShopping+1&&((await read(shoppingResult.space.id)).data.space.id===shoppingResult.space.id));
  evidence.success=true;exitCode=0;
 }catch(error){evidence.error=String(error?.message??error);console.error('QA failure:',evidence.error);}
 finally{
