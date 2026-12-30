@@ -14,6 +14,7 @@ import '../../state/shell_skin_state.dart' show ShellSkinScope;
 import '../common/guarded_selectable_text.dart';
 import '../theme/theme.dart';
 import 'muse_message_presentation.dart';
+import '../spaces/space_chat_reference.dart';
 
 enum _Action { reply, copy, select, share, more }
 
@@ -90,16 +91,29 @@ class MuseMessage extends StatelessWidget {
     final style = baseText != null && !mine && theme.components.useReadingFontForReply
         ? theme.readingTextStyle(baseText)
         : baseText;
-    final content = !mine && !selecting && !preview && _richSyntax.hasMatch(text)
-        ? MarkdownBody(text: text, passive: true, replyTypography: true, selectable: false)
+    final reference = !mine && !selecting && !preview
+        ? SpaceChatReferences.parse(text)
+        : SpaceChatReferences(text, const []);
+    final shown = reference.text;
+    final body = !mine && !selecting && !preview && _richSyntax.hasMatch(shown)
+        ? MarkdownBody(text: shown, passive: true, replyTypography: true, selectable: false)
         : selecting || (isDesktop && !preview)
         ? GuardedSelectableText(
-            text,
+            shown,
             key: selecting ? const ValueKey('muse-preview-selectable') : null,
             style: style,
             onSelectionChanged: onSelectionChanged,
           )
-        : Text(text, style: style);
+        : Text(shown, style: style);
+    final content = reference.ids.isEmpty
+        ? body
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (shown.isNotEmpty) body,
+              for (final id in reference.ids) SpaceChatCard(key: ValueKey(id), spaceId: id),
+            ],
+          );
     if (useNativeUser) {
       final decoration = themeUserBubbleDecoration(context);
       final bubble = Container(

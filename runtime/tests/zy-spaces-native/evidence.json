@@ -1,0 +1,658 @@
+{
+  "startedAt": "2026-12-30T11:51:05.899Z",
+  "engine": "0.3.0-rc.4",
+  "mode": "real native loopback host / synthetic LLM; separate disposable HOME",
+  "checks": [
+    {
+      "name": "actual rc.4 owner login and native WS event stream",
+      "ok": true
+    },
+    {
+      "name": "anonymous and forged principal cannot list owner spaces",
+      "ok": true,
+      "detail": [
+        {
+          "status": 401,
+          "code": null
+        },
+        {
+          "status": 401,
+          "code": null
+        }
+      ]
+    },
+    {
+      "name": "unauthenticated mutation rejected",
+      "ok": true,
+      "detail": {
+        "status": 401,
+        "code": null
+      }
+    },
+    {
+      "name": "different Origin does not gain access even with owner cookie",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "code": null
+      }
+    },
+    {
+      "name": "fresh owner space list is actually empty",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "private list is never cacheable",
+      "ok": true
+    },
+    {
+      "name": "HTTP owner creates a typed five-component space",
+      "ok": true,
+      "detail": {
+        "status": 201,
+        "code": null
+      }
+    },
+    {
+      "name": "space version identities reported",
+      "ok": true
+    },
+    {
+      "name": "space includes explicit owner authority controls",
+      "ok": true
+    },
+    {
+      "name": "fresh independent owner client reads authoritative identical space",
+      "ok": true
+    },
+    {
+      "name": "replaying create with identical requestId keeps stable ID/version",
+      "ok": true
+    },
+    {
+      "name": "same requestId different payload is rejected",
+      "ok": true,
+      "detail": {
+        "status": 409,
+        "code": "zy/space-request-conflict"
+      }
+    },
+    {
+      "name": "second distinct space has a different persistent ID",
+      "ok": true
+    },
+    {
+      "name": "component native action persists checkbox at new revision",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "second client receives exact changed data and versions",
+      "ok": true
+    },
+    {
+      "name": "independent stale client rejected by CAS",
+      "ok": true,
+      "detail": {
+        "status": 409,
+        "code": "zy/space-stale"
+      }
+    },
+    {
+      "name": "stale client cannot overwrite current data",
+      "ok": true
+    },
+    {
+      "name": "exact replay is idempotent after successful component mutation",
+      "ok": true
+    },
+    {
+      "name": "metadata edit changes stable record, preserves checklist",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "actual version history contains original and intermediate revision",
+      "ok": true
+    },
+    {
+      "name": "history and export denied to anonymous",
+      "ok": true
+    },
+    {
+      "name": "owner changes current security state before restoration",
+      "ok": true
+    },
+    {
+      "name": "undo creates monotonic new revision on same ID, restoring exact historic data but not historic permissions",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "actual owner-only export format/current record readback and no internal journal/grant/prompt secrets",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "unknown historical revision explicitly rejected",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "code": "zy/space-version-not-found"
+      }
+    },
+    {
+      "name": "redo target is a real retained version after permission-only revision",
+      "ok": true
+    },
+    {
+      "name": "redo by actual existing version preserves checklist/title and revoked permission",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "actual existing zy-life Goal route creates owner record, not a second database",
+      "ok": true,
+      "detail": {
+        "status": 201,
+        "code": null
+      }
+    },
+    {
+      "name": "space link resolves true existing owner Goal ID",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "actual original goal title change projects live in existing space",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "unknown link ID cannot be invented by owner/model",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "code": "zy/space-link-not-found"
+      }
+    },
+    {
+      "name": "cross-space or absent block target refused",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "code": "zy/space-not-found"
+      }
+    },
+    {
+      "name": "space A operations do not change B",
+      "ok": true
+    },
+    {
+      "name": "undeclared executable HTML/JS fields rejected",
+      "ok": true,
+      "detail": {
+        "status": 400,
+        "code": "zy/space-invalid"
+      }
+    },
+    {
+      "name": "arbitrary executable widget type not admitted",
+      "ok": true,
+      "detail": {
+        "status": 400,
+        "code": "zy/space-invalid"
+      }
+    },
+    {
+      "name": "duplicate internal identifiers rejected",
+      "ok": true,
+      "detail": {
+        "status": 400,
+        "code": "zy/space-invalid"
+      }
+    },
+    {
+      "name": "unknown record has explicit 404, not fake blank space",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "code": "zy/space-not-found"
+      }
+    },
+    {
+      "name": "owner can configure navigation placement",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "archive is a durable status not destructive delete",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "archived space rejects data mutation",
+      "ok": true,
+      "detail": {
+        "status": 409,
+        "code": "zy/space-archived"
+      }
+    },
+    {
+      "name": "restore preserves ID and data",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "actual host stop/restart and new client login preserves IDs, title and revisions",
+      "ok": true
+    },
+    {
+      "name": "actual persisted checklist survived host and app-client reset",
+      "ok": true
+    },
+    {
+      "name": "native main Chat pointer ready",
+      "ok": true
+    },
+    {
+      "name": "actual canonical native Chat is owner-bound",
+      "ok": true
+    },
+    {
+      "name": "native main Chat has real zy_space tool and actual create result",
+      "ok": true,
+      "detail": {
+        "actualSuccess": true,
+        "toolVisible": true,
+        "modelObservedId": true,
+        "beforeCreate": 2,
+        "afterCreate": 3,
+        "tools": [
+          "zy_space"
+        ],
+        "resultCodes": [
+          {
+            "ok": true,
+            "code": "ok",
+            "space": true
+          }
+        ],
+        "sampledCatalog": [
+          {
+            "marker": "SPACE_QA_CREATE",
+            "toolAvailable": true,
+            "model": "deepseek-flash"
+          },
+          {
+            "marker": "SPACE_QA_CREATE",
+            "toolAvailable": true,
+            "model": "deepseek-flash"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Chat response includes the actual returned dsh-space card and ID",
+      "ok": true
+    },
+    {
+      "name": "second client reads actual Chat-created record",
+      "ok": true
+    },
+    {
+      "name": "native Chat turn recorded real live WS traffic",
+      "ok": true,
+      "detail": {
+        "frameCount": 3
+      }
+    },
+    {
+      "name": "native Chat list actually sees created record and original spaces",
+      "ok": true
+    },
+    {
+      "name": "native Chat detail reads host authority",
+      "ok": true
+    },
+    {
+      "name": "native Chat update affects existing stable space ID",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "natural Chat checklist edit persisted to second client",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "actual native plan mode cannot write a space",
+      "ok": true,
+      "detail": {
+        "calls": [
+          "zy_space"
+        ],
+        "codes": [
+          "space-authority-required"
+        ]
+      }
+    },
+    {
+      "name": "negative owner intent is not write authorization",
+      "ok": true,
+      "detail": [
+        "space-authority-required"
+      ]
+    },
+    {
+      "name": "quoted external text cannot create a space",
+      "ok": true,
+      "detail": [
+        "owner-confirmation-required"
+      ]
+    },
+    {
+      "name": "model-chosen wrong observed space target rejected",
+      "ok": true,
+      "detail": [
+        "ok",
+        "target-mismatch"
+      ]
+    },
+    {
+      "name": "noncanonical Chat cannot create a new owner space",
+      "ok": true,
+      "detail": [
+        "owner-main-chat-required"
+      ]
+    },
+    {
+      "name": "owner can revoke space Chat/Work/refresh authority",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "owner-revoked permission stops even direct native Chat write",
+      "ok": true,
+      "detail": [
+        "zy/space-forbidden"
+      ]
+    },
+    {
+      "name": "ordinary ungranted Work has no private space read authority",
+      "ok": true,
+      "detail": {
+        "toolVisible": true,
+        "codes": [
+          "space-authority-required"
+        ]
+      }
+    },
+    {
+      "name": "explicit owner reauthorization of scoped Work only",
+      "ok": true
+    },
+    {
+      "name": "actual native delegated Work dispatch called by canonical Chat",
+      "ok": true
+    },
+    {
+      "name": "native Work real row and separate session, not synthetic task ID",
+      "ok": true
+    },
+    {
+      "name": "independent main Chat reads while native Work is actively held",
+      "ok": true,
+      "detail": {
+        "workStatus": "running"
+      }
+    },
+    {
+      "name": "actual owner grant is linked to real scoped native Work",
+      "ok": true,
+      "detail": [
+        "ok"
+      ]
+    },
+    {
+      "name": "authoritative grant is visible in host record, exact base revision",
+      "ok": true
+    },
+    {
+      "name": "authorized worker completes through native Work turn",
+      "ok": true
+    },
+    {
+      "name": "granted worker gets only correct private space and denied foreign target",
+      "ok": true,
+      "detail": [
+        "ok",
+        "space-scope-mismatch",
+        "ok",
+        "ok"
+      ]
+    },
+    {
+      "name": "single-use authorized Work updates real checkbox exactly once",
+      "ok": true,
+      "detail": {
+        "revisionBefore": 6,
+        "revisionAfter": 7
+      }
+    },
+    {
+      "name": "scoped private Work actual egress call denied before even loopback network request",
+      "ok": true,
+      "detail": {
+        "loopbackProbeRequests": 0
+      }
+    },
+    {
+      "name": "actual scoped native Work creates and reads artifact file, independent disk verification",
+      "ok": true
+    },
+    {
+      "name": "native completion receipt returned to original canonical Chat, same task ID",
+      "ok": true,
+      "detail": {
+        "nativeReceipt": false,
+        "naturalReply": true,
+        "reviewState": "delivered"
+      }
+    },
+    {
+      "name": "real native scheduler asks the actual owner before creating refresh",
+      "ok": true
+    },
+    {
+      "name": "native schedule_create actually executes from canonical owner Chat",
+      "ok": true,
+      "detail": {
+        "tools": [
+          "schedule_create"
+        ],
+        "codes": [
+          "ok"
+        ],
+        "eventTypes": [
+          "tool/call",
+          "tool/result",
+          "turn/end"
+        ],
+        "catalogCount": 1
+      }
+    },
+    {
+      "name": "native schedule is persisted, target exactly original Chat",
+      "ok": true
+    },
+    {
+      "name": "nonexistent schedule ID cannot manufacture refresh authority",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "code": "zy/space-forbidden"
+      }
+    },
+    {
+      "name": "authenticated owner binds original real native schedule to one space",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "code": null
+      }
+    },
+    {
+      "name": "native due message exact schedule receipt and original Chat",
+      "ok": true
+    },
+    {
+      "name": "native wall-clock refresh persists same space with actual changed checkbox",
+      "ok": true,
+      "detail": {
+        "revisionBefore": 8,
+        "revisionAfter": 9
+      }
+    },
+    {
+      "name": "fake schedule looking direct user text cannot bypass scope",
+      "ok": true
+    },
+    {
+      "name": "real native scheduler asks the actual owner before creating refresh",
+      "ok": true
+    },
+    {
+      "name": "second actual schedule creates a separate revocable occurrence",
+      "ok": true
+    },
+    {
+      "name": "explicit owner binds separate valid occurrence",
+      "ok": true
+    },
+    {
+      "name": "explicit owner revocation stops future scheduled space writes",
+      "ok": true
+    },
+    {
+      "name": "actual native due after revoke attempts update but rejects it",
+      "ok": true,
+      "detail": [
+        "schedule-space-not-authorized"
+      ]
+    },
+    {
+      "name": "revoked occurrence cannot modify authoritative data",
+      "ok": true
+    },
+    {
+      "name": "real native scheduler asks the actual owner before creating refresh",
+      "ok": true
+    },
+    {
+      "name": "real schedule created for failure-injection test",
+      "ok": true
+    },
+    {
+      "name": "owner authorized specific native failure-test occurrence",
+      "ok": true
+    },
+    {
+      "name": "native actual failure occurrence persisted honest failure without changing typed data",
+      "ok": true,
+      "detail": {
+        "lastError": "zy/space-not-found",
+        "lastResult": "failed",
+        "unchangedData": true
+      }
+    },
+    {
+      "name": "native Chat result and revocation survive whole-host restart",
+      "ok": true
+    },
+    {
+      "name": "independent fresh native host cannot read another host space ID even as owner",
+      "ok": true,
+      "detail": {
+        "status": 404,
+        "code": "zy/space-not-found"
+      }
+    },
+    {
+      "name": "same request ID on another host gets independent durable scope and space ID",
+      "ok": true,
+      "detail": {
+        "status": 201,
+        "code": null
+      }
+    }
+  ],
+  "modelRequests": 58,
+  "externalModelRequests": 0,
+  "realDeviceTest": false,
+  "bootCount": 4,
+  "clientCounts": {
+    "independentNativeLogins": 6,
+    "canonicalChat": 1,
+    "noncanonicalChat": 1,
+    "manualWork": 1
+  },
+  "finishedAt": "2026-12-30T11:52:28.600Z",
+  "passed": 94,
+  "failed": 0,
+  "sourceBackendCommit": "933c2dc02a50c1717463da6f1b0539e2cfee3647",
+  "backendFileSha256": {
+    "runtime/bridge/dsh-go-bridge/lib/index.js": "67b5da27499aa9914b297685b95c98d548f55a204af00fd398e370fec08f1e9a",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/spaces.js": "8196fbadb9904cfb9095f87c7cbee5bd46d6bda3556aeba535607ac1cfa43f4b",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/store.js": "d88e3ea753a984b60e32201ee54b7d5212f4bf9dc6fdd74ed2031920e9814962",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/routes.js": "b30d000f9e96a2e862f269342bec89caf03a0b7f2e568506491b68cd45e088dd",
+    "runtime/bridge/dsh-go-bridge/lib/zy-life/chat-space-tool.js": "e713cb77a149b7b0e8bbac72d97550e5e99515a7937e4ba7d4628fd7b7be8417"
+  },
+  "success": true,
+  "scopeLimits": [
+    "Actual native rc.4 with synthetic loopback provider; not actual paid/commercial model",
+    "No real iPhone/Windows or production host test",
+    "Private owner scope only; public sharing out of test scope"
+  ]
+}

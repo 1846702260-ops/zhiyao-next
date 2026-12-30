@@ -59,6 +59,7 @@ import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
 import { createZyLifeGenerator } from './zy-life/generator.js';
 import { mountGrowthFeedbackContext } from './zy-life/chat-feedback-context.js';
 import { includeChatGrowth } from './zy-life/chat-growth-tool.js';
+import { includeSpaceTools, mountScopedSpaceAuthority, createSpaceScheduleValidator } from './zy-life/chat-space-tool.js';
 import { createIdeaEngine, defaultIdeaCapabilities, createIdeaSignalProbe } from './zy-life/idea-engine.js';
 import { createGoalPlanner } from './zy-life/goal-engine.js';
 import { createGoalPolicyAdapter } from './zy-life/goal-policy.js';
@@ -558,6 +559,8 @@ export function apply(ctx, config) {
   const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name),markWorkAccepted:orchestration.markAccepted });
   const growthAuthority=mountGrowthFeedbackContext(ctx,()=>currentTasks?.ownerGrowthFeedback);
   ctx.inject(['tools'],scope=>includeChatGrowth(scope,()=>growthAuthority,()=>currentTasks?.ownerGrowthOperation));
+  const scopedSpaceAuthority=mountScopedSpaceAuthority(ctx);
+  ctx.inject(['tools'],scope=>includeSpaceTools(scope,()=>growthAuthority,()=>scopedSpaceAuthority,()=>currentTasks));
   if(personaProfile)ctx.inject(['tools'],scope=>includePersonaGrowth(scope,personaProfile,()=>growthAuthority));
   ctx.provide('zyControl', control);
   ctx.inject(['tools'],scope=>includeChatControl(scope));
@@ -746,7 +749,9 @@ export function apply(ctx, config) {
       if(typeof svc?.growth!=='function')throw Error('native-memos-not-ready');
       return svc.growth(input,signal);
     };
+    const mainChat = createOwnerMainChat({home:process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),controller:()=>webCtx.get('sessionController')});
     const zyLifeRoutes = createZyLifeRoutes(webCtx, {
+      validateSpaceSchedule: createSpaceScheduleValidator({webCtx,mainChat}),
       send,
       readBody,
       generator: createZyLifeGenerator({
@@ -793,6 +798,8 @@ export function apply(ctx, config) {
     museTaskRoutes.feedDiscussion=zyLifeRoutes.discussion;
     museTaskRoutes.ownerGrowthFeedback=zyLifeRoutes.ownerGrowthFeedback;
     museTaskRoutes.ownerGrowthOperation=zyLifeRoutes.ownerGrowthOperation;
+    museTaskRoutes.ownerSpaceServiceFor=zyLifeRoutes.ownerSpaceServiceFor;
+    museTaskRoutes.ownerSpaceMainChat=mainChat;
     museTaskRoutes.setPreparationAuthority?.(zyLifeRoutes.preparationAuthority);
     // Startup recovery for review admission (same createReview rules; no new message queue).
     const reviewRetryTimer = setTimeout(() => {
@@ -800,7 +807,6 @@ export function apply(ctx, config) {
     }, 5_500);
     reviewRetryTimer.unref?.();
     webCtx.effect(() => () => clearTimeout(reviewRetryTimer), 'dsh-go-bridge: review startup recovery');
-    const mainChat = createOwnerMainChat({home:process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),controller:()=>webCtx.get('sessionController')});
     const messageSearch=createOwnerMessageSearch({ctx:webCtx,mainChat,taskIndex:()=>museTaskRoutes.index});
     webCtx.effect(()=>()=>messageSearch.dispose(),'dsh-go-bridge: owner native message search');
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });

@@ -48,6 +48,14 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
     ideas: [],
     goals: [],
     workLinks: [],
+    // Durable private spaces use this same owner transaction log, not MemOS.
+    spaces: [],
+    spaceOperations: {},
+    spaceWorkGrants: [],
+    spaceVersions: {},
+    richSpaceApps: {},
+    spaceRevision: 0,
+    spaceScopeId: null,
     schedule: {
       mode: 'off',
       enabled: false,
@@ -160,10 +168,15 @@ export function createZyStore({ filePath, owner = 'owner', home, io = fsp, now =
   }
 
   /** Apply a mutation against the latest persisted document; persist only when it returns normally. */
-  async function mutate(fn) {
+  async function mutate(fn, { commitIf, protectOwner = false } = {}) {
     return serialized(path, async () => {
-      const doc = normalizeDoc(await load(), { owner, now: now() });
+      const raw = await load();
+      if(protectOwner && raw && raw.owner !== owner) {
+        throw Object.assign(new Error('owner scope mismatch'), { status: 403, code: 'zy/owner-scope' });
+      }
+      const doc = normalizeDoc(raw, { owner, now: now() });
       const result = await fn(doc);
+      if(commitIf && !commitIf(result)) return result;
       doc.revision = (doc.revision ?? 0) + 1;
       doc.updatedAt = now();
       await save(doc);
