@@ -54,6 +54,7 @@ export function emptyDoc({ owner = 'owner', now = Date.now() } = {}) {
     spaceWorkGrants: [],
     spaceVersions: {},
     spaceRevision: 0,
+    spaceScopeId: null,
     schedule: {
       mode: 'off',
       enabled: false,

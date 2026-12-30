@@ -87,6 +87,8 @@ function state(doc){
   if(doc.spaceOperations===undefined)doc.spaceOperations={};
   if(doc.spaceWorkGrants===undefined)doc.spaceWorkGrants=[];
   if(doc.spaceVersions===undefined)doc.spaceVersions={};
+  if(doc.spaceScopeId===undefined)doc.spaceScopeId=null;
+  if(doc.spaceScopeId!==null&&(typeof doc.spaceScopeId!=='string'||!/^[a-f0-9-]{36}$/i.test(doc.spaceScopeId)))issue('corrupt',500,'空间宿主范围不可读。');
   if(!Array.isArray(doc.spaces)||!doc.spaceOperations||typeof doc.spaceOperations!=='object'||Array.isArray(doc.spaceOperations)||!Array.isArray(doc.spaceWorkGrants)||!doc.spaceVersions||typeof doc.spaceVersions!=='object'||Array.isArray(doc.spaceVersions))issue('corrupt',500,'空间存储不可读，未覆盖旧数据。');
   if(!Number.isSafeInteger(doc.spaceRevision)||doc.spaceRevision<0)doc.spaceRevision=0;
   return doc;
@@ -136,7 +138,7 @@ function keepVersion(doc,s){
 function publicSpace(s,doc,now=Date.now){
   // The native prompt hash, internal grant identity, and request journal are not
   // exposed to components or model text; only a user's exact scoped surface.
-  const {creationFingerprint,refresh,...p}=s;
+  const {creationFingerprint,creationRequestKey,refresh,...p}=s;
   const {promptHash,chatSessionId,lastOccurrenceRef,lastAttemptRef,...refreshView}=refresh??defaultRefresh();
   const activeWorkGrants=doc.spaceWorkGrants.filter(g=>g.spaceId===s.id&&!g.consumed&&!g.revoked&&g.expiresAt>now()&&g.baseRevision===s.revision).length;
   return clone({...p,links:projectLinks(p.links,doc),refresh:refreshView,activeWorkGrants});
@@ -262,7 +264,7 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
   async function list(){
     const doc=await read();
     const sort=(a,b)=>Number(b.pinned)-Number(a.pinned)||a.order-b.order||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id);
-    return {spaces:doc.spaces.slice().sort(sort).map(s=>publicSpace(s,doc,now)),revision:doc.spaceRevision,limits:spaceLimits};
+    return {spaces:doc.spaces.slice().sort(sort).map(s=>publicSpace(s,doc,now)),revision:doc.spaceRevision,scopeId:doc.spaceScopeId,limits:spaceLimits};
   }
   async function get(spaceId){const doc=await read();return publicSpace(find(doc,spaceId),doc,now);}
   async function versions(spaceId){
@@ -293,8 +295,10 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
         checkScope(input,null,doc,scope,now);
         // Deterministic owner/request-derived creation ID preserves idempotence
         // even after the bounded operation ledger has rotated.
-        const spaceId='space-'+digest([owner,input.requestId]).slice(0,32);
-        const older=doc.spaces.find(s=>s.id===spaceId);
+        const legacyId='space-'+digest([owner,input.requestId]).slice(0,32);
+        if(!doc.spaceScopeId)doc.spaceScopeId=randomUUID();
+        const spaceId='space-'+digest([doc.spaceScopeId,owner,input.requestId]).slice(0,32);
+        const older=doc.spaces.find(s=>s.id===spaceId||s.creationRequestKey===key||s.id===legacyId);
         if(older){
           if(older.creationFingerprint!==fingerprint)issue('request-conflict',409,'新建请求编号已使用。');
           return {space:publicSpace(older,doc,now),deduplicated:true,operationRevision:1};
@@ -303,7 +307,7 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
         const stamp=iso(now);
         const s={id:spaceId,title:input.title,description:input.description??'',revision:1,viewVersion:1,dataRevision:1,
           status:'active',pinned:input.pinned??false,order:input.order??doc.spaces.length,createdAt:stamp,updatedAt:stamp,
-          permissions:defaultPermissions(),blocks:input.blocks??[],links:input.links??[],refresh:defaultRefresh(),creationFingerprint:fingerprint,
+          permissions:defaultPermissions(),blocks:input.blocks??[],links:input.links??[],refresh:defaultRefresh(),creationFingerprint:fingerprint,creationRequestKey:key,
           lastUpdate:{actor:scope.actor,action:'create',at:stamp}};
         verifyLinks(s.links,doc);
         if(bytes(s)>MAX_BYTES)bad('空间数据超过大小限制。');

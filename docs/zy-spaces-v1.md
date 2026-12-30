@@ -16,12 +16,12 @@
 
 与其他 `zy-life` 接口一样使用既有 owner 认证；空间路由另外验证实际 native owner principal，禁止旧版不确定的匿名主人回退。客户端固定同源、拒绝重定向；数据响应 `Cache-Control: no-store`。旧宿主未知路由显示不支持，不建立客户端本地替代数据。
 
-- `GET /dsh-go/v1/zy/spaces` → `{v:1,ok:true,spaces,revision,limits}`，已置顶优先，独立排序值与稳定ID。归档记录保留。
+- `GET /dsh-go/v1/zy/spaces` → `{v:1,ok:true,spaces,revision,scopeId,limits}`，已置顶优先，独立排序值与稳定ID。归档记录保留。
 - `GET /dsh-go/v1/zy/spaces/:spaceId` → `{v:1,ok:true,space}`。
 - `GET /dsh-go/v1/zy/spaces/:spaceId/versions` → 私有近期可恢复版本的元数据，最多8个/空间，全局受容量限制；不投射旧权限。
 - `GET /dsh-go/v1/zy/spaces/:spaceId/export` → `{v:1,ok:true,format:"zy-space-export/1",space}`，当前空间的主人授权数据 JSON 导出；不含 native grant、凭据、请求日志或内部日程哈希。
 - `POST /dsh-go/v1/zy/spaces` → `{v:1,ok:true,space,deduplicated,operationRevision}`。精确字段；拒绝未知对象字段、输入类型、危险原型标识、重复ID、超长数据。
-  - `create`：`requestId,title,description?,blocks?,pinned?,order?,links?`；新建201，重放200。稳定ID由 owner+新建请求号派生；不会重复生成。
+  - `create`：`requestId,title,description?,blocks?,pinned?,order?,links?`；新建201，重放200。稳定ID由宿主持久随机空间命名域+owner+新建请求号派生；不会重复生成。
   - `update`：`spaceId,expectedRevision,requestId,title?,description?,blocks?,links?`。
   - `toggle`：`spaceId,expectedRevision,requestId,blockId,itemId,checked`。
   - `reorder`：`spaceId,expectedRevision,requestId,pinned?,order?`。

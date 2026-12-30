@@ -228,3 +228,11 @@ test('only real scoped refresh failure recorded; preserves data and last success
   const d=(await svc.execute(toggle(c,true,'request-retry-real'),{...scope,expectedRevision:c.revision})).space;
   assert.equal(d.refresh.status,'updated');assert.equal(d.refresh.lastError,null);assert.ok(d.refresh.lastSuccessAt);assert.equal(d.dataRevision,c.dataRevision+1);
 });
+test('same requestId on a second host does not identify the first host space',async t=>{
+  const x=await fixture(t),y=await fixture(t);
+  const a=(await x.svc.execute(create(),owner)).space,b=(await y.svc.execute(create(),owner)).space;
+  assert.notEqual(a.id,b.id);
+  assert.notEqual((await x.svc.list()).scopeId,(await y.svc.list()).scopeId);
+  await assert.rejects(()=>y.svc.get(a.id),code('not-found'));
+  assert.equal((await x.make().execute(create(),owner)).space.id,a.id);
+});
