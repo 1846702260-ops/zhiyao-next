@@ -63,7 +63,7 @@ function dispatchIdentity(origin, kind, payload, selection) {
 // Use the authenticated owner's actual separated clauses, not a model's
 // paraphrase or a guessed task title. Preserve URL query punctuation.
 function ownerClauses(text){
-  text=String(text??'');const spans=links(text).map(u=>{const start=text.indexOf(u);return [start,start+u.length];});
+  text=String(text??'');const spans=[];let scan=0;for(const url of links(text)){const start=text.indexOf(url,scan);if(start>=0){spans.push([start,start+url.length]);scan=start+url.length;}}
   const parts=[];let start=0;
   for(const m of text.matchAll(/[。；;！？\n]/gu)){
     if(spans.some(([a,b])=>m.index>=a&&m.index<b))continue;

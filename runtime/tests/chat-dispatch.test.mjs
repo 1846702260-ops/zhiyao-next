@@ -339,7 +339,11 @@ test('browser dispatch explains missing steps separately from altered owner text
   assert.match(workIntent(args,origin),/steps.*proof="browser"/);
   args.steps=[{proof:'browser'}];
   assert.equal(workIntent(args,origin),undefined);
-  assert.match(workIntent({...args,objective:origin.text.replace('example.org','other.org')},origin),/逐字复制/);
+  assert.match(workIntent({...args,objective:origin.text.replace('example.org','other.org')},origin),/ownerObjective.*不引入其他网址/);
+  const separated={owner:true,text:'当前页面是 https://example.org/。用受控浏览器查看活动目录并让我看真实画面',targetUrls:['https://example.org/']};
+  const quoted={...args,ownerObjective:'用受控浏览器查看活动目录并让我看真实画面',objective:'用浏览器打开 https://example.org/ 并查看实际活动目录'};
+  assert.equal(workIntent(quoted,separated),undefined);
+  assert.match(workIntent({...quoted,objective:quoted.objective.replace('example.org','other.org')},separated),/不引入其他网址/);
   assert.ok(workIntent(args,{...origin,owner:false}));
 });
 
