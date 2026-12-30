@@ -167,7 +167,22 @@ async function rpc(method,args={}){
  const origin=new URL(hostUrl).origin;
  const response=await fetch(origin+'/api/'+method,{method:'POST',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method,payload:{args}})});
  assert.equal(response.status,200);
- const body=await response.json();assert.equal(body.result.ok,true,JSON.stringify(body.result.error));return body.result.value;
+ let body;
+ if(response.headers.get('content-type')?.startsWith('multipart/form-data')){
+   // Actual rc.4 HTTP binary envelope used by the shipped DshClient.
+   const form=await response.formData(),meta=form.get('metadata');
+   assert.ok(meta);
+   body=JSON.parse(typeof meta==='string'?meta:await meta.text());
+   assert.equal(body.result.ok,true);
+   assert.equal(body.attachments.length,1);
+   const item=body.attachments[0];
+   assert.deepEqual(item.path,['data']);
+   assert.equal(item.codec,'bytes');assert.equal(body.result.value.data,null);
+   const raw=form.get(item.part);
+   assert.ok(raw&&typeof raw.arrayBuffer==='function');
+   body.result.value.data=Buffer.from(await raw.arrayBuffer());
+ }else body=await response.json();
+ assert.equal(body.result.ok,true,JSON.stringify(body.result.error));return body.result.value;
 }
 let sid;
 const events=async sessionId=>(await rpc('session/events',{request:{address:{kind:'session',sessionId},maxMessages:600}})).records.map(x=>x.event);
