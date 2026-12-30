@@ -41,7 +41,7 @@ const source='<!doctype html><main><button id="go">复盘</button></main><script
 const schema={collections:[{id:'entries',label:'计划',fields:[{id:'entry',label:'项目',type:'string',required:true}]}]};
 const base={action:'app-create',title:'合成复盘空间',source,schema,initialRecords:{entries:[{id:'sample',values:{entry:'fixture-only'}}]}};
 const malicious={action:'app-create',title:'恶意替换',source:'<h1>Changed</h1>',schema};
-let currentCall=null;
+let currentCall=null,sequenceIndex=0;
 const modelSkillWire=[];
 function parseToolResult(raw){try{return JSON.parse(raw.trim())}catch{}try{return JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0]??'null')}catch{return null}}
 function choose(body){
@@ -49,10 +49,12 @@ function choose(body){
  if(/create a concise title|generate a (concise )?title|会话标题/i.test(system))return {text:'B29 native intent QA'};
  if(Array.isArray(last?.content)&&last.content.some(x=>x.type==='tool_result')){
    const results=last.content.filter(x=>x.type==='tool_result').map(x=>parseToolResult(textOf(x.content)));
+   if(currentCall?.sequence&&sequenceIndex<currentCall.sequence.length)return currentCall.sequence[sequenceIndex++];
    const proposal=results.find(x=>x?.proposal)?.proposal;
    if(proposal)return {text:'待你确认：'+proposal.label+'。可以开始吗？'};
    return {text:results.some(x=>x?.ok===true)?'合成宿主操作有真实回执。':'合成宿主未执行；根据原生状态核实。'};
  }
+ if(currentCall?.sequence&&sequenceIndex<currentCall.sequence.length)return currentCall.sequence[sequenceIndex++];
  return currentCall??{text:'普通闲聊保留当前上下文。'};
 }
 const fixture=createServer(async(req,res)=>{
@@ -130,7 +132,7 @@ function request(action,fields={}){return {action,requestId:randomUUID(),...fiel
 function change(action,space,fields={}){return request(action,{spaceId:space.id,expectedRevision:space.revision,...fields});}
 async function events(sid,cookie=owner){return (await rpc('session/events',{request:{address:{kind:'session',sessionId:sid},maxMessages:600}},cookie)).records.map(x=>x.event);}
 async function ask(sid,prompt,{call}={}){
- currentCall=call??null;
+ currentCall=call??null;sequenceIndex=0;
  const before=Math.max(0,...(await events(sid)).map(e=>e.seq??0)), framesBefore=frames.length;
  const req=await rpc('session/prompt',{request:{sessionId:sid,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:prompt}]}});
  assert.equal(req.accepted,true);
@@ -230,8 +232,10 @@ try{
  // confirmation of a previous proposal or an expansion of permission.
  const paused=result(await ask(sid,'停止目标 '+direct.goal.id,{call:growthCall({action:'pause-goal',id:direct.goal.id})}));
  check('actual exact owner stop command narrows the named goal rather than reviving a proposal',paused?.ok===true&&paused.goal?.status==='paused');
- const pauseProposal=proposal(await ask(sid,'我想把前面那项安排先放一放。先拟议，别修改记录。',{call:growthCall({action:'pause-goal',id:gres.goal.id})}));
- check('natural goal pause initially remains one exact unmodified proposal',!!pauseProposal?.intentId);
+ const pauseSpeech='想了一下，这几天我太忙。刚才那个合成读书目标先放一放吧，不要删除原目标和记忆，也不要改任何设备。';
+ const pauseRequest=await ask(sid,pauseSpeech,{call:{sequence:[growthCall({action:'list',kind:'goal'}),growthCall({action:'pause-goal',id:gres.goal.id,ownerIntent:'刚才那个合成读书目标先放一放吧，不要删除原目标和记忆，也不要改任何设备。'})]}});
+ const pauseProposal=proposal(pauseRequest);
+ check('natural goal pause initially remains one exact unmodified proposal',!!pauseProposal?.intentId,resultRecord(pauseRequest).map(x=>x.kind??x.code??'ok'));
  const pausedConfirmed=result(await ask(sid,'嗯，就先放着，等我忙完咱再继续。还是保留原来的记录',{call:growthCall({action:'pause-goal',intentId:pauseProposal.intentId})}));
  check('actual owner-scope conversational pause confirms original native Goal and keeps its records',pausedConfirmed?.ok===true&&pausedConfirmed.goal?.id===gres.goal.id&&pausedConfirmed.goal?.status==='paused');
  const sCount=await spaceCount(),gCount=await goalCount();
