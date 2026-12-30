@@ -66,6 +66,7 @@ class _RichSurfaceState extends State<_RichSurface> {
   bool _foreground = true, _loading = false, _saving = false, _records = false, _renderError = false, _missing = false;
   int _generation = 0, _renderGeneration = 0;
   final Set<String> _runtimeReports = {};
+  final ScrollController _permissionsScroll = ScrollController();
   bool get _visible => mounted && _foreground && (ModalRoute.of(context)?.isCurrent ?? true);
   String tr(String zh, String en) => spText(context, zh, en);
   @override
@@ -242,6 +243,7 @@ class _RichSurfaceState extends State<_RichSurface> {
     if (enabled) {
       final confirmed = await _ownedDialog<bool>(
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text(
             flag == 'interactiveWrite'
                 ? tr('允许小应用修改记录？', 'Allow app to edit records?')
@@ -539,118 +541,139 @@ class _RichSurfaceState extends State<_RichSurface> {
             )
           : SafeArea(
               top: false,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'V${app.appRevision} · ${tr('数据', 'Data')} ${app.dataRevision}',
-                            style: Theme.of(context).textTheme.labelMedium,
-                          ),
-                        ),
-                        TextButton.icon(
-                          key: const ValueKey('rich-toggle-records'),
-                          onPressed: supported && app.runScripts && !app.space.archived
-                              ? () => setState(() => _records = !_records)
-                              : null,
-                          icon: Icon(showingRecords ? Icons.web_asset : Icons.table_rows_outlined),
-                          label: Text(showingRecords ? tr('打开小应用', 'Open app') : tr('查看数据', 'Records')),
-                        ),
-                      ],
-                    ),
-                  ),
-                  ExpansionTile(
-                    key: const PageStorageKey('rich-space-permissions'),
-                    dense: true,
-                    tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-                    title: Text(tr('小应用权限', 'Mini app permissions')),
-                    subtitle: Text(
-                      '${app.runScripts ? tr('脚本已启用', 'Scripts on') : tr('脚本已关闭', 'Scripts off')} · ${app.interactiveWrite ? tr('可写入记录', 'Writes allowed') : tr('仅查看', 'Read only')}',
-                    ),
-                    children: [
-                      SwitchListTile(
-                        key: const ValueKey('rich-script-switch'),
-                        title: Text(tr('运行隔离脚本', 'Run isolated scripts')),
-                        value: app.runScripts,
-                        onChanged: _saving || app.space.archived || _uncertain != null
-                            ? null
-                            : (v) => unawaited(_configure(app, 'runScripts', v)),
-                      ),
-                      SwitchListTile(
-                        key: const ValueKey('rich-write-switch'),
-                        title: Text(tr('允许应用修改此空间记录', 'Allow app to edit this Space')),
-                        value: app.interactiveWrite,
-                        onChanged: _saving || app.space.archived || _uncertain != null || !app.runScripts
-                            ? null
-                            : (v) => unawaited(_configure(app, 'interactiveWrite', v)),
-                      ),
-                      SwitchListTile(
-                        key: const ValueKey('rich-work-publish-switch'),
-                        title: Text(tr('允许指定Work发布小应用代码', 'Allow authorized Work to publish app code')),
-                        subtitle: Text(tr('另需空间Work权限与单次任务授权', 'Also requires Work-edit and a single-use task grant')),
-                        value: app.workPublish,
-                        onChanged: _saving || app.space.archived || _uncertain != null
-                            ? null
-                            : (v) => unawaited(_configure(app, 'workPublish', v)),
-                      ),
-                      Text(tr('仅当前空间；禁止网络、文件及其他原生能力。', 'This Space only; no network, files or native capabilities.')),
-                    ],
-                  ),
-                  if (_saving) const LinearProgressIndicator(),
-                  if (_error != null || _lastWriteError != null || _uncertain != null || _renderError || !supported)
+              child: LayoutBuilder(
+                builder: (context, viewport) => Column(
+                  children: [
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                       child: Row(
                         children: [
                           Expanded(
                             child: Text(
-                              _uncertain != null
-                                  ? tr('写入结果未知，已暂停后续写入。', 'Unknown write outcome. Further writes paused.')
-                                  : _lastWriteError != null || _error != null
-                                  ? _failure(_lastWriteError ?? _error!)
-                                  : _renderError
-                                  ? tr('应用渲染异常，可查看原生数据或重新运行。', 'Renderer error. Open native records or restart.')
-                                  : tr(
-                                      '当前设备没有安全WebView，改用原生数据。',
-                                      'No secure WebView on this device; using native records.',
-                                    ),
+                              'V${app.appRevision} · ${tr('数据', 'Data')} ${app.dataRevision}',
                               style: Theme.of(context).textTheme.labelMedium,
                             ),
                           ),
-                          if (_uncertain != null)
-                            TextButton(
-                              key: const ValueKey('rich-retry-write'),
-                              onPressed: _saving
-                                  ? null
-                                  : () async {
-                                      try {
-                                        await _submit({}, retry: true);
-                                      } catch (_) {}
-                                    },
-                              child: Text(tr('同请求重试', 'Retry same request')),
-                            ),
+                          TextButton.icon(
+                            key: const ValueKey('rich-toggle-records'),
+                            onPressed: supported && app.runScripts && !app.space.archived
+                                ? () => setState(() => _records = !_records)
+                                : null,
+                            icon: Icon(showingRecords ? Icons.web_asset : Icons.table_rows_outlined),
+                            label: Text(showingRecords ? tr('打开小应用', 'Open app') : tr('查看数据', 'Records')),
+                          ),
                         ],
                       ),
                     ),
-                  Expanded(
-                    child: showingRecords
-                        ? _nativeRecords(app)
-                        : RichSpaceRenderer(
-                            key: ValueKey('${app.space.id}:${app.appRevision}:${app.sourceHash}:$_renderGeneration'),
-                            app: app,
-                            active: _visible && !_records,
-                            onMutate: _interactive,
-                            onRuntimeError: () {
-                              if (mounted) setState(() => _renderError = true);
-                              _reportRuntime(app, 'failed');
-                            },
-                            onRuntimeReady: () => _reportRuntime(app, 'ready'),
+                    // Large text and short screens must not let expanded permissions
+                    // consume the whole viewport or displace the app's data/render surface.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: (viewport.maxHeight * 0.55).clamp(0.0, 360.0).toDouble()),
+                      child: Scrollbar(
+                        controller: _permissionsScroll,
+                        child: SingleChildScrollView(
+                          controller: _permissionsScroll,
+                          primary: false,
+                          child: ExpansionTile(
+                            key: const PageStorageKey('rich-space-permissions'),
+                            dense: true,
+                            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                            title: Text(tr('小应用权限', 'Mini app permissions')),
+                            subtitle: Text(
+                              '${app.runScripts ? tr('脚本已启用', 'Scripts on') : tr('脚本已关闭', 'Scripts off')} · ${app.interactiveWrite ? tr('可写入记录', 'Writes allowed') : tr('仅查看', 'Read only')}',
+                            ),
+                            children: [
+                              SwitchListTile(
+                                key: const ValueKey('rich-script-switch'),
+                                title: Text(tr('运行隔离脚本', 'Run isolated scripts')),
+                                value: app.runScripts,
+                                onChanged: _saving || app.space.archived || _uncertain != null
+                                    ? null
+                                    : (v) => unawaited(_configure(app, 'runScripts', v)),
+                              ),
+                              SwitchListTile(
+                                key: const ValueKey('rich-write-switch'),
+                                title: Text(tr('允许应用修改此空间记录', 'Allow app to edit this Space')),
+                                value: app.interactiveWrite,
+                                onChanged: _saving || app.space.archived || _uncertain != null || !app.runScripts
+                                    ? null
+                                    : (v) => unawaited(_configure(app, 'interactiveWrite', v)),
+                              ),
+                              SwitchListTile(
+                                key: const ValueKey('rich-work-publish-switch'),
+                                title: Text(tr('允许指定Work发布小应用代码', 'Allow authorized Work to publish app code')),
+                                subtitle: Text(
+                                  tr('另需空间Work权限与单次任务授权', 'Also requires Work-edit and a single-use task grant'),
+                                ),
+                                value: app.workPublish,
+                                onChanged: _saving || app.space.archived || _uncertain != null
+                                    ? null
+                                    : (v) => unawaited(_configure(app, 'workPublish', v)),
+                              ),
+                              Text(
+                                tr(
+                                  '仅当前空间；禁止网络、文件及其他原生能力。',
+                                  'This Space only; no network, files or native capabilities.',
+                                ),
+                              ),
+                            ],
                           ),
-                  ),
-                ],
+                        ),
+                      ),
+                    ),
+                    if (_saving) const LinearProgressIndicator(),
+                    if (_error != null || _lastWriteError != null || _uncertain != null || _renderError || !supported)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _uncertain != null
+                                    ? tr('写入结果未知，已暂停后续写入。', 'Unknown write outcome. Further writes paused.')
+                                    : _lastWriteError != null || _error != null
+                                    ? _failure(_lastWriteError ?? _error!)
+                                    : _renderError
+                                    ? tr('应用渲染异常，可查看原生数据或重新运行。', 'Renderer error. Open native records or restart.')
+                                    : tr(
+                                        '当前设备没有安全WebView，改用原生数据。',
+                                        'No secure WebView on this device; using native records.',
+                                      ),
+                                style: Theme.of(context).textTheme.labelMedium,
+                              ),
+                            ),
+                            if (_uncertain != null)
+                              TextButton(
+                                key: const ValueKey('rich-retry-write'),
+                                onPressed: _saving
+                                    ? null
+                                    : () async {
+                                        try {
+                                          await _submit({}, retry: true);
+                                        } catch (_) {}
+                                      },
+                                child: Text(tr('同请求重试', 'Retry same request')),
+                              ),
+                          ],
+                        ),
+                      ),
+                    Expanded(
+                      child: showingRecords
+                          ? _nativeRecords(app)
+                          : RichSpaceRenderer(
+                              key: ValueKey('${app.space.id}:${app.appRevision}:${app.sourceHash}:$_renderGeneration'),
+                              app: app,
+                              active: _visible && !_records,
+                              onMutate: _interactive,
+                              onRuntimeError: () {
+                                if (mounted) setState(() => _renderError = true);
+                                _reportRuntime(app, 'failed');
+                              },
+                              onRuntimeReady: () => _reportRuntime(app, 'ready'),
+                            ),
+                    ),
+                  ],
+                ),
               ),
             ),
     );
@@ -661,6 +684,7 @@ class _RichSurfaceState extends State<_RichSurface> {
     _generation++;
     _timer?.cancel();
     _lifecycle.dispose();
+    _permissionsScroll.dispose();
     super.dispose();
   }
 }
