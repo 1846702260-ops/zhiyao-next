@@ -643,8 +643,48 @@ export function apply(ctx, options = {}) {
     if (claimedTurns.get(sessionId)?.turn === turn) claimedTurns.delete(sessionId);
   });
   ctx.on('agent/disposed', ({ agent }) => { const id = agent?.session?.id ?? agent?.id; if (id) { manualTurns.delete(id); claimedTurns.delete(id); } });
+  // Native workflow()/subagent can create genuine child sessions without
+  // traversing the Muse task bridge. The immutable native parent chain
+  // identifies derived Chat work; manual standard Work keeps its existing
+  // native authorization. Never parse the user/model's JS to infer a route,
+  // silently change models or create another ledger.
+  async function nativeDelegationRoot(agent,signal){
+    let header=agent?.session?.header;const seen=new Set();
+    if(header?.origin!=='subagent'||typeof header.parentSession!=='string')return 'ordinary';
+    for(let depth=0;depth<64;depth++){
+      if(signal?.aborted||seen.has(header.id))return 'unknown';seen.add(header.id);
+      const parentId=header.parentSession;
+      if(!parentId)return header.agentPreset==='dsh-go-companion'||header.agentPreset==='dsh-go-companion-full'?'chat':'ordinary';
+      const live=ctx.get?.('sessions')?.get?.(parentId)??ctx.get?.('agents')?.get?.(parentId)?.session;
+      if(live?.header?.id===parentId){
+        header=live.header;
+        if(!header.parentSession){const preset=ctx.get?.('agentPresets')?.presetForSession?.(live)??header.agentPreset;
+          return ['dsh-go-companion','dsh-go-companion-full'].includes(preset)?'chat':'ordinary';}
+      }else{
+        let stored;try{stored=await ctx.get?.('sessionPersistence')?.stat?.(parentId,{signal});}catch{return 'unknown';}
+        if(stored?.header?.id!==parentId)return 'unknown';header=stored.header;
+      }
+    }
+    return 'unknown';
+  }
   ctx.on('llm/stream', (options, next) => {
     const sessionId = options?.sessionId;
+    const child=typeof sessionId==='string'?ctx.get?.('agents')?.get?.(sessionId):null;
+    if(child?.session?.header?.origin==='subagent'&&child.session.header.parentSession&&ctx.get?.('zyControlPolicy')?.enabled){
+      return (async function*(){
+        const root=await nativeDelegationRoot(child,options.signal);
+        if(root==='ordinary'){yield* next();return;}
+        const deny=()=>fail('model-budget-denied','原生后台子任务模型的工作用途授权、额度或主人来源不可核对，未发起请求。');
+        if(root!=='chat'||options.signal?.aborted||ctx.get?.('agents')?.get?.(sessionId)!==child)throw deny();
+        const current=child.model?.current?.();
+        const actual={provider:options.provider,model:options.model,...(options.reasoningEffort===undefined?{}:{reasoningEffort:options.reasoningEffort})};
+        if(!current||!budget.isAuthorized(current,{purpose:'work'})||!budget.isAuthorized(actual,{purpose:'work'}))throw deny();
+        const requestId='native-child-'+sha(sessionId);
+        if(await budget.reserve(requestId,{purpose:'work',selection:current})!==true||
+          options.signal?.aborted||!budget.authorizeCall({selection:actual,purpose:'work',callId:randomUUID()}))throw deny();
+        yield* next();
+      })();
+    }
     if (typeof sessionId !== 'string' || manualTurns.has(sessionId)) return next();
     const binding = budget.binding(sessionId);
     if (!binding) {

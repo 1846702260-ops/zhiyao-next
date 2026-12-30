@@ -18,6 +18,8 @@ import {normalizePreparation,samePreparation,nativePreparationOrigin,createPrepa
 //   POST /dsh-go/v1/muse/tasks            提交（幂等：requestId + chat 作用域）
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
+import {requestAdmission} from './companion/request-admission.js';
+import {readNativeWorkflowTasks} from './companion/native-workflow-projection.js';
 import {inspectResearchReadiness} from './companion/runtime-capabilities.js';
 import {selectAnalysis,applyApprovedSelection,routeAllowsSelection,canonicalDispatchSelection,dispatchRoute,resolveDispatchSelection} from './companion/control-model.js';
 import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS,appendNativeAdmissionRecord,TASK_ADMISSION_EVENT,appendNativeReceiptRecord,RECEIPT_EVENT_TYPE} from './companion/control-review.js';
@@ -533,7 +535,7 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
 /**
  * 创建 Muse 任务路由（挂在 dsh-go-bridge 的 /dsh-go 前缀 handler 内，已由宿主鉴权为 owner）。
  */
-export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, nativeCommandCapability } = {}) {
+export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, getMainChat,nativeCommandCapability } = {}) {
   const index = createTaskIndex({ filePath, io, now });
   const inflight = new Map();
   const controller = () => {
@@ -1627,7 +1629,18 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       review:review==='delivered'?'queued':review,reviewState:review}};
   }
 
-  async function handle(req, res, path, url) {
+  async function ownerWorkflowView(req,peer,chatSessionId,taskId,limit){
+    try{
+      const principal=requestAdmission(webCtx,req,peer)?.peer?.principal;
+      if(principal?.kind!=='owner'||typeof getMainChat!=='function')return {rows:[],runs:[],coverage:'unknown'};
+      const service=getMainChat(),pointer=await service?.get?.({signal:AbortSignal.timeout(1800)});
+      if(pointer?.status!=='bound'||!service.isCurrent(pointer)||chatSessionId!==undefined&&chatSessionId!==pointer.sessionId)return {rows:[],runs:[],coverage:'unknown'};
+      const projected=await readNativeWorkflowTasks(webCtx,pointer.sessionId,{taskId,limit,owner:principal.id});
+      return service.isCurrent(pointer)?projected:{rows:[],runs:[],coverage:'unknown'};
+    }catch{return {rows:[],runs:[],coverage:'unknown'};}
+  }
+
+  async function handle(req, res, path, url,peer) {
     if (path !== MUSE_TASKS_PATH && !path.startsWith(`${MUSE_TASKS_PATH}/`)) return false;
     try {
       if (path === MUSE_TASKS_PATH) {
@@ -1667,7 +1680,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
               const view={...baseView(row),status:'failed',outcome:'state_unavailable',detail:'无法核对原生状态，请勿推测或重复提交。',pendingInput:[],native:null,receipt:null};return {...view,...controlledViewExtras(row,view)};
             }
           }));
-          send(res, 200, { v: 1, tasks:tasks.map(wireTask) });
+          const native=await ownerWorkflowView(req,peer,taskIdFilter??scopeFilter,undefined,limit);
+          const merged=[...tasks.map(wireTask),...native.rows.filter(t=>!tasks.some(x=>x.work?.sessionId===t.work.sessionId))].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).slice(0,limit);
+          send(res, 200, { v: 1, tasks:merged,nativeWorkflowRuns:native.runs,nativeWorkflowCoverage:native.coverage });
           return true;
         }
         send(res, 405, { v: 1, error: { code: 'method-not-allowed', message: 'method not allowed' } });
@@ -1677,6 +1692,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if (taskId.length === 0 || taskId.includes('/')) { send(res, 404, { v: 1, error: { code: 'muse/task-not-found', message: '任务不存在' } }); return true; }
       if (req.method !== 'GET' && req.method !== 'HEAD') { send(res, 405, { v: 1, error: { code: 'method-not-allowed', message: 'method not allowed' } }); return true; }
       const entry = await index.byId(taskId);
+      if(entry===undefined&&taskId.startsWith('muse-wf-')){const native=await ownerWorkflowView(req,peer,undefined,taskId,1);if(native.rows[0]){send(res,200,{v:1,task:native.rows[0]});return true;}}
       if (entry === undefined) { send(res, 404, { v: 1, error: { code: 'muse/task-not-found', message: '任务不存在' } }); return true; }
       send(res, 200, { v: 1, task: wireTask(await liveView(entry)) });
       return true;
@@ -2053,7 +2069,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   async function progress(sessionId,taskId) {
     const rows=(await index.list()).filter(r=>(r.research||r.standardWork)&&r.chat.sessionId===sessionId&&(taskId===undefined||r.taskId===taskId))
       .sort((a,b)=>b.createdAtMs-a.createdAtMs);
-    if(!rows.length)return taskId===undefined?'当前对话没有后台分析。':JSON.stringify({ok:false,kind:'task_not_found'});
+    const native=await readNativeWorkflowTasks(webCtx,sessionId,{taskId,limit:20});
+    if(!rows.length&&!native.rows.length)return taskId===undefined?'当前对话没有已核实的后台任务。':JSON.stringify({ok:false,kind:'task_not_found'});
     const tasks=await Promise.all(rows.map(async row=>{
       try{
         const t=await liveView(row);
@@ -2065,7 +2082,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           ...(row.plan?{planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason}:{})};
       }catch{return {taskId:row.taskId,title:row.title,status:'unknown',outcome:'state_unavailable',...admissionFields(row),...recoveryProgress(row),detail:'无法核对原生状态，不要推测或重派。'};}
     }));
-    return JSON.stringify({ok:true,...(tasks.length===1&&taskId===undefined?tasks[0]:{}),tasks});
+    const combined=[...tasks,...native.rows.filter(t=>!tasks.some(x=>x.workSessionId===t.work.sessionId)).map(t=>({taskId:t.taskId,title:t.title,workSessionId:t.work.sessionId,status:t.outcome==='unavailable'?'unknown':t.status,outcome:t.outcome,detail:t.detail,originType:t.originType,nativeWorkflowId:t.nativeWorkflowId,nativeWorkflowJobId:t.nativeWorkflowJobId,workflowState:t.workflowState,originChatMessageId:t.originChatMessageId,stateSeq:t.stateSeq}))];
+    return JSON.stringify({ok:true,...(combined.length===1&&taskId===undefined?combined[0]:{}),tasks:combined,nativeWorkflowCoverage:native.coverage});
   }
 
   // Read backwards at one pinned native log cut. For an ordinary Work's

@@ -51,6 +51,7 @@ import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
 import { createControl, includeChatControl } from './companion/control.js';
 import {mountChatOrchestration} from './companion/chat-orchestration.js';
+import {mountNativeWorkflowProjection} from './companion/native-workflow-projection.js';
 import {readOwnerIntentSnapshot} from './companion/owner-intent-route.js';
 import {inspectRuntimeCapabilities} from './companion/runtime-capabilities.js';
 import { includeHandbook } from './companion/handbook.js';
@@ -557,6 +558,7 @@ export function apply(ctx, config) {
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.preparationToolGate?currentTasks.preparationToolGate(exec,next):preparationCwd(exec.agent)?{kind:'deny',reason:'主动准备的原生任务作用域尚未恢复，未执行。'}:next(),{prepend:true});
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
     ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
+  mountNativeWorkflowProjection(ctx);
   const orchestration=mountChatOrchestration(ctx);
   ctx.provide('zyForegroundYield',orchestration);
   const control = createControl(() => currentTasks, { ctx,getService: (name) => ctx.get(name),markWorkAccepted:orchestration.markAccepted });
@@ -730,7 +732,7 @@ export function apply(ctx, config) {
       };
     };
 
-    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options) });
+    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody,getMainChat:()=>mainChat, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options) });
     currentTasks = museTaskRoutes;
     museTaskRoutes.browser?.setPolicy?.(ownerSettings.snapshot());
     const browserViewer=()=>museTaskRoutes.browser?.viewer;
@@ -1058,7 +1060,7 @@ export function apply(ctx, config) {
       }
       if (path === `${PREFIX}/v1/chat/model`) return await handleSessionModel(req, res, CHAT_PRESET);
       if (path === `${PREFIX}/v1/work/model`) return await handleSessionModel(req, res, "standard");
-      if ((path === MUSE_TASKS_PATH || path.startsWith(`${MUSE_TASKS_PATH}/`)) && await museTaskRoutes.handle(req, res, path, url)) return;
+      if ((path === MUSE_TASKS_PATH || path.startsWith(`${MUSE_TASKS_PATH}/`)) && await museTaskRoutes.handle(req, res, path, url,peer)) return;
       if ((path === ZY_LIFE_ROOT || path.startsWith(`${ZY_LIFE_ROOT}/`)) && await zyLifeRoutes.handle(req, res, path, url, peer)) return;
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {

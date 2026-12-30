@@ -11,6 +11,7 @@ const modes = ['off','configured','custom','public'];
 export function nativeToolOwnerAction(name) {
   if (name === 'web_search') return 'search';
   if (name === 'web_fetch') return 'read';
+  if (['workflow','subagent','subagent_fork'].includes(name)) return 'standard-work';
   if (typeof name === 'string' && name.startsWith('memos_')) return 'memory-search';
   return null;
 }
