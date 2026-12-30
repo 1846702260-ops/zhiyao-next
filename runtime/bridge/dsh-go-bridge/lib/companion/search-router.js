@@ -92,7 +92,18 @@ export async function routedPublicSearch({budget,policy,query,signal,requestId='
   // after waiting on local pacing. Revocation never authorizes fallback.
   if(!await allow()||!selectedSearchRoutes(budget,policy).selectedProviders.includes(id))return finish('unauthorized',[],{reason:'owner-revoked'});
   if(callSignal.aborted)break;
-  const admission=await admitAttempt(budget,id,requestId,callSignal,async()=>await allow()&&selectedSearchRoutes(budget,policy).selectedProviders.includes(id)).catch(()=>({ok:false,reason:'cancelled'}));
+  // Concurrent native tool calls share this turn. Reserve the local turn
+  // slot before the async ledger/authorization boundary, then charge only
+  // actual ledger admission. This prevents racing fallbacks from each
+  // observing the same remaining turn allowance.
+  if(origin&&(Number(origin.searchCount||0)+Number(origin.searchPending||0)>=maxAttempts))
+    return weak.length?finish('weak_results',candidates(weak),{reason:'turn-limit',provider:bestProvider}):finish('rate_limited',[],{reason:'turn-limit'});
+  if(origin)origin.searchPending=Number(origin.searchPending||0)+1;
+  let admission;
+  try{
+    admission=await admitAttempt(budget,id,requestId,callSignal,async()=>await allow()&&selectedSearchRoutes(budget,policy).selectedProviders.includes(id)).catch(()=>({ok:false,reason:'cancelled'}));
+    if(origin&&admission.ok===true)origin.searchCount=Number(origin.searchCount||0)+1;
+  }finally{if(origin)origin.searchPending=Math.max(0,Number(origin.searchPending||0)-1);}
   if(admission.ok!==true){
    attempts.push({provider:id,kind:'not_sent',reason:admission.reason});
    if(admission.reason==='provider_cooldown'){providerLimited=true;continue;}
@@ -100,7 +111,6 @@ export async function routedPublicSearch({budget,policy,query,signal,requestId='
    if(origin&&denial==='rate_limited')origin.searchRateLimited=true;
    return weak.length&&denial==='rate_limited'?finish('weak_results',weak,{provider:bestProvider,reason:'fallback-not-admitted'}):finish(denial,[],{reason:admission.reason});
   }
-  if(origin)origin.searchCount=Number(origin.searchCount||0)+1;
   if(callSignal.aborted)return finish(signal?.aborted?'cancelled':'timeout');
   if(!await allow()||!selectedSearchRoutes(budget,policy).selectedProviders.includes(id))return finish('unauthorized',[],{reason:'owner-revoked'});
   let response;

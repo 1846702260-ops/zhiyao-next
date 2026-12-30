@@ -75,3 +75,12 @@ test('revoke during admitted local pacing never debits another search or sends f
  const r=await routedPublicSearch({budget,query,allow:()=>allow,adapter:()=>calls++});
  assert.equal(r.kind,'unauthorized');assert.equal(calls,0);assert.equal(admissions,1);
 });
+
+test('same-turn parallel tool calls reserve local slots before async admission',async t=>{
+ const f=fixture(t);let admit=0,physical=0;
+ const budget={searchProvider:'bing-rss',search:()=>true,searchAdmission:async()=>{admit++;await new Promise(r=>setTimeout(r,30));return {ok:true};}};
+ const shared={searchCount:0};
+ const run=()=>routedPublicSearch({budget,query,origin:shared,maxAttempts:1,adapter:async()=>{physical++;return ok();}});
+ const both=await Promise.all([run(),run()]);
+ assert.deepEqual(both.map(x=>x.kind).sort(),['ok','rate_limited']);assert.equal(shared.searchCount,1);assert.equal(shared.searchPending,0);assert.equal(admit,1);assert.equal(physical,1);
+});
