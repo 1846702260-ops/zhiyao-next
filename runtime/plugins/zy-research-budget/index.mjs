@@ -5,6 +5,8 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 
+const PUBLIC_SEARCH_IDS=Object.freeze(['exa-mcp','tavily-keyless','bing-rss','searxng']);
+const SEARCH_OUTCOMES=new Set(['returned','empty','irrelevant','weak_results','rate_limited','unavailable','unauthorized','invalid_response','timeout','cancelled']);
 const PURPOSES = new Set(['work', 'work-fallback', 'growth']);
 const LEGACY_EFFORTS = Object.freeze(['off', 'low', 'medium', 'high']);
 const MODEL_ID = /^[A-Za-z0-9._:/-]{1,120}$/;
@@ -58,7 +60,7 @@ function checkedTime(now) {
 function fresh() {
   return { schemaVersion: 2, revision: 0, searchesTotal: 0, tasksTotal: 0, reviewsTotal: 0,
     grants: [], reservations: {}, growthBatches: {}, bindings: [], reviewAdmissions: {}, searchTimes: [], taskTimes: [], lastSearchAt: 0,
-    legacySearchGuardUntil: 0, legacyTaskGuardUntil: 0, updatedAt: null };
+    legacySearchGuardUntil: 0, legacyTaskGuardUntil: 0, searchObservations:{}, updatedAt: null };
 }
 function safeArray(value, capacity) { return Array.isArray(value) && value.length <= capacity; }
 function validateState(raw, now, limits) {
@@ -84,6 +86,9 @@ function validateState(raw, now, limits) {
       !Object.entries(raw.reviewAdmissions).every(([id, proof]) => HASH.test(id) && typeof proof === 'string' && HASH.test(proof))) {
     throw fail('unavailable', '预算复核准入记录损坏');
   }
+  if(raw.searchDefaultProviders!==undefined&&(!safeArray(raw.searchDefaultProviders,4)||new Set(raw.searchDefaultProviders).size!==raw.searchDefaultProviders.length||raw.searchDefaultProviders.some(id=>!PUBLIC_SEARCH_IDS.includes(id))))throw fail('unavailable','搜索路由配置损坏');
+  if(raw.searchObservations===undefined)raw.searchObservations={};
+  if(!obj(raw.searchObservations)||Object.entries(raw.searchObservations).some(([id,x])=>!PUBLIC_SEARCH_IDS.includes(id)||!exactKeys(x,['kind','at','retryAt'])||!SEARCH_OUTCOMES.has(x.kind)||!counter(x.at)||!counter(x.retryAt)))throw fail('unavailable','搜索状态证据损坏');
   const ids = new Set(), admittedCalls = new Set();
   for (const grant of raw.grants) {
     if (!obj(grant) || !HASH.test(grant.id) || ids.has(grant.id) || !PURPOSES.has(grant.purpose) ||
@@ -167,6 +172,20 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
   } catch (error) {
     if (error?.code !== 'ENOENT') available = false;
   }
+  // An explicitly supplied host list is the hard outbound allowlist. No
+  // unknown/paid provider can be activated by a model or UI.
+  const sxConfigured=typeof env.ZY_SEARXNG_URL==='string'&&!!env.ZY_SEARXNG_URL.trim();
+  const supported=PUBLIC_SEARCH_IDS.filter(id=>id!=='searxng'||sxConfigured);
+  const explicit=env.ZY_SEARCH_PROVIDERS!==undefined;
+  const requested=explicit?String(env.ZY_SEARCH_PROVIDERS).split(',').map(s=>s.trim()).filter(Boolean):supported;
+  const configured=explicit&&requested.some(id=>!supported.includes(id))?[]:[...new Set(requested)];
+  // A stored explicit host list or configured SearXNG is preserved. The old
+  // product's hard-coded Bing was not an owner choice: only a missing
+  // selection migrates to the free-limited defaults, with Bing as fallback.
+  // Freeze the default on any ledger write; owner override is separate.
+  const defaults=explicit?configured:(state.searchDefaultProviders??(sxConfigured?['searxng','bing-rss']:['exa-mcp','tavily-keyless','bing-rss'])).filter(id=>configured.includes(id));
+  state.searchDefaultProviders=[...defaults];
+  const searchProviders=Object.freeze([...configured]),searchDefaults=Object.freeze([...defaults]);
   function stopped() {
     if (!available) return true;
     try { io.lstatSync(stopFile); return true; }
@@ -298,6 +317,16 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     try{commit(next);audit('growth-batch-released',{runHash:key,consumedCalls:result.consumedCalls,releasedCalls:result.releasedCalls});return result;}
     catch{return {ok:false,code:'release-unconfirmed'};}
   }
+  function searchStatus() {
+    const t=checkedTime(now),times=prune(state.searchTimes,t,limits.searchWindow);
+    const nextAllowedAt=Math.max(state.legacySearchGuardUntil,state.lastSearchAt?state.lastSearchAt+limits.searchGap:0,
+      times.length>=limits.searches?(times[0]??t)+limits.searchWindow+1:0);
+    return {allowedProviders:[...searchProviders],defaultProviders:[...searchDefaults],stopped:stopped(),available,
+      remainingInWindow:available?Math.max(0,limits.searches-times.length):null,nextAllowedAt:available&&nextAllowedAt>t?nextAllowedAt:null,
+      states:searchProviders.map(provider=>{const o=state.searchObservations?.[provider];return {provider,
+        state:o?.retryAt>t?'rate-limited':!o||t-o.at>30*60000?'unknown':o.kind==='returned'?'candidates-returned':['empty','irrelevant','weak_results'].includes(o.kind)?'poor-results':o.kind,
+        lastOutcome:o?.kind??null,observedAt:o?.at??null,retryAt:o?.retryAt>t?o.retryAt:null};})};
+  }
   function snapshot() {
     const t = checkedTime(now);
     return { v: 1, revision: state.revision, legacy: { provider, model, efforts: [...LEGACY_EFFORTS], costClass: 'legacy-metered' },
@@ -306,6 +335,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
         costClass: 'owner-approved-metered', verifiedProviderBalance: false,
         ...(g.purpose==='growth'?{reservedCalls:growthReserved(g,t),remainingCalls:Math.max(0,g.maxCallsPerDay-today(g,t)-growthReserved(g,t))}:{}) })),
       stopped: stopped(), available, dayTimeZone: 'UTC', nextResetAt: new Date((dayOf(t)+1)*DAY).toISOString(),
+      search:searchStatus(),
       totals: { searchesTotal: available ? state.searchesTotal : null, tasksTotal: available ? state.tasksTotal : null, reviewsTotal: available ? state.reviewsTotal : null },
       health: { state: available ? 'ready' : 'unavailable', reason: available ? null : 'ledger-unavailable' },
       capacity: { grantsUsed: available ? state.grants.length : null, maxGrants: MAX_GRANTS, reservationsUsed: available ? Object.keys(state.reservations).length : null, maxReservations: CAPACITY,
@@ -444,16 +474,31 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     if (identity) next.reviewAdmissions[identity.key]=identity.proof;
     try { commit(next); audit('review', { ok: true, taskHash: typeof taskId === 'string' ? sha(taskId) : null }); return true; } catch { return false; }
   }
-  function search(_requestId, searchProvider) {
-    if (stopped()) { audit('search', { ok: false, why: 'emergency_stop' }); return false; }
-    const t = checkedTime(now), next = structuredClone(state);
-    next.searchTimes = prune(next.searchTimes, t, limits.searchWindow);
-    const tooFast = next.lastSearchAt > 0 && t - next.lastSearchAt < limits.searchGap;
-    if (searchProvider !== 'bing-rss' || t < next.legacySearchGuardUntil || next.searchTimes.length >= limits.searches || tooFast) {
-      audit('search', { ok: false, why: searchProvider !== 'bing-rss' ? 'provider_mismatch' : tooFast ? 'min_gap' : 'rate_limit' }); return false;
-    }
-    next.lastSearchAt = t; next.searchTimes.push(t); next.searchesTotal++;
-    try { commit(next); audit('search', { ok: true, windowSearches: next.searchTimes.length }); return true; } catch { return false; }
+  function searchAdmission(_requestId, id) {
+    const rejectSearch=(reason,retryAfterMs)=>{audit('search',{ok:false,why:reason,...(PUBLIC_SEARCH_IDS.includes(id)?{searchProvider:id}:{})});return {ok:false,reason,...(retryAfterMs>0?{retryAfterMs}:{})};};
+    if(stopped())return rejectSearch(available?'emergency_stop':'ledger_unavailable');
+    if(!searchProviders.includes(id))return rejectSearch('provider_mismatch');
+    const t=checkedTime(now),next=structuredClone(state);
+    next.searchTimes=prune(next.searchTimes,t,limits.searchWindow);
+    const providerRetry=next.searchObservations?.[id]?.retryAt;
+    if(providerRetry>t)return rejectSearch('provider_cooldown',providerRetry-t);
+    if(t<next.legacySearchGuardUntil)return rejectSearch('rate_limit',next.legacySearchGuardUntil-t);
+    if(next.searchTimes.length>=limits.searches)return rejectSearch('rate_limit',(next.searchTimes[0]??t)+limits.searchWindow+1-t);
+    if(next.lastSearchAt>0&&t-next.lastSearchAt<limits.searchGap)return rejectSearch('min_gap',next.lastSearchAt+limits.searchGap-t);
+    next.lastSearchAt=t;next.searchTimes.push(t);next.searchesTotal++;
+    try{commit(next);audit('search',{ok:true,searchProvider:id,windowSearches:next.searchTimes.length});return {ok:true};}
+    catch{return rejectSearch('ledger_unavailable');}
+  }
+  const search=(requestId,id)=>searchAdmission(requestId,id).ok;
+  function observeSearch(id,kind,retryAfterMs=0){
+    // Only the trusted in-process search router calls this. No query/result
+    // body/credential leaves the existing single private ledger.
+    if(!available||!searchProviders.includes(id)||!SEARCH_OUTCOMES.has(kind))return false;
+    const t=checkedTime(now),next=structuredClone(state);
+    const delay=kind==='rate_limited'?Math.max(1000,Math.min(86400000,Number.isSafeInteger(retryAfterMs)&&retryAfterMs>0?retryAfterMs:60000)):0;
+    const prior=next.searchObservations[id];
+    next.searchObservations[id]={kind,at:t,retryAt:delay?Math.max(prior?.retryAt??0,t+delay):(prior?.retryAt>t?prior.retryAt:0)};
+    try{commit(next);return true;}catch{return false;}
   }
   function bindSession({ requestId, sessionId, promptRequestId, selection: input, purpose: rawPurpose = 'work' } = {}) {
     if (stopped()) return false;
@@ -574,7 +619,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     catch { return false; }
   }
   if (available) audit('registered-v3', { provider, model, maxSearchesPerWindow: limits.searches, maxTasksPerWindow: limits.tasks });
-  return { nativeReviewBudget:true, autoModel: false, searchProvider: 'bing-rss', chatRoutes: Object.freeze([legacy]),
+  return { nativeReviewBudget:true, autoModel: false, searchProvider: searchDefaults[0]??null, searchProviders, searchDefaults, searchStatus, searchAdmission, observeSearch, chatRoutes: Object.freeze([legacy]),
     allowChat(_key, input) { let ok = false; try { ok = available && isLegacy(normalizeSelection(input)); } catch {} audit('allowChat', { ok }); return ok; },
     snapshot, update, routes, costClass, isAuthorized, reserve, growthPreflight, reserveGrowthCalls, growthBatchStatus, releaseGrowthCalls, review, reviewAuthorized, search, bindSession, releaseSession, binding, claimSession, authorizeCall, denial, denialCode, recordDenial,
     // Public snapshot contains no raw ledger, credential or local path.

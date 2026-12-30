@@ -21,9 +21,9 @@ function fixture(t, extra = {}) {
 const grant = (b, purpose='work-fallback', overrides={}, validate=async ()=>true) => b.update({revision:b.snapshot().revision,action:'grant',purpose,selection:alternative,maxCallsPerDay:2,expiresInDays:3,confirmProviderCap:true,...overrides},validate);
 const stream = async it => { const out=[]; for await (const item of it) out.push(item); return out; };
 
-test('legacy source contract remains default; independent scopes only explicit routes', async t=>{
+test('implicit old search defaults migrate to free-limited route; independent model scopes unchanged', async t=>{
   const f=fixture(t), b=f.start();
-  assert.equal(b.autoModel,false); assert.equal(b.searchProvider,'bing-rss');
+  assert.equal(b.autoModel,false); assert.equal(b.searchProvider,'exa-mcp'); assert.deepEqual(b.searchDefaults,['exa-mcp','tavily-keyless','bing-rss']);
   assert.deepEqual(b.routes('request-parent'),[{provider:'legacy-test',model:'legacy-model',meteredGrant:true,efforts:['off','low','medium','high']}]);
   assert.equal(b.costClass(original),'paid'); assert.equal(b.costClass(alternative),'unknown');
   assert.equal(b.allowChat('x',original), true); assert.equal(b.allowChat('x',alternative),false);

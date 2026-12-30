@@ -1,4 +1,5 @@
 import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools } from './companion/owner-policy.js';
+import {selectedSearchRoutes} from './companion/search-router.js';
 import {isPreparationCwd} from './companion/proactive-preparation.js';
 import {parseScheduleDelivery,verifyScheduleDelivery} from './companion/control-schedule.js';
 import {ownerBudgetRoute} from './companion/owner-budget-route.js';
@@ -541,6 +542,40 @@ export function apply(ctx, config) {
   // operation, no task text, no new store and no permission grant.
   ctx.provide('zyNativeWorkProvenanceLookup',async(sessionId,promptIds)=>
     await currentTasks?.index?.byNativeWorkPrompts?.(sessionId,promptIds)??[]);
+  // Public scope for native workers: use exact task/prompt identity and the
+  // actual owner messages in its bound original Chat, not the generated goal.
+  ctx.provide('zyPublicWorkScope',async(sessionId,promptIds)=>{
+    if(!currentTasks?.index||!promptIds.length)return null;
+    const associations=await currentTasks.index.byNativeWorkPrompts(sessionId,promptIds);
+    if(!associations.length)return {kind:'manual'};
+    if(associations.length!==1)return null;
+    const row=await currentTasks.index.byId(associations[0].taskId);
+    if(!row||row.work?.sessionId!==sessionId||!promptIds.includes(row.work.promptRequestId)||row.preparation)return null;
+    if(!row.originChatMessageId){
+      // Goal/scheduled Work already bound by the scheduler's real owner
+      // policy uses its durable scoped brief, never a new model purpose.
+      return {kind:'managed',text:row.scheduleDelivery||row.growthSnapshotId?row.goal:null};
+    }
+    const ids=new Set([row.originChatMessageId,...(row.ownerEventIds??[])]),found=new Map();
+    const ctl=ctx.get('sessionController');if(!ctl?.events)return null;
+    const address={kind:'session',sessionId:row.chat.sessionId};let before=null,through=null;
+    for(let i=0;i<6;i++){
+      const page=await ctl.events({address,maxMessages:100,...(before===null?{}:{beforeSeq:before,throughSeq:through})},AbortSignal.timeout(2500));
+      if(!Array.isArray(page?.records))return null;
+      if(i===0)through=page.cursor;else if(page.cursor!==through)return null;
+      const records=page.records.map(r=>r.event).filter(e=>Number.isSafeInteger(e?.seq));
+      for(const e of records){
+        const m=e.data,s=m?.source;
+        if(e.type!=='user/message'||!ids.has(m?.id)||s?.kind!=='user'||(s.principal&&s.principal.kind!=='owner'))continue;
+        if(found.has(m.id))return null;
+        found.set(m.id,{seq:e.seq,text:(m.content??[]).filter(b=>b?.type==='text').map(b=>b.text).join('\n')});
+      }
+      if(found.size===ids.size||page.hasMore===false||!records.length)break;
+      const first=Math.min(...records.map(e=>e.seq));if(before!==null&&first>=before)return null;before=first;
+    }
+    if(!found.has(row.originChatMessageId))return null;
+    return {kind:'managed',text:[...found.values()].sort((a,b)=>a.seq-b.seq).map(x=>x.text).filter(Boolean).join('\n')};
+  });
   ctx.provide('zyResearchBudgetSessionLookup',async sessionId=>{
     const row=await currentTasks?.index?.byBudgetWorkSession?.(sessionId);
     if(!row)return null;
@@ -982,11 +1017,12 @@ export function apply(ctx, config) {
         res.setHeader('Cache-Control','no-store');
         if (requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner') return send(res,403,{error:'denied'});
         const browser=museTaskRoutes.browser;
-        const view=()=>({...ownerSettings.snapshot(),browserAvailable:!!browser?.setPolicy});
+        const view=()=>({...ownerSettings.snapshot(),browserAvailable:!!browser?.setPolicy,searchRoutes:selectedSearchRoutes(webCtx.get('zyResearchBudget'),ownerSettings)});
         if(req.method==='GET')return send(res,200,view());
         if(req.method!=='POST'||req.headers['content-type']?.split(';')[0]!=='application/json')return send(res,405);
         try{
           const input=JSON.parse((await readBody(req,49152)).toString('utf8'));
+          if(Array.isArray(input.searchProviders)&&input.searchProviders.some(id=>!selectedSearchRoutes(webCtx.get('zyResearchBudget'),ownerSettings).allowedProviders.includes(id)))throw Error('search route not allowed');
           ownerSettings.update(input,browser);
           return send(res,200,view());
         }catch(error){

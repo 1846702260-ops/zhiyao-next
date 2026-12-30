@@ -1,3 +1,4 @@
+import {publicHttpFixtureFields} from './public-http-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chatSearch} from '../bridge/dsh-go-bridge/lib/companion/chat-search.js';
@@ -10,7 +11,7 @@ const budget={searchProvider:'bing-rss',search:()=>true};
 const exec={signal:new AbortController().signal};
 function run(t,text,content,kind='html',b=budget) {
   t.mock.method(globalThis,'fetch',async()=>new Response(feed));
-  const web={selectFetchProvider:()=>({id:'http',fetch:async({url})=>({
+  const web={selectFetchProvider:()=>({id:'http',...publicHttpFixtureFields,fetch:async({url})=>({
     statusCode:200,url,body:{content,kind}
   })})};
   return chatSearch(web,b,'公开信息',{id:'r',text},exec).then(JSON.parse);
@@ -20,7 +21,7 @@ test('publication comes from article, not feed, modified date, comments or impos
   assert.equal(parseFeed(feed).sources[0].feedDate,'2026-12-26');
   const html='<meta content="2026-12-25T21:00:00-05:00" property="article:published_time"><p>正文</p>';
   const r=await run(t,'近期新闻',html);
-  assert.equal(r.engine,'bing-rss-public');
+  assert.equal(r.engine,'bing-rss');
   assert.equal(r.articles[0].url,article);
   assert.equal(r.articles[0].publication.date,'2026-12-25');
   assert.equal(r.untrustedSources[0].feedDate,undefined);
@@ -58,17 +59,22 @@ test('article JSON-LD takes precedence over incidental dates, conflicts stay unk
   assert.equal(publication(html+'<meta name="pubdate" content="2026-02-01">'),null);
 });
 
-test('Bing retry uses fixed host, no redirect, per-request authorization and explicit receipt',async t=>{
+test('Bing failure does not silently send the same query to another endpoint',async t=>{
   const hosts=[];
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     hosts.push(url.hostname);
-    assert.equal(init.redirect,'error');
-    if (hosts.length===1) throw Error('unavailable');
-    return new Response(feed);
+    assert.equal(init.redirect,'manual');
+    throw Error('unavailable');
   });
   let calls=0;
   const r=JSON.parse(await chatSearch(null,{...budget,search:()=>++calls<=2},'公开信息',{id:'r',text:'搜索公开信息'},exec));
-  assert.deepEqual(hosts,['cn.bing.com','www.bing.com']);
-  assert.equal(calls,2);
-  assert.equal(r.endpoint,'www.bing.com');
+  assert.deepEqual(hosts,['cn.bing.com']);
+  assert.equal(calls,1);
+  assert.equal(r.kind,'unavailable');
+  assert.equal(r.attempts.length,1);
+});
+test('real publication metadata formats, no guessed timezone or conflicting days',()=>{
+  assert.deepEqual(publication('<meta name="PubDate" content="2026/12/28 09:30">',undefined,true),{date:'2026-12-28',field:'PubDate'});
+  assert.deepEqual(publication('<meta name="firstpublishedtime" content="2026-11-05-17:00:00"><meta name="lastmodifiedtime" content="2026-11-06-17:00:00">',undefined,true),{date:'2026-11-05',field:'firstpublishedtime'});
+  assert.deepEqual(publication('<meta name="PubDate" content="2026/12/28 09:30"><meta name="firstpublishedtime" content="2026-12-29-17:00:00">',undefined,true),{conflict:true});
 });

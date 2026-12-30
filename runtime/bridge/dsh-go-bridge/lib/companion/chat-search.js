@@ -70,10 +70,10 @@ async function boardEvidence(platform,text,read) {
   } catch { return evidence; }
 }
 
-export async function chatSearch(web,budget,query,origin,exec,scopeText) {
-  const raw=await lookup(web,budget,query,origin,exec,{maxSearchesPerTurn:3,chat:true,scopeText});
+export async function chatSearch(web,budget,query,origin,exec,scopeText,options={}) {
+  const raw=await lookup(web,budget,query,origin,exec,{maxSearchesPerTurn:3,chat:true,scopeText,...options});
   const result=JSON.parse(raw);
-  if (!result.engine || exec.signal.aborted) return raw;
+  if (!result.ok || exec.signal.aborted || options.allowRead?.()===false) return raw;
   const text=origin.hot??origin.text;
   const general=origin.hot?.includes('全网');
   const signal=AbortSignal.any([exec.signal,AbortSignal.timeout(12000)]);

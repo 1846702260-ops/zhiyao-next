@@ -5,14 +5,14 @@
 //      natural-language feedInstruction, MemOS recall, goals, feedback and active sources;
 //   2) the program executes them within hard constraints (max queries, timeouts, host
 //      search budget, no private hosts, untrusted web content) via the shared search layer
-//      (SearXNG when configured → Bing RSS fallback, the same provider used by zy_search);
+//      (the same explicitly approved, budgeted free search router used by zy_search);
 //   3) optionally reflects on the first results and issues follow-up queries/checks;
 //   4) reads a bounded number of public pages and composes feed items from retrieved sources.
 // Every step is recorded in `usage.trace`; every model call contributes to token usage.
 import {callGrowthModel,beginGrowthBatch,endGrowthBatch} from './model-adapter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { terms } from '../companion/search-relevance.js';
-import { publicSearch } from '../companion/public-search.js';
+import { routedPublicSearch } from '../companion/search-router.js';
 import { readPublic, strictPublicHttp, htmlToText, publication } from '../companion/control-web.js';
 import {privateAddress,confirmedDate} from './feed-evidence.js';
 import { queryLeakViolation,inheritRecentPublicProof } from './chat-context.js';
@@ -26,6 +26,7 @@ const MAX_CHECKS = 2;
 const MAX_READS = 3;
 const MAX_SOURCES_FOR_MODEL = 6;
 const EXCERPT_CHARS = 1400;
+const providerPreference=id=>['exa-mcp','tavily-keyless','searxng','bing-rss'].includes(id)?id:'auto';
 // Only a configured, positive public-search direction can permit copied
 // topical words or serve as an empty-plan fallback. Memories and goals
 // remain private data, even if a model calls them public.
@@ -80,9 +81,9 @@ function researchSummary(trace,candidates,sourceOps,exclusive){
   const queries=trace.filter(t=>['search','refineSearch','fallbackSearch'].includes(t.step));
   const byReason={},byProvider={};
   for(const t of queries){
-    const reason=t.blocked?'scope-denied':t.ok?(t.count>0?'results':'empty'):t.kind==='rate_limited'?'budget-denied':'provider-unavailable';
+    const reason=t.blocked?'scope-denied':t.kind==='provider_rate_limited'?'provider-rate-limited':t.kind==='irrelevant_results'?'no-relevant-candidate':t.kind==='unauthorized'?'provider-not-authorized':t.ok?(t.count>0?'results':'empty'):t.kind==='rate_limited'?'budget-denied':'provider-unavailable';
     byReason[reason]=(byReason[reason]??0)+1;
-    if(['bing-rss','searxng','auto','bing-rss-public'].includes(t.provider))byProvider[t.provider]=(byProvider[t.provider]??0)+1;
+    if(['bing-rss','searxng','exa-mcp','tavily-keyless','auto','bing-rss-public'].includes(t.provider))byProvider[t.provider]=(byProvider[t.provider]??0)+1;
   }
   return {exclusive:Boolean(exclusive),planQueries:trace.find(t=>t.step==='plan')?.queryCount??0,refineQueries:trace.find(t=>t.step==='refine')?.queryCount??0,queryAttempts:queries.length,byReason,byProvider,candidates:candidates.length,sourceChecks:sourceOps.checks.filter(c=>!c.pending).length};
 }
@@ -111,12 +112,12 @@ export const GENERATOR_SYSTEM = [
 
 export const PLAN_SYSTEM = [
   '你是知遥的检索规划器。只输出一个 JSON 对象，不要 Markdown 或解释。',
-  '输出格式：{"goal":"本轮要回答/查证什么（≤80字）","queries":[{"q":"检索词","purpose":"为什么查这个","engine":"auto"|"bing-rss"}],"checks":[{"url":"公开的RSS/Atom/API/页面地址","kind":"rss"|"feed"|"api"|"web","title":"来源名称","why":"为何检查/订阅"}],"controls":[{"url":"已订阅来源URL","action":"resume"|"pause"|"retire","reason":"依据"}]}',
+  '输出格式：{"goal":"本轮要回答/查证什么（≤80字）","queries":[{"q":"检索词","purpose":"为什么查这个","engine":"auto"|"exa-mcp"|"tavily-keyless"|"searxng"|"bing-rss"}],"checks":[{"url":"公开的RSS/Atom/API/页面地址","kind":"rss"|"feed"|"api"|"web","title":"来源名称","why":"为何检查/订阅"}],"controls":[{"url":"已订阅来源URL","action":"resume"|"pause"|"retire","reason":"依据"}]}',
   '规则：',
   '- 查询完全由输入 instruction（最新自然语言指令）、goals、feedback、memories（related MemOS snippets；仅 scope=durable-owner 属长期主人表述，experience 属历史过程资料，不是主人偏好或授权）和 activeSources 决定。任何主题都按用户指令来，不要依赖固定分类或默认科技选题。',
   '- 指令仅限给定原文时，queries 为空，只在 checks 中列出原链接。不得拼接、修改或扩展用户指定的范围。',
   '- queries 1..maxQueries 条；中文查询用 2–14 字紧凑核心词（不要堆叠多个近义词），可包含时间词（如 2026、最新）以满足时效要求；可有一个探索性/交叉核验查询；不要重复已有结果明显覆盖的词。',
-  '- engine 默认 auto（自动选可用引擎）；只有明确需要旧通道时才用 bing-rss。',
+  '- engine 默认 auto（宿主按已授权配置选择，可能限流）；仅在知道当前主人允许的特定来源时指定，不为失败绕过权限。',
   '- 同时有综合订阅和明确专题时，优先检查官方专题新闻列表页（kind=web）与相关订阅，避免仅凭综合首页推断。',
   '- checks 可选（0..2）：当能从指令/领域常识给出可信的官方 RSS/Atom/API/站点地址时提出以发现/订阅新来源；只能给出公开 http(s) 地址，禁止本机/内网地址、禁止登录或付费接口、不要编造不存在的路径；无法确定就不要写。',
   '- controls 可选（0..2）：只针对 activeSources 中已有的来源，依据其质量/状态提出 pause/resume/retire；不要仅因本轮主题与来源主题不同就 pause/retire 来源（专题来源可留待后续轮次）；没有持续失败或明确低质量依据不要写。',
@@ -352,24 +353,15 @@ export function parseFeedXml(xml) {
 export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, officialPaths = [], now = Date.now, warn = () => {} } = {}) {
   const searchBudgetName = 'zy-life';
 
-  async function searchWithProvider(query, signal, enginePref) {
-    const budget = webCtx?.get?.('zyResearchBudget');
-    const admit = typeof budget?.search === 'function'
-      ? provider => budget.search(searchBudgetName, provider) : undefined;
-    const providerPref = enginePref === 'bing-rss' ? 'bing-rss' : undefined;
-    try {
-      const result = await publicSearch(query, signal, fetch, {provider:providerPref,admit});
-      return {
-        ok: true,
-        provider: result.provider ?? 'bing-rss',
-        enginesUsed: result.enginesUsed ?? null,
-        unresponsive: result.unresponsive ?? null,
-        sources: Array.isArray(result?.sources) ? result.sources : [],
-      };
-    } catch (error) {
-      if (error.code==='SEARCH_DENIED') return {ok:false,provider:error.provider,kind:'rate_limited',sources:[],error:'host search budget denied'};
-      warn(`search failed (${query}): ${error?.message ?? error}`);
-      return { ok: false, provider: providerPref ?? 'auto', kind: 'unavailable', sources: [], error: String(error?.message ?? error) };
+  async function searchWithProvider(query, signal, enginePref,stillPublic=()=>true) {
+    const budget=webCtx?.get?.('zyResearchBudget'),policy=webCtx?.get?.('zyOwnerPolicy');
+    try{
+      const result=await routedPublicSearch({budget,policy,query,signal,requestId:searchBudgetName,provider:providerPreference(enginePref),
+        allow:()=>!signal.aborted&&!policy?.blocked?.('search')&&stillPublic()});
+      return {ok:result.ok,provider:result.provider??providerPreference(enginePref),kind:result.kind,
+        sources:result.sources,attempts:result.attempts,quality:result.quality??null,...(result.reason?{error:result.reason}:{})};
+    }catch(error){
+      return {ok:false,provider:providerPreference(enginePref),kind:signal.aborted?'cancelled':'unavailable',sources:[],error:'public-search-unavailable'};
     }
   }
 
@@ -416,8 +408,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
     if (!web) return { ok: false, url, latencyMs: 0, error: 'web-unavailable' };
     const started = Date.now();
     try {
-      const provider=strictPublicHttp(web,allow,{feedDocument:true});
-      const raw=await readPublic({selectFetchProvider:()=>provider},url,signal,14000,undefined,articleText);
+      const raw=await readPublic(web,url,signal,14000,undefined,articleText,{allow,allowQuery:false,allowTruncated:false,feedDocument:true});
       const parsed = JSON.parse(raw);
       if (parsed?.ok === true && typeof parsed.text === 'string' && parsed.text.trim().length > 0) {
         return { ok: true, text: parsed.text, publication:parsed.publication?.date, instant:parsed.publication?.instant, conflict:parsed.publication?.conflict, url: parsed.url ?? url, latencyMs: Date.now() - started };
@@ -535,8 +526,8 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
       refreshScope();
       const publicTopics=configuredPublicTopics(instruction);
       const queryViolation=q=>scopedFeedQueryViolation(q,contextInputs,protectedText,publicTopics);
-      const allow=href=>supplied.has(href) || (!exclusive && !!validPublicUrl(href) &&
-        !privateAddress(href,privateInputs,indexed.has(href)));
+      const allow=href=>!webCtx.get('zyOwnerPolicy')?.blocked?.('read')&&(supplied.has(href) || (!exclusive && !!validPublicUrl(href) &&
+        !privateAddress(href,privateInputs,indexed.has(href))));
       if(signal.aborted)throw abortError('pre-plan');
       const discovery={at:now(),signal:createHash('sha256').update(JSON.stringify([
         cleanInstruction,goals,feedback,safeContext.map(c=>c.evidenceId),memoryProbe?memoryProbe.memoryFingerprint:[],selection
@@ -609,7 +600,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
         const clean = compact(text, 60);
         if (clean.length < 2 || searchesDone.has(clean)) continue;
         searchesDone.add(clean);
-        planQueries.push({ q: clean, purpose: compact(q?.purpose ?? '', 80), engine: q?.engine === 'bing-rss' ? 'bing-rss' : 'auto' });
+        planQueries.push({ q: clean, purpose: compact(q?.purpose ?? '', 80), engine: providerPreference(q?.engine) });
         if (planQueries.length >= Math.min(queryCap,MAX_QUERIES)) break;
       }
       trace.push({ step: 'plan', ms: Date.now() - planStarted, goal: compact(planObj.goal ?? '', 80), queryCount:planQueries.length, queries: planQueries.map((q) => queryViolation(q.q)?'[blocked]':q.q) });
@@ -651,13 +642,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
           const wait = lastSearchAt > 0 ? 1400 - (Date.now() - lastSearchAt) : 0;
           if (wait > 0) await sleep(wait);
           const startedAt = Date.now();
-          let result = await searchWithProvider(item.q, signal, item.engine);
-          // An explicit denied budget is not proof of a transient rate
-          // limit; don't blindly reattempt a denied authorization.
-          if (!result.ok && result.kind==='rate_limited' && String(result.error??'').includes('min-gap')) {
-            await sleep(1700);
-            result = await searchWithProvider(item.q, signal, item.engine);
-          }
+          const result = await searchWithProvider(item.q, signal, item.engine,()=>!queryViolation(item.q));
           lastSearchAt = Date.now();
           const top = result.sources.slice(0, 4);
           for (const src of result.sources) {
@@ -668,6 +653,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
           trace.push({
             step: stepLabel, query: item.q, provider: result.provider, kind:result.kind, ok: result.ok,
             count: result.sources.length, ms: Date.now() - startedAt,
+            attempts:result.attempts??[],quality:result.quality??undefined,
             enginesUsed: result.enginesUsed ?? undefined,
             unresponsive: result.unresponsive ? result.unresponsive.map((u) => (Array.isArray(u) ? u[0] : u)).slice(0, 4) : undefined,
             error: result.ok ? undefined : result.error,
@@ -729,7 +715,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
           const clean = compact(text, 60);
           if (clean.length < 2 || searchesDone.has(clean)) continue;
           searchesDone.add(clean);
-          nextQueries.push({ q: clean, purpose: compact(q?.purpose ?? '', 80), engine: q?.engine === 'bing-rss' ? 'bing-rss' : 'auto' });
+          nextQueries.push({ q: clean, purpose: compact(q?.purpose ?? '', 80), engine: providerPreference(q?.engine) });
           if (nextQueries.length >= digest.remainingQueryBudget) break;
         }
         if (refineObj) pushChecksAndControls(refineObj, 'subscribed');
@@ -761,8 +747,8 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
       // ---- Step 3: bounded page reads (prefer source-check items & article-like hits)
       if (candidates.length === 0) {
         const d=researchSummary(trace,candidates,sourceOps,exclusive);
-        const reason=d.byReason['budget-denied']?'search-budget-denied':d.byReason['scope-denied']?'search-scope-denied':d.byReason['provider-unavailable']?'search-provider-unavailable':d.byReason.empty?'search-provider-empty':d.byReason.results?'no-acceptable-source':d.sourceChecks?'source-check-empty':'no-public-query-or-source';
-        const labels={'search-budget-denied':'搜索预算或频率限制','search-scope-denied':'查询超出公开范围','search-provider-unavailable':'搜索服务不可用','search-provider-empty':'搜索未返回结果','no-acceptable-source':'返回链接不符合范围','source-check-empty':'订阅源无可用条目','no-public-query-or-source':'无可执行的公开查询或来源'};
+        const reason=d.byReason['budget-denied']?'search-budget-denied':d.byReason['scope-denied']||d.byReason['provider-not-authorized']?'search-scope-denied':d.byReason['provider-rate-limited']?'search-provider-rate-limited':d.byReason['no-relevant-candidate']?'no-acceptable-source':d.byReason['provider-unavailable']?'search-provider-unavailable':d.byReason.empty?'search-provider-empty':d.byReason.results?'no-acceptable-source':d.sourceChecks?'source-check-empty':'no-public-query-or-source';
+        const labels={'search-budget-denied':'搜索预算或频率限制','search-scope-denied':'查询超出公开范围','search-provider-unavailable':'搜索服务不可用','search-provider-rate-limited':'免费搜索服务商临时限流','search-provider-empty':'搜索未返回结果','no-acceptable-source':'返回链接不符合范围','source-check-empty':'订阅源无可用条目','no-public-query-or-source':'无可执行的公开查询或来源'};
         const err = new Error('自主检索未获得可用来源：'+labels[reason]+'（未生成动态）');
         err.zyUsage = modelState.snapshot({ stage:'post-search',failed:true,reason,researchDiagnostic:d });
         throw err;

@@ -1,7 +1,7 @@
 import {validatePlan} from './control-plan.js';
 import {repairWorkBrief} from './control-brief.js';
 import {claimedAttachments,prepareAttachmentBrief} from './control-attachments.js';
-import {authorize,record,purpose,repairPublicSearch,privateOwnerEvidence,credential,links,isOwnerContinuation,resolveOwnerTargets,extractConstraints,isRevocationText,OWNER_CONTEXT_TTL_MS} from './control-scope.js';
+import {authorize,record,purpose,repairPublicSearch,privateOwnerEvidence,credential,links,isOwnerContinuation,resolveOwnerTargets,extractConstraints,isRevocationText,OWNER_CONTEXT_TTL_MS,explicitReadVeto} from './control-scope.js';
 import {applications,workIntent,groundingText} from './control-work.js';
 import {recall} from './control-memory.js';
 import {buildCapabilityCatalog, catalogDetail} from './control-catalog.js';
@@ -12,7 +12,7 @@ import {searchChatHistory} from './chat-history.js';
 // Opt-in Chat preset plugin. No shell, arbitrary RPC or unapproved model route.
 import {directPrefix,receiptPrefix} from './control-check.js';
 import {notice} from './control-review.js';
-import {nativeWeather, readPublic} from './control-web.js';
+import {publicWebDeclined,nativeWeather, readPublic} from './control-web.js';
 import {containsPrivateReference,retainPrivateEvidence} from './public-web-policy.js';
 import {envInfo,hostClock} from './env-info.js';
 import { createHash } from 'node:crypto';
@@ -731,7 +731,7 @@ export function createControl(getRoutes, controlOptions = {}) {
             ? await workModelDirectory({budget,llm:(exec.agent.loopCtx??exec.agent.ctx)?.get?.('llm')??serviceOf('llm'),
                 enabled,routes:routesNow,reserve,requestId:origin.id}) : null;
           const researchReadiness=controlOptions.ctx?await inspectResearchReadiness(controlOptions.ctx,{requestId:origin.id}):undefined;
-          const catalog = buildCapabilityCatalog({ enabled, origin, routes: routesNow, web, tools, budget, reserve, exec, inventory, workModels,researchReadiness });
+          const catalog = buildCapabilityCatalog({ enabled, origin, routes: routesNow, web, tools, budget, reserve, exec, inventory, workModels,researchReadiness,policy });
           const detail = typeof args.query === 'string' && args.query.trim()
             ? await detailOf(exec, tools, catalog, args.query.trim()) : null;
           return JSON.stringify({
@@ -750,7 +750,9 @@ export function createControl(getRoutes, controlOptions = {}) {
         }
         if (args.action === 'read') return oncePublic(origin,'read',args.url,()=>readPublic(web, args.url, exec.signal,14000,origin.focus || origin.text.slice(0,160)));
         if (args.action === 'search') {
-          const receipt=await oncePublic(origin,'search',args.query,()=>chatSearch(web,budget,args.query,origin,exec,purpose(origin,args)));
+          const admittedOrigin=turns.get(exec.agent?.session)?.id??null;
+          const allow=()=>enabled('search')&&!exec.signal.aborted&&(turns.get(exec.agent?.session)?.id??null)===admittedOrigin;
+          const receipt=await oncePublic(origin,'search',args.query,()=>chatSearch(web,budget,args.query,origin,exec,purpose(origin,args),{policy,allow,allowRead:()=>allow()&&enabled('read')&&!publicWebDeclined(origin.authText??origin.text)&&!explicitReadVeto(origin.text)}));
           const result=JSON.parse(receipt);
           if (result.engine) origin.focus=args.query;
           if (origin.hot) origin.direct=hotReply(result,origin);

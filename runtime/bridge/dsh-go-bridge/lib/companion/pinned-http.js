@@ -12,7 +12,7 @@ function deny(){throw Object.assign(Error('public address required'),{code:'WEB_
 
 // Per-call adapter for DSH HttpFetchProvider. Keep its URL, redirect, deadline,
 // MIME, decoder and streaming caps. No shared dispatcher or global mutation.
-export function pinnedHttp(provider,allow,{feedDocument=false}={}){
+export function pinnedHttp(provider,allow,{feedDocument=false,allowQuery=false,allowTruncated=false}={}){
   if(provider?.id!=='http'||!provider.limits||typeof provider.followAndRead!=='function'||
     typeof provider.requestOnce!=='function'||typeof provider.readCapped!=='function')deny();
   const adapter=Object.create(provider);
@@ -21,12 +21,12 @@ export function pinnedHttp(provider,allow,{feedDocument=false}={}){
   if (feedDocument) adapter.limits.maxBodyChars = adapter.limits.maxResponseBytes;
   adapter.fetch=async(request,signal)=>{
     const result=await provider.fetch.call(adapter,request,signal);
-    if(result.truncated)throw Object.assign(Error('incomplete public response'),{code:'WEB_FETCH_TOO_LARGE'});
+    if(result.truncated&&!allowTruncated)throw Object.assign(Error('incomplete public response'),{code:'WEB_FETCH_TOO_LARGE'});
     return result;
   };
   adapter.requestOnce=async(url,signal)=>{
     signal.throwIfAborted();
-    if(!allow(url.href)||url.search||url.hash||url.username||url.password||url.port||
+    if(!allow(url.href)||!allowQuery&&url.search||url.hash||url.username||url.password||url.port||
        !['http:','https:'].includes(url.protocol)||url.hostname.startsWith('['))deny();
     const addresses=await lookup(url.hostname,{all:true,family:4,signal});
     signal.throwIfAborted();

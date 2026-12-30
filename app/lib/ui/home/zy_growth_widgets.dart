@@ -351,6 +351,7 @@ String? zyZeroOutputMessage(BuildContext context, String? reason, {bool unknownA
     'candidate-not-admissible' => ('候选未通过来源或内容核验','Candidates did not meet the evidence or content requirements'),
     'publication-limit' => ('达到本轮发布上限，本次没有新增','Reached this run’s publication limit; nothing new published'),
     'no-opportunities' || 'no-new-signal' => ('暂无新的机会线索','No new opportunity signal'),
+    'search-provider-rate-limited' => ('免费搜索服务商临时限流，未取得可核实资料','Free search provider rate limited; no verified material'),
     'search-provider-empty' => ('搜索没有返回可核实的资料','Search returned no verifiable material'),
     'search-scope-denied' => ('当前主人授权范围未允许此来源','The source is outside the current owner grant'),
     'no-grounded-item' => ('资料不足以形成可靠成果','Insufficient evidence for a reliable result'),

@@ -1,3 +1,4 @@
+import {searchReadiness} from './search-router.js';
 import {resolveAnalysisSelection} from './control-model.js';
 import {workModelDirectory} from './control-dispatch-model.js';
 const row=(id,state,reason=null,extra={})=>({id,state,available:state==='unknown'?null:state==='available',reason,scope:'current-host',...extra});
@@ -33,7 +34,8 @@ export async function inspectRuntimeCapabilities(ctx,{routes={},mainChat,ownerPo
  try{http=web?.fetchProviders?.get?.('http')?.id??null;}catch{}
  const budget=ctx.get('zyResearchBudget'),budgetSnap=typeof budget?.snapshot==='function'?await withDeadline(()=>budget.snapshot()):null;
  items.push(scope('read',Boolean(http),'http-provider-missing'));
- items.push(!enabled('search')?row('search','not-authorized','owner-disabled'):!http?unavailable('search','http-provider-missing'):!budgetSnap?row('search','unknown','budget-state-unverified'):budgetSnap.stopped?row('search','not-authorized','budget-stopped'):budgetSnap.available===false?row('search','unavailable','ledger-unavailable'):typeof budget?.search!=='function'||!['bing-rss','searxng'].includes(budget.searchProvider)?row('search','unavailable','search-admission-unavailable'):row('search','available'));
+ const sr=searchReadiness(budget,policy);
+ items.push(!enabled('search')?row('search','not-authorized','owner-disabled'):!http?unavailable('search','http-provider-missing'):!budgetSnap?row('search','unknown','budget-state-unverified'):row('search',sr.state,sr.reason,{providers:sr.selectedProviders,searchRoutes:sr}));
  const research=await inspectResearchReadiness(ctx);
  items.push(row('research',research.state,research.reason,research.selection?{selection:research.selection}:{}));
  let nativeStandard=null;

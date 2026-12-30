@@ -224,9 +224,11 @@ export function createPreparationScope({webCtx,index,indexPath=index.path,author
             !await live(row,exec.agent,'tool')||webCtx.get('zyOwnerPolicy')?.blocked?.('search'))return JSON.stringify({ok:false,kind:'preparation_search_denied'});
           if(!await claimRetrieval(row)||!await live(row,exec.agent,'tool'))return JSON.stringify({ok:false,kind:'preparation_search_denied'});
           const budget=webCtx.get('zyResearchBudget');
-          const protectedBudget={...budget,search:async(...a)=>await live(row,exec.agent,'tool')&&
-            !webCtx.get('zyOwnerPolicy')?.blocked?.('search')&&await budget?.search?.(...a)===true};
-          const text=await lookup(webCtx.get('web'),protectedBudget,args.query,{id:row.requestId,text:source.text,searchCount:0},exec,{maxSearchesPerTurn:3});
+          const policy=webCtx.get('zyOwnerPolicy');
+          const allow=async()=>await live(row,exec.agent,'tool')&&!policy?.blocked?.('search');
+          const protectedBudget={...budget,search:async(...a)=>await allow()&&await budget?.search?.(...a)===true,
+            ...(typeof budget?.searchAdmission==='function'?{searchAdmission:async(...a)=>await allow()?budget.searchAdmission(...a):{ok:false,reason:'owner-revoked'}}:{})};
+          const text=await lookup(webCtx.get('web'),protectedBudget,args.query,{id:row.requestId,text:source.text,searchCount:0},exec,{maxSearchesPerTurn:3,policy,allow,scopeText:source.text});
           if(!await live(row,exec.agent,'tool'))return JSON.stringify({ok:false,kind:'preparation_search_denied'});
           try{for(const url of await rememberUrls(row,(JSON.parse(text).untrustedSources??[]).map(item=>item.url)))state.urls.add(url);}catch{}
           return text;

@@ -104,7 +104,7 @@ test('production growth PLAN/search/read/compose reuses exact native public sour
       reads.push(url);return {url,statusCode:200,body:{kind:'text',content:fact+' 合成示例正文用于隔离验证，未连接真实账户。'}};
     }};
   const webCtx={get(name){
-    if(name==='zyResearchBudget')return {search:async()=>true,authorizeCall:async()=>true};
+    if(name==='zyResearchBudget')return {searchProvider:'bing-rss',search:async()=>true,authorizeCall:async()=>true};
     if(name==='zyOwnerPolicy')return {context:()=>''};
     if(name==='web')return {selectFetchProvider:()=>provider};
     if(name==='llm')return {prepareCall:async config=>({config,async *stream(options){

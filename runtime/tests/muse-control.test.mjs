@@ -1,3 +1,4 @@
+import {publicHttpFixtureFields} from './public-http-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {brief, createControl, weather} from '../bridge/dsh-go-bridge/lib/companion/control.js';
@@ -84,7 +85,7 @@ test('public search: budget required, non-verbatim keywords allowed, failures cl
       bingCalls++;
       const u=String(url);
       if (u.includes('q=%E6%B2%A1%E6%9C%89%E7%BB%93%E6%9E%9C')) return new Response('<rss version="2.0"><channel></channel></rss>',{status:200});
-      return new Response('<rss version="2.0"><channel><item><title>头条 A</title><link>https://example.org/a</link><description>摘要A</description></item></channel></rss>',{status:200});
+      return new Response('<rss version="2.0"><channel><item><title>今日头条热点 A</title><link>https://example.org/a</link><description>摘要A</description></item></channel></rss>',{status:200});
     };
     const budget={searchProvider:'bing-rss',search:()=>true};
     const ok=JSON.parse(await lookup(web,budget,'今日头条热点',{id:'r2',text:'看看今天有什么新鲜事'},exec));
@@ -96,7 +97,7 @@ test('public search: budget required, non-verbatim keywords allowed, failures cl
     // Budget rate-limit false -> classified as rate_limited, never confused with daily budget exhaustion.
     const limited=JSON.parse(await lookup(web,{searchProvider:'bing-rss',search:()=>false},'抖音 热点',{id:'r3',text:'抖音最近有什么热点'},exec,{maxSearchesPerTurn:2}));
     assert.equal(limited.kind,'rate_limited');
-    assert.match(limited.message,/非主人模型额度耗尽/);
+    assert.match(limited.message,/不等于模型调用余额耗尽/);
     assert.equal(bingCalls,1);
   } finally { globalThis.fetch=origFetch; }
   await assert.rejects(nativeWeather(web)(new URL('https://example.org'),{signal}),/blocked/);
@@ -104,7 +105,7 @@ test('public search: budget required, non-verbatim keywords allowed, failures cl
 
 test('web page reader extracts html text and classifies access limits and SSRF blocks',async()=>{
   let fetched=0;
-  const web={selectFetchProvider:()=>({id:'http',fetch:async()=>{
+  const web={selectFetchProvider:()=>({id:'http',...publicHttpFixtureFields,fetch:async()=>{
     fetched++;
     return {statusCode:200,url:'https://example.org/page',truncated:false,body:{kind:'html',content:'<html><head><style>body{}</style><script>alert(1)</script></head><body><h1>标题</h1><p>正文&nbsp;内容</p></body></html>'}};
   }})};
@@ -119,7 +120,7 @@ test('web page reader extracts html text and classifies access limits and SSRF b
   assert.equal(fetched,1,'private literal must be blocked before fetch');
 
   for (const [status,want] of [[403,'access_restricted'],[401,'access_restricted'],[429,'rate_limited']]) {
-    const w={selectFetchProvider:()=>({id:'http',fetch:async()=>({statusCode:status,body:{kind:'text',content:''}})})};
+    const w={selectFetchProvider:()=>({id:'http',...publicHttpFixtureFields,fetch:async()=>({statusCode:status,body:{kind:'text',content:''}})})};
     assert.equal(JSON.parse(await readPublic(w,'https://shop.example.com/item',signal)).kind,want);
   }
 });

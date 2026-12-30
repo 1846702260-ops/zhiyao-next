@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import {publicWebDeclined} from './control-web.js';
 import {containsPrivateReference} from './public-web-policy.js';
+import {searchReadiness} from './search-router.js';
 
 const CATALOG_SCHEMA = 'chat-control-catalog/v1';
 
@@ -20,7 +21,7 @@ function entry(id, description, route, {
   };
 }
 
-export function buildCapabilityCatalog({ enabled = () => true, origin = null, routes = {}, web = null, tools = null, budget = null, reserve = null, exec = null, inventory = null, workModels = null,researchReadiness = null } = {}) {
+export function buildCapabilityCatalog({ enabled = () => true, origin = null, routes = {}, web = null, tools = null, budget = null, reserve = null, exec = null, inventory = null, workModels = null,researchReadiness = null,policy } = {}) {
   const hasRoute = (name) => { try { return Boolean(routes?.[name]); } catch { return false; } };
   const toolGet = (name) => { try { return tools?.get?.(name) ?? null; } catch { return null; } };
   const httpProvider = (() => { try { return web?.fetchProviders?.get?.('http')?.id ?? null; } catch { return null; } })();
@@ -32,7 +33,8 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
   const publicDeclined=Boolean(origin&&publicWebDeclined(origin.authText??origin.text));
   const publicScoped=Boolean(origin?.owner===true&&!publicDeclined);
   const needsPublicPurpose=Boolean(origin?.privateWebRead||origin?.ledger?.some(x=>x.visibility==='local-read'||x.visibility==='private-memory')||containsPrivateReference(origin?.text));
-  const searchRoute=Boolean(budget?.available!==false&&typeof budget?.search==='function'&&['bing-rss','searxng'].includes(budget.searchProvider));
+  const searchInfo=searchReadiness(budget,policy);
+  const searchRoute=searchInfo.available!==false&&searchInfo.selectedProviders.length>0&&!searchInfo.stopped&&!['owner-disabled','provider-rate-limited','local-search-window-exhausted'].includes(searchInfo.reason);
   const webScope={ownerSessionRequired:true,ownerPurposeRequired:needsPublicPurpose,
     canonicalSourceOnly:true,privateDataExport:false,queryRewriteSupported:true,
     note:'目录说明实际路由与当前主人范围，不保证外部来源能访问。明显改写、先私有工具或另选公开来源时提供主人本轮公开目的片段 purpose；凭据、私有数据、私网、撤回/拒绝仍受保护。'};
@@ -46,8 +48,8 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
       state: 'native-approval',
     }),
     entry('search', '公开网页搜索（自主组织公开关键词；不外发私人数据；频率受控）', 'direct', {
-      available: searchRoute&&publicScoped, reason: !publicScoped?(publicDeclined?'user-declined':'owner-origin-required'):'search-not-authorized',
-      grantState: 'host-budget-and-owner-scope', costClass: 'free', provider: budget?.searchProvider ?? null,
+      available: searchRoute&&publicScoped, reason: !publicScoped?(publicDeclined?'user-declined':'owner-origin-required'):searchInfo.reason??'search-not-authorized',
+      grantState: 'host-budget-and-owner-scope', costClass: 'free', provider: searchInfo.selectedProviders[0]??null,providers:searchInfo.selectedProviders,providerReadiness:searchInfo.state,providerReason:searchInfo.reason,
       state: needsPublicPurpose?'owner-purpose-required':'owner-scope-and-budget', scopeRules:webScope
     }),
     entry('read', '读取公开网页正文（主人指明、真实检索所得或当前公开目的下的合法公开地址；pinned HTTP）', 'direct', {
@@ -99,7 +101,7 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
   }
   const version = createHash('sha256')
     .update(JSON.stringify([
-      caps.map((c) => [c.id, c.route, c.availability.available, c.availability.state, c.grantState, c.version]),
+      caps.map((c) => [c.id, c.route, c.availability.available, c.availability.state, c.grantState, c.version,c.providers,c.providerReadiness,c.providerReason]),
       toolInventory.registry === 'available' ? toolInventory.items.map((i) => [i.name, i.availability?.available, i.availability?.state]) : null,
       skillInventory.registry === 'available' ? skillInventory.items.map((i) => i.name) : null,
       workModels ?? null,

@@ -7,6 +7,7 @@ import {randomUUID} from 'node:crypto';
 
 const actions = ['search','read','weather','applications','env','memory-search','research','standard-work'];
 const modes = ['off','configured','custom','public'];
+const searchIds=['exa-mcp','tavily-keyless','bing-rss','searxng'];
 // The same eight owner controls also govern their real native Chat tools.
 export function nativeToolOwnerAction(name) {
   if (name === 'web_search') return 'search';
@@ -18,7 +19,8 @@ export function nativeToolOwnerAction(name) {
 export function companionPresetOwnsNativeTools(preset, chatPreset, fullPreset) {
   return preset === chatPreset || preset === fullPreset;
 }
-function normalize({disabled, mode, sites, rules, chatAutoReasoning}, previous=false) {
+function normalize({disabled, mode, sites, rules, chatAutoReasoning,searchProviders}, previous=false,previousSearch=null) {
+  if(searchProviders!==undefined&&searchProviders!==null&&(!Array.isArray(searchProviders)||searchProviders.length>4||new Set(searchProviders).size!==searchProviders.length||searchProviders.some(x=>!searchIds.includes(x))))throw Error('search routes');
   if(chatAutoReasoning!==undefined && typeof chatAutoReasoning!=='boolean')throw Error('reasoning mode');
   if (!Array.isArray(disabled) || disabled.some(x=>!actions.includes(x)) ||
       !modes.includes(mode) || !Array.isArray(sites) || sites.length>32 ||
@@ -30,12 +32,12 @@ function normalize({disabled, mode, sites, rules, chatAutoReasoning}, previous=f
       !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname)||/\.(local|internal|localhost|lan|home|onion)$/i.test(url.hostname))throw Error('site');
     return url.origin;
   });
-  return {disabled:[...new Set(disabled)], mode, sites:[...new Set(origins)],rules:rules.trim(),chatAutoReasoning:chatAutoReasoning??previous};
+  return {disabled:[...new Set(disabled)], mode, sites:[...new Set(origins)],rules:rules.trim(),chatAutoReasoning:chatAutoReasoning??previous,searchProviders:searchProviders===undefined?previousSearch:searchProviders};
 }
 
 export function ownerPolicy(home=process.env.DSH_HOME?.trim()||join(homedir(),'.dsh')){
   const file=join(home,'zy-owner-policy.json');
-  let current={revision:0,mode:'configured',disabled:[],sites:[],rules:'',chatAutoReasoning:false,updatedAt:null};
+  let current={revision:0,mode:'configured',disabled:[],sites:[],rules:'',chatAutoReasoning:false,searchProviders:null,updatedAt:null};
   if(existsSync(file)){
     const doc=JSON.parse(readFileSync(file,'utf8'));
     if(!Number.isSafeInteger(doc.revision)||doc.revision<1)throw Error('invalid policy revision');
@@ -44,7 +46,7 @@ export function ownerPolicy(home=process.env.DSH_HOME?.trim()||join(homedir(),'.
   const snapshot=()=>({...structuredClone(current),source:'owner',actions});
   function update(input,broker){
     if(input?.revision!==current.revision)throw Error('stale');
-    const next={...normalize(input,current.chatAutoReasoning),revision:current.revision+1,updatedAt:new Date().toISOString()};
+    const next={...normalize(input,current.chatAutoReasoning,current.searchProviders),revision:current.revision+1,updatedAt:new Date().toISOString()};
     mkdirSync(home,{recursive:true,mode:0o700});
     const tmp=file+'.'+randomUUID();
     writeFileSync(tmp,JSON.stringify(next),{mode:0o600,flag:'wx'});

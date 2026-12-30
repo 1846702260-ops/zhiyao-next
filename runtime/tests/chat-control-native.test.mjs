@@ -1,3 +1,4 @@
+import {publicHttpFixtureFields} from './public-http-fixture.mjs';
 // Stage-1 Chat control backend tests (d/chat-control-native):
 // natural URL parsing / cross-turn owner intent, versioned capability catalog,
 // natural on-demand memory, typed failures, and additive native Work contract fields.
@@ -50,7 +51,7 @@ test('URL extraction never swallows adjacent Chinese; continuation detection and
 
 test('cross-turn owner continuation: prior owner URL authorizes read/browser dispatch in the same chat only', async () => {
   const fetched = [];
-  const web = { fetchProviders: new Map([['http', { id: 'http', fetch: async ({ url }) => { fetched.push(url); return { statusCode: 200, body: { kind: 'text', content: 'ok' } }; } }]]), selectFetchProvider: () => assert.fail('paid') };
+  const web = { fetchProviders: new Map([['http', { id: 'http', ...publicHttpFixtureFields, fetch: async ({ url }) => { fetched.push(url); return { statusCode: 200, body: { kind: 'text', content: 'ok' } }; } }]]), selectFetchProvider: () => assert.fail('paid') };
   const a = ownerClient();
   a.claim('我先发个网址 https://httpbin.org/links/5/0');
   const page = JSON.parse(await a.run({ action: 'read', url: 'https://httpbin.org/links/5/0' }, web));
@@ -184,7 +185,7 @@ test('versioned capability catalog reflects live services, gaps, detail, and kee
   assert.equal(gap['research'], 'route-unavailable');
   assert.equal(gap['standard-work'], 'standard-work-unavailable');
   assert.equal(gap['browser-work'], 'browser-broker-unavailable');
-  assert.equal(gap['search'], 'search-not-authorized');
+  assert.equal(gap['search'], 'no-approved-provider');
   assert.equal(gap['memory-search'], 'memos-not-configured');
   assert.deepEqual(bareCat.routes.nativeWork, []);
   // With route but no budget adapter: budget-adapter-unavailable.

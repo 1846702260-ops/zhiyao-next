@@ -10,12 +10,12 @@ export function apply(ctx,config){
   if(installed)return;
   const old=web.fetchProviders.get('http');
   if(!old)throw Error('actual HTTP provider absent');
-  web.fetchProviders.set('http',{...old,id:'http',async fetch({url}){
+  const mocked=Object.create(old); mocked.fetch=async function({url}){
     log('read',url);
     if(!['https://example.com/orbit','https://example.org/orbit'].includes(url))throw Error('unexpected fixture url');
     await new Promise(r=>setTimeout(r,80));
     return {url,statusCode:200,body:{kind:'text',content:'Orbit Fixture public evidence '+(url.includes('.com')?'ALPHA':'BETA')}};
-  }});
+  }; web.fetchProviders.set('http',mocked);
   installed=true;
  }
  ctx.provide('zyResearchBudget',{available:true,searchProvider:'bing-rss',search:async(_,id)=>{const web=ctx.get('web');ensureHttp(web);log('readiness',{search:await web.searchReady('custom-go'),fetch:await web.fetchReady('custom-go'),searchId:web.selectSearchProvider('custom-go').id,fetchId:web.selectFetchProvider().id});log('admit',id);return id==='bing-rss';},

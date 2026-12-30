@@ -2,15 +2,11 @@
 // DSH web providers continue to obey the owner's independent provider settings.
 // These tools use the existing explicitly budgeted public search and pinned
 // HTTP reader, never a paid provider selected merely because a model can chat.
-import { createHash } from 'node:crypto';
+import {trackWorkPublicOrigin} from './work-public-origin.js';
+import {selectedSearchRoutes} from './search-router.js';
 import { lookup, readPublic, publicWebDeclined } from './control-web.js';
 
 const json=(kind,message)=>JSON.stringify({ok:false,kind,message});
-const isOwner=source=>source?.kind==='user' && typeof source.rpcId==='string' &&
-  (!source.principal || source.principal.kind==='owner');
-const isNativeWorkBrief=source=>source?.kind==='plugin:dsh-go-bridge' && source.plugin==='dsh-go-bridge' && source.form==='notice';
-const messageText=msg=>(msg?.content??[]).filter(x=>x?.type==='text').map(x=>x.text).join('\n');
-
 // Reuse an already attempted exact operation within a turn. This coalesces
 // concurrent duplicate model calls and avoids paying another network retry.
 // Failure remains a failure; a fresh user turn can try again.
@@ -30,31 +26,16 @@ export async function oncePublic(origin,kind,value,run){
 }
 
 export function includeNativePublicTools(ctx,{isPreparation=()=>false,isManagedWork=async()=>false}={}){
-  const origins=new WeakMap();
   function preset(agent){return ctx.get('agentPresets')?.presetForSession(agent?.session);}
   const visible=agent=>Boolean(ctx.get('zyControlPolicy')?.enabled) &&
     (agent===undefined || ['dsh-go-companion','standard'].includes(preset(agent)) && !isPreparation(agent));
-  ctx.on('agent/inbox/claimed',({agent,message,turn})=>{
-    if(!visible(agent)||preset(agent)!=='standard')return;
-    const source=message?.source;
-    if(!isOwner(source)&&!isNativeWorkBrief(source))return;
-    const session=agent.session;
-    const state=origins.get(session);
-    const text=messageText(message);
-    const promptIds=[message.id,source.rpcId].filter(x=>typeof x==='string'&&x);
-    if(state?.turn===turn){state.text+='\n'+text;state.promptIds.push(...promptIds);state.delegated ||= isNativeWorkBrief(source);return;}
-    if(!text)return;
-    const request=String(message.id??source.rpcId??'');
-    origins.set(session,{turn,text,promptIds,delegated:isNativeWorkBrief(source),id:createHash('sha256').update(agent.id+'\0'+turn+'\0'+request).digest('hex'),searchCount:0});
-  });
-  ctx.on('session/event',(session,event)=>{if(event.type==='turn/end')origins.delete(session);});
-  ctx.on('agent/disposed',({agent})=>origins.delete(agent.session));
+  const workScope=trackWorkPublicOrigin(ctx,agent=>visible(agent)&&preset(agent)==='standard');
   async function doPublic(action,value,exec,purpose){
     if(!visible(exec.agent))return json('not_available','此会话不是已启用的原生 Chat/Work。');
 
     const budget=ctx.get('zyResearchBudget'),web=ctx.get('web');
     if(!budget || budget.available===false)return json('unavailable','宿主的公共联网预算服务不可用。');
-    if(action==='search'&&!['bing-rss','searxng'].includes(budget.searchProvider))return json('unauthorized','当前宿主未获准免费公共搜索通道；可独立配置公开搜索，不自动切换到收费服务。');
+    if(action==='search'&&!selectedSearchRoutes(budget,ctx.get('zyOwnerPolicy')).selectedProviders.length)return json('unauthorized','当前宿主未获准免费公共搜索通道；可独立配置公开搜索，不自动切换到收费服务。');
     if(exec.signal.aborted)return json('cancelled','已取消，未继续检索。');
     // Keep the Chat control's actual origin, permissions and browser-source
     // evidence. Do not create a parallel authorization context for an alias.
@@ -63,18 +44,9 @@ export function includeNativePublicTools(ctx,{isPreparation=()=>false,isManagedW
       return ctx.get('zyControl').run({action,[action==='search'?'query':'url']:value,...(typeof purpose==='string'?{purpose}:{})},exec,
         budget?.reserve,web,budget,ctx.tools);
     }
-    const origin=origins.get(exec.agent.session);
-    if(!origin)return json('owner_origin_missing','没有该 Work 回合的真实请求来源，未访问外网。');
-    // Preserve the existing manual Work permission scope, while enforcing
-    // Chat owner controls against *its own* native delegated prompt.
-    if(ctx.get('zyOwnerPolicy')?.blocked(action)){
-      const managed=origin.delegated||await isManagedWork(exec.agent,origin.promptIds);
-      if(managed)return json('owner_disabled','主人已关闭 Chat 所派任务的该能力，未访问外网。');
-    }
-    if(publicWebDeclined(origin.text))return json('user_declined','主人明确表示不要访问外网，本次未进行公共联网。');
-    return oncePublic(origin,action,value,()=>action==='search'
-      ? lookup(web,budget,value,origin,exec,{maxSearchesPerTurn:16})
-      : readPublic(web,value,exec.signal,14000));
+    return workScope.run(action,value,exec,purpose,(origin,args,policy,live,scopeText)=>oncePublic(origin,action,value,()=>action==='search'
+      ? lookup(web,budget,args.query,origin,exec,{maxSearchesPerTurn:16,policy,allow:live,scopeText})
+      : readPublic(web,args.url,exec.signal)));
   }
   const search={name:'zy_search',host:'independent',
     description:'公共网页搜索（不调用收费搜索API；沿用主人的公开联网权限与预算）。选择紧凑真实关键词，可自主改写或翻译；purpose 可省略，只是定位真实主人公开需求的提示，不是授权，也不必复述固定原话。宿主验证本轮或已核实的相邻主人公开目标。先用了私有记忆/本机工具时仍须隔离私密内容，禁止将私人数据拼入查询。若原生搜索服务在当前模型路由不可用，请直接使用此工具，而不是用 bash 拼装搜索。结果只有摘要时，按需用 zy_web_read 并行读取不同权威来源；无结果或被拒绝不要盲目重复。需要浏览器实时画面时，Chat 使用 zy_read 发起正式浏览器 Work。',

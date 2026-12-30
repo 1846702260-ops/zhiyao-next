@@ -294,7 +294,7 @@ function freshnessOf({ eventAt, publishedAt }, nowMs) {
 // Fine-grained zero-output receipts supplement rather than replace legacy
 // result/reason. Only stable codes are exposed, not queries or model prose.
 function zeroGrowthReason(usage,legacy,stats={}) {
-  const safe=new Set(['search-budget-denied','search-scope-denied','search-provider-unavailable','search-provider-empty','no-acceptable-source','source-check-empty','no-public-query-or-source','memos-source-changed','source-no-longer-open','no-editorial-item','no-grounded-item','model-found-no-opportunity','no-owner-needs','no-eligible-evidence','owner-memory-disabled','native-memos-not-ready','budget<2','model-not-configured','invalid-json','model-output-limit']);
+  const safe=new Set(['search-budget-denied','search-scope-denied','search-provider-unavailable','search-provider-rate-limited','search-provider-empty','no-acceptable-source','source-check-empty','no-public-query-or-source','memos-source-changed','source-no-longer-open','no-editorial-item','no-grounded-item','model-found-no-opportunity','no-owner-needs','no-eligible-evidence','owner-memory-disabled','native-memos-not-ready','budget<2','model-not-configured','invalid-json','model-output-limit']);
   for(const code of [usage?.reason,usage?.emptyReason])if(safe.has(code))return code;
   if(legacy&&legacy!=='no-opportunities')return legacy;
   if(stats.duplicate)return 'already-covered';

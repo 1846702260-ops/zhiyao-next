@@ -290,7 +290,7 @@ try {
   const ownerRoute=api.base+'/dsh-go/v1/owner-policy';
   const current=await (await fetch(ownerRoute,{headers:{cookie,origin:api.base}})).json();
   const publicEmpty=await ask('chat','PUBLIC_EMPTYREDIRECT 请联网搜索 EmptyThenRedirect');
-  check('actual valid empty RSS then unavailable optional retry retains no-results and retry evidence',publicEmpty.toolResults.some(x=>x.text.includes('no_results')&&x.text.includes('valid-empty')&&x.text.includes('unavailable')),publicEmpty.toolResults);
+  check('actual empty RSS remains no_results without undisclosed cross-host retry',publicEmpty.toolResults.some(x=>x.text.includes('no_results')&&x.text.includes('provider-empty')),publicEmpty.toolResults);
   const beforeDate=(await network()).filter(x=>x.kind==='search').length;
   const date=await ask('chat','PUBLIC_DATE 请查询2027年春节是哪天，距离今天还有多少天');
   check('B27 actual ordinary public date reformulation reaches provider',date.toolResults.some(x=>x.text.includes('2027年春节日期'))&&(await network()).filter(x=>x.kind==='search').length>beforeDate,date.toolResults);
