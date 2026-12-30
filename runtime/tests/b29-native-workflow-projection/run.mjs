@@ -68,8 +68,8 @@ async function choose(body){
    return {name:'workflow',input:{meta:{name,description:'Actual native budget admission probe'},script:extraScript,run_in_background:true}};
  }
  if(mark?.includes('NATIVE_WF_OWNER_FOREGROUND')){
-   if(!foregroundIssued){foregroundIssued=true;return {name:'workflow',input:{meta:{name:'foreground-only-fixture',description:'No delegated child'},script:'return {value: "foreground-only"};',run_in_background:false}};}
-   return {text:'Foreground fixture returned, no delegated task.'};
+   if(!foregroundIssued){foregroundIssued=true;return {name:'workflow',input:{meta:{name:'foreground-only-fixture',description:'Actual child in synchronous foreground, not a background job'},script:'return await agent("NATIVE_WF_CHILD_FOREGROUND synchronous fixture");',run_in_background:false}};}
+   return {text:'Foreground fixture returned through the synchronous workflow, not a background job.'};
  }
  if(mark?.includes('NATIVE_WF_OWNER_BASH')){
    if(!bashIssued){bashIssued=true;return {name:'bash',input:{command:"printf 'ordinary native bash fixture\n'"}};}
@@ -168,6 +168,15 @@ const data=e=>e?.data??{};
 const tasks=async sid=>{const response=await http(taskPath+'?chatSessionId='+encodeURIComponent(sid)+'&limit=50');assert.equal(response.status,200);assert(Array.isArray(response.data?.tasks));return response.data.tasks;};
 const workflows=async sid=>(await tasks(sid)).filter(x=>x.originType==='native-workflow');
 const exactTask=async id=>{const r=await http(taskPath+'/'+encodeURIComponent(id));assert.equal(r.status,200);return r.data.task;};
+async function setWorkDisabled(disabled){
+ const current=await http('/dsh-go/v1/owner-policy');assert.equal(current.status,200);
+ const p=current.data?.policy??current.data;
+ const updated=await http('/dsh-go/v1/owner-policy',{method:'POST',body:{revision:p.revision,
+   disabled:disabled?[...new Set([...p.disabled,'standard-work'])]:p.disabled.filter(x=>x!=='standard-work'),
+   mode:p.mode,sites:p.sites,rules:p.rules,chatAutoReasoning:p.chatAutoReasoning}});
+ const back=await http('/dsh-go/v1/owner-policy');const b=back.data?.policy??back.data;
+ return updated.status===200&&back.status===200&&b.disabled.includes('standard-work')===disabled&&b.revision===p.revision+1;
+}
 const realNativeHeaders=async childId=>{
  const rootSessions=join(dshHome,'sessions');
  for(const ent of await readdir(rootSessions,{withFileTypes:true})){
@@ -217,6 +226,7 @@ try{
  check('actual native child headers are same exact parent/preset/origin',headers.every(h=>h.parentSession===sid&&h.origin==='subagent'&&h.agentPreset==='dsh-go-companion'));
  const unrelated=await http(taskPath+'?chatSessionId='+encodeURIComponent(childIds[0]));
  check('child-scoped list does not borrow canonical parent projection',unrelated.status===200&&!unrelated.data.tasks.some(x=>x.originType==='native-workflow'));
+ if(!baselineMode)check('actual owner switches off NEW Work while already authorized children are running',await setWorkDisabled(true));
  const interjected=await ask(sid,'NATIVE_WF_OWNER_INTERJECT 后台继续工作，另外请先正常和我聊天。');
  check('actual new parent turn completes while both child provider lanes are still held',interjected.some(x=>x.type==='turn/end'&&data(x).reason?.kind==='completed')&&childHeld===2&&childPlan.A.steps===1&&childPlan.B.steps===1&&!(await events(sid)).some(x=>x.type==='job/settled'&&data(x).jobId===expectedJobId));
  release();
@@ -240,6 +250,9 @@ try{
    JSON.stringify(complete.map(x=>x.taskId).sort())===JSON.stringify(activeRows.map(x=>x.taskId).sort())&&
    complete.every(x=>x.nativeWorkflowId===runId&&x.nativeWorkflowJobId===expectedJobId&&x.outcome==='native_workflow_child_completed_unverified'&&x.verification!=='verified'&&!x.receipt&&!(x.deliverables?.length)&&!(x.artifacts?.length)),
    complete.map(x=>({status:x.status,outcome:x.outcome,workflowState:x.workflowState})));
+ check('owner switch off did not cancel existing authorized children; explicit enable restored via actual policy CAS',await setWorkDisabled(false));
+ const ledgerBeforeForeground=JSON.parse(await readFile(join(root,'budget','state.json'),'utf8'));
+ check('actual native background children reserve under same owner ledger',ledgerBeforeForeground.tasksTotal===2,{tasksTotal:ledgerBeforeForeground.tasksTotal});
  for(const row of complete){
    const get=await exactTask(row.taskId);
    check('actual exact task GET matches native workflow child',get.taskId===row.taskId&&get.work?.sessionId===row.work?.sessionId&&get.originType==='native-workflow'&&get.status===row.status);
@@ -248,8 +261,8 @@ try{
  check('read-only workflow projection does not fabricate retry action',modify.status>=400&&modify.status<500);
  const anon=await http(taskPath+'?chatSessionId='+encodeURIComponent(sid),{cookie:null});
  check('anonymous cannot read native workflow projections',anon.status>=300&&!anon.data?.tasks);
- const fg=await ask(sid,'NATIVE_WF_OWNER_FOREGROUND 请运行前台workflow只返回数据，不调用任何子任务。');
- check('foreground workflow zero-child actual run does not fabricate a Work child',fg.some(x=>x.type==='tool-workflow/run-end')&&fg.every(x=>x.type!=='job/registered')&&(await workflows(sid)).length===2);
+ const fg=await ask(sid,'NATIVE_WF_OWNER_FOREGROUND 请在前台workflow同步调用一个子任务，不放入后台。');
+ check('actual foreground workflow child is not fabricated as a background Work task',fg.some(x=>x.type==='tool-workflow/run-end'&&data(x).stopReason==='completed')&&fg.some(x=>x.type==='tool-workflow/agent-start')&&fg.some(x=>x.type==='tool-workflow/agent-end'&&data(x).outcome==='completed')&&fg.every(x=>x.type!=='job/registered')&&(await workflows(sid)).length===2);
  const bash=await ask(sid,'NATIVE_WF_OWNER_BASH 普通本地命令，非工作委派。');
  check('ordinary bash native job is not projected as workflow task',bash.some(x=>x.type==='job/registered'&&data(x).kind==='bash')&&(await workflows(sid)).length===2);
  const manual=(await rpc('session/create',{request:{agentPreset:'standard',cwd}})).sessionId;
@@ -260,7 +273,7 @@ try{
  check('real host restart cold reads same exactly two stable native workflow IDs and terminal outcomes',JSON.stringify(cold.map(x=>x.taskId).sort())===JSON.stringify(ids)&&cold.every(x=>x.status==='completed'&&x.nativeWorkflowId===runId&&x.nativeWorkflowJobId===expectedJobId));
  for(const row of cold)check('cold exact read-only task still binds same actual child',(await exactTask(row.taskId)).work?.sessionId===row.work?.sessionId);
  const ledger=JSON.parse(await readFile(join(root,'budget','state.json'),'utf8'));
- check('actual native workflow child dispatches reserve under same real owner ledger',ledger.tasksTotal===2,{tasksTotal:ledger.tasksTotal});
+ check('real ledger retains background and synchronous native child reservations across restart',ledger.tasksTotal===3,{tasksTotal:ledger.tasksTotal});
  async function extraRun(stage){
    const before=Math.max(-1,...(await events(sid)).map(e=>e.seq??-1));
    const attempted=await ask(sid,'NATIVE_WF_OWNER_'+stage+' 原生独立子任务授权边界测试。');
@@ -287,10 +300,7 @@ try{
  check('real allowed-model child physical failure is accurately not completed despite parent workflow termination',
    failedChildPhysical>0&&badStarts.length===1&&badEnds.length===1&&data(badEnds[0]).outcome!=='completed'&&badRows.length===1&&badRows[0].status!=='completed'&&badRows[0].outcome!=='native_workflow_child_completed_unverified'&&!badRows[0].receipt&&!(badRows[0].deliverables?.length),
    {physicalRequests:failedChildPhysical,endOutcome:data(badEnds[0]).outcome,status:badRows[0]?.status});
- const current=await http('/dsh-go/v1/owner-policy');
- const p=current.data?.policy??current.data;
- const updated=await http('/dsh-go/v1/owner-policy',{method:'POST',body:{revision:p.revision,disabled:[...new Set([...p.disabled,'standard-work'])],mode:p.mode,sites:p.sites,rules:p.rules,chatAutoReasoning:p.chatAutoReasoning}});
- check('actual owner turned off new Work capability',updated.status===200);
+ check('actual owner turned off new Work capability',await setWorkDisabled(true));
  const beforeDisabled=(await workflows(sid)).length,physicalBeforeDisabled=failedChildPhysical;
  const disabled=await extraRun('DISABLED');
  check('actual owner Work switch blocks new native workflow registration/child without hiding prior tasks',
