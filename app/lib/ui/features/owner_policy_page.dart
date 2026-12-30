@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import 'owner_model_budget_page.dart';
+import 'owner_public_search_section.dart';
 
 const _path = '/dsh-go/v1/owner-policy';
 
@@ -51,6 +52,8 @@ class _EditorState extends State<_Editor> {
   int? revision;
   bool busy = false, available = false, failed = false, stale = false;
   bool? chatAutoReasoning;
+  OwnerPublicSearchDraft? searchDraft;
+  bool searchDirty = false;
 
   @override
   void initState() {
@@ -70,6 +73,7 @@ class _EditorState extends State<_Editor> {
     setState(() {
       busy = true;
       failed = false;
+      if (!save) stale = false;
     });
     try {
       final c = widget.client.connection;
@@ -77,9 +81,12 @@ class _EditorState extends State<_Editor> {
           (!['127.0.0.1', '::1'].contains(c.baseUri.host) && (c.baseUri.scheme != 'https' || !c.hasCookie))) {
         throw StateError('scope');
       }
-      final response = save
+      final changedSearch = save && searchDirty && searchDraft != null;
+      final requestedSearch = searchDraft?.configuration;
+      var response = save
           ? await c.postJson(_path, {
               'revision': revision,
+              if (changedSearch) 'searchProviders': requestedSearch,
               if (chatAutoReasoning != null) 'chatAutoReasoning': chatAutoReasoning,
               'mode': mode,
               'rules': rules.text,
@@ -93,7 +100,25 @@ class _EditorState extends State<_Editor> {
         return;
       }
       if (response.statusCode != 200) throw StateError('policy');
+      // Search ordering/closure changes are only confirmed after a separate
+      // host GET with the exact owner setting, never from a local draft.
+      if (changedSearch) {
+        // If independent verification fails, do not resend the potentially
+        // committed write. Reload the host's current revision instead.
+        stale = true;
+        response = await c.get(_path, timeout: const Duration(seconds: 15));
+        if (!mounted) return;
+        if (response.statusCode != 200) throw StateError('policy readback');
+      }
       final data = jsonDecode(utf8.decode(response.body)) as Map<String, dynamic>;
+      if (changedSearch && (!data.containsKey('searchProviders') ||
+          jsonEncode(data['searchProviders']) != jsonEncode(requestedSearch))) {
+        stale = true;
+        return;
+      }
+      stale = false;
+      searchDraft = OwnerPublicSearchDraft.parse(data);
+      searchDirty = false;
       revision = data['revision'] as int;
       mode = data['mode'] as String;
       chatAutoReasoning = data['chatAutoReasoning'] is bool ? data['chatAutoReasoning'] as bool : null;
@@ -163,7 +188,7 @@ class _EditorState extends State<_Editor> {
                   ],
                   const SizedBox(height: 20),
                   Text(l.featuresOwnerAccess, style: title),
-                  for (final a in actions.entries)
+                  for (final a in actions.entries) ...[
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
                       title: Text(a.value),
@@ -176,6 +201,10 @@ class _EditorState extends State<_Editor> {
                         }
                       }),
                     ),
+                    if (a.key == 'search' && searchDraft != null)
+                      OwnerPublicSearchSection(draft: searchDraft!, enabled: !disabled.contains('search'),
+                        changed: () => setState(() => searchDirty = true)),
+                  ],
                   if (chatAutoReasoning != null)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -208,8 +237,9 @@ class _EditorState extends State<_Editor> {
         Padding(
           padding: const EdgeInsets.all(12),
           child: FilledButton(
-            onPressed: busy || stale ? null : () => sync(save: revision != null),
-            child: Text(revision == null ? l.commonRetry : l.commonSave),
+            key: const ValueKey('owner-policy-save'),
+            onPressed: busy ? null : () => sync(save: revision != null && !stale),
+            child: Text(revision == null || stale ? l.commonRetry : l.commonSave),
           ),
         ),
         if (revision == null) const Spacer(),
