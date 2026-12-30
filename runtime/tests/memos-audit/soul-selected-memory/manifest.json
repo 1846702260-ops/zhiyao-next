@@ -3,7 +3,7 @@
     {
       "path": "dist/core/pipeline/owner-memory.js",
       "beforeSha256": "8f6a5f36f6ef98ea58bbf58b96afe62de6e6a79b86c3ecb7c8c1303b5dc1cb48",
-      "afterSha256": "8a832ae81289a6406ac31e76f871c41cf10b8f8af873bf51fcd1b0b27f01efe7"
+      "afterSha256": "68798e040aea563233e31c9ffcc7a8892680ec09bc77abe712f3113d83082282"
     },
     {
       "path": "dist/core/storage/repos/traces.js",

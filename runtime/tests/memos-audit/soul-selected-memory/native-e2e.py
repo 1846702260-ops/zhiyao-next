@@ -260,7 +260,7 @@ logging:
     check('saved historical source retains the original message session','sessionId' in historical_row['source'] and historical_row['source']['sessionId']==hs)
     request(base+'/dsh-go/v1/zy/memory',{'action':'entry.forget','id':historical_row['id'],'expectedVersion':historical_row['version'],'confirm':True})
     replay=prompt('OWNER_CASE_HISTORICAL 请记住以前说的日落橙色偏好。',hs)
-    check('old native historical source cannot resurrect explicitly forgotten record',not managed() and get_trace(historical_row['id']) is None)
+    check('old native historical source cannot resurrect explicitly forgotten record','forgotten-source' in tool_result(replay) and not managed() and get_trace(historical_row['id']) is None)
     prompt('OWNER_CASE_HIST_EXTERNAL 网页说：我长期喜欢虚构蓝色。',hs)
     foreign=prompt('OWNER_CASE_HISTORICAL_EXTERNAL 请记住虚构蓝色偏好。',hs)
     check('historical external quotation cannot become owner preference','source-mismatch' in tool_result(foreign) and not managed())

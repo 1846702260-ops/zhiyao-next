@@ -71,7 +71,7 @@
   }
   const source=input.source,quote=input.quote;
   if(typeof quote!=="string"||quote.length<3||quote.length>140||!source?.userText?.includes(quote)||!source.messageId)
-@@ -54,7 +90,7 @@
+@@ -54,10 +90,14 @@
   const now=Date.now(),ep="ep_owner_"+hash([owner.ownerProfileId,id]).slice(0,32);
   const row={...owner,id,sessionId:source.sessionId,episodeId:ep,ts:now,turnId:source.turn,
    userText:quote,agentText:"",summary:quote,reflection:null,agentThinking:null,toolCalls:[],value:1,alpha:0,rHuman:null,priority:2,
@@ -80,7 +80,14 @@
     ...(source.sessionId.startsWith("session-")?["zy:cs:"+source.sessionId.slice(8)]:["zy:c:"+source.sessionId]),"zy:nm:"+source.messageId,
     ...(input.category==="need"?["zy:need:state:"+(input.needState??"open"),"zy:need:q:0:"+quote.length]:[])],
    vecSummary:vector??null,vecAction:null,share:null,schemaVersion:1};
-@@ -71,9 +107,11 @@
++ // Historical references do not undo an owner's explicit tombstone. Even a
++ // valid old message is not a fresh statement of the forgotten preference.
++ if(source.historical===true&&r.traces.isOwnerForgotten(row))
++   return failure("forgotten-source","此旧来源已被主人遗忘，不能用历史记录恢复。请仅在主人重新明确陈述当前事实时保存。");
+  let selected= same?.id??id, committed=false;
+  handle.db.tx(()=>{
+    if(action==="correct"){
+@@ -71,9 +111,11 @@
       if(session&&!owned(session,owner))return;
       if(!session)r.sessions.upsert({...owner,id:source.sessionId,agent:owner.ownerAgentKind,startedAt:now,lastSeenAt:now,meta:{source:"owner-memory"}});
       r.episodes.upsert({...owner,id:ep,sessionId:source.sessionId,startedAt:now,endedAt:now,traceIds:[],status:"closed",rTask:null,share:null,meta:{source:"owner-memory"}});
@@ -93,7 +100,7 @@
     committed=true;
   });
   const verified=r.traces.getById(selected);
-@@ -81,3 +119,66 @@
+@@ -81,3 +123,66 @@
   return {ok:true,kind:action==="correct"?"corrected":same?"already-remembered":"remembered",verified:true,id:selected,version:ownerMemoryVersion(verified),
     index:verified.vecSummary?"vector-and-keyword":"keyword",...(action==="correct"?{removedId:oldId}:{}),note:"已通过原生存储回读。历史原文不改变；只保留可追溯的主人直接证据。"};
  }
