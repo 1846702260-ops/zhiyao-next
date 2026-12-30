@@ -2346,6 +2346,16 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),
       readOwnerSource:()=>numericOwnerSource(row)});
   }
+  async function learningOwnerSource(row){
+    if(!row.originChatMessageId||!Array.isArray(row.ownerEventIds)||!row.ownerEventIds.includes(row.originChatMessageId)||
+      !/^[a-f0-9]{64}$/.test(row.ownerEventRef??''))return false;
+    const window=await readNativeHistoryWindow(row.chat.sessionId,null);
+    if(!window.integrity)return false;
+    const matches=window.events.filter(e=>e.type==='user/message'&&e.data?.id===row.originChatMessageId&&
+      e.data.source?.kind==='user'&&typeof e.data.source.rpcId==='string'&&
+      (!e.data.source.principal||e.data.source.principal.kind==='owner'));
+    return matches.length===1&&createHash('sha256').update(matches[0].data.source.rpcId).digest('hex')===row.ownerEventRef;
+  }
   // Internal MemOS learning evidence. See the ordinary durable result
   // calibrator above. The model never supplies an outcome, source ID or SHA.
   async function learningEvidence(sessionId,turn,promptIds){
@@ -2365,7 +2375,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(candidates.length!==1)return unknown('work-origin-ambiguous');
       row=candidates[0];pid=row.work.promptRequestId;
       if(row.preparation||!row.originChatMessageId||row.phase!=='submitted'||row.nativePromptDurable!==true||
-          !row.acceptedAtMs||row.cwd!==cwd||!(await numericOwnerSource(row)))
+          !row.acceptedAtMs||row.cwd!==cwd||!(await learningOwnerSource(row)))
         return unknown('work-owner-admission-unverified');
       window=await readNativeHistoryWindow(sessionId,row.anchorSeq??null);
     }else{

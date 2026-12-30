@@ -39,15 +39,25 @@
              let memorySessionId = state.memorySessionId;
              let episodeId = state.episodeId;
              try {
-@@ -442,6 +453,7 @@
-                     userText: state.userText,
+@@ -439,9 +450,16 @@
+                     namespace: state.namespace,
+                     sessionId: memorySessionId,
+                     turnKey: `${state.dshSessionId}:${state.turn}`,
+-                    userText: state.userText,
++                    // Native episode-manager requires a non-empty initial
++                    // turn. A verified delegated Work deliberately has NO
++                    // direct-owner text: use the pre-existing adapter marker
++                    // solely to route this native episode; never copy the
++                    // derived brief or label it owner memory. Keep beforeStep
++                    // recall restricted to real direct-owner statements.
++                    userText: state.provenance?.source==="delegated"&&!state.userText?"(adapter-initiated)":state.userText,
                      contextHints: {
                          __memosBackgroundLifecycle: true,
 +                        zyLearningEvidence: learning,
                          zyProvenance: state.provenance,
                          zyRecentOwnerNeeds: recentNeeds,
                          dshTurn: state.turn,
-@@ -482,7 +494,8 @@
+@@ -482,7 +500,8 @@
              // before onTurnEnd may close it and asynchronously resolve reward.
              for (const [callId, selection] of state.skillSelections) {
                  const tool = state.toolCalls.find((t) => t.callId === callId);
@@ -57,6 +67,14 @@
                      continue;
                  try {
                      await this.withLlmRoute(state, () => this.core.getSkill(selection.id, {
+@@ -513,6 +532,7 @@
+                     dshTurn: state.turn,
+                     cwd: state.cwd,
+                     turnEndReason: state.turnEndReason,
++                    zyLearningEvidence: learning,
+                     zyProvenance: state.provenance,
+                     zyRecentOwnerNeeds: recentNeeds,
+                 },
 --- a/dist/adapters/deepseek-harness/index.js
 +++ b/dist/adapters/deepseek-harness/index.js
 @@ -212,6 +212,10 @@

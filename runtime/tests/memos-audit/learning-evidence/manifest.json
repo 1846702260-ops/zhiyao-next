@@ -3,7 +3,7 @@
     {
       "path": "dist/adapters/deepseek-harness/bridge.js",
       "beforeSha256": "c021d6ba3e1a5d0fce21a338ac76b40203e530d50d87fa059d11298752728f31",
-      "afterSha256": "2d76604d308c9d52534bd3cdafe218c822b036af06562c2bb5809f82b8ebdea8"
+      "afterSha256": "6e99f1b16ee1801784c96798d7ead64128f9fda89ae032f6a33653edb036a012"
     },
     {
       "path": "dist/adapters/deepseek-harness/index.js",
