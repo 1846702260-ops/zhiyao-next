@@ -7,7 +7,7 @@
   "museCheck": "Read the latest request and receipt in the selected Work session. No new task will start.",
   "museSend": "Send to Work",
   "museConfirm": "Send only this message to the Work session below using its existing tool permissions.",
-  "museHint": "Chat has no tools. Work-like messages are confirmed before they are sent to Work.",
+  "museHint": "ZhiYao uses authorized tools and delegates complex tasks to Work in the background. Confirmations explain the actual action; results follow verified receipts.",
   "museOffline": "Connect to DSH and select a Work session first.",
   "museUnknown": "Task unverified. Nothing was resent.",
   "museError": "Chat did not finish. Check the DSH connection and chat model.",

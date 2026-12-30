@@ -49,7 +49,9 @@ class _Grant {
       status = data['status'] as String,
       expiresAt = DateTime.fromMillisecondsSinceEpoch(data['expiresAt'] as int),
       maxCalls = data['maxCallsPerDay'] as int,
-      callsToday = data['callsToday'] as int {
+      callsToday = data['callsToday'] as int,
+      remainingCalls = _count(data['remainingCalls']),
+      reservedCalls = _count(data['reservedCalls']) {
     if (id.isEmpty || !_purposes.contains(purpose) ||
         !['approved', 'revoked', 'expired'].contains(status) ||
         data['costClass'] != 'owner-approved-metered' ||
@@ -64,6 +66,8 @@ class _Grant {
   final String purpose, status;
   final DateTime expiresAt;
   final int maxCalls, callsToday;
+  final int? remainingCalls, reservedCalls;
+  static int? _count(Object? raw) => raw is int && raw >= 0 ? raw : null;
 }
 
 class _Snapshot {
@@ -72,7 +76,9 @@ class _Snapshot {
       legacy = data['legacy'] as Map<String, dynamic>?,
       grants = (data['grants'] as List<dynamic>).map((g) => _Grant.fromJson(g as Map<String, dynamic>)).toList(),
       stopped = data['stopped'] as bool,
-      available = data['available'] == true {
+      available = data['available'] == true,
+      nextResetAt = data['nextResetAt'] is String ? DateTime.tryParse(data['nextResetAt'] as String) : null,
+      dayTimeZone = data['dayTimeZone'] == 'UTC' ? 'UTC' : null {
     if (data['v'] != 1 || revision < 0 ||
         grants.map((g) => g.id).toSet().length != grants.length ||
         (legacy != null && legacy!['costClass'] != 'legacy-metered')) {
@@ -83,6 +89,8 @@ class _Snapshot {
   final Map<String, dynamic>? legacy;
   final List<_Grant> grants;
   final bool stopped, available;
+  final DateTime? nextResetAt;
+  final String? dayTimeZone;
 }
 
 /// Owns one Host for the lifetime of this route. Reconnecting to the same
@@ -488,6 +496,12 @@ class _BudgetEditorState extends ConsumerState<_BudgetEditor> {
           const SizedBox(height: 24),
           Text(_s('宿主授权记录', 'Host access records'), style: headings),
           if (data.grants.isEmpty) Text(_s('暂无新增模型授权。', 'No additional model access has been granted.')),
+          if (data.nextResetAt != null && data.dayTimeZone != null)
+            Text(_s('日调用授权在 UTC 00:00 重置 · 本地下一次 ${data.nextResetAt!.toLocal().toString().substring(0, 16)}',
+              'Daily grants reset at 00:00 UTC · Next local reset ${data.nextResetAt!.toLocal().toString().substring(0, 16)}'),
+                key: const ValueKey('owner-budget-reset-time')),
+          if (data.nextResetAt == null || data.dayTimeZone == null)
+            Text(_s('宿主未报告下一次日切时间。', 'Host has not reported the daily reset.')),
           for (final grant in data.grants) ...[
             const Divider(),
             ListTile(
@@ -502,6 +516,9 @@ class _BudgetEditorState extends ConsumerState<_BudgetEditor> {
                   _ => _s('已过期', 'Expired'),
                 },
                 _s('今日 ${grant.callsToday}/${grant.maxCalls} 次', 'Today: ${grant.callsToday}/${grant.maxCalls} calls'),
+                if (grant.purpose == 'growth')
+                  _s('剩余物理调用：${grant.remainingCalls ?? '待核实'} · 已预留：${grant.reservedCalls ?? '待核实'}',
+                    'Physical calls remaining: ${grant.remainingCalls ?? 'Unknown'} · Reserved: ${grant.reservedCalls ?? 'Unknown'}'),
                 _s('有效至 ${grant.expiresAt.toLocal().toString().split('.').first}', 'Expires: ${grant.expiresAt.toLocal().toString().split('.').first}'),
                 _s('服务商余额/费用未核实', 'Provider balance and charges unverified'),
               ].join('\n')),

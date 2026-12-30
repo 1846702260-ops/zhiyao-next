@@ -18379,7 +18379,7 @@ class L10nZh extends L10n {
   String get museConfirm => '仅将这条消息交给以下工作会话，沿用它的工具权限。';
 
   @override
-  String get museHint => '聊天不调用工具；看起来像交办的消息会先确认再交给 Work。';
+  String get museHint => '知遥可按你的意图自主使用已授权能力，复杂任务交给 Work 后台执行；需确认时会说明具体事项，结果以真实回执为准。';
 
   @override
   String get museOffline => '请先连接 DSH 并选择工作会话。';
