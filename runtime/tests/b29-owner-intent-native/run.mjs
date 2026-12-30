@@ -63,9 +63,10 @@ const fixture=createServer(async(req,res)=>{
  const plan=choose(body); res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
  const emit=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify({type:event,...data})+'\n\n');
  emit('message_start',{message:{id:'mock_'+randomUUID(),type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:8,output_tokens:1}}});
- if(plan.name){emit('content_block_start',{index:0,content_block:{type:'tool_use',id:'toolu_'+randomUUID(),name:plan.name,input:{}}});emit('content_block_delta',{index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify(plan.input)}});}
- else{emit('content_block_start',{index:0,content_block:{type:'text',text:''}});emit('content_block_delta',{index:0,delta:{type:'text_delta',text:plan.text}});}
- emit('content_block_stop',{index:0});emit('message_delta',{delta:{stop_reason:plan.name?'tool_use':'end_turn'},usage:{output_tokens:4}});emit('message_stop',{});res.end();
+ const calls=plan.calls??(plan.name?[plan]:[]);
+ if(calls.length){for(let index=0;index<calls.length;index++){const call=calls[index];emit('content_block_start',{index,content_block:{type:'tool_use',id:'toolu_'+randomUUID(),name:call.name,input:{}}});emit('content_block_delta',{index,delta:{type:'input_json_delta',partial_json:JSON.stringify(call.input)}});emit('content_block_stop',{index});}}
+ else{emit('content_block_start',{index:0,content_block:{type:'text',text:''}});emit('content_block_delta',{index:0,delta:{type:'text_delta',text:plan.text}});emit('content_block_stop',{index:0});}
+ emit('message_delta',{delta:{stop_reason:calls.length?'tool_use':'end_turn'},usage:{output_tokens:4}});emit('message_stop',{});res.end();
 });
 await new Promise(r=>fixture.listen(0,'127.0.0.1',r));
 const mockPort=fixture.address().port;
@@ -186,6 +187,15 @@ try{
  check('quoted external/action wording cannot mutate growth state',!result(bad)?.ok&&await goalCount()===beforeGoal+1);
  const direct=result(await ask(sid,'请建立一个直接记录的读书目标。',{call:growthCall({action:'create-goal',title:'真实直接要求'})}));
  check('clear owner request works without transcription ownerIntent field',direct?.ok&&direct.goal?.title==='真实直接要求'&&await goalCount()===beforeGoal+2);
+ // This is a new explicit narrowing action on an exact owner target, not
+ // confirmation of a previous proposal or an expansion of permission.
+ const paused=result(await ask(sid,'停止目标 '+direct.goal.id,{call:growthCall({action:'pause-goal',id:direct.goal.id})}));
+ check('actual exact owner stop command narrows the named goal rather than reviving a proposal',paused?.ok===true&&paused.goal?.status==='paused');
+ const sCount=await spaceCount(),gCount=await goalCount();
+ const multiple=await ask(sid,'我希望有个生活记录工具，也有个长期安排。',{call:{calls:[spaceCall({...base,title:'多意图空间'}),growthCall({action:'create-goal',title:'多意图目标'})]}});
+ check('two actual concurrent pending proposals create no private state',resultRecord(multiple).filter(x=>x.proposal?.intentId).length===2&&await spaceCount()===sCount&&await goalCount()===gCount,resultRecord(multiple).map(x=>x.kind??x.code??'ok'));
+ const ambiguous=await ask(sid,'好',{call:spaceCall({action:'app-create'})});
+ check('bare affirmative while multiple proposals exist never guesses which to execute',!result(ambiguous)?.ok&&await spaceCount()===sCount&&await goalCount()===gCount,resultRecord(ambiguous).map(x=>x.kind??x.code??'ok'));
  evidence.success=true;exitCode=0;
 }catch(error){evidence.error=String(error?.message??error);console.error('QA failure:',evidence.error);}
 finally{

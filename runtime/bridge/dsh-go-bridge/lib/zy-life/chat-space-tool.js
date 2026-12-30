@@ -253,11 +253,12 @@ export async function runChatSpace({service,proof,args,mainChat,pointer,index,po
   const origin=proof.origin;
   const valid=()=>proof.valid()&&sameOwnerMain(mainChat,pointer);
   if(!ACTIONS.includes(args?.action))return FAIL('invalid-action','未知空间操作。');
+  let resumed=false;
   if(!['list','detail','app-detail','app-rollback'].includes(args.action)){
     if(planMode)return FAIL('plan-mode-read-only','计划模式只读，不发布或修改空间。');
     const restored=await resumeToolIntent(proof,args,'space','zy_space');
     if(!restored.ok)return restored;
-    args=restored.args;
+    args=restored.args;resumed=restored.resumed===true;
   }
   if(args.action==='list'){
     const {spaces}=await service.list();
@@ -375,7 +376,7 @@ export async function runChatSpace({service,proof,args,mainChat,pointer,index,po
     if(!validNativeId(args.taskId))return FAIL('work-target-required','请提供真实的 Work 任务编号；不能将任意任务关联为空间更新。');
     const row=await index?.byId?.(args.taskId);
     if(!valid()||row?.taskId!==args.taskId||row?.chat?.sessionId!==origin.sessionId||
-      (!literal(origin.text,args.taskId)&&row.originChatMessageId!==origin.messageId)||
+      (!resumed&&!literal(origin.text,args.taskId)&&row.originChatMessageId!==origin.messageId)||
       row.phase!=='submitted'||row.nativePromptDurable!==true||
       ['completed','failed','cancelled'].includes(row.lastStatus)||!row.standardWork||
       row.preparation||!validNativeId(row.work?.sessionId)||!validNativeId(row.work?.promptRequestId))

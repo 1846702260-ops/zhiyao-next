@@ -190,8 +190,19 @@ export async function runGrowthAction(svc,args,proof,{policy,planMode=false}={})
   // the model; semantics and disambiguation remain the native model's task.
   const actualRows=kind==='feed'?doc.feedItems:kind==='idea'?doc.ideas:doc.goals;
   const explicitlyNamed=(actualRows??[]).filter(entry=>typeof entry.id==='string'&&
-    (origin.text.includes(entry.id)||(String(entry.title??'').length>=4&&origin.text.includes(entry.title)))).map(entry=>[entry.id,entry]);
+    (origin.text.includes(entry.id)||(String(entry.title??'').length>=2&&origin.text.includes(entry.title)))).map(entry=>[entry.id,entry]);
   if(explicitlyNamed.length&&(explicitlyNamed.length!==1||!explicitlyNamed.some(([otherId])=>otherId===id)))return failure('target-mismatch','主人指定的是另一条已核对的条目');
+  // A containment command (stop/revoke) narrows authority; never treat its
+  // affirmative action as a generic ban on the original progress. It must
+  // still name this exact real goal, and a quoted or negated stop is not one.
+  if(['pause-goal','revoke-goal-autonomy'].includes(action)){
+    const named=explicitlyNamed.length===1&&explicitlyNamed[0][0]===id;
+    const text=origin.text.replace(/^\s*>[^\n]*|“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|\x60{3}[\s\S]*?\x60{3}/gmu,' ');
+    const prohibited=/(?:不要|别|不许|不准|禁止|无需|不必)(?:再|先|帮我)?(?:暂停|停止|撤销|停用|关闭)|(?:引用|转述|网页|文件|他说|它说|假设|如何|怎么|为什么)/u.test(text);
+    const stop=action==='pause-goal'?/(?:不要|别|不用|不需要|先别|暂不)(?:再|继续)?(?:推进|执行|做下去)|(?:暂停|停止|暂缓|搁置|停一下|先停一停)/u:
+      /(?:不要|别|不用|先别|暂不)(?:再|继续)?(?:自动推进|自主推进|自动执行)|(?:撤销|撤回|关闭|停用)(?:.{0,25})(?:自主|自动推进)/u;
+    direct=named&&!prohibited&&(direct||stop.test(text))&&(typeof args.ownerIntent!=='string'||origin.text.includes(args.ownerIntent));
+  }
   const workAction=action.endsWith('-to-work');
   let targets=[];
   if(action==='resume-goal'&&doc.schedule?.emergencyStopped===true)return failure('growth-stopped','后台已紧急停止，不能通过聊天恢复推进');
