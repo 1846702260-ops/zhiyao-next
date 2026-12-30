@@ -91,7 +91,7 @@ class MuseBrowserInline extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                browser.actionLabel ?? browser.label,
+                                browser.retainedLabel(Localizations.localeOf(context).languageCode == 'zh') ?? browser.actionLabel ?? browser.label,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context).textTheme.bodyMedium

@@ -1091,7 +1091,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq, task.deliverableReplySeq,
       task.deliverables.map((d)=>d.identity.toString()).join("|"),
       browser == null ? null : (browser.id, browser.task, browser.host, browser.epoch, browser.state, browser.seq,
-        browser.readOnly, browser.manual, browser.mode, browser.requestedMode, browser.modeAuthority, browser.width, browser.height,
+        browser.readOnly, browser.workFinished, browser.ownerOnlyControl, browser.manual, browser.mode, browser.requestedMode, browser.modeAuthority, browser.width, browser.height,
         browser.domain, browser.actionLabel, browser.previewAvailable, browser.shareUrl,
         browser.presentationIntent,browser.retainUntil,browser.frameAcked),
       receipt == null ? null : (receipt.state, receipt.verified, receipt.summary, receipt.needsConclusion,

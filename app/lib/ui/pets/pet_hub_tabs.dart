@@ -1410,7 +1410,7 @@ class _ComputerState extends HubHostState<HubComputerTab> with WidgetsBindingObs
     'desktop' => b.ownerMode == 'auto' ? ht('自动 · 电脑', 'Auto · Desktop') : ht('电脑模式', 'Desktop'),
     _ => ht('模式待确认', 'Mode unverified'),
   };
-  String statusLabel(BrowserState b) => AppLocale.isEnglish
+  String statusLabel(BrowserState b) => b.retainedLabel(!AppLocale.isEnglish) ?? (AppLocale.isEnglish
       ? switch (b.state) {
           'starting' => 'Starting',
           'agent' => 'Browsing',
@@ -1423,7 +1423,7 @@ class _ComputerState extends HubHostState<HubComputerTab> with WidgetsBindingObs
           'failed' => 'Interrupted',
           _ => 'Unverified',
         }
-      : b.label;
+      : b.label);
 
   Widget browserCard(BrowserState browser, String goal, {required bool legacy, required bool available}) {
     final colors = Theme.of(context).colorScheme;

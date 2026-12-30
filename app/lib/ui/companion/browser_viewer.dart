@@ -27,6 +27,8 @@ class BrowserState {
     this.state,
     this.seq, {
     this.readOnly = false,
+    this.workFinished = false,
+    this.ownerOnlyControl = false,
     this.manual = false,
     this.mode,
     this.requestedMode,
@@ -42,6 +44,12 @@ class BrowserState {
     this.frameAcked = false,
   });
   final bool readOnly, manual, previewAvailable, frameAcked;
+  // Finished Work never regains Agent control. Only the explicit, live
+  // owner-only retention contract permits further owner actions.
+  final bool workFinished, ownerOnlyControl;
+  bool get retainedOwnerControls => active && readOnly && workFinished && ownerOnlyControl && !manual;
+  bool get canOwnerControl => active && (retainedOwnerControls || !readOnly && !workFinished && !ownerOnlyControl);
+  bool get finishedView => readOnly || workFinished;
   final String? presentationIntent;
   final int? retainUntil;
   final String? mode, requestedMode, modeAuthority, actionLabel, domain;
@@ -70,7 +78,17 @@ class BrowserState {
     'stopped': '已停止',
     'failed': '浏览中断',
   };
-  String get label => readOnly && active ? '已结束 · 暂时可观看' : names[state]!;
+  String? retainedLabel(bool zh) {
+    if (retainedOwnerControls) {
+      return state == 'human'
+          ? (zh ? '工作已完成 · 手动控制中' : 'Work completed · manual control')
+          : (zh ? '任务已结束 · 可接管' : 'Work completed · can take over');
+    }
+    if (finishedView && active) return zh ? '已结束 · 暂时可观看' : 'Completed · temporarily viewable';
+    if (ownerOnlyControl && !canOwnerControl && active) return zh ? '控制状态待核实' : 'Control state unverified';
+    return null;
+  }
+  String get label => retainedLabel(true) ?? names[state]!;
   bool get active => const {'agent', 'human', 'waiting_user'}.contains(state);
   static BrowserState? parse(Object? raw, String task) {
     if (raw is! Map ||
@@ -133,6 +151,8 @@ class BrowserState {
       raw['state'] as String,
       raw['seq'] as int,
       readOnly: raw['readOnly'] == true,
+      workFinished: raw['workFinished'] == true,
+      ownerOnlyControl: raw['ownerOnlyControl'] == true,
       manual: raw['manual'] == true,
       mode: w != null && h != null ? effective : null,
       requestedMode: requested,
@@ -175,17 +195,16 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
   bool _ackPending = false;
   final input = TextEditingController();
   Timer? timer;
-  bool get human => lease != null && view.state == 'human';
+  bool get human => lease != null && view.state == 'human' && view.canOwnerControl;
   bool get canMode =>
-      view.supportsModes && view.active && !view.readOnly && !busy && !background && (view.state != 'human' || human);
+      view.supportsModes && view.canOwnerControl && !busy && !background && (view.state != 'human' || human);
   String tr(String zh, String en) => Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
   String modeName(String mode) => switch (mode) {
     'mobile' => tr('手机', 'Mobile'),
     'desktop' => tr('电脑', 'Desktop'),
     _ => tr('自动', 'Auto'),
   };
-  String get translatedState => view.readOnly && view.active
-    ? tr('已结束 · 暂时可观看', 'Completed · temporarily viewable') : switch (view.state) {
+  String get translatedState => view.retainedLabel(Localizations.localeOf(context).languageCode == 'zh') ?? switch (view.state) {
     'starting' => tr('正在启动', 'Starting'),
     'agent' => tr('正在浏览', 'Browsing'),
     'waiting_user' => tr('等待你接管', 'Waiting for you'),
@@ -196,10 +215,13 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
     'stopped' => tr('已停止', 'Stopped'),
     _ => tr('浏览中断', 'Interrupted'),
   };
-  String get currentAction => view.readOnly && view.active ? translatedState :
+  String get currentAction => view.retainedLabel(Localizations.localeOf(context).languageCode == 'zh') != null ? translatedState :
       Localizations.localeOf(context).languageCode == 'zh' ? view.actionLabel ?? translatedState : translatedState;
 
-  String get controllerLabel => view.readOnly && view.active ? translatedState : switch (view.state) {
+  String get controllerLabel => view.retainedOwnerControls && view.state == 'human'
+    ? human ? tr('你正在使用 · 工作已完成', 'You are using it · Work completed')
+        : tr('工作已完成 · 请重新接管', 'Work completed · take over again')
+    : view.retainedLabel(Localizations.localeOf(context).languageCode == 'zh') ?? switch (view.state) {
     'agent' => tr('知遥正在使用浏览器', 'ZhiYao is using the browser'),
     'waiting_user' =>
       view.manual
@@ -367,6 +389,10 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
       final changed =
           latest.epoch != view.epoch ||
           latest.active != view.active ||
+          latest.state != view.state ||
+          latest.readOnly != view.readOnly ||
+          latest.workFinished != view.workFinished ||
+          latest.ownerOnlyControl != view.ownerOnlyControl ||
           latest.mode != view.mode ||
           latest.width != view.width ||
           latest.height != view.height;
@@ -444,35 +470,40 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
   }
 
   Future<void> _confirmStop() async {
-    if (busy || !view.active || view.readOnly) return;
+    if (busy || !view.canOwnerControl) return;
+    final retained = view.retainedOwnerControls;
     final epoch = view.epoch;
     final browser = view.id;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('停止浏览器任务？'),
-        content: const Text('停止任务会结束当前浏览执行，已经提交的操作不会撤销。只想退出画面，请直接关闭。'),
+        title: Text(retained ? tr('关闭浏览器？', 'Close browser?') : '停止浏览器任务？'),
+        content: Text(retained
+            ? tr('只关闭保留的浏览器，不会改变已完成的工作。仅退出画面请直接关闭。',
+                'Only the retained browser closes; completed Work is unchanged. Close the view to leave it open.')
+            : '停止任务会结束当前浏览执行，已经提交的操作不会撤销。只想退出画面，请直接关闭。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
           FilledButton(
             key: const ValueKey('browser-confirm-stop'),
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
-            child: const Text('确认停止'),
+            child: Text(retained ? tr('确认关闭', 'Close browser') : '确认停止'),
           ),
         ],
       ),
     );
-    if (!mounted || confirmed != true || view.readOnly || !view.active || view.id != browser || view.epoch != epoch) {
+    if (!mounted || confirmed != true || !view.canOwnerControl || retained != view.retainedOwnerControls ||
+        view.id != browser || view.epoch != epoch) {
       return;
     }
     await _action('stop');
   }
 
   Future<void> _action(String action, {String? mode}) async {
-    if (busy || background || (view.readOnly && action != 'ticket')) return;
+    if (busy || background || !view.canOwnerControl) return;
     if (action == 'mode' && (!canMode || !const ['auto', 'mobile', 'desktop'].contains(mode))) return;
-    if (action == 'give' && view.manual) return;
+    if (action == 'give' && (view.manual || !human)) return;
     final previous = view;
     setState(() {
       busy = true;
@@ -494,13 +525,27 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
               (mode != 'auto' && next.mode != mode))) {
         throw const FormatException('unconfirmed native browser mode');
       }
+      final nextLease = data['lease'];
+      if (previous.retainedOwnerControls && action != 'stop') {
+        if (!next.retainedOwnerControls ||
+            action == 'give' && (next.state != 'agent' || nextLease != null) ||
+            const {'take', 'recover'}.contains(action) &&
+                (next.state != 'human' || nextLease is! String || nextLease.isEmpty) ||
+            action == 'mode' && previous.state == 'human' &&
+                (next.state != 'human' || nextLease is! String || nextLease.isEmpty)) {
+          throw const FormatException('owner-only control receipt unconfirmed');
+        }
+      }
       setState(() {
         view = next;
-        lease = data['lease'] as String?;
+        lease = nextLease as String?;
         busy = false;
       });
       if (action == 'stop') {
-        if (!widget.initial.readOnly && next.state != 'completed') {
+        if (previous.retainedOwnerControls) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+              tr('已关闭浏览器，原工作保持完成', 'Browser closed; Work remains completed'))));
+        } else if (!previous.finishedView && next.state != 'completed') {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(tr('已停止任务，已提交的操作不会撤销', 'Task stopped. Changes already submitted are not undone.'))),
           );
@@ -644,7 +689,7 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
     final c = Theme.of(context).colorScheme;
     final pet = ref.watch(petPagePackProvider(petPageChat));
     final enabled = ref.watch(petPrefsProvider).enabled;
-    final showTake = view.active && !view.readOnly && (!human || !view.manual);
+    final showTake = view.canOwnerControl && (!human || !view.manual);
     final takeAction = human
         ? 'give'
         : view.state == 'human'
@@ -683,7 +728,9 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
                       key: const ValueKey('browser-take-or-give'),
                       onPressed: busy || background ? null : () => unawaited(_action(takeAction)),
                       style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                      child: Text(human ? tr('交还', 'Return') : tr('接管', 'Take over')),
+                      child: Text(human
+                          ? view.retainedOwnerControls ? tr('结束接管', 'End control') : tr('交还', 'Return')
+                          : tr('接管', 'Take over')),
                     ),
                   ],
                 ],
@@ -721,7 +768,7 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
 
   Widget _stopBar() {
     final c = Theme.of(context).colorScheme;
-    if (view.readOnly || !view.active && !view.opening) {
+    if (!view.canOwnerControl) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
         child: OutlinedButton(
@@ -744,6 +791,16 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
             ),
             const SizedBox(width: 8),
           ],
+          if (view.retainedOwnerControls) ...[
+            Expanded(
+              child: TextButton(
+                key: const ValueKey('browser-close-view'),
+                onPressed: () => Navigator.pop(context),
+                child: Text(tr('关闭画面', 'Close view')),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
           Expanded(
             child: OutlinedButton.icon(
               key: const ValueKey('browser-stop-task'),
@@ -753,7 +810,7 @@ class _BrowserViewerState extends ConsumerState<BrowserViewer> with WidgetsBindi
                 side: BorderSide(color: c.error.withValues(alpha: .65)),
               ),
               icon: const Icon(Icons.stop_circle_outlined),
-              label: Text(tr('停止任务', 'Stop task')),
+              label: Text(view.retainedOwnerControls ? tr('关闭浏览器', 'Close browser') : tr('停止任务', 'Stop task')),
             ),
           ),
         ],

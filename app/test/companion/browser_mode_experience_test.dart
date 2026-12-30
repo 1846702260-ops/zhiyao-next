@@ -20,6 +20,7 @@ Map<String, Object?> browserRaw({
   String requested = 'auto',
   String state = 'agent',
   bool manual = false,
+  bool retained = false,
   String? url = 'https://example.org/real-public-page',
   int epoch = 1,
   int seq = 1,
@@ -37,13 +38,14 @@ Map<String, Object?> browserRaw({
   'seq': seq,
   'actionLabel': state == 'agent' ? '查看公开网页' : '等待主人',
   'manual': manual,
+  if (retained) ...{'readOnly':true,'workFinished':true,'ownerOnlyControl':true},
   'shareUrl': url,
   'previewAvailable': false,
 };
 
 class _Simulation extends DshConnection {
-  _Simulation({bool manual = false})
-    : raw = browserRaw(manual: manual, state: manual ? 'waiting_user' : 'agent'),
+  _Simulation({bool manual = false,bool retained=false})
+    : raw = browserRaw(manual: manual, retained:retained,state: manual ? 'waiting_user' : 'agent'),
       super(Uri.parse('http://127.0.0.1:9'));
   Map<String, Object?> raw;
   BrowserState get state => BrowserState.parse(raw, 'task-browser')!;
@@ -89,6 +91,7 @@ class _Simulation extends DshConnection {
       epoch: state.epoch + 1,
       seq: state.seq + 1,
       manual: state.manual,
+      retained: state.retainedOwnerControls && action != 'stop',
       url: nextState == 'agent' ? 'https://example.org/real-public-page' : null,
     );
     return answer(200, {'state': raw, if (nextState == 'human') 'lease': 'fixture-lease'});
@@ -142,12 +145,12 @@ void main() {
     expect(browserConversationAnchor(ids, rows, 'unknown'), isNull);
   });
 
-  Future<_Simulation> mount(WidgetTester t, Size screen, {bool manual = false}) async {
+  Future<_Simulation> mount(WidgetTester t, Size screen, {bool manual = false,bool retained=false}) async {
     SharedPreferences.setMockInitialValues({'pet.pack': 'none'});
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = screen;
     addTearDown(t.view.reset);
-    final conn = _Simulation(manual: manual);
+    final conn = _Simulation(manual: manual,retained:retained);
     addTearDown(conn.close);
     WebViewPlatform.instance = FakeWebViewPlatform();
     await t.pumpWidget(
@@ -220,6 +223,94 @@ void main() {
       await t.pump();
     });
   }
+  test('retained owner-only contract is explicit, not a generic terminal exception',(){
+    final base=browserRaw();
+    BrowserState parse(Map<String,Object?> v)=>BrowserState.parse({...base,...v},'task-browser')!;
+    final done=parse({'readOnly':true,'workFinished':true,'ownerOnlyControl':true});
+    expect(done.retainedOwnerControls,isTrue);
+    expect(done.canOwnerControl,isTrue);
+    expect(done.finishedView,isTrue);
+    expect(done.label,'任务已结束 · 可接管');
+    expect(done.retainedLabel(false),'Work completed · can take over');
+    for(final partial in [
+      {'readOnly':true},
+      {'readOnly':true,'ownerOnlyControl':true},
+      {'readOnly':true,'workFinished':true},
+      {'workFinished':true,'ownerOnlyControl':true},
+      {'ownerOnlyControl':true},
+      {'readOnly':true,'workFinished':true,'ownerOnlyControl':'true'},
+      {'readOnly':true,'workFinished':true,'ownerOnlyControl':true,'state':'completed'},
+      {'readOnly':true,'workFinished':true,'ownerOnlyControl':true,'manual':true},
+    ]){
+      final state=parse(partial);
+      expect(state.retainedOwnerControls,isFalse);
+      expect(state.canOwnerControl,isFalse);
+    }
+    expect(parse({}).canOwnerControl,isTrue);
+  });
+  for(final screen in [const Size(319,568),const Size(390,844),const Size(430,932)]){
+    testWidgets('retained owner controls never revive Work: mode/take/give/close/stop at ${screen.width}',(t)async{
+      final conn=await mount(t,screen,retained:true);
+      final action=find.byKey(const ValueKey('browser-take-or-give'));
+      final menu=find.byKey(const ValueKey('browser-mode-menu'));
+      final close=find.byKey(const ValueKey('browser-close-view'));
+      final stop=find.byKey(const ValueKey('browser-stop-task'));
+      expect(find.text('任务已结束 · 可接管'),findsWidgets);
+      expect(find.text('知遥正在使用浏览器'),findsNothing);
+      expect(t.widget<PopupMenuButton<String>>(menu).enabled,isTrue);
+      await t.tap(menu);await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('browser-mode-mobile')));await t.pumpAndSettle();
+      expect(conn.actions.last['action'],'mode');
+      expect(conn.actions.last.containsKey('lease'),isFalse);
+      expect(conn.state.retainedOwnerControls,isTrue);
+      await t.tap(action);await t.pumpAndSettle();
+      expect(conn.actions.last['action'],'take');
+      expect(find.text('你正在使用 · 工作已完成'),findsOneWidget);
+      expect(find.text('结束接管'),findsOneWidget);
+      expect(find.text('交还'),findsNothing);
+      await t.tap(menu);await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('browser-mode-desktop')));await t.pumpAndSettle();
+      expect(conn.actions.last['lease'],'fixture-lease');
+      await t.tap(action);await t.pumpAndSettle();
+      expect(conn.actions.last['action'],'give');
+      expect(conn.actions.last['lease'],'fixture-lease');
+      expect(conn.state.state,'agent');expect(conn.state.retainedOwnerControls,isTrue);
+      expect(find.text('知遥正在使用浏览器'),findsNothing);
+      expect(find.text('任务已结束 · 可接管'),findsWidgets);
+      expect(close,findsOneWidget);expect(stop,findsOneWidget);
+      final n=conn.actions.length;
+      await t.tap(close);await t.pumpAndSettle();
+      expect(conn.actions.length,n);
+      await t.tap(find.text('打开真实身份'));await t.pumpAndSettle();
+      expect(find.text('关闭浏览器'),findsOneWidget);
+      await t.tap(stop);await t.pumpAndSettle();
+      expect(find.textContaining('不会改变已完成的工作'),findsOneWidget);
+      expect(conn.actions.length,n);
+      await t.tap(find.byKey(const ValueKey('browser-confirm-stop')));await t.pumpAndSettle();
+      expect(conn.actions.last['action'],'stop');
+      expect(conn.actions.length,n+1);
+      expect(find.byType(BrowserViewer),findsNothing);
+      expect(t.takeException(),isNull);
+      await t.pumpWidget(const SizedBox());await t.pump();
+    });
+  }
+  testWidgets('retained owner control revocation retires the lease and actual controls',(t)async{
+    final c=await mount(t,const Size(390,844),retained:true);
+    final take=find.byKey(const ValueKey('browser-take-or-give'));
+    await t.tap(take);await t.pumpAndSettle();
+    expect(find.text('结束接管'),findsOneWidget);
+    // Same epoch is deliberately malformed/stale; client still must retire
+    // owner-only control when the server withdraws that capability.
+    c.raw={...c.raw,'state':'agent','ownerOnlyControl':false};
+    await t.pump(const Duration(seconds:3));await t.pumpAndSettle();
+    expect(take,findsNothing);
+    expect(t.widget<PopupMenuButton<String>>(find.byKey(const ValueKey('browser-mode-menu'))).enabled,isFalse);
+    expect(find.byKey(const ValueKey('browser-stop-task')),findsNothing);
+    expect(find.byKey(const ValueKey('browser-keyboard')),findsNothing);
+    expect(find.text('已结束 · 暂时可观看'),findsWidgets);
+    expect(c.actions.map((a)=>a['action']),['take']);
+    await t.pumpWidget(const SizedBox());await t.pump();
+  });
   testWidgets('agent take and give retain same real browser; manual never offers AI return', (t) async {
     var conn = await mount(t, const Size(390, 844));
     final action = find.byKey(const ValueKey('browser-take-or-give'));

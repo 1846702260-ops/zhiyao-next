@@ -133,7 +133,8 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
       _foreground &&
       browserTrustedConnection(widget.connection) &&
       widget.browser.previewAvailable &&
-      !widget.browser.readOnly &&
+      !widget.browser.finishedView &&
+      !widget.browser.ownerOnlyControl &&
       const {'agent', 'waiting_user'}.contains(widget.browser.state) &&
       widget.browser.supportsModes;
 
@@ -173,6 +174,9 @@ class _BrowserPreviewState extends State<BrowserPreview> with WidgetsBindingObse
         !identical(_ownerCookie, widget.connection.cookie);
     if (changedIdentity ||
         old.state != now.state ||
+        old.readOnly != now.readOnly ||
+        old.workFinished != now.workFinished ||
+        old.ownerOnlyControl != now.ownerOnlyControl ||
         old.previewAvailable != now.previewAvailable ||
         old.manual != now.manual ||
         !widget.current) {
