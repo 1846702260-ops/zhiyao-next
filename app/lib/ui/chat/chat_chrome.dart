@@ -13,6 +13,7 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../desktop/platform.dart';
+import '../common/conversation_edge_glass.dart';
 import '../../state/settings_state.dart';
 import '../common/progressive_blur.dart';
 import '../common/ui_trace.dart';
@@ -48,14 +49,15 @@ class ChatViewport extends InheritedWidget {
 /// 输入条后面的底色遮罩和渐进模糊让滚到它下面的内容淡掉。DSH 自己的对话和外部
 /// agent 的对话都用它,所以两边的玻璃、留白和动效是同一套。
 ///
-/// [body] 铺满输入条上沿往下 [ChatLayout.overlap] 以上的区域(列表自己按
-/// [headerHeightOf] 和 [ChatLayout.overlap] 留出顶栏和输入条);[composer] 是
+/// 手机 Work 的 [body] 延伸至屏幕底部，列表按 [ChatHistoryConstraints] 留出上下栏。
+/// 其他会话仅延伸 [ChatLayout.overlap]。[composer] 是
 /// 输入条那一列(横幅、停靠条、输入条),[palette] 贴在它上沿。
 class ChatChrome extends StatelessWidget {
   const ChatChrome({
     super.key,
     required this.edges,
     required this.veiled,
+    this.fullGlass = false,
     required this.aside,
     required this.body,
     this.pluginOverlay = const SizedBox.shrink(),
@@ -75,6 +77,7 @@ class ChatChrome extends StatelessWidget {
   /// new-chat views pad strictly above the composer and omit them (matching
   /// [ChatHeader]'s [TopFade]) so the wallpaper stays one uninterrupted surface.
   final bool veiled;
+  final bool fullGlass;
 
   /// A phone on its side is typing ([typingOf]): the header steps aside.
   final bool aside;
@@ -123,9 +126,12 @@ class ChatChrome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return CustomMultiChildLayout(
-      delegate: ChatLayout(edges.veilHeight, desktop: isDesktop && !aside),
+      delegate: ChatLayout(edges.veilHeight, desktop: isDesktop && !aside, fullGlass: fullGlass && veiled),
       children: [
-        LayoutId(id: _Slot.body, child: RepaintBoundary(child: body)),
+        LayoutId(
+          id: _Slot.body,
+          child: RepaintBoundary(child: body),
+        ),
         LayoutId(id: _Slot.pluginOverlay, child: pluginOverlay),
         // Progressive blur aligned 1:1 with the bottom veil's dynamic feather
         // band (+6dp tucked behind the solid composer veil), positioned
@@ -134,7 +140,7 @@ class ChatChrome extends StatelessWidget {
         LayoutId(
           id: _Slot.veilBlur,
           child: IgnorePointer(
-            child: !veiled
+            child: !veiled || fullGlass
                 ? const SizedBox.shrink()
                 : ValueListenableBuilder<double>(
                     valueListenable: edges.bottomScrolled,
@@ -169,6 +175,8 @@ class ChatChrome extends StatelessWidget {
           id: _Slot.veil,
           child: !veiled
               ? const SizedBox.shrink()
+              : fullGlass
+              ? LayoutBuilder(builder: (context, c) => ConversationEdgeGlass(top: false, height: c.maxHeight))
               : BackdropVeil(
                   conversation: !isDesktop,
                   solidHeight: edges.veilHeight,
@@ -460,16 +468,18 @@ enum _Slot { body, pluginOverlay, veilBlur, veil, header, palette, floatingHint,
 /// layout pass. When the header grows (pet headroom, activity strip) the list
 /// inset updates without waiting for an extra frame or setState.
 class ChatHistoryConstraints extends BoxConstraints {
-  ChatHistoryConstraints(super.size, this.header) : super.tight();
+  ChatHistoryConstraints(super.size, this.header, this.bottom) : super.tight();
 
   /// How much of the body's top is covered by the measured header chrome.
   final double header;
+  final double bottom;
 
   @override
-  bool operator ==(Object other) => other is ChatHistoryConstraints && header == other.header && super == other;
+  bool operator ==(Object other) =>
+      other is ChatHistoryConstraints && header == other.header && bottom == other.bottom && super == other;
 
   @override
-  int get hashCode => Object.hash(super.hashCode, header);
+  int get hashCode => Object.hash(super.hashCode, header, bottom);
 }
 
 /// 整页布局:先排输入条区域,挂在它上沿的东西(列表的下沿、底色遮罩、
@@ -478,7 +488,9 @@ class ChatHistoryConstraints extends BoxConstraints {
 /// 不走「帧后报高度、下一帧再 setState」:那样胶囊升起 / 收回的每一帧列表
 /// 都晚一拍,最后一条消息和胶囊之间时而压住、时而露出一道缝。
 class ChatLayout extends MultiChildLayoutDelegate {
-  ChatLayout(this.veilHeight, {this.desktop = false});
+  ChatLayout(this.veilHeight, {this.desktop = false, this.fullGlass = false});
+
+  final bool fullGlass;
 
   /// 列表视口伸到输入条上沿以下的距离:底色从这里往下实心;静止贴底时向上羽化
   /// [bottomRestFeather]（恰好落在列表 8dp 底部留白内,末条消息保持清晰）,
@@ -512,8 +524,8 @@ class ChatLayout extends MultiChildLayoutDelegate {
     final composer = layoutChild(_Slot.composer, along);
     final top = size.height - composer.height;
     positionChild(_Slot.composer, Offset(0, top));
-    final bodyOverlap = math.min(overlap, composer.height);
-    final solid = math.max(0.0, composer.height - bodyOverlap);
+    final bodyOverlap = fullGlass ? composer.height : math.min(overlap, composer.height);
+    final solid = math.max(0.0, composer.height - overlap);
     veilHeight.value = solid;
 
     final header = layoutChild(_Slot.header, along);
@@ -522,14 +534,15 @@ class ChatLayout extends MultiChildLayoutDelegate {
     final bodyHeight = math.max(0.0, top + bodyOverlap - bodyTop);
     layoutChild(
       _Slot.body,
-      ChatHistoryConstraints(Size(width, bodyHeight), desktop ? AppSpace.sm : header.height),
+      ChatHistoryConstraints(Size(width, bodyHeight), desktop ? AppSpace.sm : header.height, bodyOverlap),
     );
     positionChild(_Slot.body, Offset(0, bodyTop));
     final blurOffset = math.max(0.0, solid - bottomBlurOverlap);
     layoutChild(_Slot.veilBlur, BoxConstraints.tight(Size(width, bottomBlurHeight)));
     positionChild(_Slot.veilBlur, Offset(0, size.height - blurOffset - bottomBlurHeight));
-    layoutChild(_Slot.veil, BoxConstraints.tight(size));
-    positionChild(_Slot.veil, Offset.zero);
+    final veilTop = fullGlass ? top - ConversationEdgeGlass.bottomFade : 0.0;
+    layoutChild(_Slot.veil, BoxConstraints.tight(Size(width, size.height - veilTop)));
+    positionChild(_Slot.veil, Offset(0, veilTop));
     // Web content cannot paint or receive touches on native navigation/input.
     layoutChild(_Slot.pluginOverlay, BoxConstraints.tight(Size(width, math.max(0, top - header.height))));
     positionChild(_Slot.pluginOverlay, Offset(0, header.height));
@@ -559,7 +572,8 @@ class ChatLayout extends MultiChildLayoutDelegate {
   }
 
   @override
-  bool shouldRelayout(ChatLayout oldDelegate) => oldDelegate.veilHeight != veilHeight || oldDelegate.desktop != desktop;
+  bool shouldRelayout(ChatLayout oldDelegate) =>
+      oldDelegate.veilHeight != veilHeight || oldDelegate.desktop != desktop || oldDelegate.fullGlass != fullGlass;
 }
 
 /// Applies the 对话字号 setting to chat content only (header and composer

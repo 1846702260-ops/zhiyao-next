@@ -31,9 +31,8 @@ import 'muse_message.dart';
 import '../theme/app_icons.dart';
 import '../common/header_action.dart';
 import '../common/session_sync_hint.dart';
-import '../common/progressive_blur.dart';
+import '../common/conversation_edge_glass.dart';
 import '../common/conversation_controls.dart';
-import '../theme/conversation_gradient.dart';
 import '../shell/home_header.dart';
 import '../features/schedules_page.dart';
 import '../pets/pet_stage.dart';
@@ -2558,7 +2557,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     });
     final overlap = HomeHeader.overlapOf(context);
     final top = MediaQuery.paddingOf(context).top + HomeHeader.of(context);
-    final blur = ref.watch(settingsProvider.select((s) => s.headerBlur));
     final baseTitle = Theme.of(context).textTheme.titleMedium;
     final titleStyle = baseTitle == null ? null : DshThemeStyle.of(context).headerTitleTextStyle(baseTitle);
     final header = SafeArea(
@@ -2897,17 +2895,16 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                       top: 0,
                       left: 0,
                       right: 0,
-                      child: _EdgeGlass(top: true, height: top + 22, blur: blur),
+                      child: ConversationEdgeGlass(top: true, height: top + ConversationEdgeGlass.topFade),
                     ),
                     if (!showPlus)
                       Positioned(
                         bottom: 0,
                         left: 0,
                         right: 0,
-                        child: _EdgeGlass(
+                        child: ConversationEdgeGlass(
                           top: false,
-                          height: bottom + 20,
-                          blur: blur,
+                          height: bottom + ConversationEdgeGlass.bottomFade,
                           protectText: !_control || shownError != null,
                         ),
                       ),
@@ -2992,32 +2989,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                 );
               },
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EdgeGlass extends StatelessWidget {
-  const _EdgeGlass({required this.top, required this.height, required this.blur, this.protectText = false});
-  final bool top;
-  final double height;
-  final bool blur;
-  final bool protectText;
-
-  @override
-  Widget build(BuildContext context) {
-    final surface = Theme.of(context).colorScheme.surface;
-    return IgnorePointer(
-      child: ProgressiveBlur(
-        direction: top ? AxisDirection.up : AxisDirection.down,
-        height: height,
-        enabled: blur,
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            gradient: conversationGradient(surface, top: top, height: height, protectText: protectText),
           ),
         ),
       ),

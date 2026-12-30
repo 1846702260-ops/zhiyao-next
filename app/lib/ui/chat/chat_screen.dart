@@ -64,6 +64,7 @@ import '../../state/voice_state.dart';
 import '../../state/workspaces_state.dart' show selectedWorkspaceProvider, workspaceTitle;
 import '../../usage/usage_stats.dart';
 import '../common/brief_notice.dart';
+import '../common/conversation_edge_glass.dart';
 import '../common/expandable_toolbar.dart';
 import '../common/fluid_bits.dart';
 import '../common/ui_trace.dart';
@@ -77,6 +78,7 @@ import '../onboarding/local_install.dart';
 import '../pets/pet_perch.dart';
 import '../shell/drawer/drawer_destination.dart';
 import '../shell/quick_pills.dart';
+import '../shell/home_header.dart';
 import '../plugins/native/composer_strip.dart' show ComposerStripSlot;
 import '../plugins/native/native_composer_bar.dart';
 import '../plugins/native/native_taps.dart' show NativeComposerHost, NativeComposerScope, runNativeAction;
@@ -2177,10 +2179,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             ref: ref,
             child: ChatChrome(
                 edges: _edges,
+                fullGlass: !isDesktop,
                 veiled: sessionId != null && !idleBlank,
                 aside: false,
                 composerMinimumInset: const EdgeInsets.only(top: 6, bottom: 8),
-                composerPadding: const EdgeInsets.symmetric(horizontal: 12),
+                composerPadding: EdgeInsets.fromLTRB(12, 0, 12, HomeHeader.overlapOf(context)),
                 body: LayoutBuilder(
                   builder: (context, constraints) {
                     final inset = constraints is ChatHistoryConstraints
@@ -2266,7 +2269,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                         sessionId: sessionId,
                                         toTop: _toTop,
                                         topInset: inset,
-                                        bottomInset: ChatLayout.overlap,
+                                        bottomInset: constraints is ChatHistoryConstraints ? constraints.bottom : ChatLayout.overlap,
                                         scrolledUnder: _edges.scrolledUnder,
                                         onWithdraw: _withdraw,
                                         onSendNow: _sendNow,
@@ -2328,12 +2331,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Stack(
+                      clipBehavior: Clip.none,
                       children: [
                         if (sessionId != null && !idleBlank)
                           Positioned.fill(
+                            bottom: isDesktop ? 0 : -ConversationEdgeGlass.topFade,
                             child: LayoutBuilder(
-                              builder: (context, c) =>
-                                  ChatHeaderBackdrop(height: c.maxHeight, progress: _edges.scrolledUnder),
+                              builder: (context, c) => isDesktop
+                                  ? ChatHeaderBackdrop(height: c.maxHeight, progress: _edges.scrolledUnder)
+                                  : ConversationEdgeGlass(top: true, height: c.maxHeight),
                             ),
                           ),
                         ChatHeader(

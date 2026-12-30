@@ -514,8 +514,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // 五页共用一份 Deck：Chat/Work 常驻，成长页首次访问再挂载，之后切页保留状态。
     final headerHeight = HomeHeader.measure(context, ref);
     final barHeight = desktop ? 0.0 : HomeBottomBar.heightOf(context, glass: ref.watch(glassSkinProvider));
+    final underBar = companion || (tab == HomeTab.chat && !external && widget.chatBuilder == null);
     final deck = HomeHeader(
-      bottomOverlap: companion ? barHeight : 0,
+      bottomOverlap: underBar ? barHeight : 0,
       height: headerHeight,
       child: _PageDeck(
         key: _pages,
@@ -649,7 +650,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                         fit: StackFit.expand,
                         children: [
                           Positioned.fill(
-                            bottom: companion ? 0 : barHeight,
+                            bottom: underBar ? 0 : barHeight,
                             child: ListenableBuilder(
                               listenable: _openSignals,
                               builder: (context, child) => ExcludeSemantics(

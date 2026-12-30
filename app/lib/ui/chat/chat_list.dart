@@ -102,7 +102,7 @@ typedef ResendPrompt = Future<void> Function(String sessionId, String text, List
 ///   变矮时也不会先露一道缝再弹回去。离底较远时(刚发了消息)由帧后的
 ///   `jumpTo(maxScrollExtent)` 追过去,追到底之后同样由它接手。
 /// - 列表的下沿由页面跟着输入条在同一帧里排好(见 ChatScreen),所以
-///   [bottomInset] 只是"伸到输入条下面多少",是个常量。
+///   [bottomInset] 是本帧被输入区覆盖的高度。
 class ChatList extends ConsumerStatefulWidget {
   const ChatList({
     super.key,

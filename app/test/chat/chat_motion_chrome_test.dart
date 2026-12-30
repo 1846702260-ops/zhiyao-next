@@ -10,14 +10,17 @@ import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart';
+import 'package:dsh_app/ui/common/conversation_edge_glass.dart';
 import 'package:dsh_app/ui/common/expandable_toolbar.dart';
 import 'package:dsh_app/ui/common/progressive_blur.dart';
 import 'package:dsh_app/ui/common/status_dot.dart';
 import 'package:dsh_app/ui/common/text_scramble.dart';
+import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -155,48 +158,78 @@ void main() {
     });
   });
 
-  group('Bottom BackdropVeil progressive blur', () {
-    testWidgets('empty chat mounts zero bottom BackdropVeil or ProgressiveBlur; scrolling up activates both', (
-      tester,
-    ) async {
+  group('Work shares Chat edge glass', () {
+    testWidgets('history extends under both bars and reserves the measured composer', (tester) async {
       usePhoneView(tester);
       mockClipboard(tester);
-      final emptyHarness = ChatHarness();
-      await tester.pumpWidget(_motionApp(const ChatScreen(), progressiveBlur: true, overrides: emptyHarness.overrides));
+      final empty = ChatHarness();
+      await tester.pumpWidget(_motionApp(const ChatScreen(), progressiveBlur: true, overrides: empty.overrides));
       await pumpFrames(tester);
-
-      final emptyBottomVeil = find.byWidgetPredicate((w) => w is BackdropVeil && !w.fromTop);
-      final emptyBottomBlur = find.byKey(const ValueKey('chat-bottom-progressive-blur'));
-      expect(emptyBottomVeil, findsNothing);
-      expect(emptyBottomBlur, findsNothing);
-      expect(find.byType(ProgressiveBlur), findsNothing);
-
+      expect(find.byType(ConversationEdgeGlass), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
 
-      final chatHarness = ChatHarness(session: 's1', states: {'s1': _longConversation()});
-      await tester.pumpWidget(_motionApp(const ChatScreen(), progressiveBlur: true, overrides: chatHarness.overrides));
+      final harness = ChatHarness(connected: false, session: 's1', states: {'s1': _longConversation()});
+      tester.view.padding = tester.view.viewPadding = const FakeViewPadding(top: 118, bottom: 68);
+      const key = ValueKey('work-shot');
+      await tester.pumpWidget(
+        testApp(
+          const RepaintBoundary(
+            key: key,
+            child: AppMotionScope(
+              fluid: false,
+              progressiveBlur: true,
+              textScramble: false,
+              dynamicToolbar: false,
+              child: HomeShell(),
+            ),
+          ),
+          brightness: Brightness.dark,
+          overrides: harness.overrides,
+        ),
+      );
+      await pumpFrames(tester);
+      await tester.tap(find.byKey(const ValueKey('home-bottom-chat')));
       await pumpFrames(tester, 10);
+      final list = find.byType(ChatList);
+      final top = find.byWidgetPredicate((w) => w is ConversationEdgeGlass && w.top);
+      final bottom = find.byWidgetPredicate((w) => w is ConversationEdgeGlass && !w.top);
+      void checkEdges() {
+        final rect = tester.getRect(list);
+        expect(rect, tester.getRect(find.byKey(key)));
+        expect(tester.getRect(top).top, rect.top);
+        expect(
+          tester.getRect(top).bottom,
+          tester.getRect(find.byType(ChatHeader)).bottom + ConversationEdgeGlass.topFade,
+        );
+        expect(tester.getRect(bottom).bottom, rect.bottom);
+        expect(
+          tester.getSize(bottom).height,
+          tester.widget<ChatList>(list).bottomInset + ConversationEdgeGlass.bottomFade,
+        );
+        final bar = tester.getRect(find.byKey(const ValueKey('home-bottom-slot')));
+        expect(tester.widget<ChatList>(list).bottomInset, greaterThan(bar.height + 40));
+        expect(bar.top - tester.getRect(find.byType(Composer)).bottom, inInclusiveRange(0, 8));
+        for (final edge in [top, bottom]) {
+          expect(find.descendant(of: edge, matching: find.byType(BackdropFilter)), findsWidgets);
+        }
+      }
 
-      // Pinned to bottom: header fade is active (scrolledUnder > 0), bottom blur has no overflow yet.
-      final bottomVeil = find.byWidgetPredicate((w) => w is BackdropVeil && !w.fromTop);
-      final bottomBlur = find.byKey(const ValueKey('chat-bottom-progressive-blur'));
-      expect(bottomVeil, findsOneWidget);
-      expect(tester.widget<BackdropVeil>(bottomVeil).feather, 20);
-      expect(bottomBlur, findsNothing);
-
-      // Scroll up so messages slide under the composer area (extentAfter > 0).
-      await tester.drag(find.byType(ChatList), const Offset(0, 320));
-      await pumpFrames(tester, 4);
-
-      expect(tester.widget<BackdropVeil>(bottomVeil).feather, 44);
-      expect(bottomBlur, findsOneWidget);
-      expect(find.descendant(of: bottomBlur, matching: find.byType(BackdropFilter)), findsNWidgets(7));
-      // Bottom progressive blur top edge must align 1:1 with BackdropVeil's outer feather edge.
-      final veil = tester.widget<BackdropVeil>(bottomVeil);
-      final veilBox = tester.getRect(bottomVeil);
-      final veilOuterTop = veilBox.bottom - (veil.solidHeight.value + veil.feather);
-      expect(tester.getRect(bottomBlur).top, closeTo(veilOuterTop, 0.5));
+      checkEdges();
+      await tester.drag(list, const Offset(0, 320));
+      await pumpFrames(tester, 10);
+      checkEdges();
+      final dir = Platform.environment['ZY_GROWTH_TEST_SHOTS'];
+      if (dir != null) {
+        final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+        await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 2);
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          await Directory(dir).create(recursive: true);
+          await File('$dir/work-glass.png').writeAsBytes(data!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
       expect(tester.takeException(), isNull);
     });
 
@@ -216,7 +249,7 @@ void main() {
       await tester.drag(find.byType(ChatList), const Offset(0, 320));
       await pumpFrames(tester, 4);
 
-      final bottomBlur = find.byKey(const ValueKey('chat-bottom-progressive-blur'));
+      final bottomBlur = find.byWidgetPredicate((w) => w is ConversationEdgeGlass && !w.top);
       expect(bottomBlur, findsOneWidget);
       expect(find.descendant(of: bottomBlur, matching: find.byType(BackdropFilter)), findsNothing);
       expect(tester.takeException(), isNull);
