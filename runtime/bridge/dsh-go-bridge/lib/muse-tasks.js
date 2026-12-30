@@ -2381,8 +2381,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     location=locateTaskTurn(window.events,pid);
     if(location.turn!==turn||!location.end||!window.integrity||window.earliest>location.anchorSeq||
         window.cursor<location.end.seq)return unknown('native-terminal-unverified');
+    const verifiedArtifacts=[];
     const evidence=await collectWorkEvidence({row,events:window.events,coverage:{covered:true},location,
-      verifyFile:({relativePath})=>taskFileMetadata(row,relativePath)});
+      verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),onVerifiedArtifact:p=>verifiedArtifacts.push(p)});
     if(evidence.coverage!=='complete'||evidence.turn!==turn||evidence.endSeq!==location.end.seq)
       return unknown('native-evidence-incomplete');
     const scope=createHash('sha256').update(cwd).digest('hex');
@@ -2391,18 +2392,15 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const usedSkill=window.events.filter(e=>e.type==='tool/call'&&e.data?.turn===turn&&e.data.name==='memos_skill_get')
       .filter(e=>window.events.some(r=>r.type==='tool/result'&&r.sourceEventSeqs?.length===1&&r.sourceEventSeqs[0]===e.seq&&r.data?.message?.isError===false));
     const work=facts.filter(f=>['file-write','file-read','process','verification'].includes(f.kind));
-    const done=facts.filter(f=>f.kind==='file-write'&&f.readback?.status==='matches-write'&&f.readback.hashVerified===true&&
-      facts.some(r=>r.kind==='file-read'&&r.fileRef===f.fileRef&&r.status==='returned'&&r.readAfterWrite===f.resultSeq));
-    // Reading a guide, generating text, a process exit or model's own
-    // completion assertion is not proof of a task result. The first proof
-    // family is a generated, independently read-back artifact with matching
-    // native presentation. Other families stay unknown, not pretend success.
-    const delivered=done.filter(f=>evidence.deliverables?.some(d=>d.sha256===f.readback.sha256&&d.readback==='verified'));
+    // The ordinary Work evidence collector exposes a private witness only
+    // after resolving the exact same file's immutable native present, write
+    // SHA and read-after-write. The public receipt remains unchanged.
+    const delivered=verifiedArtifacts;
     const negative=evidence.terminal!=='completed'&&work.some(f=>f.resultSeq!==null&&['failed','cancelled'].includes(f.status));
     const positive=evidence.terminal==='completed'&&delivered.length>0;
     if(!positive&&!negative)return unknown('no-independent-task-verification');
     const skillCalls=usedSkill.filter(c=>work.some(f=>f.callSeq>c.seq&&f.resultSeq!==null&&
-      (positive?f.kind==='file-write'&&delivered.includes(f):['failed','cancelled'].includes(f.status)))).map(c=>c.data.callId);
+      (positive?f.kind==='file-write'&&delivered.some(p=>p.writeSeq===f.callSeq):['failed','cancelled'].includes(f.status)))).map(c=>c.data.callId);
     return {v:1,kind:positive?'positive':'negative',id,scope,turn,endSeq:evidence.endSeq,
       reason:positive?'native-present-file-readback':'native-failed-execution',skillCalls};
   }

@@ -67,7 +67,7 @@ function terminalKind(event){
 }
 
 /** Plain committed event evidence (turn/call/step/source sequence). */
-export async function collectWorkEvidence({row,events,coverage,location,nativeBashTrusted=false,verifyFile,readOwnerSource}={}) {
+export async function collectWorkEvidence({row,events,coverage,location,nativeBashTrusted=false,verifyFile,readOwnerSource,onVerifiedArtifact}={}) {
   const out=emptyEvidence();
   const add=code=>{if(!out.limitations.includes(code))out.limitations.push(code);};
   if(!safeId(row?.work?.sessionId)||!safeId(row?.work?.promptRequestId)||!Array.isArray(events)){
@@ -267,6 +267,13 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       if(expected&&m.sha256!==expected){add('native-present-version-changed');continue;}
       if(!verified&&m.reason!=='file-too-large')continue;
       deliverables.push({...item,bytes:m.bytes,...(verified?{sha256:m.sha256}:{}),readback:verified?'verified':'metadata-only'});
+      // An internal consumer may use the same independently verified write,
+      // read-after-write and native presentation chain. Never add raw path or
+      // extra SHA to the public/model receipt just to learn a procedure.
+      const f=files.get(item.path),w=f?.lastWrite,r=f?.lastRead;
+      if(verified&&expected===m.sha256&&w?.fact?.readback?.status==='matches-write'&&r?.callSeq>w.resultSeq)
+        onVerifiedArtifact?.({writeSeq:w.callSeq,writeResultSeq:w.resultSeq,readResultSeq:r.resultSeq,presentSeq:item.seq});
+
     }
     if(deliverables.length)out.deliverables=deliverables;
     const calibration=await calibrateDeliveredResult({row,evidence:out,presented,files,facts,readOwnerSource});
