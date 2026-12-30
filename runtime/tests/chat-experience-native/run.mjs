@@ -654,11 +654,13 @@ try{
    const admissions=await events(parallel.sessionId);
    evidence.admissionDebug={nativeRows:held.filter(x=>x.chat.sessionId===parallel.sessionId).map(x=>({phase:x.phase,anchor: x.anchorSeq,durable:x.nativePromptDurable,eventSeq:x.admissionEventSeq,origin:!!x.originChatMessageId,reportPhase:x.admissionReportPhase})),admissionEvents:admissions.filter(e=>e.type==='plugin:dsh-go-bridge/task-admission').length,turnEnd:initialEnd.event.data};
    const next=nextQueued;
-   const ownerEvent=await waitFor(async()=>{const history=await events(parallel.sessionId);return history.find(e=>e.type==='user/message'&&e.data?.source?.rpcId===next.requestId)||history.find(e=>e.type==='agent/inbox/spliced'&&e.data?.inserted?.some(m=>m.source?.rpcId===next.requestId));},'next owner prompt native event');
+   const ownerEvent=await waitFor(async()=>{const history=await events(parallel.sessionId);return history.find(e=>e.type==='user/message'&&e.data?.source?.rpcId===next.requestId&&e.seq>initialEnd.event.seq);},'next owner prompt actually claimed into native history');
    const nextTurn=await waitFor(async()=>{
      const history=await events(parallel.sessionId);
-     const prior=history.filter(e=>e.seq<=ownerEvent.seq&&['turn/start','turn/end'].includes(e.type)).at(-1);
-     const start=prior?.type==='turn/start'?prior:history.find(e=>e.seq>=ownerEvent.seq&&e.type==='turn/start');
+     // An earlier inbox/spliced queue event belongs to the old running turn.
+     // It is not the later actual user/message claim; join exact native seqs.
+     const starts=history.filter(e=>e.type==='turn/start'&&e.seq>initialEnd.event.seq);
+     const start=starts.filter(e=>e.seq<=ownerEvent.seq).at(-1)??starts.find(e=>e.seq>=ownerEvent.seq);
      return start&&start.data.turn!==initialEnd.event.data.turn?parallel.frames.find(f=>f.event.seq===start.seq):null;
    },'separate owner turn matched to its actual native message');
    const done=await waitFor(()=>actualEnd(parallel,next.t,nextTurn.event.data.turn),'new owner Chat while Work runs');
