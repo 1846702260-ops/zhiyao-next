@@ -20,7 +20,7 @@ def api(body=None):
   try:return e.code,json.load(e)
   except Exception:return e.code,{}
 def snapshot(data):
- a=data['app'];return {'appRevision':a['appRevision'],'dataRevision':a['dataRevision'],'schema':a['schema'],'records':a['records'],'canWrite':a['permissions']['interactiveWrite']}
+ a=data['app'];return {'appRevision':a['appRevision'],'dataRevision':a['dataRevision'],'schemaRevision':a['schemaRevision'],'schema':a['schema'],'records':a['records'],'deletedIds':a.get('deletedIds',{}),'links':data['space'].get('links',[]),'canWrite':a['permissions']['runScripts'] and a['permissions']['interactiveWrite']}
 def get():
  status,data=api();assert status==200 and data.get('ok') and data['app']['spaceId']==cfg['spaceId'];return data
 initial=get();current=initial
@@ -33,7 +33,7 @@ view.get_settings().set_javascript_can_access_clipboard(False)
 # Real native resource content filter in WebKitGTK, equivalent independent
 # engine check to WK rules; no global browser settings or cookie store.
 store=tempfile.TemporaryDirectory();filters=WebKit2.UserContentFilterStore.new(store.name)
-rule=[{'trigger':{'url-filter':'^(https?|wss?|file|content):'},'action':{'type':'block'}}]
+rule=[{'trigger':{'url-filter':'^'+proto+':'},'action':{'type':'block'}} for proto in ['http','https','ws','wss','ftp','file','content']]
 compiled=[False]
 def compiled_cb(source,async_result,*_):
  try:manager.add_filter(source.save_finish(async_result));compiled[0]=True
@@ -59,14 +59,22 @@ def receive(manager,message):
   action=m.get('action');result['bridgeRequests'].append(action)
   if action in ('ready','renderer-error'):
    if action=='renderer-error':result['rendererError']=True
+   # Actual owner-side renderer observation only; no business state mutation.
+   current=get()
+   status,report=api({'action':'runtime-state','requestId':str(uuid.uuid4()),'expectedRevision':current['space']['revision'],
+     'expectedAppRevision':current['app']['appRevision'],'sourceHash':current['app']['sourceHash'],
+     'runtimeStatus':'failed' if result.get('rendererError') else 'ready'})
+   result.setdefault('runtimeReportStatuses',[]).append(status)
+   if status==200 and report.get('ok'):current=report
    return
   assert action in ('snapshot','mutate')
   if action=='snapshot': current=get();status=200;payload=current
   else:
    # Browser supplies operations only. Owner scope, revision, source flag and
    # idempotency ID never derive from untrusted child message.
-   assert set(m)<=set(('tag','nonce','id','action','operations'))
-   if not current['app']['permissions']['interactiveWrite']:status,payload=403,{}
+   assert set(m)<=set(('tag','nonce','id','action','operations','expectedAppRevision','expectedDataRevision'))
+   if (m.get('expectedAppRevision') is not None and m['expectedAppRevision']!=current['app']['appRevision']) or (m.get('expectedDataRevision') is not None and m['expectedDataRevision']!=current['app']['dataRevision']):status,payload=409,{}
+   elif not current['app']['permissions']['interactiveWrite'] or not current['app']['permissions']['runScripts']:status,payload=403,{}
    else:status,payload=api({'action':'mutate','requestId':str(uuid.uuid4()),'expectedRevision':current['space']['revision'],'expectedAppRevision':current['app']['appRevision'],'interactive':True,'operations':m.get('operations')})
    result.setdefault('mutationStatuses',[]).append(status)
    if status in (200,201) and payload.get('ok'):current=payload

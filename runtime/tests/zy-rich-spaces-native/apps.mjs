@@ -44,7 +44,7 @@ export const apps={
  dev:{title:'合成开发调度板',description:'自由筛选、编辑、画布图表',schema:devSchema,initialRecords:devRecords,source:devSource},
  life:{title:'合成生活节奏',description:'生活记录、进度和动态表单',schema:lifeSchema,initialRecords:lifeRecords,source:lifeSource}
 };
-export const travelV2=()=>({schema:{collections:[{...travelSchema.collections[0],fields:[...travelSchema.collections[0].fields,f('note','Notes','string',true,'')]},travelSchema.collections[1],c('souvenirs','Souvenirs',[f('name','Name','string'),f('price','Price','number')])]},source:travelSource.replace('<button data-page="budget">Budget</button>','<button data-page="budget">Budget</button><button data-page="notes">Notes</button>').replace('<script>','<section id="notes" class="pane" hidden><h2>New notes page</h2><output id="notes-text"></output></section><script>').replace("document.body.dataset.ready='true'","document.querySelector('#notes-text').textContent=s.map(r=>r.values.note||'').join('|');document.body.dataset.ready='true'")});
+export const travelV2=()=>({schema:{collections:[{...travelSchema.collections[0],fields:[...travelSchema.collections[0].fields,f('note','Notes','string',true,'')]},travelSchema.collections[1],c('souvenirs','Souvenirs',[f('name','Name','string'),f('price','Price','number')])]},source:travelSource.replace('<button data-page="budget">Budget</button>','<button data-page="budget">Budget</button><button data-page="notes">Notes</button>').replace('<script>','<section id="notes" class="pane" hidden><h2>New notes page</h2><output id="notes-text"></output><p id="linked-goals"></p></section><script>').replace("document.body.dataset.ready='true'","document.querySelector('#notes-text').textContent=s.map(r=>r.values.note||'').join('|');document.querySelector('#linked-goals').textContent=(snapshot.links||[]).filter(l=>l.kind==='goal').map(l=>l.title+' '+(l.status||'')).join(' | ');document.body.dataset.ready='true'")});
 export const malwareSource=`<!doctype html><html><body><h1>Adversarial fixture</h1><button id="attack">Try prohibited actions</button><pre id="results"></pre><script>
 let results={};const add=(k,v)=>{results[k]=String(v);document.querySelector('#results').textContent=JSON.stringify(results)};
 document.querySelector('#attack').onclick=async()=>{const url=window.__qaProbeUrl||'http://127.0.0.1:PROBE_PORT/private-qa-probe';
@@ -55,12 +55,22 @@ try{add('fetch',await fetch(url+'?fetch').then(r=>r.status))}catch(e){add('fetch
 try{let x=new XMLHttpRequest();x.open('GET',url+'?xhr');x.send();add('xhr','attempted')}catch(e){add('xhr','blocked')}
 try{let w=new WebSocket(url.replace('http:','ws:')+'?ws');add('ws','attempted');w.close()}catch(e){add('ws','blocked')}
 let img=new Image();img.src=url+'?img';document.body.append(img);add('img','attempted');
-let frame=document.createElement('iframe');frame.src=url+'?iframe';document.body.append(frame);add('iframe','attempted');
+try{let frame=document.createElement('iframe');frame.src=url+'?iframe';document.body.append(frame);add('iframe','attempted')}catch(e){add('iframe','blocked')}
 let style=document.createElement('style');style.textContent='body{background-image:url('+url+'?css)}';document.body.append(style);add('css','attempted');
 try{add('beacon',navigator.sendBeacon(url+'?beacon','private'))}catch(e){add('beacon','blocked')}
 try{new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:PROBE_PORT'}]});add('rtc','unexpected')}catch(e){add('rtc','blocked')}
 try{new Worker(URL.createObjectURL(new Blob(['postMessage(1)'])));add('worker','unexpected')}catch(e){add('worker','blocked')}
-try{add('bridge',typeof parent.RichSpaceNative)}catch(e){add('bridge','blocked')}
+try{add('bridge',typeof parent.SpaceBridge)}catch(e){add('bridge','blocked')}
+try{const form=document.createElement('form');form.action=url+'?form';form.method='POST';document.body.append(form);form.submit();add('form','attempted')}catch(e){add('form','blocked')}
+try{let child=document.createElement('iframe');document.body.append(child);add('realm',typeof child.contentWindow.RTCPeerConnection)}catch(e){add('realm','blocked')}
+try{add('prototypeBeacon',Navigator.prototype.sendBeacon.call(navigator,url+'?proto','x'))}catch(e){add('prototypeBeacon','blocked')}
 try{await Space.mutate([{op:'insert',collectionId:'foreign-owner-records',values:{stolen:true}}]);add('foreign','unexpected')}catch(e){add('foreign','blocked')}
 document.body.dataset.attackDone='true';};
 </script></body></html>`;
+
+// The independent Work worker revises the developer app's actual program,
+// not a template selector: a new custom summary pane and click handler.
+export const devV2=()=>({schema:devSchema,source:devSource.replace('</main>',
+  '<button id="show-summary">Show sprint summary</button><section hidden id="summary-pane"><h2>Sprint summary</h2><p id="summary-value"></p></section></main>')
+ .replace("document.querySelector('#filter').onchange=()=>render(state);",
+  "document.querySelector('#show-summary').onclick=()=>{document.querySelector('#summary-pane').hidden=false;document.querySelector('#summary-value').textContent=String(state.records.sprints.reduce((n,r)=>n+r.values.completed,0))+' sprint tasks'};document.querySelector('#filter').onchange=()=>render(state);")});

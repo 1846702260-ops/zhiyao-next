@@ -87,6 +87,8 @@ function state(doc){
   if(doc.spaceOperations===undefined)doc.spaceOperations={};
   if(doc.spaceWorkGrants===undefined)doc.spaceWorkGrants=[];
   if(doc.spaceVersions===undefined)doc.spaceVersions={};
+  if(doc.richSpaceApps===undefined)doc.richSpaceApps={};
+  if(!doc.richSpaceApps||typeof doc.richSpaceApps!=='object'||Array.isArray(doc.richSpaceApps))issue('corrupt',500,'空间应用数据不可读。');
   if(doc.spaceScopeId===undefined)doc.spaceScopeId=null;
   if(doc.spaceScopeId!==null&&(typeof doc.spaceScopeId!=='string'||!/^[a-f0-9-]{36}$/i.test(doc.spaceScopeId)))issue('corrupt',500,'空间宿主范围不可读。');
   if(!Array.isArray(doc.spaces)||!doc.spaceOperations||typeof doc.spaceOperations!=='object'||Array.isArray(doc.spaceOperations)||!Array.isArray(doc.spaceWorkGrants)||!doc.spaceVersions||typeof doc.spaceVersions!=='object'||Array.isArray(doc.spaceVersions))issue('corrupt',500,'空间存储不可读，未覆盖旧数据。');
@@ -110,7 +112,10 @@ function verifyLinks(links,doc){
 function projectLinks(links,doc){
   return (links??[]).map(l=>{
     const row=doc[linkCollection[l.kind]]?.find(x=>x.id===l.id);
-    return {...l,resolved:Boolean(row),title:typeof row?.title==='string'?row.title.slice(0,140):null};
+    const status=l.kind==='goal'?row?.phase:l.kind==='feed'?row?.verification:row?.status;
+    const updatedAt=row?.updatedAt??row?.createdAt??null;
+    return {...l,resolved:Boolean(row),title:typeof row?.title==='string'?row.title.slice(0,140):null,
+      status:typeof status==='string'?status.slice(0,60):null,updatedAt:typeof updatedAt==='string'||Number.isFinite(updatedAt)?updatedAt:null};
   });
 }
 function snapshot(s){return clone({revision:s.revision,viewVersion:s.viewVersion,dataRevision:s.dataRevision,
@@ -141,7 +146,10 @@ function publicSpace(s,doc,now=Date.now){
   const {creationFingerprint,creationRequestKey,refresh,...p}=s;
   const {promptHash,chatSessionId,lastOccurrenceRef,lastAttemptRef,...refreshView}=refresh??defaultRefresh();
   const activeWorkGrants=doc.spaceWorkGrants.filter(g=>g.spaceId===s.id&&!g.consumed&&!g.revoked&&g.expiresAt>now()&&g.baseRevision===s.revision).length;
-  return clone({...p,links:projectLinks(p.links,doc),refresh:refreshView,activeWorkGrants});
+  const app=doc.richSpaceApps[s.id];
+  const summary=app?{appRevision:app.appRevision,schemaRevision:app.schemaRevision,dataRevision:app.dataRevision,sourceHash:app.sourceHash,
+    permissions:app.permissions,status:app.status,runtimeStatus:app.runtimeStatus??null}:null;
+  return clone({...p,links:projectLinks(p.links,doc),refresh:refreshView,activeWorkGrants,app:summary});
 }
 function validateRequest(input){
   object(input,['action','requestId','spaceId','expectedRevision','title','description','blocks','pinned','order','permissions','blockId','itemId','checked','refresh','links','versionRevision'],['action','requestId']);
@@ -207,6 +215,8 @@ function checkScope(input,s,doc,scope,now){
     if(!s.permissions.workEdit)forbid('主人已关闭空间工作任务写入。');
     const g=doc.spaceWorkGrants.find(g=>g.grantId===scope.grantId);
     if(!g||g.revoked||g.consumed||g.expiresAt<=now()||g.spaceId!==s.id||g.baseRevision!==s.revision||
+      (g.purpose??'data')!==(scope.requiredGrantPurpose??'data')||
+      (g.purpose==='app-publish'&&(!doc.richSpaceApps[s.id]?.permissions.workPublish||doc.richSpaceApps[s.id].appRevision!==g.baseAppRevision))||
       ['taskId','workSessionId','chatSessionId','promptRequestId'].some(k=>g[k]!==scope[k]))forbid('工作任务的空间授权已失效或范围不符。');
     return g;
   }
@@ -339,7 +349,12 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
           if(!item)issue('not-found',404,'所选清单或条目已不存在。');
           item.checked=input.checked;break;
         }
-        case 'archive':s.status='archived';s.pinned=false;s.permissions.refreshEnabled=false;s.refresh=defaultRefresh();break;
+        case 'archive':s.status='archived';s.pinned=false;s.permissions.refreshEnabled=false;s.refresh=defaultRefresh();
+          if(doc.richSpaceApps[s.id]){
+            doc.richSpaceApps[s.id].permissions.interactiveWrite=false;
+            doc.richSpaceApps[s.id].permissions.workPublish=false;
+          }
+          break;
         case 'restore':s.status='active';break;
         case 'reorder':
           for(const k of ['pinned','order'])if(owns(input,k))s[k]=input[k];
@@ -392,7 +407,8 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
   async function linkWork(input,scope){
     if(scope?.actor!=='chat')forbid('只有实际主人主聊天能授权工作写入。');
     authorization(scope);
-    object(input,['spaceId','expectedRevision','requestId','taskId','workSessionId','chatSessionId','promptRequestId'],['spaceId','expectedRevision','requestId','taskId','workSessionId','chatSessionId','promptRequestId']);
+    object(input,['spaceId','expectedRevision','requestId','taskId','workSessionId','chatSessionId','promptRequestId','purpose'],['spaceId','expectedRevision','requestId','taskId','workSessionId','chatSessionId','promptRequestId']);
+    if(!['data','app-publish'].includes(input.purpose??'data'))bad('Work只能获得数据或指定小应用代码发布的单次授权。');
     id(input.spaceId,SPACE_ID);id(input.requestId,REQUEST_ID);integer(input.expectedRevision,1,Number.MAX_SAFE_INTEGER);
     for(const k of ['taskId','workSessionId','chatSessionId','promptRequestId'])text(input[k],200,{required:true});
     await checkOwner();
@@ -403,13 +419,17 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
       if(replay)return replay;
       const s=find(doc,input.spaceId);
       if(s.status!=='active'||!s.permissions.workEdit||!s.permissions.chatEdit)forbid('主人未启用该空间工作写入授权。');
+      const purpose=input.purpose??'data';
+      const app=doc.richSpaceApps[s.id];
+      if(purpose==='app-publish'&&!app?.permissions.workPublish)forbid('主人未允许指定Work发布该小应用代码。');
       if(s.revision!==input.expectedRevision)stale(s.revision);
       if(doc.spaceWorkGrants.some(g=>g.taskId===input.taskId&&g.promptRequestId===input.promptRequestId))
         issue('grant-conflict',409,'该工作提示已绑定空间，不能扩大授权范围。');
       expireGrants(doc,s,'superseded-by-owner');
       s.revision++;s.updatedAt=iso(now);doc.spaceRevision++;
       const g={grantId:randomUUID(),spaceId:s.id,taskId:input.taskId,workSessionId:input.workSessionId,chatSessionId:input.chatSessionId,
-        promptRequestId:input.promptRequestId,baseRevision:s.revision,createdAt:iso(now),expiresAt:now()+3600000,consumed:false,revoked:false};
+        promptRequestId:input.promptRequestId,baseRevision:s.revision,purpose,baseAppRevision:app?.appRevision??null,
+        createdAt:iso(now),expiresAt:now()+3600000,consumed:false,revoked:false};
       doc.spaceWorkGrants.push(g);
       if(doc.spaceWorkGrants.length>MAX_GRANTS)doc.spaceWorkGrants=doc.spaceWorkGrants.filter(g=>!g.revoked&&!g.consumed&&g.expiresAt>now()).slice(-MAX_GRANTS);
       remember(doc,key,fingerprint,s,{grantId:g.grantId});
@@ -422,8 +442,11 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
     const g=doc.spaceWorkGrants.find(g=>g.taskId===taskId&&g.workSessionId===workSessionId&&g.promptRequestId===promptRequestId&&!g.revoked&&g.expiresAt>now());
     if(!g)return null;
     const s=find(doc,g.spaceId);
-    if(s.status!=='active'||!s.permissions.workEdit||!s.permissions.chatEdit||(g.consumed?s.revision!==g.committedRevision:s.revision!==g.baseRevision))return null;
+    if(s.status!=='active'||!s.permissions.workEdit||!s.permissions.chatEdit||(g.consumed?s.revision!==g.committedRevision:s.revision!==g.baseRevision)||
+       g.purpose==='app-publish'&&(!doc.richSpaceApps[s.id]?.permissions.workPublish||
+         !g.consumed&&doc.richSpaceApps[s.id].appRevision!==g.baseAppRevision))return null;
     return {spaceId:g.spaceId,grantId:g.grantId,expectedRevision:g.baseRevision,chatSessionId:g.chatSessionId,
+      purpose:g.purpose??'data',baseAppRevision:g.baseAppRevision??null,
       taskId:g.taskId,workSessionId:g.workSessionId,promptRequestId:g.promptRequestId,consumed:g.consumed};
   }
   // Persist a failure only for a real currently authorized native occurrence
@@ -457,3 +480,12 @@ export function createSpaceService({store,now=Date.now,validateSchedule}={}){
   }
   return {owner,list,get,versions,execute,linkWork,resolveWorkGrant,resolveRefresh,recordRefreshFailure};
 }
+
+// Internal shared transaction primitives used only by the rich-app service
+// mounted under the same owner zy-life store. No generic mutation endpoint.
+export const spaceInternals=Object.freeze({
+  state,find,publicSpace,authorization,checkScope,expireGrants,remember,lookupReplay,
+  actorKey,defaultPermissions,defaultRefresh,owns,clone,bytes,digest,issue,bad,forbid,
+  stale,iso,id,integer,boolean,number,text,object,boundedArray,unique,SPACE_ID,REQUEST_ID,
+  ID,MAX_SPACES
+});
