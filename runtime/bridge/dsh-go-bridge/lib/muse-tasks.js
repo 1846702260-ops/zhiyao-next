@@ -2346,6 +2346,66 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),
       readOwnerSource:()=>numericOwnerSource(row)});
   }
+  // Internal MemOS learning evidence. See the ordinary durable result
+  // calibrator above. The model never supplies an outcome, source ID or SHA.
+  async function learningEvidence(sessionId,turn,promptIds){
+    const unknown=reason=>({v:1,kind:'unknown',reason});
+    if(!Number.isSafeInteger(turn)||!Array.isArray(promptIds)||!promptIds.length||promptIds.length>16)
+      return unknown('ambiguous-native-prompt');
+    const ownerPolicy=webCtx.get('zyOwnerPolicy');
+    if(ownerPolicy?.blocked?.('memory-search'))return unknown('owner-memory-disabled');
+    let pid;
+    const matches=await index.byWorkSession(sessionId);
+    let row,window,location;
+    const actual=webCtx.get('agents')?.get(sessionId);
+    const cwd=actual?.session?.header?.cwd;
+    if(!isAbsolute(cwd??''))return unknown('workspace-unavailable');
+    if(matches.length){
+      const candidates=matches.filter(r=>promptIds.includes(r.work?.promptRequestId));
+      if(candidates.length!==1)return unknown('work-origin-ambiguous');
+      row=candidates[0];pid=row.work.promptRequestId;
+      if(row.preparation||!row.originChatMessageId||row.phase!=='submitted'||row.nativePromptDurable!==true||
+          !row.acceptedAtMs||row.cwd!==cwd||!(await numericOwnerSource(row)))
+        return unknown('work-owner-admission-unverified');
+      window=await readNativeHistoryWindow(sessionId,row.anchorSeq??null);
+    }else{
+      if((actual.session.header.delegationDepth??0)>0||actual.session.header.origin==='subagent')
+        return unknown('unbound-delegation');
+      window=await readNativeHistoryWindow(sessionId,null);
+      const committed=window.events.filter(e=>e.type==='user/message'&&e.data?.source?.kind==='user'&&
+        promptIds.includes(e.data.source.rpcId)&&(!e.data.source.principal||e.data.source.principal.kind==='owner'));
+      if(committed.length!==1)return unknown('owner-prompt-unverified');
+      pid=committed[0].data.source.rpcId;
+      row={cwd,work:{sessionId,promptRequestId:pid},chat:{sessionId}};
+    }
+    location=locateTaskTurn(window.events,pid);
+    if(location.turn!==turn||!location.end||!window.integrity||window.earliest>location.anchorSeq||
+        window.cursor<location.end.seq)return unknown('native-terminal-unverified');
+    const evidence=await collectWorkEvidence({row,events:window.events,coverage:{covered:true},location,
+      verifyFile:({relativePath})=>taskFileMetadata(row,relativePath)});
+    if(evidence.coverage!=='complete'||evidence.turn!==turn||evidence.endSeq!==location.end.seq)
+      return unknown('native-evidence-incomplete');
+    const scope=createHash('sha256').update(cwd).digest('hex');
+    const id=createHash('sha256').update(JSON.stringify([sessionId,pid,turn,evidence.endSeq])).digest('hex');
+    const facts=evidence.facts;
+    const usedSkill=window.events.filter(e=>e.type==='tool/call'&&e.data?.turn===turn&&e.data.name==='memos_skill_get')
+      .filter(e=>window.events.some(r=>r.type==='tool/result'&&r.sourceEventSeqs?.length===1&&r.sourceEventSeqs[0]===e.seq&&r.data?.message?.isError===false));
+    const work=facts.filter(f=>['file-write','file-read','process','verification'].includes(f.kind));
+    const done=facts.filter(f=>f.kind==='file-write'&&f.readback?.status==='matches-write'&&f.readback.hashVerified===true&&
+      facts.some(r=>r.kind==='file-read'&&r.fileRef===f.fileRef&&r.status==='returned'&&r.readAfterWrite===f.resultSeq));
+    // Reading a guide, generating text, a process exit or model's own
+    // completion assertion is not proof of a task result. The first proof
+    // family is a generated, independently read-back artifact with matching
+    // native presentation. Other families stay unknown, not pretend success.
+    const delivered=done.filter(f=>evidence.deliverables?.some(d=>d.sha256===f.readback.sha256&&d.readback==='verified'));
+    const negative=evidence.terminal!=='completed'&&work.some(f=>f.resultSeq!==null&&['failed','cancelled'].includes(f.status));
+    const positive=evidence.terminal==='completed'&&delivered.length>0;
+    if(!positive&&!negative)return unknown('no-independent-task-verification');
+    const skillCalls=usedSkill.filter(c=>work.some(f=>f.callSeq>c.seq&&f.resultSeq!==null&&
+      (positive?f.kind==='file-write'&&delivered.includes(f):['failed','cancelled'].includes(f.status)))).map(c=>c.data.callId);
+    return {v:1,kind:positive?'positive':'negative',id,scope,turn,endSeq:evidence.endSeq,
+      reason:positive?'native-present-file-readback':'native-failed-execution',skillCalls};
+  }
   const reviewEnd = createReview(webCtx, index, liveView, observe, readEvents, inspectRecovery,workExecutionEvidence,preparationAuthorized,currentCalibratedResult);
   function reviewTurnEnded(events,i) {
     const start=events.slice(0,i).findLast(e=>e.type==='turn/start'||e.type==='turn/end');
@@ -2556,5 +2616,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, browserTasks, index,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

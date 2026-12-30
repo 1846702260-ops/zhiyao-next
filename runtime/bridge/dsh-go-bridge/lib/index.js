@@ -565,6 +565,10 @@ export function apply(ctx, config) {
   // operation, no task text, no new store and no permission grant.
   ctx.provide('zyNativeWorkProvenanceLookup',async(sessionId,promptIds)=>
     await currentTasks?.index?.byNativeWorkPrompts?.(sessionId,promptIds)??[]);
+  ctx.provide('zyNativeLearningEvidence',async(sessionId,turn,promptIds)=>{
+    try{return await currentTasks?.learningEvidence?.(sessionId,turn,promptIds)??{v:1,kind:'unknown',reason:'native-evidence-unavailable'};}
+    catch{return {v:1,kind:'unknown',reason:'native-evidence-unavailable'};}
+  });
   // Public scope for native workers: use exact task/prompt identity and the
   // actual owner messages in its bound original Chat, not the generated goal.
   ctx.provide('zyPublicWorkScope',async(sessionId,promptIds)=>{
