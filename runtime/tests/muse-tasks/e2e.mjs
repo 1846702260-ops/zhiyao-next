@@ -495,7 +495,9 @@ try {
           const command=action=>api.post('/dsh-go/v1/browser/control',{action,taskId:held.taskId,
             epoch:held.browser.controlEpoch,browserId:held.browser.browserId});
           check('viewer remains available after receipt',held.browser.state==='agent'&&(await command('ticket')).body.input===false);
-          check('completed Work grants no input',(await command('take')).status===409);
+          if(process.env.MUSE_B29_OWNER_HANDOFF&&!process.env.MUSE_B29_INSUFFICIENT)
+            check('completed Work is view-only unless actual owner takes retained lease',held.browser.workFinished&&held.browser.ownerOnlyControl&&held.browser.state==='agent');
+          else check('completed Work grants no input',(await command('take')).status===409);
           if(process.env.MUSE_POLICY_TEST){
             const route='/dsh-go/v1/owner-policy';
             const settings=(await api.get(route)).body;
