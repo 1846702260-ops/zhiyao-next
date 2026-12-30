@@ -35,7 +35,7 @@ const patch=join(root,'overlay.yml');
 await writeFile(patch,'- id: llm-deepseek\n  config:\n    retryPolicy:\n      mode: normal\n      maxRetries: 1\n      retryableCodes: [SERVER]\n      backoff: {initialDelayMs: 20, maxDelayMs: 20, jitterRatio: 0}\n- insert:\n    - id: dsh-go-bridge\n      name: '+join(bridge,'lib/index.js')+'\n      config:\n        appExecHosts: true\n'+shared);
 const objective='读取工作区 alpha.txt 并向我回报';
 const fallbackSelection={provider:'deepseek-official',model:'deepseek-v4-pro',reasoningEffort:'off'};
-const workRequests={}, chatModels=[], choices={}, admissions={FIRST:0},reviewRequests={};
+const workRequests={}, chatModels=[], choices={}, admissions={FIRST:0},reviewRequests={},manualWorkToolCatalogs=[];
 let reviewHeld=false,releaseReview;const reviewGate=new Promise(r=>{releaseReview=r;});
 const researchObjective='FIXTURE_DISPATCH_RESEARCH 对主人提供的合成资料“样本颜色为蓝色”做只读分析，回报结论';
 let held=false,releaseHeld;const holdGate=new Promise(r=>{releaseHeld=r;});
@@ -49,7 +49,7 @@ function decide(body){
  const isChat=system.includes('这是有原生工具能力的知遥主对话。');
  const stage=marker(user)??[...previous.matchAll(/FIXTURE_DISPATCH_([A-Z]+)/gu)].at(-1)?.[1];
  if(!isChat&&previous.includes(researchObjective)){
-  (workRequests.RESEARCH??=[]).push({model:body.model,thinking:body.thinking?.type??null,effort:body.reasoning_effort??null});
+  (workRequests.RESEARCH??=[]).push({model:body.model,thinking:body.thinking?.type??null,effort:body.reasoning_effort??null,tools:(body.tools??[]).map(t=>t.name).sort()});
   return {text:'依据主人提供的合成资料，样本颜色为蓝色。DISPATCH_RESEARCH_BLUE'};
  }
  if(!isChat&&previous.includes('本次唯一执行目标：'+objective)){
@@ -64,7 +64,7 @@ function decide(body){
   return {text:user.includes('DISPATCH_ALPHA_42')?'DISPATCH_ALPHA_42':user.includes('DISPATCH_RESEARCH_BLUE')?'DISPATCH_RESEARCH_BLUE':'DISPATCH_REVIEW_FAILED'};
  }
  if(user.includes('FIXTURE_MANUAL_CHAT'))return {text:'MANUAL_CHAT_'+body.model};
- if(user.includes('FIXTURE_MANUAL_DEFAULT'))return {text:'MANUAL_DEFAULT_'+body.model};
+ if(user.includes('FIXTURE_MANUAL_DEFAULT')){manualWorkToolCatalogs.push((body.tools??[]).map(t=>t.name).sort());return {text:'MANUAL_DEFAULT_'+body.model};}
  if(results.length){
   const out=textOf(results.at(-1).content);let val;try{val=JSON.parse(out);}catch{}
   if(val?.status==='accepted'||val?.duplicate||val?.taskId){
@@ -254,6 +254,8 @@ try{
    const re=await events(rr.work.sessionId),rc=await events(sid);
    const rep=rc.find(e=>e.type==='assistant/message'&&e.data?.message?.id===rr.deliveredMessageId);
    check('research independently selects same approved exact pro route',rr.research===true&&rr.selection?.model==='deepseek-v4-pro'&&rr.selection.reasoningEffort==='off'&&workRequests.RESEARCH?.length===1&&workRequests.RESEARCH[0].model==='deepseek-v4-pro'&&re.some(e=>e.type==='assistant/message'&&JSON.stringify(e).includes('DISPATCH_RESEARCH_BLUE'))&&JSON.stringify(rep??{}).includes('DISPATCH_RESEARCH_BLUE'),{research:rr.research,selection:rr.selection,status:rr.lastStatus,review:rr.review,requests:workRequests.RESEARCH,workerMarker:re.some(e=>e.type==='assistant/message'&&JSON.stringify(e).includes('DISPATCH_RESEARCH_BLUE')),reportMarker:JSON.stringify(rep??{}).includes('DISPATCH_RESEARCH_BLUE'),reportText:textOf(rep?.data?.message?.content)});
+   check('actual research worker wire exposes only the two owner-scoped read-only tools',
+     workRequests.RESEARCH?.every(r=>JSON.stringify(r.tools)===JSON.stringify(['zy_search','zy_web_read'])),{tools:workRequests.RESEARCH?.map(r=>r.tools)});
    // Same model second native effort distinct grant: the exact non-first route must bind.
    const highGrant=await budgetRequest(grantInput((await snapshot()).revision,'work',{selection:{...fallbackSelection,reasoningEffort:'high'}}));
    check('owner actually approves simultaneous exact off and high Work grants',highGrant.status===200&&highGrant.body.grants.some(g=>g.purpose==='work'&&g.selection.reasoningEffort==='off'&&g.status==='approved')&&highGrant.body.grants.some(g=>g.purpose==='work'&&g.selection.reasoningEffort==='high'&&g.status==='approved'),{status:highGrant.status});
@@ -273,6 +275,8 @@ try{
    await rpc('session/prompt',{request:{sessionId:manual,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:'FIXTURE_MANUAL_DEFAULT 只汇报当前路由'}]}});
    await waitFor(async()=>{const e=await events(manual);return e.some(t=>t.type==='assistant/message'&&JSON.stringify(t).includes('MANUAL_DEFAULT_deepseek-flash'));},'manual Work unaffected');
    check('native manual Work default unchanged; no growth/fallback automatic spend',(await snapshot()).grants.filter(g=>g.purpose!=='work').every(g=>g.callsToday===0));
+   check('research allowlist did not narrow actual manual Work registry',
+     manualWorkToolCatalogs.some(ts=>ts.includes('bash')&&ts.includes('read')&&ts.includes('write')),{tools:manualWorkToolCatalogs});
    evidence.final={workers:workRequests,grantCounts:(await snapshot()).grants.map(g=>({purpose:g.purpose,selection:g.selection,used:g.callsToday,status:g.status}))};
  }
  check('original Chat remains flash',chatModels.every(m=>m==='deepseek-flash'));

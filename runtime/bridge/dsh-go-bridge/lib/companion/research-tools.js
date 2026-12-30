@@ -57,4 +57,11 @@ export function apply(ctx) {
       }
     },
   });
+  // rc.4's root tool registry belongs to the host. Never setRoot inside a
+  // single Agent preset: that is both incompatible with the scoped registry
+  // and would risk changing unrelated agents. Apply the existing scoped
+  // allowlist after both native read-only tools have registered. If this
+  // engine cannot restrict the exact Agent, fail the preset rather than
+  // silently exposing additional tools.
+  ctx.tools.restrict({allow:['zy_search','zy_web_read']});
 }
