@@ -605,9 +605,7 @@ export function apply(ctx, config) {
   ctx.provide('zyControl', control);
   ctx.inject(['tools'],scope=>includeChatControl(scope));
   ctx.inject(['tools'],scope=>includeHandbook(scope));
-  ctx.inject(['tools'],scope=>includeNativePublicTools(scope,{isPreparation:preparationCwd,isManagedWork:async(agent,ids)=>{
-    try{return !!currentTasks&&ids.length>0&&(await currentTasks.index.byNativeWorkPrompts(agent.id,ids)).length>0;}catch{return false;}
-  }}));
+  ctx.inject(['tools'],scope=>includeNativePublicTools(scope,{isPreparation:preparationCwd}));
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (ctx.get('agentPresets')?.presetForSession(agent.session) === 'dsh-go-companion')
       control.claim(agent, message, turn);

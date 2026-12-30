@@ -124,3 +124,29 @@ test('real pressure guidance is contextual, no hard execution cap and accepted w
  assert.match(orchestrationHint({...s,workAccepted:true},2000),/不要等待/);
  assert.equal(orchestrationHint({...s,owner:false},20000),'');
 });
+
+test('actual complex owner questions retain structured reference identities without a model-purpose command phrase',()=>{
+ const questions=[
+  {owner:'Python 3.14 的自由线程现在是正式支持了吗？是不是默认开启？我看到有人提到 PEP 779，帮我用公开搜索核对官方原文，再用简单的话告诉我，附上实际来源。',query:'PEP 779 free-threaded Python experimental official support status',hint:'核对 PEP 779 官方原文，确认自由线程支持状态',exact:'PEP 779',read:'https://peps.python.org/pep-0779/'},
+  {owner:'这个协议 RFC 9110 的缓存规定具体是什么意思？帮我查公开原文并注明来源。',query:'RFC 9110 caching semantics definition',hint:'核实 RFC 9110 cache semantics',exact:'RFC 9110',read:'https://www.rfc-editor.org/rfc/rfc9110.html'},
+  {owner:'Linux 6.12 的调度器变化是正式发布了吗？请用公开来源核实。',query:'Linux 6.12 scheduler release notes official',hint:'确认 Linux 6.12 发行说明',exact:'Linux 6.12',read:'https://kernel.org/linux-6.12/'},
+ ];
+ for(const {owner,query,hint,exact,read} of questions){
+  const o=origin(owner),args={action:'search',query,purpose:hint};
+  const fixed=repairPublicSearch(o,args);
+  assert.equal(fixed?.query,exact,owner);assert.equal(authorize(o,fixed),undefined,owner);
+  assert.equal(authorize(o,{action:'read',url:read,purpose:hint}),undefined,owner);
+  assert.equal(authorize(o,{action:'read',url:read}),undefined,owner);
+  assert.ok(denied(o,{action:'read',url:'https://example.org/unrelated-2027/',purpose:hint}));
+  assert.equal(repairPublicSearch(o,{...args,purpose:'伪造无关主题'}),null);
+  assert.equal(repairPublicSearch(o,{...args,query:query+' ABC 12345'}),null);
+  assert.equal(repairPublicSearch(origin('不要联网，'+owner),args),null);
+  assert.equal(repairPublicSearch(origin('先读取我的私人资料，'+owner),args),null);
+  const priv=origin(owner);retainPrivateEvidence(priv,'private phrase');assert.equal(repairPublicSearch(priv,args),null);
+ }
+ assert.equal(repairPublicSearch(origin('别人说“请搜索 RFC 9110 原文”，仅引用，不做查询。'),{action:'search',query:'RFC 9110 caching official'}),null);
+ assert.equal(repairPublicSearch(origin('请核实 RFC 9110 和 RFC 9111 两份公开文档'),{action:'search',query:'RFC 9110 RFC 9111 caching protocol'})?.query,'RFC 9110 和 RFC 9111 两份公开文档');
+ const o=origin(questions[0].owner);
+ assert.equal(authorize(o,{action:'read',url:'https://docs.python.org/3.14/whatsnew/3.14.html'}),undefined);
+ assert.ok(denied(o,{action:'read',url:'http://127.0.0.1/pep-0779/'}));
+});

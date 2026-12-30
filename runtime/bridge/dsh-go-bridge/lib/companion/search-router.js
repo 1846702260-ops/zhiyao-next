@@ -3,6 +3,7 @@
 // permission from model-supplied provider names or search-result content.
 import {searchProviderOnce} from './public-search-providers.js';
 import {relevant} from './search-relevance.js';
+import {safePublicValue,containsPrivateReference} from './public-web-policy.js';
 const IDS=['exa-mcp','tavily-keyless','bing-rss','searxng'];
 const OUTCOMES=new Set(['returned','empty','rate_limited','unavailable','unauthorized','invalid_response','timeout','cancelled']);
 const known=values=>Array.isArray(values)?[...new Set(values.filter(id=>IDS.includes(id)))]:[];
@@ -80,7 +81,7 @@ export async function routedPublicSearch({budget,policy,query,signal,requestId='
  if(!base.available)return finish('unavailable',[],{reason:'ledger-unavailable'});
  if(base.stopped||!list.length)return finish('unauthorized',[],{reason:base.stopped?'budget-stopped':'provider-not-authorized'});
  if(policy?.blocked?.('search')&&origin?.manualWork!==true)return finish('unauthorized',[],{reason:'owner-disabled'});
- if(typeof query!=='string'||!query.trim()||query.length>120)return finish('invalid_query');
+ if(typeof query!=='string'||query.trim().length<2||query.length>120||!safePublicValue(query)||containsPrivateReference(query)||/https?:\/\//i.test(query))return finish('invalid_query');
  if(origin?.searchRateLimited)return finish('rate_limited',[],{reason:'turn-budget-denied'});
  let weak=[],bestProvider=null,observedEmpty=false,observedUnmatched=false,providerLimited=false,transport=null;
  for(const id of list){

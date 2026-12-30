@@ -53,7 +53,7 @@ export function apply(ctx) {
         const session = exec.agent?.session;
         const guard = session && workerBudgetGuard(session, 'read');
         if (guard) return guard;
-        return await scope.run('read',args.url,exec,args.purpose,(origin,scoped)=>readPublic(ctx.get('web'),scoped.url,exec.signal));
+        return await scope.run('read',args.url,exec,args.purpose,(origin,scoped,policy,live)=>readPublic(ctx.get('web'),scoped.url,exec.signal,undefined,undefined,undefined,{live}));
       } catch {
         return JSON.stringify({ ok: false, kind: 'fetch_failed', message: '网页读取异常，未获取正文。' });
       }

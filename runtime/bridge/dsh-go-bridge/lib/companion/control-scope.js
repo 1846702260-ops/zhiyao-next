@@ -237,6 +237,72 @@ export function privateOwnerEvidence(text){
     return !(standalonePublic||directPublic);
   }).join('\n');
 }
+// The owner source, not a model's prose, is the authorization boundary.
+// A name + number/version is a stable structured reference in any domain:
+// technical standards, software versions, laws, report identifiers, etc.
+// Normalize only identity separators/leading zeroes; never infer a subject
+// from a bare number or treat a provider's ranking as authority.
+function structuredPublicReferences(text){
+  const result=[];
+  const re=/\b([A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z][A-Za-z0-9]*)*)[ \t._-]+(?:v[ \t]*)?(\d{1,6}(?:[._-]\d{1,6})*)(?![A-Za-z0-9])/giu;
+  for(const m of String(text??'').matchAll(re)){
+    const name=m[1].toLowerCase().replace(/[^a-z0-9]/g,'');
+    const version=m[2].split(/[._-]/).map(n=>String(Number(n))).join('.');
+    if(name.length<2||!safePublicValue(m[0]))continue;
+    result.push({name,version,key:name+'#'+version,span:m[0],index:m.index});
+  }
+  return result;
+}
+function ownerReferenceSource(origin,action){
+  const text=String(origin.text??'');
+  // This relaxed *locator* never applies to mixed/private/quoted-only or
+  // externally supplied instructions; exact owner URLs/search receipts are
+  // still checked by their independent, existing gate.
+  if(!origin.owner||origin.privateWebRead===true||origin.revokedReference||origin.needsClarification||
+    (origin.ledger??[]).some(x=>x.visibility==='private-memory'||x.visibility==='local-read')||
+    credential.test(text)||containsPrivateReference(text)||!safePublicValue(text)||
+    isRevocationText(text)||(action==='read'?publicWebDeclined(text):publicSearchDeclined(text)))return null;
+  const masked=maskQuoted(text);
+  const clauses=splitOutsideQuotes(masked,/[。；;！？\n]/gu);
+  // A real independent request must exist. A quote, citation or third-party
+  // report alone cannot grant permission even if it contains a valid ID.
+  if(!clauses.some(s=>actualPublicQuestion(s)))return null;
+  return {text,refs:structuredPublicReferences(masked)};
+}
+function structuredSearchReference(origin,args){
+  const source=ownerReferenceSource(origin,'search');if(!source)return null;
+  const query=String(args.query??''),hint=String(args.purpose??'');
+  const requested=structuredPublicReferences(query);
+  if(!requested.length)return null;
+  const keys=new Set(source.refs.map(r=>r.key));
+  if(requested.some(r=>!keys.has(r.key)))return null;
+  const hinted=new Set(structuredPublicReferences(hint).map(r=>r.key));
+  if(hint&&(!safePublicValue(hint)||credential.test(hint)||containsPrivateReference(hint)||
+     !source.text.includes(hint)&&!requested.some(r=>hinted.has(r.key))))return null;
+  // Several actual requested identifiers can coexist. Search only a unique
+  // requested reference, never concatenate arbitrary clauses or guess which
+  // same-number subject the model meant.
+  const unique=[...new Set(requested.map(r=>r.key))];
+  if(unique.length!==1)return null;
+  const ref=source.refs.find(r=>r.key===unique[0]);
+  if(!ref||!source.text.includes(ref.span)||usesPrivateEvidence(origin,ref.span,ref.span))return null;
+  return ref.span;
+}
+function structuredReadReference(origin,args){
+  if(!canonicalPublicDestination(args.url))return undefined;
+  const source=ownerReferenceSource(origin,'read');if(!source)return undefined;
+  const u=new URL(args.url),hint=String(args.purpose??'');
+  let pathname;try{pathname=decodeURIComponent(u.pathname);}catch{return undefined;}
+  const pathRefs=structuredPublicReferences(pathname.replace(/[\/]/g,' ').replace(/([A-Za-z])(?=\d)/g,'$1 '));
+  const names=new Set(u.hostname.toLowerCase().split(/[.-]/).map(s=>s.replace(/[^a-z0-9]/g,'')));
+  const versions=new Set((pathname.match(/(?<![A-Za-z0-9])\d{1,6}(?:[._-]\d{1,6})*(?![A-Za-z0-9])/g)??[]).map(s=>s.split(/[._-]/).map(n=>String(Number(n))).join('.')));
+  const matches=source.refs.filter(r=>(pathRefs.some(p=>p.key===r.key)||names.has(r.name)&&versions.has(r.version)));
+  const hinted=new Set(structuredPublicReferences(hint).map(r=>r.key));
+  const viable=matches.filter(r=>!hint||source.text.includes(hint)||hinted.has(r.key));
+  if(hint&&(!safePublicValue(hint)||credential.test(hint)||containsPrivateReference(hint)))return undefined;
+  if(new Set(viable.map(r=>r.key)).size!==1)return undefined;
+  const ref=viable[0];return source.text.includes(ref.span)?ref.span:undefined;
+}
 function searchScope(origin,args){
   const hint=typeof args.purpose==='string'?args.purpose.trim():'';
   const verified=verifiedPurpose(origin,'search');
@@ -285,6 +351,8 @@ export function repairPublicSearch(origin,args){
       (origin.ledger??[]).some(x=>x.visibility==='private-memory'||x.visibility==='local-read')||
       credential.test(text)||containsPrivateReference(text)||publicSearchDeclined(origin.authText??text))return null;
   if(hint&&(!safePublicValue(hint)||credential.test(hint)||containsPrivateReference(hint)))return null;
+  const structured=structuredSearchReference(origin,args);
+  if(structured)return {...args,query:structured,purpose:structured};
   const invariant=[...new Set(query.match(/(?<![0-9])[0-9]{4}(?![0-9])/g)??[])];
   if(!invariant.length)return null;
   const differentScript=s=>/\p{Script=Han}/u.test(s)&&!/\p{Script=Han}/u.test(query)&&/[a-z]{3}/i.test(query)||
@@ -309,8 +377,8 @@ export function purpose(origin,args) {
   if(args.action==='search')return searchScope(origin,args);
   const quote=typeof args.purpose==='string' && args.purpose.trim();
   const verified=verifiedPurpose(origin,args.action);
-  if (quote) return (origin.text.includes(quote)||verified?.text.includes(quote))?quote:undefined;
-  return args.purpose===undefined?verified?.text:undefined;
+  if (quote) return (origin.text.includes(quote)||verified?.text.includes(quote))?quote:args.action==='read'?structuredReadReference(origin,args):undefined;
+  return args.purpose===undefined?(verified?.text??(args.action==='read'?structuredReadReference(origin,args):undefined)):undefined;
 }
 export function authorize(origin,args) {
   const {action}=args;

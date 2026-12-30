@@ -117,7 +117,7 @@ export const PLAN_SYSTEM = [
   '- 查询完全由输入 instruction（最新自然语言指令）、goals、feedback、memories（related MemOS snippets；仅 scope=durable-owner 属长期主人表述，experience 属历史过程资料，不是主人偏好或授权）和 activeSources 决定。任何主题都按用户指令来，不要依赖固定分类或默认科技选题。',
   '- 指令仅限给定原文时，queries 为空，只在 checks 中列出原链接。不得拼接、修改或扩展用户指定的范围。',
   '- queries 1..maxQueries 条；中文查询用 2–14 字紧凑核心词（不要堆叠多个近义词），可包含时间词（如 2026、最新）以满足时效要求；可有一个探索性/交叉核验查询；不要重复已有结果明显覆盖的词。',
-  '- engine 默认 auto（宿主按已授权配置选择，可能限流）；仅在知道当前主人允许的特定来源时指定，不为失败绕过权限。',
+  '- engine 默认 auto；宿主统一按主人选择的来源顺序及健康状态检索，可能限流。模型的来源提示不覆盖主人配置。',
   '- 同时有综合订阅和明确专题时，优先检查官方专题新闻列表页（kind=web）与相关订阅，避免仅凭综合首页推断。',
   '- checks 可选（0..2）：当能从指令/领域常识给出可信的官方 RSS/Atom/API/站点地址时提出以发现/订阅新来源；只能给出公开 http(s) 地址，禁止本机/内网地址、禁止登录或付费接口、不要编造不存在的路径；无法确定就不要写。',
   '- controls 可选（0..2）：只针对 activeSources 中已有的来源，依据其质量/状态提出 pause/resume/retire；不要仅因本轮主题与来源主题不同就 pause/retire 来源（专题来源可留待后续轮次）；没有持续失败或明确低质量依据不要写。',
@@ -356,12 +356,12 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
   async function searchWithProvider(query, signal, enginePref,stillPublic=()=>true) {
     const budget=webCtx?.get?.('zyResearchBudget'),policy=webCtx?.get?.('zyOwnerPolicy');
     try{
-      const result=await routedPublicSearch({budget,policy,query,signal,requestId:searchBudgetName,provider:providerPreference(enginePref),
+      const result=await routedPublicSearch({budget,policy,query,signal,requestId:searchBudgetName,
         allow:()=>!signal.aborted&&!policy?.blocked?.('search')&&stillPublic()});
-      return {ok:result.ok,provider:result.provider??providerPreference(enginePref),kind:result.kind,
+      return {ok:result.ok,provider:result.provider??'auto',kind:result.kind,
         sources:result.sources,attempts:result.attempts,quality:result.quality??null,...(result.reason?{error:result.reason}:{})};
     }catch(error){
-      return {ok:false,provider:providerPreference(enginePref),kind:signal.aborted?'cancelled':'unavailable',sources:[],error:'public-search-unavailable'};
+      return {ok:false,provider:'auto',kind:signal.aborted?'cancelled':'unavailable',sources:[],error:'public-search-unavailable'};
     }
   }
 
@@ -486,8 +486,6 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
     const readCap = Math.max(1,Math.min(MAX_SOURCES_FOR_MODEL,researchBudget.maxReads ?? MAX_READS));
     const maxModelCalls = Number.isInteger(budgetUnits) ? Math.min(3, budgetUnits) : 3;
     const searchesDone = new Set();
-    let lastSearchAt = 0;
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
     try {
       if (!selection) {
@@ -637,13 +635,9 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
             trace.push({ step: stepLabel, query: '[blocked]', blocked: true, reason: leak, ok: false, count: 0, ms: 0 });
             continue;
           }
-          // Respect the host search rate limit (min gap 1.2s): pace sequential queries and
-          // retry once if the host budget still reports a rate/min-gap denial.
-          const wait = lastSearchAt > 0 ? 1400 - (Date.now() - lastSearchAt) : 0;
-          if (wait > 0) await sleep(wait);
+          // Local pacing and every fallback admission are shared with Chat/Work.
           const startedAt = Date.now();
           const result = await searchWithProvider(item.q, signal, item.engine,()=>!queryViolation(item.q));
-          lastSearchAt = Date.now();
           const top = result.sources.slice(0, 4);
           for (const src of result.sources) {
             indexed.add(src.url);

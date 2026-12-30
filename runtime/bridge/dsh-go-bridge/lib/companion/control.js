@@ -748,7 +748,11 @@ export function createControl(getRoutes, controlOptions = {}) {
           origin.sample=snapshot.sampledAt;
           return JSON.stringify(snapshot);
         }
-        if (args.action === 'read') return oncePublic(origin,'read',args.url,()=>readPublic(web, args.url, exec.signal,14000,origin.focus || origin.text.slice(0,160)));
+        if (args.action === 'read') {
+          const admittedOrigin=turns.get(exec.agent?.session)?.id??null;
+          const live=()=>enabled('read')&&!exec.signal.aborted&&(turns.get(exec.agent?.session)?.id??null)===admittedOrigin;
+          return oncePublic(origin,'read',args.url,()=>readPublic(web,args.url,exec.signal,14000,origin.focus||origin.text.slice(0,160),undefined,{live}));
+        }
         if (args.action === 'search') {
           const admittedOrigin=turns.get(exec.agent?.session)?.id??null;
           const allow=()=>enabled('search')&&!exec.signal.aborted&&(turns.get(exec.agent?.session)?.id??null)===admittedOrigin;

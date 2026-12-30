@@ -77,7 +77,7 @@ export async function chatSearch(web,budget,query,origin,exec,scopeText,options=
   const text=origin.hot??origin.text;
   const general=origin.hot?.includes('全网');
   const signal=AbortSignal.any([exec.signal,AbortSignal.timeout(12000)]);
-  const read=async (url,max)=>JSON.parse(await readPublic(web,url,signal,max));
+  const read=async (url,max)=>JSON.parse(await readPublic(web,url,signal,max,undefined,undefined,{live:options.allowRead}));
   if (!general && /热榜|热搜|热度榜|排行榜|热门榜|排名|榜单|抖音热点|头条热点/.test(text)) {
     const platforms=Object.keys(boards).filter(name=>text.includes(name));
     result.boards=await Promise.all(platforms.map(name=>boardEvidence(name,text,read)));

@@ -2,9 +2,8 @@ import {pinnedHttp} from "./pinned-http.js";
 import {focusedText} from './search-relevance.js';
 import {routedPublicSearch} from './search-router.js';
 import {safePublicValue,containsPrivateReference} from './public-web-policy.js';
-// DSH's native http fetch provider pins resolved public IPs and refuses cross-origin
-// redirects. For weather we further pin exact hostnames; for general web reading we
-// also pre-check URL scheme/port/hostname and never follow cross-origin redirects.
+// The common per-call adapter pins resolved public IPs while retaining the
+// native DSH HTTP provider's cross-origin redirect and response limits.
 const publicHosts = new Set(['api.open-meteo.com','geocoding-api.open-meteo.com']);
 // DSH selects the profile default without arguments. Prefer its registered
 // HTTP adapter without changing the profile or invoking a metered provider.
@@ -133,14 +132,16 @@ export async function readPublic(web, rawUrl, signal, maxChars=14000, focus, ext
   }
   if(!validPublicReadDestination(u.href))return jsonResult({ok:false,kind:'blocked_target',message:'公开地址或查询参数包含受限目标或敏感信息。'});
   u.hash='';
+  if(readOptions.live?.()===false)return jsonResult({ok:false,kind:'unauthorized',message:'主人已撤回本轮读取权限，未继续联网。'});
   let provider;
-  try { provider = strictPublicHttp(web,href=>validPublicReadDestination(href)&&(!readOptions.allow||readOptions.allow(href)),{allowQuery:readOptions.allowQuery!==false,allowTruncated:readOptions.allowTruncated!==false,feedDocument:readOptions.feedDocument===true}); } catch {
+  try { provider = strictPublicHttp(web,href=>readOptions.live?.()!==false&&validPublicReadDestination(href)&&(!readOptions.allow||readOptions.allow(href)),{allowQuery:readOptions.allowQuery!==false,allowTruncated:readOptions.allowTruncated!==false,feedDocument:readOptions.feedDocument===true}); } catch {
     return jsonResult({ok:false, kind:'unavailable', message:'未配置获准的 HTTP 抓取通道，未访问网站。'});
   }
   let r;
   try {
     r = await provider.fetch({url:u.href}, AbortSignal.any([signal, AbortSignal.timeout(15000)]));
   } catch (e) {
+    if(readOptions.live?.()===false)return jsonResult({ok:false,kind:'unauthorized',message:'主人已撤回本轮读取权限，不再返回正文。'});
     const code = e?.code || '';
     const msg = String(e?.message || '');
     if (code === 'WEB_BLOCKED_URL' || code === 'WEB_INVALID_URL') {
@@ -160,6 +161,7 @@ export async function readPublic(web, rawUrl, signal, maxChars=14000, focus, ext
     }
     return jsonResult({ok:false, kind:'fetch_failed', message:'网页暂时无法访问或连接失败，未获取正文（不代表主人额度耗尽）。'});
   }
+  if(readOptions.live?.()===false)return jsonResult({ok:false,kind:'unauthorized',message:'主人已撤回本轮读取权限，不再返回正文。'});
   if (r.statusCode === 401 || r.statusCode === 403) {
     return jsonResult({ok:false, kind:'access_restricted', status:r.statusCode, message:`目标网站拒绝公开抓取或要求登录（HTTP ${r.statusCode}）。已遵守访问限制未尝试绕过，可结合公开搜索摘要回答并如实说明该站正文不可直接读取。`});
   }
