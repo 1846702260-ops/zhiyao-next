@@ -19233,7 +19233,8 @@ class L10nEn extends L10n {
   String get museConfirm => 'Send only this message to the Work session below using its existing tool permissions.';
 
   @override
-  String get museHint => 'Chat has no tools. Work-like messages are confirmed before they are sent to Work.';
+  String get museHint =>
+      'ZhiYao uses authorized tools and delegates complex tasks to Work in the background. Confirmations explain the actual action; results follow verified receipts.';
 
   @override
   String get museOffline => 'Connect to DSH and select a Work session first.';

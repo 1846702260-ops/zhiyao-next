@@ -39,10 +39,8 @@ import 'usage_upgrade_notice.dart';
 /// Where a launch should start, given what is installed and configured.
 ///
 /// - Truly fresh install (nothing installed, not declined, no resumed setup,
-///   and welcome unseen) → welcome, followed by the official-channels notice.
-/// - Official-channels notice unseen (fresh install after welcome, or an
-///   existing install launching after upgrading to this release), unless an
-///   unpack is already underway → official channels notice.
+///   and welcome unseen) → welcome, followed by ordinary runtime setup.
+/// - Project attribution, licences and fork information live in Settings → About.
 /// - First run on this phone, set up while the runtime unpacked
 ///   ([OnboardingPrefs.setupStep]) and not over yet → back to that page; the
 ///   connection page only while nothing is connected, the waiting page only
@@ -73,9 +71,6 @@ OnboardingStep? initialOnboardingStep({
   final freshWelcome =
       needsRuntime && !prefs.localDeclined && prefs.setupStep == null && runtimeStepAsks(status) && !prefs.welcomeSeen;
   if (freshWelcome) return OnboardingStep.welcome;
-  if (!prefs.officialChannelsSeen && status.phase != RuntimePhase.installing) {
-    return OnboardingStep.officialChannels;
-  }
   // Only a first install (nothing older to upgrade) that was not given up for
   // a remote host.
   if (prefs.setupStep case final resume?
@@ -173,26 +168,6 @@ class _RootGateState extends ConsumerState<RootGate> {
       _setupUsage = null;
     }
     setState(() => _step = step);
-  }
-
-  void _afterOfficialChannels() {
-    unawaited(_prefs.markOfficialChannelsSeen());
-    final settings = ref.read(settingsProvider);
-    final status = ref.read(localRuntimeProvider).status;
-    final prefs = ref.read(onboardingPrefsProvider).copyWith(officialChannelsSeen: true);
-    _chooseRuntime = runtimeStepAsks(status);
-    final next = initialOnboardingStep(
-      status: status,
-      hasApiKey: settings.hasApiKey,
-      hasCustomProvider: settings.customProviderIds.isNotEmpty,
-      prefs: prefs,
-    );
-    if (_chooseRuntime && next != null) ref.read(localFootprintProvider);
-    if (next == null) {
-      ref.read(launchNoticeShownProvider.notifier).set(true);
-    }
-    _goTo(next);
-    if (prefs.setupStep != null) _resumeBeside(prefs.setupStep, status);
   }
 
   void _afterRuntime() {
@@ -470,9 +445,7 @@ class _RootGateState extends ConsumerState<RootGate> {
         _chooseRuntime = runtimeStepAsks(runtimeStatus!);
         // The choice shows what installing costs: read it before it opens.
         if (_chooseRuntime && _step != null) ref.read(localFootprintProvider);
-        if (_step != OnboardingStep.officialChannels) {
-          _resumeBeside(onboardingPrefs!.setupStep, runtimeStatus);
-        }
+        _resumeBeside(onboardingPrefs!.setupStep, runtimeStatus);
       }
       // A computer's first run is the desktop frame's own, inside its window (desktop_frame.dart).
       if (_step case final step?) {
@@ -490,10 +463,8 @@ class _RootGateState extends ConsumerState<RootGate> {
           onWelcomeDone: () {
             unawaited(ref.read(onboardingPrefsProvider.notifier).markWelcomeSeen());
             _chooseRuntime = runtimeStepAsks(ref.read(localRuntimeProvider).status);
-            final seen = ref.read(onboardingPrefsProvider).officialChannelsSeen;
-            _goTo(seen ? OnboardingStep.runtime : OnboardingStep.officialChannels);
+            _goTo(OnboardingStep.runtime);
           },
-          onOfficialChannelsDone: _afterOfficialChannels,
           onRuntimeDone: _afterRuntime,
           onKeyDone: _afterKey,
         );

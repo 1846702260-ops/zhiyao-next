@@ -12,6 +12,7 @@ import '../theme/theme.dart';
 import 'growth_chat.dart';
 import 'growth_skeleton.dart';
 import 'feed_settings.dart';
+import 'growth_budget_preflight.dart';
 import 'zy_growth_widgets.dart';
 
 String _t(BuildContext context, String zh, String en) =>
@@ -72,6 +73,17 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
   }
 
   void _showResult(ZyIdeaGenerateResult result) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final denial = GrowthBudgetPreflight.fromJson(result.budgetPreflight)?.denialLabel(zh);
+    if (denial != null) {
+      showZySnack(context, denial);
+      return;
+    }
+    if (result.result == 'failed' || result.result == 'rejected-budget') {
+      showZySnack(context, zh ? '点子发现未完成 · ${result.reason ?? '原因待核实'}'
+          : 'Discovery did not complete · ${result.reason ?? 'Reason unverified'}');
+      return;
+    }
     final count = result.ideas.length;
     final zeroReason = zyZeroOutputMessage(context,result.zeroOutputReason);
     if (zeroReason != null && result.produced == 0 && result.updated == 0) {
@@ -122,7 +134,9 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
   void _showIdeaError(ZyLifeException error) {
     if (!mounted) return;
     if (error.code == 'zy/declined') return;
-    final message = switch (error.code) {
+    final denial = GrowthBudgetPreflight.fromJson(error.details?['budgetPreflight'])
+        ?.denialLabel(Localizations.localeOf(context).languageCode == 'zh');
+    final message = denial ?? (switch (error.code) {
       'zy/model-not-configured' => _t(context, '请先在动态设置中配置独立后台模型', 'Configure the independent background model first'),
       'zy/model-unavailable' => _t(context, '后台模型不可用，请检查配置', 'Background model unavailable'),
       'zy/model-budget-exhausted' => _t(context, '今日批准额度不足，至少需要 1 次调用', 'No approved model quota left (needs 1 call)'),
@@ -130,7 +144,7 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
       'zy/not-received' => _t(context, '宿主未收到上次请求，请再次点击重试', 'Host did not receive the last request; tap again to retry'),
       'zy/running' => _t(context, '上次发现仍在运行，请稍后查看', 'Previous discovery is still running'),
       _ => error.message,
-    };
+    });
     showZySnack(context, message);
   }
 

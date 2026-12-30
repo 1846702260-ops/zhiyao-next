@@ -35,6 +35,7 @@ import '../chat/chat_screen.dart';
 import '../companion/companion_home_page.dart' show CompanionDrawerAction;
 import '../companion/muse_chat.dart';
 import '../companion/muse_models.dart';
+import '../companion/muse_runtime_capabilities.dart';
 import '../home/feed_page.dart';
 import '../home/goals_page.dart';
 import '../home/ideas_page.dart';
@@ -909,6 +910,7 @@ class _CompanionDrawer extends ConsumerWidget {
                 subtitle: Text(l.museHint),
               ),
               const MuseModelTile(),
+              const MuseRuntimeCapabilitiesTile(),
               ListTile(
                 key: const ValueKey('muse-upcoming'),
                 leading: const Icon(Icons.schedule_outlined),

@@ -65,6 +65,7 @@ import 'muse_message_presentation.dart';
 import 'muse_chat_session.dart';
 import 'muse_main_chat_api.dart';
 import 'muse_model_route.dart';
+import 'muse_owner_intent.dart';
 import 'muse_intent.dart';
 
 /// Snapshot of an explicit follow-up send entered while the previous send was
@@ -438,6 +439,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   Timer? _controlPoll;
   final _controlSeen = <String>{};
   final _controlTasks = <String, MuseTask>{};
+  final _ownerIntentIndex = MuseOwnerIntentIndex();
   String get storageKey => 'muse.work.v1.${widget.scope}';
   String get chatStorageKey => 'muse.chat.session.v1.${widget.hostKey}';
   String get pendingKey => 'muse.work.pending.v1.${widget.hostKey}';
@@ -1780,6 +1782,27 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       if (mounted) setState(() => error = '发送结果未确认，请先查看原对话');
     }
 
+    // This is a verified pre-send failure, not an uncertain delivery.
+    // Restore an emptied composer (or retain a separate draft if the owner
+    // has already typed something new). No model request was emitted.
+    void modelUnverified() {
+      if (mounted && valid()) {
+        if (input.text.trim().isEmpty) {
+          input.text = raw;
+          input.selection = TextSelection.collapsed(offset: input.text.length);
+          setState(() => _drafts = attachments);
+        } else if (input.text.trim() != raw || (attachments.isNotEmpty && !identical(_drafts, attachments))) {
+          _saveUnconfirmed(original);
+        }
+        final zh = Localizations.localeOf(context).languageCode == 'zh';
+        setState(() => error = zh
+            ? '聊天模型路线未核实，本消息尚未发送。请检查所选模型或重连后再试。'
+            : 'Chat model route unverified. Message not sent; check the selection or reconnect.');
+      } else {
+        _saveUnconfirmed(original);
+      }
+    }
+
     if (!query && attachments.isNotEmpty) {
       if (_picking && snapshot == null) return;
       if (snapshot == null) {
@@ -1793,6 +1816,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       });
       try {
         await _sendToChat(raw, connection, host, attachments: attachments, snapshot: snapshot);
+      } on MuseModelUnverified {
+        modelUnverified();
       } on Object {
         uncertain();
       } finally {
@@ -1826,6 +1851,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         // prompt; E must not open a Work dialog or POST muse/tasks itself.
         await _sendToChat(raw, connection, host, snapshot: snapshot);
         if (valid()) unawaited(_refreshControlTasks(connection));
+      } on MuseModelUnverified {
+        modelUnverified();
       } on Object {
         uncertain();
       } finally {
@@ -2057,6 +2084,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       }
 
       await _sendToChat(raw, connection, host, snapshot: snapshot);
+    } on MuseModelUnverified {
+      modelUnverified();
     } on Object {
       if (snapshot != null || _pendingSends.isNotEmpty) {
         uncertain();
@@ -2142,10 +2171,36 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         }
         if (!currentChat()) throw StateError('retired Chat');
       }
-      final route = explicit ?? catalog?.defaultSelection;
+      // Follow the currently selected Work model by reading its projection;
+      // this is exactly the same resolver used by the model pill and drawer.
+      // A host/Work selection change cannot reuse an older reconciliation.
+      ModelSelection? work;
+      if (explicit == null && widget.session != null && catalog != null) {
+        try {
+          work = (await client.projections(widget.session!))?.nextModel;
+        } on Object {
+          // The Work route could not be sampled. Do not claim it is selected.
+          catalog = null;
+        }
+        if (!currentChat()) throw StateError('retired Chat');
+        ref.invalidate(museWorkModelProvider(widget.session!));
+      }
+      final route = explicit ?? museModelDefault(catalog, work);
+      // With no independent model choice and no selected Work session,
+      // transient catalogue loss must not disable an otherwise-live native
+      // Chat. Keep its own existing route unchanged and report it unverified
+      // until the actual request header arrives. A chosen/followed Work route
+      // must never silently be replaced by another provider.
+      if (_control && route == null && widget.session != null) {
+        throw const MuseModelUnverified();
+      }
       final identity = route == null ? null : jsonEncode([explicit != null, route.toJson()]);
+      final projectedChat = ref.read(chatProvider(sessionId));
       final modelVerified =
           identity != null &&
+          projectedChat.controlReady && !projectedChat.loading &&
+          projectedChat.connection == DshConnectionState.connected &&
+          sameMuseModel(projectedChat.model, route) &&
           generation != null &&
           identical(_verifiedModelGeneration, generation) &&
           _verifiedModelSession == sessionId &&
@@ -2156,9 +2211,17 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
           sessionId,
           explicit,
           catalog: catalog,
+          work: work,
           currentChat: currentChat,
         );
         if (!currentChat()) throw StateError('retired Chat');
+        // An older host with neither the Chat route setter nor a usable
+        // projection may still use its own default. That is not verification.
+        // Never send on an unconfirmed explicit or followed Work model, or on
+        // the modern owner-bound Chat path.
+        if (!modelChecked && (_control || explicit != null || sameMuseModel(route, work))) {
+          throw const MuseModelUnverified();
+        }
         if (modelChecked) {
           _verifiedModelGeneration = generation;
           _verifiedModelSession = sessionId;
@@ -2368,6 +2431,28 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts, times, timeGroups, streamingRows, events);
     if (chatState == null) times.addAll(List<DateTime?>.filled(display.length, null));
     final connection = ref.watch(activeConnectionProvider).asData?.value;
+    // A bounded transcript alone cannot prove there are no pending proposals.
+    // Hydrate the same owner/host canonical snapshot, then fold actual native
+    // intent events and Work status without locking the composer.
+    final intentSurface = _control && !_previewMain && _chatSessionId != null && chatState != null;
+    final readSnapshot = intentSurface
+        ? ref.watch(museOwnerIntentSnapshotProvider(_chatSessionId!)).asData?.value
+        : null;
+    final pointer = _mainPointer;
+    final snapshot = pointer == null || readSnapshot?.scopeId == pointer.scopeId &&
+        readSnapshot?.mainRevision == pointer.revision ? readSnapshot : null;
+    final nativeIntents = intentSurface
+        ? _ownerIntentIndex.update((widget.hostKey,_chatSessionId), events, snapshot)
+        : const <MuseOwnerIntent>[];
+    final workActivity = intentSurface ? _controlTasks.values.where((task) =>
+        task.chatSessionId == _chatSessionId).toList(growable: false) : const <MuseTask>[];
+    final intentPill = MuseNativeActivityPill(
+      intents: nativeIntents,
+      tasks: workActivity,
+      current: connection != null && current(connection) && chatState?.controlReady == true &&
+          chatState?.connection == DshConnectionState.connected,
+      onWork: (id) => openMuseWork(ref,id),
+    );
     final nativeActivity = chatState != null
         ? museReplyActivity(chatState,
             stopped: _stoppedActivity == (_chatSessionId, chatState.runningTurn?.startSeq),
@@ -2937,11 +3022,14 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                   limits.maxHeight >= 86 * scale;
                               final showLive = liveHint != null && !mainRecovering && !linkRecovering &&
                                   (!hasConnectionHint || together);
+                              final showNativeIntent = intentPill.hasActivity && !mainRecovering &&
+                                  !linkRecovering && (!hasConnectionHint || together) &&
+                                  (!showLive || together);
                               return Align(
                                 alignment: Alignment.bottomCenter,
                                 child: ClipRect(
                                   child: PetAvoid(
-                                    active: hasConnectionHint || showLive,
+                                    active: hasConnectionHint || showLive || showNativeIntent,
                                     child: Wrap(
                                       key: const ValueKey('muse-composer-status'),
                                       alignment: WrapAlignment.center,
@@ -2951,6 +3039,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                       children: [
                                         if (hasConnectionHint) statusHint,
                                         if (showLive) MuseLiveHintPill(hint: liveHint),
+                                        if (showNativeIntent) intentPill,
                                       ],
                                     ),
                                   ),

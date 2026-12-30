@@ -1,3 +1,4 @@
+import 'growth_budget_preflight.dart';
 import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
@@ -597,6 +598,9 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              GrowthBudgetPreflightCard(
+                projection: active && !modelChanged ? (status?['budgetPreflight']) : null),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 8,
@@ -643,10 +647,15 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
     if (status?['available'] != true) return '后台模型不可用';
     if (status?['automationAuthorized'] == false) return '后台授权未生效';
     if (status?['automationAuthorized'] != true) return '授权状态待核实';
-    if (remainingUnits(d) < 2) return '探索额度不足（每轮至少 2 次）';
-    final grant = status?['authorizationGrant'] as Map?;
-    final limit = grant?['maxCallsPerDay'], used = grant?['callsToday'];
-    if (limit is num && used is num && limit - used < 2) return '当前档位授权剩余不足 2 次';
+    final preflight = status?['budgetPreflight'];
+    final twoStage = GrowthBudgetPreflight.fromJson(preflight is Map ? preflight['feedTwoStage'] : null);
+    if (twoStage != null && !twoStage.ok) return twoStage.reason(true);
+    if (twoStage == null) {
+      if (remainingUnits(d) < 2) return '旧版宿主探索额度不足（至少 2 次）';
+      final grant = status?['authorizationGrant'] as Map?;
+      final limit = grant?['maxCallsPerDay'], used = grant?['callsToday'];
+      if (limit is num && used is num && limit - used < 2) return '当前档位授权剩余不足 2 次';
+    }
     final flags = d['approvals'] as Map?;
     final cost = status?['costClass'];
     if (cost != 'free' && (flags?['unattendedRun'] != true || flags?['paidModel'] != true)) return '尚未允许无人值守计量调用';
@@ -776,6 +785,9 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
   }
 
   String _runResult(Map last) {
+    final usage = last['usage'];
+    final preflight = GrowthBudgetPreflight.fromJson(usage is Map ? usage['budgetPreflight'] : last['budgetPreflight']);
+    if (preflight?.denialLabel(true) case final denial?) return '未执行 · $denial';
     final raw = last['reason']?.toString();
     final reason = switch (raw) {
       'growth-model-purpose-not-authorized' => '后台模型授权未生效',

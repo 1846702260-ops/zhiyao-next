@@ -15,6 +15,7 @@ import '../community/community_widgets.dart' show communityDate, openCommunityLi
 import '../theme/theme.dart';
 import 'growth_skeleton.dart';
 import 'feed_settings.dart';
+import 'growth_budget_preflight.dart';
 import 'zy_growth_widgets.dart';
 
 /// 动态：大标题 + 探索指令 + 手动触发探索 + 开放式列表（细分割线）。
@@ -143,7 +144,11 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     } on ZyLifeException catch (error) {
       if (!mounted) return;
       final l = context.l10n;
-      if (error.code == 'zy/conflict' && (error.details?['status'] != null || error.message.contains('正在运行'))) {
+      final preflight = GrowthBudgetPreflight.fromJson(error.details?['budgetPreflight']);
+      final denial = preflight?.denialLabel(Localizations.localeOf(context).languageCode == 'zh');
+      if (denial != null) {
+        showZySnack(context, denial);
+      } else if (error.code == 'zy/conflict' && (error.details?['status'] != null || error.message.contains('正在运行'))) {
         showZySnack(context, l.zyFeedExploreBusy);
       } else if ([
         'zy/model-not-configured',
@@ -155,7 +160,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
           'zy/model-not-configured' => '请先设置独立后台模型',
           'zy/model-unavailable' => '后台模型不可用，请检查配置',
           'zy/model-purpose-not-authorized' => '后台用途授权未生效，请核对模型、档位及剩余次数',
-          _ => '今日探索额度不足，每轮至少需要 2 次调用',
+          _ => '今日探索额度不足，实际所需次数请查看模型调用预检',
         };
         ScaffoldMessenger.of(context)
           ..removeCurrentSnackBar()

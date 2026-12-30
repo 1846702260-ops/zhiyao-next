@@ -118,6 +118,19 @@ void main() {
     expect(skipped.ideas, isEmpty);
   });
 
+  test('idea refusal preserves actual native preflight facts and is not an empty success', () {
+    final run = ZyIdeaGenerateResult.tryParse({'v':1,'run':{
+      'id':'synthetic-run','result':'rejected-budget','reason':'model-budget-exhausted',
+      'usage':{'budgetPreflight':{'ok':false,'purpose':'growth','requiredCalls':1,
+        'remainingCalls':0,'reservedCalls':1,'code':'daily-limit',
+        'resetAt':'2027-01-01T00:00:00Z','resetTimezone':'UTC'}},
+    },'ideas':[]})!;
+    expect(run.result,'rejected-budget');
+    expect(run.budgetPreflight?['requiredCalls'],1);
+    expect(run.budgetPreflight?['remainingCalls'],0);
+    expect(run.budgetPreflight?['code'],'daily-limit');
+  });
+
   group('Ideas persistent intent / explicit approval', () {
     Future<FakeZyHost> boot() => FakeZyHost.start(ideas: [
           {

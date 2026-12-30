@@ -13,6 +13,7 @@ import 'package:dsh_app/ui/companion/companion_home_page.dart' show CompanionDra
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/companion/muse_chat_session.dart';
 import 'package:dsh_app/ui/companion/muse_model_route.dart';
+import 'package:dsh_app/ui/companion/muse_models.dart' show saveMuseModelPreference;
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -41,6 +42,7 @@ class _ChangingHost extends _FlakyHost {
   _Generation get mux => _generation;
 
   int catalogs = 0;
+  bool wrongModelAck = false;
   ModelSelection fallback = _ModelHost.fallback;
   final pins = <String>[];
   @override
@@ -69,6 +71,7 @@ class _ChangingHost extends _FlakyHost {
     String? reasoningEffort,
   }) async {
     pins.add('$sessionId/$model');
+    if (wrongModelAck) return _ModelHost.fallback;
     final selection = ModelSelection(provider: provider, model: model, reasoningEffort: reasoningEffort);
     route(selection);
     return selection;
@@ -112,6 +115,13 @@ class _FlakyHost extends DshClient {
 class _HostRoute extends HostModelRoute {
   @override
   ({int status, String contentType, Stream<List<int>> body}) answerUri(String method, Uri uri, MemoryRow? body) {
+    // This is the legacy native Chat fixture: the bridge does not advertise
+    // a permanent main Chat pointer. Return an actual legacy route-missing
+    // response, not the auxiliary model capability for an unrelated endpoint.
+    if (uri.path == '/dsh-go/v1/capabilities' || uri.path == '/dsh-go/v1/zy/main-chat') {
+      return (status: 404, contentType: 'application/json',
+        body: Stream.value(utf8.encode(jsonEncode({'error': {'code': 'route-not-found'}}))));
+    }
     if (uri.path == '/dsh-go/v1/chat/model') {
       return (status: 404, contentType: 'application/json', body: Stream.value(utf8.encode('{}')));
     }
@@ -343,10 +353,57 @@ void main() {
     expect(await reconcileMuseChatModel(host, 'chat-1', _ModelHost.explicit, selectModel: host.select), isTrue);
     expect(host.selected.single, _ModelHost.explicit);
 
+    // The displayed default follows a valid live Work selection even when
+    // the host default and previous Chat selection are different.
+    const work = ModelSelection(provider: 'custom-q4', model: 'Qwen4-local', reasoningEffort: 'high');
+    final catalog = ModelCatalog.fromJson({
+      'default': _ModelHost.fallback.toJson(),
+      'routableProviders': ['custom-q4','deepseek-official'],
+      'groups': [
+        {'id':'custom-q4', 'models':[{'id':'Qwen4-local','name':'Q4','reasoning':{'efforts':[{'id':'high'}]}}]},
+        {'id':'deepseek-official','models':[{'id':'deepseek-v4-pro','name':'DeepSeek'}]},
+      ],
+      'failures':[],
+    });
+    host.selected.clear();
+    expect(await reconcileMuseChatModel(host, 'chat-1', null, catalog: catalog,
+      work: work, selectModel: host.select), isTrue);
+    expect(host.selected.single, same(work));
+    expect(host.nextModel!.reasoningEffort, 'high');
+
     // Metadata unavailable: report unverified without throwing, so the caller
     // does not cache the route and retries on a later send.
     host.failMetadata = true;
     expect(await reconcileMuseChatModel(host, 'chat-1', null, selectModel: host.select), isFalse);
+    await host.close();
+  });
+
+  testWidgets('explicit rejected model ack retains draft and never sends on another route', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({_chatKey:'persisted-chat'});
+    await saveMuseModelPreference(_hostKey, _ModelHost.explicit);
+    final host = _ChangingHost()..wrongModelAck=true;
+    final sender = FakeChatController('persisted-chat',
+        const ChatState(loading:false, connection:DshConnectionState.connected));
+    await tester.pumpWidget(testApp(
+      Scaffold(body:MuseChat(onOpenLeft:(){},onOpenRight:(){},
+        drawerAction:ValueNotifier((CompanionDrawerAction.newChat,0)))),
+      overrides:[
+        readListLiveConnectionProvider.overrideWithValue(null),
+        settingsProvider.overrideWith(()=>TestSettings(const AppSettings(loaded:true))),
+        activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client:host,isLocal:true))),
+        currentSessionProvider.overrideWith(()=>FixedSession('project-A')),
+        chatProvider.overrideWith2((id)=>sender),
+      ],
+    ));
+    await pumpFrames(tester,20);
+    await tester.enterText(find.byType(TextField),'保留待发原文');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await pumpFrames(tester,20);
+    expect(host.pins,['persisted-chat/${_ModelHost.explicit.model}']);
+    expect(sender.sent,isEmpty);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text,'保留待发原文');
+    await tester.pumpWidget(const SizedBox.shrink());
     await host.close();
   });
 

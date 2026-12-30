@@ -33909,7 +33909,7 @@ abstract class L10n {
   /// No description provided for @museHint.
   ///
   /// In zh, this message translates to:
-  /// **'聊天不调用工具；看起来像交办的消息会先确认再交给 Work。'**
+  /// **'知遥可按你的意图自主使用已授权能力，复杂任务交给 Work 后台执行；需确认时会说明具体事项，结果以真实回执为准。'**
   String get museHint;
 
   /// No description provided for @museOffline.

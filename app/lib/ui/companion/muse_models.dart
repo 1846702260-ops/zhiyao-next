@@ -10,10 +10,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../companion/companion_state.dart';
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
+import '../../state/chat_state.dart';
+import '../../state/notify_state.dart' show nativeChatSurfaceProvider;
 import '../../state/hosts_state.dart';
 import '../../state/models_state.dart';
 import '../../state/sessions_state.dart';
 import '../chat/model_sheet.dart';
+import 'muse_model_route.dart';
+export 'muse_model_route.dart' show museModelDefault;
 
 // Explicit owner effort selection pins manual mode, rather than letting an
 // earlier auto switch silently override that choice. Preserve every other
@@ -87,11 +91,39 @@ final museModelPreferenceProvider = FutureProvider.family<ModelSelection?, Strin
   return selection;
 });
 
-final _museWorkModelProvider = FutureProvider.autoDispose.family<ModelSelection?, String>((ref, session) async {
+final museWorkModelProvider = FutureProvider.autoDispose.family<ModelSelection?, String>((ref, session) async {
   ref.watch(modelSelectionScopeProvider);
+  // The Work selector also invalidates this catalogue after a confirmed switch.
+  ref.watch(modelCatalogProvider);
   final connection = ref.watch(activeConnectionProvider).asData?.value;
   if (connection == null) return null;
   return (await connection.client.projections(session))?.nextModel;
+});
+
+
+enum MuseModelSource { explicit, work, host, unknown }
+typedef MuseEffectiveModel = ({ModelSelection? selection, MuseModelSource source});
+
+final museEffectiveModelProvider = Provider<MuseEffectiveModel>((ref) {
+  final host = museModelHostKey(ref.watch(activeHostProvider));
+  final preference = ref.watch(museModelPreferenceProvider(host));
+  if (preference.isLoading || preference.hasError) {
+    return (selection: null, source: MuseModelSource.unknown);
+  }
+  if (preference.value case final explicit?) {
+    return (selection: explicit, source: MuseModelSource.explicit);
+  }
+  final catalog = ref.watch(currentModelCatalogProvider);
+  final session = ref.watch(currentSessionProvider);
+  final workStatus = session == null ? null : ref.watch(museWorkModelProvider(session));
+  if (catalog == null || workStatus?.isLoading == true || workStatus?.hasError == true) {
+    return (selection: null, source: MuseModelSource.unknown);
+  }
+  final work = workStatus?.asData?.value;
+  final effective = museModelDefault(catalog, work);
+  return (selection: effective, source: effective == null
+      ? MuseModelSource.unknown
+      : sameMuseModel(effective, work) ? MuseModelSource.work : MuseModelSource.host);
 });
 
 Future<void> saveMuseModelPreference(String host, ModelSelection? selection) async {
@@ -101,17 +133,25 @@ Future<void> saveMuseModelPreference(String host, ModelSelection? selection) asy
   if (!ok) throw StateError('chat model preference not saved');
 }
 
-bool _available(ModelCatalog? catalog, ModelSelection? selection) =>
-    selection != null &&
-    catalog != null &&
-    catalog.routableProviders.contains(selection.provider) &&
-    isValidModelSelection(catalog, selection);
+/// Share the mounted canonical Chat's actual request evidence with the
+/// right drawer. No additional session or polling is created.
+class MuseRequestedModelController extends Notifier<MuseRequestedModel?> {
+  final _index = MuseRequestedModelIndex();
 
-ModelSelection? museModelDefault(ModelCatalog? catalog, ModelSelection? work) => _available(catalog, work)
-    ? work
-    : _available(catalog, catalog?.defaultSelection)
-    ? catalog!.defaultSelection
-    : null;
+  @override
+  MuseRequestedModel? build() {
+    final host = ref.watch(activeHostProvider);
+    final surface = ref.watch(nativeChatSurfaceProvider);
+    final id = surface?.sessionId;
+    if (surface == null || surface.host != host || id == null) return null;
+    ref.watch(chatProvider(id));
+    final events = ref.read(chatProvider(id).notifier).events;
+    return _index.update((host, id), events);
+  }
+}
+
+final museRequestedModelProvider =
+    NotifierProvider.autoDispose<MuseRequestedModelController, MuseRequestedModel?>(MuseRequestedModelController.new);
 
 /// Route selection does not send a prompt or save a Work/Host default. A clean
 /// companion binding can be retargeted once by the existing owner-only bridge.
@@ -129,7 +169,7 @@ Future<CompanionAuxiliaryCapability?> museChatCapability({
   final work = explicit == null && workSession != null ? (await client.projections(workSession))?.nextModel : null;
   if (!current()) return null;
   final selection = explicit ?? museModelDefault(catalog, work);
-  if (!_available(catalog, selection)) return null;
+  if (!museModelAvailable(catalog, selection)) return null;
   final desired = selection!;
   Future<CompanionAuxiliaryCapability?> inspect(ModelSelection target) async {
     if (!current()) return null;
@@ -175,7 +215,7 @@ Future<CompanionAuxiliaryCapability?> museChatCapability({
       !first.agentSupported &&
       explicit == null &&
       fallback != null &&
-      _available(catalog, fallback) &&
+      museModelAvailable(catalog, fallback) &&
       _modelKey(desired) != _modelKey(fallback)) {
     return inspect(fallback);
   }
@@ -235,29 +275,52 @@ class _MuseModelTileState extends ConsumerState<MuseModelTile> {
     final scope = ref.watch(modelSelectionScopeProvider);
     final preference = ref.watch(museModelPreferenceProvider(host));
     final catalog = ref.watch(currentModelCatalogProvider);
-    final session = ref.watch(currentSessionProvider);
-    final work = session == null ? null : ref.watch(_museWorkModelProvider(session)).asData?.value;
     final explicit = preference.value;
-    final effective = explicit ?? museModelDefault(catalog, work);
+    final route = ref.watch(museEffectiveModelProvider);
+    final effective = route.selection;
     final name = effective == null ? null : modelShortName(effective, catalog);
-    final effort = effective?.reasoningEffort;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final effortHint = effort == null ? '' : '\n' +
-      (effort == 'off' || effort == 'none' || effort == 'disabled'
-        ? (zh ? '已选择关闭请求，实际关闭由供应商协议决定' : 'Off requested; actual effect depends on provider')
-        : (zh ? '所选请求档：$effort（以实际模型请求为准）' : 'Selected request effort: $effort'));
+    final source = switch (route.source) {
+      MuseModelSource.explicit => zh ? '独立选择' : 'Independent',
+      MuseModelSource.work => zh ? '跟随 Work' : 'Follow Work',
+      MuseModelSource.host => zh ? '宿主默认' : 'Host default',
+      MuseModelSource.unknown => zh ? '待核实' : 'Not verified',
+    };
+    final effort = effective?.reasoningEffort;
+    final requestedEffort = effort ?? (zh ? '未指定' : 'Not specified');
+    final requested = name == null
+        ? source
+        : '$source · $name\n${zh ? '下次请求档' : 'Next requested effort'}：$requestedEffort';
+    final actual = ref.watch(museRequestedModelProvider);
+    final actualSelection = actual?.selection;
+    final actualLabel = actualSelection == null
+        ? (zh ? '最近实际请求：尚无证据' : 'Last actual request: no evidence')
+        : '${zh ? '最近实际请求' : 'Last actual request'}：'
+            '${modelShortName(actualSelection, catalog)} · '
+            '${actualSelection.reasoningEffort ?? (zh ? '档位未报告' : 'Effort not reported')}';
+    final theme = Theme.of(context);
     return ListTile(
       key: const ValueKey('muse-chat-model'),
       leading: const Icon(Icons.auto_awesome_outlined),
       title: Text(l.hermesChatModel),
-      subtitle: Text(
-        _failed || preference.hasError
-            ? l.commonSaveFailedRetry
-            : explicit != null
-            ? '${name!}$effortHint'
-            : name == null
-            ? l.commonDefault
-            : '${l.commonDefault} · $name$effortHint',
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_failed || preference.hasError ? l.commonSaveFailedRetry : requested,
+              key: const ValueKey('muse-requested-model')),
+          const SizedBox(height: 5),
+          Tooltip(
+            message: actualSelection == null ? (zh ? '尚无实际请求证据' : 'No actual request evidence')
+                : '${actualSelection.provider}/${actualSelection.model} · ${actual!.at.toLocal()}',
+            child: Text(actualLabel, key: const ValueKey('muse-actual-model'),
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ),
+          if (actualSelection?.reasoningEffort == 'off' || actualSelection?.reasoningEffort == 'none' ||
+              actualSelection?.reasoningEffort == 'disabled')
+            Text(zh ? '已请求关闭，供应商是否实际关闭未核实。' : 'Off requested; provider behavior is not verified.',
+                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        ],
       ),
       trailing: _saving || preference.isLoading
           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
@@ -331,14 +394,7 @@ class _MuseChatModelPillState extends ConsumerState<MuseChatModelPill> {
   Widget build(BuildContext context) {
     final host = museModelHostKey(ref.watch(activeHostProvider));
     final scope = ref.watch(modelSelectionScopeProvider);
-    final preference = ref.watch(museModelPreferenceProvider(host));
-    final catalog = ref.watch(currentModelCatalogProvider);
-    final session = ref.watch(currentSessionProvider);
-    final explicit = preference.value;
-    final work = explicit == null && session != null
-        ? ref.watch(_museWorkModelProvider(session)).asData?.value
-        : null;
-    final effective = explicit ?? museModelDefault(catalog, work);
+    final effective = ref.watch(museEffectiveModelProvider).selection;
     return ComposerModelPill(
       selection: effective,
       confirmSelection: true,

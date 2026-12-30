@@ -74,7 +74,11 @@ Future<ChatHarness> _pumpMuseChat(WidgetTester tester, _SwitchHost activeHost, {
     session: 's1',
     states: {'s1': const ChatState(loading: false, connection: DshConnectionState.connected)},
     catalog: _catalog,
-    extra: [activeHostProvider.overrideWith(() => activeHost), companionSessionsProvider.overrideWith(_Binding.new)],
+    extra: [activeHostProvider.overrideWith(() => activeHost), companionSessionsProvider.overrideWith(_Binding.new),
+      // The stand-alone UI harness does not implement remote projections.
+      // This fixture represents a successful lookup with no Work selection;
+      // a network error is separately an unverified (not Host default) state.
+      museWorkModelProvider('s1').overrideWith((ref) async => null)],
   );
   await tester.pumpWidget(
     testApp(

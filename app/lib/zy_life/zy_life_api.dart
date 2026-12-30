@@ -54,12 +54,89 @@ class ZyLifeException implements Exception {
 
 // ── Models ──────────────────────────────────────────────────────────────────
 
+enum ZyRuntimeState { available, notAuthorized, unavailable, unknown }
+
+class ZyRuntimeCapability {
+  const ZyRuntimeCapability(this.id,this.state,this.reason,this.selection);
+  static const ids = ['search','read','research','standard-work','browser-work','memory-search','space','growth'];
+  final String id;
+  final ZyRuntimeState state;
+  final String? reason;
+  final ModelSelection? selection;
+
+  static ZyRuntimeCapability? tryParse(Object? raw) {
+    if (raw is! Map || !ids.contains(raw['id']) || raw['scope'] != 'current-host') return null;
+    final state = switch ((raw['state'],raw['available'])) {
+      ('available',true) => ZyRuntimeState.available,
+      ('not-authorized',false) => ZyRuntimeState.notAuthorized,
+      ('unavailable',false) => ZyRuntimeState.unavailable,
+      _ => ZyRuntimeState.unknown,
+    };
+    final reason = raw['reason'];
+    return ZyRuntimeCapability(raw['id'] as String,state,
+      reason is String && RegExp(r'^[A-Za-z0-9_.:/-]{1,100}$').hasMatch(reason) ? reason : null,
+      ModelSelection.fromJson(raw['selection']));
+  }
+}
+
+class ZyRuntimeCapabilities {
+  const ZyRuntimeCapabilities(this.verifiedAt,this.items);
+  final DateTime verifiedAt;
+  final List<ZyRuntimeCapability> items;
+  static ZyRuntimeCapabilities? tryParse(Object? raw) {
+    if (raw is! Map || raw['v'] != 1 || raw['verifiedAt'] is! String || raw['items'] is! List) return null;
+    final at = DateTime.tryParse(raw['verifiedAt'] as String);
+    if (at == null) return null;
+    final rows = <ZyRuntimeCapability>[];
+    final seen = <String>{};
+    for (final item in raw['items'] as List) {
+      if (item is Map && !ZyRuntimeCapability.ids.contains(item['id'])) continue;
+      final value = ZyRuntimeCapability.tryParse(item);
+      if (value == null || !seen.add(value.id)) return null;
+      rows.add(value);
+    }
+    return ZyRuntimeCapabilities(at,List.unmodifiable(rows));
+  }
+}
+
+class ZyModelExecution {
+  const ZyModelExecution(this.state,this.selection);
+  final String state;
+  final ModelSelection? selection;
+  static ZyModelExecution? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    final selection = ModelSelection.fromJson(raw['selection']);
+    if (raw['state'] == 'selected' && raw['source'] == 'native-agent' && selection != null) {
+      return ZyModelExecution('selected',selection);
+    }
+    if (raw['state'] == 'unavailable') return const ZyModelExecution('unavailable',null);
+    return const ZyModelExecution('unknown',null);
+  }
+}
+
+/// A turn-local tool guard, not a daily physical model-call grant.
+class ZyChatToolBudget {
+  const ZyChatToolBudget(this.limit,this.remaining);
+  final int? limit,remaining;
+  static ZyChatToolBudget? tryParse(Object? raw) {
+    if (raw is! Map || raw['scope'] != 'turn' || raw['unit'] != 'tool-call' || raw['reset'] != 'next-turn') return null;
+    int? count(Object? value) => value is int && value >= 0 ? value : null;
+    final limit = count(raw['limit']), remaining = count(raw['remaining']);
+    if (limit != null && remaining != null && remaining > limit) return null;
+    return ZyChatToolBudget(limit,remaining);
+  }
+}
+
 class ZyLifeCatalog {
-  const ZyLifeCatalog({required this.contract, required this.capabilities, required this.mediaSupported});
+  const ZyLifeCatalog({required this.contract, required this.capabilities, required this.mediaSupported,
+    this.runtimeCapabilities,this.modelExecution,this.chatToolBudget});
 
   final String contract;
   final Set<String> capabilities;
   final bool mediaSupported;
+  final ZyRuntimeCapabilities? runtimeCapabilities;
+  final ZyModelExecution? modelExecution;
+  final ZyChatToolBudget? chatToolBudget;
 
   bool supports(String capability) => capabilities.contains(capability);
 }
@@ -354,6 +431,7 @@ class ZyIdeaGenerateResult {
     required this.result,
     this.reason,
     this.zeroOutputReason,
+    this.budgetPreflight,
     this.skipped,
     required this.ideas,
     this.deduplicated = false,
@@ -368,6 +446,7 @@ class ZyIdeaGenerateResult {
   final String? reason;
   final String? zeroOutputReason;
   final String? skipped;
+  final Map<String,Object?>? budgetPreflight;
   final List<ZyIdea> ideas;
   final bool deduplicated;
   final int produced;
@@ -385,6 +464,7 @@ class ZyIdeaGenerateResult {
       result: _textOrNull(run['result']) ?? 'ok',
       reason: _textOrNull(run['reason']),
       zeroOutputReason: _textOrNull(run['zeroOutputReason']),
+      budgetPreflight: _map(_map(run['usage'])?['budgetPreflight']),
       skipped: _textOrNull(m['skipped']),
       ideas: [
         if (rawIdeas is List)
@@ -732,6 +812,9 @@ class ZyLifeApi {
       contract: contract!,
       capabilities: Set.unmodifiable(capabilities),
       mediaSupported: media?['supported'] == true,
+      runtimeCapabilities: ZyRuntimeCapabilities.tryParse(data['runtimeCapabilities']),
+      modelExecution: ZyModelExecution.tryParse(data['modelExecution']),
+      chatToolBudget: ZyChatToolBudget.tryParse(data['chatToolBudget']),
     );
   }
 
@@ -823,8 +906,10 @@ class ZyLifeApi {
   ZyExploreResult _parseExplore(Map<String, Object?> data) {
     final run = _map(data['run']);
     if (run?['status'] == 'running') throw const ZyLifeException('zy/running', '探索仍在运行');
-    if (run?['result'] == 'failed') {
-      throw ZyLifeException('zy/explore-failed', '上次探索失败，${run?['reason'] ?? '未完成'}', details: {'runId': run?['id']});
+    final budgetPreflight = _map(_map(run?['usage'])?['budgetPreflight']);
+    if (run?['result'] == 'failed' || run?['result'] == 'rejected-budget' || budgetPreflight?['ok'] == false) {
+      throw ZyLifeException('zy/explore-failed', '上次探索失败，${run?['reason'] ?? '未完成'}',
+          details: {'runId': run?['id'], if (budgetPreflight != null) 'budgetPreflight': budgetPreflight});
     }
     final rawItems = data['items'];
     return ZyExploreResult(
