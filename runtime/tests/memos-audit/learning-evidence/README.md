@@ -18,8 +18,12 @@ upstream or the previous nine-stage package when issuing this candidate.
   workspace, and immutable source episode/trace IDs. A received result body,
   assistant text, tool name, or HTTP success is not proof.
 - The currently implemented positive learning family is **file-delivery
-  mechanics**: successful native write with exact SHA, read after that write,
-  native present of the same file, and independent current readback/hash.
+  mechanics**: successful native write with exact SHA, read after that write
+  (native read, or exact committed current-scope read-only digest job with
+  producer success and matching digest), then native present of the same
+  file and independent current readback/hash. Arbitrary shell output,
+  successful exit without proof, mixed write commands, or a later read after
+  presentation are not a qualifying readback witness.
   Planned tasks must have final native verification accepted. This does not
   establish arbitrary semantic correctness of file content. Other evidence
   families are unknown rather than inferred success. Parent Chat review,

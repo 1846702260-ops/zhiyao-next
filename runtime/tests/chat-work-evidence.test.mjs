@@ -179,3 +179,34 @@ test('a later different file at the same native presented path is never attached
   assert.equal(matches.deliverables.length,1);
   assert.equal(matches.deliverables[0].sha256,digest('original\n'));
 });
+
+test('private learning witness recognizes actual native committed read-only digest but not arbitrary shell claims',async()=>{
+  const name='transfer.csv',path=row.cwd+'/'+name,content='x,y\n1,2\n',hash=digest(content);
+  const w=call(3,'write',{file_path:path,content});
+  const p=call(9,'present',{files:[{path}]},3);
+  const presented=ev(10,'deliverables/presented',{turn:1,callId:p.data.callId,files:[{path}]});
+  async function fold({command='cd "'+row.cwd+'" && wc -c transfer.csv && sha256sum transfer.csv && cat transfer.csv',
+      printed=hash,producer=true,trusted=true,changed=false,wrongOwner=false,afterPresent=false}={}){
+    const c=call(5,'bash',{command},2);
+    const common={jobId:'actual-bash-job',owner:wrongOwner?'other':row.work.sessionId,kind:'bash',label:command,
+      toolCall:{callId:c.data.callId,rootCallId:c.data.callId}};
+    const r=result(8,c,`8 ${name}\n${printed}  ${name}\n${content}`,false,native(c,'command','unknown',0));
+    r.data.meta.cwd=row.cwd;
+    const acts=[w,result(4,w,rendered(path,'Created file')),c,ev(6,'job/registered',common),
+      ev(7,'job/settled',{...common,status:'completed',cause:'producer',producerReported:producer,detail:'exit code: 0'}),
+      r,p,presented,result(11,p,'Delivered')];
+    const witnesses=[];
+    const evidence=await run(acts,{nativeBashTrusted:trusted,verifyFile:async()=>({exists:true,bytes:8,sha256:changed?digest('other'):hash}),onVerifiedArtifact:x=>witnesses.push(x)});
+    return {evidence,witnesses};
+  }
+  const ok=await fold();
+  assert.deepEqual(ok.witnesses,[{writeSeq:3,writeResultSeq:4,readResultSeq:8,presentSeq:10}]);
+  assert.equal(ok.evidence.facts.find(f=>f.tool==='bash').status,'unknown'); // exit 0 !== all checks pass
+  for(const negative of [{trusted:false},{printed:digest('incorrect')},{changed:true},{producer:false},{wrongOwner:true},
+    {command:'echo '+hash+'  transfer.csv'},{command:'sha256sum other.csv'},
+    {command:'sha256sum transfer.csv && rm transfer.csv'},
+    {command:'sha256sum transfer.csv; cat transfer.csv'},
+    {command:'cd /tmp && sha256sum transfer.csv'},
+    {command:'sha256sum transfer.csv && sha256sum transfer.csv'}])
+    assert.deepEqual((await fold(negative)).witnesses,[],JSON.stringify(negative));
+});

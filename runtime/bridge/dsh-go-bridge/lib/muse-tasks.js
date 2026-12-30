@@ -2392,7 +2392,14 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if(location.turn!==turn||!location.end||!window.integrity||window.earliest>location.anchorSeq||
         window.cursor<location.end.seq)return unknown('native-terminal-unverified');
     const verifiedArtifacts=[];
-    const evidence=await collectWorkEvidence({row,events:window.events,coverage:{covered:true},location,
+    let nativeBashTrusted=false;
+    try{
+      // Same installed native producer verification as ordinary Work review.
+      // Manual/native planned Work does not have a submission-time flag but
+      // still must match its ACTUAL current scoped native tool capability.
+      nativeBashTrusted=typeof nativeCommandCapability==='function'&&await nativeCommandCapability(actual,{historical:true})===true;
+    }catch{/* absent producer cannot certify digest readback */}
+    const evidence=await collectWorkEvidence({row,events:window.events,coverage:{covered:true},location,nativeBashTrusted,
       verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),onVerifiedArtifact:p=>verifiedArtifacts.push(p)});
     if(evidence.coverage!=='complete'||evidence.turn!==turn||evidence.endSeq!==location.end.seq)
       return unknown('native-evidence-incomplete');

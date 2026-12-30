@@ -4,6 +4,7 @@
 import {createHash} from 'node:crypto';
 import {isAbsolute,relative,resolve} from 'node:path';
 import {fileEvidence} from './control-plan.js';
+import {nativeDigestReadback} from './native-file-readback.js';
 import {calibrateDeliveredResult} from './result-calibration.js';
 import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
 import {preparationArtifactPath} from './proactive-preparation.js';
@@ -164,6 +165,13 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
         else if(m.result==='failed'||m.exitCode!==null&&m.exitCode!==0)fact.status='failed';
         else if(fact.status!=='failed'&&m.result==='succeeded')fact.status='returned';
         else if(fact.status!=='failed'&&m.result==='unknown'){fact.status='unknown';add('process-outcome-unverified');}
+        // A command is not a verified test result merely because it exits 0.
+        // For the private artifact witness, admit only a committed, exact
+        // read-only digest operation tied to an already written file.
+        const digest=nativeDigestReadback({row,call,result,range,committedRun:native,output:textOf(message)});
+        const f=digest&&files.get(digest.relativePath);
+        if(digest&&f?.lastWrite?.expectedHash===digest.sha256&&f.lastWrite.resultSeq<call.seq)
+          f.lastRead={fact,resultSeq:result.seq,callSeq:call.seq,kind:'native-digest-read'};
       }else{
         fact.exitCode=null;
         if(fact.status!=='failed')fact.status='unknown';
@@ -271,7 +279,7 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       // read-after-write and native presentation chain. Never add raw path or
       // extra SHA to the public/model receipt just to learn a procedure.
       const f=files.get(item.path),w=f?.lastWrite,r=f?.lastRead;
-      if(verified&&expected===m.sha256&&w?.fact?.readback?.status==='matches-write'&&r?.callSeq>w.resultSeq)
+      if(verified&&expected===m.sha256&&w?.fact?.readback?.status==='matches-write'&&r?.callSeq>w.resultSeq&&r.resultSeq<item.seq)
         onVerifiedArtifact?.({writeSeq:w.callSeq,writeResultSeq:w.resultSeq,readResultSeq:r.resultSeq,presentSeq:item.seq});
 
     }
