@@ -32,7 +32,7 @@ function asTarget(cwd,p){
   const rel=relative(cwd,resolve(cwd,p));
   return !rel||rel==='..'||rel.startsWith('../')||isAbsolute(rel)?null:rel;
 }
-export function nativeDigestReadback({row,call,result,range,committedRun,output}){
+export function nativeDigestReadback({row,call,result,range,committedRun,output,allowTarget=()=>true}){
   if(!committedRun||committedRun.metadata?.runId!==call?.data?.callId||
       committedRun.metadata.exitCode!==0||result?.data?.message?.isError!==false||
       result.data.error||result.data.meta?.cwd!==row?.cwd||!isAbsolute(row?.cwd??'')||
@@ -45,22 +45,32 @@ export function nativeDigestReadback({row,call,result,range,committedRun,output}
     const a=groups.shift().slice(1);if(a[0]==='--')a.shift();
     if(a.length!==1||resolve(row.cwd,a[0])!==row.cwd)return null;
   }
-  let target,digestArg;
+  // General pure-file observation grammar, not a special command string.
+  // A worker may check several artifacts and source files in one native job.
+  // Only known read-only operations and literal current-workspace targets
+  // qualify. Each digest is a separate witness for its own actual write.
+  const digestArgs=new Map();
   for(const group of groups){
     const [exe,...a]=group;const name=exe.startsWith('/usr/bin/')?exe.slice(9):exe;
-    if(!['sha256sum','wc','cat'].includes(name))return null;
-    if(name==='wc'&&a.shift()!=='-c')return null;
+    if(!['sha256sum','wc','cat','head','tail'].includes(name))return null;
+    if(name==='wc'&&!['-c','-l','-w'].includes(a.shift()))return null;
+    if(name==='head'||name==='tail'){
+      if(a[0]==='-n'||a[0]==='-c'){
+        a.shift();if(!/^\d{1,6}$/.test(a.shift()??''))return null;
+      }else if(/^-[0-9]{1,6}$/.test(a[0]??''))a.shift();
+    }
     if(a[0]==='--')a.shift();
-    if(a.length!==1)return null;
-    const rel=asTarget(row.cwd,a[0]);
-    if(!rel||(target&&target!==rel))return null;
-    target=rel;
-    if(name==='sha256sum'){
-      if(digestArg!==undefined)return null;
-      digestArg=a[0];
+    if(!a.length||a.length>16)return null;
+    for(const arg of a){
+      const rel=asTarget(row.cwd,arg);
+      if(!rel||!allowTarget(rel))return null;
+      if(name==='sha256sum'){
+        if(digestArgs.has(rel)||digestArgs.size>=16)return null;
+        digestArgs.set(rel,arg);
+      }
     }
   }
-  if(!target||!digestArg)return null;
+  if(!digestArgs.size)return null;
   const same=e=>e.data?.owner===row.work.sessionId&&e.data.kind==='bash'&&
     e.data.toolCall?.callId===call.data.callId&&e.data.toolCall.rootCallId===call.data.callId&&
     e.data.label===command&&e.seq>call.seq&&e.seq<result.seq;
@@ -70,9 +80,15 @@ export function nativeDigestReadback({row,call,result,range,committedRun,output}
       registered[0].data.jobId!==settled[0].data.jobId||settled[0].data.status!=='completed'||
       settled[0].data.cause!=='producer'||settled[0].data.producerReported!==true||
       settled[0].data.detail!=='exit code: 0')return null;
-  const digests=output.split('\n').flatMap(line=>{
+  const found=new Map(),ambiguous=new Set();
+  for(const line of output.split('\n')){
     const m=/^([a-f0-9]{64}) [ *](.+)$/u.exec(line);
-    return m&&m[2]===digestArg&&HEX.test(m[1])?[m[1]]:[];
-  });
-  return digests.length===1?{relativePath:target,sha256:digests[0]}:null;
+    if(!m||!HEX.test(m[1]))continue;
+    for(const [rel,arg] of digestArgs){
+      if(m[2]!==arg)continue;
+      if(found.has(rel))ambiguous.add(rel);
+      else found.set(rel,m[1]);
+    }
+  }
+  return [...found].filter(([rel])=>!ambiguous.has(rel)).map(([relativePath,sha256])=>({relativePath,sha256}));
 }

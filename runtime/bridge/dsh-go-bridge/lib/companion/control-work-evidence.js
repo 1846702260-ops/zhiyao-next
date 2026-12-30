@@ -168,10 +168,13 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
         // A command is not a verified test result merely because it exits 0.
         // For the private artifact witness, admit only a committed, exact
         // read-only digest operation tied to an already written file.
-        const digest=nativeDigestReadback({row,call,result,range,committedRun:native,output:textOf(message)});
-        const f=digest&&files.get(digest.relativePath);
-        if(digest&&f?.lastWrite?.expectedHash===digest.sha256&&f.lastWrite.resultSeq<call.seq)
-          f.lastRead={fact,resultSeq:result.seq,callSeq:call.seq,kind:'native-digest-read'};
+        const digests=nativeDigestReadback({row,call,result,range,committedRun:native,output:textOf(message),
+          allowTarget:p=>p.length<=400&&!SENSITIVE_PATH.test(p)});
+        for(const digest of digests??[]){
+          const f=files.get(digest.relativePath);
+          if(f?.lastWrite?.expectedHash===digest.sha256&&f.lastWrite.resultSeq<call.seq)
+            f.lastRead={fact,resultSeq:result.seq,callSeq:call.seq,kind:'native-digest-read'};
+        }
       }else{
         fact.exitCode=null;
         if(fact.status!=='failed')fact.status='unknown';
