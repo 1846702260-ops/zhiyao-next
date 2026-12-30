@@ -6,16 +6,33 @@ stage retains the foreground filter and adds the in-process owner growth
 projection plus its keyword-only native recall option. It needs no database
 migration, viewer HTTP endpoint, new setting, or extra model. It does not enable full mode or spending.
 
-* A bounded candidate filter that misses its deadline uses the existing safe
-  cutoff on *current* ranked hits and aborts the outgoing call where the
-  transport honors cancellation. A short exponential cooldown is scoped to
-  the actual in-process LLM client. One half-open probe restores normal
-  semantic ranking after recovery. There is no memoized result, memory text,
-  identity, new provider call, or persistent queue. Cancellation is not a
-  promise about an external provider's billing.
-* Explicit no-deadline searches and background learning keep the original
-  path. Same-model slowdown and semantic quality need separate real-device
-  evaluation. Where deadlines still suffice the full filter remains eligible.
+* Foreground semantic filtering is optional refinement of native scoped recall,
+  not the source of memory. An absolute retrieval deadline previously looked
+  like owner cancellation and failed to remember route health. Concurrent cold
+  attempts also bypassed the former cooldown. The same slow route could then
+  spend a physical model call repeatedly, even within a burst of turns.
+* The actual in-process client and selected native route generation now own a
+  single in-flight admission token and an adaptive 60–600-second cooldown
+  for timeouts/failures. A request-specific deadline reserves 120 ms of its
+  existing budget for fallback; no larger deadline or new scheduler is added.
+  A physically unresolved transport continues holding its slot even after a
+  logical timeout. Genuine owner cancellation does not count as route failure.
+  A normal eligible half-open query or successful existing unbounded call can
+  recover precision; no periodic probe, extra paid call or result cache exists.
+* On bounded failure/deferred refinement, the existing native safe cutoff runs
+  on freshly ranked, owner-scoped evidence only. The bridge and explicit native
+  search now distinguish semantic-verified from native/degraded retrieval;
+  relevance and sufficiency are not claimed when the model did not complete.
+  An eligible personal-fact query that already used its foreground semantic
+  pass can widen using native recall without repeating optional model work.
+  User cancellation suppresses delivery, and a concurrent forgotten-source
+  witness change invalidates prepared results. Source citations, original
+  owner/Work scope and tombstones remain authoritative; no old snippet cache,
+  additional DB, new worker, hard candidate ceiling or update of owner mode.
+* Explicit unbounded searches and existing authorized background learning keep
+  their native semantic path. Cancellation cannot prove zero provider charge.
+  The isolated measurement is not a promise about production latency or the
+  semantic quality of an answer delivered by a particular real provider.
 * Source of truth for L2/L3/skill eligibility is native MemOS configuration.
   Lightweight disables these learning stages; in full mode the model route,
   eligible experience, feedback and runtime settings still matter. A saved
@@ -27,12 +44,19 @@ migration, viewer HTTP endpoint, new setting, or extra model. It does not enable
 
 1. Generate the old package from the eight-stage wrapper, then the candidate
    using this directory's `stage-runtime.py --source-package PRISTINE --output NEW`.
-2. `node native-filter-test.mjs EIGHT_STAGE NINE_STAGE` exercises the real
-   native filter against synthetic slow/fast in-memory transports. In the
-   recorded cold/timeout case three consecutive results took 28/26/26 ms
-   before and 28/0/0 ms after (three calls versus one); timeouts are
-   intentionally scaled down in this fixture. Later fallback uses updated
-   IDs, one probe resumes ranking, a separate client remains usable.
+2. `node native-filter-test.mjs EIGHT_STAGE NINE_STAGE` exercises real native
+   filter modules against synthetic slow/fast in-memory transports. The baseline
+   three consecutive results took 28/26/26 ms (3 calls), vs 29/0/0 ms (1 call,
+   1 abort) on the candidate; deliberately scaled deadlines. Run
+   `ZY_MEMORY_FILTER_BASELINE=B28_NINE_STAGE ZY_MEMORY_FILTER_PACKAGE=NEW node --test native-admission.test.mjs`
+   (4/4) for the actual old absolute-deadline/cold burst reproduction, route-key
+   generation, bounded widening and unbounded recovery. Run
+   `ZY_MEMORY_FILTER_PACKAGE=NEW node --test native-readback.test.mjs` (1/1)
+   for actual isolated native SQLite, native owner records and actual MemOS host
+   LLM client with synthetic transport: first slow recall 2018 ms, next 3 ms,
+   exactly one physical slow call, 1 abort, fresh owner evidence retained,
+   other owner excluded, exact forget during refinement and restart protected.
+   External provider requests: zero. These times reflect the isolated run only.
 3. Run the older `skill-closure/skill-lifecycle-e2e.py` fixture against
    the nine-stage candidate, with its ordinary required isolated inputs
    and `--zy-bridge PATH_TO_REAL_DSH_GO_BRIDGE`. This loads the real

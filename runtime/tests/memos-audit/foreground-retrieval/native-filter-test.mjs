@@ -14,7 +14,7 @@ async function scenario(root,improved){
    signal?.addEventListener('abort',()=>{clearTimeout(timer);aborts++;no(signal.reason)},{once:true});
  });}};
  const probe=(llmClient=llm,ids=['one','two','low'],bounded=true)=>filter({query:'synthetic calibration',ranked:ids.map((id,i)=>({candidate:{tier:'tier2',refKind:'trace',summary:id,agentText:'verified',traceId:id},relevance:[1,.85,.1][i]}))},
-   {llm:llmClient,log:{debug(){},warn(){}},config,...(bounded?{timeoutMs:25,deadlineAt:Date.now()+120}:{})});
+   {llm:llmClient,log:{debug(){},warn(){}},config,...(bounded?{timeoutMs:25,deadlineAt:Date.now()+500}:{})});
  const ms=[],out=[];
  for(let i=0;i<3;i++){const t=performance.now();const r=await probe();ms.push(Math.round(performance.now()-t));out.push(r.kept.map(x=>x.candidate.traceId));}
  assert.deepEqual(out,Array(3).fill(['one','two']));
@@ -29,7 +29,7 @@ async function scenario(root,improved){
    assert.equal((await probe(fast)).kept[0].candidate.traceId,'two');
    // Background / explicit unbounded retrieval stays able to use full filtering.
    delay=1;assert.equal((await probe(llm,undefined,false)).kept[0].candidate.traceId,'two');assert.equal(n,2);
-   await sleep(8100);
+   // Existing fast unbounded filter proves recovery without another scheduled call.
    const [a,b]=await Promise.all([probe(),probe()]);assert.equal(n,3);assert.ok([a,b].some(x=>x.outcome==='llm_filtered'));assert.ok([a,b].some(x=>x.outcome==='llm_failed_safe_cutoff'));
    assert.equal((await probe()).kept[0].candidate.traceId,'two');assert.equal(n,4);
  }
