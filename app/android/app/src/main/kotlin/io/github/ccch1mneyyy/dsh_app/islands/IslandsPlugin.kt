@@ -68,6 +68,12 @@ class IslandsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ComponentC
                 }
                 result.success(true)
             }
+            "space_isolate" -> {
+                val (_, view) = webView(call) ?: return result.success(false)
+                // Fail closed; a platform that cannot install the document-start
+                // network shim or all per-view WebSettings must not execute rich apps.
+                result.success(runCatching { IslandWebViews.isolateSpace(view) }.getOrDefault(false))
+            }
             "setDark" -> {
                 webView(call)?.let { (_, view) -> IslandWebViews.setDark(view, call.argument<Boolean>("dark") == true) }
                 result.success(null)
