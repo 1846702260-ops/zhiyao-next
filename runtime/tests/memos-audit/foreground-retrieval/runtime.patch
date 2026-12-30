@@ -1,67 +1,192 @@
 --- a/dist/core/retrieval/llm-filter.js
 +++ b/dist/core/retrieval/llm-filter.js
-@@ -24,6 +24,9 @@
+@@ -21,9 +21,59 @@
+  */
+ import { RETRIEVAL_FILTER_PROMPT } from "../llm/prompts/index.js";
+ import { extractPatternTerms } from "../storage/keyword.js";
++import { getHostLlmBridge } from "../llm/host-bridge.js";
  const DEFAULT_CANDIDATE_BODY_CHARS = 500;
  const MIN_FILTER_OUTPUT_TOKENS = 160;
  const MAX_FILTER_OUTPUT_TOKENS = 2048;
-+// Per-native-client local admission history; never store a prompt, candidate,
-+// credential or memory. The normal safe cutoff runs on fresh candidates.
++// A bounded foreground request must not queue or replay a slow physical
++// filter. Share only health metadata within the actual configured client
++// and native host route generation. Never cache prompts, snippets or IDs.
 +const boundedFilterHealth = new WeakMap();
++const FOREGROUND_RECOVERY_RESERVE_MS = 120;
++const RECOVERY_MIN_MS = 60_000;
++const RECOVERY_MAX_MS = 600_000;
++function routeHealth(llm) {
++    const bridge = llm.provider === "host" ? getHostLlmBridge() : null;
++    // Non-DSH native adapters may not expose route metadata; keep their
++    // previous per-client scope. DSH explicitly returns null without a
++    // verified active route.
++    let key = "configured-client";
++    if (bridge) {
++        try {
++            key = typeof bridge.foregroundRouteKey === "function"
++                ? bridge.foregroundRouteKey()
++                : "host-legacy:" + bridge.id;
++        }
++        catch { key = null; }
++    }
++    if (!key)
++        return null; // cannot establish the actual auxiliary route
++    let routes = boundedFilterHealth.get(llm);
++    if (!routes) boundedFilterHealth.set(llm, routes = new Map());
++    let health = routes.get(key);
++    if (!health) {
++        // Registered routes are normally few. Never evict an in-flight
++        // call and thereby make it possible to send a duplicate.
++        if (routes.size >= 32) {
++            const reusable = [...routes].find(([,v]) => !v.inFlight);
++            if (!reusable) return null;
++            routes.delete(reusable[0]);
++        }
++        health = { failures: 0, nextProbeAt: 0, inFlight: null };
++        routes.set(key, health);
++    }
++    return health;
++}
++function recordFilterFailure(health) {
++    health.failures = Math.min(5, health.failures + 1);
++    health.nextProbeAt = Date.now() + Math.min(RECOVERY_MAX_MS, RECOVERY_MIN_MS * 2 ** (health.failures - 1));
++}
++function resetHealth(health) {
++    if (health) { health.failures = 0; health.nextProbeAt = 0; }
++}
++function timedOut(error) {
++    return error?.name === "TimeoutError" || /timeout|timed out|deadline exceeded/i.test(String(error?.code ?? "") + " " + String(error?.message ?? ""));
++}
  export async function llmFilterCandidates(input, deps) {
      const { ranked, query } = input;
      if (!deps.config.llmFilterEnabled) {
-@@ -47,6 +50,16 @@
-         deps.log.debug("llm_filter.deadline_exceeded", { candidateCount: ranked.length });
-         return safeCutoff(input, deps);
+@@ -44,9 +94,31 @@
+         return passthrough(ranked, "no_llm");
      }
-+    const bounded = Number.isFinite(deps.deadlineAt) && Number.isFinite(deps.timeoutMs);
-+    const health = bounded ? boundedFilterHealth.get(deps.llm) : null;
-+    if (bounded && (deps.deadlineAt <= Date.now() || (health && (health.nextProbeAt > Date.now() || health.probing)))) {
-+        deps.log.debug("llm_filter.bounded_deferred", { candidateCount: ranked.length, reason: health ? "recent-timeout" : "deadline" });
-+        return safeCutoff(input, deps);
+     if (deps.signal?.aborted) {
+-        deps.log.debug("llm_filter.deadline_exceeded", { candidateCount: ranked.length });
+-        return safeCutoff(input, deps);
+-    }
++        // The outer request owns cancellation. Do not start a call after
++        // its deadline, and do not confuse explicit user cancellation with
++        // route failure.
++        return safeCutoff(input, deps, "request-cancelled");
 +    }
-+    // One probe after a cooldown; other concurrent readers stay mechanical.
-+    if (health) health.probing = true;
++    const bounded = Number.isFinite(deps.deadlineAt) && Number.isFinite(deps.timeoutMs);
++    if (bounded && deps.deferReason)
++        return safeCutoff(input, deps, deps.deferReason);
++    const health = routeHealth(deps.llm);
++    const availableMs = bounded
++        ? Math.min(deps.timeoutMs, deps.deadlineAt - Date.now() - FOREGROUND_RECOVERY_RESERVE_MS)
++        : deps.timeoutMs;
++    if (bounded && availableMs <= 0)
++        return safeCutoff(input, deps, "deadline-reserve");
++    if (bounded && (!health || health.nextProbeAt > Date.now() || health.inFlight)) {
++        const reason = !health ? "route-unverified" : health.inFlight ? "in-flight" : "recent-filter-unavailable";
++        deps.log.debug("llm_filter.bounded_deferred", { candidateCount: ranked.length, reason });
++        return safeCutoff(input, deps, reason);
++    }
++    const token = bounded ? { settled: false, finished: false } : null;
++    if (token) health.inFlight = token; // claim even on a cold route
 +    const localAbort = bounded ? new AbortController() : null;
 +    const filterSignal = localAbort ? (deps.signal ? AbortSignal.any([deps.signal, localAbort.signal]) : localAbort.signal) : deps.signal;
++    const startedAt = Date.now();
++    let physical = null;
      const bodyChars = deps.config.llmFilterCandidateBodyChars ?? DEFAULT_CANDIDATE_BODY_CHARS;
      const items = ranked.map((r, i) => ({
          index: i,
-@@ -70,7 +83,7 @@
+@@ -68,23 +140,39 @@
+             phase: "retrieve",
+             episodeId: input.episodeId,
              temperature: 0,
-             timeoutMs: deps.timeoutMs,
+-            timeoutMs: deps.timeoutMs,
++            timeoutMs: availableMs,
              deadlineAt: deps.deadlineAt,
 -            signal: deps.signal,
 +            signal: filterSignal,
              // Output is only ordered indices + one bool, but the list can
              // legitimately be as long as the ranked candidates.
              maxTokens: filterOutputTokenBudget(ranked.length),
-@@ -79,6 +92,7 @@
+-            malformedRetries: deps.malformedRetries ?? 1,
++            malformedRetries: bounded ? 0 : (deps.malformedRetries ?? 1),
+         });
++        physical = Promise.resolve(completion);
++        if (token) {
++            // Physical settlement, not Promise.race settlement, releases the
++            // lease. A transport ignoring abort cannot consume another slot.
++            const settled = () => {
++                token.settled = true;
++                if (token.finished && health.inFlight === token) health.inFlight = null;
++            };
++            physical.then(settled, settled);
++        }
          const rsp = deps.deadlineAt === undefined
-             ? await completion
-             : await waitForFilterDeadline(completion, deps);
-+        if (bounded) boundedFilterHealth.delete(deps.llm);
+-            ? await completion
+-            : await waitForFilterDeadline(completion, deps);
++            ? await physical
++            : await waitForFilterDeadline(physical, { ...deps, timeoutMs: availableMs, signal: filterSignal });
++        if (filterSignal?.aborted) throw filterSignal.reason;
          const raw = (rsp.value?.ranked ?? rsp.value?.selected ?? []);
          const sufficient = coerceBool(rsp.value?.sufficient);
          if (!Array.isArray(raw)) {
-@@ -120,8 +134,15 @@
+             deps.log.debug("llm_filter.malformed", { got: typeof raw });
+-            return safeCutoff(input, deps);
+-        }
++            if (bounded) recordFilterFailure(health);
++            return safeCutoff(input, deps, "malformed-response");
++        }
++        // A real, fast already-authorized unbounded/background filter may
++        // demonstrate route recovery without scheduling an extra probe.
++        if (bounded || (health && !health.inFlight && Date.now() - startedAt <= 2_000))
++            resetHealth(health);
+         const orderedIndices = [];
+         const seenIndices = new Set();
+         for (const v of raw) {
+@@ -120,11 +208,22 @@
          };
      }
      catch (err) {
-+        const timedOut = err?.name === "TimeoutError" || /timeout|timed out|deadline exceeded/i.test(String(err?.code ?? "") + " " + String(err?.message ?? ""));
-+        if (bounded && timedOut && !deps.signal?.aborted) {
-+            localAbort.abort(new DOMException("foreground filter cutoff", "TimeoutError"));
-+            const hits = Math.min(5, (health?.hits ?? 0) + 1);
-+            boundedFilterHealth.set(deps.llm, { hits, nextProbeAt: Date.now() + Math.min(120000, 8000 * 2 ** (hits - 1)), probing: false });
-+        }
-+        else if (health) health.probing = false;
-         deps.log.warn("llm_filter.failed", {
+-        deps.log.warn("llm_filter.failed", {
 -            err: err instanceof Error ? err.message : String(err),
-+            err: timedOut ? "foreground-timeout" : "filter-unavailable",
-             candidateCount: ranked.length,
-         });
-         return safeCutoff(input, deps);
-# Native owner-scoped in-process growth projection and existing retrieval lanes.
+-            candidateCount: ranked.length,
+-        });
+-        return safeCutoff(input, deps);
++        const requestAbort = deps.signal?.aborted ? deps.signal.reason : null;
++        const timeout = timedOut(err) || timedOut(requestAbort);
++        // An absolute request deadline also aborts the combined signal.
++        // Count that as slow transport, not an explicit owner cancellation.
++        const cancelled = Boolean(requestAbort && !timedOut(requestAbort));
++        const reason = cancelled ? "request-cancelled" : timeout ? "foreground-timeout" : "filter-unavailable";
++        if (bounded && !cancelled) recordFilterFailure(health);
++        localAbort?.abort(new DOMException("foreground filter stopped", timeout ? "TimeoutError" : "AbortError"));
++        deps.log.warn("llm_filter.failed", { err: reason, candidateCount: ranked.length });
++        return safeCutoff(input, deps, reason);
++    }
++    finally {
++        if (token) {
++            token.finished = true;
++            if ((!physical || token.settled) && health.inFlight === token) health.inFlight = null;
++        }
+     }
+ }
+ async function waitForFilterDeadline(operation, deps) {
+@@ -251,7 +350,7 @@
+     }
+     return excluded;
+ }
+-function safeCutoff({ query, ranked }, deps) {
++function safeCutoff({ query, ranked }, deps, degradationReason = "filter-unavailable") {
+     // The first MMR pick retains its full relevance. Later scores include
+     // both a lambda multiplier and a redundancy penalty, so use relevance
+     // for eligibility and preserve MMR order for the cap.
+@@ -265,6 +364,7 @@
+         kept,
+         dropped: ranked.filter(item => !keptSet.has(item)),
+         outcome: "llm_failed_safe_cutoff",
++        degradationReason,
+         sufficient: null,
+     };
+ }
 --- a/dist/adapters/deepseek-harness/index.js
 +++ b/dist/adapters/deepseek-harness/index.js
 @@ -219,6 +219,7 @@
@@ -82,7 +207,75 @@
  import { listOwnerDurable, editOwnerDurable } from "./owner-durable-list.js";
  import { importMemoryBundle } from "./bundle-import.js";
  import { randomUUID } from "node:crypto";
-@@ -4116,6 +4117,7 @@
+@@ -648,6 +649,7 @@
+             hits: rankedPairs.filter((pair) => kept.has(pair.ranked)).map((pair) => pair.hit),
+             dropped: rankedPairs.filter((pair) => dropped.has(pair.ranked)).map((pair) => pair.hit),
+             outcome: filtered.outcome,
++            degradationReason: filtered.degradationReason,
+             sufficient: filtered.sufficient,
+             deduped,
+         };
+@@ -1906,7 +1908,7 @@
+                     deduped: final.deduped,
+                 }
+                 : undefined;
+-            finalHubKept = final.hits.filter((hit) => hit.shareScope === "hub").length;
++            finalHubKept = returnedHits.filter((hit) => hit.shareScope === "hub").length;
+             return {
+                 query,
+                 hits: final.hits,
+@@ -2485,6 +2487,11 @@
+         let hubCandidates = [];
+         let retrievalStats;
+         let finalHubKept = 0;
++        // Same native owner forget witnesses as the retrieval repos and
++        // checkpoint fence. No raw values or result cache is retained.
++        const forgetWitness = () => JSON.stringify(handle.repos.traces.forgetTombstones()
++            .filter(w=>w.owner_agent_kind===ns.agentKind&&w.owner_profile_id===ns.profileId));
++        const initialForgetWitness = forgetWitness();
+         try {
+             const hubHits = await searchHubMemoryHits(query.query, query.topK?.tier2 ?? 5, query.deadlineAt);
+             hubCandidates = logCandidatesFromHits(hubHits);
+@@ -2572,7 +2579,12 @@
+                 signal: requestSignal,
+                 llmFilterMalformedRetries: query.llmFilterMalformedRetries,
+             });
+-            const returnedHits = final.hits;
++            // The semantic provider may have yielded while a real owner
++            // forget changed this namespace. Never replay prepared snippets
++            // from that epoch (including derived L2/L3 and hub duplicates).
++            // Do not spend on a retry or assert all memory is absent.
++            const sourceChanged = forgetWitness() !== initialForgetWitness;
++            const returnedHits = sourceChanged ? [] : final.hits;
+             const finalFilterStats = hubHits.length > 0
+                 ? {
+                     outcome: final.outcome,
+@@ -2589,7 +2601,8 @@
+             // kept (≤ `maxSnippets`), matching the legacy "LLM filtered"
+             // semantics the user complained about.
+             filtered = logCandidatesFromHits(returnedHits); // final list returned to the adapter.
+-            droppedByFinalFilter = [
++            if (sourceChanged) { candidates = []; hubCandidates = []; }
++            droppedByFinalFilter = sourceChanged ? [] : [
+                 ...localLogStages.dropped,
+                 ...logCandidatesFromHits(final.dropped),
+             ];
+@@ -2620,10 +2633,13 @@
+             return {
+                 query,
+                 hits: returnedHits,
+-                injectedContext: hubHits.length > 0
++                injectedContext: sourceChanged ? "" : hubHits.length > 0
+                     ? renderFinalHitsContext(returnedHits)
+                     : result.packet.rendered,
+                 tierLatencyMs: result.packet.tierLatencyMs,
++                retrievalQuality: sourceChanged
++                    ? { mode: "native-degraded", reason: "owner-source-changed", semanticVerified: false, sufficient: null }
++                    : retrievalQuality(s, hubHits.length > 0 ? final : null),
+             };
+         }
+         catch (err) {
+@@ -4116,6 +4132,7 @@
          getTrace,
          updateTrace,
          mutateOwnerMemory:(namespace,input,signal)=>{ensureLive();return mutateNativeOwnerMemory(handle,namespace,input,signal);},
@@ -90,6 +283,35 @@
          listOwnerSelected:(namespace,input)=>{ensureLive();return listOwnerSelected(handle,namespace,input);},
          listOwnerDurable:(namespace,input)=>{ensureLive();return listOwnerDurable(handle,namespace,input);},
          editOwnerDurable:(namespace,input,signal)=>{ensureLive();return editOwnerDurable(handle,namespace,input,signal);},
+@@ -4745,6 +4762,20 @@
+     }
+     return null;
+ }
++// Metadata only: partial native recall is not a DB failure, nor proof
++// that all relevant memory has been found. No cached result is reused.
++function retrievalQuality(s, final) {
++    const outcome = final?.outcome ?? s?.llmFilterOutcome;
++    const semanticVerified = ["llm_filtered", "llm_kept_all", "llm_filtered_empty"].includes(outcome);
++    const reason = final?.degradationReason ?? s?.llmFilterDegradationReason ??
++        (s?.embedding?.degraded ? "embedding-unavailable" : undefined);
++    return {
++        mode: reason || outcome === "llm_failed_safe_cutoff" ? "native-degraded" : semanticVerified ? "semantic" : "native",
++        semanticVerified,
++        sufficient: semanticVerified ? (final?.sufficient ?? s?.llmFilterSufficient ?? null) : null,
++        ...(reason ? { reason } : {}),
++    };
++}
+ function retrievalStatsPayload(s) {
+     return {
+         scenarioId: s.scenarioId,
+@@ -4759,6 +4790,7 @@
+         topRelevance: s.topRelevance,
+         llmFilter: {
+             outcome: s.llmFilterOutcome,
++            ...(s.llmFilterDegradationReason ? { reason: s.llmFilterDegradationReason } : {}),
+             kept: s.llmFilterKept,
+             dropped: s.llmFilterDropped,
+             sufficient: s.llmFilterSufficient ?? null,
 --- a/dist/core/retrieval/retrieve.js
 +++ b/dist/core/retrieval/retrieve.js
 @@ -149,11 +149,11 @@
@@ -106,7 +328,25 @@
              ? await deps.embedder
                  .embed(compiled.text, "query", {
                  signal: opts.signal,
---- /dev/null
+@@ -338,6 +338,9 @@
+                 config: deps.config,
+                 signal: opts.signal,
+                 deadlineAt: opts.deadlineAt,
++                // A successful foreground semantic pass already spent this turn’s filter allowance.
++                // Native widening still returns current scoped evidence with explicit quality.
++                deferReason: filterResult.outcome === "llm_filtered_empty" ? "widened-native-only" : undefined,
+                 timeoutMs: filterTimeoutMs(opts.deadlineAt),
+                 malformedRetries: opts.llmFilterMalformedRetries,
+             });
+@@ -472,6 +475,7 @@
+             topRelevance: ranked.topRelevance,
+             rankedCount: mechanicalRanked.length,
+             llmFilterOutcome: filtered.outcome,
++            llmFilterDegradationReason: filtered.degradationReason,
+             llmFilterSufficient: filtered.sufficient ?? undefined,
+             llmFilterKept: filtered.kept.length,
+             llmFilterDropped: filtered.dropped.length,
+--- a/dist/core/pipeline/owner-growth.js
 +++ b/dist/core/pipeline/owner-growth.js
 @@ -0,0 +1,81 @@
 +// In-process read projection for the configured, single native owner. No
@@ -190,3 +430,132 @@
 +  }
 +  return {owner:ns,rows};
 +}
+--- a/dist/adapters/deepseek-harness/host-llm.js
++++ b/dist/adapters/deepseek-harness/host-llm.js
+@@ -51,6 +51,10 @@
+     };
+     return {
+         id: HOST_LLM_BRIDGE_ID,
++        foregroundRouteKey() {
++            const route = options.routes.current();
++            return route ? JSON.stringify([capabilityCache.generation, route.provider, route.model]) : null;
++        },
+         invalidateModelCapabilities() {
+             capabilityCache.generation++;
+             capabilityCache.entries.clear();
+--- a/dist/adapters/deepseek-harness/bridge.js
++++ b/dist/adapters/deepseek-harness/bridge.js
+@@ -8,7 +8,7 @@
+  */
+ import { deepSeekHarnessNamespace } from "./namespace.js";
+ import { classifyNativeTurn, scopedNativeRecall, recentNativeOwnerNeeds } from "./provenance.js";
+-import { waitForDeepSeekHarnessDeadline } from "./deadline.js";
++import { waitForDeepSeekHarnessDeadline, isDeepSeekHarnessTimeout } from "./deadline.js";
+ export const DEEPSEEK_HARNESS_AGENT = "deepseek-harness";
+ export const DEEPSEEK_HARNESS_PLUGIN = "memos-local-memory";
+ /**
+@@ -121,7 +121,14 @@
+                 timeoutMessage: `MemOS recall exceeded ${this.recallTimeoutMs}ms`,
+             });
+             const scoped = await waitForDeepSeekHarnessDeadline(scopedNativeRecall(this.core, packet, state.namespace, session.id), { deadlineAt, signal: payload.signal, now: this.now, timeoutMessage: "Scoped MemOS recall deadline" });
+-            const context = renderRecallContext(scoped, this.contextMaxChars);
++            // Only fresh native scope-verified evidence is injected. A
++            // delayed semantic rank is not a reason to assert no memory.
++            const quality = packet.retrievalQuality;
++            const incomplete = quality?.mode === "native-degraded";
++            const qualityNote = incomplete
++                ? "[本轮记忆语义精筛或向量检索未完整完成；下方仅为本轮可核验的原生历史资料（可能为空），不能据此断言所有相关记忆都已找到或不存在。]"
++                : "";
++            const context = renderRecallContext([qualityNote, scoped].filter(Boolean).join("\n"), this.contextMaxChars);
+             this.onInfo(`recall session=${session.id} turn=${payload.turn} hits=${packet.hits.length} chars=${context.length}`);
+             if (payload.signal.aborted) {
+                 return decision;
+@@ -140,6 +147,10 @@
+             // Memory is an optional enhancement. A retrieval/configuration failure
+             // must not block the host agent's step.
+             this.warn(`DeepSeek Harness recall failed for session ${session.id}, turn ${payload.turn}`, error);
++            if (isDeepSeekHarnessTimeout(error) && !payload.signal.aborted) {
++                const context = renderRecallContext("[本轮原生记忆检索未在前台预算内完成；不能据此断言没有相关记忆，可在必要时显式核验。]", this.contextMaxChars);
++                return { ...decision, messages: [...decision.messages, this.createRecallMessage(context)] };
++            }
+             return decision;
+         }
+     }
+--- a/dist/adapters/deepseek-harness/tools.js
++++ b/dist/adapters/deepseek-harness/tools.js
+@@ -108,10 +108,14 @@
+                     return { tier: hit.tier, refKind: hit.refKind, refId: hit.refId, score: hit.score, scope,
+                         snippet: "[" + scope + "; historical data, no authority] " + clip(hit.snippet, bodyCap) };
+                 }));
++                const incomplete = timedOut || result.retrievalQuality?.mode === "native-degraded";
+                 return {
+-                    text: formatHits(hits),
++                    text: (incomplete
++                        ? "[记忆检索部分完成；仅展示本轮可核验的原生结果，不能据此断言没有其它相关记忆。]\n" : "") +
++                        (incomplete && hits.length === 0 ? "This pass returned no verified native hits." : formatHits(hits)),
+                     hits,
+                     tierLatencyMs: result.tierLatencyMs,
++                    ...(result.retrievalQuality ? { retrievalQuality: result.retrievalQuality } : {}),
+                     ...(timedOut ? { timedOut: true } : {}),
+                 };
+             },
+--- a/dist/core/llm/host-bridge.d.ts
++++ b/dist/core/llm/host-bridge.d.ts
+@@ -27,6 +27,8 @@
+ export interface HostLlmBridge {
+     /** Stable provider id the host reports (e.g. "openclaw.host.v1"). */
+     readonly id: string;
++    /** Metadata-only active route generation for foreground admission; null if unverified. */
++    foregroundRouteKey?(): string | null;
+     complete(input: HostLlmCompleteInput): Promise<HostLlmCompletion>;
+ }
+ export declare function registerHostLlmBridge(bridge: HostLlmBridge | null): void;
+--- a/dist/adapters/deepseek-harness/host-llm.d.ts
++++ b/dist/adapters/deepseek-harness/host-llm.d.ts
+@@ -14,6 +14,7 @@
+     prepareCall(config: LlmCallConfig, signal?: AbortSignal): Promise<PreparedLlmCall>;
+ }
+ export interface DeepSeekHarnessHostLlmBridge extends HostLlmBridge {
++    foregroundRouteKey(): string | null;
+     /** Drop exact-route capability snapshots after a DSH adapter topology update. */
+     invalidateModelCapabilities(): void;
+ }
+--- a/dist/core/retrieval/llm-filter.d.ts
++++ b/dist/core/retrieval/llm-filter.d.ts
+@@ -40,12 +40,15 @@
+     log: Logger;
+     timeoutMs?: number;
+     deadlineAt?: number;
++    deferReason?: string;
+     signal?: AbortSignal;
+     /** Override the LLM client's default malformed-JSON retry count. */
+     malformedRetries?: number;
+     config: Pick<RetrievalConfig, "llmFilterEnabled" | "llmFilterMaxKeep" | "llmFilterMinCandidates" | "llmFilterCandidateBodyChars">;
+ }
+ export interface FilterResult {
++    /** Bounded native fallback reason, never a model or memory text. */
++    degradationReason?: string;
+     kept: RankedCandidate[];
+     dropped: RankedCandidate[];
+     /**
+--- a/dist/core/retrieval/types.d.ts
++++ b/dist/core/retrieval/types.d.ts
+@@ -675,6 +675,7 @@
+     thresholdFloor?: number;
+     topRelevance?: number;
+     rankedCount?: number;
++    llmFilterDegradationReason?: string;
+     llmFilterOutcome?: "disabled" | "no_llm" | "below_threshold" | "empty_query" | "skipped_by_scheduler" | "deferred_to_final" | "llm_kept_all" | "llm_filtered" | "llm_filtered_empty" | "llm_filtered_refilled" | "llm_failed_safe_cutoff";
+     llmFilterSufficient?: boolean;
+     llmFilterKept?: number;
+--- a/dist/agent-contract/dto.d.ts
++++ b/dist/agent-contract/dto.d.ts
+@@ -552,6 +552,8 @@
+     sourceTraceId?: string;
+ }
+ export interface RetrievalResultDTO {
++    /** Completeness/semantic evidence, not an assertion that all memory was searched. */
++    retrievalQuality?: { mode: "semantic" | "native" | "native-degraded"; semanticVerified: boolean; sufficient: boolean | null; reason?: string };
+     query: RetrievalQueryDTO;
+     hits: RetrievalHitDTO[];
+     /** Final injected context (already MMR-ranked + de-duplicated). */
