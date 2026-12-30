@@ -28,7 +28,7 @@ export async function searchChatHistory(session,{query,beforeSeq,limit=5,role='a
      const text=plain(own?e.data:e.data.message);
      const at=text.toLocaleLowerCase().indexOf(needle);if(at<0)continue;
      const left=Math.max(0,at-280),right=Math.min(text.length,at+term.length+380);
-     hits.push({seq:e.seq,time:e.time,role:own?'owner':'assistant',text:text.slice(left,right),excerpt:left>0||right<text.length});
+     hits.push({seq:e.seq,...(own&&typeof e.data.id==="string"?{messageId:e.data.id}:{}),time:e.time,role:own?'owner':'assistant',text:text.slice(left,right),excerpt:left>0||right<text.length});
      if(hits.length>=limit){nextBeforeSeq=e.seq>0?e.seq:null;break;}
    }
    if(hits.length>=limit)break;

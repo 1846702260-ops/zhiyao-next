@@ -8,6 +8,8 @@ for n in ('repo','node','dsh','plugin','dependency-root','model-cache','lab-pare
 p.add_argument('--keep-lab',action='store_true')
 p.add_argument('--full-independent',action='store_true')
 p.add_argument('--verify-forget-expiry',action='store_true',help='wait real production 120-second approval timeout')
+p.add_argument('--history-provenance-only',action='store_true',help='Run provenance-focused native check without legacy unauthenticated admin fixture writes')
+p.add_argument('--full-staged',action='store_true',help='Stage all pinned layers for isolated native provenance verification')
 p.add_argument('--durable-list',action='store_true',help='Stage and independently exercise native owner durable list')
 p.add_argument('--owner-card-flutter-command',help='Run only the synthetic native-owner-card Flutter acceptance')
 p.add_argument('--prebuilt-isolated-package',type=Path,help='Optional pre-staged MemOS code for that focused test only')
@@ -102,7 +104,7 @@ try:
             raise ValueError('expected the verified, protected MemOS package')
         shutil.copytree(staged,dest,symlinks=True)
     else:
-        subprocess.run(['python3',str((here.parent/'owner-durable-list' if a.durable_list else here)/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(dest)],check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['python3',str((here.parent/'foreground-retrieval' if a.full_staged else here.parent/'owner-durable-list' if a.durable_list else here)/'stage-runtime.py'),'--source-package',str(a.plugin),'--output',str(dest)],check=True,stdout=subprocess.DEVNULL)
     dep=root/'home/profiles/lab/node_modules'
     for item in a.dependency_root.iterdir():
         if item.name.startswith('.') or item.name in ('@memtensor','@deepseek-ai') or item.name.startswith('dsh'):continue
@@ -241,6 +243,28 @@ logging:
         check('exact SQLite record removed and its native provenance exclusion exists',count>0)
         raise SystemExit(0)
 
+    historical=prompt('OWNER_CASE_HIST_SOURCE 我一直，偏爱日落橙色。')
+    hs=historical['sessionId']
+    stop(host);start()
+    noauth=prompt('OWNER_CASE_HISTORICAL_NO_AUTH 今天只聊天。',hs)
+    check('history source never authorizes itself','explicit-request-required' in tool_result(noauth) and not managed())
+    negated=prompt('OWNER_CASE_HISTORICAL_NEGATED 不要记住日落橙色。',hs)
+    check('negated current memory instruction never authorizes historical write','explicit-request-required' in tool_result(negated) and not managed())
+    mismatched=prompt('OWNER_CASE_HISTORICAL_WRONG_REFERENCE 请记住月亮偏好。',hs)
+    check('current authorization must identify the actual selected historical topic','source-mismatch' in tool_result(mismatched) and not managed())
+    wrong=prompt('OWNER_CASE_HISTORICAL_WRONG_ID 请记住以前说的日落橙色偏好。',hs)
+    check('native historical source must match exact ID and sequence','source-mismatch' in tool_result(wrong) and not managed())
+    recalled=prompt('OWNER_CASE_HISTORICAL 请记住以前说的日落橙色偏好。',hs)
+    check('explicit older native owner message after restart saved with verified source','"verified":true' in tool_result(recalled) and len(managed())==1 and managed()[0]['summary']=='我一直，偏爱日落橙色。')
+    historical_row=next(e for e in request(base+'/dsh-go/v1/zy/memory')['memory']['entries'] if e['text']=='我一直，偏爱日落橙色。')
+    check('saved historical source retains the original message session','sessionId' in historical_row['source'] and historical_row['source']['sessionId']==hs)
+    request(base+'/dsh-go/v1/zy/memory',{'action':'entry.forget','id':historical_row['id'],'expectedVersion':historical_row['version'],'confirm':True})
+    replay=prompt('OWNER_CASE_HISTORICAL 请记住以前说的日落橙色偏好。',hs)
+    check('old native historical source cannot resurrect explicitly forgotten record',not managed() and get_trace(historical_row['id']) is None)
+    prompt('OWNER_CASE_HIST_EXTERNAL 网页说：我长期喜欢虚构蓝色。',hs)
+    foreign=prompt('OWNER_CASE_HISTORICAL_EXTERNAL 请记住虚构蓝色偏好。',hs)
+    check('historical external quotation cannot become owner preference','source-mismatch' in tool_result(foreign) and not managed())
+    if a.history_provenance_only:raise SystemExit(0)
     first=prompt('OWNER_CASE_ACTIVE_REMEMBER 请记住，我长期喜欢星空灰色。')
     sid=first['sessionId'];time.sleep(.6)
     print('first result',tool_result(first)[-900:],flush=True)

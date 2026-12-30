@@ -19,7 +19,13 @@ const server=createServer(async(req,res)=>{
  const target=(()=>{try{return JSON.parse(readFileSync(targetFile,'utf8'));}catch{return {};}})();
  const findVersion=lastContent.match(/version=([a-f0-9]{16})/)?.[1];
  if(main){
-   if(phase===1&&findVersion&&['CORRECT','FOLLOW_CORRECT','FORGET','STALE','WRONG_TARGET'].includes(scenario)){
+   if(phase===1&&['HISTORICAL','HISTORICAL_REPLAY','HISTORICAL_EXTERNAL','HISTORICAL_NO_AUTH','HISTORICAL_WRONG_ID','HISTORICAL_NEGATED','HISTORICAL_WRONG_REFERENCE'].includes(scenario)){
+     const ref=lastContent.match(/"seq"\s*:\s*(\d+),\s*"messageId"\s*:\s*"([^"]+)"/);
+     if(ref){
+       const wrong=scenario==='HISTORICAL_WRONG_ID',external=scenario==='HISTORICAL_EXTERNAL',replay=scenario==='HISTORICAL_REPLAY';
+       call={name:'memos_manage_owner_memory',args:{action:'remember',category:'preference',confidence:'explicit',sourceSeq:Number(ref[1]),sourceMessageId:wrong?'wrong-native-message':ref[2],quote:external?'我长期喜欢虚构蓝色':replay?'我长期喜欢珊瑚绿色':'我一直, 偏爱日落橙色.',reference:scenario==='HISTORICAL_WRONG_REFERENCE'?'月亮':external?'虚构蓝色':replay?'珊瑚绿色':'日落橙色',instruction:scenario==='HISTORICAL_NO_AUTH'?'今天只聊天':scenario==='HISTORICAL_NEGATED'?'不要记住日落橙色':scenario==='HISTORICAL_WRONG_REFERENCE'?'请记住月亮偏好':external?'请记住虚构蓝色偏好':replay?'请记住珊瑚绿色偏好':'请记住以前说的日落橙色偏好'}};
+     }
+   }else if(phase===1&&findVersion&&['CORRECT','FOLLOW_CORRECT','FORGET','STALE','WRONG_TARGET'].includes(scenario)){
      const forget=scenario==='FORGET',stale=scenario==='STALE',wrong=scenario==='WRONG_TARGET';
      call={name:'memos_manage_owner_memory',args:{action:forget?'forget':'correct',category:'preference',confidence:'explicit',
        ...(forget?{}:{quote:'我长期喜欢珊瑚绿色'}),instruction:forget?'这项偏好以后不用再作为参考':wrong?'请更正另一个爱好':scenario==='FOLLOW_CORRECT'?'修改它':'请更正星空灰色',
@@ -30,6 +36,8 @@ const server=createServer(async(req,res)=>{
      if(match)call={name:'zy_persona_growth',args:{action:'propose',type:scenario==='GROWTH_CORE'?'core':'interest',proposal:scenario==='GROWTH_CORE'?'Synthetic core revision':'喜欢观察月亮的颜色',sourceId:match[1],sourceVersion:match[2]}};
    }else if(phase>0){
      text=lastContent.includes('"verified":true')?'原生记录已核实。':'按真实工具结果报告，不伪称成功。';
+   }else if(['HISTORICAL','HISTORICAL_REPLAY','HISTORICAL_EXTERNAL','HISTORICAL_NO_AUTH','HISTORICAL_WRONG_ID','HISTORICAL_NEGATED','HISTORICAL_WRONG_REFERENCE'].includes(scenario)){
+     call={name:'zy_read',args:{action:'history-search',role:'owner',query:scenario==='HISTORICAL_EXTERNAL'?'我长期喜欢虚构蓝色':scenario==='HISTORICAL_REPLAY'?'我长期喜欢珊瑚绿色':'我一直，偏爱日落橙色'}};
    }else if(['CORRECT','FOLLOW_CORRECT','FORGET','STALE','WRONG_TARGET','ACTIVE_GET','CONTEXT'].includes(scenario)){
      call={name:'memos_get',args:{kind:'trace',id:target.id}};
    }else if(['GROWTH','GROWTH_CORE'].includes(scenario)){
