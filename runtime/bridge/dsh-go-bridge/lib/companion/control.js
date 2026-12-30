@@ -1,6 +1,6 @@
 import {validatePlan} from './control-plan.js';
 import {repairWorkBrief} from './control-brief.js';
-import {authorize,record,purpose,repairPublicSearch,credential,links,isOwnerContinuation,resolveOwnerTargets,extractConstraints,isRevocationText,OWNER_CONTEXT_TTL_MS} from './control-scope.js';
+import {authorize,record,purpose,repairPublicSearch,privateOwnerEvidence,credential,links,isOwnerContinuation,resolveOwnerTargets,extractConstraints,isRevocationText,OWNER_CONTEXT_TTL_MS} from './control-scope.js';
 import {applications,workIntent,groundingText} from './control-work.js';
 import {recall} from './control-memory.js';
 import {buildCapabilityCatalog, catalogDetail} from './control-catalog.js';
@@ -496,7 +496,8 @@ export function createControl(getRoutes, controlOptions = {}) {
         if(evidence?.size)scopedOrigin.privateWebEvidence=new Set(evidence);
         if(previousOrigin?.turn===turn&&previousOrigin.privateWebRead)scopedOrigin.privateWebRead=true;
         for(const priorTurn of freshTurns)if(containsPrivateReference(priorTurn.text)||credential.test(priorTurn.text)){
-          const old=scopedOrigin.privateWebRead;retainPrivateEvidence(scopedOrigin,priorTurn.text);scopedOrigin.privateWebRead=old;
+          const priorPrivate=privateOwnerEvidence(priorTurn.text);
+          const old=scopedOrigin.privateWebRead;retainPrivateEvidence(scopedOrigin,priorPrivate);scopedOrigin.privateWebRead=old;
         }
       }
       turns.set(agent.session,scopedOrigin);

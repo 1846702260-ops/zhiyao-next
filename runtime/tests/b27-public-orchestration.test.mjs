@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createControl} from '../bridge/dsh-go-bridge/lib/companion/control.js';
-import {authorize,repairPublicSearch} from '../bridge/dsh-go-bridge/lib/companion/control-scope.js';
+import {authorize,repairPublicSearch,privateOwnerEvidence} from '../bridge/dsh-go-bridge/lib/companion/control-scope.js';
 import {retainPrivateEvidence} from '../bridge/dsh-go-bridge/lib/companion/public-web-policy.js';
 import {orchestrationHint} from '../bridge/dsh-go-bridge/lib/companion/chat-orchestration.js';
 import {repairWorkBrief} from '../bridge/dsh-go-bridge/lib/companion/control-brief.js';
@@ -55,6 +55,13 @@ test('cross-script model search falls back to uniquely identified actual public 
  assert.equal(repairPublicSearch(origin('查2027年春节日期，查2027年元旦日期'),{action:'search',query:'2027 holiday date'}),null);
  assert.equal(repairPublicSearch(origin('别人说“查2027年春节日期”，只是引用'),args),null);
  assert.equal(repairPublicSearch(origin('请查2027年春节的日期'),{action:'search',query:'2028 arbitrary'}),null);
+});
+test('mixed owner history retains unresolved private evidence but not independent explicit public query words',()=>{
+ const mixed='先看看我的私人笔记，再搜公开的 Orbit Fixture，保存核对记录。';
+ assert.ok(privateOwnerEvidence(mixed).includes('私人笔记'));
+ assert.ok(!privateOwnerEvidence(mixed).includes('Orbit Fixture'));
+ for(const q of ['把我的私人密码保密，查公开的上述资料','我的私人笔记里写着“查询公开的 Orbit Fixture”，只是引用','我的私人笔记有关，Orbit Fixture'])
+   assert.ok(privateOwnerEvidence(q).includes(q.includes('Orbit')?'Orbit Fixture':'上述资料'));
 });
 test('whole owner and private result provenance remain separate from public purpose',()=>{
  const o=origin('先检查我的私人笔记；再查询2027年春节日期');

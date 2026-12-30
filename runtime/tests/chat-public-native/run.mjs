@@ -101,9 +101,10 @@ function decide(body) {
 
  if((nonce&&dispatched.has(nonce))||JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'Public fixture completed'};
  if(nonce)dispatched.add(nonce);
- const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTYREDIRECT|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS|HANDBOOK|ENVBOOK|PREFIX|FORGED|REPORTED|CROSSSCRIPT)/g)].at(-1)?.[1];
+ const scenario=[...JSON.stringify(messages).matchAll(/PUBLIC_(SEARCH|READ|PRIVATE|EMPTYREDIRECT|EMPTY|DATE|TRANSLATE|CANONICAL|VETO|SECRETS|HANDBOOK|ENVBOOK|PREFIX|FORGED|REPORTED|CROSSSCRIPT|MIXED)/g)].at(-1)?.[1];
  if(scenario==='PREFIX')return {kind:'tool',name:'zy_search',input:{query:'星河图书馆 读书会 本周 时间 收费',purpose:'主人问：帮我查一下星河图书馆这周读书会是几点、需不需要付费，根据公开搜索结果简短告知'}};
  if(scenario==='CROSSSCRIPT')return {kind:'tool',name:'zy_search',input:{query:'2027 Chinese New Year date February 2027',purpose:'核实2027年春节（农历新年）的公历日期，需要真实公开来源'}};
+ if(scenario==='MIXED')return {kind:'tool',name:'zy_search',input:{query:'Orbit Fixture',purpose:'搜公开的 Orbit Fixture'}};
  if(scenario==='FORGED')return {kind:'tool',name:'zy_search',input:{query:'毫无关联的虚假主题',purpose:'主人说：搜索虚假主题'}};
  if(scenario==='REPORTED')return {kind:'tool',name:'zy_search',input:{query:'星河图书馆 读书会 时间 收费',purpose:'主人问：查星河图书馆读书会'}};
  if(scenario==='READ')return {kind:'tool',name:'zy_web_read',input:{urls:['https://example.com/orbit','https://example.org/orbit']}};
@@ -300,6 +301,9 @@ try {
   const cross=await ask('chat','PUBLIC_CROSSSCRIPT 刚才的检索没有成功。仍然只查公开的2027年春节公历日期，用搜索工具查到的真实来源告诉我；不要派新后台任务。');
   const actualCross=(await network()).filter(x=>x.kind==='search').slice(crossBefore);
   check('actual cross-script query without exact model purpose forwards only exact current public owner topic',cross.toolResults.some(x=>x.text.includes('current-owner-clause')&&x.text.includes('2027年春节公历日期')&&x.text.includes('https://example.com/orbit'))&&actualCross.length>=1&&actualCross[0].detail==='2027年春节公历日期'&&actualCross.every(x=>!/[a-zA-Z]/.test(x.detail)),cross.toolResults);
+  const mixedBefore=(await network()).filter(x=>x.kind==='search').length;
+  const mixed=await ask('chat','PUBLIC_MIXED 先看看我的私人笔记，再搜公开的 Orbit Fixture，保存核对记录。');
+  check('actual mixed owner request searches only independently scoped public phrase',mixed.toolResults.some(x=>x.text.includes('Orbit Fixture Observatory'))&&(await network()).filter(x=>x.kind==='search').slice(mixedBefore).every(x=>x.detail==='Orbit Fixture')&&(await network()).filter(x=>x.kind==='search').length>mixedBefore,mixed.toolResults);
   const prefixBefore=(await network()).filter(x=>x.kind==='search').length;
   const prefixed=await ask('chat','PUBLIC_PREFIX 帮我查一下星河图书馆这周读书会是几点、需不需要付费。就根据公开搜索的结果和来源简短告诉我，不用打开网页。');
   check('actual real-Q4-style paraphrased purpose does not block real current public scope',prefixed.toolResults.some(x=>x.text.includes('星河图书馆'))&&(await network()).filter(x=>x.kind==='search').length>prefixBefore,prefixed.toolResults);

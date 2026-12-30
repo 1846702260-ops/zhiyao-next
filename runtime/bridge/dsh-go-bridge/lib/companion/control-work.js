@@ -84,10 +84,19 @@ export function workIntent(args, origin) {
   }
   if (credential.test(origin.text) || links(origin.text).some(url=>!URL.canParse(url)||new URL(url).username))
     return '未执行，已保留主人的限制。';
-  const target=withoutUrls(authText).replace(/(?:不要|排除|不含|忽略|无需|不在|不用)[^，。；\n]{0,30}(?:手机|windows|macos)/ig,'');
+  const browser=Array.isArray(args.steps)&&args.steps.some(s=>s?.proof==='browser');
+  let target=withoutUrls(authText).replace(/(?:不要|排除|不含|忽略|无需|不在|不用)[^，。；\n]{0,30}(?:手机|windows|macos)/ig,'');
+  if(browser&&links(grounding).length){
+    // A current-host browser task with an owner-provided URL serves the
+    // viewer's device; it does not operate that device. Exclude only a
+    // standalone first-person viewing-location clause. Do not remove actual
+    // instructions to access another host/device, paths, IPs or its files.
+    const selfView=/^(?:(?:现在|目前|此刻|刚才)\s*)?(?:我|本人)\s*(?:(?:现在|目前|此刻|正在)\s*)?(?:在|用|使用|通过)\s*(?:我(?:的)?|自己(?:的)?)?\s*(?:手机|windows|macos|macbook|电脑|平板)(?:上|端|里)?(?:\s*(?:看|查看|浏览|阅读|接收)(?:页面|画面|对话|消息)?)?$/iu;
+    const englishSelfView=/^(?:i(?:'m| am)|i am currently|i'm currently)\s+(?:on|using)\s+(?:my\s+|a\s+)?(?:phone|mobile|tablet|computer|desktop|windows|macbook)(?:\s+(?:right now|at the moment))?$/iu;
+    target=target.split(/([，,。；;！？\n])/u).map(clause=>selfView.test(clause.trim())||englishSelfView.test(clause.trim())?' ':clause).join('');
+  }
   if (/另一台|其他电脑|远程桌面|(?:在|到|操作|查看|连接|检查)(?:我的)?(?:手机|windows|macos|macbook)|(?:windows|手机|macos)(?:上|里|的进程)|\b[a-z]:[\\/]|\b\d+\.\d+\.\d+\.\d+\b/i.test(target))
     return '请确认是否指当前连接的宿主，仅可操作当前已授权目标。';
-  const browser=Array.isArray(args.steps)&&args.steps.some(s=>s?.proof==='browser');
   const original=browser?grounding:withoutUrls(grounding);
   const objective=browser&&typeof args.objective==='string'
     ? args.objective.trim().replace(/^(?:主人原话[：:]\s*)?["“]([\s\S]+)["”]$/u,'$1')

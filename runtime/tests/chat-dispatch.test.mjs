@@ -313,6 +313,16 @@ test('browser owner anchor preserves the actual URL, never a model supplied repl
   assert.ok(workIntent(args,{owner:true,text:'在另一台电脑上'+text}));
 });
 
+test('viewing a current-host browser from a phone is not a request to operate that phone',()=>{
+ const origin={owner:true,text:'目录我看过了。现在我在手机上，想打开读书会详情这页 https://example.org/details ，用应用内浏览器的手机布局显示，让我自己接管看看。不要替我报名或填写资料；我还要继续和你聊，先保留画面。'};
+ const args={action:'standard-work',operation:'workspace',objective:origin.text,steps:[{proof:'browser',url:'https://example.org/details'}],browserMode:'mobile',browserPresentation:'show'};
+ assert.equal(workIntent(args,origin),undefined);
+ for(const intro of ['在另一台电脑上','请操作我的手机','请在手机上执行命令','连接我的手机','检查手机的进程','访问 192.168.1.1','读取 C:\\private.txt']){
+   const text=intro+'，'+origin.text;
+   assert.ok(workIntent({...args,objective:text},{...origin,text}),intro);
+ }
+ assert.ok(workIntent({action:'standard-work',operation:'workspace',objective:origin.text},origin));
+});
 import {browserEvidence,digest} from '../bridge/dsh-go-bridge/lib/companion/control-browser.js';
 test('browser proof requires broker digest and unique frame and cannot use other tools',()=>{
   const origin={id:'o',text:'查 https://example.org/ 使用情况',ledger:[]};

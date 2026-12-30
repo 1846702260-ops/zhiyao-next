@@ -401,7 +401,7 @@ try {
         check('B28 cold persisted manual receipt, no active browser',restored.items.length===1&&restored.items[0].taskId===id&&restored.items[0].browser.state==='stopped'&&restored.capacity.active===0);
         check('B28 same create after restart only reads old task',(await api.post(root,input)).body.browser.state==='stopped');
       }
-      await say('打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间'+(process.env.MUSE_HOLD_TEST?'，让我看实时画面':''));
+      await say((process.env.MUSE_B29_VIEWER_DEVICE?'现在我在手机上，':'')+'打开 '+process.env.ZY_FIXTURE+'/ ，帮我查星河用量和更新时间'+(process.env.MUSE_HOLD_TEST?'，让我看实时画面':''));
       await waitFor(()=>ended(process.env.MUSE_BROWSER_ROUTING?3:1),'dispatch',25000);
       const rows=async()=>{
         try { return JSON.parse(await readFile(join(dshHome,'dsh-go','muse-tasks.json'),'utf8')).tasks; }

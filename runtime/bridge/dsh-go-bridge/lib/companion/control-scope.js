@@ -209,11 +209,43 @@ export function verifiedPurpose(origin,action) {
 const maskQuoted=s=>String(s??'').replace(/^\s*>[^\n]*|“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|`{3}[\s\S]*?`{3}/gmu,m=>' '.repeat(m.length));
 const reportedSearch=s=>/(?:网页|页面|文件|资料|文档|邮件|别人|他|它|她|模型|助手)(?:中|里|上)?(?:写着|要求|指示|说|提到)|(?:只是引用|转述|假设|如果|例如|比如|举例)|\b(?:quoted|website says|file says|hypothetical|example)\b/iu.test(s);
 const actualPublicQuestion=s=>{const command=maskQuoted(s).trim();return !!command&&!reportedSearch(command)&&/(?:查(?:询|一下|查|找|阅|看)?|检索|搜索|搜一下|搜搜|调查|核实|了解|研究|公开(?:信息|资料|来源)|什么|哪[天里个种些]|多少|几点|是否|需不需要|什么时候|怎么样|\b(?:search|find|look up|research|verify|what|when|where|how many|how much|which)\b)/iu.test(command);};
+const splitOutsideQuotes=(source,separators)=>{
+  const masked=maskQuoted(source);let start=0;const clauses=[];
+  for(const sep of masked.matchAll(separators)){
+    const part=source.slice(start,sep.index).trim();if(part)clauses.push(part);
+    start=sep.index+sep[0].length;
+  }
+  const last=source.slice(start).trim();if(last)clauses.push(last);
+  return clauses;
+};
+// An explicitly separate public question within a mixed owner turn is not
+// itself private data. Retain every other clause (including quoted or
+// unresolved material and sensitive continuations) conservatively. This does
+// not grant any subsequent permission; it only prevents poisoning local
+// private-output fingerprints with independently public owner language.
+export function privateOwnerEvidence(text){
+  if(!containsPrivateReference(text)&&!credential.test(text))return '';
+  return splitOutsideQuotes(String(text),/[，,。；;！？\n]/gu).filter(s=>{
+    const standalonePublic=maskQuoted(s)===s&&actualPublicQuestion(s)&&
+      /(?:公开(?:的|信息|资料|来源|网页|内容)?|\bpublic\b)/iu.test(s)&&
+      !/(?:上述|刚才|上面|前面|这些|那些|这个人|该资料|\b(?:it|them|above|previous)\b)/iu.test(s)&&
+      safePublicValue(s)&&!containsPrivateReference(s)&&!credential.test(s)&&!publicSearchDeclined(s);
+    // A concise "搜公开的 [literal topic]" is also a genuine public clause.
+    const directPublic=maskQuoted(s)===s&&/(?:搜|查|search|look up)\s*(?:一下)?\s*(?:公开(?:的)?|public\b)/iu.test(s)&&
+      !/(?:上述|刚才|上面|前面|这些|那些|该资料|\b(?:it|them|above|previous)\b)/iu.test(s)&&
+      safePublicValue(s)&&!containsPrivateReference(s)&&!credential.test(s)&&!publicSearchDeclined(s)&&!reportedSearch(s);
+    return !(standalonePublic||directPublic);
+  }).join('\n');
+}
 function searchScope(origin,args){
   const hint=typeof args.purpose==='string'?args.purpose.trim():'';
   const verified=verifiedPurpose(origin,'search');
   const inputs=[origin.text,...(verified?[verified.text]:[])].filter(x=>typeof x==='string');
-  const candidates=inputs.flatMap(source=>source.split(/[。；;！？\n]/u).map(x=>x.trim()).filter(Boolean));
+  // Separate independently stated public clauses from a mixed private/
+  // public request, but never split inside quotes (that could make untrusted
+  // reported text look like a new owner command).
+  const candidates=inputs.flatMap(source=>splitOutsideQuotes(source,/[。；;！？\n]/gu).flatMap(sentence=>
+    containsPrivateReference(sentence)||credential.test(sentence)?splitOutsideQuotes(sentence,/[，,]/gu):[sentence]));
   const query=typeof args.query==='string'?args.query.trim():'';
   const literal=s=>{const q=query.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();const actual=maskQuoted(s).normalize('NFKC').replace(/[^\p{L}\p{N}的]/gu,'').toLowerCase().replace(/的/g,'');return q.length>=4&&actual.includes(q)&&!reportedSearch(maskQuoted(s));};
   const clean=[...new Set(candidates)].filter(s=>(actualPublicQuestion(s)||literal(s))&&safePublicValue(s)&&!containsPrivateReference(s)&&!publicSearchDeclined(s));
