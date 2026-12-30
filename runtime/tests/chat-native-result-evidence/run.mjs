@@ -178,6 +178,15 @@ async function ask(stage,ownerText=objectives[stage]){
 }
 const parentFor=(rows,stage)=>rows.find(r=>!r.recoveryParentTaskId&&r.goal.includes('FIXTURE_PROOF_'+stage));
 
+async function actualFileBytes(sessionId,path){
+ const stat=await rpc('workspaceFiles/stat',{workspaceFileScopeId:sessionId,path});
+ const result=await rpc('workspaceFiles/readBytes',{workspaceFileScopeId:sessionId,path,options:{range:{offset:0,length:1024*1024}}});
+ assert.equal(result.eof,true);
+ const bytes=typeof result.data==='string'?Buffer.from(result.data,'base64'):Buffer.from(result.data);
+ assert.equal(bytes.length,stat.bytes);
+ if(stat.version&&result.version)assert.equal(stat.version,result.version);
+ return bytes;
+}
 async function taskView(id){
  const origin=new URL(hostUrl).origin;
  const r=await fetch(origin+'/dsh-go/v1/muse/tasks/'+encodeURIComponent(id),{headers:{cookie,origin}});
@@ -232,6 +241,8 @@ try{
          check('after verifier stops execution, exact native present succeeds once, unrelated input rejected',present.length===1&&present[0].data.files.length===1&&present[0].data.files[0].path.endsWith('/final-result.txt')&&
            data.presentResults.length===2&&data.presentResults[1].error===true&&data.deliverableCount===1&&file.path==='final-result.txt'&&file.sha256===createHash('sha256').update(bytes).digest('hex'),data);
          check('model natural reply and original historical file manifest share same native ID',!!natural&&native.length===1&&native[0].data.reviewMode==='model'&&native[0].data.deliveredMessageId===row.deliveredMessageId&&native[0].data.deliverables[0].sha256===file.sha256);
+         const downloaded=await actualFileBytes(row.work.sessionId,file.path);
+         check('authenticated actual native workspace file transport opens the exact delivered bytes',downloaded.equals(bytes)&&createHash('sha256').update(downloaded).digest('hex')===file.sha256);
        }
      }
    }
@@ -244,6 +255,10 @@ try{
      const receipts=history.filter(e=>e.type==='plugin:dsh-go-bridge/task-receipt'&&e.data?.taskId===old.taskId);
      const work=await events(old.workId);
      check(old.stage+' actual cold host reads same durable result; no replay or duplicated work',(recovered?.review==='delivered'||deliveryBaseline&&old.stage==='READPLAN'&&recovered?.review==='blocked')&&recovered.work.sessionId===old.workId&&receipts.length===old.receiptCount&&work.filter(e=>e.type==='turn/start').length===1);
+     if(old.stage==='WRITEPLAN'&&!deliveryBaseline){
+       const file=receipts[0].data.deliverables[0], bytes=await actualFileBytes(old.workId,file.path);
+       check('after cold host restart original historical receipt file is still accessible through native transport',createHash('sha256').update(bytes).digest('hex')===file.sha256);
+     }
    }
    check('cold restart no additional physical provider requests',requestCount===before);
  }else for(const stage of ['FAKE','REAL','FAIL','CMDOK','CMDFAIL','KNOWLEDGE','PARTIAL']){
