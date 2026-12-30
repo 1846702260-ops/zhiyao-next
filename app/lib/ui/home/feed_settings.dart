@@ -1,4 +1,5 @@
 import 'growth_budget_preflight.dart';
+import 'zy_growth_widgets.dart' show zyZeroOutputMessage;
 import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
@@ -797,6 +798,8 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
       'growth-model-not-configured' => '未选择后台模型',
       _ => raw,
     };
+    final explicitReason = last['zeroOutputReason'] is String ? last['zeroOutputReason'] as String : null;
+    final specific = zyZeroOutputMessage(context, explicitReason ?? raw,unknownAsUnverified:explicitReason!=null);
     final result = switch (last['result']) {
       'running' => '运行中',
       'completed' => '已完成',
@@ -804,7 +807,8 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
       'failed' => '失败',
       _ => last['result']?.toString() ?? '—',
     };
-    return reason == null || reason.isEmpty ? result : '$result · $reason';
+    final explanation=specific??reason;
+    return explanation == null || explanation.isEmpty ? result : '$result · $explanation';
   }
 
   @override

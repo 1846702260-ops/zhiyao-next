@@ -1086,6 +1086,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       task.taskId, task.requestId, task.chatSessionId, task.chatScope,
       task.originChatMessageId, task.workSessionId, task.status,
       task.nativeWorkflowId, task.nativeWorkflowJobId, task.workflowState, task.nativeRunning, task.outcome, task.controlState,
+      task.admissionPhase,task.lastError,task.nativePromptDurable,
       task.reviewState ?? task.control?.review, task.reviewMode,
       task.deliveredMessageId, task.receiptEventSeq, task.surfaces.length, task.surfaceReplySeq, task.deliverableReplySeq,
       task.deliverables.map((d)=>d.identity.toString()).join("|"),

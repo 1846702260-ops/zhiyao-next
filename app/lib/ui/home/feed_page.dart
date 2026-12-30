@@ -146,8 +146,13 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       final l = context.l10n;
       final preflight = GrowthBudgetPreflight.fromJson(error.details?['budgetPreflight']);
       final denial = preflight?.denialLabel(Localizations.localeOf(context).languageCode == 'zh');
+      final rawReason=error.details?['zeroOutputReason'] ?? error.details?['reason'];
+      final zeroReason = error.code=='zy/explore-failed' && rawReason is String
+          ? zyZeroOutputMessage(context,rawReason,unknownAsUnverified:false) : null;
       if (denial != null) {
         showZySnack(context, denial);
+      } else if (zeroReason != null) {
+        showZySnack(context, l.zyFeedExploreFailed(zeroReason));
       } else if (error.code == 'zy/conflict' && (error.details?['status'] != null || error.message.contains('正在运行'))) {
         showZySnack(context, l.zyFeedExploreBusy);
       } else if ([

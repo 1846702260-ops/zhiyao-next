@@ -329,10 +329,27 @@ class GrowthFrame extends StatelessWidget {
 
 
 /// The absence of a useful proposal is a result, not successful production.
-String? zyZeroOutputMessage(BuildContext context, String? reason) {
+String? zyZeroOutputMessage(BuildContext context, String? reason, {bool unknownAsUnverified=true}) {
   final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
   final text = switch (reason) {
     'no-public-query-or-source' => ('暂无可用的公开查询或来源','No usable public query or source'),
+    'search-budget-denied' => ('本轮搜索额度不足，未取得公开资料','Search allowance exhausted; no public material obtained'),
+    'search-provider-unavailable' => ('搜索服务不可用，未取得公开资料','Search provider unavailable; no public material obtained'),
+    'no-acceptable-source' => ('未找到符合要求的公开来源','No acceptable public sources found'),
+    'source-check-empty' => ('公开来源读取或核验后没有可用资料','No usable material after reading or verifying sources'),
+    'source-no-longer-open' => ('原证据已不再开放，本轮不使用','Original evidence is no longer open; not used'),
+    'no-editorial-item' => ('未形成符合要求的动态内容','No qualifying feed item was produced'),
+    'no-owner-needs' => ('未发现适合继续准备的开放需求','No eligible open owner need found'),
+    'no-eligible-evidence' => ('暂无符合要求的来源证据','No eligible source evidence found'),
+    'owner-memory-disabled' => ('主人未启用记忆来源，本轮未使用','Owner memory sources are disabled; not used'),
+    'native-memos-not-ready' => ('原生记忆尚未就绪，本轮无法核实机会','Native memory is not ready; opportunities unverified'),
+    'budget<2' => ('后台调用额度不足，具体所需见预检','Background allowance insufficient; see call preflight'),
+    'model-not-configured' => ('后台模型尚未配置，本轮未生成','Background model not configured; nothing generated'),
+    'invalid-json' => ('模型返回无法解析，本轮未生成可靠内容','Model output could not be parsed; no reliable item produced'),
+    'suppressed-by-current-policy' => ('本轮候选被当前主人规则抑制','Current owner rules suppressed the candidates'),
+    'candidate-not-admissible' => ('候选未通过来源或内容核验','Candidates did not meet the evidence or content requirements'),
+    'publication-limit' => ('达到本轮发布上限，本次没有新增','Reached this run’s publication limit; nothing new published'),
+    'no-opportunities' || 'no-new-signal' => ('暂无新的机会线索','No new opportunity signal'),
     'search-provider-empty' => ('搜索没有返回可核实的资料','Search returned no verifiable material'),
     'search-scope-denied' => ('当前主人授权范围未允许此来源','The source is outside the current owner grant'),
     'no-grounded-item' => ('资料不足以形成可靠成果','Insufficient evidence for a reliable result'),
@@ -341,5 +358,7 @@ String? zyZeroOutputMessage(BuildContext context, String? reason) {
     'memos-source-changed' => ('记忆来源已变化，本轮不使用旧证据','Memory sources changed; old evidence was not used'),
     _ => null,
   };
-  return text == null ? null : (zh ? text.$1 : text.$2);
+  if (text != null) return zh ? text.$1 : text.$2;
+  return !unknownAsUnverified || reason == null || reason.isEmpty ? null :
+      (zh ? '本轮未产生可确认的新内容，具体原因待核实' : 'No confirmed new content; exact reason unverified');
 }

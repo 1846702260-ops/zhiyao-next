@@ -41,6 +41,7 @@ String hubActivitySource(HubActivitySource source) => switch (source) {
   HubActivitySource.unknown => ht('来源未核实', 'Origin unverified'),
 };
 String hubTaskStatus(MuseTask task) {
+  if (task.admissionLabel(!AppLocale.isEnglish) case final label?) return label;
   if (task.outcome == 'unavailable') return ht('状态未核实', 'Status unverified');
   if (task.controlState == 'stopped') return ht('已停止', 'Stopped');
   if (task.isNativeWorkflow) {

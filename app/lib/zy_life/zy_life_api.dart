@@ -909,7 +909,9 @@ class ZyLifeApi {
     final budgetPreflight = _map(_map(run?['usage'])?['budgetPreflight']);
     if (run?['result'] == 'failed' || run?['result'] == 'rejected-budget' || budgetPreflight?['ok'] == false) {
       throw ZyLifeException('zy/explore-failed', '上次探索失败，${run?['reason'] ?? '未完成'}',
-          details: {'runId': run?['id'], if (budgetPreflight != null) 'budgetPreflight': budgetPreflight});
+          details: {'runId': run?['id'], if (budgetPreflight != null) 'budgetPreflight': budgetPreflight,
+            if (_textOrNull(run?['zeroOutputReason']) case final reason?) 'zeroOutputReason': reason,
+            if (_textOrNull(run?['reason']) case final reason?) 'reason': reason});
     }
     final rawItems = data['items'];
     return ZyExploreResult(

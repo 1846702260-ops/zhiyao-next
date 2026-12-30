@@ -80,8 +80,9 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
       return;
     }
     if (result.result == 'failed' || result.result == 'rejected-budget') {
-      showZySnack(context, zh ? '点子发现未完成 · ${result.reason ?? '原因待核实'}'
-          : 'Discovery did not complete · ${result.reason ?? 'Reason unverified'}');
+      final reason=zyZeroOutputMessage(context,result.zeroOutputReason??result.reason);
+      showZySnack(context, zh ? '点子发现未完成 · ${reason ?? '原因待核实'}'
+          : 'Discovery did not complete · ${reason ?? 'Reason unverified'}');
       return;
     }
     final count = result.ideas.length;
@@ -136,7 +137,9 @@ class _IdeasPageState extends ConsumerState<IdeasPage> {
     if (error.code == 'zy/declined') return;
     final denial = GrowthBudgetPreflight.fromJson(error.details?['budgetPreflight'])
         ?.denialLabel(Localizations.localeOf(context).languageCode == 'zh');
-    final message = denial ?? (switch (error.code) {
+    final rawReason=error.details?['zeroOutputReason'] ?? error.details?['reason'];
+    final failureReason=error.status==502 && rawReason is String ? zyZeroOutputMessage(context,rawReason,unknownAsUnverified:false) : null;
+    final message = denial ?? failureReason ?? (switch (error.code) {
       'zy/model-not-configured' => _t(context, '请先在动态设置中配置独立后台模型', 'Configure the independent background model first'),
       'zy/model-unavailable' => _t(context, '后台模型不可用，请检查配置', 'Background model unavailable'),
       'zy/model-budget-exhausted' => _t(context, '今日批准额度不足，至少需要 1 次调用', 'No approved model quota left (needs 1 call)'),

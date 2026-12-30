@@ -178,7 +178,8 @@ class MuseNativeActivityPill extends StatelessWidget {
 
   bool _pending(MuseOwnerIntent i, DateTime now) =>
       i.phase == MuseIntentPhase.proposed && (i.expiresAt == null || i.expiresAt!.isAfter(now));
-  bool _running(MuseTask t) => !t.isTerminal && t.nativeRunning == true && t.outcome!='unavailable';
+  bool _running(MuseTask t) => !t.isTerminal && t.nativeRunning == true && t.outcome!='unavailable' &&
+      !t.admissionUnconfirmed && !t.admissionPreparing && !t.admissionRejected && !t.executionStateUnverified;
   bool get hasActivity => workflowUncertain || intents.any((i) => i.unresolved) || tasks.any((t) => !t.isTerminal || t.isNativeWorkflow);
 
   String _phase(MuseOwnerIntent i, bool zh, DateTime now) => switch (i.phase) {
@@ -192,6 +193,7 @@ class MuseNativeActivityPill extends StatelessWidget {
   };
 
   String _taskState(MuseTask t, bool zh) {
+    if (t.admissionLabel(zh,detailed:true) case final label?) return label;
     if (t.isNativeWorkflow) {
       if (t.outcome == 'unavailable') return zh ? '子Agent状态待核实' : 'Sub-agent state unverified';
       if (t.controlState == 'stopped') return zh ? '子Agent已停止' : 'Sub-agent stopped';
@@ -220,9 +222,10 @@ class MuseNativeActivityPill extends StatelessWidget {
     final activeTasks = tasks.where((t) => !t.isTerminal || t.isNativeWorkflow).toList();
     final nativeCount = activeTasks.where((t) => t.isNativeWorkflow).length;
     final running = activeTasks.where(_running).length;
-    final unclear = intents
+    final unclear = activeTasks.where((t)=>t.admissionUnconfirmed || t.executionStateUnverified).length + intents
         .where((i) => i.phase == MuseIntentPhase.unknown || i.phase == MuseIntentPhase.proposed && !_pending(i, now))
         .length;
+    final preparingTasks=activeTasks.where((t)=>t.admissionPreparing).length;
     final submitted = intents
         .where((i) => i.phase == MuseIntentPhase.submitting || i.phase == MuseIntentPhase.accepted)
         .length;
@@ -232,10 +235,11 @@ class MuseNativeActivityPill extends StatelessWidget {
             if (pending > 0) zh ? '待确认 $pending' : 'Confirm $pending',
             if (running > 0) zh ? '后台 $running' : 'Work $running',
             if (unclear > 0) zh ? '未核实 $unclear' : 'Unknown $unclear',
+            if (preparingTasks>0) zh?'提交中 $preparingTasks':'Submitting $preparingTasks',
             if (pending + running + unclear == 0 && submitted > 0) zh ? '受理状态' : 'Admission',
             if (nativeCount > 0 && running == 0) zh ? '子任务 $nativeCount' : 'Sub-agents $nativeCount',
             if (workflowUncertain) zh?'子任务待核实':'Sub-agents unverified',
-            if (!workflowUncertain && pending + running + unclear + submitted + nativeCount == 0) zh ? '查看后台' : 'Work status',
+            if (!workflowUncertain && pending + running + unclear + submitted + nativeCount + preparingTasks == 0) zh ? '查看后台' : 'Work status',
           ].join(' · ');
     final colors = Theme.of(context).colorScheme;
     return Material(

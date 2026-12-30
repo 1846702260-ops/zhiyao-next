@@ -205,6 +205,9 @@ class MuseTask {
     this.receipt,
     this.receiptEventSeq,
     this.createdAtMs,
+    this.admissionPhase,
+    this.lastError,
+    this.nativePromptDurable,
     this.nativeWorkflowId,
     this.nativeWorkflowJobId,
     this.workflowState,
@@ -253,6 +256,46 @@ class MuseTask {
   final MuseTaskReceipt? receipt;
   final int? receiptEventSeq;
   final int? createdAtMs;
+
+  /// Native submission state is independent of execution status. In particular,
+  /// a legacy status=failed can carry an unknown admission, not an execution failure.
+  final String? admissionPhase, lastError;
+  final bool? nativePromptDurable;
+  bool get admissionUnconfirmed => !isNativeWorkflow &&
+      (admissionPhase == 'unknown' || outcome == 'admission_unconfirmed');
+  bool get admissionPreparing => !isNativeWorkflow &&
+      (admissionPhase == 'preparing' || outcome == 'submitting');
+  bool get admissionRejected => !isNativeWorkflow &&
+      (admissionPhase == 'rejected' || outcome == 'submit_failed');
+  bool get executionStateUnverified => outcome == 'state_unavailable' ||
+      (isNativeWorkflow && outcome == 'unavailable');
+  bool get showKnownProgress => !isTerminal && !admissionUnconfirmed && !admissionRejected && !executionStateUnverified;
+
+  /// Presentation is driven by the durable admission contract, not the presence
+  /// of a pre-created native Work session. Never claim the owner has to resend.
+  String? admissionLabel(bool zh, {bool detailed = false}) {
+    if (admissionUnconfirmed) {
+      if (!detailed) return zh ? '受理状态待核实' : 'Admission unverified';
+      if (lastError == 'browser_unavailable') {
+        return zh ? '浏览器未启动，工作受理状态待核实' : 'Browser launch failed; Work admission unverified';
+      }
+      return zh ? '受理状态待核实，请核对原任务' : 'Admission unverified; inspect original task';
+    }
+    if (admissionPreparing) return zh ? '提交中 · 尚未确认受理' : 'Submitting; acceptance unverified';
+    if (admissionRejected) {
+      return lastError == 'browser_unavailable'
+          ? (zh ? '未受理 · 浏览器启动失败' : 'Not admitted; browser launch failed')
+          : (zh ? '宿主未受理' : 'Host did not admit work');
+    }
+    if (executionStateUnverified && !isNativeWorkflow) {
+      return zh ? '原生执行状态待核实' : 'Execution state unverified';
+    }
+    if (admissionPhase == 'accepted' && nativePromptDurable == false &&
+        nativeRunning != true && !isTerminal) {
+      return zh ? '宿主报告受理 · 持久化待核实' : 'Host reported acceptance; durability unverified';
+    }
+    return null;
+  }
 
   /// A read-only projection of an actual native workflow child, not a bridge
   /// admission, a new manual Work conversation, or an execution receipt.
@@ -324,14 +367,18 @@ class MuseTask {
       receipt: event,
       receiptEventSeq: event.eventSeq ?? receiptEventSeq,
       createdAtMs: createdAtMs,
+      admissionPhase: admissionPhase,
+      lastError: lastError,
+      nativePromptDurable: nativePromptDurable,
       nativeWorkflowId: nativeWorkflowId,
       nativeWorkflowJobId: nativeWorkflowJobId,
       workflowState: workflowState,
     );
   }
 
-  bool get isTerminal => !(isNativeWorkflow && outcome == 'unavailable') &&
-      (status == MuseTaskStatus.completed || status == MuseTaskStatus.failed);
+  bool get isTerminal => admissionRejected || (!admissionUnconfirmed && !admissionPreparing &&
+      !executionStateUnverified &&
+      (status == MuseTaskStatus.completed || status == MuseTaskStatus.failed));
 }
 
 final _requestId = RegExp(r'^[A-Za-z0-9_-]{8,128}$');
@@ -652,6 +699,10 @@ MuseTask decodeMuseTask(Map<String, dynamic> map) {
     summary: summary,
     pendingApproval: pending,
     control: control,
+    admissionPhase: const {'accepted','rejected','preparing','unknown'}.contains(map['admissionPhase'])
+        ? map['admissionPhase'] as String : null,
+    lastError: _boundedText(map['lastError'],max:100),
+    nativePromptDurable: map['nativePromptDurable'] is bool ? map['nativePromptDurable'] as bool : null,
     browser: BrowserState.parse(map['browser'], taskId),
     nativeTurn: nativeTurn,
     nativeEndSeq: nativeEndSeq,
@@ -1169,6 +1220,7 @@ class _ControlTaskCard extends ConsumerWidget {
         task.nativeTurn != null &&
         task.nativeRunning == true &&
         task.nativeEndSeq == null &&
+        !task.admissionUnconfirmed && !task.admissionPreparing && !task.admissionRejected && !task.executionStateUnverified &&
         !task.isTerminal;
     final review = task?.reviewState ?? task?.control?.review;
     if (inline) {
@@ -1179,7 +1231,9 @@ class _ControlTaskCard extends ConsumerWidget {
       return Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          if (failed)
+          if (task.admissionLabel(Localizations.localeOf(context).languageCode=='zh',detailed:true) case final line?)
+            Text(line)
+          else if (failed)
             Text(task.outcome == 'aborted' ? l.commonCancelled : l.activityFailRun)
           else if (summary != null && summary.isNotEmpty)
             SelectableText(summary)
@@ -1333,15 +1387,15 @@ class _TaskFrame extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      _statusLabel(task!.status, l),
+                      task!.admissionLabel(Localizations.localeOf(context).languageCode=='zh') ?? _statusLabel(task!.status, l),
                       style: TextStyle(color: colors.primary, fontWeight: FontWeight.w600),
                     ),
                   ),
-                  if (!task!.isTerminal)
+                  if (task!.showKnownProgress)
                     const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
                 ],
               ),
-            if (task != null && !task!.isTerminal)
+            if (task != null && task!.showKnownProgress)
               const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator(minHeight: 2)),
             if (task == null && loading) Text(l.musePending, style: TextStyle(color: colors.onSurfaceVariant)),
             if (failed) Text(l.museOffline),
