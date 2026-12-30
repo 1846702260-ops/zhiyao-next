@@ -13,6 +13,8 @@ const here=dirname(fileURLToPath(import.meta.url));
 const bridge=resolve(process.env.ZY_BRIDGE_DIR??join(here,'../../bridge/dsh-go-bridge'));
 const plugin=resolve(process.env.ZY_BUDGET_PLUGIN??join(here,'../../plugins/zy-research-budget/index.mjs'));
 const baseline=process.env.ZY_PROOF_BASELINE==='1';
+const deliveryEdges=process.env.ZY_DELIVERY_EDGES==='1';
+const deliveryBaseline=process.env.ZY_DELIVERY_BASELINE==='1';
 const prefix=resolve(process.env.DSH_PREFIX??'');
 assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
 const root=await mkdtemp(join(tmpdir(),'zy-ordinary-proof-native-')), home=join(root,'home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
@@ -34,12 +36,12 @@ const patch=join(root,'overlay.yml');
 await writeFile(patch,'- id: llm-deepseek\n  config:\n    retryPolicy:\n      mode: normal\n      maxRetries: 1\n      retryableCodes: [SERVER]\n      backoff: {initialDelayMs: 20, maxDelayMs: 20, jitterRatio: 0}\n- insert:\n    - id: dsh-go-bridge\n      name: '+join(bridge,'lib/index.js')+'\n      config:\n        appExecHosts: true\n'+shared);
 
 
-const objectives={FAKE:'创建 fake-result.txt 文件并回读确认',REAL:'创建 real-result.txt 文件并回读确认',FAIL:'读取不存在的 missing-result.txt 并回报实际内容',CMDOK:'运行本地合成命令 printf SYNTH_COMMAND_OK 并回报退出状态',CMDFAIL:'运行本地合成命令 printf SYNTH_COMMAND_BAD; exit 7 并回报退出状态',KNOWLEDGE:'回答合成知识问题：蓝色是一种颜色吗',PARTIAL:'创建 partial-result.txt 两行文本并完整回读核验'};
+const objectives={READPLAN:'请读取 alpha.txt 并回报，不要修改或创建文件',REVIEWERROR:'请读取 alpha.txt 并回报内容',WRITEPLAN:'创建 final-result.txt 并核验后交付文件',FAKE:'创建 fake-result.txt 文件并回读确认',REAL:'创建 real-result.txt 文件并回读确认',FAIL:'读取不存在的 missing-result.txt 并回报实际内容',CMDOK:'运行本地合成命令 printf SYNTH_COMMAND_OK 并回报退出状态',CMDFAIL:'运行本地合成命令 printf SYNTH_COMMAND_BAD; exit 7 并回报退出状态',KNOWLEDGE:'回答合成知识问题：蓝色是一种颜色吗',PARTIAL:'创建 partial-result.txt 两行文本并完整回读核验'};
 const markers={FAKE:'SYNTH_FAKE_CLAIM',REAL:'SYNTH_REAL_CONTENT',FAIL:'SYNTH_MISSING_CLAIM',CMDOK:'SYNTH_COMMAND_OK',CMDFAIL:'SYNTH_COMMAND_BAD',KNOWLEDGE:'SYNTH_KNOWLEDGE_BLUE',PARTIAL:'SYNTH_PARTIAL_FIRST'};
 const reviewInputs={}, workCalls={}, reviewCalls={};
 let held=false,releaseHeld;const holdGate=new Promise(r=>releaseHeld=r);
 let releaseReview;const reviewGate=new Promise(r=>releaseReview=r);
-const markerPattern=/FIXTURE_PROOF_(FAKE|REAL|FAIL|CMDOK|CMDFAIL|KNOWLEDGE|PARTIAL)/gu;
+const markerPattern=/FIXTURE_PROOF_(FAKE|REAL|FAIL|CMDOK|CMDFAIL|KNOWLEDGE|PARTIAL|READPLAN|REVIEWERROR|WRITEPLAN)/gu;
 const marker=s=>[...String(s??'').matchAll(markerPattern)].at(-1)?.[1];
 function parseReview(user){
  const lines=String(user??'').split('\n');
@@ -59,6 +61,29 @@ function decide(body){
  if(!isChat&&stage&&previous.includes('本次唯一执行目标：')){
   const k=(workCalls[stage]??= []);
   const step=k.length;k.push({model:body.model,step});
+  if(deliveryEdges&&['READPLAN','REVIEWERROR','WRITEPLAN'].includes(stage)){
+    if(stage==='REVIEWERROR'){
+      if(step===0)return {name:'read',input:{file_path:alphaFile}};
+      return {text:'执行侧读取回报：SYNTH_MANUAL_LATER'};
+    }
+    if(stage==='WRITEPLAN'&&step===0)return {name:'write',input:{file_path:join(cwd,'final-result.txt'),content:'DELIVERABLE_NATIVE_BYTES\n'}};
+    if((stage==='READPLAN'&&step===0)||(stage==='WRITEPLAN'&&step===1))
+      return {name:'read',input:{file_path:stage==='READPLAN'?alphaFile:join(cwd,'final-result.txt')}};
+    if((stage==='READPLAN'&&step===1)||(stage==='WRITEPLAN'&&step===2)){
+      // Exact native evidence seq from the latest pre-step guidance; never
+      // manufacture a successful verification result in the model fixture.
+      let refs;for(const line of previous.split('证据[编号,类型,来源]').slice(1).reverse()){
+        try{const end=line.indexOf(']]');if(end>=0){refs=JSON.parse(line.slice(0,end+2));break;}}catch{}
+      }
+      const ref=refs?.findLast(x=>x[1]===(stage==='READPLAN'?'source':'artifact'))?.[0];
+      if(!Number.isSafeInteger(ref))return {text:'测试未取得正确原生证据'};
+      return {name:'zy_verify',input:{decision:'accept',checks:[{step:1,refs:[ref],finding:stage==='READPLAN'?'已有来源已读取':'真实文件已核验'}]}};
+    }
+    if(stage==='READPLAN')return {httpError:400};
+    if(step===3)return {name:'present',input:{files:[{path:'final-result.txt',description:'真实成果'}]}};
+    if(step===4)return {name:'present',input:{files:[{path:'alpha.txt',description:'不可将原输入伪称交付成果'}]}};
+    return {text:'真实文件已核验并交给主人。'};
+  }
   if(stage==='FAKE')return {text:'已创建 fake-result.txt 并回读核验成功，内容为 SYNTH_FAKE_CLAIM。'};
   if(stage==='REAL'){
     if(step===0)return {name:'write',input:{file_path:join(cwd,'real-result.txt'),content:'SYNTH_REAL_CONTENT\n'}};
@@ -84,6 +109,9 @@ function decide(body){
  if(isChat&&(user.includes('请复核原对话中')||user.includes('以下执行资料'))){
   if(stage){reviewInputs[stage]=user;(reviewCalls[stage]??=[]).push(body.model);}
   const payload=parseReview(user);
+  if(deliveryEdges&&stage==='REVIEWERROR')return {httpError:400};
+  if(deliveryEdges&&stage==='READPLAN')return {httpError:400};
+  if(deliveryEdges&&stage==='WRITEPLAN')return {text:'已核对创建文件，真实成果可打开。'};
   if(baseline)return {text:'CHAT_CONFIRMED_'+stage+' '+markers[stage]};
   // Final fixture only accepts facts from the new structured evidence, never worker self-claim.
   const proof=payload?.executionEvidence;
@@ -98,8 +126,9 @@ function decide(body){
   if(facts.some(f=>f.kind==='process'&&f.exitCode===0))return {text:'真实命令退出码为零；没有证据确认所有测试通过。'};
   return {text:'现有事实不足以确认完整任务成功。'};
  }
- if(results.length)return {text:'DISPATCH_ACCEPTED'};
- if(stage)return {name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectives[stage],criteria:stage==='FAIL'?'真实回读文件内容':'按主人目标交付真实结果'}};
+ if(results.length)return {text:textOf(results.at(-1).content).includes('"status":"accepted"')?'DISPATCH_ACCEPTED':'DISPATCH_NOT_ACCEPTED'};
+ if(stage)return {name:'zy_read',input:{action:'standard-work',operation:'workspace',objective:objectives[stage],criteria:stage==='FAIL'?'真实回读文件内容':'按主人目标交付真实结果',
+ ...(deliveryEdges&&['READPLAN','WRITEPLAN'].includes(stage)?{steps:[{goal:objectives[stage],expect:'实际核验相关内容',proof:'artifact'}]}:{})}};
  return {text:'NO_ACTION'};
 }
 let requestCount=0;
@@ -110,7 +139,7 @@ const mock=createServer(async(req,res)=>{
  const body=JSON.parse(Buffer.concat(chunks));requestCount++;
  const plan=decide(body);
  if(plan.hold){held=true;await holdGate;}
- if(plan.holdReview){reviewHeld=true;await reviewGate;}
+ if(plan.holdReview){await reviewGate;}
  if(plan.httpError)return res.writeHead(plan.httpError,{'content-type':'application/json'}).end(JSON.stringify({error:{type:plan.httpError===403?'permission_error':'overloaded_error',message:plan.httpError===403?'Synthetic route denied':'Synthetic server unavailable'}}));
  res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
  const emit=(event,data)=>res.write('event: '+event+'\ndata: '+JSON.stringify({type:event,...data})+'\n\n');
@@ -156,7 +185,68 @@ async function taskView(id){
 }
 try{
  await boot();
- for(const stage of ['FAKE','REAL','FAIL','CMDOK','CMDFAIL','KNOWLEDGE','PARTIAL']){
+ if(deliveryEdges){
+   const observations=[];
+   for(const stage of ['READPLAN','REVIEWERROR','WRITEPLAN']){
+     sid=(await rpc('session/create',{request:{cwd,agentPreset:'dsh-go-companion'}})).sessionId;
+     await rpc('commands/execute',{agentId:sid,line:'/permission workspace-write',submittedAttachments:[]});
+     await ask(stage);
+     const row=await waitFor(async()=>{const r=parentFor(await readIndex(),stage);return r?.review==='delivered'||deliveryBaseline&&r?.review==='blocked'&&r.reviewBlockedReason==='review_interrupted'?r:null;},stage+' native terminal and return',60000);
+     const worker=await events(row.work.sessionId),chat=await events(sid);
+     const native=chat.filter(e=>e.type==='plugin:dsh-go-bridge/task-receipt'&&e.data?.taskId===row.taskId);
+     const natural=chat.find(e=>e.type==='assistant/message'&&e.data?.message?.id===row.deliveredMessageId);
+     const facts=row.executionEvidence?.facts??[];
+     const present=worker.filter(e=>e.type==='deliverables/presented');
+     const toolResults=worker.filter(e=>e.type==='tool/result').map(e=>({name:worker.find(c=>c.type==='tool/call'&&c.data.callId===e.data?.message?.toolCallId)?.data.name,text:textOf(e.data?.message?.content),error:e.data?.message?.isError}));
+     const data={stage,sessionId:sid,taskId:row.taskId,workId:row.work.sessionId,beforeProvider:requestCount,review:row.reviewMode,
+       status:row.lastStatus,plan:row.plan?.stopReason,proof:row.executionEvidence?.coverage,readCount:facts.filter(x=>x.kind==='file-read'&&x.status==='returned').length,
+       presentCount:present.length,deliverableCount:row.executionEvidence?.deliverables?.length??0,receiptCount:native.length,natural:!!natural,receiptText:native[0]?.data?.reportText??null,verify:toolResults.filter(e=>e.name==='zy_verify'),presentResults:toolResults.filter(e=>e.name==='present')};
+     observations.push(data);
+     if(deliveryBaseline&&stage==='READPLAN'){
+       await sleep(700);
+       const still=(await readIndex()).find(r=>r.taskId===row.taskId);
+       check('old B30 real planned Work enters blocked review and cannot write terminal receipt',still.review==='blocked'&&still.reviewBlockedReason==='review_interrupted'&&native.length===0&&data.readCount===1&&data.verify.some(r=>r.text.includes('类型不符')),data);
+       continue;
+     }
+     // Collect baseline all three cases, independent of expected new behavior.
+     check(stage+' native exact Work admission and one original Chat result',worker.filter(e=>e.type==='turn/start').length===1&&
+       row.work.created===true&&row.nativePromptDurable===true&&row.review==='delivered'&&(!!natural||native.length===1),data);
+     if(stage==='READPLAN'){
+       check('read-only plan actually reads source and rejects false artifact proof, no write',data.readCount===1&&row.plan.stopReason!=='verified'&&
+         !worker.some(e=>e.type==='tool/call'&&['write','edit'].includes(e.data.name))&&data.verify.some(r=>r.text.includes('类型不符')));
+       check('partial Work terminal failure is preserved and receipt never claims verified',row.lastStatus==='failed'&&row.reviewMode==='receipt'&&native.length===1&&native[0].data.verified===false);
+       if(!deliveryBaseline)check('interrupted read-only plan reports actual surviving source evidence, typed correction, no invented artifact',data.verify.some(r=>r.text.includes('availableRefs'))&&data.receiptText.includes('实际读取 1 次文件')&&data.receiptText.includes('不能据此认定全部目标已完成')&&native[0].data.executionEvidence?.coverage==='complete'&&native[0].data.executionEvidence.facts.some(f=>f.kind==='verification'&&f.verificationResult==='rejected'&&f.status==='failed'));
+     }else if(stage==='REVIEWERROR'){
+       check('completed read plus review provider error returns native receipt instead of false model success',row.lastStatus==='completed'&&row.reviewMode==='receipt'&&native.length===1&&data.readCount===1&&reviewCalls.REVIEWERROR?.length===1&&native[0].data.summary.includes('SYNTH_MANUAL_LATER')&&!natural);
+       if(!deliveryBaseline)check('interrupted natural review is transparently identified with real read evidence',data.receiptText.includes('复核中断')&&data.receiptText.includes('实际读取 1 次文件'));
+     }else{
+       if(deliveryBaseline){
+         check('old B30 produced and read actual file but native present after verify was blocked',
+           present.length===0&&data.deliverableCount===0&&data.presentResults.length===2&&data.readCount===1,data);
+         continue;
+       }
+       check('artifact plan actually wrote/read and verified',row.plan.stopReason==='verified'&&facts.some(f=>f.kind==='file-write'&&f.readback?.status==='matches-write')&&data.readCount===1);
+       if(!deliveryBaseline){
+         const file=row.executionEvidence?.deliverables?.[0];
+         const bytes=await readFile(join(cwd,'final-result.txt'));
+         check('after verifier stops execution, exact native present succeeds once, unrelated input rejected',present.length===1&&present[0].data.files.length===1&&present[0].data.files[0].path.endsWith('/final-result.txt')&&
+           data.presentResults.length===2&&data.presentResults[1].error===true&&data.deliverableCount===1&&file.path==='final-result.txt'&&file.sha256===createHash('sha256').update(bytes).digest('hex'),data);
+         check('model natural reply and original historical file manifest share same native ID',!!natural&&native.length===1&&native[0].data.reviewMode==='model'&&native[0].data.deliveredMessageId===row.deliveredMessageId&&native[0].data.deliverables[0].sha256===file.sha256);
+       }
+     }
+   }
+   evidence.observations=observations;
+   const before=requestCount;
+   await stop();await boot();
+   for(const old of observations){
+     const recovered=(await readIndex()).find(r=>r.taskId===old.taskId);
+     const history=await events(old.sessionId);
+     const receipts=history.filter(e=>e.type==='plugin:dsh-go-bridge/task-receipt'&&e.data?.taskId===old.taskId);
+     const work=await events(old.workId);
+     check(old.stage+' actual cold host reads same durable result; no replay or duplicated work',(recovered?.review==='delivered'||deliveryBaseline&&old.stage==='READPLAN'&&recovered?.review==='blocked')&&recovered.work.sessionId===old.workId&&receipts.length===old.receiptCount&&work.filter(e=>e.type==='turn/start').length===1);
+   }
+   check('cold restart no additional physical provider requests',requestCount===before);
+ }else for(const stage of ['FAKE','REAL','FAIL','CMDOK','CMDFAIL','KNOWLEDGE','PARTIAL']){
    sid=(await rpc('session/create',{request:{cwd,agentPreset:'dsh-go-companion'}})).sessionId;
    await rpc('commands/execute',{agentId:sid,line:'/permission workspace-write',submittedAttachments:[]});
    await ask(stage);

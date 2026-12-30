@@ -154,3 +154,28 @@ test('surface link requires matched bytes in a complete ordinary Work window',as
     assert.equal(proof.facts[0]?.readback?.sha256,expected?digest(content):undefined);
   }
 });
+
+test('native verification structured refusal cannot be counted as successful tool action',async()=>{
+  const a=call(3,'zy_verify',{decision:'accept',checks:[]});
+  const b=call(5,'zy_verify',{decision:'insufficient'},2);
+  const proof=await run([a,result(4,a,JSON.stringify({ok:false,message:'type mismatch'})),b,result(6,b,JSON.stringify({ok:true,stop:true}))]);
+  assert.equal(proof.tools.failed,1);
+  assert.deepEqual(proof.facts.map(f=>[f.kind,f.status,f.verificationResult]),[
+    ['verification','failed','rejected'],['verification','returned','insufficient']]);
+});
+
+test('a later different file at the same native presented path is never attached as the verified original write',async()=>{
+  const filePath=row.cwd+'/fixed-result.txt';
+  const w=call(3,'write',{file_path:filePath,content:'original\n'});
+  const r=call(5,'read',{file_path:filePath},2);
+  const p=call(7,'present',{files:[{path:filePath}]},3);
+  const presented=ev(8,'deliverables/presented',{turn:1,callId:p.data.callId,files:[{path:filePath}]});
+  const middle=[w,result(4,w,rendered(filePath,'Created file')),r,result(6,r,rendered(filePath,'1: original\n\n(End of file - total 1 lines)')),p,presented,result(9,p,'Delivered')];
+  const proof=await run(middle,{verifyFile:async()=>({exists:true,bytes:11,sha256:digest('replacement')})});
+  assert.equal(proof.facts[0].readback.status,'differs-from-write');
+  assert.equal(proof.deliverables,undefined);
+  assert.ok(proof.limitations.includes('native-present-version-changed'));
+  const matches=await run(middle,{verifyFile:async()=>({exists:true,bytes:9,sha256:digest('original\n')})});
+  assert.equal(matches.deliverables.length,1);
+  assert.equal(matches.deliverables[0].sha256,digest('original\n'));
+});

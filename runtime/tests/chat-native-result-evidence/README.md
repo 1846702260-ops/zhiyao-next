@@ -12,3 +12,17 @@ env -i HOME="$HOME" PATH="$HOME/.local/node24/bin:/usr/bin:/bin" LANG=C.UTF-8 \
 ```
 
 Set `ZY_PROOF_BASELINE=1` and path overrides `ZY_BRIDGE_DIR`, `ZY_BUDGET_PLUGIN` to a frozen pre-change source snapshot for baseline observations. Successful synthetic natural replies describe the structured native evidence actually provided in the prompt. They do not demonstrate real-model reasoning quality.
+
+### Planned Work and delivery interruption regression
+
+With the same isolated native rc.4 prefix, set `ZY_DELIVERY_EDGES=1`.
+The local synthetic provider deliberately produces three real native paths:
+a read-only task assigned the wrong artifact proof (actual read, native verifier
+rejection, then provider failure and failed main-Chat review); a completed read
+whose review request fails; and a real write/read/verify followed by native
+`present` of the verified artifact and a rejected attempt to present an unrelated
+input. It checks exact receipt/assistant identity, surviving facts, file bytes and
+digest, cold restart, and no new provider calls on recovery. The baseline
+observational mode `ZY_DELIVERY_BASELINE=1` with the B30 locked bridge
+(`ZY_BRIDGE_DIR`) expects the original blocked planned review and missing
+post-verification attachment. No real provider requests or production data.

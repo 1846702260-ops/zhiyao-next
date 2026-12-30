@@ -1,6 +1,6 @@
 import {surfaceFormat} from './companion/surface-format.js';
 import {digest} from './companion/control-browser.js';
-import {bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
+import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {reviewReply} from './companion/control-work.js';
 import {collectWorkEvidence} from './companion/control-work-evidence.js';
 import {createWorkspaceDeliverableReader} from './zy-life/deliverable-reader.js';
@@ -23,7 +23,7 @@ import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS,app
 import { createHash, randomUUID } from 'node:crypto';
 import {bindRecoveryAuthorization,nativeFailureProof,ownerProof,alternativeSelections,recoveryRequestId} from './companion/control-recovery.js';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import * as fsp from 'node:fs/promises';
 
 export const MUSE_TASKS_PATH = '/dsh-go/v1/muse/tasks';
@@ -693,12 +693,28 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   }
   const release=new WeakMap();
   const stopped=new WeakSet();
+  const verifiedPresent=new WeakMap();
   const failedOperation=new WeakMap();
   function planStopped(exec) {
     const session=exec.agent?.session;
     if (!planned.has(session)) return false;
-    if (stopped.has(session) || !hasPlan(exec.agent)) return true;
+    if (!hasPlan(exec.agent)) return true;
     const row=planned.get(session);
+    if(stopped.has(session)){
+      const available=verifiedPresent.get(session);
+      // Verification stops further execution. Native presentation of already
+      // verified outputs is a distinct, read-only delivery action, not a new
+      // execution permission. Permit it once, restricted to exact used files.
+      const files=exec.arguments?.files;
+      if(exec.name!=='present'||row.preparation||!available?.size||exec.signal?.aborted||
+          exec.host!==undefined||nativePolicy(session)!==row.permission||session.header.cwd!==row.cwd||
+          !Array.isArray(files)||!files.length||files.length>available.size)return true;
+      const paths=files.map(f=>typeof f?.path==='string'?relative(row.cwd,resolve(row.cwd,f.path)):null);
+      if(new Set(paths).size!==paths.length||paths.some(p=>!available.has(p)||
+          !inScope(row,'read',{file_path:p})))return true;
+      verifiedPresent.delete(session);
+      return false;
+    }
     if(exec.host!==undefined || !inScope(row,exec.name,exec.arguments) ||
        nativePolicy(session)!==row.permission || session.header.cwd!==row.cwd) return true;
     const failed=failedOperation.get(session);
@@ -726,16 +742,31 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
       const result=verdict(target.plan,args);
       if(result?.ok) bumpStateSeq(target);
-      if(result.stop) stopped.add(agent.session);
+      if(result.stop){
+        stopped.add(agent.session);
+        if(result.ok&&args.decision==='accept'&&!target.plan.browserId&&!target.preparation){
+          const paths=acceptedArtifactPaths(target.plan);
+          if(paths.length)verifiedPresent.set(agent.session,new Set(paths));
+        }
+      }
       return result;
     });
   }
   async function observe(row,enter=false) {
+    if(!enter&&row.review){
+      const saved=await index.get(row.key);
+      if(saved?.review&&saved.plan&&saved.work.sessionId===row.work.sessionId)
+        return {...saved.plan,supplement:saved.supplement};
+    }
     const events=await readEvents(row.work.sessionId);
     const location=locateTaskTurn(events,row.work.promptRequestId);
     return index.mutate(doc=>{
       const target=doc.tasks.find(t=>t.key===row.key);
-      if (!target?.plan || target.review || target.work.sessionId!==row.work.sessionId) return;
+      if (!target?.plan || target.work.sessionId!==row.work.sessionId) return;
+      // A review admission freezes the exact already-observed terminal plan.
+      // Review recovery must be able to read it even after the model review
+      // failed. Do not re-fold later manual Work or spend its plan rounds.
+      if(target.review)return enter?undefined:{...target.plan,supplement:target.supplement};
       advance(target.plan,events,location,row.cwd);
       if(enter && !target.plan.stopReason && target.plan.cursor<target.plan.steps.length){
         if(target.plan.remaining<=0) target.plan.stopReason='budget';
@@ -769,6 +800,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     })
       .catch(()=>getBrowser().close(row.taskId,'failed'));
     stopped.delete(session);
+    verifiedPresent.delete(session);
     failedOperation.delete(session);
     release.get(session)?.();
     release.delete(session);
@@ -2176,10 +2208,14 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       return state;
     };
     for(const row of rows){
-      if(row.review==='delivered'||reviewEnd.isInflight(row.key))continue;
+      if(row.review==='delivered'||reviewEnd.isInflight(row.key)||proof.integrity===false)continue;
       const noticeIdx=events.findIndex(ev=>ev.type==='user/message'&&ev.data?.source?.kind==='plugin:dsh-go-bridge'&&ev.data.id&&ev.data.id===row.reviewId);
       const assistantAfter=noticeIdx>=0?reviewReply(events,noticeIdx,reviewIds):null;
-      if(assistantAfter){
+      if(assistantAfter&&proof.integrity!==false){
+        const agent=webCtx.get('agents')?.get(chatSessionId),sessions=webCtx.get('sessions');
+        if(agent&&typeof sessions?.flush==='function'){
+          try{if(await sessions.flush(agent.session)!==true)continue;}catch{continue;}
+        }
         const changed=await index.mutate(doc=>{
           const t=doc.tasks.find(r=>r.key===row.key);
           if(!t||t.reviewId!==row.reviewId||t.review==='delivered')return false;

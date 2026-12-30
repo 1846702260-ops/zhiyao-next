@@ -8,7 +8,7 @@ import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
 import {preparationArtifactPath} from './proactive-preparation.js';
 
 const MAX_FACTS=24,MAX_FILES=8,MAX_TEXT=300_000,MAX_WINDOW=2400;
-const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create','present']);
+const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create','present','zy_verify']);
 const SENSITIVE_PATH=/(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.git|\.ssh|\.aws|\.gnupg|\.config|[^\\/]*(?:credential|secret|password|token|id_rsa|id_ed25519)[^\\/]*|[^\\/]*\.(?:pem|key|p12|pfx|sqlite|db))(?:$|[\\/])/iu;
 const SHA=/^[a-f0-9]{64}$/;
 const CONTROLLED_PROMPT=/^muse-[A-Za-z0-9_-]{22}-p$/;
@@ -168,6 +168,15 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
         if(fact.status!=='failed')fact.status='unknown';
         add('process-exit-unverified');
       }
+    }else if(tool==='zy_verify'&&fact.status==='returned'){
+      // Native verifier reports typed ok:false inside a successful tool
+      // transport envelope. It is not a successful verification.
+      fact.kind='verification';
+      let check,params;try{check=JSON.parse(textOf(message));params=JSON.parse(d.arguments);}catch{}
+      if(check?.ok===false){fact.status='failed';fact.verificationResult='rejected';}
+      else if(check?.ok===true&&['accept','insufficient','revise'].includes(params?.decision))
+        fact.verificationResult=params.decision==='accept'?'accepted':params.decision;
+      else{fact.status='unknown';add('verifier-outcome-unverified');}
     }else if(['read','write','edit'].includes(tool)&&fact.status==='returned'){
       const t=textOf(message);
       const info=safePath(d,t,row.cwd);
@@ -251,6 +260,10 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       let m;try{m=await verifyFile({row,relativePath:item.path,kind:'native-present'});}catch{/* unavailable */}
       if(m?.exists!==true||!idx(m.bytes))continue;
       const verified=typeof m.sha256==='string'&&SHA.test(m.sha256);
+      // If a native write bound the exact bytes, don't attach a later
+      // replacement at the same path as if it were this task's result.
+      const expected=files.get(item.path)?.lastWrite?.expectedHash;
+      if(expected&&m.sha256!==expected){add('native-present-version-changed');continue;}
       if(!verified&&m.reason!=='file-too-large')continue;
       deliverables.push({...item,bytes:m.bytes,...(verified?{sha256:m.sha256}:{}),readback:verified?'verified':'metadata-only'});
     }

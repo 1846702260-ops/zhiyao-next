@@ -2053,7 +2053,7 @@ test('review delivery confirmation & active-Chat admission: native notice+assist
     'chat-1': [],
   };
   const workEvents = (promptRequestId) => [
-    { seq: 1, type: 'user/message', data: { id: promptRequestId } },
+    { seq: 1, type: 'agent/inbox/spliced', data: { inserted: [{ id: promptRequestId, role: 'user', source: { kind: 'plugin:dsh-go-bridge', plugin: 'dsh-go-bridge', form: 'notice' } }] } },
     { seq: 2, type: 'turn/start', data: { turn: 1 } },
     { seq: 3, type: 'assistant/message', data: { turn: 1, message: { id: 'am-w', content: [{ type: 'text', text: 'Work 结论：A 更合适。' + '复杂复核细节。'.repeat(120) }] } } },
     { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },

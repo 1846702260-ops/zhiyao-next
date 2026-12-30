@@ -135,11 +135,22 @@ export async function applications() {
 // The review notice is inserted AFTER turn/start. Never mistake an unrelated
 // later response or an intermediate tool call for the final report.
 export function reviewReply(events,i,knownReviewIds = new Set()) {
-  const start=events.slice(0,i).findLast(e=>e.type==='turn/start'||e.type==='turn/end');
+  const startIndex=events.findLastIndex((e,j)=>j<i&&(e.type==='turn/start'||e.type==='turn/end'));
+  const start=events[startIndex];
   if (start?.type!=='turn/start' || !Number.isInteger(start.data?.turn)) return;
   const turn=start.data.turn;
-  let last;
+  const belongs=e=>e.data?.source?.kind==='plugin:dsh-go-bridge'&&
+    e.data?.source?.form==='notice'&&knownReviewIds.has(e.data?.id);
+  // An explicitly steered owner's new message may be claimed just before a
+  // queued review. Do not interpret its answer as this task's review.
+  if(events.slice(startIndex+1,i).some(e=>e.type==='user/message'&&!ownerContextBookkeeping(e)&&!belongs(e)))return;
+  let last,previous=events[i];
+  // Native event sequences are contiguous. An omitted page or segment cannot
+  // prove absence of intervening owner input or uncompleted tool operations.
+  for(let j=startIndex+1;j<=i;j++)if(Number.isSafeInteger(events[j-1]?.seq)&&Number.isSafeInteger(events[j]?.seq)&&events[j].seq!==events[j-1].seq+1)return;
   for (const e of events.slice(i+1)) {
+    if(Number.isSafeInteger(previous?.seq)&&Number.isSafeInteger(e.seq)&&e.seq!==previous.seq+1)return;
+    previous=e;
     if (e.type==='turn/start') return;
     if (e.type==='user/message') {
       // The actual rc.4 current runtime-context snapshot is model-surface

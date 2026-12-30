@@ -447,3 +447,15 @@ test('missing service, disabled browser and denied site are separate failures',a
     assert.match(r.message,why);
   }
 });
+
+test('model review reply never attributed across a missing native sequence or preceding unrelated owner message',()=>{
+  const start={type:'turn/start',seq:1,data:{turn:1}};
+  const notice={type:'user/message',seq:2,data:{id:'review',source:{kind:'plugin:dsh-go-bridge',form:'notice'}}};
+  const reply={type:'assistant/message',seq:3,data:{turn:1,message:{id:'answer',content:[{type:'text',text:'结果'}]}}};
+  const end={type:'turn/end',seq:4,data:{turn:1,reason:{kind:'completed'}}};
+  const ids=new Set(['review']);
+  assert.equal(reviewReply([start,notice,reply,end],1,ids),reply);
+  assert.equal(reviewReply([start,notice,{...reply,seq:4},{...end,seq:5}],1,ids),undefined);
+  const owner={type:'user/message',seq:2,data:{id:'owner',source:{kind:'user',rpcId:'new-request'}}};
+  assert.equal(reviewReply([start,owner,{...notice,seq:3},{...reply,seq:4},{...end,seq:5}],2,ids),undefined);
+});

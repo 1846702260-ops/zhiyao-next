@@ -786,3 +786,44 @@ test('fallback-only authorization cannot fund natural report in the original mai
   assert.equal(h.state.receipts.length,1);
   assert.equal((await h.routes.index.list())[0].reviewMode,'receipt');
 });
+
+test('native receipt remains unconfirmed until actual flush, retries exact log without second append or review',async t=>{
+  const h=await harness({summary:'原生只读报告。'});
+  t.after(()=>h.cleanup());
+  let durable=false, flushes=0;
+  const s=await h.submit({requestId:'receipt-flush-boundary'});
+  s.completeWorker();
+  h.services.sessions={flush:async session=>{assert.equal(session,h.owner.session);flushes++;return durable;}};
+  await h.routes.onEnd(s.workerId);
+  let row=await h.routes.index.get(s.row.key);
+  assert.equal(row.review,'blocked');
+  assert.equal(row.receiptDelivered,undefined);
+  assert.equal(row.receiptUnconfirmed,true);
+  assert.equal(h.state.receipts.length,1);
+  await h.routes.retryReviews();
+  assert.equal(h.state.receipts.length,1);
+  assert.equal((await h.routes.index.get(s.row.key)).review,'blocked');
+  durable=true;
+  await h.routes.retryReviews();
+  row=await h.routes.index.get(s.row.key);
+  assert.equal(row.review,'delivered');
+  assert.equal(row.receiptDelivered,true);
+  assert.equal(row.deliveredEventSeq,h.state.receipts[0].seq);
+  assert.equal(h.state.receipts.length,1);
+  assert.equal(h.state.followups.length,0);
+  assert.ok(flushes>=3);
+});
+
+test('plan verdict must not label a changed or missing artifact as fully verified on return',()=>{
+  const row={plan:{stopReason:'verified',steps:[{proof:'artifact',status:'verified'}]},
+    executionEvidence:{coverage:'complete',facts:[],limitations:['durable-file-mismatch']}};
+  const view={status:'completed',receipt:{summary:'原文件已写入。'}};
+  const state=deriveReceiptState(row,view);
+  assert.equal(state.verified,false);
+  assert.equal(state.state,'unverified');
+  assert.equal(state.verificationLevel,'plan-unverified');
+  const data=buildReceiptData({row,view,receiptState:state,reviewId:'rcpt-proof'});
+  assert.equal(data.verification.planVerified,false);
+  assert.equal(data.verified,false);
+  assert.deepEqual(data.executionEvidence.limitations,['durable-file-mismatch']);
+});
