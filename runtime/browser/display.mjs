@@ -58,11 +58,36 @@ export async function display(config,profile,requested='auto'){
     if(!command('--query').includes('current '+width+' x '+height+','))
       throw Error('viewport_unverified');
   }
+  // Xvnc changes its root/framebuffer dimensions, not the existing top-level
+  // Chromium X11 window. With no WM a fullscreen-state request alone is a
+  // no-op (e.g. a 500px mobile window stays 500px on a 1024px desktop screen).
+  // Resize the actual window first; only then apply the emulated viewport.
+  // Chromium's minimum mobile width can be 500; one extra pixel avoids a
+  // one-pixel work-area clamp on Xvnc. The virtual screen clips that margin.
+  const covers=(b,size)=>b?.windowState==='fullscreen' && b.left===0 && b.top===0 &&
+    b.width>=size.width && b.height>=size.height &&
+    b.width<=Math.max(size.width+2,500) && b.height<=size.height+2;
+  async function resizeNativeWindow(cdp,size){
+    const {windowId,bounds}=await cdp.send('Browser.getWindowForTarget');
+    if(covers(bounds,size))return;
+    await cdp.send('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}});
+    await cdp.send('Browser.setWindowBounds',{windowId,bounds:{
+      left:0,top:0,width:size.width+1,height:size.height+1
+    }});
+    await cdp.send('Browser.setWindowBounds',{windowId,bounds:{windowState:'fullscreen'}});
+    for(let i=0;i<20;i++){
+      const actual=await cdp.send('Browser.getWindowBounds',{windowId});
+      if(covers(actual.bounds,size))return;
+      await sleep(30);
+    }
+    throw Error('viewport_unverified');
+  }
   async function configure(page,next){
     if(page.isClosed())return;
     let cdp=sessions.get(page);
     if(!cdp){cdp=await context.newCDPSession(page);sessions.set(page,cdp);}
     const mobile=next==='mobile', size=geometry(next);
+    await resizeNativeWindow(cdp,size);
     // The rendered screen and actual browser device layout, UA, and touch characteristics
     // change together. No navigation/reload (particularly never replay a submitted form).
     if(!desktopUA){
@@ -86,8 +111,6 @@ export async function display(config,profile,requested='auto'){
       screenWidth:size.width,screenHeight:size.height,positionX:0,positionY:0,
       screenOrientation:{type:mobile?'portraitPrimary':'landscapePrimary',angle:0}
     });
-    const {windowId}=await cdp.send('Browser.getWindowForTarget');
-    await cdp.send('Browser.setWindowBounds',{windowId,bounds:{windowState:'fullscreen'}});
     const observed=await page.evaluate(()=>({width:screen.width,height:screen.height,ua:navigator.userAgent}));
     if(observed.width!==size.width||observed.height!==size.height||observed.ua!==(mobile?mobileUA:desktopUA))
       throw Error('viewport_unverified');

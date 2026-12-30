@@ -78,7 +78,25 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
         expired.once('close',()=>resolve(true));expired.once('message',()=>{expired.terminate();resolve(false);});
       }));
     }
+    // The fixture has an intentional solid #edf2fa background around the
+    // edges. RFB canvas dimensions alone cannot detect an old narrow actual
+    // Chromium X11 window leaving half of the wider framebuffer black.
+    async function verifyFullFixtureViewport(rendered,label){
+      const colors=async()=>rendered.locator('canvas').first().evaluate(c=>{
+        const ctx=c.getContext('2d'),w=c.width,h=c.height;
+        const pts=[[2,2],[w-3,2],[2,h-3],[w-3,h-3],[Math.floor(w*.85),Math.floor(h*.9)]];
+        return pts.map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data));
+      });
+      let sampled;
+      await waitFor(async()=>{
+        sampled=await colors();
+        return sampled.every(([r,g,b,a])=>a===255&&Math.abs(r-237)<20&&Math.abs(g-242)<20&&Math.abs(b-250)<20);
+      },label,6000);
+      check(label,true,sampled);
+    }
     const watcher=await draw();
+    if(process.env.MUSE_B29_BROWSER&&process.env.MUSE_B28_BROWSER)
+      await verifyFullFixtureViewport(watcher,'B29 actual mobile framebuffer four corners and right-bottom region visible');
     if(process.env.MUSE_VIEWER_CAPTURE==='1')await watcher.screenshot({path:join(workRoot,'viewer-first-frame.png')});
     ws.close();await watcher.close();
     check('disconnect leaves task paused',(await rows())[0].browser.state==='waiting_user');
@@ -104,12 +122,31 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
       Object.assign(view,changed.body.state);
       leaseNow=changed.body.lease;
       human=await draw(leaseNow);
+      if(process.env.MUSE_B29_BROWSER)
+        await verifyFullFixtureViewport(human,'B29 actual desktop framebuffer four corners and right-bottom region visible');
       const count=modeClicks();
       const canvas=await human.locator('canvas').first().boundingBox();
       await human.mouse.click(canvas.x+60*canvas.width/view.width,canvas.y+35*canvas.height/view.height);
       await waitFor(()=>modeClicks()>count,'B28 real physical pointer coordinate',5000);
       check('B28 real physical pointer reaches scaled target',true);
       if(process.env.MUSE_VIEWER_CAPTURE==='1')await human.screenshot({path:join(workRoot,'b28-desktop-live-frame.png')});
+      if(process.env.MUSE_B29_BROWSER){
+        const roundtrip=await command('mode',{lease:leaseNow,mode:'mobile'});
+        check('B29 same native viewport roundtrip renews human lease',roundtrip.status===200&&
+          roundtrip.body.state.mode==='mobile'&&roundtrip.body.lease!==leaseNow);
+        await human.close();Object.assign(view,roundtrip.body.state);leaseNow=roundtrip.body.lease;
+        human=await draw(leaseNow);
+        await verifyFullFixtureViewport(human,'B29 actual mobile roundtrip framebuffer four corners and full right-bottom region visible');
+        if(process.env.MUSE_VIEWER_CAPTURE==='1')await human.screenshot({path:join(workRoot,'b29-mobile-roundtrip-frame.png')});
+        // Keep the existing end-to-end human workflow on the same original page.
+        // The focus may change during a fullscreen resize, so use the existing
+        // native physical target again before typing the synthetic passcode.
+        const canvas=await human.locator('canvas').first().boundingBox();
+        const count=modeClicks();
+        await human.mouse.click(canvas.x+60*canvas.width/view.width,canvas.y+35*canvas.height/view.height);
+        await waitFor(()=>modeClicks()>count,'B29 native physical pointer after roundtrip',5000);
+        check('B29 pointer still reaches page after roundtrip',true);
+      }
     }
     await human.evaluate(()=>window.typeKeys('abc\r'));
     await new Promise(ok=>setTimeout(ok,900));
