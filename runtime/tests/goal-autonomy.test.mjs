@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createZyStore } from '../bridge/dsh-go-bridge/lib/zy-life/store.js';
+import {GOAL_ACCEPTANCE_PROTOCOL} from '../bridge/dsh-go-bridge/lib/zy-life/goal-acceptance.js';
 import { createZyLife } from '../bridge/dsh-go-bridge/lib/zy-life/service.js';
 
 const CHAT = 'session-chat-goal-autonomy-0001';
@@ -107,6 +108,13 @@ function makePlan(script) {
   return { planner, calls };
 }
 
+function wholeAcceptanceFixture({selection,payload}) {
+  // Synthetic verifier for positive control only. Adversarial cases below
+  // separately return omitted, unknown and changed evidence.
+  const references=payload.sources.filter(s=>s.evidence.length>=4).map(s=>({stepId:s.stepId,taskId:s.taskId,nativeRevision:s.nativeRevision,evidenceId:s.evidenceId,evidenceQuote:s.evidence.slice(0,Math.min(100,s.evidence.length))}));
+  return {verdict:{verdict:'pass',reason:'fixture independent complete coverage',items:payload.requirements.map(r=>({field:r.field,sourceQuote:r.text,verdict:'pass',references}))},
+    usage:{provider:selection.provider,model:selection.model,calls:1,totalTokens:80}};
+}
 async function setup({ script, adapter = makeAdapter(), inspector = freeInspector, autoComplete = true, goal = {}, chat = CHAT, schedulePatch = {}, limits = undefined, verifier = null, policy = null } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'zy-goal-auto-'));
   const store = createZyStore({ filePath: join(dir, 'state.json') });
@@ -125,6 +133,7 @@ async function setup({ script, adapter = makeAdapter(), inspector = freeInspecto
   const verifierCalls = [];
   const defaultVerifier = async ({ selection, payload }) => {
     verifierCalls.push({ selection, payload });
+    if(payload.protocol===GOAL_ACCEPTANCE_PROTOCOL)return wholeAcceptanceFixture({selection,payload});
     const summary = String(payload?.native?.summary ?? '');
     return {
       verdict: {
@@ -255,6 +264,10 @@ test('multi-step real-protocol flow: three distinct native Work steps accumulate
   assert.equal(goal.autonomy.steps[2].deliverableVerification.checks.every((c) => c.ok === true), true);
   assert.equal(ctx.verifierCalls.length, 0, 'mechanical checks require no extra verifier model call');
   // Fourth evaluation: the planner suggests done; deterministic acceptance + owner autoComplete policy completes the ordinary goal.
+  const pending = await ctx.nextTick();
+  assert.equal(pending.goalAction,'done');
+  assert.equal(pending.goal.phase,'active');
+  assert.equal(pending.goal.autonomy.lastReason,'overall-acceptance-pending');
   const finished = await ctx.nextTick();
   assert.equal(finished.ran, true);
   assert.equal(finished.goalAction, 'done');
@@ -267,13 +280,13 @@ test('multi-step real-protocol flow: three distinct native Work steps accumulate
   doc = await ctx.store.read(); goal = doc.goals[0];
   assert.equal(goal.phase, 'completed');
   assert.equal(goal.completion.mode, 'auto-verified');
-  // Four goal planner runs, one model unit each; Work task cost is tracked separately (not called free).
+  // Four goal planner runs + one independent whole-goal verifier, one model unit each; Work task cost is tracked separately (not called free).
   const goalRuns = doc.runs.filter((r) => r.kind === 'goals');
-  assert.equal(goalRuns.length, 4);
+  assert.equal(goalRuns.length, 5);
   assert.equal(goalRuns.every((r) => r.result === 'ok' && r.actualUnits === 1 && r.growthModel.modelUnits === 1), true);
   assert.match(goalRuns[0].growthModel.workCostNote, /Work/);
-  assert.equal(doc.schedule.runsToday.modelUnits, 4);
-  assert.equal(doc.schedule.runsToday.count, 4);
+  assert.equal(doc.schedule.runsToday.modelUnits, 5);
+  assert.equal(doc.schedule.runsToday.count, 5);
   // Further ticks never dispatch more work for the completed goal.
   const after = await ctx.nextTick();
   assert.equal(after.ran, false);
@@ -299,6 +312,8 @@ test('important goal never auto-completes: verified evidence waits for owner dec
   assert.equal(synced.goal.phase, 'active', 'important goal is not auto-completed');
   assert.equal(synced.goal.autonomy.state, 'idle');
   // Planner suggests done with all steps verified, but an important goal always waits for owner confirmation.
+  const pending = await ctx.nextTick();
+  assert.equal(pending.goal.autonomy.lastReason,'overall-acceptance-pending');
   const tick2 = await ctx.nextTick();
   assert.equal(tick2.ran, true);
   assert.equal(tick2.goalAction, 'done');
@@ -558,6 +573,10 @@ test('deliverable verification (mechanical): non-empty summary with missing/wron
   assert.equal(synced.goal.autonomy.steps[2].verification.source, 'native-adapter+mechanical');
   assert.equal(ctx.verifierCalls.length, 0, 'mechanical verification costs no extra model call');
 
+  const pending = await ctx.nextTick();
+  assert.equal(pending.goalAction,'done');
+  assert.equal(pending.goal.phase,'active');
+  assert.equal(pending.goal.autonomy.lastReason,'overall-acceptance-pending');
   const tick4 = await ctx.nextTick();
   assert.equal(tick4.goalAction, 'done');
   assert.equal(tick4.goal.phase, 'completed');
@@ -585,7 +604,7 @@ test('semantic verification: ungrounded forged pass is rejected as unknown (no a
     }),
   ];
   let vi = 0;
-  const verifier = async (args) => replies[Math.min(vi++, replies.length - 1)](args);
+  const verifier = async (args) => args.payload.protocol===GOAL_ACCEPTANCE_PROTOCOL?wholeAcceptanceFixture(args):replies[Math.min(vi++, replies.length - 1)](args);
   const ctx = await setup({ script, goal: { title: '查证官方发布说明', description: '语义验收示例' }, verifier });
   t.after(() => ctx.cleanup());
 
@@ -617,6 +636,10 @@ test('semantic verification: ungrounded forged pass is rejected as unknown (no a
   assert.equal(synced.goal.autonomy.steps[1].deliverableVerification.grounded, true);
   assert.equal(vi, 2);
 
+  const pending = await ctx.nextTick();
+  assert.equal(pending.goalAction,'done');
+  assert.equal(pending.goal.phase,'active');
+  assert.equal(pending.goal.autonomy.lastReason,'overall-acceptance-pending');
   const tick3 = await ctx.nextTick();
   assert.equal(tick3.goalAction, 'done');
   assert.equal(tick3.goal.phase, 'completed');
@@ -624,9 +647,9 @@ test('semantic verification: ungrounded forged pass is rejected as unknown (no a
   const verifyRuns = doc.runs.filter((r) => r.trigger === 'verify');
   assert.equal(verifyRuns.length, 2);
   assert.equal(verifyRuns.every((r) => r.kind === 'goals' && r.growthModel.modelUnits === 1 && r.growthModel.selection.provider === 'test-p'), true);
-  assert.equal(doc.runs.filter((r) => r.trigger === 'schedule').length, 3);
-  assert.equal(doc.schedule.runsToday.modelUnits, 5, '3 planning units + 2 verifier units');
-  assert.equal(doc.schedule.runsToday.count, 3, 'verifier runs do not consume scheduled run count');
+  assert.equal(doc.runs.filter((r) => r.trigger === 'schedule').length, 4);
+  assert.equal(doc.schedule.runsToday.modelUnits, 6, '3 planning + 2 step verification + 1 overall verification');
+  assert.equal(doc.schedule.runsToday.count, 4, 'whole goal uses the regular scheduled slot; step verification does not');
 });
 
 test('owner-configurable step budget: limit pauses for owner (never claims completion); raising limits resumes and completes', async (t) => {
@@ -677,6 +700,10 @@ test('owner-configurable step budget: limit pauses for owner (never claims compl
   finishTask(ctx.adapter, task2, { summary: '补充官方说明：https://b.example.org/docs', revision: 3 });
   synced = await ctx.life.syncWorkOutcome({ goalId: ctx.goalId, taskId: task2 });
   assert.equal(synced.goal.autonomy.state, 'idle');
+  const pending = await ctx.nextTick();
+  assert.equal(pending.goalAction,'done');
+  assert.equal(pending.goal.phase,'active');
+  assert.equal(pending.goal.autonomy.lastReason,'overall-acceptance-pending');
   const tick3 = await ctx.nextTick();
   assert.equal(tick3.goalAction, 'done');
   assert.equal(tick3.goal.phase, 'completed');
@@ -763,4 +790,91 @@ test('reconcile unknown admission: submitting goal link is attached to the exist
   const synced = await ctx.life.syncWorkOutcome({ goalId: ctx.goalId, taskId });
   assert.equal(synced.goal.autonomy.steps[0].verification.verified, true);
   assert.equal(ctx.adapter.creates.length, 1);
+});
+
+test('B30 legacy truncated 50-step history cannot admit 51, even after resume; untruncated 25th preserved',async(t)=>{
+  const plan={action:'step',objective:'Verify additional fixture report',criteria:'Check true report source',requiredCapabilities:['work','search','web-read'],checks:[{type:'summary-citations',min:1}],reason:'next test step'};
+  const ctx=await setup({script:[plan,plan],limits:{maxSteps:50,maxReplans:10}});t.after(()=>ctx.cleanup());
+  const history=(from,to)=>Array.from({length:to-from+1},(_,i)=>({id:'step-'+String(from+i).padStart(4,'0'),status:'superseded'}));
+  // Before fix .slice(-24) made retained length the budget counter.
+  await ctx.store.mutate(d=>{const a=d.goals[0].autonomy;a.steps=history(1,24);a.stepSeq=24;a.stepsConsumed=24;});
+  const a=await ctx.tickAt(ctx.nowRef.t);
+  assert.equal(a.goal.autonomy.steps.length,25);assert.equal(a.goal.autonomy.stepsConsumed,25);
+  assert.equal(a.goal.autonomy.steps.at(-1).id,'step-0025');
+  // Represent actual old truncated shape after 50 lifetime admissions.
+  await ctx.store.mutate(d=>{const a=d.goals[0].autonomy;a.steps=history(27,50);a.stepSeq=50;delete a.stepsConsumed;a.state='idle';a.nextEvaluateAt=isoAt(ctx.nowRef.t);});
+  await ctx.life.updateGoalAutonomy(ctx.goalId,{action:'pause'});
+  await ctx.life.updateGoalAutonomy(ctx.goalId,{action:'resume'});
+  const b=await ctx.nextTick();assert.equal(b.goalAction,'needs_owner');
+  assert.equal(b.goal.autonomy.stepsConsumed,50);assert.equal(b.goal.autonomy.stepSeq,50);
+  assert.equal(b.goal.autonomy.blockedReason,'step-budget-reached');assert.equal(ctx.adapter.creates.length,1);
+  const reopened=createZyStore({filePath:join(ctx.dir,'state.json')});
+  assert.equal((await reopened.read()).goals[0].autonomy.stepSeq,50);
+  assert.equal(ctx.plan.calls.at(-1).payload.budget.stepsRemaining,0);
+});
+
+test('B30 whole goal verifies all owner fields, rejects changed checked file and pauses/revokes while verifier runs',async(t)=>{
+  const step={action:'step',objective:'Write fixture file',criteria:'Check literal proof',requiredCapabilities:['work','files'],checks:[{type:'file-contains',path:'proof.txt',values:['A-proof']}],reason:'fixture'};
+  const done={action:'done',reason:'planner proposed complete'};
+  for(const variant of ['omit','unknown','changed','revoked']){
+    let ctx,entered,release; const started=new Promise(r=>entered=r),hold=new Promise(r=>release=r);
+    const verifier=async args=>{
+      const good=wholeAcceptanceFixture(args);
+      if(variant==='omit')good.verdict.items=good.verdict.items.filter(i=>i.field==='title');
+      if(variant==='unknown'){good.verdict.verdict='unknown';good.verdict.items.at(-1).verdict='unknown';}
+      if(variant==='changed')ctx.writeFile('proof.txt','wrong artifact');
+      if(variant==='revoked'){entered();await hold;}
+      return good;
+    };
+    ctx=await setup({script:[step,done],goal:{title:'Produce A and B',description:'B also explicitly required'},verifier});
+    t.after(()=>ctx.cleanup());
+    await ctx.tickAt(ctx.nowRef.t);
+    ctx.writeFile('proof.txt','A-proof');
+    const task=ctx.adapter.creates[0].taskId;finishTask(ctx.adapter,task,{summary:'A-proof in file, no B yet',revision:2});
+    await ctx.life.syncWorkOutcome({goalId:ctx.goalId,taskId:task});
+    const pending=await ctx.nextTick();assert.equal(pending.goal.phase,'active');assert.ok(pending.goal.autonomy.completionPending);
+    const pendingVerification=ctx.nextTick();
+    if(variant==='revoked'){
+      await started;
+      assert.equal((await ctx.life.tick({nowMs:ctx.nowRef.t})).reason,'in-flight');
+      assert.equal((await ctx.life.reconcileRuns()).reconciled,false);
+      await ctx.life.updateGoalAutonomy(ctx.goalId,{action:'revoke'});release();
+    }
+    await pendingVerification;
+    const final=(await ctx.store.read()).goals[0];
+    assert.equal(final.phase,'active',variant);
+    assert.equal(final.autonomy.wholeGoalAcceptance,null);
+    assert.equal(final.autonomy.blockedReason,{'omit':'overall-requirements-not-covered','unknown':'overall-requirements-unmet','changed':'deliverable-evidence-changed','revoked':'owner-revoked'}[variant]);
+  }
+});
+
+test('B30 one-unit shared daily quota resumes a pending semantic step on next owner window, without repeating Work',async(t)=>{
+  const ctx=await setup({script:[{action:'step',objective:'Read published fixture result',criteria:'Return exact publication summary',requiredCapabilities:['work','search','web-read'],reason:'fixture'}],
+   schedulePatch:{timeWindow:{startHour:8,endHour:23},budget:{maxRunsPerDay:20,maxModelUnitsPerDay:1,maxItemsPerRun:5}}});
+  t.after(()=>ctx.cleanup());
+  await ctx.tickAt(ctx.nowRef.t);const task=ctx.adapter.creates[0].taskId;
+  finishTask(ctx.adapter,task,{summary:'Actual published fixture summary',revision:2});
+  await ctx.life.syncWorkOutcome({goalId:ctx.goalId,taskId:task});
+  let g=(await ctx.store.read()).goals[0];
+  assert.equal(g.autonomy.steps[0].deliverableVerification.status,'pending');
+  assert.equal(ctx.verifierCalls.length,0);
+  assert.equal(g.autonomy.nextEvaluateAt,'2026-12-29T00:00:00.000Z');
+  await ctx.tickAt(Date.parse('2026-12-29T08:01:00+08:00'));
+  g=(await ctx.store.read()).goals[0];
+  assert.equal(g.autonomy.steps[0].verification.verified,true);
+  assert.equal(ctx.verifierCalls.length,1);assert.equal(ctx.adapter.creates.length,1);
+  assert.equal((await ctx.store.read()).schedule.runsToday.modelUnits,1);
+});
+
+test('B30 late native admission after explicit goal revocation stays revoked and requests real cancellation',async t=>{
+ const adapter=makeAdapter(),nativeCreate=adapter.createWork.bind(adapter);
+ let entered,release;const started=new Promise(r=>entered=r),hold=new Promise(r=>release=r);
+ adapter.createWork=async args=>{entered();await hold;return nativeCreate(args);};
+ const ctx=await setup({adapter,script:[{action:'step',objective:'Prepare isolated file',criteria:'Check fixture source',requiredCapabilities:['work','search','web-read'],checks:[{type:'summary-citations',min:1}],reason:'fixture'}]});
+ t.after(()=>ctx.cleanup());
+ const running=ctx.tickAt(ctx.nowRef.t);await started;
+ await ctx.life.updateGoalAutonomy(ctx.goalId,{action:'revoke'});release();await running;
+ const g=(await ctx.store.read()).goals[0],s=g.autonomy.steps[0];
+ assert.equal(g.autonomy.state,'revoked');assert.equal(s.status,'policy_revoked');assert.equal(s.cancelResult.cancelled,true);
+ assert.deepEqual(adapter.cancels,[s.taskId]);assert.equal(g.phase,'active');
 });

@@ -27,6 +27,8 @@ import {
   createGoalPlanner, evaluateMechanicalChecks, buildStepVerificationPayload, validateStepVerificationOutput,
 } from './goal-engine.js';
 import { createGoalPolicyAdapter, normalizeGoalLimits, DEFAULT_GOAL_LIMITS } from './goal-policy.js';
+import { goalStepsUsed, goalAcceptanceBinding, goalEvidenceDigest, buildGoalAcceptancePayload, validateGoalAcceptanceOutput } from './goal-acceptance.js';
+import { growthZone, normalizeGrowthZone, scheduleLocalDate, budgetDate as ownerBudgetDate, nextCivilMidnight, nextBudgetWindow, ownerInWindow, ownerWindowStartAfter } from './growth-clock.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -296,29 +298,6 @@ function updateGrowthRejection(doc,selection,usage,result,at){
   else if(result==='ok'&&growthRejection(doc.schedule,selection))delete doc.schedule.growthRejectedSelection;
 }
 
-function localParts(ms) {
-  const cst = new Date(ms + CST_OFFSET_MS);
-  return {
-    date: cst.toISOString().slice(0, 10),
-    hour: cst.getUTCHours(),
-    minute: cst.getUTCMinutes(),
-  };
-}
-
-function inWindow(ms, window) {
-  const { hour } = localParts(ms);
-  return hour >= window.startHour && hour < window.endHour;
-}
-
-function windowStartAfter(ms, window) {
-  // Next startHour (CST) strictly after `ms` when outside the window.
-  const { hour } = localParts(ms);
-  const cst = new Date(ms + CST_OFFSET_MS);
-  const dayStart = Date.UTC(cst.getUTCFullYear(), cst.getUTCMonth(), cst.getUTCDate()) - CST_OFFSET_MS;
-  if (hour < window.startHour) return dayStart + window.startHour * 3600e3;
-  return dayStart + 24 * 3600e3 + window.startHour * 3600e3;
-}
-
 function hasActiveGoal(doc, item) {
   return doc.goals.some(g => g.phase === 'active' && item.linkedGoalIds?.includes(g.id));
 }
@@ -334,9 +313,9 @@ function clearInactiveReminders(doc) {
 function markGoalUpdate(doc, item, at) {
   const s = doc.schedule;
   const ms = Date.parse(at);
-  if (!s.approvals.majorUpdates || s.emergencyStopped || !inWindow(ms, s.timeWindow) ||
+  if (!s.approvals.majorUpdates || s.emergencyStopped || !ownerInWindow(s, ms) ||
       item.verification !== 'verified' || !hasActiveGoal(doc, item)) return;
-  const { date } = localParts(ms);
+  const date = ownerBudgetDate(s, ms);
   const count = s.remindersToday?.date === date ? s.remindersToday.count : 0;
   if (count >= s.budget.maxRemindersPerDay) return;
   s.remindersToday = { date, count: count + 1 };
@@ -368,7 +347,7 @@ function computeNextRun(schedule, fromMs) {
   const eff = effectiveSchedule(schedule);
   if (!eff) return null;
   let next = fromMs + eff.intervalMinutes * 60e3;
-  if (!inWindow(next, schedule.timeWindow)) next = windowStartAfter(next, schedule.timeWindow);
+  if (!ownerInWindow(schedule, next)) next = ownerWindowStartAfter(schedule, next);
   return iso(next);
 }
 
@@ -422,7 +401,7 @@ export function goalFollowupView(goal, schedule, inspection, plannerAvailable, n
   const enabled = autonomy?.enabled === true;
   const masterEnabled = schedule.enabled === true && schedule.mode !== 'off' && !schedule.emergencyStopped;
   const budgetRemaining = Math.max(0, Math.floor(modelQuota(schedule,
-    normalizeLedger(schedule.runsToday, localParts(nowMs).date)).remaining));
+    normalizeLedger(schedule.runsToday, ownerBudgetDate(schedule, nowMs))).remaining));
   const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
   const step=[...(autonomy?.steps??[])].reverse().find(s=>s&& !['completed','superseded','cancelled'].includes(s.status) && typeof s.objective==='string'&&s.objective.trim());
   const plan=step?{objective:step.objective,criteria:typeof step.criteria==='string'?step.criteria:'',status:typeof step.status==='string'?step.status:'unknown'}:null;
@@ -460,7 +439,7 @@ export function goalFollowupView(goal, schedule, inspection, plannerAvailable, n
 }
 function scheduleView(schedule, nowMs = Date.now()) {
   const eff = effectiveSchedule(schedule);
-  const today = localParts(nowMs).date;
+  const today = ownerBudgetDate(schedule, nowMs);
   const runsToday = normalizeLedger(schedule.runsToday, today);
   const scheduled = schedule.enabled === true && schedule.emergencyStopped !== true &&
     typeof schedule.nextRunAt === 'string' && !Number.isNaN(Date.parse(schedule.nextRunAt));
@@ -475,7 +454,7 @@ function scheduleView(schedule, nowMs = Date.now()) {
     growthModelSelection: schedule.growthModelSelection ? copy(schedule.growthModelSelection) : null,
     growthAutomaticBlock: (()=>{const f=growthRejection(schedule,schedule.growthModelSelection);return f?{reason:'growth-request-invalid-await-owner',at:f.at,diagnostic:copy(f.diagnostic)}:null;})(),
     stopReason: schedule.stopReason,
-    timezone: 'Asia/Shanghai',
+    timezone: growthZone(schedule),
     scheduled,
     planNote,
     timeWindow: copy(schedule.timeWindow),
@@ -587,7 +566,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   // remains in the existing Idea and Work link; no additional queue or ledger.
   let preparationFlight = null;
   const canPrepare=()=>typeof preparationSourceVerifier==='function'&&typeof preparationPolicy==='function'&&preparationPolicy()===true;
-  let goalFlight = false; // single-flight per owner (feed explore & ideas generation share it)
+  let goalFlight = false;
+  let goalVerificationFlight = false;
+  let goalController = null;
   const resolvedCapabilities = () => {
     if (typeof ideaCapabilities === 'function') {
       try { return ideaCapabilities(); } catch { /* fall through */ }
@@ -903,7 +884,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         doc.schedule.lastResult = { runId: run.id, result: 'failed', reason: 'interrupted-by-restart', produced: 0, at };
       }
       if (doc.schedule?.runsToday) {
-        const ledger = normalizeLedger(doc.schedule.runsToday, doc.schedule.runsToday.date ?? localParts(nowMs).date);
+        const ledger = normalizeLedger(doc.schedule.runsToday, doc.schedule.runsToday.date ?? ownerBudgetDate(doc.schedule, nowMs));
         ledger.reservedUnits = Math.max(0, ledger.reservedUnits - (run.reservedUnits ?? 0));
         ledger.modelUnits += run.budgetUsed ?? run.reservedUnits ?? 0;
         doc.schedule.runsToday = ledger;
@@ -951,7 +932,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (trigger === 'schedule') {
       doc.schedule.lastResult = { runId, kind: runKind, result: 'skipped', reason, at };
       recordKindResultInDoc(doc, runKind === 'ideas' ? 'ideas' : runKind === 'goals' ? 'goals' : 'feed', { runId, result: 'skipped', reason, at });
-      doc.schedule.nextRunAt = computeNextRun(doc.schedule, nowMs);
+      // One remaining unit can still serve Ideas/Goals; only a truly
+      // exhausted shared ledger defers all growth to the next owner day.
+      const s=doc.schedule;
+      const noUnits=reason==='model-budget-exhausted'&&modelQuota(s,normalizeLedger(s.runsToday,ownerBudgetDate(s,nowMs))).remaining<1;
+      s.nextRunAt=noUnits?iso(nextBudgetWindow(s,nowMs)):computeNextRun(s,nowMs);
     }
     return { kind: 'skipped', run: copy(run), reason };
   }
@@ -986,6 +971,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (inFlightWorkLinks.size) {
       if (trigger === 'schedule') return {ran:false, reason:'in-flight', items:[]};
       conflict('正在派发 Work，请稍后再试');
+    }
+    if(goalFlight||goalVerificationFlight) {
+      if(trigger==='schedule')return {ran:false,reason:'in-flight',items:[]};
+      conflict('后台目标核验正在运行，请稍后再试');
     }
     if (flight) {
       if (requestId && flight.kind === 'explore' && flight.requestId === requestId) return flight.promise;
@@ -1047,7 +1036,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const instructionVersion = doc.feedInstruction.version;
       const eff = effectiveSchedule(s) ?? { maxItemsPerRun: 5, maxRunsPerDay: 6, intervalMinutes: 120 };
       const limitItems = Number.isInteger(maxItems) && maxItems > 0 ? Math.min(maxItems, 20) : eff.maxItemsPerRun;
-      const today = localParts(nowMs).date;
+      const today = ownerBudgetDate(s, nowMs);
       const ledger = normalizeLedger(s.runsToday, today);
       let reservedUnits = 0;
       let dueSlot = null;
@@ -1358,10 +1347,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
 
       // Unified ledger settlement (manual & schedule): release this run's reservation, consume
       // actual units (failures/cancels/unknown conservative bounds are already in finalUnits).
-      const budgetDate = run.budgetDate ?? localParts(nowMs).date;
+      const budgetDate = run.budgetDate ?? ownerBudgetDate(doc.schedule, nowMs);
       if (doc.schedule.runsToday?.date && doc.schedule.runsToday.date !== budgetDate) {
         // Day rolled over mid-run: keep today's ledger and conservatively account consumed units.
-        const todayLedger = normalizeLedger(doc.schedule.runsToday, localParts(nowMs).date);
+        const todayLedger = normalizeLedger(doc.schedule.runsToday, ownerBudgetDate(doc.schedule, nowMs));
         todayLedger.modelUnits += finalUnits;
         doc.schedule.runsToday = todayLedger;
       } else {
@@ -1889,6 +1878,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (trigger === 'schedule') return {ran:false, reason:'in-flight', ideas:[]};
       conflict('正在派发 Work，请稍后再试');
     }
+    if(goalFlight||goalVerificationFlight) {
+      if(trigger==='schedule')return {ran:false,reason:'in-flight',ideas:[]};
+      conflict('后台目标核验正在运行，请稍后再试');
+    }
     if (flight) {
       if (requestId && flight.kind === 'ideas' && flight.requestId === requestId && flight.seed === (seedIdeaId ?? null)) return flight.promise;
       if (trigger === 'schedule') {
@@ -1958,7 +1951,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const instructionVersion = doc.feedInstruction.version;
       const eff = effectiveSchedule(s) ?? { maxItemsPerRun: 5 };
       const limitItems = Number.isInteger(maxItems) && maxItems > 0 ? Math.min(maxItems, 5) : Math.min(3, eff.maxItemsPerRun ?? 3);
-      const today = localParts(nowMs).date;
+      const today = ownerBudgetDate(s, nowMs);
       const ledger = normalizeLedger(s.runsToday, today);
       const costClass = strictModel ? (selectionInspection?.costClass ?? 'unknown') : 'free';
       const snapshotSelection = strictModel ? (selectionInspection?.selection ?? null) : (selectionInspection?.selection ?? { provider: 'unit-isolated', model: 'mock-idea-generator' });
@@ -2409,9 +2402,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const finalUsage = usageRecord
         ? { ...usageRecord, ...(cancelledFinal ? { aborted: true } : {}), ...(usageNote ? { usageNote } : {}) }
         : (finalUnits > 0 ? { calls: finalUnits, tokensUnknown: true, ...(usageNote ? { usageNote } : {}) } : undefined);
-      const budgetDate = run.budgetDate ?? localParts(nowMs).date;
+      const budgetDate = run.budgetDate ?? ownerBudgetDate(doc.schedule, nowMs);
       if (doc.schedule.runsToday?.date && doc.schedule.runsToday.date !== budgetDate) {
-        const todayLedger = normalizeLedger(doc.schedule.runsToday, localParts(nowMs).date);
+        const todayLedger = normalizeLedger(doc.schedule.runsToday, ownerBudgetDate(doc.schedule, nowMs));
         todayLedger.modelUnits += finalUnits;
         doc.schedule.runsToday = todayLedger;
       } else {
@@ -2790,6 +2783,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       mode: 'auto-verified',
       at,
       verifiedBy: 'native-adapter',
+      verificationMethod:'native-readback+whole-goal-verifier',
       acceptance: acceptance ? copy(acceptance) : null,
     };
     if (goal.autonomy && typeof goal.autonomy === 'object') {
@@ -3182,7 +3176,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if(preparation){
         if(kind!=='idea'||!preparationMatches(doc,entity,preparation,{candidate:true})||
            doc.workLinks.some(l=>l.refId!==refId&&l.preparation?.origin?.rootSourceId===preparation.origin.rootSourceId)||
-           doc.workLinks.some(l=>l.preparation&&localParts(Date.parse(l.createdAt)).date===localParts(now()).date))
+           doc.workLinks.some(l=>l.preparation&&scheduleLocalDate(doc.schedule,Date.parse(l.createdAt))===scheduleLocalDate(doc.schedule,now())))
           fail('zy/preparation-revoked',409,'主人未授权、线索已撤回或今日已有主动准备任务');
       }
       if (autonomyStep) {
@@ -3469,7 +3463,16 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         const goal=latest.goals.find(g=>g.id===refId);
         if(goal?.phase!=='active'||goalContentHash(goal)!==expectedContentHash)fail('zy/goal-state-changed',409,'目标在派发前已暂停或更新，未派发');
       }
+      const autonomyAdmissionCheck=autonomyStep?async()=>{
+        const fresh=await store.read(),g=fresh.goals.find(g=>g.id===refId),a=g?normalizeGoalAutonomy(g):null,st=a?.steps.find(st=>st.id===autonomyStep.stepId);
+        return Boolean(g&&a&&autonomyEnabledForGoal(g)&&st?.status==='admitted'&&st.generation===autonomyStep.generation&&
+          st.authorizedScope?.policyVersion===a.policyVersion&&fresh.schedule.goals?.enabled===true&&
+          fresh.schedule.enabled===true&&!fresh.schedule.emergencyStopped&&fresh.schedule.mode!=='off'&&
+          growthSnapshotPolicy(pre.link.growthSnapshot,fresh.schedule).ok);
+      }:null;
+      if(autonomyAdmissionCheck&&!await autonomyAdmissionCheck())fail('zy/goal-policy-revoked',409,'目标授权已变更，未派发');
       submitted = await workAdapter.createWork({
+        ...(autonomyAdmissionCheck?{autonomyAdmissionCheck}:{}),
         kind, refId, title: pre.title, description: pre.description,
         ...(chatRef ? { chatSessionId: chatRef } : {}), nativeRequestId,
         ...(pre.link.growthSnapshot ? { growthSnapshot: pre.link.growthSnapshot } : {}),
@@ -3717,6 +3720,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         }
         taskIds = [...new Set(taskIds)];
       }
+      a.completionPending=null; a.wholeGoalAcceptance=null;
       goal.autonomy = a;
       goal.updatedAt = at;
       return { goal: goalView(goal), taskIds };
@@ -3799,10 +3803,13 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       });
       const work = out.work;
       if (work?.taskId) {
-        await store.mutate((d) => {
+        const lateRevoked=await store.mutate((d) => {
           const g = d.goals.find((x) => x.id === goalId); const a2 = g ? normalizeGoalAutonomy(g) : null; const st = a2?.steps.find((x) => x.id === stepId);
-          if (!st) return;
+          if (!st) return false;
           st.taskId = work.taskId; st.workLinkId = work.id ?? st.workLinkId ?? null;
+          if(st.status==='policy_revoked'||a2.state==='revoked'){
+            st.status='policy_revoked';st.cancelRequested=true;st.updatedAt=at;g.autonomy=a2;g.updatedAt=at;return true;
+          }
           st.status = 'dispatched'; st.attempts = (st.attempts ?? 0) + 1; st.dispatchedAt = at; st.updatedAt = at;
           delete st.lastError;
           if (a2.enabled === true && !['paused', 'disabled', 'revoked', 'completed'].includes(a2.state)) {
@@ -3810,7 +3817,14 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           }
           a2.updatedAt = at; g.autonomy = a2; g.updatedAt = at;
           if (g.stage === 'planned' || g.stage === 'review') g.stage = 'in_progress';
+          return false;
         });
+        if(lateRevoked){
+          let result={cancelled:false,reason:'cancel-unavailable'};
+          try{if(typeof workAdapter.cancelWork==='function')result=await workAdapter.cancelWork(work.taskId);}catch{result={cancelled:false,reason:'cancel-unconfirmed'};}
+          await store.mutate(d=>{const g=d.goals.find(g=>g.id===goalId),st=g?.autonomy?.steps?.find(s=>s.id===stepId);if(st?.status==='policy_revoked')st.cancelResult={cancelled:result.cancelled===true,reason:result.reason??null};});
+          return {ok:false,reason:'policy-revoked',taskId:work.taskId,cancelled:result.cancelled===true};
+        }
         return { ok: true, taskId: work.taskId, linkId: work.id ?? null };
       }
       if (out.pending) return { ok: false, pending: true, unconfirmed: true, reason: 'dispatch-pending' };
@@ -3849,7 +3863,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     }
   }
 
-  async function reconcileGoalAutonomySteps({ nowMs = now() } = {}) {
+  async function reconcileGoalAutonomySteps({ nowMs = now(), fromGoalFlight=false } = {}) {
     if (!workAdapter || typeof workAdapter.getWork !== 'function') return { checked: 0, updated: 0, attached: 0, dispatched: 0, errors: 0 };
     const doc = await store.read();
     const work = [];
@@ -3950,7 +3964,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     let verified = 0, verifyDeferred = 0;
     for (const item of pendingVerify) {
       try {
-        const res = await verifyGoalStepDeliverable({ goalId: item.goalId, stepId: item.stepId, nowMs });
+        const res = await verifyGoalStepDeliverable({ goalId: item.goalId, stepId: item.stepId, nowMs, fromGoalFlight });
         if (res?.ok) verified += 1;
         else if (res?.deferred) verifyDeferred += 1;
       } catch { errors += 1; }
@@ -3963,9 +3977,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     if (!run || run.status !== 'running') return run ?? null;
     const at = iso(nowMs);
     const finalUnits = Number.isFinite(actualUnits) ? Math.max(0, actualUnits) : (run.reservedUnits ?? 1);
-    const budgetDate = run.budgetDate ?? localParts(nowMs).date;
+    const budgetDate = run.budgetDate ?? ownerBudgetDate(doc.schedule, nowMs);
     if (doc.schedule.runsToday?.date && doc.schedule.runsToday.date !== budgetDate) {
-      const todayLedger = normalizeLedger(doc.schedule.runsToday, localParts(nowMs).date);
+      const todayLedger = normalizeLedger(doc.schedule.runsToday, ownerBudgetDate(doc.schedule, nowMs));
       todayLedger.modelUnits += finalUnits;
       doc.schedule.runsToday = todayLedger;
     } else {
@@ -4003,19 +4017,141 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   }
 
   async function runGoalAutonomy({ trigger = 'schedule', nowMs = now() } = {}) {
-    if (goalFlight) return { ran: false, reason: 'in-flight' };
+    if (goalFlight || flight || goalVerificationFlight) return { ran: false, reason: 'in-flight' };
     goalFlight = true;
+    goalController = new AbortController();
     try {
       return await runGoalAutonomyInner({ trigger, nowMs });
     } finally {
-      goalFlight = false;
+      goalFlight = false; goalController=null;
     }
+  }
+
+  // Collect fresh native evidence and narrowly scoped proof of existing declared
+  // file checks. Never send arbitrary file contents to a growth-model provider.
+  async function collectWholeGoalEvidence(g,a) {
+    if (!assessGoalAcceptance({goal:g,autonomy:a}).allStepsVerified) return {ok:false,reason:'steps-no-longer-verified'};
+    const sources=[];
+    for(const st of autonomyPendingSteps(a)) {
+      if(!st.taskId||typeof workAdapter?.getWork!=='function')return {ok:false,reason:'native-evidence-unavailable'};
+      let info;
+      try{info=await workAdapter.getWork(st.taskId);}catch{return {ok:false,reason:'native-evidence-unavailable'};}
+      const observed=assessNativeStepOutcome({step:st,info,at:iso(now())});
+      const ref=observed.resultRef;
+      if(!observed.verification?.verified||!ref||info.taskId!==st.taskId||ref.nativeRevision!==st.resultRef.nativeRevision||
+         ref.summary!==st.resultRef.summary||(ref.nativeRevision==null&&ref.nativeUpdatedAt!==st.resultRef.nativeUpdatedAt))
+        return {ok:false,reason:'native-evidence-changed'};
+      const base={stepId:st.id,taskId:st.taskId,nativeRevision:ref.nativeRevision,nativeUpdatedAt:ref.nativeUpdatedAt,objective:st.objective,criteria:st.criteria};
+      sources.push({...base,evidenceId:st.id+':native',evidence:ref.summary});
+      const checks=Array.isArray(st.checks)?st.checks:[];
+      const files={};
+      for(const p of [...new Set(checks.filter(c=>typeof c?.path==='string').map(c=>c.path))]){
+        try { files[p]=await deliverableReader?.readFile({goalId:g.id,chatSessionId:g.chatSessionId??null,taskId:st.taskId,path:p}); }
+        catch {return {ok:false,reason:'deliverable-evidence-unavailable'};}
+      }
+      if(checks.length){
+        const evaluated=evaluateMechanicalChecks({checks,summary:ref.summary,files});
+        if(evaluated.status!=='passed')return {ok:false,reason:'deliverable-evidence-changed'};
+        for(let i=0;i<checks.length;i++){
+          const check=checks[i], result=evaluated.checks[i];
+          if(!result?.ok)return {ok:false,reason:'deliverable-evidence-changed'};
+          const file=files[check.path];
+          // Use only already-declared checked content/keys, not private file bodies.
+          const verified={type:check.type,path:check.path??null,bytes:result.bytes??file?.bytes??null,
+            values:check.values??null,keys:check.keys??null,found:result.found??null,
+            contentDigest:typeof file?.content==='string'&&!file.truncated?createHash('sha256').update(file.content).digest('hex'):null};
+          sources.push({...base,evidenceId:st.id+':check:'+i,evidence:JSON.stringify(verified)});
+        }
+      }
+    }
+    return {ok:true,sources};
+  }
+
+  async function runWholeGoalAcceptance(pre,{trigger,nowMs}) {
+    const initial=await store.read(), g0=initial.goals.find(g=>g.id===pre.goalId), a0=g0?normalizeGoalAutonomy(g0):null;
+    let proof=null,why='overall-acceptance-unverified', usage=null, units=0,missingFields=[],unmet=[];
+    const policyAlive=(doc,g,a)=>Boolean(g&&a&&autonomyEnabledForGoal(g)&&doc.schedule.goals?.enabled===true&&
+      doc.schedule.enabled===true&&!doc.schedule.emergencyStopped&&doc.schedule.mode!=='off'&&
+      a.policyVersion===pre.policyVersion&&a.completionPending?.binding===pre.binding&&
+      goalAcceptanceBinding(g,a)===pre.binding&&JSON.stringify(doc.schedule.growthModelSelection??null)===JSON.stringify(pre.selection)&&
+      ((pre.costClass!=='paid'&&pre.costClass!=='unknown')||
+      (doc.schedule.approvals?.paidModel===true&&doc.schedule.approvals?.unattendedRun===true&&
+       (pre.costClass!=='unknown'||doc.schedule.approvals?.unknownCost===true))));
+    const rawVerifier=goalVerifierFn();
+    const verifyFn=typeof rawVerifier==='function'?rawVerifier:typeof rawVerifier?.verify==='function'?rawVerifier.verify.bind(rawVerifier):null;
+    if(!policyAlive(initial,g0,a0))why='overall-acceptance-policy-changed';
+    else if(!verifyFn)why='overall-verifier-unavailable';
+    else {
+      const first=await collectWholeGoalEvidence(g0,a0);
+      if(!first.ok)why=first.reason;
+      else {
+        const payload=buildGoalAcceptancePayload(g0,a0,first.sources);
+        // Check authorization immediately before the existing reserved call.
+        const beforeCall=await store.read(), gb=beforeCall.goals.find(g=>g.id===pre.goalId);
+        if(!policyAlive(beforeCall,gb,normalizeGoalAutonomy(gb)))why='overall-acceptance-policy-changed';
+        else {
+          try{
+            units=1;
+            const out=await verifyFn({selection:pre.selection,payload,maxTokens:2400,signal:goalController?.signal});
+            usage=out?.usage??null;
+            units=usage&&Number.isFinite(usage.calls)?Math.max(0,usage.calls):1;
+            const parsed=out?.verdict&&typeof out.verdict==='object'?out.verdict:
+              (typeof out==='string'||typeof out?.text==='string'?parseGoalPlannerOutput(typeof out==='string'?out:out.text).decision:null);
+            const checked=validateGoalAcceptanceOutput(parsed,payload);
+            why=checked.reason??'overall-acceptance-passed';
+            missingFields=checked.missingFields??[];
+            unmet=(checked.items??[]).filter(i=>i.verdict!=='pass').map(i=>({field:i.field,sourceQuote:i.sourceQuote,verdict:i.verdict}));
+            if(checked.ok){
+              // Verify immutable source content again after model latency; a changed
+              // native task or checked file invalidates the entire prior verdict.
+              const second=await collectWholeGoalEvidence(g0,a0);
+              if(second.ok&&goalEvidenceDigest(second.sources)===goalEvidenceDigest(first.sources))proof=checked.proof;
+              else why=second.reason??'overall-evidence-changed';
+            }
+          }catch(error){usage=normalizeUsage(error?.zyUsage);units=usage&&Number.isFinite(usage.calls)?Math.max(0,usage.calls):1;why='overall-verifier-error';}
+        }
+      }
+    }
+    const applied=await store.mutate(doc=>{
+      const run=doc.runs.find(r=>r.id===pre.runId);
+      if(!run||run.status!=='running')return {kind:'gone'};
+      const g=doc.goals.find(g=>g.id===pre.goalId),a=g?normalizeGoalAutonomy(g):null,at=iso(nowMs);
+      const settle=(result,reason,produced=0)=>settleGoalRunInDoc(doc,{runId:pre.runId,trigger,nowMs,finalResult:result,reason,
+        actualUnits:units,finalUsage:usage,produced,extra:{verification:'whole-goal'},...(result==='failed'?{error:reason}:{})});
+      if(!policyAlive(doc,g,a)){settle('failed','overall-acceptance-policy-changed');return {kind:'discarded',reason:'overall-acceptance-policy-changed'};}
+      a.completionPending=null; a.wholeGoalAcceptance=null;a.lastEvaluatedAt=at;a.updatedAt=at;
+      if(proof){
+        a.wholeGoalAcceptance={...proof,verifiedAt:at};
+        const acceptance=assessGoalAcceptance({goal:{...g,autonomy:a},autonomy:a});
+        if(acceptance.overallCovered){
+          a.lastError=null;a.lastReason='overall-acceptance-passed';a.lastOverallAssessment=null;a.consecutiveFailures=0;g.autonomy=a;
+          if(acceptance.autoCompleteAllowed){
+            completeGoalTrustedAutoInDoc(doc,g,{at,acceptance});settle('ok','completed-auto',1);
+            return {kind:'settled',completed:true,reason:'completed-auto'};
+          }
+          a.state='needs_owner';a.blockedReason=acceptance.requiresOwnerConfirm?'owner-confirm-required':'auto-complete-not-enabled';
+          a.nextEvaluateAt=null;g.stage='review';g.updatedAt=at;settle('ok','awaiting-owner');
+          return {kind:'settled',reason:'awaiting-owner'};
+        }
+        why='overall-acceptance-binding-invalid';
+      }
+      // No proof is never completion. Give planner the exact missing/changed
+      // reason on the next eligible slot, not unlimited immediate retries.
+      a.wholeGoalAcceptance=null;a.lastError=why;a.lastReason=why;a.state='blocked';a.blockedReason=why;
+      a.lastOverallAssessment={reason:why,missingFields,unmet:unmet.slice(0,24),at};
+      a.consecutiveFailures=(a.consecutiveFailures??0)+1;a.nextEvaluateAt=iso(nowMs+autonomyBackoffMs(a.consecutiveFailures));
+      g.autonomy=a;g.updatedAt=at;settle('failed',why);
+      return {kind:'settled',reason:why};
+    });
+    const fresh=await store.read(),goal=fresh.goals.find(g=>g.id===pre.goalId);
+    return {ran:applied.kind==='settled',runKind:'goals',run:fresh.runs.find(r=>r.id===pre.runId)??null,
+      goal:goal?goalView(goal):null,goalId:pre.goalId,action:'done',reason:applied.reason??'run-gone',...(applied.completed?{completed:true}:{})};
   }
 
   async function runGoalAutonomyInner({ trigger = 'schedule', nowMs = now() } = {}) {
     const planner = goalPlannerFn();
     if (!planner) return { ran: false, reason: 'goal-planner-unavailable' };
-    const reconciled = await reconcileGoalAutonomySteps({ nowMs });
+    const reconciled = await reconcileGoalAutonomySteps({ nowMs, fromGoalFlight:true });
     const initialDoc = await store.read();
     const s0 = initialDoc.schedule;
     if (s0.emergencyStopped) return { ran: false, reason: 'emergency-stopped', reconciled };
@@ -4069,8 +4205,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       if (!okPaid) return skipBeforeRun(costClass === 'paid' ? 'paid-authorization-required' : 'unknown-cost-not-authorized');
     }
     const pre = await store.mutate((doc) => {
+      if (flight || goalVerificationFlight) return {kind:'busy'};
       reconcileRunsInDoc(doc, nowMs);
-      if (flight) return { kind: 'busy' };
       const s = doc.schedule;
       if (s.emergencyStopped) return { kind: 'skip', reason: 'emergency-stopped' };
       if (s.mode === 'off' || !s.enabled) return { kind: 'skip', reason: 'disabled' };
@@ -4084,8 +4220,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         return { kind: 'skip', reason: 'goal-policy-stale' };
       }
       if (JSON.stringify(s.growthModelSelection ?? null) !== JSON.stringify(snapshotSelection)) return { kind: 'skip', reason: 'growth-model-changed' };
+      if((costClass==='paid'||costClass==='unknown')&&(!s.approvals?.paidModel||!s.approvals?.unattendedRun||(costClass==='unknown'&&!s.approvals?.unknownCost)))
+        return {kind:'skip',reason:'model-authorization-revoked'};
       if(trigger==='schedule'&&growthRejection(s,snapshotSelection))return {kind:'skip',reason:'growth-request-invalid-await-owner'};
-      const ledger = normalizeLedger(s.runsToday, localParts(nowMs).date);
+      const ledger = normalizeLedger(s.runsToday, ownerBudgetDate(s, nowMs));
       const quota = modelQuota(s, ledger);
       if (quota.remaining < 1) {
         s.runsToday = ledger;
@@ -4094,7 +4232,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           reason: 'model-budget-exhausted', nowMs, dueSlot: s.nextRunAt ?? null, runKind: 'goals', idemKind: 'goals',
         });
         const g2 = doc.goals.find((x) => x.id === selectedGoal.id); const a2 = g2 ? normalizeGoalAutonomy(g2) : null;
-        if (a2 && autonomyEnabledForGoal(g2)) { a2.nextEvaluateAt = iso(nowMs + 30 * 60e3); a2.updatedAt = iso(nowMs); g2.autonomy = a2; }
+        if (a2 && autonomyEnabledForGoal(g2)) { a2.nextEvaluateAt = iso(nextBudgetWindow(s,nowMs)); a2.updatedAt = iso(nowMs); g2.autonomy = a2; }
         return { kind: 'skip', reason: 'model-budget-exhausted' };
       }
       doc.counters.run += 1;
@@ -4131,7 +4269,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const allowedCaps = autonomyCapabilitiesFor(g);
       const allowedTargets = autonomyAllowedTargetsFor(g);
       const limits = normalizeGoalLimits(a.limits, DEFAULT_GOAL_LIMITS);
-      const pendingCount = autonomyPendingSteps(a).length;
+      const pendingCount = goalStepsUsed(a);
+      const binding = goalAcceptanceBinding(g,a);
+      const coverageOnly = a.completionPending?.binding === binding;
       const replansUsed = a.replansUsed ?? 0;
       const payload = buildGoalPlannerPayload({
         goal: g, autonomy: a, evidence: g.evidence,
@@ -4151,14 +4291,16 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       return {
         kind: 'reserved', runId, resvId, goalId: g.id, policyVersion: a.policyVersion,
         pendingCount, replansUsed, maxSteps: limits.maxSteps, maxReplans: limits.maxReplans,
-        payload, allowedCaps, allowedTargets, selection: snapshotSelection, costClass,
+        coverageOnly, binding, payload, allowedCaps, allowedTargets, selection: snapshotSelection, costClass,
       };
     });
     if (pre.kind === 'busy') return { ran: false, reason: 'in-flight' };
     if (pre.kind === 'skip') return { ran: false, reason: pre.reason, runKind: 'goals', reconciled };
 
+    if (pre.coverageOnly) return runWholeGoalAcceptance(pre,{trigger,nowMs});
+
     let plannerResult = null, plannerError = null;
-    try { plannerResult = await planner({ selection: pre.selection, payload: pre.payload, maxTokens: 1600 }); }
+    try { plannerResult = await planner({ selection: pre.selection, payload: pre.payload, maxTokens: 1600, signal:goalController?.signal }); }
     catch (error) { plannerError = error; }
     let rawDecision = null, usage = null, parsedOk = false, invalidReason = null;
     if (!plannerError) {
@@ -4208,7 +4350,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     }
     const check = validateGoalDecision(rawDecision, {
       allowedCapabilities: pre.allowedCaps, allowedTargets: pre.allowedTargets,
-      activeStep: null, pendingSteps: new Array(pre.pendingCount).fill(null),
+      activeStep: null, stepsUsed: pre.pendingCount,
       replansUsed: pre.replansUsed, maxSteps: pre.maxSteps, maxReplans: pre.maxReplans,
       policy: effectiveGoalPolicy,
     });
@@ -4262,7 +4404,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         return { kind: 'gone' };
       }
       const a = normalizeGoalAutonomy(g) ?? emptyGoalAutonomy();
-      const policyAlive = a.enabled === true && !['paused', 'disabled', 'revoked', 'completed'].includes(a.state) && a.policyVersion === pre.policyVersion;
+      const policyAlive = g.phase==='active' && !doc.schedule.emergencyStopped && doc.schedule.enabled===true && doc.schedule.mode!=='off' && doc.schedule.goals?.enabled===true && a.enabled === true && !['paused', 'disabled', 'revoked', 'completed'].includes(a.state) && a.policyVersion === pre.policyVersion;
       const selectionSame = JSON.stringify(doc.schedule.growthModelSelection ?? null) === JSON.stringify(pre.selection);
       const approvalsOk = (pre.costClass !== 'paid' && pre.costClass !== 'unknown')
         || (doc.schedule.approvals?.paidModel === true && doc.schedule.approvals?.unattendedRun === true && (pre.costClass !== 'unknown' || doc.schedule.approvals?.unknownCost === true));
@@ -4298,20 +4440,18 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       if (decision.action === 'done') {
         const acceptance = assessGoalAcceptance({ goal: g, autonomy: a });
-        if (acceptance.autoCompleteAllowed && a.enabled === true) {
-          a.lastEvaluatedAt = at; a.updatedAt = at; g.autonomy = a;
-          completeGoalTrustedAutoInDoc(doc, g, { at, acceptance });
-          settleOk('completed-auto', 1);
-          return { kind: 'settled', action: 'done', completed: true, reason: 'completed-auto' };
-        }
         if (acceptance.allStepsVerified) {
-          a.state = 'needs_owner';
-          a.blockedReason = acceptance.requiresOwnerConfirm ? 'owner-confirm-required' : 'auto-complete-not-enabled';
-          a.lastEvaluatedAt = at; a.lastError = null; a.nextEvaluateAt = null; a.updatedAt = at; g.autonomy = a;
-          if (g.stage !== 'done') g.stage = 'review';
-          g.updatedAt = at;
-          settleOk('awaiting-owner', 0);
-          return { kind: 'settled', action: 'done', completed: false, reason: 'awaiting-owner' };
+          // Planner 'done' is only a request to verify the entire original owner
+          // objective. Persist it so a one-unit daily budget can resume the
+          // independent acceptance call tomorrow without spending on planning again.
+          a.completionPending={binding:goalAcceptanceBinding(g,a),requestedAt:at};
+          a.wholeGoalAcceptance=null; a.state='waiting'; a.blockedReason=null;
+          a.lastReason='overall-acceptance-pending'; a.lastEvaluatedAt=at; a.lastError=null;
+          const quota=modelQuota(doc.schedule,normalizeLedger(doc.schedule.runsToday,ownerBudgetDate(doc.schedule,nowMs)));
+          a.nextEvaluateAt=quota.remaining>=1?at:iso(nextBudgetWindow(doc.schedule,nowMs));
+          a.updatedAt=at; g.autonomy=a; g.updatedAt=at;
+          settleOk('overall-acceptance-pending',0);
+          return {kind:'settled',action:'done',completed:false,reason:'overall-acceptance-pending'};
         }
         a.state = 'blocked'; a.blockedReason = 'premature-done'; a.lastError = 'premature-done'; a.lastEvaluatedAt = at;
         a.consecutiveFailures = (a.consecutiveFailures ?? 0) + 1;
@@ -4324,8 +4464,17 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         });
         return { kind: 'settled', action: 'done', completed: false, reason: 'completion-rejected' };
       }
+      // Re-check the durable counter under the same transaction that admits Work.
+      // Replan/superseded/failed/blocked attempts never refund owner-authorized steps.
+      if (goalStepsUsed(a) >= normalizeGoalLimits(a.limits, DEFAULT_GOAL_LIMITS).maxSteps) {
+        a.state='needs_owner'; a.blockedReason='step-budget-reached'; a.nextEvaluateAt=null;
+        a.updatedAt=at; g.autonomy=a; g.updatedAt=at;
+        settleOk('step-budget-reached',0);
+        return {kind:'settled',action:'needs_owner',reason:'step-budget-reached'};
+      }
+      a.completionPending=null; a.wholeGoalAcceptance=null;
       if (decision.needsOwnerApproval) {
-        const seq = (a.stepSeq ?? 0) + 1; a.stepSeq = seq;
+        const seq = goalStepsUsed(a) + 1; a.stepSeq = seq; a.stepsConsumed = seq;
         const stepId = `step-${pad(seq, 4)}`;
         const step = {
           id: stepId, version: Math.max(1, a.planVersion ?? 1), generation: (a.generation ?? 0) + 1,
@@ -4353,11 +4502,11 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         }
         a.replansUsed = (a.replansUsed ?? 0) + 1;
       }
-      const seq = (a.stepSeq ?? 0) + 1; a.stepSeq = seq;
+      const seq = goalStepsUsed(a) + 1; a.stepSeq = seq; a.stepsConsumed = seq;
       const stepId = `step-${pad(seq, 4)}`;
       if ((a.planVersion ?? 0) === 0 || replanning) a.planVersion = (a.planVersion ?? 0) + 1;
       a.generation = (a.generation ?? 0) + 1;
-      if (replanning || !a.acceptance?.criteria?.length) {
+      if (!a.acceptance?.criteria?.length) {
         const criterion = decision.acceptance || `完成「${String(g.title).slice(0, 80)}」并有可核验的原生结果`;
         a.acceptance = { ...(a.acceptance ?? {}), criteria: [criterion], summary: g.title };
       }
@@ -4373,7 +4522,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         execution: { selection: copy(pre.selection), costClass: pre.costClass, acceptedScope: 'owner-confirmed-autonomy-policy', plannedAt: at },
         ...(replanning ? { replanReason: decision.replanReason } : {}),
       };
-      a.steps = [...(a.steps ?? []), step].slice(-24);
+      a.steps = [...(a.steps ?? []), step];
       a.state = 'planning'; a.blockedReason = null; a.lastError = null; a.lastEvaluatedAt = at;
       a.nextEvaluateAt = null; a.updatedAt = at;
       g.autonomy = a; g.updatedAt = at;
@@ -4924,7 +5073,15 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
    *  - semantic: configured model verifier on real raw evidence; pass requires grounded quotes
    * Only a passed deliverable + native verification makes step.verification.verified true.
    */
-  async function verifyGoalStepDeliverable({ goalId, stepId, nowMs = now() } = {}) {
+  async function verifyGoalStepDeliverable(args={}) {
+    if(flight||goalVerificationFlight||(goalFlight&&!args.fromGoalFlight))return {ok:false,deferred:true,reason:'growth-in-flight'};
+    goalVerificationFlight=true;
+    const previousController=goalController;
+    if(!goalController)goalController=new AbortController();
+    try{return await verifyGoalStepDeliverableInner(args);}
+    finally{goalVerificationFlight=false;goalController=previousController;}
+  }
+  async function verifyGoalStepDeliverableInner({goalId,stepId,nowMs=now()}={}) {
     const doc0 = await store.read();
     const goal0 = doc0.goals.find((g) => g.id === goalId);
     const a0 = goal0 ? normalizeGoalAutonomy(goal0) : null;
@@ -4977,6 +5134,12 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     }
 
     // ---- Semantic verification via the configured background model (real raw evidence only).
+    if(!doc0.schedule.enabled||doc0.schedule.emergencyStopped||doc0.schedule.mode==='off'||doc0.schedule.goals?.enabled!==true)
+      return {ok:false,deferred:true,reason:'schedule-inactive'};
+    if(!ownerInWindow(doc0.schedule,nowMs))return {ok:false,deferred:true,reason:'outside-window'};
+    if(a0.lastError==='verifier-model-budget-exhausted'&&Date.parse(a0.nextEvaluateAt??'')>nowMs&&
+       modelQuota(doc0.schedule,normalizeLedger(doc0.schedule.runsToday,ownerBudgetDate(doc0.schedule,nowMs))).remaining<1)
+      return {ok:false,deferred:true,reason:'model-budget-exhausted'};
     const applySemanticUnknown = async (reason, blockedReason = 'deliverable-verification-unknown') => {
       const applied = await store.mutate((d) => applyDeliverableOutcomeInDoc(d, {
         goalId, stepId, at, nowMs,
@@ -5013,7 +5176,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
 
     const reserved = await store.mutate((doc) => {
       const s = doc.schedule;
-      if (s.emergencyStopped || s.mode === 'off' || !s.enabled) return { kind: 'defer', reason: 'schedule-inactive' };
+      if (s.emergencyStopped || s.mode === 'off' || !s.enabled || s.goals?.enabled!==true || !ownerInWindow(s,nowMs)) return { kind: 'defer', reason: 'schedule-inactive' };
+      if((costClass==='paid'||costClass==='unknown')&&(!s.approvals?.paidModel||!s.approvals?.unattendedRun||(costClass==='unknown'&&!s.approvals?.unknownCost)))return {kind:'defer',reason:'model-authorization-revoked'};
       if(growthRejection(s,snapshotSelection))return {kind:'defer',reason:'growth-request-invalid-await-owner'};
       const g = doc.goals.find((x) => x.id === goalId);
       const a = g ? normalizeGoalAutonomy(g) : null;
@@ -5023,10 +5187,10 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         return { kind: 'skip', reason: 'not-pending' };
       }
       if (JSON.stringify(st.execution?.selection ?? null) !== JSON.stringify(snapshotSelection)) return { kind: 'skip', reason: 'selection-changed' };
-      const ledger = normalizeLedger(s.runsToday, localParts(nowMs).date);
+      const ledger = normalizeLedger(s.runsToday, ownerBudgetDate(s, nowMs));
       const quota = modelQuota(s, ledger);
       if (quota.remaining < 1) {
-        a.nextEvaluateAt = iso(nowMs + 30 * 60e3);
+        a.nextEvaluateAt = iso(nextBudgetWindow(s,nowMs));
         a.lastError = 'verifier-model-budget-exhausted';
         a.updatedAt = at; g.autonomy = a; g.updatedAt = at;
         return { kind: 'defer', reason: 'model-budget-exhausted' };
@@ -5061,7 +5225,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
 
     let verifierResult = null, verifierError = null;
     try {
-      verifierResult = await verifyFn({ selection: snapshotSelection, payload, maxTokens: 1000 });
+      verifierResult = await verifyFn({ selection: snapshotSelection, payload, maxTokens: 1000, signal:goalController?.signal });
     } catch (error) { verifierError = error; }
     let parsed = null;
     let invalidReason = null;
@@ -5338,9 +5502,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const run=async()=>{
       if(flight||inFlightWorkLinks.size||!canPrepare()||typeof isPreparationBusy!=='function'||isPreparationBusy())return {ran:false,reason:'foreground-busy'};
       const doc=await store.read(),s=doc.schedule,nowMs=now();
-      if(!prepActive(s)||!inWindow(nowMs,s.timeWindow))return {ran:false,reason:'disabled'};
+      if(!prepActive(s)||!ownerInWindow(s,nowMs))return {ran:false,reason:'disabled'};
       if(doc.workLinks.some(l=>l.preparation&&(!['completed','failed','cancelled','failed-retriable'].includes(l.status)||
-        localParts(Date.parse(l.createdAt)).date===localParts(nowMs).date)))return {ran:false,reason:'daily-or-active'};
+        scheduleLocalDate(s,Date.parse(l.createdAt))===scheduleLocalDate(s,nowMs))))return {ran:false,reason:'daily-or-active'};
       const version=prepSetting(s).version;
       const candidates=doc.ideas.filter(i=>i.proactivePreparation?.policyVersion===version&&prepProposal(i)&&
         i.status==='open'&&!i.convertedTo&&i.conversionState==='idle'&&
@@ -5377,7 +5541,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
   }
 
   async function updateSchedule(patch = {}) {
-    const allowed = ['mode', 'timeWindow', 'budget', 'custom', 'approvals', 'growthModelSelection', 'ideas', 'goals','proactivePreparation'];
+    const allowed = ['mode', 'timezone', 'timeWindow', 'budget', 'custom', 'approvals', 'growthModelSelection', 'ideas', 'goals','proactivePreparation'];
     for (const key of Object.keys(patch)) if (!allowed.includes(key)) invalid(`不支持字段 ${key}`);
     const updatedView = await store.mutate((doc) => {
       const s = doc.schedule;
@@ -5403,11 +5567,31 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         if (s.emergencyStopped && patch.mode !== 'off') conflict('紧急停止中，请先恢复后再修改调度模式');
         s.mode = patch.mode;
       }
+      if (patch.timezone !== undefined) {
+        let zone;
+        try { zone=normalizeGrowthZone(patch.timezone); } catch(error) { invalid(error.message); }
+        const oldZone=growthZone(s), instant=now();
+        if(zone!==oldZone){
+          const ledger=normalizeLedger(s.runsToday,ownerBudgetDate(s,instant));
+          if(ledger.reservedUnits>0||doc.runs.some(r=>r.status==='running')) conflict('后台正在结算，请在本轮结束后修改时区');
+          const priorCarry=Date.parse(s.budgetCarryUntil??'');
+          const carry=Math.max(nextCivilMidnight(instant,oldZone),nextCivilMidnight(instant,zone),Number.isFinite(priorCarry)?priorCarry:0);
+          const reminders=s.remindersToday?.date===ownerBudgetDate(s,instant)?s.remindersToday.count:0;
+          const sameDay=ownerBudgetDate(s,instant)===scheduleLocalDate({...s,timezone:zone},instant);
+          s.timezone=zone;
+          const nextDay=scheduleLocalDate(s,instant);
+          // Preserve consumption and previously authorized additions. A timezone
+          // change cannot create new daily capacity before either clock resets.
+          s.runsToday={...ledger,date:nextDay};
+          if(reminders>0)s.remindersToday={date:nextDay,count:reminders};
+          if(ledger.count||ledger.modelUnits||ledger.additions.length||reminders||!sameDay)s.budgetCarryUntil=iso(carry);
+        }
+      }
       if (patch.timeWindow !== undefined) {
         const { startHour, endHour } = patch.timeWindow ?? {};
         if (!Number.isInteger(startHour) || startHour < 0 || startHour > 23) invalid('timeWindow.startHour 必须是 0..23');
         if (!Number.isInteger(endHour) || endHour < 1 || endHour > 24) invalid('timeWindow.endHour 必须是 1..24');
-        if (startHour >= endHour) invalid('timeWindow.startHour 必须小于 endHour');
+        if (startHour === endHour) invalid('timeWindow.startHour 不能与 endHour 相同');
         s.timeWindow = { startHour, endHour };
       }
       if (patch.budget !== undefined) {
@@ -5517,6 +5701,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       }
       return withInstruction(scheduleView(s, now()), doc.feedInstruction);
     });
+    try {goalController?.abort(new Error('emergency-stop'));}catch{}
     if (flight) {
       flight.cancelRequested = true;
       try { flight.controller?.abort(new Error('emergency-stop')); } catch { /* ignore */ }
@@ -5547,7 +5732,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     return store.mutate((doc) => {
       // Delayed startup recovery can overlap a newly admitted manual run.
       // Admission already reconciles prior orphans before reserving its units.
-      if (flight) return { reconciled: false };
+      if (flight || goalFlight || goalVerificationFlight) return { reconciled: false };
       const changed = reconcileRunsInDoc(doc, now());
       return { reconciled: changed };
     });
@@ -5565,15 +5750,16 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
    * runs are reconciled conservatively instead of re-executing paid calls.
    */
   async function tick({ nowMs = now() } = {}) {
-    if (flight) {
+    if (flight || goalFlight || goalVerificationFlight) {
       const docNow = await store.read();
-      return { ran: false, reason: 'in-flight', runId: flight.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
+      return { ran: false, reason: 'in-flight', runId: flight?.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
     }
     // Free native readback of in-flight autonomy steps runs on every existing tick (even when
     // the scheduler is paused/off) — no new work and no model call is created here.
     const preDoc = await store.read();
     if (workAdapter && typeof workAdapter.getWork === 'function'
-        && preDoc.goals.some((g) => { const a = normalizeGoalAutonomy(g); return Boolean(a && autonomyHasActiveStep(a)); })) {
+        && preDoc.goals.some(g=>{const a=normalizeGoalAutonomy(g);return Boolean(a&&(autonomyHasActiveStep(a)||
+          (autonomyEnabledForGoal(g)&&a.steps.some(st=>st?.status==='completed'&&st.deliverableVerification?.status==='pending'))));})) {
       try { await reconcileGoalAutonomySteps({ nowMs }); } catch { /* next tick/session end retries */ }
     }
     const doc = await store.read();
@@ -5595,18 +5781,18 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
     const due = Date.parse(s.nextRunAt);
     if (nowMs < due) return { ran: false, reason: 'not-due', nextRunAt: s.nextRunAt, schedule: withInstruction(scheduleView(s, nowMs), doc.feedInstruction) };
     const eff = effectiveSchedule(s);
-    if (!inWindow(nowMs, s.timeWindow)) {
+    if (!ownerInWindow(s,nowMs)) {
       const updated = await store.mutate((d) => {
-        d.schedule.nextRunAt = iso(windowStartAfter(nowMs, d.schedule.timeWindow));
+        d.schedule.nextRunAt = iso(ownerWindowStartAfter(d.schedule,nowMs));
         return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
       });
       return { ran: false, reason: 'outside-window', schedule: updated };
     }
-    const today = localParts(nowMs).date;
+    const today = ownerBudgetDate(s, nowMs);
     const runsToday = normalizeLedger(s.runsToday, today);
     if (runsToday.count >= Math.min(eff.maxRunsPerDay, s.budget.maxRunsPerDay)) {
       const updated = await store.mutate((d) => {
-        d.schedule.nextRunAt = iso(windowStartAfter(nowMs + 24 * 3600e3, d.schedule.timeWindow));
+        d.schedule.nextRunAt = iso(nextBudgetWindow(d.schedule,nowMs));
         return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
       });
       return { ran: false, reason: 'daily-budget', schedule: updated };
@@ -5639,9 +5825,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
             goals: doc.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({ id: g.id, title: g.title, nextStep: g.nextStep })),
             nowMs,
           });
-          if (flight) {
+          if (flight || goalFlight || goalVerificationFlight) {
             const docNow = await store.read();
-            return { ran: false, reason: 'in-flight', runId: flight.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
+            return { ran: false, reason: 'in-flight', runId: flight?.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
           }
           const fp = buildIdeaSignalFingerprint(doc, { chatFingerprint: probe.chatFingerprint, memoryFingerprint: probe.memoryFingerprint });
           const lastAt = Date.parse(doc.ideaSignal?.lastRunAt ?? '');
@@ -5660,7 +5846,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           nowMs + Math.max(1, eff?.intervalMinutes ?? 60) * 60e3,
           Number.isFinite(nextGoalAt) ? Math.max(nowMs + 30e3, nextGoalAt) : nowMs + 60e3,
         );
-        const target = inWindow(nextSlot, s.timeWindow) ? nextSlot : windowStartAfter(nextSlot, s.timeWindow);
+        const target = ownerInWindow(s,nextSlot) ? nextSlot : ownerWindowStartAfter(s,nextSlot);
         const updated = await store.mutate((d) => {
           d.schedule.nextRunAt = iso(target);
           return withInstruction(scheduleView(d.schedule, nowMs), d.feedInstruction);
@@ -5685,9 +5871,9 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           goals: doc.goals.filter((g) => g.phase === 'active').slice(0, 6).map((g) => ({ id: g.id, title: g.title, nextStep: g.nextStep })),
           nowMs,
         });
-        if (flight) {
+        if (flight || goalFlight || goalVerificationFlight) {
           const docNow = await store.read();
-          return { ran: false, reason: 'in-flight', runId: flight.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
+          return { ran: false, reason: 'in-flight', runId: flight?.runId ?? null, schedule: withInstruction(scheduleView(docNow.schedule, nowMs), docNow.feedInstruction) };
         }
         const fp = buildIdeaSignalFingerprint(doc, { chatFingerprint: probe.chatFingerprint, memoryFingerprint: probe.memoryFingerprint });
         const lastAt = Date.parse(doc.ideaSignal?.lastRunAt ?? '');
