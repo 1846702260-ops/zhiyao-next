@@ -182,6 +182,11 @@ export function createHostModelInspector({ webCtx, now = Date.now } = {}) {
       automationAuthorized,
       ...describeGrowthAuthorization(budget, selection, automationAuthorized, available),
       ...(automationAuthorized===null?{}:{authorizationSource:'owner-model-budget'}),
+      ...(typeof budget?.growthPreflight==='function'?{budgetPreflight:{
+        oneCall: budget.growthPreflight({selection,requiredCalls:1}),
+        feedTwoStage: budget.growthPreflight({selection,requiredCalls:2}),
+        feedThreeStage: budget.growthPreflight({selection,requiredCalls:3}),
+      }}:{}),
       costClass: cost.costClass,
       costSource: cost.costSource,
       reason: available ? null : reason,
@@ -239,15 +244,52 @@ export function growthSnapshotPolicy(snapshot, schedule) {
  * actual native background model call. Older hosts retain their existing
  * growth owner-approval path, while an installed owner directory cannot be
  * bypassed by a model selection, cached grant, or later background step. */
-export async function admitGrowthModelCall(webCtx,selection,callId){
+export async function admitGrowthModelCall(webCtx,selection,callId,growthRunId){
   const budget=webCtx?.get?.('zyResearchBudget');
   if(typeof budget?.authorizeCall!=='function')return;
-  if(await budget.authorizeCall({selection,purpose:'growth',callId})!==true){
+  if(await budget.authorizeCall({selection,purpose:'growth',callId,...(growthRunId?{growthRunId}:{})})!==true){
     const error=new Error('该后台模型没有当前用途授权、授权已撤回或额度已达上限；请在主人模型授权中核对。');
-    error.code='growth-model-not-authorized';throw error;
+    error.code='growth-model-not-authorized';
+    if(growthRunId&&typeof budget.growthBatchStatus==='function'){
+      const status=await budget.growthBatchStatus({selection,runId:growthRunId});
+      error.admissionReason=status?.ok?'admission-unconfirmed':status?.code??'admission-unconfirmed';
+    } else if(typeof budget.growthPreflight==='function'){
+      const status=await budget.growthPreflight({selection,requiredCalls:1});
+      error.admissionReason=status?.ok?'admission-unconfirmed':status?.code??'admission-unconfirmed';
+    }
+    throw error;
   }
 }
 
+
+// Reserve the selected complete pipeline before PLAN. Only the authoritative
+// owner budget may allocate these slots; no duplicated growth-side ledger.
+export async function beginGrowthBatch(webCtx,selection,state,requiredCalls){
+  const budget=webCtx?.get?.('zyResearchBudget');
+  if(typeof budget?.reserveGrowthCalls!=='function')return null; // old host compatibility only
+  const growthRunId='growth-run-'+randomUUID();
+  const proposal=await budget.reserveGrowthCalls({selection,runId:growthRunId,requiredCalls});
+  if(proposal?.ok!==true){
+    const error=new Error('后台模型当前用途剩余调用不足以完成所选生成流程，未开始模型调用。');
+    error.code='growth-budget-preflight-denied';
+    error.zyUsage={provider:selection.provider,model:selection.model,calls:0,failed:true,stage:'preflight',
+      reason:proposal?.code??'reservation-unconfirmed',
+      budgetPreflight:{requiredCalls,remainingCalls:proposal?.remainingCalls??null,reservedCalls:proposal?.reservedCalls??null,
+        resetAt:proposal?.resetAt??null,resetTimezone:proposal?.resetTimezone??null}};
+    throw error;
+  }
+  // Runtime-only opaque correlation (not persisted to product payload).
+  Object.defineProperty(state,'growthRunId',{value:growthRunId,enumerable:false});
+  return proposal;
+}
+export async function endGrowthBatch(webCtx,selection,state){
+  if(!state?.growthRunId)return null;
+  try {
+    const budget=webCtx?.get?.('zyResearchBudget');
+    const result=await budget?.releaseGrowthCalls?.({selection,runId:state.growthRunId});
+    return result?.ok===true?result:{ok:false,code:'release-unconfirmed'};
+  } catch{return {ok:false,code:'release-unconfirmed'};}
+}
 
 // One shared, non-Agent background inference path. OpenCode Go requires a
 // transport session header; native Work/Chat already supply one. Growth must
@@ -282,7 +324,7 @@ export async function callGrowthModel({webCtx,selection,system,input,maxTokens,s
     const config={provider:selection.provider,model:selection.model,maxTokens,...(selection.reasoningEffort?{reasoningEffort:selection.reasoningEffort}:{})};
     if(!state.transportSessionId)Object.defineProperty(state,'transportSessionId',{value:'zy-growth-'+randomUUID(),enumerable:false});
     const call=await llm.prepareCall(config,signal);
-    const callId=randomUUID();phase='admission';await admitGrowthModelCall(webCtx,selection,callId);state.calls=(state.calls??0)+1;physicalAdmission=true;
+    const callId=randomUUID();phase='admission';await admitGrowthModelCall(webCtx,selection,callId,state.growthRunId);state.calls=(state.calls??0)+1;physicalAdmission=true;
     phase='stream';const message={id:callId,role:'user',content:[{type:'text',text:typeof input==='string'?input:JSON.stringify(input)}]};
     let text='';
     for await(const chunk of call.stream({...call.config,sessionId:state.transportSessionId,purpose:GROWTH_AUX_PURPOSE,...(signal?{signal}:{}),system:system+(includeOwnerRules?(webCtx?.get?.('zyOwnerPolicy')?.context?.()??''):''),messages:[message]})){
@@ -304,6 +346,7 @@ export async function callGrowthModel({webCtx,selection,system,input,maxTokens,s
     const source=caught?.nativeFailure??caught;const diagnostic={...safeGrowthDiagnostic(source,`${stage??'growth'}.${phase}`,selection,maxTokens),
       chunks,textChars,usagePresent:!!usage,elapsedMs:Math.max(0,Date.now()-started),physicalAdmission,
       ...(caught?.truncated?{category:'stream-truncated'}:{}),
+      ...(phase==='admission'&&caught?.code==='growth-model-not-authorized'?{category:'budget-admission-rejected',admissionReason:caught.admissionReason??'not-authorized'}:{}),
       recovery:physicalAdmission?'no-automatic-retry-possible-charge':'not-admitted'};
     // Transport may terminate even after syntactically complete JSON.
     // Until native reports a terminal completion, do not publish it.

@@ -57,7 +57,7 @@ function checkedTime(now) {
 }
 function fresh() {
   return { schemaVersion: 2, revision: 0, searchesTotal: 0, tasksTotal: 0, reviewsTotal: 0,
-    grants: [], reservations: {}, bindings: [], reviewAdmissions: {}, searchTimes: [], taskTimes: [], lastSearchAt: 0,
+    grants: [], reservations: {}, growthBatches: {}, bindings: [], reviewAdmissions: {}, searchTimes: [], taskTimes: [], lastSearchAt: 0,
     legacySearchGuardUntil: 0, legacyTaskGuardUntil: 0, updatedAt: null };
 }
 function safeArray(value, capacity) { return Array.isArray(value) && value.length <= capacity; }
@@ -87,7 +87,7 @@ function validateState(raw, now, limits) {
   const ids = new Set(), admittedCalls = new Set();
   for (const grant of raw.grants) {
     if (!obj(grant) || !HASH.test(grant.id) || ids.has(grant.id) || !PURPOSES.has(grant.purpose) ||
-        !['approved', 'revoked'].includes(grant.status) || grant.providerCapConfirmed !== true || !counter(grant.confirmedAt) || !counter(grant.expiresAt) || !counter(grant.day) ||
+        !['approved', 'revoked'].includes(grant.status) || grant.providerCapConfirmed !== true || !counter(grant.confirmedAt) || (grant.generation!==undefined&&!counter(grant.generation)) || !counter(grant.expiresAt) || !counter(grant.day) ||
         !Number.isInteger(grant.maxCallsPerDay) || grant.maxCallsPerDay < 1 || grant.maxCallsPerDay > 100 ||
         !counter(grant.callsToday) || !safeArray(grant.callIds, CAPACITY) || !grant.callIds.every(id => HASH.test(id))) throw fail('unavailable', '预算授权数据损坏');
     const sel = normalizeSelection(grant.selection);
@@ -109,6 +109,26 @@ function validateState(raw, now, limits) {
     if (r.lastDenial !== undefined && (!exactKeys(r.lastDenial,['code','at','sessionHash']) ||
         !DENIAL_CODES.has(r.lastDenial.code) || !counter(r.lastDenial.at) || !HASH.test(r.lastDenial.sessionHash))) throw fail('unavailable', '预算拒绝证据损坏');
     if (r.legacyBound !== undefined && (r.legacyBound !== true || r.purpose !== 'work' || r.selection !== null || r.grantId !== null)) throw fail('unavailable','预算旧路线绑定身份损坏');
+  }
+  // Additive schema-v2 extension: the existing grant ledger also holds in-flight
+  // growth pipeline slots. A pre-upgrade file has none; never fabricate usage.
+  if (raw.growthBatches === undefined) raw.growthBatches = {};
+  if (!obj(raw.growthBatches) || Object.keys(raw.growthBatches).length > CAPACITY)
+    throw fail('unavailable', '增长额度预留账本损坏');
+  const batchCalls = new Set();
+  for (const [id,b] of Object.entries(raw.growthBatches)) {
+    if (!HASH.test(id) || !obj(b) || !['active','closed'].includes(b.status) ||
+        !counter(b.day) || !counter(b.expiresAt) || !counter(b.grantConfirmedAt) || !counter(b.grantGeneration) ||
+        !(b.grantId === null || ids.has(b.grantId)) || !Number.isInteger(b.requiredCalls) ||
+        b.requiredCalls < 1 || b.requiredCalls > 3 || !counter(b.consumedCalls) ||
+        b.consumedCalls > b.requiredCalls || !safeArray(b.callHashes,3) || b.callHashes.length !== b.consumedCalls)
+      throw fail('unavailable', '增长额度预留记录损坏');
+    const sel=normalizeSelection(b.selection);
+    if (b.grantId!==null && routeKey(sel,'growth')!==b.grantId) throw fail('unavailable','增长预留授权不匹配');
+    for (const h of b.callHashes) {
+      if (!HASH.test(h) || batchCalls.has(h) || (b.grantId!==null && !raw.grants.find(g=>g.id===b.grantId)?.callIds.includes(h))) throw fail('unavailable','增长调用编号冲突');
+      batchCalls.add(h);
+    }
   }
   const sessions = new Set();
   for (const b of raw.bindings) {
@@ -197,13 +217,95 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
   }
   function today(grant, t) { return dayOf(t) > grant.day ? 0 : grant.callsToday; }
   function grantUsable(grant, t) { return !!grant && dayOf(t) >= grant.day && today(grant, t) < grant.maxCallsPerDay; }
+  const activeGrowthBatch = (b,t) => b.status==='active' && b.day===dayOf(t) && t<b.expiresAt;
+  function growthReserved(grant,t,exceptKey=null) {
+    if(!grant)return 0;
+    return Object.entries(state.growthBatches).reduce((n,[id,b])=>n+(id!==exceptKey && b.grantId===grant.id &&
+      activeGrowthBatch(b,t) && b.grantConfirmedAt===grant.confirmedAt && b.grantGeneration===(grant.generation??0) ? b.requiredCalls-b.consumedCalls : 0),0);
+  }
+  function growthPreflight({selection:input,requiredCalls=1}={}) {
+    const t=checkedTime(now), day=dayOf(t);
+    let selection;
+    const view={purpose:'growth',requiredCalls,remainingCalls:null,reservedCalls:0,resetAt:new Date((day+1)*DAY).toISOString(),
+      resetTimezone:'UTC',grantRevision:state.revision,legacyRoute:false,costClass:'unknown',localDailyLimitKnown:false,verifiedProviderBalance:false};
+    const denied=code=>({...view,ok:false,code});
+    try {selection=normalizeSelection(input);}catch{return denied('invalid-selection');}
+    if(!Number.isInteger(requiredCalls)||requiredCalls<1||requiredCalls>3)return denied('invalid-required-calls');
+    view.costClass=costClass(selection,{purpose:'growth'});
+    if(stopped())return denied(available?'stopped':'ledger-unavailable');
+    if(isLegacy(selection))return {...view,ok:true,code:null,legacyRoute:true};
+    const configured=state.grants.find(g=>g.purpose==='growth'&&sameSelection(g.selection,selection));
+    if(!configured)return denied('grant-missing');
+    if(configured.status==='revoked')return denied('grant-revoked');
+    if(t>=configured.expiresAt)return denied('grant-expired');
+    if(day<configured.day)return denied('clock-unconfirmed');
+    view.localDailyLimitKnown=true;
+    view.reservedCalls=growthReserved(configured,t);
+    view.remainingCalls=Math.max(0,configured.maxCallsPerDay-today(configured,t)-view.reservedCalls);
+    return {...view,ok:view.remainingCalls>=requiredCalls,code:view.remainingCalls>=requiredCalls?null:'daily-limit'};
+  }
+  function reserveGrowthCalls({selection:input,runId,requiredCalls}={}){
+    if(typeof runId!=='string'||!OPAQUE.test(runId))return {ok:false,code:'invalid-run'};
+    const projected=growthPreflight({selection:input,requiredCalls});
+    const t=checkedTime(now), key=sha(runId), old=state.growthBatches[key];
+    if(old) {
+      // A reserved run that already began is never restarted (even after a
+      // crash); the native run ledger settles its actual/unknown consumption.
+      if((!projected.legacyRoute && !activeGrant(old.selection,'growth',t)) || stopped() ||
+         !sameSelection(old.selection,input)||old.requiredCalls!==requiredCalls||!activeGrowthBatch(old,t)||old.consumedCalls!==0)
+        return {...projected,ok:false,code:'reservation-conflict'};
+      const grant=activeGrant(old.selection,'growth',t);
+      if(grant && (old.grantConfirmedAt!==grant.confirmedAt || old.grantGeneration!==(grant.generation??0) ||
+        today(grant,t)+growthReserved(grant,t)>grant.maxCallsPerDay))
+        return {...projected,ok:false,code:'reservation-stale'};
+      return {...projected,ok:true,code:null,reservationExpiresAt:new Date(old.expiresAt).toISOString()};
+    }
+    if(!projected.ok)return projected;
+    if(Object.keys(state.growthBatches).length>=CAPACITY)return {...projected,ok:false,code:'capacity'};
+    const selection=normalizeSelection(input),grant=projected.legacyRoute?null:activeGrant(selection,'growth',t);
+    const next=structuredClone(state);
+    next.growthBatches[key]={status:'active',selection,grantId:grant?.id??null,grantConfirmedAt:grant?.confirmedAt??0,grantGeneration:grant?.generation??0,
+      day:dayOf(t),expiresAt:Math.min((dayOf(t)+1)*DAY,grant?.expiresAt??Infinity,t+15*60_000),
+      requiredCalls,consumedCalls:0,callHashes:[]};
+    try {commit(next);audit('growth-batch-reserved',{runHash:key,requiredCalls,grantId:grant?.id??null});return {...projected,ok:true,code:null,reservationExpiresAt:new Date(next.growthBatches[key].expiresAt).toISOString()};}
+    catch{return {...projected,ok:false,code:'reservation-unconfirmed'};}
+  }
+  function growthBatchStatus({selection,runId}={}) {
+    const denied=code=>({ok:false,code});
+    if(stopped())return denied(available?'stopped':'ledger-unavailable');
+    if(typeof runId!=='string'||!OPAQUE.test(runId))return denied('invalid-run');
+    const b=state.growthBatches[sha(runId)],t=checkedTime(now);
+    if(!b||!sameSelection(b.selection,selection))return denied('reservation-missing');
+    if(b.status!=='active')return denied('reservation-closed');
+    if(!activeGrowthBatch(b,t))return denied('reservation-expired');
+    if(b.consumedCalls>=b.requiredCalls)return denied('reservation-exhausted');
+    if(b.grantId!==null){
+      const grant=state.grants.find(g=>g.id===b.grantId);
+      if(!grant||grant.status!=='approved')return denied('grant-revoked');
+      if(t>=grant.expiresAt)return denied('grant-expired');
+      if(grant.confirmedAt!==b.grantConfirmedAt||(grant.generation??0)!==b.grantGeneration)return denied('reservation-stale');
+      if(dayOf(t)<grant.day||today(grant,t)+growthReserved(grant,t)>grant.maxCallsPerDay)return denied('daily-limit');
+    }
+    return {ok:true,code:null,consumedCalls:b.consumedCalls,remainingCalls:b.requiredCalls-b.consumedCalls};
+  }
+  function releaseGrowthCalls({selection,runId}={}){
+    if(!available||typeof runId!=='string'||!OPAQUE.test(runId))return {ok:false,code:'release-unconfirmed'};
+    const key=sha(runId),old=state.growthBatches[key];
+    if(!old||!sameSelection(old.selection,selection))return {ok:false,code:'reservation-missing'};
+    const result={ok:true,consumedCalls:old.consumedCalls,releasedCalls:old.requiredCalls-old.consumedCalls};
+    if(old.status==='closed')return result;
+    const next=structuredClone(state);next.growthBatches[key].status='closed';
+    try{commit(next);audit('growth-batch-released',{runHash:key,consumedCalls:result.consumedCalls,releasedCalls:result.releasedCalls});return result;}
+    catch{return {ok:false,code:'release-unconfirmed'};}
+  }
   function snapshot() {
     const t = checkedTime(now);
     return { v: 1, revision: state.revision, legacy: { provider, model, efforts: [...LEGACY_EFFORTS], costClass: 'legacy-metered' },
       grants: state.grants.map(g => ({ id: g.id, selection: { ...g.selection }, purpose: g.purpose, status: grantStatus(g, t),
         expiresAt: g.expiresAt, maxCallsPerDay: g.maxCallsPerDay, callsToday: today(g, t),
-        costClass: 'owner-approved-metered', verifiedProviderBalance: false })),
-      stopped: stopped(), available, dayTimeZone: 'UTC',
+        costClass: 'owner-approved-metered', verifiedProviderBalance: false,
+        ...(g.purpose==='growth'?{reservedCalls:growthReserved(g,t),remainingCalls:Math.max(0,g.maxCallsPerDay-today(g,t)-growthReserved(g,t))}:{}) })),
+      stopped: stopped(), available, dayTimeZone: 'UTC', nextResetAt: new Date((dayOf(t)+1)*DAY).toISOString(),
       totals: { searchesTotal: available ? state.searchesTotal : null, tasksTotal: available ? state.tasksTotal : null, reviewsTotal: available ? state.reviewsTotal : null },
       health: { state: available ? 'ready' : 'unavailable', reason: available ? null : 'ledger-unavailable' },
       capacity: { grantsUsed: available ? state.grants.length : null, maxGrants: MAX_GRANTS, reservationsUsed: available ? Object.keys(state.reservations).length : null, maxReservations: CAPACITY,
@@ -220,7 +322,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
       const grant = next.grants.find(g => g.id === input.grantId);
       if (!grant) throw fail('invalid', '授权不存在');
       if (grant.status === 'revoked') return snapshot();
-      grant.status = 'revoked'; next.revision++; commit(next); audit('grant-revoked', { grantId: grant.id }); return snapshot();
+      grant.status = 'revoked'; grant.generation=next.revision+1; next.revision++; commit(next); audit('grant-revoked', { grantId: grant.id }); return snapshot();
     }
     if (!exactKeys(input, ['revision', 'action', 'selection', 'purpose', 'maxCallsPerDay', 'expiresInDays', 'confirmProviderCap']) ||
         input.confirmProviderCap !== true || !PURPOSES.has(input.purpose) ||
@@ -253,7 +355,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     }
     // Re-granting cannot erase calls already admitted today (including revoked ones).
     if (dayOf(stamp) > grant.day) { grant.day = dayOf(stamp); grant.callsToday = 0; }
-    grant.status = 'approved'; grant.providerCapConfirmed = true; grant.confirmedAt = stamp; grant.maxCallsPerDay = input.maxCallsPerDay; grant.expiresAt = stamp + input.expiresInDays * DAY;
+    grant.status = 'approved'; grant.generation=next.revision+1; grant.providerCapConfirmed = true; grant.confirmedAt = stamp; grant.maxCallsPerDay = input.maxCallsPerDay; grant.expiresAt = stamp + input.expiresInDays * DAY;
     next.revision++; commit(next); audit('grant-approved', { grantId: id, purpose: input.purpose }); return snapshot();
   }
   function routes(_requestId, options = {}) {
@@ -261,12 +363,12 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     let purpose;
     try { purpose = purposeOf(options); } catch { return []; }
     const t = checkedTime(now);
-    return [{ ...legacy, efforts: [...LEGACY_EFFORTS] }, ...state.grants.filter(g => g.purpose === purpose && grantStatus(g, t) === 'approved' && grantUsable(g, t))
+    return [{ ...legacy, efforts: [...LEGACY_EFFORTS] }, ...state.grants.filter(g => g.purpose === purpose && grantStatus(g, t) === 'approved' && grantUsable(g, t) && (purpose!=='growth'||today(g,t)+growthReserved(g,t)<g.maxCallsPerDay))
       .map(g => ({ provider: g.selection.provider, model: g.selection.model, efforts: [g.selection.reasoningEffort ?? 'default'], meteredGrant: true, grantId: g.id }))];
   }
   function isAuthorized(input, options = {}) {
     if (stopped()) return false;
-    try { const selection = normalizeSelection(input), t = checkedTime(now), purpose = purposeOf(options); return isLegacy(selection) || grantUsable(activeGrant(selection, purpose, t), t); }
+    try { const selection = normalizeSelection(input), t = checkedTime(now), purpose = purposeOf(options); const grant=activeGrant(selection,purpose,t);return isLegacy(selection) || (grantUsable(grant,t)&&(purpose!=='growth'||today(grant,t)+growthReserved(grant,t)<grant.maxCallsPerDay)); }
     catch { return false; }
   }
   function costClass(input, options = {}) {
@@ -430,13 +532,32 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     if (dayOf(stamp)>=grant.day && today(grant,stamp)>=grant.maxCallsPerDay) return 'daily-limit';
     return null;
   }
-  function authorizeCall({ selection: input, purpose: rawPurpose = 'work', callId, requestKey, sessionId } = {}) {
+  function authorizeCall({ selection: input, purpose: rawPurpose = 'work', callId, requestKey, sessionId, growthRunId } = {}) {
     if (stopped()) return false;
     let selection, purpose; try { selection = normalizeSelection(input); purpose = purposeOf({ purpose: rawPurpose }); } catch { return false; }
-    if (isLegacy(selection)) return true;
+    let batchKey=null,batch=null;
+    if(growthRunId!==undefined){
+      if(purpose!=='growth'||typeof growthRunId!=='string'||!OPAQUE.test(growthRunId)||typeof callId!=='string'||!OPAQUE.test(callId))return false;
+      batchKey=sha(growthRunId);batch=state.growthBatches[batchKey];
+      const t=checkedTime(now);
+      if(!batch||!activeGrowthBatch(batch,t)||!sameSelection(batch.selection,selection)||batch.consumedCalls>=batch.requiredCalls)return false;
+      const h=sha(callId);
+      if(Object.values(state.growthBatches).some(b=>b.callHashes.includes(h))||state.grants.some(g=>g.callIds.includes(h)))return false;
+      if(isLegacy(selection)){
+        if(batch.grantId!==null)return false;
+        const next=structuredClone(state);next.growthBatches[batchKey].consumedCalls++;next.growthBatches[batchKey].callHashes.push(h);
+        try{commit(next);audit('growth-batch-call-admitted',{runHash:batchKey,purpose});return true;}catch{return false;}
+      }
+    }
+    if(isLegacy(selection))return true;
     if (callId !== undefined && (typeof callId !== 'string' || !OPAQUE.test(callId))) return false;
     const t = checkedTime(now), grant = activeGrant(selection, purpose, t), day = dayOf(t);
     if (!grant || day < grant.day || today(grant, t) >= grant.maxCallsPerDay) return false;
+    if(purpose==='growth'){
+      if(batch && (batch.grantId!==grant.id||batch.grantConfirmedAt!==grant.confirmedAt||batch.grantGeneration!==(grant.generation??0)||
+          today(grant,t)+growthReserved(grant,t)>grant.maxCallsPerDay))return false;
+      if(!batch && today(grant,t)+growthReserved(grant,t)>=grant.maxCallsPerDay)return false;
+    }
     const callHash = callId === undefined ? null : sha(callId);
     // A repeated explicit call id cannot cause a second upstream send. Native
     // streams without call ids get a per-invocation id from the integration.
@@ -444,6 +565,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     const next = structuredClone(state), target = next.grants.find(g => g.id === grant.id);
     if (day > target.day) { target.day = day; target.callsToday = 0; }
     target.callsToday++; if (callHash) target.callIds.push(callHash);
+    if(batch){next.growthBatches[batchKey].consumedCalls++;next.growthBatches[batchKey].callHashes.push(callHash);}
     // A later successful admission on this exact turn supersedes an earlier
     // denial for terminal-cause reporting; never attribute unrelated failures.
     if (typeof sessionId === 'string' && binding(sessionId)?.requestKey === requestKey &&
@@ -454,7 +576,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
   if (available) audit('registered-v3', { provider, model, maxSearchesPerWindow: limits.searches, maxTasksPerWindow: limits.tasks });
   return { nativeReviewBudget:true, autoModel: false, searchProvider: 'bing-rss', chatRoutes: Object.freeze([legacy]),
     allowChat(_key, input) { let ok = false; try { ok = available && isLegacy(normalizeSelection(input)); } catch {} audit('allowChat', { ok }); return ok; },
-    snapshot, update, routes, costClass, isAuthorized, reserve, review, reviewAuthorized, search, bindSession, releaseSession, binding, claimSession, authorizeCall, denial, denialCode, recordDenial,
+    snapshot, update, routes, costClass, isAuthorized, reserve, growthPreflight, reserveGrowthCalls, growthBatchStatus, releaseGrowthCalls, review, reviewAuthorized, search, bindSession, releaseSession, binding, claimSession, authorizeCall, denial, denialCode, recordDenial,
     // Public snapshot contains no raw ledger, credential or local path.
     get available() { return available; } };
 }

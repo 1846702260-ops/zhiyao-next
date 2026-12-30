@@ -1362,7 +1362,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const finalResult = cancelledFinal ? 'cancelled' : failedFinal ? 'failed' : overBudget ? 'rejected-budget' : 'ok';
       const finalReason = cancelledFinal
         ? (doc.schedule.emergencyStopped ? 'emergency-stop' : 'aborted')
-        : failedFinal ? 'generator-error' : overBudget ? 'budget-overrun' : produced.unchanged?'sources-unchanged':null;
+        : failedFinal ? (failure?.code==='growth-budget-preflight-denied'?'growth-budget-preflight-denied':'generator-error') : overBudget ? 'budget-overrun' : produced.unchanged?'sources-unchanged':null;
       if(finalResult==='ok'&&produced.discovery)doc.lastFeedDiscovery=produced.discovery;
       const finalUnits = cancelledFinal && !(usageRecord && Number.isFinite(usageRecord.calls))
         ? (pre.run.reservedUnits ?? 0)
@@ -1410,7 +1410,7 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
       const resv = (doc.reservations ?? []).find((r) => r.runId === run.id);
       if (resv) {
         Object.assign(resv, {
-          status: cancelledFinal ? 'cancelled' : failedFinal ? 'consumed-failed' : overBudget ? 'rejected' : 'settled',
+          status: cancelledFinal ? 'cancelled' : failedFinal ? (finalReason==='growth-budget-preflight-denied'?'rejected':'consumed-failed') : overBudget ? 'rejected' : 'settled',
           actualUnits: finalUnits,
           inputTokens: finalUsage?.inputTokens ?? null,
           outputTokens: finalUsage?.outputTokens ?? null,
