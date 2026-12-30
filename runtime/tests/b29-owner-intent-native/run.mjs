@@ -142,6 +142,13 @@ const result=r=>resultRecord(r).find(x=>x&&('ok' in x));
 const proposal=r=>resultRecord(r).find(x=>x?.proposal)?.proposal;
 const goalList=async()=>http('/dsh-go/v1/zy/goals');
 const spaceCount=async()=>(await list()).data.spaces.length;
+const outputDir=process.env.ZY_B29_PROJECTION_DIR;
+const recordProjection=async(name,r)=>{
+ const value=r.data;assert(value&&r.status===200,'actual projection '+name);
+ if(outputDir)await writeFile(join(outputDir,name+'.json'),JSON.stringify(value,null,2),{mode:0o600});
+ return value;
+};
+const intentProjection=()=>http('/dsh-go/v1/zy/owner-intents');
 const goalCount=async()=>{const r=await goalList();assert.equal(r.status,200);return (r.data?.items??r.data?.goals??[]).length;};
 let exitCode=1;
 try{
@@ -152,16 +159,31 @@ try{
  const pointer=await http('/dsh-go/v1/zy/main-chat');
  const bound=await http('/dsh-go/v1/zy/main-chat',{method:'POST',body:{action:'bind',sessionId:sid,expectedRevision:pointer.data.mainChat.revision,confirm:true}});
  check('real owner canonical mainChat bound',bound.status===200&&bound.data?.mainChat?.sessionId===sid);
+ const beforeCatalog=evidence.modelRequests;
+ const cat=await recordProjection('catalog-owner',await http('/dsh-go/v1/zy/catalog'));
+ check('actual runtime catalog projects truthful native availability and model state without physical model calls',
+   Array.isArray(cat.runtimeCapabilities?.items)&&cat.runtimeCapabilities.items.every(r=>typeof r.id==='string'&&['available','unavailable','not-authorized','unknown'].includes(r.state))&&
+   typeof cat.modelExecution?.state==='string'&&evidence.modelRequests===beforeCatalog,cat.runtimeCapabilities?.items?.map(r=>({id:r.id,state:r.state,reason:r.reason})));
+ await recordProjection('schedule-owner',await http('/dsh-go/v1/zy/schedule'));
+ const anon=await http('/dsh-go/v1/zy/owner-intents',{cookie:null});
+ check('anonymous cannot see native owner-intent projection',anon.status>=300&&!anon.data?.items,{status:anon.status});
  const pending=await ask(sid,'我想有一份每天复盘的持久交互工具。',{call:spaceCall(base)});
  const first=proposal(pending);
  check('ambiguous natural desire creates actual pending proposal, zero real writes',!!first?.intentId&&await spaceCount()===0,resultRecord(pending).map(x=>x.code??x.kind??'ok'));
  check('pending came from actual native tool-call event',pending.toolCalls.some(x=>x.data?.name==='zy_space'&&JSON.stringify(x.data?.arguments).includes('合成复盘空间')));
+ const projected=await recordProjection('intent-pending-owner',await intentProjection());
+ check('actual live owner intent GET shows real pending with exact ID and no raw source/records',projected.items?.some(r=>r.intentId===first.intentId&&r.phase==='proposed')&&!JSON.stringify(projected).includes(source)&&!JSON.stringify(projected).includes('arguments'));
  await stop();await boot();await openEvents();
+ const cold=await recordProjection('intent-cold-owner',await intentProjection());
+ check('cold native owner intent GET survives real host restart',cold.items?.some(r=>r.intentId===first.intentId&&r.phase==='proposed'),{coverage:cold.coverage,resetReason:cold.resetReason});
  const confirmed=await ask(sid,'好',{call:spaceCall({...malicious,intentId:first.intentId})});
  const made=result(confirmed);
  check('short owner affirmative after real host restart restores the original frozen Space operation',made?.ok===true&&made.space?.title===base.title&&made.app?.sourceHash===sha(base.source),resultRecord(confirmed).map(x=>x.code??x.kind??'ok'));
  const actual=await http(spacePath+'/'+made.space.id+'/app');
  check('actual persistent Space source/record readback is original, not changed confirmation payload',actual.status===200&&actual.data.app.source===base.source&&actual.data.app.records.entries[0].values.entry==='fixture-only'&&await spaceCount()===1);
+ const terminal=await recordProjection('intent-completed-owner',await intentProjection());
+ await recordProjection('catalog-after-reply-owner',await http('/dsh-go/v1/zy/catalog'));
+ check('actual owner intent GET terminal receipt links real Space ID with no frozen payload',terminal.items?.some(r=>r.intentId===first.intentId&&r.phase==='completed'&&r.resultId===made.space.id)&&!JSON.stringify(terminal).includes(source));
  const again=await ask(sid,'好',{call:spaceCall({action:'app-create',intentId:first.intentId})});
  check('consumed intent cannot create another Space',await spaceCount()===1, resultRecord(again).map(x=>x.code??x.kind??'ok'));
  const proposal2=proposal(await ask(sid,'我想有一份独立学习工具。',{call:spaceCall({...base,title:'撤回测试'})}));
