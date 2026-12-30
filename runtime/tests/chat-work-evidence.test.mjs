@@ -186,11 +186,11 @@ test('private learning witness recognizes actual native committed read-only dige
   const p=call(9,'present',{files:[{path}]},3);
   const presented=ev(10,'deliverables/presented',{turn:1,callId:p.data.callId,files:[{path}]});
   async function fold({command='cd "'+row.cwd+'" && wc -c transfer.csv && sha256sum transfer.csv && cat transfer.csv',
-      printed=hash,producer=true,trusted=true,changed=false,wrongOwner=false,extraOutput=""}={}){
+      printed=hash,producer=true,trusted=true,changed=false,wrongOwner=false,extraOutput="",merged=false}={}){
     const c=call(5,'bash',{command},2);
     const common={jobId:'actual-bash-job',owner:wrongOwner?'other':row.work.sessionId,kind:'bash',label:command,
       toolCall:{callId:c.data.callId,rootCallId:c.data.callId}};
-    const r=result(8,c,`8 ${name}\n${printed}  ${name}\n${content}${extraOutput}`,false,native(c,'command','unknown',0));
+    const r=result(8,c,`8 ${name}\n${merged?"total,27,10":""}${printed}  ${name}\n${content}${extraOutput}`,false,native(c,'command','unknown',0));
     r.data.meta.cwd=row.cwd;
     const acts=[w,result(4,w,rendered(path,'Created file')),c,ev(6,'job/registered',common),
       ev(7,'job/settled',{...common,status:'completed',cause:'producer',producerReported:producer,detail:'exit code: 0'}),
@@ -205,6 +205,7 @@ test('private learning witness recognizes actual native committed read-only dige
   const multi=await fold({command:'wc -c transfer.csv && sha256sum transfer.csv source.csv && head -3 source.csv',
     extraOutput:digest('source bytes')+'  source.csv\n'});
   assert.deepEqual(multi.witnesses,ok.witnesses);
+  assert.deepEqual((await fold({command:'cat transfer.csv && sha256sum transfer.csv && wc -c transfer.csv',merged:true})).witnesses,ok.witnesses);
   for(const command of ['sha256sum transfer.csv ../../outside.csv','sha256sum transfer.csv .env',
     'sha256sum transfer.csv && head -n 5 /etc/passwd','sha256sum transfer.csv && tail -n 2 -- source.csv && cat > newfile'])
     assert.deepEqual((await fold({command})).witnesses,[]);

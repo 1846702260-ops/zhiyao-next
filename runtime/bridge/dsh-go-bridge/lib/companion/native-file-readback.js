@@ -82,7 +82,12 @@ export function nativeDigestReadback({row,call,result,range,committedRun,output,
       settled[0].data.detail!=='exit code: 0')return null;
   const found=new Map(),ambiguous=new Set();
   for(const line of output.split('\n')){
-    const m=/^([a-f0-9]{64}) [ *](.+)$/u.exec(line);
+    // Native shell stdout is a byte stream: cat/head may return a file
+    // without a final newline, so sha256sum starts immediately after
+    // those bytes. Match the exact 64-hex digest + exact target suffix,
+    // not a guessed line start. The native job/grammar and subsequent
+    // write/current SHA witness remain independent prerequisites.
+    const m=/([a-f0-9]{64}) [ *](.+)$/u.exec(line);
     if(!m||!HEX.test(m[1]))continue;
     for(const [rel,arg] of digestArgs){
       if(m[2]!==arg)continue;
