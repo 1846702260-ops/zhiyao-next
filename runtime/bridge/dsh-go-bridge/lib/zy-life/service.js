@@ -4396,7 +4396,8 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
         const run = settleGoalRunInDoc(doc, {
           runId: pre.runId, trigger, nowMs, finalResult: budgetReached ? 'ok' : 'failed', reason: reason.slice(0, 100),
           actualUnits: Math.max(1, usedCalls), finalUsage: settledUsage, produced: 0,
-          ...(budgetReached ? { extra: { budgetReached: check.reason } } : { error: reason }),
+          ...(budgetReached ? { extra: { budgetReached: check.reason } } : { error: reason,
+            ...(Array.isArray(check.riskCategories) && check.riskCategories.length ? { extra: { riskCategories: check.riskCategories } } : {}) }),
         });
         const g = doc.goals.find((x) => x.id === pre.goalId);
         if (g) {

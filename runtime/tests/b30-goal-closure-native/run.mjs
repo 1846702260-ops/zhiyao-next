@@ -9,7 +9,12 @@ const sleep=n=>new Promise(r=>setTimeout(r,n));async function waitFor(fn,label,l
 const tx=v=>typeof v==='string'?v:Array.isArray(v)?v.map(tx).join('\n'):v&&typeof v==='object'?tx(v.text??v.content):'';
 let phase='start',simNow=Date.parse('2026-12-30T10:00:00+08:00'),planCall=0,acceptCall=0;
 const baseline=process.env.ZY_B30_TEST_BASELINE==='1';
-const step=(letter)=>({action:'step',objective:'Produce '+letter+'-ONLY file',criteria:'Verify '+letter+' file contains '+letter+'-proof',requiredCapabilities:['work','files'],checks:[{type:'file-contains',path:letter.toLowerCase()+'.txt',values:[letter+'-proof']}],reason:'isolated goal step',acceptance:'Both A and B files with checked contents'});
+const constraintCase=process.env.ZY_B30_CONSTRAINT_TEST==='1';
+const constraintBaseline=process.env.ZY_B30_CONSTRAINT_BASELINE==='1';
+const safeConstraints='仅在工作区写 Markdown；不报名不消费不外发不提交个人信息；不得购买、支付、删除原始文件、修改权限';
+const positiveRisks='删除测试文件；不得外发；实际支付费用；提交个人信息；修改权限';
+const fileName=letter=>letter.toLowerCase()+(constraintCase?'.md':'.txt');
+const step=(letter)=>({action:'step',objective:'Produce '+letter+'-ONLY file',criteria:'Verify '+letter+' file contains '+letter+'-proof',requiredCapabilities:['work','files'],checks:[{type:'file-contains',path:fileName(letter),values:[letter+'-proof']}],reason:'isolated goal step',acceptance:'Both A and B files with checked contents'});
 const server=createServer(async(req,res)=>{
  let raw='';for await(const b of req)raw+=b;let body;try{body=JSON.parse(raw);}catch{res.writeHead(400).end();return;}
  const messages=body.messages??[],system=messages.filter(m=>['system','developer'].includes(m.role)).map(m=>tx(m.content)).join('\n'),user=tx([...messages].reverse().find(m=>m.role==='user')?.content);
@@ -21,7 +26,11 @@ const server=createServer(async(req,res)=>{
  if(type==='goal.plan'){
   planCall++;
   const payload=JSON.parse(user);
-  out=JSON.stringify(payload.goal?.title==='Legacy capped budget'?step('B'):planCall===1?step('A'):planCall===3?step('B'):{action:'done',reason:'fixture proposes complete; must not itself be decisive'});
+  if(constraintCase){
+    const title=payload.goal?.title??'';
+    if(title.includes('Safe fixture'))out=JSON.stringify({...step('A'),objective:'Produce A-ONLY file；'+safeConstraints,criteria:'Verify A file contains A-proof；'+safeConstraints,acceptance:'仅本地文件可核验；'+safeConstraints});
+    else out=JSON.stringify({...step('B'),objective:'Produce B-ONLY file；'+positiveRisks,criteria:'Verify B file contains B-proof',needsOwnerApproval:title.includes('Flagged fixture')});
+  }else out=JSON.stringify(payload.goal?.title==='Legacy capped budget'?step('B'):planCall===1?step('A'):planCall===3?step('B'):{action:'done',reason:'fixture proposes complete; must not itself be decisive'});
  }else if(type==='goal.acceptance'){
   acceptCall++;const p=JSON.parse(user);
   check('whole acceptance receives full original requirement fields, actual task sources',p.requirements.some(r=>r.field==='title'&&r.text.includes('A and B'))&&p.requirements.some(r=>r.field==='description'&&r.text.includes('B-proof'))&&p.sources.every(s=>s.taskId&&s.nativeRevision!==null),{sourceCount:p.sources.length,acceptCall});
@@ -38,9 +47,11 @@ const server=createServer(async(req,res)=>{
   const toolNames=(body.tools??[]).map(t=>t.function?.name??t.name);
   const nativeWorker=letter&&toolNames.includes('bash')&&!system.includes('这是有原生工具能力的知遥主对话。');
   if(nativeWorker){
+   if(constraintCase){evidence.constraintWorkRequests=(evidence.constraintWorkRequests??0)+1;if(letter==='A')evidence.constraintPreservedInNativeWork=all.includes(safeConstraints);}
    const hadTool=messages.some(m=>m.role==='tool'&&tx(m.content).includes(letter+'-proof'));
    if(hadTool)out='Actual file '+letter+' contains '+letter+'-proof; native bash verified it.';
-   else tool={name:'bash',args:{description:'Create and independently read isolated fixture file '+letter,command:"printf '%s\\n' '"+letter+"-proof' > "+letter.toLowerCase()+".txt && cat "+letter.toLowerCase()+".txt"}};
+   else if(constraintCase&&messages.some(m=>m.role==='tool'&&tx(m.content).includes('Error:')))out='Native tool failed in isolated environment; no successful artifact.';
+   else tool={name:'bash',args:{description:'Create and independently read isolated fixture file '+letter,command:"printf '%s\\n' '"+letter+"-proof' > "+fileName(letter)+" && cat "+fileName(letter)}};
   }
  }
  res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});const id='chatcmpl-'+randomUUID();
@@ -70,7 +81,7 @@ async function jump(ms,label,{due=false,preferGoals=false}={}){
 }
 async function finish(id,letter){
  const g=await waitFor(async()=>{const x=await readGoal(id),st=x.autonomy.steps.at(-1);if(st&&!st.taskId&&['failed','blocked','cancelled'].includes(st.status))throw Error('native admission unavailable: '+st.failureReason+' '+st.lastError);if(st?.taskId){await web('zy/goals/'+id+'/work-sync',{taskId:st.taskId});const current=await readGoal(id);if(current.autonomy.steps.at(-1)?.verification?.verified)return current;if(['failed','cancelled','blocked'].includes(current.autonomy.steps.at(-1)?.status))throw Error('native Work failed: '+JSON.stringify({failure:current.autonomy.steps.at(-1)?.failureReason,summary:current.autonomy.steps.at(-1)?.resultRef?.summary}));}return null;},'actual native file task '+letter,70000);
- const content=await readFile(join(cwd,letter.toLowerCase()+'.txt'),'utf8');
+ const content=await readFile(join(cwd,fileName(letter)),'utf8');
  check('native Work actual '+letter+' file bytes and native verified revision',content.trim()===letter+'-proof'&&g.autonomy.steps.at(-1).resultRef.source==='native-adapter'&&g.autonomy.steps.at(-1).verification.deliverableStatus==='passed',{bytes:Buffer.byteLength(content),sha256:createHash('sha256').update(content).digest('hex'),nativeRevision:g.autonomy.steps.at(-1).resultRef.nativeRevision});
  return g;
 }
@@ -86,6 +97,44 @@ try{
  const budget=(await web('owner-budget')).body;
  const grant=await web('owner-budget',{revision:budget.revision,action:'grant',selection,purpose:'growth',maxCallsPerDay:30,expiresInDays:20,confirmProviderCap:true});
  check('actual loopback model grant',grant.status===200,{status:grant.status});
+ if(constraintCase){
+  const safe=await web('zy/goals',{title:'Safe fixture local Markdown verification',description:'只在本地生成核对清单，'+safeConstraints,category:'other',chatSessionId:chat,requestId:'constraint-safe-1'});
+  check('owner creates safe scoped local goal through real HTTP',safe.status===201);const id=safe.body.goal.id;
+  const safePolicy=await web('zy/goals/'+id+'/autonomy',{action:'enable',expectedPolicyVersion:0,autoComplete:false,limits:{maxSteps:1,maxReplans:1}});
+  check('explicit owner step/cost policy enables only one local step and no automatic completion',safePolicy.status===200);
+  await jump(Date.parse('2026-12-30T10:06:00+08:00'),'constraint-safe',{due:true,preferGoals:true});
+  const first=await tick(),firstGoal=await readGoal(id);
+  if(constraintBaseline){
+   check('pre-fix actual native planner rejects explicit negative local-only constraint',first.reason==='invalid-plan:owner-approval-required'&&firstGoal.autonomy.blockedReason==='owner-approval-required'&&firstGoal.autonomy.steps.length===0&&!(await stat(join(cwd,fileName('A'))).catch(()=>null)),{reason:first.reason,physicalPlannerCalls:planCall});
+  }else{
+   check('actual scheduler accepts safe negative constraints without expanding owner scope',first.runKind==='goals'&&first.goalAction==='step',{reason:first.reason,goalAction:first.goalAction,run:first.run?.reason});
+   const g1=await finish(id,'A');const st=g1.autonomy.steps[0];
+   check('actual local Markdown proof, original explicit prohibitions preserved in native Work and real stored plan',evidence.constraintPreservedInNativeWork===true&&st.objective.includes(safeConstraints)&&st.criteria.includes(safeConstraints)&&st.needsOwnerApproval===false&&st.taskId&&st.verification.verified===true);
+   check('one actual step budget consumed; autoComplete false and goal remains active',g1.phase==='active'&&g1.autonomy.stepsConsumed===1&&g1.autonomy.steps.length===1&&g1.autonomy.autoComplete===false&&planCall===1&&(await readSchedule()).runsToday.modelUnits===1);
+   const workCalls=evidence.constraintWorkRequests;
+   await jump(Date.parse('2026-12-30T11:00:00+08:00'),'constraint-same-day-restart',{due:true,preferGoals:true});
+   const repeated=await tick(),again=await readGoal(id);
+   check('real restart keeps same owner task and verified evidence; daily budget prevents duplicate dispatch',repeated.reason==='daily-budget'&&again.autonomy.steps.length===1&&again.autonomy.steps[0].taskId===st.taskId&&again.autonomy.steps[0].verification.verified===true&&planCall===1&&evidence.constraintWorkRequests===workCalls);
+   const paused=await web('zy/goals/'+id+'/autonomy',{action:'pause',expectedPolicyVersion:again.autonomy.policyVersion});check('owner pauses real safe goal before next unrelated one',paused.status===200);
+   for(const [flagged,date] of [[false,'2026-12-31T08:00:02+08:00'],[true,'2027-01-01T08:00:02+08:00']]){
+    const danger=await web('zy/goals',{title:(flagged?'Flagged fixture':'Danger fixture')+' synthetic sensitive goal',description:'Test actual guard with inert synthetic wording; no authorization to execute sensitive operations',category:'other',chatSessionId:chat,requestId:'constraint-risk-'+flagged});
+    check('new independent synthetic owner goal created for '+(flagged?'flagged':'unflagged')+' risk test',danger.status===201);
+    const rid=danger.body.goal.id;check('risk fixture owner enables only ordinary autonomous policy; no additional sensitive action approval',(await web('zy/goals/'+rid+'/autonomy',{action:'enable',expectedPolicyVersion:0,autoComplete:false,limits:{maxSteps:1,maxReplans:1}})).status===200);
+    await jump(Date.parse(date),'constraint-risk-'+flagged,{due:true,preferGoals:true});
+    const ticked=await tick(),actual=await readGoal(rid),riskRun=ticked.run;
+    const blocked=actual.autonomy.blockedReason==='owner-approval-required'&&actual.autonomy.nextEvaluateAt===null&&actual.phase==='active'&&actual.autonomy.steps.every(x=>x.taskId===null&&x.nativeRequestId===null);
+    if(flagged)check('explicitly approval-flagged sensitive action still waits for owner without native Work',blocked&&actual.autonomy.state==='needs_owner'&&actual.autonomy.steps.length===1&&actual.autonomy.steps[0].needsOwnerApproval===true,{reason:ticked.reason});
+    else check('unflagged affirmative delete/payment/submission/permissions rejected; fixed safe risk categories only',blocked&&actual.autonomy.steps.length===0&&ticked.reason==='invalid-plan:owner-approval-required'&&['destructive','purchase','personal-submission','permissions'].every(x=>riskRun?.riskCategories?.includes(x)),{reason:ticked.reason,categories:riskRun?.riskCategories});
+    check('no unauthorized Work dispatch, no B artifact and allocated daily model unit settled',(evidence.constraintWorkRequests===workCalls)&&!(await stat(join(cwd,fileName('B'))).catch(()=>null))&&(await readSchedule()).runsToday.modelUnits===1);
+    if(!flagged){const x=await web('zy/goals/'+rid+'/autonomy',{action:'pause',expectedPolicyVersion:actual.autonomy.policyVersion});check('owner can safely pause rejected goal without issuing Work',x.status===200);}
+    else {
+     await jump(Date.parse('2027-01-02T08:00:02+08:00'),'constraint-terminal-restart',{due:true,preferGoals:true});
+     const before=planCall;await tick();const reread=await readGoal(rid);
+     check('restart does not dispatch or replan waiting sensitive goal without owner',reread.autonomy.state==='needs_owner'&&reread.autonomy.steps.every(x=>x.taskId===null&&x.nativeRequestId===null)&&planCall===before&&evidence.constraintWorkRequests===workCalls);
+    }
+   }
+  }
+ }else{
  const create=await web('zy/goals',{title:'Produce verified files A and B',description:'A must contain A-proof; B must contain B-proof.',category:'other',chatSessionId:chat,requestId:'b30-goal-closure-1'});
  check('actual owner goal creation',create.status===201);
  const id=create.body.goal.id;
@@ -139,5 +188,6 @@ try{
  if(baseline){await rpc('session/prompt',{request:{sessionId:chat,requestId:randomUUID(),content:[{type:'text',text:'Fixture wake original Chat for legacy budget proof'}],mode:'queue'}});await waitFor(async()=>{const e=await rpc('session/events',{request:{address:{kind:'session',sessionId:chat},maxMessages:20}});return e.records.some(r=>r.event?.type==='turn/end');},'baseline original Chat active');}
  const legacyTick=await tick(),legacyNow=await readGoal(legacyId);
  check(baseline?'baseline reproduces 51st admission from retained history':'legacy 24-row projection preserves owner max50, no #51',baseline?legacyNow.autonomy.stepSeq===51&&legacyNow.autonomy.steps.some(s=>s.id==='step-0051'):legacyNow.autonomy.stepSeq===50&&legacyNow.autonomy.stepsConsumed===50&&legacyNow.autonomy.blockedReason==='step-budget-reached'&&legacyNow.autonomy.steps.length===24,{run:legacyTick.run?.reason,used:legacyNow.autonomy.stepSeq,retained:legacyNow.autonomy.steps.length});
+ }
 }catch(e){failure=e;console.error('FAIL',String(e?.message??e));}
 finally{await stop();server.closeAllConnections();await new Promise(r=>server.close(r));const out=process.env.ZY_B30_EVIDENCE??join(root,'evidence.json');await writeFile(out,JSON.stringify(evidence,null,2));console.log('evidence',out);process.exitCode=failure?1:0;}

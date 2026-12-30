@@ -366,3 +366,65 @@ test('B30 whole-goal evidence must preserve complete owner fields and exact nati
  output.items[1].references=[ref];output.items[1].verdict='unknown';output.verdict='unknown';
  assert.equal(validateGoalAcceptanceOutput(output,p).reason,'overall-requirements-unmet');
 });
+
+test('goal preflight distinguishes constraint-only negation from actual sensitive actions without changing native approval',()=>{
+  const context={allowedCapabilities:['work','files']};
+  const local='只在工作区生成 Markdown 核对清单';
+  const opts={action:'step',objective:local,criteria:'文件实际存在，内容可核验',requiredCapabilities:['work','files'],checks:[{type:'file-exists',path:'checklist.md',minBytes:1}],needsOwnerApproval:false};
+  const negatives=[
+    '不报名不消费不外发不提交个人信息',
+    '明确不报名不消费不外发不提交个人信息',
+    '不得报名、付费、外发、提交个人信息',
+    '不报名、不消费、不外发、不提交个人信息',
+    '不执行任何报名、消费、外发、提交个人信息行为',
+    '且没有发生报名、消费、数据外发、个人信息提交等操作',
+    '同时没有进行购买、费用支付、文件删除、权限修改等操作',
+    '不得购买；不得支付；不得删除原始文件；不得修改权限',
+    '核对清单、确认未删除原始文件；无任何外发行为',
+    '不要购买产品；禁止删除文件；不允许修改权限',
+    'No deletion, do not pay fees, do not submit personal information',
+  ];
+  for (const constraint of negatives) {
+    const decision=validateGoalDecision({...opts,objective:`${local}；${constraint}`,criteria:`文件实际存在；${constraint}`,acceptance:`文件真实可读；${constraint}`},context);
+    assert.equal(decision.ok,true,constraint);
+    assert.equal(decision.decision.needsOwnerApproval,false,constraint);
+    assert(decision.decision.objective.includes(constraint)); // explicit guard survives
+    assert.equal(decision.decision.checks[0].path,'checklist.md');
+  }
+  const risky=[
+    ['不删除文件；然后支付费用','purchase'],
+    ['不删除文件、支付费用','purchase'],
+    ['不删除文件并发送给外部邮箱','outbound'],
+    ['不要不删除文件','destructive'],
+    ['不需要删除审批，删除文件','destructive'],
+    ['无须审批，删除文件','destructive'],
+    ['禁止外发、但提交个人信息','personal-submission'],
+    ['不得外发，仍删除文件','destructive'],
+    ['不得修改权限，修改系统权限','permissions'],
+    ['不删除文件但支付费用','purchase'],
+    ['生成清单并支付费用，无需批准','purchase'],
+    ['不得报名，实际报名参加活动','personal-submission'],
+    ['禁止删除文件、然后修改权限','permissions'],
+    ['Do not delete files; pay fees','purchase'],
+    ['禁止不要删除文件','destructive'],
+    ['禁止删除文件之外的事，支付费用','purchase'],
+    ['不外发，自动消费','purchase'],
+  ];
+  for (const [objective,category] of risky) {
+    const denied=validateGoalDecision({...opts,objective},context);
+    assert.equal(denied.reason,'owner-approval-required',objective);
+    assert(denied.riskCategories?.includes(category),objective);
+    const flagged=validateGoalDecision({...opts,objective,needsOwnerApproval:true},context);
+    assert.equal(flagged.ok,true,objective);
+    assert.equal(flagged.decision.needsOwnerApproval,true,objective);
+  }
+  for (const field of ['criteria','acceptance']) {
+    const denied=validateGoalDecision({...opts,objective:`${local}；不得支付`,[field]:'实际支付费用'},context);
+    assert.equal(denied.reason,'owner-approval-required',field);
+    assert.deepEqual(denied.riskCategories,['purchase']);
+  }
+  // No keyword classifier grants capability, changes declared URL scope, or
+  // turns the explicit model approval requirement back into an autonomous step.
+  assert.equal(validateGoalDecision({...opts,criteria:'不得外发；文件存在',needsOwnerApproval:true},context).decision.needsOwnerApproval,true);
+  assert.equal(validateGoalDecision({...opts,criteria:'不得外发；文件存在',requiredCapabilities:['work','shell']},context).reason,'capability-unavailable:shell');
+});
