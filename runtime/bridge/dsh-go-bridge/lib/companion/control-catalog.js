@@ -20,7 +20,7 @@ function entry(id, description, route, {
   };
 }
 
-export function buildCapabilityCatalog({ enabled = () => true, origin = null, routes = {}, web = null, tools = null, budget = null, reserve = null, exec = null, inventory = null, workModels = null } = {}) {
+export function buildCapabilityCatalog({ enabled = () => true, origin = null, routes = {}, web = null, tools = null, budget = null, reserve = null, exec = null, inventory = null, workModels = null,researchReadiness = null } = {}) {
   const hasRoute = (name) => { try { return Boolean(routes?.[name]); } catch { return false; } };
   const toolGet = (name) => { try { return tools?.get?.(name) ?? null; } catch { return null; } };
   const httpProvider = (() => { try { return web?.fetchProviders?.get?.('http')?.id ?? null; } catch { return null; } })();
@@ -63,8 +63,9 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
       state: 'native-approval',
     }),
     entry('research', '只读公开研究：原生 zy-analysis Work 会话执行并回报', 'nativeWork', {
-      available: Boolean(researchRoute && hasBudgetReserve),
-      reason: !researchRoute ? 'route-unavailable' : 'budget-adapter-unavailable',
+      available: Boolean(researchRoute && hasBudgetReserve && (!researchReadiness||researchReadiness.state==='available')),
+      reason: researchReadiness&&researchReadiness.state!=='available'?researchReadiness.reason:!researchRoute ? 'route-unavailable' : 'budget-adapter-unavailable',
+      ...(researchReadiness?.selection?{selection:researchReadiness.selection}:{}),
       grantState: 'model-route-authorized', costClass: 'unknown', state: 'native-approval',
       note: '模型用量按宿主已授权的分析路线计量；未授权路线不会静默回退',
     }),

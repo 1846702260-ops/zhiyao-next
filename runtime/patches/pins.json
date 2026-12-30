@@ -200,6 +200,14 @@
         }
       }
     },
+    "companion/zy-foreground-yield.diff": {
+      "0.3.0-rc.4": {
+        "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
+          "after": "7d16564b5947eb406908b865e9a332ae00a13874a09386a1d3505264f5dbb663",
+          "before": "e62f4d2e6509393d06cf9aef78ff1b3aa5f7bb30daea211186460a84ad3646d7"
+        }
+      }
+    },
     "cordis-plugin-loader.diff": {
       "0.3.0-rc.4": {
         "node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js": {
@@ -1303,8 +1311,8 @@
     "ohos/dsh-agent-loop.diff": {
       "0.3.0-rc.4": {
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
-          "after": "8fe338640bde84ae24d52550389b0027ce9188ba23a46f7627677750ae6f6e24",
-          "before": "e62f4d2e6509393d06cf9aef78ff1b3aa5f7bb30daea211186460a84ad3646d7"
+          "after": "9cc70d8731178b64e88f36b8d2146dc3fd58575d0e4ab3e6eac769d3ad8dab96",
+          "before": "7d16564b5947eb406908b865e9a332ae00a13874a09386a1d3505264f5dbb663"
         }
       }
     },
@@ -1763,7 +1771,8 @@
       "companion/dsh-storage-domain.diff",
       "companion/dsh-storage-json.diff",
       "companion/dsh-web-deepseek-api.diff",
-      "companion/dsh-llm-pi-ai.diff"
+      "companion/dsh-llm-pi-ai.diff",
+      "companion/zy-foreground-yield.diff"
     ],
     "ohos": [
       "cordis.diff",
@@ -1886,6 +1895,7 @@
       "companion/dsh-storage-json.diff",
       "companion/dsh-web-deepseek-api.diff",
       "companion/dsh-llm-pi-ai.diff",
+      "companion/zy-foreground-yield.diff",
       "ohos/node-addon-system.diff",
       "ohos/node-addon-native-custom-loader.diff",
       "ohos/dsh-subprocess-local.diff",

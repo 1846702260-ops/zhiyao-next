@@ -18,6 +18,7 @@ import {normalizePreparation,samePreparation,nativePreparationOrigin,createPrepa
 //   POST /dsh-go/v1/muse/tasks            提交（幂等：requestId + chat 作用域）
 //   GET  /dsh-go/v1/muse/tasks            列出（可按 chatSessionId / scope 过滤）
 //   GET  /dsh-go/v1/muse/tasks/<taskId>   读取单个任务（含实时状态与回执摘要）
+import {inspectResearchReadiness} from './companion/runtime-capabilities.js';
 import {selectAnalysis,applyApprovedSelection,routeAllowsSelection,canonicalDispatchSelection,dispatchRoute,resolveDispatchSelection} from './companion/control-model.js';
 import {createReview,notice,pendingReviewWorkSessions,REVIEW_BLOCKED_REASONS,appendNativeAdmissionRecord,TASK_ADMISSION_EVENT,appendNativeReceiptRecord,RECEIPT_EVENT_TYPE} from './companion/control-review.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -97,7 +98,7 @@ function sanitizeIntent(intent) {
   const ownerEventRef = typeof intent.ownerEventRef === 'string' && /^[a-f0-9]{16,64}$/.test(intent.ownerEventRef) ? intent.ownerEventRef : null;
   const targetRefs = Array.isArray(intent.targetRefs)
     ? intent.targetRefs.slice(0, 6).filter((t) => t && t.kind === 'url' && typeof t.url === 'string' && /^https?:\/\//i.test(t.url))
-      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : t.source==='scheduled-owner-task'?'scheduled-owner-task':'current-owner-message' }))
+      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : t.source==='owner-confirmed-proposal'?'owner-confirmed-proposal':t.source==='scheduled-owner-task'?'scheduled-owner-task':'current-owner-message' }))
     : [];
   if (!currentEventId && ownerEventIds.length === 0 && intentRevision === null && targetRefs.length === 0 && !ownerEventRef) return null;
   // Native scheduler origin is not a freshly spoken user message. This
@@ -807,7 +808,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     planned.delete(session);
   }
 
-  async function submitPrompt(entry) {
+  async function submitPrompt(entry,admissionValid) {
     const signal = new AbortController().signal;
     let accepted;
     let nativeSubmitPossible=entry.phase==='unknown';
@@ -838,6 +839,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           planned.set(agent.session,entry);
         }
       }
+      if(admissionValid&&!admissionValid())throw new MuseTaskError(409,'muse/owner-intent-revoked','主人当前授权已变化，未提交。');
       if (entry.standardWork || (entry.research && webCtx.get('zyControlPolicy')?.enabled)) {
         // Derived Work briefs must appear as plugin-originated native messages,
         // never impersonate direct owner RPC. Keep the existing exact anchor.
@@ -854,6 +856,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         if(anchor.anchorSeq===null) {
           const state=await controller().state({sessionId:entry.work.sessionId},signal);
           const pending=[...(state.queue??[]),...(state.pendingInput??[])];
+          if(admissionValid&&!admissionValid())throw new MuseTaskError(409,'muse/owner-intent-revoked','主人已撤回本次提交。');
           // From this boundary the exact native request may have been enqueued, even if the acknowledgement is lost.
           nativeSubmitPossible=true;
           if(!pending.some(m=>matchesPrompt(m,entry.work.promptRequestId)
@@ -868,7 +871,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         const durable=typeof sessions?.flush==='function'&&await sessions.flush(agent.session)===true;
         if(typeof sessions?.flush==='function'&&!durable)throw Error('native Work prompt durability unconfirmed');
         accepted = {accepted:true,durable};
-      } else {nativeSubmitPossible=true;accepted = await controller().prompt({
+      } else {if(admissionValid&&!admissionValid())throw new MuseTaskError(409,'muse/owner-intent-revoked','当前授权已变化。');nativeSubmitPossible=true;accepted = await controller().prompt({
         requestId: entry.work.promptRequestId,
         sessionId: entry.work.sessionId,
         mode: 'queue',
@@ -1382,6 +1385,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     try{return await submitNewInner(input,key);}finally{activeSubmissions.delete(key);}
   }
   async function submitNewInner(input, key) {
+    if(input.admissionValid&&!input.admissionValid())throw new MuseTaskError(409,'muse/owner-intent-revoked','当前授权已变化，未创建工作。');
     const { taskId, promptRequestId } = deriveIds(key);
     const intentInfo = input.intent ? sanitizeIntent(input.intent) : null;
     const snapshotInfo = taskModelSnapshotOf(input);
@@ -1391,6 +1395,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const dispatch=await validateDispatch(input);
     let routes = dispatch?.routes??null;
     let plannedSelection = dispatch?.selection??null;
+    if(input.analysisSelection&&!snapshotInfo&&!dispatch&&!recovery){routes=await approvedRoutesForTask(input.requestId,{purpose:'work'});plannedSelection=input.analysisSelection;}
     if ((input.research || input.standardWork) && snapshotInfo) {
       // Validate the trusted growth snapshot BEFORE creating a Work session or any model request.
       routes = await approvedRoutesForTask(input.requestId,{purpose:'growth'});
@@ -1408,7 +1413,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       throw new MuseTaskError(409,'muse/browser-busy','浏览器正在执行其他任务或未授权当前地址，未提交新任务。');
     const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research, input.standardWork);
     let selection;
-    if (input.research && (snapshotInfo||recovery||dispatch)) {
+    if (input.research && (snapshotInfo||recovery||dispatch||input.analysisSelection)) {
       // Native per-task config: select the approved growth model on THIS Work session's agent.
       // Never changes the host default here; no fallback to selectAnalysis or another provider.
       const {agent} = await controller().resolveAgent(workSessionId);
@@ -1548,7 +1553,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         throw new MuseTaskError(409,'muse/model-not-authorized','当前模型未获该用途授权或已撤回，未提交工作。');
       }
     }
-    await submitPrompt(entry);
+    await submitPrompt(entry,input.admissionValid);
     const updated = await index.get(key);
     return { entry: updated ?? entry, created: true };
   }
@@ -1852,6 +1857,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       }
       let cwd=owner.session.header?.cwd;
       if (!cwd || webCtx.get('agents')?.get(input.chat.sessionId)!==owner) return '原 Chat 工作区不可用，未提交。';
+      if (input.admissionValid&&!input.admissionValid())return JSON.stringify({ok:false,kind:'owner_revoked',message:'当前授权已变化，未提交。'});
       if (signal.aborted || await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(dispatch?{selection:dispatch.selection}:input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:{})})!==true || signal.aborted)
         return '未获可用预算或已取消，未提交。';
       if(preparation){
@@ -1898,14 +1904,21 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         routeCoversSelection(routes, snapshotInfo.snap.selection);
         await assertSnapshotCapacity(snapshotInfo, key);
       }
+      let analysisSelection=null;
+      if(!dispatch&&!input.taskModel&&webCtx.get('zyControlPolicy')?.enabled){
+        const readiness=await inspectResearchReadiness(webCtx,{depth:input.depth,requestId:input.requestId});
+        if(!readiness.routeVerified)return JSON.stringify({ok:false,kind:'research_route_unavailable',reason:readiness.reason,message:'原生研究模型当前不可用或授权未核实，未预留预算、未创建工作。'});
+        analysisSelection=readiness.selection;
+      }
+      if(input.admissionValid&&!input.admissionValid())return JSON.stringify({ok:false,kind:'owner_revoked'});
       if(dispatch&&input.signal?.aborted)return JSON.stringify({ok:false,code:'muse/cancelled',message:'已取消，未提交。'});
-      const admitted = await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(dispatch?{selection:dispatch.selection}:input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:{})});
+      const admitted = await reserve(input.requestId,{purpose:input.taskModel?'growth':'work',...(dispatch?{selection:dispatch.selection}:input.taskModel?.snapshot?.selection?{selection:input.taskModel.snapshot.selection}:analysisSelection?{selection:analysisSelection}:{})});
       if (admitted !== true) {
         if(dispatch)return JSON.stringify({ok:false,code:'muse/model-not-authorized',message:'所选工作模型未获当前预算，未委派。'});
         return (admitted && typeof admitted === 'object' && typeof admitted.reason === 'string')
           ? admitted.reason : '没有可用额度，未委派。';
       }
-      try{const {entry}=await submitNew({...input, work: {}, research: true}, key);
+      try{const {entry}=await submitNew({...input, work: {}, research: true,...(analysisSelection?{analysisSelection}:{})}, key);
         const announced=await publishAdmission((await index.byId(entry.taskId))??entry);
         if(dispatch||entry.originChatMessageId||announced.phase!=='submitted')return JSON.stringify(admissionReply(announced));}
       catch(error){const durable=await failedAdmission(input);if(durable)return durable;if(dispatch&&error instanceof MuseTaskError)return JSON.stringify({ok:false,code:error.code,message:error.message});throw error;}

@@ -10,22 +10,34 @@ export function routeAllowsSelection(route,selection){
  if(effort===undefined||effort===null)return route.efforts.includes('default')||!route.grantId;
  return route.efforts.includes(effort)||(!route.grantId&&route.efforts.includes('default'));
 }
-export async function selectAnalysis(agent, routes, depth) {
-  const llm = (agent.loopCtx ?? agent.ctx).get('llm');
-  for (const route of routes) {
-    if ((route.free !== true && route.meteredGrant !== true) || !route.provider || !route.model || !Array.isArray(route.efforts)) continue;
-    const {provider, model} = route;
-    const info = await llm.resolveModelInfo(provider, model);
-    const available = info.reasoning?.efforts.map(e=>e.id) ?? [];
-    const preferences = depth === 'deep' ? ['high','medium','low'] : ['low','medium','off'];
-    const effort = preferences.find(id=>available.includes(id) && route.efforts.includes(id));
-    if (!effort && !route.efforts.includes('default')) continue;
-    const selection = {provider,model,...(effort ? {reasoningEffort:effort} : {})};
-    await llm.resolveCallConfig(selection);
-    agent.model.select(selection);
-    return selection;
+/** The same non-invoking readiness resolver used by capability projection
+ * and actual research admission. A stale approved route must not prevent
+ * another explicitly approved, usable route from being checked. */
+export async function resolveAnalysisSelection(llm,routes,depth='normal'){
+  if(typeof llm?.resolveModelInfo!=='function'||typeof llm?.resolveCallConfig!=='function'||!Array.isArray(routes))return {ok:false,reason:'native-model-unavailable'};
+  let approved=0,unresolved=0;
+  for(const route of routes){
+    if((route.free!==true&&route.meteredGrant!==true)||!route.provider||!route.model||!Array.isArray(route.efforts))continue;
+    approved++;
+    const {provider,model}=route;
+    try{
+      const info=await llm.resolveModelInfo(provider,model);
+      const available=info?.reasoning?.efforts?.map(e=>e.id)??[];
+      const preferences=depth==='deep'?['high','medium','low']:['low','medium','off'];
+      const effort=preferences.find(id=>available.includes(id)&&route.efforts.includes(id));
+      if(!effort&&!route.efforts.includes('default')){unresolved++;continue;}
+      const selection={provider,model,...(effort?{reasoningEffort:effort}:{})};
+      await llm.resolveCallConfig(selection);
+      return {ok:true,selection};
+    }catch{unresolved++;}
   }
-  throw Error('No approved analysis route');
+  return {ok:false,reason:approved===0?'no-approved-analysis-route':unresolved?'approved-model-unavailable':'no-resolved-analysis-route'};
+}
+export async function selectAnalysis(agent,routes,depth){
+  const llm=(agent.loopCtx??agent.ctx).get('llm');
+  const actual=await resolveAnalysisSelection(llm,routes,depth);
+  if(!actual.ok){const e=new Error(actual.reason);e.code='research_route_unavailable';throw e;}
+  agent.model.select(actual.selection);return actual.selection;
 }
 
 // Resolve outside the turn. DSH fixes its selection synchronously just after

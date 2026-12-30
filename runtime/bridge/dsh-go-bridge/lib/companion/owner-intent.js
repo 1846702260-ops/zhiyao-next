@@ -147,6 +147,7 @@ function pendingView(data,now,revision,origin){
 }
 function selectedPending(data,origin,revision,now,action,intentId){
  const candidates=pendingView(data,now,revision,origin);
+ if(!intentId&&shrinkAction(action)&&isRevocationText(origin.text)&&!deniedAction(origin.text,action))return fail('no_pending_intent','当前是新的具体缩权请求，交当前主人明确授权判断。');
  if(isRevocationText(origin.text)||(intentId&&noConfirm(normalized(origin.text))))return fail('intent_revoked','主人已取消或没有确认原操作。');
  if(!naturalOwnerConfirmation(origin.text))return intentId?fail('owner_confirmation_required','本轮不是对原拟议操作的明确确认。'):fail('no_pending_intent','本轮没有可自动承接的确认。');
  if(candidates.length!==1)return fail(candidates.length>1?'intent_ambiguous':'no_pending_intent',candidates.length>1?'有多个待确认动作，请明确选择。':'没有唯一有效待确认动作，请先核实。');
@@ -186,7 +187,7 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
     targetVersion:r.targetVersion,ownerPolicyRevision:r.ownerPolicyRevision,expiresAtMs:r.expiresAtMs,label:r.label,
     ...(typeof code==='string'?{code}:{}),...(typeof r.resultId==='string'?{resultId:r.resultId}:{}),...(r.confirmation?{confirmation:r.confirmation}:{}),...(projected?{projected:true}:{})};
  });
- return {ok:true,v:1,sessionId,coverage,items,pendingCount:items.filter(r=>r.phase==='proposed').length,pendingCountComplete:coverage==='complete'};
+ return {ok:true,v:1,sessionId,coverage,throughSeq:events.length?Math.max(...events.map(e=>e.seq).filter(Number.isSafeInteger)):-1,items,pendingCount:items.filter(r=>r.phase==='proposed').length,pendingCountComplete:coverage==='complete'};
 }
 export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevision,callId,now=Date.now,writer=appendNativeOwnerIntentRecord}={}){
  const sessionId=origin?.sessionId;
@@ -201,6 +202,19 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
  const safeResult=(r,extra={})=>({...refFields(r),...extra});
  const verified=(r)=>({ok:true,...refFields(r),valid:()=>live()&&revision()===r.ownerPolicyRevision});
  return {
+  /** A read-only scope can continue the immediately adjacent authenticated
+   * owner's goal, never an arbitrary history lookup or model-authored notice.
+   * This returns raw source only to the native tool driver. */
+  async previousOwnerEvidence(){
+   try{
+    if(!live()||!naturalOwnerConfirmation(origin.text)||isRevocationText(origin.text))return null;
+    const d=await state(),p=d?.previous;
+    if(!p||nativeOwnerId(p.data)!==origin.owner||isRevocationText(text(p.data))||
+      !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))return null;
+    return {messageId:p.data.id,text:normalized(text(p.data)),ownerEventRef:digest(p.data.source.rpcId),
+      alreadyAdmitted:d.events.some(e=>e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.originChatMessageId===p.data.id)};
+   }catch{return null;}
+  },
   /** Use frozen arguments only inside the called native tool adapter. */
   async resume(action,{intentId,ownerIntent,toolName}={}){
    return exclusive(session,async()=>{
@@ -232,7 +246,17 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      const rev=revision(),stamp=now(),d=await state();if(!d||rev===null)return fail('intent_evidence_unavailable','原生主人授权记录不可核实。');
      const exact=normalizeAction(action,options);
      if(deniedAction(origin.text,action)||(isRevocationText(origin.text)&&!(shrinkAction(action)&&options.direct===true)))return fail('intent_revoked','主人已取消或明确禁止该具体操作，未继续。');
-     const scopeHash=hash({sessionId,owner:origin.owner,messageId:origin.messageId,action,refs:exact.targetRefs,clause:oneOwnerClause(normalized(origin.text),q)});
+     let verifiedPrior=null;
+     if(options.directFromPrior&&options.direct===true&&exact.risk!=='approval'&&naturalOwnerConfirmation(origin.text)){
+       const p=d.previous,pr=options.directFromPrior;
+       if(!p||nativeOwnerId(p.data)!==origin.owner||p.data.id!==pr.messageId||
+         typeof pr.quote!=='string'||!normalized(text(p.data)).includes(normalized(pr.quote))||
+         isRevocationText(text(p.data))||deniedAction(text(p.data),action)||
+         !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))
+         return fail('owner_source_mismatch','上一主人目标未能从相邻原生消息核实。');
+       verifiedPrior={id:p.data.id,text:normalized(text(p.data)),quote:normalized(pr.quote)};
+     }
+     const scopeHash=hash({sessionId,owner:origin.owner,messageId:verifiedPrior?.id??origin.messageId,action,refs:action.startsWith('work.')?exact.targetRefs.filter(r=>r.kind==='owner-work-scope'):exact.targetRefs,clause:oneOwnerClause(verifiedPrior?.text??normalized(origin.text),verifiedPrior?.quote??q)});
      const intentId=scopeHash,requestId=hash({intentId,action,sessionId});
      // Same native owner message and exact scope replays a durable action.
      const known=d.records.get(intentId);
@@ -260,7 +284,9 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
       // Explicit intent IDs and affirmative replies without a valid unique
       // proposal never manufacture a direct mutation.
       if(options.intentId!==undefined)return chosen;
-      return fail(chosen.kind==='no_pending_intent'?'owner_confirmation_required':chosen.kind,chosen.message);
+      if(!(verifiedPrior&&chosen.kind==='no_pending_intent'))return fail(chosen.kind==='no_pending_intent'?'owner_confirmation_required':chosen.kind,chosen.message);
+      if(d.events.some(e=>e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.originChatMessageId===verifiedPrior.id)&&!known)
+        return fail('admission_unknown','上一真实主人目标已有原生Work受理记录；先查原任务，不重复派发。');
      }
      if(known&&known.phase!=='proposed'){
       // Only an independently proven pre-admission validation error can
@@ -270,7 +296,10 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      }
      const call=nativeCall(d,callId,options.toolName,{before:d.current.seq});
      if(!call)return fail('intent_evidence_unavailable','本轮实际原生工具调用无法核实，未执行。');
-     if(known?.phase==='proposed'&&known.actionHash===exact.actionHash)return fail('owner_confirmation_required','已有该待确认动作，请主人确认。',{proposal:{intentId:known.intentId,action,label:known.label,expiresAt:known.expiresAtMs,targetVersion:known.targetVersion}});
+     if(known?.phase==='proposed'){
+       if(known.actionHash!==exact.actionHash)return fail('intent_scope_conflict','同一个拟议动作的实际参数已变化，不可静默覆盖待主人确认的原参数。',{intentId:known.intentId});
+       return fail('owner_confirmation_required','已有该待确认动作，请主人确认。',{proposal:{intentId:known.intentId,action,label:known.label,expiresAt:known.expiresAtMs,targetVersion:known.targetVersion,targetRefs:known.targetRefs}});
+     }
      if(options.risk==='approval'&&!options.direct)return fail('native_approval_required','该动作必须由主人通过现有明确授权/原生审批。');
      const direct=options.direct===true;
      // Denials of an unrelated scope (e.g., no Internet for local file Work)
@@ -278,13 +307,13 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      // non-confirmation above take precedence over pending authority.
      const row={v:1,sessionId,ownerId:origin.owner,intentId,requestId,phase:direct?'submitting':'proposed',
       ...exact,ownerMessageId:origin.messageId,ownerEventRef:digest(origin.rpcId),proposalMessageId:origin.messageId,
-      ownerPolicyRevision:rev,callSeq:call.seq,callId,toolName:options.toolName,argumentsHash:call.argumentsHash,
+      ownerPolicyRevision:rev,...(verifiedPrior?{proposalMessageId:verifiedPrior.id}:{}),callSeq:call.seq,callId,toolName:options.toolName,argumentsHash:call.argumentsHash,
       label:safeLabel(options.label,action),createdAtMs:stamp,updatedAtMs:stamp,expiresAtMs:stamp+TTL,
       repairCount:known?.repairable===true?(known.repairCount??0)+1:0,...(direct?{confirmation:'direct'}:{})};
      if(!live()||revision()!==rev)return fail('owner_policy_changed','当前主人授权已变化，未提交。');
      await append(row);
      if(!live()||revision()!==rev)return fail('admission_unknown','原生记录已写入但当前授权变化；需查询状态，未重复执行。',{intentId,requestId});
-     if(!direct)return fail('owner_confirmation_required','尚未执行。请用自然语言向主人说明这一具体拟议动作并等待确认。',{proposal:{intentId,action,label:row.label,expiresAt:row.expiresAtMs,targetVersion:row.targetVersion}});
+     if(!direct)return fail('owner_confirmation_required','尚未执行。请用自然语言向主人说明这一具体拟议动作并等待确认。',{proposal:{intentId,action,label:row.label,expiresAt:row.expiresAtMs,targetVersion:row.targetVersion,targetRefs:row.targetRefs}});
      return verified(row);
     }catch{return fail('intent_evidence_unavailable','无法持久核验本轮主人授权；未确认实际操作，不重复提交。');}
    });

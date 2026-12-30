@@ -313,7 +313,9 @@ export function createZyLifeRoutes(webCtx, deps) {
       }
       if (sub === '' || sub === '/catalog') {
         if (!get) return methodNotAllowed(send, res, ['GET', 'HEAD']), true;
-        send(res, 200, { v: 1, contract: CONTRACT, ...CATALOG });
+        const verified=requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner';
+        const runtime=verified&&typeof deps.runtimeInspector==='function'?await deps.runtimeInspector():{};
+        send(res, 200, { v: 1, contract: CONTRACT, ...CATALOG,...runtime });
         return true;
       }
 

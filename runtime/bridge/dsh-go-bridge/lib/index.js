@@ -51,6 +51,8 @@ import { mountHostTerminals } from './terminals/mount.js';
 import { createDshAsk } from './agents/dsh-ask.js';
 import { createControl, includeChatControl } from './companion/control.js';
 import {mountChatOrchestration} from './companion/chat-orchestration.js';
+import {readOwnerIntentSnapshot} from './companion/owner-intent-route.js';
+import {inspectRuntimeCapabilities} from './companion/runtime-capabilities.js';
 import { includeHandbook } from './companion/handbook.js';
 import { includeNativePublicTools } from './companion/native-public-tools.js';
 import { createReviewRecovery } from './companion/review-recovery.js';
@@ -556,7 +558,8 @@ export function apply(ctx, config) {
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
     ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
   const orchestration=mountChatOrchestration(ctx);
-  const control = createControl(() => currentTasks, { getService: (name) => ctx.get(name),markWorkAccepted:orchestration.markAccepted });
+  ctx.provide('zyForegroundYield',orchestration);
+  const control = createControl(() => currentTasks, { ctx,getService: (name) => ctx.get(name),markWorkAccepted:orchestration.markAccepted });
   const growthAuthority=mountGrowthFeedbackContext(ctx,()=>currentTasks?.ownerGrowthFeedback);
   ctx.inject(['tools'],scope=>includeChatGrowth(scope,()=>growthAuthority,()=>currentTasks?.ownerGrowthOperation));
   const scopedSpaceAuthority=mountScopedSpaceAuthority(ctx);
@@ -752,6 +755,7 @@ export function apply(ctx, config) {
     const mainChat = createOwnerMainChat({home:process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),controller:()=>webCtx.get('sessionController')});
     const zyLifeRoutes = createZyLifeRoutes(webCtx, {
       validateSpaceSchedule: createSpaceScheduleValidator({webCtx,mainChat}),
+      runtimeInspector:()=>inspectRuntimeCapabilities(webCtx,{routes:museTaskRoutes,mainChat,ownerPolicy:ownerSettings}),
       send,
       readBody,
       generator: createZyLifeGenerator({
@@ -960,6 +964,12 @@ export function apply(ctx, config) {
       const url = new URL(req.url ?? "/", "http://dsh-go.invalid");
       const path = url.pathname;
       if(path==='/dsh-go/v1/owner-budget')return ownerBudgetRoute({webCtx,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',send,readBody});
+      if(path==='/dsh-go/v1/zy/owner-intents'){
+        if(requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner')return send(res,403,{error:'denied'});
+        if(req.method!=='GET'&&req.method!=='HEAD')return send(res,405,{error:'method-not-allowed'});
+        res.setHeader('Cache-Control','no-store');
+        return send(res,200,await readOwnerIntentSnapshot({ctx:webCtx,mainChat,policy:ownerSettings,signal:AbortSignal.timeout(5000)}));
+      }
       if(path==='/dsh-go/v1/zy/main-chat')return ownerMainChatRoute({req,res,url,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',service:mainChat,send,readBody});
       if(path==='/dsh-go/v1/zy/message-search')return ownerMessageSearchRoute({req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',service:messageSearch,send,readBody});
       if(path==='/dsh-go/v1/zy/approval-history')return ownerApprovalHistoryRoute({req,res,url,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',controller:webCtx.get('sessionController'),send});

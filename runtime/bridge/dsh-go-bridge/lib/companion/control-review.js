@@ -286,6 +286,15 @@ export async function appendNativeOwnerIntentRecord(ctx,session,data){
   if(typeof sessions?.flush!=='function'||await sessions.flush(session)!==true)throw Error('native intent durability unconfirmed');
   return seq;
 }
+export const FOREGROUND_YIELD_EVENT='plugin:dsh-go-bridge/foreground-yield';
+/** Durable, host-originated handoff after the entire native tool batch. */
+export async function appendNativeForegroundYield(ctx,session,data){
+  const api=await loadNativeReceiptApi(ctx);
+  if(!api||!session)throw Error('native foreground yield API unavailable');
+  const seq=api.appendPluginRecord(session,FOREGROUND_YIELD_EVENT,data);
+  if(!Number.isSafeInteger(seq)||seq<0||await ctx.get?.('sessions')?.flush?.(session)!==true)throw Error('native foreground yield durability unconfirmed');
+  return seq;
+}
 export async function appendNativeReceiptRecord(ctx, session, data) {
   const custom = ctx?.get?.('zyTaskReceiptWriter');
   if (typeof custom === 'function') {
