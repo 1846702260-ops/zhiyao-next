@@ -577,14 +577,12 @@
  const external=/网页(?:说|写|内容)|文件(?:说|写)|别人说|转述|以下(?:网页|日志|引用)|quoted from|website says/iu;
  // Only a current accepted owner statement is eligible. A tool result,
  // external page, worker brief or past model-generated quote cannot qualify.
-@@ -53,27 +58,111 @@
+@@ -53,26 +58,118 @@
   if(action!=="forget"&&(!["fact","preference","need"].includes(args.category)||quote.length<3||quote.length>140||args.confidence!=="explicit"))
     return {...fail("insufficient-evidence","仅明确长期事实、偏好、需求可持久保存，请按动作补齐字段。"),requiredFields:["category","quote","confidence"],allowed:{category:["fact","preference","need"],confidence:["explicit"]}};
   if(action==="forget"&&historical)return fail("invalid-source-reference","遗忘授权必须来自本轮主人，不使用历史指令。");
 - const selected=action==="remember"&&!historical?quote:instruction;
-- if(!selected)return {...fail("explicit-request-required","历史记忆、纠错或遗忘须有本轮主人明确请求原文。"),requiredFields:["instruction"]};
-  const parts=(p.ownerParts??[]).map(x=>({x,text:whole.slice(x.start,x.start+x.length)}));
-- const matches=parts.filter(({text})=>span(text,selected)&&!external.test(text)&&!secret.test(text));
++ const parts=(p.ownerParts??[]).map(x=>({x,text:whole.slice(x.start,x.start+x.length)}));
 + const match=selected=>selected?parts.filter(({text})=>span(text,selected)&&!external.test(text)&&!secret.test(text)):[];
 + let selected=action==="remember"&&!historical?quote:instruction,matches=match(selected);
 + let contextualRemember=false;
@@ -594,7 +592,7 @@
 + // retain their exact owner-source requirements. Natural confirmation may
 + // instead point to one adjacent, completed native assistant proposal; only
 + // the later native-event proof may authorize that contextual mutation.
-+ if(action==="remember"&&(historical||matches.length!==1)&&(instruction||parts.length===1&&shortAffirm(parts[0].text))){
++ if(action==="remember"&&(historical||matches.length!==1)&&(instruction||parts.length===1&&positiveRemember(parts[0].text))){
 +   if(!instruction)selected=parts[0].text;
 +   else selected=instruction;
 +   matches=match(selected);
@@ -603,7 +601,9 @@
 +     contextualRemember=!historical||!named||!rememberRequest.test(span(matches[0].text,instruction)??"");
 +   }
 + }
-+ if(!selected)return {...fail("explicit-request-required","历史记忆、纠错或遗忘须有本轮主人明确请求原文。"),requiredFields:["instruction"]};
+  if(!selected)return {...fail("explicit-request-required","历史记忆、纠错或遗忘须有本轮主人明确请求原文。"),requiredFields:["instruction"]};
+- const parts=(p.ownerParts??[]).map(x=>({x,text:whole.slice(x.start,x.start+x.length)}));
+- const matches=parts.filter(({text})=>span(text,selected)&&!external.test(text)&&!secret.test(text));
   if(matches.length!==1||secret.test(quote)||secret.test(instruction))
     return {...fail("source-mismatch","从本轮真实主人消息提取原话短句，不能改写转述或使用外部内容；如主人明确要求记住旧话，请先 history-search(role=owner) 核实来源。"),requiredFields:action==="remember"?["quote"]:["instruction"]};
   const {x:part,text:userText}=matches[0];
@@ -626,7 +626,7 @@
 + return {ok:true,action,category:args.category,needState:args.needState,quote:action==="remember"&&!historical&&!contextualRemember?span(userText,quote):quote,instruction:span(userText,instruction)??instruction,reference:args.reference,targetId:args.targetId,expectedVersion:args.expectedVersion,
 +  ...(historical?{historicalReference:{messageId:args.sourceMessageId,seq:args.sourceSeq}}:{}),...(contextualRemember?{contextualRemember:true}:{}),
    source:{sessionId:p.sessionId,messageId:part.messageId,userText,turn:state.turn}};
- }
++}
 +// A proposal identifies a *single* nearby memory action; its wording is
 +// never the stored evidence. Match at least one concrete fragment from the
 +// actual preceding owner quote, excluding generic/deictic fragments.
@@ -634,11 +634,19 @@
 +function previewBridge(text){
 + // The owner's own immediate clarification asks to see *one* proposed
 + // memory before storing it. This is temporary deferral, not a permission.
-+ return rememberRequest.test(text)&&
-+   /(?:先|请先)[^。！？]{0,16}(?:告诉我|说|展示|说明)[^。！？]{0,20}(?:记|存|写)/u.test(text)&&
-+   /(?:别先|先别|暂时不要|先不要)[^，。！？]{0,8}(?:写入|保存|记录|记下|存)/u.test(text)&&
-+   /(?:等|待)我(?:再)?(?:确认|点头|同意)|我确认后/u.test(text)&&
-+   !/(?:永远不|绝对不要|不准|禁止|拒绝|别记这|不要记住这|别记那|不要记住那)/u.test(text);
++ // The same explicit preview authority may defer storage by saying
++ // "after I confirm, then save" instead of separately saying "don't write".
++ // Display and memory terms may occur in either order, but only inside
++ // the same bounded request clause. No loose historical search or write
++ // authorization is conferred here.
++ const preview=text.split(/[。！？!?；;]/u).some(clause=>
++   /(?:先|请先|暂时)[^。！？]{0,60}(?:告诉我|说给我|展示|说明|让我看|说说)/u.test(clause)&&
++   /(?:记|存|写)/u.test(clause));
++ const waits=/(?:等|待)我(?:再)?(?:确认|点头|同意)|我(?:确认|点头|同意)(?:了)?后/u.test(text);
++ const conditional=/(?:等|待)我(?:再)?(?:确认|点头|同意)(?:了|后|以后)?[，,\s]{0,4}(?:再|才)(?:写入|保存|记录|记下|存|写|记)/u.test(text);
++ const deferred=/(?:别先|先别|暂时不要|先不要)[^，。！？]{0,8}(?:写入|保存|记录|记下|存)/u.test(text);
++ return rememberRequest.test(text)&&preview&&waits&&(deferred||conditional)&&
++   !/(?:永远不|绝对不要|不准|禁止|拒绝|别记这|不要记住这|别记那|不要记住那|两条|两件|分别|各自)/u.test(text);
 +}
 +function proposalMatches(text,quote){
 + const body=String(text??"");
@@ -692,11 +700,10 @@
 + const text=blocks.filter(b=>b.type==="text").map(b=>b.text??"").join("");
 + if(!proposalMatches(text,quote))return null;
 + return {quote,source:{sessionId:session.id,messageId:previous.data.id,userText:prior.userText,turn:state.turn,historical:true}};
-+}
+ }
  // One indexed history event, exact native owner message and same Chat only.
  // No assistant, copied page, plugin, Work or inherited event can be selected.
- async function historicalSource(bridge,state,prepared,exec){
-@@ -89,6 +178,11 @@
+@@ -89,6 +186,11 @@
   return {quote,source:{sessionId:session.id,messageId:ref.messageId,userText:prior.userText,turn:state.turn,historical:true}};
  }
  async function mutationContext(bridge,state,prepared,exec){
@@ -708,7 +715,7 @@
   const previous=prepared.historicalReference?await historicalSource(bridge,state,prepared,exec):null;
   if(prepared.historicalReference&&!previous)return fail("source-mismatch","历史来源未能核实为同一主Chat真实主人原话，请重新查找原生消息。");
   if(prepared.action==="remember")return previous?{...prepared,...previous}:prepared;
-@@ -165,9 +259,21 @@
+@@ -165,9 +267,21 @@
         if(signal.aborted||await sessions.flush(session)!==true)throw Error("memory approval not durable");
         asked=true;
       }});
@@ -733,7 +740,7 @@
       // Consume before the sole fenced mutation. Re-read exact version after the
       // UI confirmation and native outcome: late answers and changed targets fail.
       pending.delete(eventId);
-@@ -182,7 +288,7 @@
+@@ -182,7 +296,7 @@
   return Object.freeze({confirm,ask});
  }
  export function registerOwnerMemoryTool(ctx,{bridge,core,forgetApproval}){

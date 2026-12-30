@@ -89,3 +89,26 @@ test('actual declarative single-item proposal after one explicit preview-only cl
  const u=await checkContext({earlier,previous:'不要记住这件事，先聊别的。',assistant,current:'好，记吧。'},{sourceMessageId:'earlier',sourceSeq:2});assert.equal(u.resolved,null);
  const vague=await checkContext({assistant:'我帮你记着。',current:'好。'});assert.equal(vague.resolved,null);
 });
+
+test('actual natural Q4 preview-before-save equivalent binds original quote even without a recopy of owner instruction',async()=>{
+ const earlier='我最近想坚持每周整理一次读书笔记，但一忙就总会忘记，挺苦恼的。先聊聊这个，不用替我定目标或者做计划。';
+ const previous='这个困扰我怕以后说过就忘。你觉得有必要帮我记下来吗？先只把你打算记的那一条告诉我，等我确认了再保存。不要建目标。';
+ const assistant='[表情:平静]好，我只打算记一条：“想坚持每周整理一次读书笔记，但一忙就总会忘记，为此有点苦恼。”不建目标。你确认我就存。';
+ const current='好，就记这条吧。不用再帮我生成目标。';
+ const quote='我最近想坚持每周整理一次读书笔记，但一忙就总会忘记，挺苦恼的';
+ for(const patch of [{quote},{quote,instruction:undefined},{quote,sourceMessageId:'earlier',sourceSeq:2,reference:'读书笔记'}]){
+   const {resolved}=await checkContext({earlier,previous,assistant,current},patch);
+   assert.equal(resolved?.source.messageId,'earlier');
+   assert.equal(resolved?.quote,quote);
+ }
+ for(const invalid of [
+   '先只把你打算记的那一条告诉我，暂时不要保存。', // no later permission
+   '先只把你打算记的那一条告诉我，等我确认了再保存。永远不要记这条。',
+   '先分别把你打算记的两条告诉我，等我确认了再保存。',
+   '等我确认了再保存。先继续聊吧。',
+ ]){
+   assert.equal((await checkContext({earlier,previous:invalid,assistant,current},{quote})).resolved,null);
+ }
+ assert.equal((await checkContext({earlier,previous,assistant,current:'不记了。'},{quote})).resolved,null);
+ assert.equal((await checkContext({earlier,previous,assistant,current},{quote:'主人明确保证每周完成所有阅读'})).resolved,null);
+});
