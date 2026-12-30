@@ -31,7 +31,7 @@ test('actual loopback physical request retries/cold SQLite/day high-water/STOP/r
   const config={llm:{provider:'openai_compatible',model:'synthetic-learning',endpoint,fallbackToHost:false},algorithm:{
     lightweightMemory:{enabled:false},zyLearning:{enabled:true,maxCallsPerDay:3,maxTokensPerDay:100000}}};
   let live=structuredClone(config),now=Date.UTC(2026,11,31,23,59,0);
-  const controller=()=>createLearningController({config,repos:makeRepos(db),live:async()=>live,now:()=>now});
+  const controller=()=>createLearningController({config,repos:makeRepos(db),db,live:async()=>live,now:()=>now});
   let guard=controller();
   const post=()=>guard.run(()=>httpPostJson({provider:'openai_compatible',url:endpoint,body:{model:'synthetic-learning',messages:[{role:'user',content:'synthetic'}],max_tokens:32},headers:{},timeoutMs:2000,maxRetries:1,log}));
   await post();assert.equal(requests,2,'two actual physical attempts');
@@ -47,12 +47,34 @@ test('actual loopback physical request retries/cold SQLite/day high-water/STOP/r
   live.algorithm.zyLearning.enabled=true;live.llm.model='different';await assert.rejects(post);assert.equal(requests,4,'changed route no physical');
   live.llm.model=config.llm.model;await post();assert.equal(requests,5);
   live.llm.fallbackToHost=true;await assert.rejects(post);assert.equal(requests,5,'fallback not permitted');
+  live.llm.fallbackToHost=false;makeRepos(db).kv.set('zy.learning.budget.v1',{day:'invalid',calls:-1});
+  await assert.rejects(post);assert.equal(requests,5,'corrupt ledger refuses new physical call');
 });
 test('typed evidence and redacted procedure projection do not retain owner text or tool inputs',()=>{
   const proof={v:1,kind:'positive',id:'a'.repeat(64),scope:'b'.repeat(64),turn:1,endSeq:99,reason:'native-present-file-readback',skillCalls:['call-1']};
   assert.equal(learningEvidence(proof).id,proof.id);
   for(const bad of [{...proof,kind:'unknown'},{...proof,reason:'model-said-ok'},{...proof,id:'forged'},{...proof,skillCalls:[null]}])assert.equal(learningEvidence(bad),null);
   const marker='SYNTHETIC-PRIVATE-NEVER-DERIVE';
-  const result=learningTraceForGeneration({id:'native-trace',userText:marker,agentText:marker,reflection:marker,summary:marker,tags:[marker],toolCalls:[{name:'read',input:marker,output:marker}],errorSignatures:[marker]});
+  const result=learningTraceForGeneration({id:'native-trace',userText:marker,agentText:marker,reflection:marker,summary:marker,agentThinking:marker,extraRawPrivate:marker,tags:[marker],toolCalls:[{name:'read',input:marker,output:marker}],errorSignatures:[marker]});
   assert.equal(result.id,'native-trace');assert.ok(!JSON.stringify(result).includes(marker));assert.deepEqual(result.toolCalls.map(x=>x.name),['write','read','present']);
+});
+test('one actual scoped tier1 candidate gets a bounded semantic filter slot, not fallback injection',async()=>{
+  const {rank}=await load('core/retrieval/ranker.js');
+  const {llmFilterCandidates}=await load('core/retrieval/llm-filter.js');
+  const config={mmrLambda:0.9,rrfConstant:60,relativeThresholdFloor:0.8,smartSeedRatio:0.9,
+    skillEtaBlend:0.05,weightPriority:0.4,decayHalfLifeDays:14,llmFilterEnabled:true,llmFilterMinCandidates:1,llmFilterMaxKeep:4};
+  const vec=Float32Array.from([1,0,0,0]);
+  const tier1=[{refKind:'skill',tier:'tier1',refId:'actual-scope-skill',skillName:'Verified file',invocationGuide:'Read back and present',eta:0.2,cosine:0.4,ts:Date.now(),vec,channels:[{channel:'vec',rank:0,score:0.4}]}];
+  const tier2Traces=Array.from({length:12},(_,i)=>({refKind:'trace',tier:'tier2',refId:'tr'+i,episodeId:'ep'+i,userText:'same file work '+i,agentText:'done '+i,summary:'different '+i,value:1,ts:Date.now(),cosine:0.99,vec,channels:[{channel:'vec',rank:i,score:0.99}]}));
+  const input={tier1,tier2Traces,tier2Episodes:[],tier3:[],config,limit:4,now:Date.now(),profile:'default',exactIdentifiers:[]};
+  const baseline=rank(input).ranked;assert.ok(!baseline.some(x=>x.candidate.refKind==='skill'),'old combined rank omitted the relevant tier1');
+  const reserved=rank({...input,reserveVerifiedSkillForFilter:true}).ranked;
+  assert.equal(reserved.length,4);const skill=reserved.find(x=>x.candidate.refKind==='skill');assert.equal(skill.learningFilterOnly,true);
+  const fallback=await llmFilterCandidates({query:'文件核对交付',ranked:reserved},{config:{...config,llmFilterEnabled:false},llm:null,log});
+  assert.ok(!fallback.kept.some(x=>x.candidate.refKind==='skill'),'no semantic filter means no reserved injection');
+  const deny=await llmFilterCandidates({query:'另一个主题',ranked:reserved},{config,llm:{completeJson:async()=>({value:{ranked:[1],sufficient:true}})},log,timeoutMs:2000});
+  assert.ok(!deny.kept.some(x=>x.candidate.refKind==='skill'),'explicit semantic rejection preserved');
+  const idx=reserved.indexOf(skill)+1;
+  const allow=await llmFilterCandidates({query:'文件核对交付',ranked:reserved},{config,llm:{completeJson:async()=>({value:{ranked:[idx],sufficient:true}})},log,timeoutMs:2000});
+  assert.equal(allow.kept[0].candidate.refId,skill.candidate.refId);
 });

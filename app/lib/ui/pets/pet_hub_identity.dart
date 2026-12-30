@@ -351,7 +351,7 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
     if (!hostCurrent() || changing) return;
     await showDialog<void>(
       context: context,
-      builder: (c) => _LearnedSkillDialog(host: api, stillCurrent: hostCurrent),
+      builder: (c) => LearnedSkillDialog(host: api, stillCurrent: hostCurrent),
     );
   }
 
@@ -530,15 +530,15 @@ class _IdentityState extends HubHostState<HubMemoryManagementTab> {
 
 /// Read the native owner-scoped learning projection on demand; no shadow
 /// skill catalog or synthetic "trained" badge. All changes are explicit CAS.
-class _LearnedSkillDialog extends StatefulWidget {
-  const _LearnedSkillDialog({required this.host, required this.stillCurrent});
+class LearnedSkillDialog extends StatefulWidget {
+  const LearnedSkillDialog({required this.host, required this.stillCurrent});
   final PetHubHost host;
   final bool Function() stillCurrent;
   @override
-  State<_LearnedSkillDialog> createState() => _LearnedSkillDialogState();
+  State<LearnedSkillDialog> createState() => _LearnedSkillDialogState();
 }
 
-class _LearnedSkillDialogState extends State<_LearnedSkillDialog> {
+class _LearnedSkillDialogState extends State<LearnedSkillDialog> {
   HubMap? value;
   bool busy = true;
   String? error;

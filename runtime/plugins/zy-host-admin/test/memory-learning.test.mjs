@@ -108,3 +108,21 @@ test('uncertain native response reconciles identical real target without repeati
   const first=await runAction(f.context(),body);assert.equal(first.status,502);assert.equal(f.patchCalls(),1);assert.ok(!JSON.stringify(first).includes(PRIVATE));
   const replay=await runAction(f.context(),body);assert.equal(replay.status,200);assert.equal(replay.body.idempotent,true);assert.equal(f.patchCalls(),1);
 });
+
+test('native opt-in evolution quota CAS and explicit stop preserve base mode and independent route',async t=>{
+  const evolution={enabled:false,maxCallsPerDay:24,maxTokensPerDay:300000};
+  const f=setup(t,{config:{algorithm:{lightweightMemory:{enabled:false},zyLearning:evolution}}});
+  let before=await readMemoryLearning(f.context());
+  assert.deepEqual(before.public.evolution,evolution);
+  const enabled={enabled:true,maxCallsPerDay:8,maxTokensPerDay:80000};
+  const denied=await runAction(f.context(),req('evolution-deny-001',before.public.version,{evolution:enabled,quotaConfirmed:false}));
+  assert.equal(denied.status,400);assert.equal(f.patchCalls(),0);
+  const set=await runAction(f.context(),req('evolution-grant-001',before.public.version,{evolution:enabled}));
+  assert.equal(set.status,200);assert.deepEqual(set.body.readback.value.evolution,enabled);
+  before=await readMemoryLearning(f.context());
+  const stop=await runAction(f.context(),req('evolution-stop-001',before.public.version,{evolution:{...enabled,enabled:false},quotaConfirmed:false}));
+  assert.equal(stop.status,200);assert.equal(stop.body.readback.value.mode,'full');
+  assert.equal(stop.body.readback.value.evolution.enabled,false);
+  assert.equal(stop.body.readback.value.model,'memory-flash');
+  assert.equal(f.restartCalls(),0);
+});

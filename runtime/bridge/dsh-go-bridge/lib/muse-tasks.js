@@ -2396,7 +2396,14 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     // after resolving the exact same file's immutable native present, write
     // SHA and read-after-write. The public receipt remains unchanged.
     const delivered=verifiedArtifacts;
-    const positive=evidence.terminal==='completed'&&delivered.length>0;
+    const lastVerification=facts.filter(f=>f.kind==='verification').at(-1);
+    const verifiedPlan=lastVerification?.verificationResult==='accepted'&&lastVerification.status==='returned';
+    // Exact file readback verifies delivery mechanics, not arbitrary semantic
+    // correctness. A task with an explicit native plan/verification must not
+    // earn even delivery-learning credit while its last verifier is rejected,
+    // insufficient or absent; a successful later exact verification can recover.
+    const positive=evidence.terminal==='completed'&&delivered.length>0&&
+      (!(row.plan||lastVerification)||verifiedPlan);
     const negative=!positive&&work.some(f=>f.resultSeq!==null&&['failed','cancelled'].includes(f.status))&&
       (evidence.terminal!=='completed'||['failed','cancelled'].includes(work.at(-1)?.status));
     if(!positive&&!negative)return unknown('no-independent-task-verification');

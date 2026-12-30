@@ -343,7 +343,7 @@
  export function buildPipelineSubscribers(deps, buses, algorithm, session, resources) {
      const log = deps.log ?? rootLogger.child({ channel: "core.pipeline" });
 -    const bgLlmSemaphore = createSemaphore(algorithm.session.bgLlmConcurrency);
-+    const learning=typeof deps.zyLearningLive==="function"?createLearningController({config:deps.config,repos:deps.repos,live:deps.zyLearningLive,now:deps.now}):null;
++    const learning=typeof deps.zyLearningLive==="function"?createLearningController({config:deps.config,repos:deps.repos,db:deps.db,live:deps.zyLearningLive,now:deps.now}):null;
 +    if(learning)Object.defineProperty(deps.repos,"zyLearningControl",{value:learning,configurable:true});
 +    const bgLlmSemaphore = createSemaphore(learning?1:algorithm.session.bgLlmConcurrency);
      const bgLlm = rateLimitLlmClient(deps.llm, bgLlmSemaphore, resources);
@@ -365,7 +365,7 @@
          evaluator: {
              reflectionProvider: bgLlm?.provider,
              reflectionModel: bgLlm?.model,
-@@ -183,6 +188,18 @@
+@@ -183,6 +188,23 @@
              ? (id) => session.sessionManager.getEpisode(id)
              : undefined,
      });
@@ -375,16 +375,21 @@
 +            const stored=deps.repos.episodes.getById(input.episode.id);
 +            const proof=learning.evidence(stored);
 +            if(proof?.kind!=="positive"||!await learning.active()){
-+                await rewardRunner.run({episodeId:input.episode.id,trigger:"implicit_fallback"});
++                await rewardRunner.run({episodeId:input.episode.id,feedback:[],trigger:"implicit_fallback"});
 +                return {episodeId:input.episode.id,traceIds:[],warnings:[]};
 +            }
-+            return learning.run(()=>reflect(input));
++            try{return await learning.run(()=>reflect(input));}
++            catch{
++                deps.repos.episodes.updateMeta(input.episode.id,{zyLearningReflection:"not-completed"});
++                await rewardRunner.run({episodeId:input.episode.id,feedback:[],trigger:"implicit_fallback"});
++                return {episodeId:input.episode.id,traceIds:[],warnings:[{stage:"native-learning-reflect",message:"not-completed"}]};
++            }
 +        };
 +    }
      const captureSub = attachCaptureSubscriber(buses.session, captureRunner, {});
      const rewardSub = attachRewardSubscriber(buses.capture, rewardRunner, algorithm.reward, {});
      const l2Handle = attachL2Subscriber({
-@@ -190,11 +207,11 @@
+@@ -190,11 +212,11 @@
          repos: deps.repos,
          rewardBus: buses.reward,
          l2Bus: buses.l2,
@@ -399,7 +404,7 @@
              minGain: algorithm.skill.minGain,
              archiveGain: deps.config.algorithm.l2Induction.archiveGain,
          },
-@@ -206,29 +223,31 @@
+@@ -206,29 +228,31 @@
          // Dedicated L3 model when `config.l3Llm.*` is set; otherwise the
          // bootstrap aliases `l3Llm` to the main `llm`. Both paths share
          // the same background concurrency budget as the other subscribers.
@@ -435,7 +440,7 @@
          captureRunner,
          rewardRunner,
          l2: l2Handle,
-@@ -242,7 +261,7 @@
+@@ -242,7 +266,7 @@
      };
  }
  export function buildPipelineSession(deps, bus) {
@@ -471,7 +476,19 @@
      };
      const handle = createPipeline(deps);
      const core = createMemoryCore(handle, home, options.pkgVersion ?? "dev", {
-@@ -2102,7 +2104,7 @@
+@@ -1454,6 +1456,11 @@
+         const meta = ep.meta ?? {};
+         if (meta.lightweightMemory === true)
+             return false;
++        // A crash may occur after the reward row was committed but before the
++        // native skill-trial subscriber ran. Revisit exact pending trials,
++        // even if reward is no longer dirty. Native resolve() is transactional
++        // and conditional on pending, so repeated cold recovery cannot double count.
++        if(handle.learning&&meta.zyLearningSealed===true&&handle.repos.skillTrials.listPendingForEpisode(ep.id).length>0)return true;
+         // An intentional triviality skip is terminal and must take precedence
+         // over a stale retry marker written by an older recovery attempt.
+         if (rewardWasSkipped(ep))
+@@ -2102,7 +2109,7 @@
                  });
              }
          }
@@ -480,7 +497,7 @@
              try {
                  await handle.feedback.submitUserFeedback({
                      text,
-@@ -2120,7 +2122,7 @@
+@@ -2120,7 +2127,7 @@
          }
          let policyId;
          try {
@@ -489,7 +506,7 @@
                  repos: handle.repos,
                  embedder: handle.embedder,
                  llm: handle.llm ?? undefined,
-@@ -3359,7 +3361,7 @@
+@@ -3359,7 +3366,7 @@
              status: input?.status,
              limit: 5_000,
          });
@@ -498,7 +515,7 @@
      }
      async function countSkills(input) {
          ensureLive();
-@@ -3370,7 +3372,8 @@
+@@ -3370,7 +3377,8 @@
          if (opts?.namespace)
              activeNamespace = opts.namespace;
          const row = resolveSkillRowForGet(id, opts);
@@ -508,21 +525,36 @@
              return null;
          // Shared/read-only skill visibility is not permission to write its trial.
          const ns = opts?.namespace ?? activeNamespace;
-@@ -3428,6 +3431,13 @@
+@@ -3428,7 +3436,13 @@
          if (episode.status !== "open" || !ownedByCurrent(episode, ns) ||
              (opts.sessionId !== undefined && episode.sessionId !== opts.sessionId))
              return;
+-        handle.repos.skillTrials.createPending({
++        let learningKey=null;
 +        if(handle.learning){
 +            const proof=evidenceForEpisode(handle.repos,episode);
 +            if(!proof||!proof.skillCalls.includes(opts.toolCallId)||skill.ownerWorkspaceId!==episode.ownerWorkspaceId)return;
-+            const key="zy.learning.trial.v1."+proof.id+"."+skillId+"."+version;
-+            if(handle.repos.kv.get(key,null)!==null)return;
-+            handle.repos.kv.set(key,true);
++            learningKey="zy.learning.trial.v1."+proof.id+"."+skillId+"."+version;
 +        }
-         handle.repos.skillTrials.createPending({
++        const trialRow={
              id: `st_${randomUUID()}`,
              ownerAgentKind: episode.ownerAgentKind,
-@@ -3966,6 +3976,63 @@
+             ownerProfileId: episode.ownerProfileId,
+@@ -3447,7 +3461,13 @@
+                 skillVersion: version,
+                 skillEditedAt: skill.editedAt ?? null,
+             },
++        };
++        if(learningKey)handle.db.tx(()=>{
++            if(handle.repos.kv.get(learningKey,null)!==null)return;
++            handle.repos.skillTrials.createPending(trialRow);
++            handle.repos.kv.set(learningKey,true);
+         });
++        else handle.repos.skillTrials.createPending(trialRow);
+     }
+     async function metrics(input) {
+         ensureLive();
+@@ -3966,6 +3986,63 @@
          }
          return maskSecrets(result.config);
      }
@@ -586,7 +618,7 @@
      async function archiveSkill(id, reason) {
          ensureLive();
          const existing = handle.repos.skills.getById(id);
-@@ -4000,6 +4067,10 @@
+@@ -4000,6 +4077,10 @@
          const existing = handle.repos.skills.getById(id);
          if (!existing || !ownedByCurrent(existing))
              return { deleted: false };
@@ -597,7 +629,7 @@
          handle.repos.skills.deleteById(id);
          return { deleted: true };
      }
-@@ -4008,6 +4079,10 @@
+@@ -4008,6 +4089,10 @@
          const existing = handle.repos.skills.getById(id);
          if (!existing || !ownedByCurrent(existing))
              return null;
@@ -608,7 +640,7 @@
          const now = Date.now();
          handle.db.tx(() => {
              handle.repos.skills.setStatus(id, "active", now);
-@@ -4033,6 +4108,11 @@
+@@ -4033,6 +4118,11 @@
          const existing = handle.repos.skills.getById(id);
          if (!existing || !ownedByCurrent(existing))
              return null;
@@ -620,7 +652,7 @@
          handle.repos.skills.updateContent(id, patch);
          const updated = handle.repos.skills.getById(id);
          return updated ? skillRowToDTO(updated) : null;
-@@ -4122,6 +4202,8 @@
+@@ -4122,6 +4212,8 @@
          closeSession,
          openEpisode,
          closeEpisode,
@@ -710,7 +742,7 @@
  export function wrapRetrievalRepos(repos, namespace) {
      // Retrieval only: keep owner-inspectable L2/L3 rows intact. Exact
      // native provenance is the only grounds for hiding a derived row;
-@@ -15,13 +16,15 @@
+@@ -15,13 +16,16 @@
      const forgottenIds = () => new Set(repos.traces.forgetTombstones()
          .filter(w => w.owner_agent_kind === namespace.agentKind && w.owner_profile_id === namespace.profileId)
          .map(w => w.target_id));
@@ -720,7 +752,9 @@
 +        (!!repos.zyLearningControl&&(!row||!learningPolicyCurrent(repos,row)||(row.ownerWorkspaceId??null)!==(normalizeNamespace(namespace).workspaceId??null)));
 +    const policiesBlocked = (policyIds, ids) => (ids.size > 0||!!repos.zyLearningControl) &&
          (policyIds ?? []).some(id => policyBlocked(repos.policies.getById(id), ids));
-     const worldBlocked = (row, ids) => policiesBlocked(row?.policyIds, ids);
+-    const worldBlocked = (row, ids) => policiesBlocked(row?.policyIds, ids);
++    const worldBlocked = (row, ids) => policiesBlocked(row?.policyIds, ids)||
++        (!!repos.zyLearningControl&&(!row?.policyIds?.length||row.ownerWorkspaceId!==normalizeNamespace(namespace).workspaceId));
      const skillBlocked = (row, ids) => policiesBlocked(row?.sourcePolicyIds, ids) ||
          (ids.size > 0 && (row?.sourceWorldModelIds ?? []).some(id => worldBlocked(repos.worldModel.getById(id), ids)));
      return {
@@ -728,7 +762,7 @@
          skills: {
              searchByVector(query, k, opts) {
                  return repos.skills.searchByVector(query, k, opts ?? {});
-@@ -34,7 +37,8 @@
+@@ -34,7 +38,8 @@
              },
              getById(id) {
                  const row = repos.skills.getById(id);
@@ -740,7 +774,7 @@
                      id: row.id,
 --- /dev/null
 +++ b/dist/core/pipeline/zy-learning.js
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,190 @@
 +// DSH-native execution evidence and evolution admission. Existing MemOS
 +// episodes, trace links, trial rows and SQLite kv remain the single store.
 +import {AsyncLocalStorage} from 'node:async_hooks';
@@ -763,6 +797,12 @@
 +  const e=learningEvidence(episode?.meta?.zyLearning);
 +  if(!e||!isDsh(episode)||episode.ownerWorkspaceId!==e.scope.slice(0,16)||
 +     repos.kv.get(taskKey(e.id),null)!==episode.id)return null;
++  if(episode.status==="closed"){
++    const ids=episode.meta?.zyLearningTraceIds;
++    if(!Array.isArray(ids)||!ids.length||ids.some(id=>!repos.traces.getById(id)))return null;
++    const forgotten=new Set(repos.traces.forgetTombstones().filter(w=>w.owner_agent_kind===episode.ownerAgentKind&&w.owner_profile_id===episode.ownerProfileId).map(w=>w.target_id));
++    if(ids.some(id=>forgotten.has(id)))return null;
++  }
 +  return e;
 +}
 +export function verifiedTaskForTrace(repos,trace) {
@@ -793,7 +833,10 @@
 +// forward raw owner statements, attachment contents, commands, paths, website
 +// instructions or model-supplied semantic tags into policy/skill synthesis.
 +export function learningTraceForGeneration(t){
-+  return {...t,userText:"Owner-authorized file task (private inputs excluded).",
++  return {id:t.id,episodeId:t.episodeId,sessionId:t.sessionId,ownerAgentKind:t.ownerAgentKind,
++    ownerProfileId:t.ownerProfileId,ownerWorkspaceId:t.ownerWorkspaceId,ts:t.ts,turnId:t.turnId,
++    vecSummary:t.vecSummary,vecAction:t.vecAction,value:t.value,priority:t.priority,alpha:t.alpha,
++    userText:"Owner-authorized file task (private inputs excluded).",
 +    agentText:"The actual native task wrote, independently read back and presented the same file; hashes matched.",
 +    summary:"Native file delivery verified",
 +    reflection:"Use the current authorized workspace; create the requested artifact, verify the exact bytes and present it. Do not infer new permissions.",
@@ -827,11 +870,16 @@
 +  return {hash:createHash('sha256').update(JSON.stringify([l.provider,l.model,l.endpoint,l.apiKey??'',l.headers??{}])).digest('hex'),
 +    maxCalls:z.maxCallsPerDay,maxTokens:z.maxTokensPerDay};
 +}
-+export function createLearningController({config,repos,live,now=Date.now}) {
++export function createLearningController({config,repos,db,live,now=Date.now}) {
++  const atomic=fn=>db?db.tx(fn):fn();
 +  const boot=routeConfig(config);
 +  const day=()=>new Date(now()).toISOString().slice(0,10);
 +  function ledger() {
-+    const key=day(),old=repos.kv.get(budgetKey,null);
++    const key=day(),entry=repos.kv.getWithMeta(budgetKey,null),old=entry.value;
++    if(entry.updatedAt!==null&&(!old||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(old.day)||
++      !Number.isSafeInteger(old.calls)||old.calls<0||!Number.isSafeInteger(old.reserved)||old.reserved<0||
++      !Number.isSafeInteger(old.reported)||old.reported<0||!Number.isSafeInteger(old.unknown)||old.unknown<0))
++      throw Error("learning-ledger-invalid");
 +    // Persist the UTC high-water day; backward clock changes cannot reset.
 +    if(old&&typeof old.day==='string'&&old.day>=key){
 +      if(!Number.isSafeInteger(old.calls)||old.calls<0||!Number.isSafeInteger(old.reserved)||old.reserved<0||
@@ -860,31 +908,39 @@
 +    const output=body?.max_tokens;
 +    if(!Number.isSafeInteger(output)||output<=0)throw Error('learning-output-limit-unverified');
 +    const tokens=Buffer.byteLength(JSON.stringify(body),'utf8')+output+256;
++    return atomic(()=>{
 +    const l=ledger();
 +    if(l.calls>=allowed.maxCalls||l.reserved+tokens>allowed.maxTokens){reason='learning-daily-budget-exhausted';throw Error(reason);}
 +    l.calls++;l.reserved+=tokens;l.unknown++;
 +    repos.kv.set(budgetKey,l); // synchronous durable reservation before fetch
 +    return {day:l.day,tokens};
++    });
 +  }
 +  function settle(reservation,usage){
 +    if(!reservation||!Number.isSafeInteger(usage?.total_tokens)||usage.total_tokens<0)return;
 +    // Day roll during the HTTP request does not debit a different day.
++    return atomic(()=>{
 +    const l=repos.kv.get(budgetKey,null);
 +    if(!l||l.day!==reservation.day)return;
 +    l.unknown=Math.max(0,l.unknown-1);l.reported+=usage.total_tokens;
 +    // Actual usage larger than the allowance is charged conservatively.
 +    l.reserved+=Math.max(0,usage.total_tokens-reservation.tokens);
 +    repos.kv.set(budgetKey,l);
++    });
 +  }
 +  return {
 +    active, reserve, settle,
 +    run: operation=>physicalScope.run({reserve,settle},operation),
 +    claim(e,episode) {
 +      if(!e||!episode||episode.ownerWorkspaceId!==e.scope.slice(0,16))return false;
++      return atomic(()=>{
 +      const key=taskKey(e.id),previous=repos.kv.get(key,null);
 +      if(previous!==null)return previous===episode.id;
 +      repos.kv.set(key,episode.id);return true;
++      });
 +    },
++    pendingTrials:episodeId=>repos.skillTrials.listPendingForEpisode(episodeId),
++    resolveUnknown:(trial,at,reason)=>repos.skillTrials.resolve(trial.id,"unknown",at,{...trial.evidence,source:"native-learning",reason}),
 +    evidence:episode=>evidenceForEpisode(repos,episode),
 +    async status(){
 +      const limits=await active();let l;
@@ -965,22 +1021,48 @@
          let fuseLatencyMs = Date.now() - fuseStart;
 --- a/dist/core/reward/reward.js
 +++ b/dist/core/reward/reward.js
-@@ -55,7 +55,9 @@
+@@ -31,6 +31,8 @@
+         });
+     }
+     async function run(input) {
++        if(!input||typeof input.episodeId!=="string")throw Error("reward-episode-required");
++        const feedback=Array.isArray(input.feedback)?input.feedback:[];
+         const startedAt = now();
+         const warnings = [];
+         // Step 0: look up episode + traces.
+@@ -55,7 +57,11 @@
          // episodes don't pollute the Tasks view with fake "completed"
          // badges and — more importantly — don't leak into L2 induction as
          // if they were real proof of a pattern.
 -        const skipReason = decideSkipReason(snapshot, traces, deps.cfg);
 +        const nativeProof=deps.learning?.evidence(episode);
-+        const allowed=deps.learning?await deps.learning.active():null;
-+        const skipReason=deps.learning?(!allowed?"learning-not-authorized":!nativeProof?"native-task-unverified":null):decideSkipReason(snapshot,traces,deps.cfg);
++        // Real previously-acquired evidence may settle an already pending
++        // trial even after STOP. This is deterministic, no new model request.
++        // Learning pause/route/budget still gates every evolution request.
++        const skipReason=deps.learning?(!nativeProof?"native-task-unverified":null):decideSkipReason(snapshot,traces,deps.cfg);
          if (skipReason) {
              log.info("reward.skipped", {
                  episodeId: input.episodeId,
-@@ -149,7 +151,11 @@
+@@ -89,6 +95,12 @@
+                 });
+             }
+             const completedAt = now();
++            // A revoked/forgotten/incomplete native proof cannot settle as
++            // pass/fail. Explicitly resolve any preexisting trial unknown;
++            // do not emit reward.updated and trigger L2 for skipped data.
++            if(deps.learning)for(const trial of deps.learning.pendingTrials(input.episodeId)){
++                deps.learning.resolveUnknown(trial,completedAt,skipReason);
++            }
+             const skipped = {
+                 episodeId: input.episodeId,
+                 sessionId: episode.sessionId,
+@@ -148,8 +160,12 @@
+         });
          // Step 2: score.
          const tScoreStart = now();
-         const mergedFeedback = mergeFeedback(input.feedback, deps.feedbackRepo.getForEpisode(input.episodeId));
+-        const mergedFeedback = mergeFeedback(input.feedback, deps.feedbackRepo.getForEpisode(input.episodeId));
 -        const humanScore = await scoreHuman({ episodeSummary: summary, feedback: mergedFeedback }, { llm: deps.llm, cfg: { llmScoring: deps.cfg.llmScoring } });
++        const mergedFeedback = mergeFeedback(feedback, deps.feedbackRepo.getForEpisode(input.episodeId)??[]);
 +        const humanScore = deps.learning?{
 +            rHuman:nativeProof.kind==="positive"?1:-1,source:"heuristic",
 +            axes:{goalAchievement:nativeProof.kind==="positive"?1:0,processQuality:0,userSatisfaction:0},
@@ -989,7 +1071,7 @@
          tMetrics.score = now() - tScoreStart;
          deps.bus.emit({
              kind: "reward.scored",
-@@ -210,6 +216,7 @@
+@@ -210,6 +226,7 @@
                      traceIds: bp.updates.map((u) => u.traceId),
                  },
                  rewardDirty: undefined,
