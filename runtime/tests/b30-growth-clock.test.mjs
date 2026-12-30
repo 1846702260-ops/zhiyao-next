@@ -30,7 +30,7 @@ test('owner timezone change cannot manufacture a second daily allowance; restart
  assert.equal(updated.runsToday.count,1);assert.equal(updated.runsToday.modelUnits,3);
  await store.mutate(d=>{d.schedule.nextRunAt=iso(now-1000);});
  const cap=await life.tick({nowMs:now});assert.equal(cap.reason,'daily-budget');
- assert.equal(cap.schedule.nextRunAt,'2026-12-31T13:00:00.000Z');
+ assert.equal(cap.schedule.nextRunAt,'2026-12-31T13:00:00.000Z');assert.equal(cap.schedule.nextRunLocal,'2026-12-31 08:00');
  now=Date.parse('2026-12-31T13:01:00.000Z');
  const recreated=createZyLife({store:createZyStore({filePath}),now:()=>now,generator:async()=>({candidates:[],usage:{calls:0}})});
  const view=await recreated.getSchedule();assert.equal(view.timezone,'America/New_York');assert.equal(view.runsToday.count,0);assert.equal(view.runsToday.modelUnits,0);

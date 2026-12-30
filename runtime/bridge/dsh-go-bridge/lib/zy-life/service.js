@@ -28,7 +28,7 @@ import {
 } from './goal-engine.js';
 import { createGoalPolicyAdapter, normalizeGoalLimits, DEFAULT_GOAL_LIMITS } from './goal-policy.js';
 import { goalStepsUsed, goalAcceptanceBinding, goalEvidenceDigest, buildGoalAcceptancePayload, validateGoalAcceptanceOutput } from './goal-acceptance.js';
-import { growthZone, normalizeGrowthZone, scheduleLocalDate, budgetDate as ownerBudgetDate, nextCivilMidnight, nextBudgetWindow, ownerInWindow, ownerWindowStartAfter } from './growth-clock.js';
+import { growthZone, normalizeGrowthZone, localParts, scheduleLocalDate, budgetDate as ownerBudgetDate, nextCivilMidnight, nextBudgetWindow, ownerInWindow, ownerWindowStartAfter } from './growth-clock.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -443,6 +443,7 @@ function scheduleView(schedule, nowMs = Date.now()) {
   const runsToday = normalizeLedger(schedule.runsToday, today);
   const scheduled = schedule.enabled === true && schedule.emergencyStopped !== true &&
     typeof schedule.nextRunAt === 'string' && !Number.isNaN(Date.parse(schedule.nextRunAt));
+  const nextLocal=scheduled?localParts(Date.parse(schedule.nextRunAt),growthZone(schedule)):null;
   const planNote = scheduled ? null
     : schedule.emergencyStopped ? '紧急停止中，无计划时间（恢复前不会安排运行）。'
     : (schedule.mode === 'off' || !schedule.enabled) ? '调度未启用（off/暂停），无计划时间；保存指令不会触发运行。'
@@ -492,6 +493,7 @@ function scheduleView(schedule, nowMs = Date.now()) {
     lastRunKind: schedule.lastRunKind ?? null,
     effective: eff,
     nextRunAt: scheduled ? schedule.nextRunAt : null,
+    nextRunLocal: nextLocal?`${nextLocal.date} ${String(nextLocal.hour).padStart(2,'0')}:${String(nextLocal.minute).padStart(2,'0')}`:null,
     lastRunAt: schedule.lastRunAt,
     lastResult: schedule.lastResult ? copy(schedule.lastResult) : null,
     runsToday: copy(runsToday),

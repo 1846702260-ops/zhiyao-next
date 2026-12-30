@@ -88,6 +88,11 @@ void main() {
         await pumpFrames(t);
         expect(find.text('等待检查'), findsOneWidget);
         expect(find.text('尚未到计划检查时间。'), findsOneWidget);
+        host.goals.single['followup'] = {...followup(state: 'blocked', reason: 'overall-requirements-unmet'), 'lastReason': 'overall-requirements-unmet'};
+        notifier.refresh();
+        await pumpFrames(t);
+        expect(find.textContaining('原始目标尚有要求未取得通过证据'), findsOneWidget);
+        expect(find.textContaining('overall-requirements-unmet'), findsNothing);
         host.goals.single['followup'] = followup(state: 'disabled', reason: 'goals-disabled', global: false, units: 0);
         notifier.refresh();
         await pumpFrames(t);

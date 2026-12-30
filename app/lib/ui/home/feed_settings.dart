@@ -69,6 +69,7 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
   String settingsFingerprint(Map<String, Object?>? value) => jsonEncode({
     for (final key in [
       'mode',
+      'timezone',
       'timeWindow',
       'budget',
       'custom',
@@ -323,8 +324,8 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
         return;
       }
     }
-    if (number('timeWindow.startHour') >= number('timeWindow.endHour')) {
-      setState(() => error = '开始时间必须早于结束时间');
+    if (number('timeWindow.startHour') == number('timeWindow.endHour')) {
+      setState(() => error = '开始时间和结束时间不能相同');
       return;
     }
     FocusScope.of(context).unfocus();
@@ -660,7 +661,15 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
     final enabled = d['enabled'] == true;
     final reason = blocker(d, status, active);
     final effective = d['effective'] as Map?;
-    final next = DateTime.tryParse(d['nextRunAt']?.toString() ?? '')?.toUtc().add(const Duration(hours: 8));
+    final timezone = d['timezone'] is String ? d['timezone'] as String : null;
+    final next = DateTime.tryParse(d['nextRunAt']?.toString() ?? '')?.toUtc();
+    final nextLocal = d['nextRunLocal'] is String ? d['nextRunLocal'] as String : null;
+    final nextLabel = next == null ? null
+        : nextLocal != null && RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$').hasMatch(nextLocal) && timezone != null
+        ? '${nextLocal.substring(5)}  $timezone'
+        : timezone == null
+        ? '${next.add(const Duration(hours: 8)).toString().substring(5, 16)}  北京时间'
+        : '${next.toString().substring(5, 16)}  UTC';
     final warning = active && (stopped || enabled && reason != null);
     final accent = warning ? colors.error : colors.primary;
     final label = !active
@@ -735,7 +744,7 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
                 ? '解除急停后才能恢复探索'
                 : !enabled
                 ? '定时任务已关闭，可在动态页手动发起'
-                : reason ?? (next == null ? '按设定的时段和额度运行' : '下次检查  ${next.toString().substring(5, 16)}  北京时间'),
+                : reason ?? (nextLabel == null ? '按设定的时段和额度运行' : '下次检查  $nextLabel'),
             style: type.bodyMedium?.copyWith(color: warning ? accent : colors.onSurfaceVariant),
           ),
           if (active && d['growthAutomaticBlock'] is Map)
@@ -890,7 +899,7 @@ class _FeedSettingsState extends ConsumerState<FeedSettings> {
                           ],
                         ),
                       ),
-                      subtext('按北京时间运行，不跨天'),
+                      subtext('按宿主时区 ${d['timezone'] ?? 'Asia/Shanghai'} 运行，可跨午夜；起止不能相同'),
                       input('budget.maxModelUnitsPerDay', '每日调用上限', '含手动探索，0 表示停用额度'),
                       subtext('每轮通常调用模型 2–3 次。次数不等于费用。'),
                       ExpansionTile(

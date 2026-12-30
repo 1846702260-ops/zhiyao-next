@@ -919,7 +919,7 @@ String? _zyAutonomyLabel(L10n l, ZyGoal goal) {
   };
 }
 
-String? _followupReason(L10n l, String? code) => switch (code) {
+String? _followupReason(L10n l, String? code, {bool knownOnly = false}) => switch (code) {
   null => null,
   'goal-autonomy-not-enabled' => l.zyGoalFollowupManualReason,
   'goals-disabled' => l.zyGoalFollowupGoalsOff,
@@ -937,7 +937,14 @@ String? _followupReason(L10n l, String? code) => switch (code) {
   'model-budget-exhausted' => l.zyGoalFollowupBudget,
   'not-due' => l.zyGoalFollowupNotDue,
   'goal-step-waiting' => l.zyGoalFollowupStepWaiting,
-  _ => l.zyGoalFollowupUnknown,
+  'overall-acceptance-pending' => l.zyGoalFollowupOverallPending,
+  'overall-acceptance-passed' => l.zyGoalFollowupOverallPassed,
+  'overall-requirements-not-covered' || 'overall-requirements-unmet' => l.zyGoalFollowupOverallUnmet,
+  'overall-acceptance-policy-changed' || 'overall-evidence-changed' || 'overall-acceptance-binding-invalid' => l.zyGoalFollowupOverallChanged,
+  'overall-verifier-error' || 'overall-verifier-unavailable' || 'overall-acceptance-unverified' ||
+  'invalid-overall-verdict' || 'ungrounded-overall-evidence' => l.zyGoalFollowupOverallUnavailable,
+  'step-budget-reached' || 'replan-budget-reached' => l.zyGoalFollowupStepBudget,
+  _ => knownOnly ? null : l.zyGoalFollowupUnknown,
 };
 
 String _goalDate(BuildContext context, DateTime t) {
@@ -977,9 +984,10 @@ class _GoalFollowupDetails extends StatelessWidget {
       'unknown' => l.zyGoalFollowupCostUnknown,
       _ => null,
     };
+    final lastReason = _followupReason(l, f.lastReason, knownOnly: true) ?? f.lastReason;
     final lines = [
       ?reason,
-      if (f.lastReason != null && f.lastReason != reason) '${l.zyGoalFollowupLastReason} ${f.lastReason}',
+      if (lastReason != null && lastReason != reason) '${l.zyGoalFollowupLastReason} $lastReason',
       if (f.planObjective != null) '${l.zyGoalFollowupPlan}: ${f.planObjective}',
       if (f.planCriteria != null) '${l.zyGoalFollowupCriteria}: ${f.planCriteria}',
       if (f.planStatus != null)

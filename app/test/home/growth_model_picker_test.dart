@@ -603,6 +603,29 @@ void main() {
     expect(tester.takeException(),isNull);
   });
 
+  testWidgets('host local next check and overnight window survive settings save without changing timezone or authorization', (tester) async {
+    final host=await FakeZyHost.inMemory();addTearDown(host.close);
+    host.growthSchedule.addAll({
+      'mode':'balanced','enabled':true,'growthModelSelection':_selected.toJson(),
+      'timeWindow':{'startHour':22,'endHour':6},'timezone':'America/New_York',
+      'nextRunAt':'2026-12-31T03:00:00Z','nextRunLocal':'2026-12-30 22:00',
+      'budget':{'maxModelUnitsPerDay':5,'maxRunsPerDay':6,'maxItemsPerRun':5},
+      'approvals':{'paidModel':true,'unknownCost':false,'unattendedRun':true},
+    });
+    final api=_GrowthStatusApi(host.client)..metadata={'automationAuthorized':true,'costClass':'paid',
+      'authorizationReason':'authorized','authorizationGrant':{'status':'approved','callsToday':0,'maxCallsPerDay':5}};
+    usePhoneView(tester);
+    await tester.pumpWidget(testApp(FeedSettings(api:api),overrides:_overrides(host)));
+    await _settle(tester);
+    expect(find.textContaining('12-30 22:00  America/New_York'),findsOneWidget);
+    await _tapVisible(tester,find.byKey(_saveKey));
+    final sent=_puts(host).single.body!;
+    expect(sent['timeWindow'],{'startHour':22,'endHour':6});
+    expect(sent.containsKey('timezone'),isFalse);
+    expect(sent['approvals']['paidModel'],true);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('exploration failure opens relevant settings without retry or implicit authorization', (tester) async {
     final host=await FakeZyHost.inMemory();addTearDown(host.close);
     host.exploreBlockedCode='zy/model-purpose-not-authorized';
