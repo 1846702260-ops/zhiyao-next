@@ -26,6 +26,7 @@ export function apply(ctx,config){
    const url=new URL(typeof input==='string'?input:input.url??input.href);
    if(['cn.bing.com','www.bing.com'].includes(url.hostname)){
      const q=url.searchParams.get('q')??'';log('search',q);
+     if(q.includes('EmptyThenRedirect'))return url.hostname==='cn.bing.com'?new Response('<rss><channel></channel></rss>',{status:200}):new Response('',{status:302,headers:{location:'https://not-authorized.invalid/'}});
      if(q.includes('EmptyFixture'))return new Response('<rss><channel></channel></rss>',{status:200});
      if(/星河|图书馆|读书会/.test(q))return new Response('<rss><channel><item><title>星河图书馆读书会时间收费</title><link>https://example.com/orbit</link><description>星河图书馆周四19:40免费，synthetic fixture</description></item></channel></rss>',{status:200});
      if(/2027/.test(q))return new Response('<rss><channel><item><title>2027年春节日期 Chinese New Year 2027</title><link>https://example.com/orbit</link><description>2027年春节 日期 Chinese New Year 2027 calendar synthetic fixture</description></item></channel></rss>',{status:200});

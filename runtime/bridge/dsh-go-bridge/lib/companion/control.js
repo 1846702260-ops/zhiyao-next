@@ -1,6 +1,6 @@
 import {validatePlan} from './control-plan.js';
 import {repairWorkBrief} from './control-brief.js';
-import {authorize,record,purpose,credential,links,isOwnerContinuation,resolveOwnerTargets,extractConstraints,isRevocationText,OWNER_CONTEXT_TTL_MS} from './control-scope.js';
+import {authorize,record,purpose,repairPublicSearch,credential,links,isOwnerContinuation,resolveOwnerTargets,extractConstraints,isRevocationText,OWNER_CONTEXT_TTL_MS} from './control-scope.js';
 import {applications,workIntent,groundingText} from './control-work.js';
 import {recall} from './control-memory.js';
 import {buildCapabilityCatalog, catalogDetail} from './control-catalog.js';
@@ -703,6 +703,8 @@ export function createControl(getRoutes, controlOptions = {}) {
       if(previousAttempt?.state==='repair'&&(previousAttempt.count>=2||previousAttempt.fingerprint===fingerprint))
         return JSON.stringify({...previousAttempt.result,ok:false,canRepair:previousAttempt.count<2,
           message:previousAttempt.count>=2?'同一目标一次修正后仍未受理；请准确告知主人实际原因，不重复派发。':'同一参数尚未受理，请依据返回的具体字段修正一次，不要原样重试。'});
+      const originalOwnerSearch=repairPublicSearch(origin,args);
+      if(originalOwnerSearch)args=originalOwnerSearch;
       const execute=async()=>{
       const deniedScope=authorize(origin,args);
       if (deniedScope) {
@@ -749,7 +751,8 @@ export function createControl(getRoutes, controlOptions = {}) {
           const result=JSON.parse(receipt);
           if (result.engine) origin.focus=args.query;
           if (origin.hot) origin.direct=hotReply(result,origin);
-          return receipt;
+          return originalOwnerSearch?JSON.stringify({...result,effectiveQuery:args.query,querySource:'current-owner-clause',
+            queryNote:'跨语言关键词未能可靠核实与主人公开意图一致；宿主仅发出了当前主人明确的公开目标原句，未发送模型改写。'}):receipt;
         }
         if (args.action === 'weather') {
           const city=resolveCity(origin.text,args.city,origin.city);

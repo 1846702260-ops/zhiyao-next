@@ -163,7 +163,14 @@ export async function publicSearch(query,signal,request=fetch,{retryDelayMs=1500
   // Bing RSS transient throttling returns a valid RSS document with zero items.
   if (result.sources.length === 0) {
     await sleep(retryDelayMs, signal);
-    return await bing();
+    try { return await bing(); }
+    catch (retry) {
+      // A valid first RSS response contained no source. A failed optional
+      // retry must not erase that observation or turn it into a connection
+      // failure. Cancellation and actual budget rejection remain distinct.
+      if(signal?.aborted||retry?.code==='SEARCH_DENIED'||retry?.message==='retry not authorized')throw retry;
+      return {...result,retryOutcome:{kind:retry?.name==='TimeoutError'||retry?.name==='AbortError'?'timeout':'unavailable',firstResponse:'valid-empty'}};
+    }
   }
   return result;
 }

@@ -239,6 +239,40 @@ function searchScope(origin,args){
   if(!query&&verified&&clean.length===1)return clean[0];
   return undefined;
 }
+// A cross-script keyword translation can lose lexical overlap even though
+// the real owner topic is clear. No unverified translated text goes outside
+// the host: use one uniquely identified PUBLIC CURRENT OWNER clause, not
+// the model's paraphrase. Invariant numerals identify the clause, not the
+// translated subject. If the model's hint selects a different/private topic,
+// or there is any ambiguity/private provenance/revocation, do not repair.
+export function repairPublicSearch(origin,args){
+  if(args.action!=='search'||purpose(origin,args))return null;
+  const query=String(args.query??'').trim(),hint=String(args.purpose??'').trim(),text=String(origin.text??'');
+  if(!safePublicValue(query)||credential.test(query)||containsPrivateReference(query)||
+      origin.privateWebRead===true||origin.revokedReference||origin.needsClarification||
+      (origin.ledger??[]).some(x=>x.visibility==='private-memory'||x.visibility==='local-read')||
+      credential.test(text)||containsPrivateReference(text)||publicSearchDeclined(origin.authText??text))return null;
+  if(hint&&(!safePublicValue(hint)||credential.test(hint)||containsPrivateReference(hint)))return null;
+  const invariant=[...new Set(query.match(/(?<![0-9])[0-9]{4}(?![0-9])/g)??[])];
+  if(!invariant.length)return null;
+  const differentScript=s=>/\p{Script=Han}/u.test(s)&&!/\p{Script=Han}/u.test(query)&&/[a-z]{3}/i.test(query)||
+    !/\p{Script=Han}/u.test(s)&&/[a-z]{3}/i.test(s)&&/\p{Script=Han}/u.test(query);
+  const candidates=[...new Set(text.split(/[，,。；;！？\n]/u).map(s=>s.trim()))].filter(s=>
+    s.length>=8&&s.length<=120&&maskQuoted(s)===s&&actualPublicQuestion(s)&&
+    safePublicValue(s)&&!publicSearchDeclined(s)&&differentScript(s)&&invariant.every(n=>s.includes(n))&&
+    (!hint||hasPublicTopicAnchor(hint,s,{allowPublicModifiers:true})||hasPublicTopicAnchor(s,hint,{allowPublicModifiers:true})));
+  if(candidates.length!==1)return null;
+  const ownerClause=candidates[0];
+  // Trim conversational request framing only, never translate, join spans,
+  // or drop topic words. The outgoing query is an exact substring of the
+  // actual owner clause; the normal provider still validates its size.
+  const compact=ownerClause.replace(/^(?:(?:仍然|再次|再|只|请|帮我|给我|查一下|查询|查找|搜索|查|核实|公开的|公开|please\s+|look up\s+|search for\s+|search\s+|verify\s+)\s*){1,8}/iu,'').trim();
+  const effective=compact.length>=4&&invariant.every(n=>compact.includes(n))?compact:ownerClause;
+  // Re-run the SAME gate below on these exact owner-derived arguments.
+  // In particular this cannot resurrect revoked authority or private data.
+  return {...args,query:effective,purpose:ownerClause};
+}
+
 export function purpose(origin,args) {
   if(args.action==='search')return searchScope(origin,args);
   const quote=typeof args.purpose==='string' && args.purpose.trim();

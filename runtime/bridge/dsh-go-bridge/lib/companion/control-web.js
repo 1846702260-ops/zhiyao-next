@@ -124,7 +124,7 @@ export async function lookup(web, budget, query, origin, exec, opts = {}) {
       } else {
         result=await bing(q);
         if (opts.chat) {
-          attempts.push({engine,endpoint,count:result.sources.length});
+          attempts.push({engine,endpoint,count:result.sources.length,...(result.retryOutcome?{retryOutcome:result.retryOutcome}: {})});
           const ranked=relevant(q,result.sources);
           const phrase=alternate(q);
           if (ranked.weak && endpoint==='cn.bing.com' && phrase!==q &&

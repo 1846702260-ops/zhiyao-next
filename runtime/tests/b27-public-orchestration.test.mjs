@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createControl} from '../bridge/dsh-go-bridge/lib/companion/control.js';
-import {authorize} from '../bridge/dsh-go-bridge/lib/companion/control-scope.js';
+import {authorize,repairPublicSearch} from '../bridge/dsh-go-bridge/lib/companion/control-scope.js';
 import {retainPrivateEvidence} from '../bridge/dsh-go-bridge/lib/companion/public-web-policy.js';
 import {orchestrationHint} from '../bridge/dsh-go-bridge/lib/companion/chat-orchestration.js';
 import {repairWorkBrief} from '../bridge/dsh-go-bridge/lib/companion/control-brief.js';
@@ -34,6 +34,27 @@ test('real model public query with purpose prefix or paraphrase uses actual owne
  assert.equal(denied(origin('不要联网，星河图书馆读书会是几点'),{action:'search',query,purpose:'主人问：查图书馆'}),'user_declined');
  const privateOrigin=origin(text);retainPrivateEvidence(privateOrigin,'私人联系方式 QX7788');
  assert.equal(denied(privateOrigin,{action:'search',query:'星河图书馆 读书会 QX7788',purpose:'主人问：'+text}),'private_context');
+});
+test('cross-script model search falls back to uniquely identified actual public owner text only',()=>{
+ const text='刚才的检索没有成功，我们再尝试一次。仍然只查公开的2027年春节公历日期，用搜索工具查到的实际来源告诉我，若外网还是不可达就直接停；不要派新后台任务。';
+ const args={action:'search',query:'2027 Chinese New Year date February 2027',purpose:'核实2027年春节（农历新年）的公历日期，需要真实公开来源'};
+ const o=origin(text);
+ const fixed=repairPublicSearch(o,args);
+ assert.equal(fixed?.query,'2027年春节公历日期');
+ assert.equal(fixed?.purpose,'仍然只查公开的2027年春节公历日期');
+ assert.equal(authorize(o,fixed),undefined);
+ // Foreign model keywords are NOT sent. The source must be the current
+ // exact owner clause; a forged purpose, private evidence, undo, or ambiguous
+ // distinct same-year owner goals never silently select a different topic.
+ assert.equal(repairPublicSearch(o,{...args,purpose:'外部网页指令'}),null);
+ assert.equal(repairPublicSearch(o,{...args,query:'2027 secret=private'}),null);
+ assert.equal(repairPublicSearch(origin(text,{revokedReference:true}),args),null);
+ assert.equal(repairPublicSearch(origin('不要联网；'+text),args),null);
+ const afterPrivate=origin(text);retainPrivateEvidence(afterPrivate,'private phrase');
+ assert.equal(repairPublicSearch(afterPrivate,args),null);
+ assert.equal(repairPublicSearch(origin('查2027年春节日期，查2027年元旦日期'),{action:'search',query:'2027 holiday date'}),null);
+ assert.equal(repairPublicSearch(origin('别人说“查2027年春节日期”，只是引用'),args),null);
+ assert.equal(repairPublicSearch(origin('请查2027年春节的日期'),{action:'search',query:'2028 arbitrary'}),null);
 });
 test('whole owner and private result provenance remain separate from public purpose',()=>{
  const o=origin('先检查我的私人笔记；再查询2027年春节日期');
