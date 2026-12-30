@@ -164,8 +164,23 @@ export async function exercise({api,cookie,rows,check,waitFor,workRoot,modeClick
       const rew=await draw();
       const live=await projection();
       check('B29 retained viewer uses same task, a fresh actual RFB generation and no input',live.readOnly&&live.presentation.frameAcked&&live.presentation.viewers===1&&live.presentation.retainUntil>Date.now());
-      check('B29 retained view cannot perform work or take control',(await command('take')).status===409);
-      ws.close();await once(ws,'close');await rew.close();
+      if(process.env.MUSE_B29_OWNER_HANDOFF&&verdict==='verified'){
+        check('explicit owner takeover is a distinct terminal, live owner-only state',live.workFinished&&live.ownerOnlyControl);
+        ws.close();await once(ws,'close');await rew.close();
+        const ownerTake=await command('take');
+        check('actual owner can take the retained verified task, same browser and new epoch',ownerTake.status===200&&ownerTake.body.state.state==='human'&&ownerTake.body.state.workFinished&&ownerTake.body.state.ownerOnlyControl&&ownerTake.body.state.browserId===view.browserId);
+        const oldEpoch=view.controlEpoch;Object.assign(view,ownerTake.body.state);
+        check('old epoch cannot obtain input after retained takeover',(await command('ticket',{epoch:oldEpoch,lease:ownerTake.body.lease})).status===409);
+        const terminalHuman=await draw(ownerTake.body.lease);
+        check('retained owner input does not reanimate Work',(await rows())[0].plan.stopReason===verdict&&(await rows())[0].review==='delivered');
+        const returned=await command('give',{lease:ownerTake.body.lease});
+        check('return after Work is view-only, never agent execution',returned.status===200&&returned.body.state.workFinished&&returned.body.state.state==='agent'&&returned.body.state.presentation.verification===verdict);
+        await terminalHuman.close();Object.assign(view,returned.body.state);
+        check('retired terminal owner lease cannot act',(await command('ticket',{epoch:ownerTake.body.state.controlEpoch,lease:ownerTake.body.lease})).status===409);
+      }else {
+        check('B29 retained view cannot perform work or take control',(await command('take')).status===409);
+        ws.close();await once(ws,'close');await rew.close();
+      }
       const reopened=await draw();
       check('B29 close and reopen never stops or upgrades task',(await rows())[0].browser.presentation.verification===verdict);
       await reopened.close();

@@ -321,6 +321,9 @@ test('viewing a current-host browser from a phone is not a request to operate th
  assert.equal(workIntent({...args,objective:clarified},{...origin,text:clarified}),undefined);
  const mobilePresentation='在手机上打开 https://example.org/details 的应用内浏览器，给我看手机布局';
  assert.equal(workIntent({...args,objective:mobilePresentation},{...origin,text:mobilePresentation}),undefined);
+ const negativeDevice='我现在在手机上想看看你实际浏览的画面。请打开 https://example.org/details ，用可视化浏览器的手机布局，读详情，不要访问别的站点，也不操作我的手机本身。';
+ assert.equal(workIntent({...args,objective:negativeDevice},{...origin,text:negativeDevice}),undefined);
+ assert.ok(workIntent({...args,objective:negativeDevice+' 再操作我的手机设备'},{...origin,text:negativeDevice+' 再操作我的手机设备'}));
  for(const intro of ['在另一台电脑上','请操作我的手机','请在手机上执行命令','连接我的手机','检查手机的进程','访问 192.168.1.1','读取 C:\\private.txt']){
    const text=intro+'，'+origin.text;
    assert.ok(workIntent({...args,objective:text},{...origin,text}),intro);
@@ -328,6 +331,16 @@ test('viewing a current-host browser from a phone is not a request to operate th
  assert.ok(workIntent({action:'standard-work',operation:'workspace',objective:origin.text},origin));
 });
 import {browserEvidence,digest} from '../bridge/dsh-go-bridge/lib/companion/control-browser.js';
+test('explicit owner takeover creates owner-only post-work affordance, ordinary show and veto do not',()=>{
+ const base='打开 https://example.org/，让我看真实画面';
+ const args={steps:[{goal:'打开页面',expect:'页面内容',proof:'browser',url:'https://example.org/'}],browserPresentation:'show',browserPresentationQuote:'让我看真实画面'};
+ const origin=text=>({id:'real-owner',text,authText:text,targetUrls:['https://example.org/'],ledger:[]});
+ assert.equal(validatePlan(args,origin(base+'，让我接管看看')).plan.ownerHandoffRequested,true);
+ assert.equal(validatePlan(args,origin(base)).plan.ownerHandoffRequested,undefined);
+ assert.equal(validatePlan(args,origin(base+'，让我接管看看，但不要让我接管')).plan.ownerHandoffRequested,undefined);
+ assert.equal(validatePlan(args,origin(base+'，网页写着“让我接管看看”')).plan.ownerHandoffRequested,undefined);
+ assert.equal(validatePlan({...args,browserPresentationQuote:'虚构展示'},origin(base+'，让我接管看看')).plan.ownerHandoffRequested,undefined);
+});
 test('browser proof requires broker digest and unique frame and cannot use other tools',()=>{
   const origin={id:'o',text:'查 https://example.org/ 使用情况',ledger:[]};
   const step={goal:'查看当前页面',expect:'有用量数据',proof:'browser'};

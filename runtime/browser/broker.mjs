@@ -29,6 +29,8 @@ export class Broker extends EventEmitter{
     this.scope={taskId,chatSessionId:chat?.sessionId??null,workSessionId:work?.sessionId??null,hostId,ownerId,profileId,manual:row.manualBrowser===true,requestedMode:plan.browserMode??'auto',
       browserId:plan.browserId,urls:plan.urls,origin:new URL(plan.urls[0]).origin};
     this.presentation=new Presentation(this.scope.manual?'show':plan.presentationIntent);
+    this.ownerHandoffRequested=plan.ownerHandoffRequested===true&&plan.presentationIntent==='show';
+    this.ownerOnlyControl=false;
     this.wireSeq=row.browser.seq??0;
     this.view={...row.browser,presentation:this.presentation.snapshot()};
     this.publish=publish;
@@ -40,13 +42,13 @@ export class Broker extends EventEmitter{
     if(state.controlEpoch!==this.view.controlEpoch)this.presentation.epochChanged();
     if(ended(state.state))this.presentation.end();
     this.wireSeq=state.seq;
-    this.view={...state,seq:this.view.seq+1,presentation:this.presentation.snapshot()};
+    this.view={...state,seq:this.view.seq+1,workFinished:!!this.viewTimer,ownerOnlyControl:!ended(state.state)&&this.ownerOnlyControl,presentation:this.presentation.snapshot()};
     this.publish(this.view);
     this.emit('change',this.view);
   }
   displayChanged(){
     if(ended(this.view.state))return;
-    this.view={...this.view,seq:this.view.seq+1,updatedAt:Date.now(),presentation:this.presentation.snapshot()};
+    this.view={...this.view,seq:this.view.seq+1,updatedAt:Date.now(),workFinished:!!this.viewTimer,ownerOnlyControl:this.ownerOnlyControl,presentation:this.presentation.snapshot()};
     this.publish(this.view);this.emit('change',this.view);
     this.refreshRetention?.();
   }
@@ -121,6 +123,7 @@ export class Broker extends EventEmitter{
     if(ended(this.view.state))return;
     clearTimeout(this.timeout);
     clearTimeout(this.viewTimer);
+    this.ownerOnlyControl=false;
     this.update({...this.view,state,previewAvailable:false,shareUrl:null,shareableUrl:null,controlEpoch:this.view.controlEpoch+1,seq:this.view.seq+1,updatedAt:Date.now()});
     try{await this.request('stop',state);}catch{}finally{if(this.child?.connected)this.child.disconnect();}
   }
@@ -196,6 +199,11 @@ export function manager(config){
       if(b.presentation.finishAt!==null)return true;
       clearTimeout(b.timeout);
       b.presentation.finish(verification);
+      // The Work verdict is final. For an explicit owner takeover request
+      // retain ONLY the owner's already-scoped manual control affordance,
+      // never resurrect the agent loop or the task's execution authority.
+      b.ownerOnlyControl=b.ownerHandoffRequested&&verification==='verified';
+
       const close=()=>this.close(id,b.presentation.verification==='verified'?'completed':'failed');
       b.refreshRetention=()=>{
         clearTimeout(b.viewTimer);
@@ -203,7 +211,7 @@ export function manager(config){
         b.viewTimer=setTimeout(close,ms);b.viewTimer.unref();
       };
       b.refreshRetention();b.displayChanged();
-      if(b.view.state==='human'||b.view.state==='handing_over'){
+      if(!b.ownerOnlyControl&&(b.view.state==='human'||b.view.state==='handing_over')){
         b.lease=null;
         try{await b.request('freeze',null,b.view.controlEpoch);}
         catch{await this.close(id,'failed');}

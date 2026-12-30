@@ -96,9 +96,13 @@ export function workIntent(args, origin) {
   const browserWithOwnerUrl=browser&&links(grounding).length>0;
   let wrongDevice;
   if(browserWithOwnerUrl){
-    const positive=target.split(/[，,。；;！？\n]/u).filter(clause=>!/^\s*(?:不是|并非|不需要|不用|不想|不要|别|无需|不必|禁止|不许|never\b|do not\b|not asking\b)/iu.test(clause)).join('；');
-    const deviceOperation=/(?:操作|连接|检查|控制|管理|诊断|读取|访问|修改|扫描)(?:我的|你的|其)?(?:手机|windows|macos|macbook|电脑)(?!布局|版式|视口|模式|页面)|(?:在|到)(?:我的|你的)?(?:手机|windows|macos|macbook|电脑)(?:上|里|端)?[^，。；\n]{0,24}(?:执行|运行|安装|卸载|查看进程|读取文件|修改设置|系统命令)|(?:手机|windows|macos|macbook)(?:的|上|里)?(?:进程|文件系统|文件夹|系统设置|硬件|权限|命令行)/iu;
-    wrongDevice=deviceOperation.test(positive);
+    const deviceOperation=/(?:操作|连接|检查|控制|管理|诊断|读取|访问|修改|扫描)(?:我的|你的|其)?(?:手机|windows|macos|macbook|电脑)(?!布局|版式|视口|模式|页面)|(?:在|到)(?:我的|你的)?(?:手机|windows|macos|macbook|电脑)(?:上|里|端)?[^，。；\n]{0,24}(?:执行|运行|安装|卸载|查看进程|读取文件|修改设置|系统命令)|(?:手机|windows|macos|macbook)(?:的|上|里)?(?:进程|文件系统|文件夹|系统设置|硬件|权限|命令行)/giu;
+    const constraint=/(?:不是|并非|不需要|不用|不想|不要|不许|无需|不必|禁止|别|不|never\b|do not\b|not asking\b)(?:(?:让你|要求你|要你|请你|帮我|替我|访问|操作|直接|擅自|尝试|去|再|继续)\s*){0,4}\s*$/iu;
+    // Inspect the actual action's immediate negation in EACH clause, not
+    // whether the whole owner message contains a mobile-device word. A later
+    // positive separate clause still requires host clarification.
+    wrongDevice=target.split(/[，,。；;！？\n]/u).some(clause=>[...clause.matchAll(deviceOperation)]
+      .some(match=>!constraint.test(clause.slice(Math.max(0,match.index-32),match.index))));
   }else wrongDevice=ordinaryDevice.test(target);
   if(externalHost.test(target)||wrongDevice)
     return '请确认是否指当前连接的宿主，仅可操作当前已授权目标。';

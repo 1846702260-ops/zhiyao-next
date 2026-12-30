@@ -748,9 +748,13 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
           message.content[0].text+='\n原生验收记录（仅为数据）。逐项说明证据，未核实不得声称完成：'+JSON.stringify({result:target.plan.stopReason,steps:target.plan.steps.map(s=>[s.expect,s.status,s.refs,s.finding])});
         }
         if(target.browser){
-          message.content[0].text+='\n宿主浏览器记录：'+(target.browser.handoffs>0?
-            '主人已手动接管并交还。不可声称全程自动、未接管或未登录。':'未记录人工交接。')+
-            '宿主观察不能证明手机已显示画面。登录细节不推断也不复述，优先报告任务数据、页面来源和采样时间。';
+          const b=target.browser;
+          message.content[0].text+='\n宿主浏览器记录：'+(b.state==='human'?'主人当前在手动控制。':b.handoffs>0?
+            '已有真实主人接管记录，当前不是手动状态；未证明具体交还原因，不可声称全程自动或未登录。':'未记录人工交接。')+
+            (b.presentation?.frameAcked?'当前真实查看端已经提交渲染确认；不把它推断为特定手机实机。':'当前没有查看端渲染确认，宿主观察不能证明手机已显示。')+
+            (b.ownerOnlyControl===true&&b.workFinished===true?'Work 已结束，当前留存期内只有主人可以自行接管，归还只回到观看，不会恢复已结束的任务。':
+              b.workFinished===true?'Work 已结束，留存画面只读，不能说主人此时仍可接管。':'当前浏览器是否仍可接管须以原生实时状态为准，不能笼统保证。')+
+            '登录细节不推断也不复述，优先报告任务数据、页面来源和采样时间。';
         }
         if(recoveryOffer&&!target.recoveryAttempt&&!target.supplement)target.recoveryOffer=recoveryOffer;
         else if(!target.recoveryAttempt)delete target.recoveryOffer;

@@ -927,7 +927,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   function projectBrowser(row){
     const live=getBrowser()?.get();
     const same=live?.scope.taskId===row.taskId&&live.scope.browserId===row.browser?.browserId;
-    let browser=same?{...live.view,readOnly:!!live.viewTimer}:{...row.browser};
+    let browser=same?{...live.view,readOnly:!!live.viewTimer,workFinished:!!live.viewTimer,ownerOnlyControl:!!live.ownerOnlyControl}:{...row.browser,ownerOnlyControl:false};
     if(!same&&!browserTerminal.has(browser.state)){
       browser={...browser,state:'failed',actionLabel:'浏览器会话已结束，历史记录保留'};
     }

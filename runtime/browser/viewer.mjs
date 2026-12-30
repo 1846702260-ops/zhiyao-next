@@ -61,7 +61,7 @@ export function viewer(service,cancel){
     busy=true;
     try{
       if(q.action==='ticket'){
-        const input=b.view.state==='human'&&!b.viewTimer;
+        const input=b.view.state==='human'&&(!b.viewTimer||b.ownerOnlyControl);
         if(input&&(!b.lease||q.lease!==b.lease))throw Error();
         if(tickets.size>=32)throw Error();
         const ticket=key(),viewGeneration=key(),frameSeq=b.view.frameSeq??0;
@@ -75,12 +75,12 @@ export function viewer(service,cancel){
         if(b.presentation.seen(g))b.displayChanged();
         return {ok:true,ack:'rendered',presentation:b.presentation.snapshot()};
       }
-      if(q.action==='take'&&!b.viewTimer&&b.view.state!=='human'){
+      if(q.action==='take'&&(!b.viewTimer||b.ownerOnlyControl)&&b.view.state!=='human'){
         revoke();
         b.lease=await b.request('take',null,q.epoch);
         return {lease:b.lease,state:b.view};
       }
-      if(q.action==='recover'&&!b.viewTimer&&b.view.state==='human'){
+      if(q.action==='recover'&&(!b.viewTimer||b.ownerOnlyControl)&&b.view.state==='human'){
         // The peer may already have received our close frame while TCP teardown
         // is pending. Retire that input path before rotating its lease.
         for(const client of clients)if(client.closing())client.close();
@@ -90,12 +90,16 @@ export function viewer(service,cancel){
         return {lease:b.lease,state:b.view};
       }
       if(q.action==='give'&&!b.scope.manual&&b.lease&&q.lease===b.lease){
+        if(b.viewTimer&&!b.ownerOnlyControl)throw Error('work_finished');
         revoke();
         const lease=b.lease;b.lease=null;
-        await b.request('give',lease,q.epoch);
+        // Returning an owner-only retained session retires input to VIEWING,
+        // not to the completed Work model. Broker.act still rejects.
+        if(b.viewTimer)await b.request('freeze',null,q.epoch);
+        else await b.request('give',lease,q.epoch);
         return {state:b.view};
       }
-      if(q.action==='mode'&&!b.viewTimer&&['auto','mobile','desktop'].includes(q.mode)){
+      if(q.action==='mode'&&(!b.viewTimer||b.ownerOnlyControl)&&['auto','mobile','desktop'].includes(q.mode)){
         if(b.view.state==='human'&&(!b.lease||q.lease!==b.lease))throw Error();
         revoke();
         const prior=b.lease;
@@ -149,7 +153,7 @@ export function viewer(service,cancel){
           rfb.destroy();ws.terminate();
         }};
         function check(){
-          if(b.view.controlEpoch!==grant.epoch||grant.input&&b.viewTimer||!['agent','waiting_user','human'].includes(b.view.state))client.close();
+          if(b.view.controlEpoch!==grant.epoch||grant.input&&b.viewTimer&&!b.ownerOnlyControl||!['agent','waiting_user','human'].includes(b.view.state))client.close();
         }
         b.on('change',check);clients.add(client);
         generations.set(grant.viewGeneration,grant);b.presentation.join(grant);b.displayChanged();
