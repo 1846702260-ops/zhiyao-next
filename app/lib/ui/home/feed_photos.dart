@@ -24,7 +24,7 @@ class FeedPhotos extends ConsumerWidget {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final source = item.photoSource;
     final n = item.photos.length;
-    final label = source == null ? (zh ? '原文配图' : 'Article photo') : (zh ? '相关配图' : 'Related photo');
+    final label = source == null ? (zh ? '原文配图' : 'Article photo') : (zh ? '相关配图（示意）' : 'Related illustration');
     Widget tile(int i) => Expanded(
       child: _Thumb(
         key: ValueKey((api, item.id, item.photos[i])),
@@ -81,6 +81,11 @@ class FeedPhotos extends ConsumerWidget {
                   ),
           ),
         ),
+        if (source == null && n > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(label, style: Theme.of(context).textTheme.labelSmall),
+          ),
         if (source != null && n > 0)
           TextButton.icon(
             onPressed: () => openCommunityLink(context, source),
@@ -104,7 +109,7 @@ class _Thumb extends StatefulWidget {
 
 class _ThumbState extends State<_Thumb> {
   ScrollPosition? _scroll;
-  Future<Uint8List>? _bytes;
+  Future<Uint8List?>? _bytes;
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -127,7 +132,10 @@ class _ThumbState extends State<_Thumb> {
     }
     pos?.removeListener(_near);
     setState(() {
-      _bytes = widget.api.feedPhoto(widget.item.id, widget.item.photos[widget.index], full: false);
+      // The HTTP response may finish before the next frame builds its
+      // FutureBuilder. Consume optional-media errors immediately.
+      _bytes = widget.api.feedPhoto(widget.item.id, widget.item.photos[widget.index], full: false)
+          .then<Uint8List?>((bytes) => bytes, onError: (Object _, StackTrace __) => null);
     });
   }
 
@@ -142,18 +150,20 @@ class _ThumbState extends State<_Thumb> {
     final extra = widget.item.photos.length - 4;
     return ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: FutureBuilder<Uint8List>(
+      child: FutureBuilder<Uint8List?>(
         future: _bytes,
         builder: (context, snapshot) {
-          if (snapshot.hasError) return _Artwork(widget.item);
+          if (snapshot.hasError || snapshot.connectionState == ConnectionState.done && !snapshot.hasData) {
+            return _Artwork(widget.item, unavailable: true);
+          }
           if (!snapshot.hasData) return const SizedBox.expand();
           return Stack(
             fit: StackFit.expand,
             children: [
               Image.memory(
-                snapshot.requireData,
+                snapshot.requireData!,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _Artwork(widget.item),
+                errorBuilder: (_, _, _) => _Artwork(widget.item, unavailable: true),
                 frameBuilder: (context, child, frame, sync) => AnimatedOpacity(
                   opacity: frame == null ? 0 : 1,
                   duration: AppMotion.of(context, AppMotion.standard),
@@ -205,6 +215,8 @@ class _GalleryState extends ConsumerState<_Gallery> {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final active = identical(ref.watch(zyLifeApiProvider), widget.api);
+    final related = widget.item.photoSource;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -217,15 +229,28 @@ class _GalleryState extends ConsumerState<_Gallery> {
         ),
         title: Text(l.mediaPageOf(index + 1, widget.item.photos.length)),
         actions: [
-          if (active && widget.onSource != null)
-            IconButton(tooltip: l.zyFeedSource, icon: const Icon(Icons.open_in_new), onPressed: widget.onSource),
+          if (active && (related != null || widget.onSource != null))
+            IconButton(
+              tooltip: related != null ? (zh ? '配图来源' : 'Image source') : l.zyFeedSource,
+              icon: const Icon(Icons.open_in_new),
+              onPressed: related != null ? () => openCommunityLink(context, related) : widget.onSource,
+            ),
           if (active)
             IconButton(
               tooltip: l.viewShareSaveImage,
               icon: const Icon(Icons.save_alt_rounded),
               onPressed: () {
                 final i = index;
-                saveImageToGallery(context, () => load(i), name: 'feed-${widget.item.id}-$i');
+                saveImageToGallery(context, () async {
+                  if (!mounted || !identical(ref.read(zyLifeApiProvider), widget.api)) {
+                    throw StateError('Host changed');
+                  }
+                  final bytes = await load(i);
+                  if (!mounted || !identical(ref.read(zyLifeApiProvider), widget.api)) {
+                    throw StateError('Host changed');
+                  }
+                  return bytes;
+                }, name: 'feed-${widget.item.id}-$i');
               },
             ),
         ],
@@ -260,8 +285,9 @@ class _GalleryState extends ConsumerState<_Gallery> {
 }
 
 class _Artwork extends StatelessWidget {
-  const _Artwork(this.item);
+  const _Artwork(this.item, {this.unavailable = false});
   final ZyFeedItem item;
+  final bool unavailable;
   @override
   Widget build(BuildContext context) {
     final text = '${item.title} ${item.summary}';
@@ -303,7 +329,7 @@ class _Artwork extends StatelessWidget {
             decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              child: Text(zh ? '主题插画' : 'Illustration', style: const TextStyle(color: Colors.white, fontSize: 11)),
+              child: Text(unavailable ? (zh ? '图片失效 · 主题插画' : 'Image unavailable · Illustration') : (zh ? '主题插画' : 'Illustration'), style: const TextStyle(color: Colors.white, fontSize: 11)),
             ),
           ),
         ),

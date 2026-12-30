@@ -53,6 +53,7 @@ void main() {
         return;
       }
       if (count == 1) expect(find.textContaining('相关配图'), findsOneWidget);
+      if (count > 1) expect(find.text('原文配图'), findsOneWidget);
       if (count == 6) expect(find.text('+2'), findsOneWidget);
       final imgs = find.descendant(of: find.byType(FeedPhotos), matching: find.byType(Image));
       expect(imgs, findsNWidgets(count > 4 ? 4 : count));
@@ -64,6 +65,7 @@ void main() {
       expect(find.byType(ImagePager), findsOneWidget);
       expect(host.calls.any((c) => c.path.endsWith('/full')), isTrue);
       expect(find.byTooltip('保存图片'), findsOneWidget);
+      if (count == 1) expect(find.byTooltip('配图来源'), findsOneWidget);
       if (count > 1) {
         await tester.drag(find.byType(ImagePager), const Offset(-350, 0));
         await pumpFrames(tester, 6);
@@ -72,4 +74,38 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+  test('rejects malformed/private attribution, duplicate slots, and mismatched related identifiers', () {
+    final entry = sampleFeedItem(title: '公开海岸线');
+    final id = "0-${'a' * 64}";
+    final other = "0-${'b' * 64}";
+    expect(ZyFeedItem.tryParse({...entry, 'photos': [id, other]})!.photos, [id]);
+    expect(ZyFeedItem.tryParse({...entry, 'photos': ['$id-r'], 'photoSource': 'https://127.0.0.1/file'})!.photos, isEmpty);
+    expect(ZyFeedItem.tryParse({...entry, 'photos': ['$id-r'], 'photoSource': 'https://example.org/photo?token=x'})!.photos, isEmpty);
+    expect(ZyFeedItem.tryParse({...entry, 'photos': ['$id-r', "1-${'b' * 64}-r"], 'photoSource': 'https://example.org/photo'})!.photos, ['$id-r']);
+  });
+  for (final size in [const Size(319, 568), const Size(430, 932)]) {
+    for (final brightness in Brightness.values) {
+      testWidgets('expired thumbnail falls back on $size $brightness', (tester) async {
+        usePhoneView(tester);
+        tester.view.physicalSize = size * 2;
+        final host = await FakeZyHost.inMemory(feedItems: [
+          {...sampleFeedItem(title: '公开海岸线'), 'photos': ["0-${'a' * 64}"]},
+        ]);
+        addTearDown(host.close);
+        final api = ZyLifeApi(host.client);
+        final item = (await api.listFeed()).items.single;
+        await tester.pumpWidget(testApp(
+          Scaffold(body: Center(child: Padding(padding: const EdgeInsets.all(16), child: FeedPhotos(item: item)))),
+          brightness: brightness,
+          overrides: [zyLifeApiProvider.overrideWithValue(api)],
+        ));
+        await pumpFrames(tester, 10);
+        expect(find.text('图片失效 · 主题插画'), findsOneWidget);
+        expect(find.byType(ImagePager), findsNothing);
+        expect(host.calls.where((c) => c.path.endsWith('/thumb')), hasLength(1));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
 }

@@ -310,7 +310,8 @@ class FakeZyHost {
         return _json(request, 200, {'v': 1, 'instruction': instruction, 'note': '更改已保存，将在下一版动态生效'});
       }
     }
-    if (method == 'GET' && sub.contains('/photos/') && feedImage != null) {
+    if (method == 'GET' && sub.contains('/photos/')) {
+      if (feedImage == null) return _json(request, 404, {'v': 1, 'error': {'code': 'zy/not-found', 'message': '配图已失效'}});
       return _json(request, 200, {'v': 1, 'data': base64Encode(feedImage!)});
     }
     if (sub == '/feed/items' && method == 'GET') {

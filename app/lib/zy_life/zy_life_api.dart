@@ -213,10 +213,15 @@ class ZyFeedItem {
     final photoIds = m['photos'];
     final related = _textOrNull(m['photoSource']);
     final link = Uri.tryParse(related ?? '');
-    final hasAttribution = link != null && link.isScheme('https') && link.host.isNotEmpty && link.userInfo.isEmpty;
+    final hasAttribution = link != null && link.isScheme('https') &&
+        link.host.contains('.') && !link.hasPort && !link.hasQuery && !link.hasFragment &&
+        link.userInfo.isEmpty && related!.length <= 500 &&
+        !RegExp(r'^(?:localhost|[0-9]+(?:\.[0-9]+){3}$)|\.(?:localhost|local|internal|onion)$', caseSensitive: false).hasMatch(link.host);
+    final photoSlots = <String>{};
     final photos = photoIds is List
-        ? photoIds.whereType<String>().where((id) => _photoId.hasMatch(id) && id.endsWith('-r') == hasAttribution)
-            .toSet().take(6).toList(growable: false)
+        ? photoIds.whereType<String>().where((id) => _photoId.hasMatch(id) &&
+            id.endsWith('-r') == hasAttribution && photoSlots.add(id[0]))
+            .take(hasAttribution ? 1 : 6).toList(growable: false)
         : const <String>[];
     final goals = m['linkedGoalIds'];
     final tasks = m['linkedTaskIds'];
@@ -865,7 +870,15 @@ class ZyLifeApi {
     if (data is! String || data.isEmpty || data.length > (full ? 5592408 : 699052)) {
       throw const FormatException('Invalid feed image data');
     }
-    return base64Decode(data);
+    final bytes = base64Decode(data);
+    final jpeg = bytes.length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff;
+    final png = bytes.length >= 8 && const [137, 80, 78, 71, 13, 10, 26, 10].indexed.every((x) => bytes[x.$1] == x.$2);
+    final webp = bytes.length >= 12 && ascii.decode(bytes.sublist(0, 4), allowInvalid: true) == 'RIFF' &&
+        ascii.decode(bytes.sublist(8, 12), allowInvalid: true) == 'WEBP';
+    if (bytes.length > (full ? 4 * 1024 * 1024 : 512 * 1024) || !(jpeg || full && (png || webp))) {
+      throw const FormatException('Invalid feed image format');
+    }
+    return bytes;
   }
 
   Future<ZyPage<ZyFeedItem>> listFeed({String? cursor, int limit = 30}) async {
