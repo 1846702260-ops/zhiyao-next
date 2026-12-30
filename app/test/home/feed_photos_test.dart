@@ -63,6 +63,7 @@ void main() {
       await tester.tapAt(rect.center);
       await pumpFrames(tester, 6);
       expect(find.byType(ImagePager), findsOneWidget);
+      expect(tester.widget<AppBar>(find.byType(AppBar)).titleTextStyle?.color, Colors.white);
       expect(host.calls.any((c) => c.path.endsWith('/full')), isTrue);
       expect(find.byTooltip('保存图片'), findsOneWidget);
       if (count == 1) expect(find.byTooltip('配图来源'), findsOneWidget);
