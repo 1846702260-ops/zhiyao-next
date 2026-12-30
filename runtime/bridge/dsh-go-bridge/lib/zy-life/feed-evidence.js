@@ -1,4 +1,4 @@
-import {queryLeakViolation} from './chat-context.js';
+import {queryLeakViolation,recentContextForPublicAddress} from './chat-context.js';
 
 export function privateAddress(href,inputs,fromPublicIndex=false){
   const address=href.replace(/^https?:\/\//i,'').replace(/\/(20\d\d)[/-](\d\d)[/-](\d\d)(?=\/)/g,(all,y,m,d)=>{
@@ -9,7 +9,12 @@ export function privateAddress(href,inputs,fromPublicIndex=false){
   // headline. Keep checking individual tokens and normalized private spans.
   const checked = fromPublicIndex ? address.replace(/\/[a-z]{2,20}(?:-[a-z]{1,20}){3,}(?=\/|$)/g,
     slug => slug.replaceAll('-', ' ')) : address;
-  return !!queryLeakViolation(checked,inputs);
+  // The current public index (or explicitly allowed source path) is still
+  // required. A native proof only removes its same-address citation from the
+  // real assistant reply; owner text, memories, goals, other addresses and
+  // the structural/sensitive checks remain unchanged.
+  const context=fromPublicIndex?inputs.map(item=>recentContextForPublicAddress(item,href)):inputs;
+  return !!queryLeakViolation(checked,context);
 }
 
 // A feed timestamp alone cannot turn an undated document into fresh news.

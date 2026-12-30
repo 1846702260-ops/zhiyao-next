@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import {canonicalPublicDestination} from '../companion/public-web-policy.js';
 
 const MAX_SESSIONS_SCAN = 24;
 const MAX_MESSAGES_PER_SESSION = 12;
@@ -43,22 +44,128 @@ function truncate(text, max = MAX_TEXT_CHARS) {
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
+// Private, in-process provenance: caller/model-supplied context JSON cannot
+// mint this mark. The mark is only made by paired native tool/call+tool/result
+// in a completed companion owner turn, then associated with its real reply.
+// It carries exact public URLs, not webpage bodies, permissions or task text.
+const parsedPublicProofs=new WeakMap();
+const contextPublicProofs=new WeakMap();
+function canonicalProvenUrl(raw){
+  if(typeof raw!=='string'||raw.length>500||!canonicalPublicDestination(raw))return null;
+  const url=new URL(raw.trim());
+  if(/(?:^|\.)(?:localhost|local|internal|lan|home|onion|test|invalid)$/i.test(url.hostname))return null;
+  return url.href;
+}
+function requestedReadUrls(call){
+  if(!['zy_web_read','zy_read'].includes(call?.name))return [];
+  let args;
+  try{
+    if(typeof call.arguments!=='string'||call.arguments.length>8192)return [];
+    args=JSON.parse(call.arguments);
+  }catch{return [];}
+  if(args?.action!=='read'&&call.name==='zy_read')return [];
+  const candidates=typeof args?.url==='string'?[args.url]:Array.isArray(args?.urls)?args.urls:[];
+  return candidates.length<=6?[...new Set(candidates.map(canonicalProvenUrl).filter(Boolean))]:[];
+}
+function verifiedReadResult(d,call){
+  const msg=d?.message;
+  if(d?.error||msg?.isError!==false||msg.role!=='tool'||msg.source?.kind!=='tool'||
+     msg.source.callId!==call.id||msg.toolCallId!==call.id||d.step!==call.step)return [];
+  // One structured native text result, not JSON scraped from a model answer.
+  if(!Array.isArray(msg.content)||msg.content.length!==1||msg.content[0]?.type!=='text'||
+     typeof msg.content[0].text!=='string'||msg.content[0].text.length>100000)return [];
+  let payload;
+  try{payload=JSON.parse(msg.content[0].text);}catch{return [];}
+  if(payload?.ok!==true)return [];
+  const records=Array.isArray(payload.items)?payload.items:[payload];
+  if(records.length>6)return [];
+  return [...new Set(records.filter(r=>r?.ok===true&&r.kind==='ok'&&
+    typeof r.text==='string'&&r.text.trim().length>0)
+    .map(r=>canonicalProvenUrl(r.url)).filter(u=>u&&call.urls.includes(u)))];
+}
+function maskedVerifiedAddresses(text,urls){
+  let value=text;
+  const variants=new Set();
+  for(const href of urls){
+    variants.add(href);
+    variants.add(href.replace(/^https?:\/\//i,''));
+    variants.add(new URL(href).hostname);
+  }
+  // Only complete URL or standalone host occurrences. In particular don't
+  // remove a verified URL that is merely a prefix of a different/private URL.
+  for(const literal of [...variants].sort((a,b)=>b.length-a.length)){
+    const escaped=literal.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const re=new RegExp('(?<![A-Za-z0-9_.@/%:~-])'+escaped+'(?![A-Za-z0-9_@/%:?#.~+\\-])','g');
+    value=value.replace(re,m=>' '.repeat(m.length));
+  }
+  return value;
+}
+// Preserve only verified adapter objects through the generator's text-only
+// copy, without exposing the proof marker/raw URL list to growth models.
+export function inheritRecentPublicProof(source,target){
+  const proof=contextPublicProofs.get(source);
+  if(proof&&target&&typeof target==='object')contextPublicProofs.set(target,proof);
+  return target;
+}
+export function recentContextForPublicAddress(item,href){
+  const proof=contextPublicProofs.get(item),canonical=canonicalProvenUrl(href);
+  if(!canonical||!proof?.urls.includes(canonical))return item;
+  return {...item,text:proof.maskedText};
+}
+
 /** Read one session file (zstd jsonl) into header + ordered user/assistant messages. */
 export function parseSessionBuffer(buffer) {
   let raw;
   try { raw = zlib.zstdDecompressSync(buffer).toString('utf8'); } catch { return null; }
   const lines = raw.split('\n').filter(Boolean);
-  let header = null;
+  let header = null,active=null;
   const messages = [];
   for (const line of lines) {
     let obj;
     try { obj = JSON.parse(line); } catch { continue; }
     if (!obj || typeof obj !== 'object') continue;
     if (!header && obj.type === 'session') { header = obj; continue; }
+    const e=obj.data??{};
+    // Keep only transient proof for the current native turn, never a new
+    // persisted memory source. A failed/partial turn confers no exemption.
+    if(obj.type==='turn/start'){
+      active=Number.isSafeInteger(e.turn)?{turn:e.turn,owner:false,calls:new Map(),results:[],replies:[]}:null;
+      continue;
+    }
+    if(obj.type==='turn/end'){
+      if(active&&e.turn===active.turn&&e.reason?.kind==='completed'){
+        for(const reply of active.replies){
+          const urls=[...new Set(active.results.filter(r=>r.seq<reply.seq).flatMap(r=>r.urls))];
+          if(urls.length)parsedPublicProofs.set(reply.message,Object.freeze(urls.slice(0,12)));
+        }
+      }
+      active=null;continue;
+    }
+    if(active?.owner&&e.turn===active.turn&&obj.type==='tool/call'&&
+       Number.isSafeInteger(obj.seq)&&Number.isSafeInteger(e.step)&&typeof e.callId==='string'){
+      const urls=requestedReadUrls(e);
+      if(urls.length&&active.calls.size<32&&!active.calls.has(e.callId))
+        active.calls.set(e.callId,{id:e.callId,step:e.step,seq:obj.seq,urls});
+    }else if(active?.owner&&e.turn===active.turn&&obj.type==='tool/result'){
+      const call=active.calls.get(e.message?.toolCallId);
+      if(call){
+        active.calls.delete(call.id);
+        const urls=Number.isSafeInteger(obj.seq)&&obj.seq>call.seq?verifiedReadResult(e,call):[];
+        if(urls.length&&active.results.length<12)active.results.push({seq:obj.seq,urls});
+      }
+    }
     if (obj.type === 'user/message') {
       const data = obj.data || {};
       const sourceKind = data.source?.kind;
       if (sourceKind !== 'user') continue; // skip plugin notices / runtime context / memos recall
+      if(active){
+        const owner=typeof data.source.rpcId==='string'&&!!data.source.rpcId&&
+          (!data.source.principal||data.source.principal.kind==='owner');
+        // A later non-owner/unauthenticated input cannot inherit proof from
+        // an earlier owner's tool call in the same native turn.
+        if(!owner){active.calls.clear();active.results=[];active.replies=[];}
+        active.owner=owner;
+      }
       const parts = Array.isArray(data.content) ? data.content : [];
       const text = stripTagsAndSystem(parts.filter((p) => p && p.type === 'text').map((p) => p.text).join(' '));
       if (text.length < 2) continue;
@@ -69,7 +176,11 @@ export function parseSessionBuffer(buffer) {
       const parts = Array.isArray(msg.content) ? msg.content : [];
       const text = stripTagsAndSystem(parts.filter((p) => p && p.type === 'text').map((p) => p.text).join(' '));
       if (text.length < 2) continue;
-      messages.push({ role: 'assistant', text, messageId: String(msg.id ?? data.id ?? obj.seq ?? ''), at: obj.time ?? null });
+      const message={ role: 'assistant', text, messageId: String(msg.id ?? data.id ?? obj.seq ?? ''), at: obj.time ?? null };
+      messages.push(message);
+      if(active?.owner&&data.turn===active.turn&&Number.isSafeInteger(obj.seq)&&
+         msg.role==='assistant'&&msg.source?.kind==='model'&&active.replies.length<32)
+        active.replies.push({message,seq:obj.seq});
     }
   }
   if (!header) return null;
@@ -170,14 +281,22 @@ export function loadRecentChatContext({ home, instruction = '', goals = [], maxS
       const atMs = typeof msg.at==='number' ? msg.at : Date.parse(msg.at??'');
       const at=Number.isFinite(atMs)&&Math.abs(atMs)<=8.64e15?new Date(atMs).toISOString():null;
       const evidenceId = `ctx-${createHash('sha256').update(JSON.stringify([nativeSession,msg.messageId,msg.role])).digest('hex').slice(0,20)}`;
-      candidates.push({
+      const item={
         evidenceId,
         role: msg.role,
         text: cleanText,
         at,
         sessionIdShort: shortSession,
         messageIdShort: String(msg.messageId ?? '').slice(0, 8),
-      });
+      };
+      // Mask only exact native-verified addresses before truncation, so a
+      // visibly truncated public URL does not become a misleading private
+      // span. Preserve all remaining assistant text and all owner/memory text.
+      const urls=pickedSession.parsed.header.agentPreset==='dsh-go-companion'&&msg.role==='assistant'
+        ? parsedPublicProofs.get(msg):null;
+      if(urls?.length)contextPublicProofs.set(item,Object.freeze({urls,
+        maskedText:truncate(maskedVerifiedAddresses(redactSensitive(msg.text),urls))}));
+      candidates.push(item);
     }
   }
   // Keep the newest actual owner turns and contextual replies together. Sort

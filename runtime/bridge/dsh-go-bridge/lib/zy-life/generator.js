@@ -15,7 +15,7 @@ import { terms } from '../companion/search-relevance.js';
 import { publicSearch } from '../companion/public-search.js';
 import { readPublic, strictPublicHttp, htmlToText, publication } from '../companion/control-web.js';
 import {privateAddress,confirmedDate} from './feed-evidence.js';
-import { queryLeakViolation } from './chat-context.js';
+import { queryLeakViolation,inheritRecentPublicProof } from './chat-context.js';
 import {containsPrivateReference,safePublicValue,hasPublicTopicAnchor} from '../companion/public-web-policy.js';
 import { probeOwnerMemory, recallOwnerMemory, growthEvidenceCurrent } from './owner-memory.js';
 
@@ -29,14 +29,27 @@ const EXCERPT_CHARS = 1400;
 // Only a configured, positive public-search direction can permit copied
 // topical words or serve as an empty-plan fallback. Memories and goals
 // remain private data, even if a model calls them public.
+const feedTopicNormal=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+function excludedConfiguredTopics(instruction){
+  const negative=[];
+  for(const raw of String(instruction??'').split(/[。！？；;\n]/u)){
+    const m=raw.trim().match(/^(?:请)?(?:不要|禁止|不许|不再|不得|避免)(?:再|联网)?(?:持续关注|重点关注|主动关注|关注|跟踪|搜索|检索|查询|调查|探索|查看)\s*[:：]?\s*(.+)$/u);
+    const topic=m?.[1]?.trim();
+    if(topic&&topic.length>=2&&topic.length<=60&&!containsPrivateReference(topic)&&safePublicValue(topic)&&!queryLeakViolation(topic,[]))
+      negative.push(topic);
+  }
+  return negative;
+}
+const topicExcluded=(query,excluded)=>excluded.some(topic=>
+  feedTopicNormal(query).includes(feedTopicNormal(topic))||hasPublicTopicAnchor(query,topic));
 export function configuredPublicTopics(instruction) {
-  const result=[];
+  const result=[],excluded=excludedConfiguredTopics(instruction);
   for(const clause of String(instruction??'').split(/[。！？；;\n]/u)){
     const line=clause.trim();
     if(!line||containsPrivateReference(line)||!safePublicValue(line)||/禁止|不要|不许|避免|除外|不要联网|仅限|只看|不得|不关注|\b(?:never|avoid|exclude|without|do not|only)\b/i.test(line))continue;
-    const match=line.match(/^(?:请)?(?:持续关注|重点关注|主动探索|主动关注|联网搜索|搜索|检索|关注|跟踪|调查|查找|探索|研究|了解|查询|寻找|查看|follow|track|monitor|search for|research|explore)\s*[:：]?\s*(.+)$/iu);
+    const match=line.match(/^(?:(?:我(?:希望|想要|想)|希望|想要|请(?:你|帮我)?|帮我|麻烦你)\s*)?(?:持续关注|重点关注|主动探索|主动关注|联网搜索|搜索|检索|关注|跟踪|调查|查找|探索|研究|了解|查询|寻找|查看|follow|track|monitor|search for|research|explore)\s*[:：]?\s*(.+)$/iu);
     const topic=match?.[1]?.trim();
-    if(!topic||topic.length<2||topic.length>60||/https?:|[\/\\@]/i.test(topic)||queryLeakViolation(topic,[]))continue;
+    if(!topic||topic.length<2||topic.length>60||/https?:|[\/\\@]/i.test(topic)||queryLeakViolation(topic,[])||topicExcluded(topic,excluded))continue;
     result.push(topic);if(result.length>=3)break;
   }
   return result;
@@ -45,8 +58,22 @@ export function scopedFeedQueryViolation(query,privateContext,instruction,topics
   const violation=queryLeakViolation(query,privateContext);
   if(violation)return violation;
   if(!safePublicValue(query)||containsPrivateReference(query))return 'private';
+  if(topicExcluded(query,excludedConfiguredTopics(instruction)))return 'excluded-public-topic';
   const instructionViolation=queryLeakViolation(query,[{text:instruction}]);
-  if(instructionViolation==='verbatim-recent-chat'&&topics.some(t=>hasPublicTopicAnchor(query,t)))return null;
+  if(instructionViolation==='verbatim-recent-chat'){
+    const anchors=topics.filter(t=>hasPublicTopicAnchor(query,t)).map(feedTopicNormal);
+    // The exception concerns only the actual configured positive topic.
+    // An anchored query must not copy OTHER instruction clauses verbatim.
+    if(anchors.length){
+      const q=feedTopicNormal(query),src=feedTopicNormal(instruction);
+      let disallowed=false;
+      for(let i=0;i+10<=src.length;i++){
+        const span=src.slice(i,i+10);
+        if(q.includes(span)&&!anchors.some(t=>t.includes(span))){disallowed=true;break;}
+      }
+      if(!disallowed)return null;
+    }
+  }
   return instructionViolation;
 }
 function researchSummary(trace,candidates,sourceOps,exclusive){
@@ -410,7 +437,7 @@ export function createZyLifeGenerator({ webCtx, growthMemory, memosUrl, official
     const controller = new AbortController();
     const overall = setTimeout(() => controller.abort(new Error('zy-life generator timeout')), MODEL_TIMEOUT_MS);
     const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
-    const safeContext = Array.isArray(recentContext) ? recentContext.slice(0, 6).map((it) => ({ evidenceId: String(it.evidenceId ?? ''), role: it.role === 'assistant' ? 'assistant' : 'user', text: compact(it.text ?? '', 180), at: it.at ?? null })).filter((it) => it.evidenceId) : [];
+    const safeContext = Array.isArray(recentContext) ? recentContext.slice(0, 6).map((it) => inheritRecentPublicProof(it,{ evidenceId: String(it.evidenceId ?? ''), role: it.role === 'assistant' ? 'assistant' : 'user', text: compact(it.text ?? '', 180), at: it.at ?? null })).filter((it) => it.evidenceId) : [];
     const evidenceIdSet = new Set(safeContext.map((it) => it.evidenceId));
     const abortError = (stage) => { const err = new Error('aborted'); err.name = 'AbortError'; err.zyUsage = modelState.snapshot({ aborted: true, stage }); return err; };
     const started = Date.now();
