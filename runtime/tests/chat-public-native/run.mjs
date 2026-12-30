@@ -87,8 +87,10 @@ function decide(body) {
  const nonce=[...JSON.stringify(messages).matchAll(/nonce=([0-9a-f-]{36})/g)].at(-1)?.[1];
  // Actual adjacent owner turns. No nonce is attached to the affirmative:
  // it must be the same simple natural message an owner actually sends.
- if(/PUBLIC_CONFIRM_(?:SEARCH|READ|VETO)/u.test(user))return {kind:'text',text:'我可以按你刚才的公开目标核实。要继续吗？'};
- if(user==='好'){
+ const ownerBlocks=messages.filter(m=>m.role==='user').flatMap(m=>typeof m.content==='string'?[m.content]:(m.content??[]).filter(x=>x.type==='text').map(x=>x.text));
+ const lastOwnerBlock=ownerBlocks.findLast(t=>/^PUBLIC_/u.test(t.trim())||t.trim()==='好');
+ if(lastOwnerBlock&&/^PUBLIC_CONFIRM_(?:SEARCH|READ|VETO)\b/u.test(lastOwnerBlock.trim()))return {kind:'text',text:'我可以按你刚才的公开目标核实。要继续吗？'};
+ if(lastOwnerBlock?.trim()==='好'){
    if(JSON.stringify(last??{}).includes('tool_result'))return {kind:'text',text:'根据真实工具结果核实完成或确认未执行。'};
    const previous=[...messages].reverse().find(m=>m.role==='user'&&/PUBLIC_CONFIRM_(?:SEARCH|READ|VETO)/u.test(textOf(m.content)));
    const scope=textOf(previous?.content);
