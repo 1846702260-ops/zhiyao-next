@@ -165,17 +165,27 @@ function nativeCall(data,callId,toolName,{before,maxSeq}={}){
 }
 /** Read-only owner UI hydration from the native canonical session log;
  * never project raw arguments, owner text, or guessed successful effects. */
-export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Date.now(),policyRevision=null}={}){
+export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Date.now(),policyRevision=null,active=null}={}){
  if(!Array.isArray(events)||typeof sessionId!=='string')return {ok:false,v:1,sessionId:null,coverage:'unknown',items:[]};
  const records=new Map(),owners=[];
  for(const e of [...events].sort((a,b)=>a.seq-b.seq)){
   if(ownerRecord(e))owners.push(e);
   if(e.type===OWNER_INTENT_EVENT&&validRecord(e.data,sessionId))records.set(e.data.intentId,{seq:e.seq,...e.data});
  }
- const recent=[...records.values()].sort((a,b)=>b.seq-a.seq).slice(0,24);
+ const recent=[...records.values()].sort((a,b)=>b.seq-a.seq);
  const latestOwner=owners.at(-1);
  const items=recent.map(r=>{
-  let phase=r.phase,code=r.code,projected=false;
+  let phase=r.phase,code=r.code,resultId=r.resultId,projected=false;
+  if(phase==='submitting'){
+   // A native Work admission may have committed before the owner-intent
+   // finalize record. Reconcile the same durable request, never resubmit.
+   const admission=events.find(e=>e.seq>r.seq&&e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.chatSessionId===sessionId&&e.data.requestId===r.requestId&&e.data.status==='accepted'&&SAFE_ID.test(e.data.taskId??''));
+   if(admission){phase='accepted';resultId=admission.data.taskId;code='native_admission_readback';projected=true;}
+   else{const call=events.find(e=>e.seq===r.callSeq&&e.type==='tool/call');
+    const ended=events.some(e=>e.seq>r.seq&&e.type==='turn/end'&&(!call||e.data?.turn===call.data?.turn));
+    if(active===false||ended||latestOwner?.seq>r.seq){phase='unknown';code='admission_unconfirmed';projected=true;}
+   }
+  }
   if(phase==='proposed'){
    if(now>r.expiresAtMs){phase='revoked';code='intent_expired';projected=true;}
    else if(Number.isSafeInteger(policyRevision)&&policyRevision!==r.ownerPolicyRevision){phase='revoked';code='owner_policy_changed';projected=true;}
@@ -185,9 +195,9 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
   return {v:1,seq:r.seq,intentId:r.intentId,phase,action:r.action,actionHash:r.actionHash,requestId:r.requestId,
     ownerMessageId:r.ownerMessageId,proposalMessageId:r.proposalMessageId,targetRefs:r.targetRefs,
     targetVersion:r.targetVersion,ownerPolicyRevision:r.ownerPolicyRevision,expiresAtMs:r.expiresAtMs,label:r.label,
-    ...(typeof code==='string'?{code}:{}),...(typeof r.resultId==='string'?{resultId:r.resultId}:{}),...(r.confirmation?{confirmation:r.confirmation}:{}),...(projected?{projected:true}:{})};
+    ...(typeof code==='string'?{code}:{}),...(typeof resultId==='string'?{resultId}:{}),...(r.confirmation?{confirmation:r.confirmation}:{}),...(projected?{projected:true}:{})};
  });
- return {ok:true,v:1,sessionId,coverage,throughSeq:events.length?Math.max(...events.map(e=>e.seq).filter(Number.isSafeInteger)):-1,items,pendingCount:items.filter(r=>r.phase==='proposed').length,pendingCountComplete:coverage==='complete'};
+ return {ok:true,v:1,sessionId,coverage,throughSeq:events.length?Math.max(...events.map(e=>e.seq).filter(Number.isSafeInteger)):-1,items:items.slice(0,24),pendingCount:items.filter(r=>r.phase==='proposed').length,pendingCountComplete:coverage==='complete'};
 }
 export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevision,callId,now=Date.now,writer=appendNativeOwnerIntentRecord}={}){
  const sessionId=origin?.sessionId;

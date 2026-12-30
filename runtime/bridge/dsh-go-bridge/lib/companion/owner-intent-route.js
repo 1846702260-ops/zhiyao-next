@@ -31,7 +31,7 @@ export async function readOwnerIntentSnapshot({ctx,mainChat,policy,signal}={}){
    events.push(...part);
   }
   if(!mainChat.isCurrent(pointer)||signal?.aborted)return unknown(id,{resetReason:'main-chat-changed'});
-  return {...projectOwnerIntents(events,id,{coverage:first===0?'complete':'bounded',policyRevision:policy?.snapshot?.()?.revision}),throughSeq:end-1,scopeId:pointer.scopeId,mainRevision:pointer.revision};
+  return {...projectOwnerIntents(events,id,{coverage:first===0?'complete':'bounded',policyRevision:policy?.snapshot?.()?.revision,active:ctx.get('agents')?.get?.(id)?.status==='running'}),throughSeq:end-1,scopeId:pointer.scopeId,mainRevision:pointer.revision};
  }catch{return unknown(null,{resetReason:'native-intents-unavailable'});}
  finally{try{await handle?.close?.();}catch{}}
 }

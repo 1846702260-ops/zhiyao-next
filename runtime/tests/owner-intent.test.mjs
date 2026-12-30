@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createOwnerIntentAuthority,OWNER_INTENT_EVENT,naturalOwnerConfirmation} from '../bridge/dsh-go-bridge/lib/companion/owner-intent.js';
+import {createOwnerIntentAuthority,OWNER_INTENT_EVENT,naturalOwnerConfirmation,projectOwnerIntents} from '../bridge/dsh-go-bridge/lib/companion/owner-intent.js';
 
 function fixture(){
  const session={id:'session-00000000-1111-2222-3333-444444444444',events:[],get seq(){return this.events.length;},async readEvents(a,b){return this.events.slice(a,b);}};
@@ -71,4 +71,17 @@ test('no direct permission from external source, mismatched native arguments, ne
  f=fixture();o=f.user('不要创建空间');a=f.authority(o,f.call(payload));assert.equal((await a.authorize('space.app-create',{...options,direct:true})).kind,'intent_revoked');
  f=fixture();o=f.user('也许看看需要删什么');a=f.authority(o,f.call(payload));assert.equal((await a.authorize('space.delete',{...options,risk:'approval',direct:false})).kind,'native_approval_required');
  assert(naturalOwnerConfirmation('就照你说的做吧'));assert(!naturalOwnerConfirmation('不要创建空间'));assert(!naturalOwnerConfirmation('好，今天天气怎么样？'));
+});
+
+test('a crashed submitting row is unknown unless its precise durable native Work admission proves acceptance',async()=>{
+ const f=fixture(),o=f.user('制作一份合成报告');
+ const a=await f.authority(o,f.call(payload)).authorize('work.standard-work',{...options,direct:true});assert(a.ok);
+ const live=projectOwnerIntents(f.session.events,f.session.id,{coverage:'complete',active:true,now:1000});
+ assert.equal(live.items[0].phase,'submitting');
+ const cold=projectOwnerIntents(f.session.events,f.session.id,{coverage:'complete',active:false,now:1000});
+ assert.equal(cold.items[0].phase,'unknown');assert.equal(cold.items[0].projected,true);
+ f.session.events.push({seq:f.session.seq,type:'plugin:dsh-go-bridge/task-admission',data:{chatSessionId:f.session.id,requestId:a.requestId,status:'accepted',taskId:'native-task-1'}});
+ const reconciled=projectOwnerIntents(f.session.events,f.session.id,{coverage:'complete',active:false,now:1000});
+ assert.equal(reconciled.items[0].phase,'accepted');assert.equal(reconciled.items[0].resultId,'native-task-1');
+ assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,1);
 });

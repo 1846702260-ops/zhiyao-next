@@ -612,7 +612,8 @@ export function createControl(getRoutes, controlOptions = {}) {
       const authority=nativeOwner?createOwnerIntentAuthority({ctx:controlOptions.ctx,session:exec.agent.session,
         origin:{owner:origin.nativeOwnerId,rpcId:origin.nativeRpcId,messageId:origin.nativeMessageId,text:origin.text,sessionId:exec.agent.id},
         valid:()=>turns.get(exec.agent.session)===claimedOrigin&&!exec.signal?.aborted&&
-          serviceOf('agents')?.get?.(exec.agent.id)===exec.agent,
+          serviceOf('agents')?.get?.(exec.agent.id)===exec.agent&&exec.agent.status==='running'&&
+          (typeof serviceOf('agents')?.currentInitiator!=='function'||serviceOf('agents').currentInitiator()===exec.agent),
         policyRevision:()=>policy?.snapshot?.()?.revision,callId:exec.callId}):null;
       let priorIntent=null;
       if(authority&&(dispatchAction||['read','search','weather','memory-search'].includes(args.action))&&
