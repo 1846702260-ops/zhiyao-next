@@ -95,7 +95,11 @@ export function createOwnerMainChat({home,controller}){
       state=commit({...state,revision:state.revision+1,sessionId:pending.sessionId,updatedAt:now(),pending:null,lastCreateRequestId:input.requestId});return view(state,{signal});
     });
   }
-  return {get,update};
+  // Read-only durable binding predicate for in-process, owner-scoped
+  // operations. No call can make this a new pointer or choose a new Chat.
+  const isCurrent=pointer=>{try{const s=read();return !!s&&pointer?.status==='bound'&&
+    s.scopeId===pointer.scopeId&&s.revision===pointer.revision&&s.sessionId===pointer.sessionId;}catch{return false;}};
+  return {get,update,isCurrent};
 }
 
 export async function ownerMainChatRoute({req,res,url,isOwner,service,send,readBody}){
