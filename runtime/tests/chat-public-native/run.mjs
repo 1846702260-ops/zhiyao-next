@@ -149,7 +149,7 @@ function decide(body) {
 let nativeRawProviderRequests=0;
 const mock = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  if(url.pathname==='/v1/tools/search'){nativeRawProviderRequests++;res.writeHead(403).end();return;}
+  if(['/v1/tools/search','/search'].includes(url.pathname)){nativeRawProviderRequests++;res.writeHead(403).end();return;}
   if (req.method === 'GET' && url.pathname === '/models') {
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ object: 'list', data: [{ id: 'synthetic-public', object: 'model' }] }));
