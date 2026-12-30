@@ -3,40 +3,14 @@
 //   → public Bing RSS (cn.bing.com; avoids the 302 redirect of www.bing.com).
 // No account, model configuration, cookies or arbitrary destination. Rate limiting lives in
 // the host budget; SearXNG is only expected on loopback / private network, never exposed.
+import {normalizeSearchQuery,parseRawRss,parseRawSearxng} from './public-search-format.js';
+export {searchProviderOnce} from './public-search-providers.js';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Windows NT 10.0; x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
-function field(item, tag) {
-  const raw = item.match(new RegExp('<'+tag+'>([\\s\\S]*?)</'+tag+'>','i'))?.[1]??'';
-  return raw.replace(/&(amp|quot|apos|lt|gt|#39);/g,(_,k)=>({
-    amp:'&',quot:'"',apos:"'",lt:'<',gt:'>','#39':"'"
-  })[k]).trim();
-}
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) return reject(signal.reason ?? new Error('aborted'));
   const timer = setTimeout(resolve, ms);
   signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason ?? new Error('aborted')); }, { once: true });
 });
-
-function normalizeQuery(query) {
-  const collapsed = String(query).replace(/\s+/g, ' ').trim();
-  // Bing RSS degrades space-separated Chinese keywords into single-character matches;
-  // compact CJK queries retrieve far better. General query hygiene, no site specifics.
-  const compact = /[\u3400-\u9fff]/.test(collapsed) ? collapsed.replace(/\s+/g, '') : collapsed;
-  return compact.slice(0, 64);
-}
-
-function stripTags(text) {
-  return String(text ?? '').replace(/<[^>]+>/g, ' ').replace(/&(amp|quot|apos|lt|gt|#39);/g, (_, k) => ({
-    amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', '#39': "'",
-  })[k]).replace(/\s+/g, ' ').trim();
-}
-
-function looksPrivateHost(hostname) {
-  const host = String(hostname).toLowerCase().replace(/\.$/, '');
-  if (host.startsWith('[') || host.endsWith('.localhost') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
-  if (/^(127\.|10\.|192\.168\.|169\.254\.)/.test(host)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
-  return false;
-}
 
 export function searxngBaseUrl() {
   const raw = String(process.env.ZY_SEARXNG_URL ?? '').trim();
@@ -55,7 +29,7 @@ export function searxngBaseUrl() {
 export async function searxngSearch(query, signal, request = fetch, { baseUrl = searxngBaseUrl(), timeoutMs = 9000 } = {}) {
   if (!baseUrl) return null;
   const url = new URL('/search', baseUrl);
-  url.searchParams.set('q', String(query).replace(/\s+/g, ' ').trim().slice(0, 120));
+  url.searchParams.set('q', normalizeSearchQuery(query).slice(0,120));
   url.searchParams.set('format', 'json');
   url.searchParams.set('language', 'zh-CN');
   const timeout = AbortSignal.timeout(Math.max(1_000, timeoutMs));
@@ -67,24 +41,8 @@ export async function searxngSearch(query, signal, request = fetch, { baseUrl = 
     });
     if (!response.ok) return null;
     const data = await response.json();
-    const sources = [];
-    for (const item of Array.isArray(data?.results) ? data.results : []) {
-      let link;
-      try { link = new URL(String(item?.url ?? '')); } catch { continue; }
-      if ((link.protocol !== 'http:' && link.protocol !== 'https:') || link.username || link.password) continue;
-      if (looksPrivateHost(link.hostname)) continue;
-      if (link.href.length > 400) continue;
-      const title = stripTags(item?.title ?? item?.pretty_url ?? '');
-      if (!title) continue;
-      sources.push({
-        url: link.href,
-        title,
-        summary: stripTags(item?.content ?? item?.snippet ?? ''),
-        engines: Array.isArray(item?.engines) ? item.engines.slice(0, 3) : undefined,
-        publishedDate: typeof item?.publishedDate === 'string' ? item.publishedDate : undefined,
-      });
-      if (sources.length >= 6) break;
-    }
+    const sources=parseRawSearxng(data)?.slice(0,6);
+    if(!sources)return null;
     return {
       sources,
       provider: 'searxng',
@@ -99,7 +57,7 @@ export async function searxngSearch(query, signal, request = fetch, { baseUrl = 
 async function fetchOnce(query, signal, request) {
   const url=new URL('https://cn.bing.com/search');
   url.searchParams.set('format','rss');
-  url.searchParams.set('q',normalizeQuery(query));
+  url.searchParams.set('q',normalizeSearchQuery(query).slice(0,64));
   // Bing geolocates this host to Japan and returns unrelated Japanese pages
   // for Chinese queries; pin the app's Chinese market.
   url.searchParams.set('mkt','zh-CN');
@@ -120,17 +78,7 @@ async function fetchOnce(query, signal, request) {
 }
 
 export function parseFeed(xml) {
-  const sources=[];
-  for (const [item] of xml.matchAll(/<item>[\s\S]*?<\/item>/gi)) {
-    const link=URL.parse(field(item,'link'));
-    if (!link || (link.protocol!=='https:' && link.protocol!=='http:') || link.username || link.password || link.href.length>400) continue;
-    if (looksPrivateHost(link.hostname)) continue;
-    const pubDate=field(item,'pubDate');
-    sources.push({url:link.href,title:field(item,'title'),summary:field(item,'description'),
-      ...(pubDate ? {feedDate:pubDate.slice(0,64)} : {})});
-    if (sources.length===6) break;
-  }
-  return {sources, provider: 'bing-rss'};
+  return {sources:parseRawRss(xml).slice(0,6),provider:'bing-rss'};
 }
 
 export async function publicSearch(query,signal,request=fetch,{retryDelayMs=1500, provider, searxngUrl, searxngTimeoutMs, admit}={}) {
