@@ -41,6 +41,7 @@ import '../../state/attachments.dart';
 import '../../state/artifacts.dart';
 import '../chat/widgets/artifact_card.dart';
 import 'muse_deliverables.dart';
+import 'muse_prepared_card.dart';
 import 'muse_admission.dart';
 import '../chat/widgets/attachments.dart';
 import '../speech/voice_call_page.dart';
@@ -441,6 +442,35 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   Timer? _controlPoll;
   final _controlSeen = <String>{};
   final _controlTasks = <String, MuseTask>{};
+  // Preparation authorization can change without a task stateSeq. Never
+  // merge this fresh HTTP projection into durable receipt/history caches.
+  List<MuseTask> _preparedTasks = const [];
+  HostConnection? _preparedConnection;
+  Object? _preparedGeneration;
+  DateTime? _nextPreparedPoll;
+  bool _preparedObserved = false;
+  Object? _preparedProjectionKey;
+  Map<String,List<MuseTask>> _preparedProjection=const {};
+
+  Map<String,List<MuseTask>> _preparedGroupsFor(ChatState? chat,List<String> ids,
+      Iterable<SessionLogEvent> events,HostConnection? connection) {
+    final id=_chatSessionId;
+    if(!_control || chat==null || id==null || _mainUnavailable || _previewMain ||
+        connection==null || !identical(connection,_preparedConnection) ||
+        !identical(connection.client.mux.generation,_preparedGeneration) ||
+        _preparedTasks.isEmpty) {
+      _preparedProjectionKey=null;
+      _preparedProjection=const {};
+      return _preparedProjection;
+    }
+    final v=events is SessionLogView ? (events.epoch,events.newestSeq) : null;
+    final key=(id,events,v,ids.length,ids.firstOrNull,ids.lastOrNull,
+        _preparedTasks.map((t)=>(t.taskId,t.requestId,t.workSessionId,t.preparation!.identity)).join('|'));
+    if(v!=null && key==_preparedProjectionKey)return _preparedProjection;
+    _preparedProjectionKey=key;
+    return _preparedProjection=musePreparedGroups(chatId:id,items:chat.items,
+      tasks:_preparedTasks,visible:ids.toSet(),events:events);
+  }
   String? _workflowCoverage;
   Set<String> _latestWorkflowIds=const {};
   final _ownerIntentIndex = MuseOwnerIntentIndex();
@@ -1060,6 +1090,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final connection = ref.read(activeConnectionProvider).asData?.value;
     if (connection == null) return;
     _restoreAttempts = 0;
+    _nextPreparedPoll=null;
     _controlCatchUpUntil = DateTime.now().add(const Duration(seconds: 20));
     unawaited(_resolveMain(connection, refresh: true).then((_) => _restorePendingChat(connection)));
     unawaited(_refreshTasks(connection));
@@ -1067,6 +1098,13 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   void _clearControlPresentation() {
     _controlTasks.clear();
+    _preparedTasks=const [];
+    _preparedConnection=null;
+    _preparedGeneration=null;
+    _nextPreparedPoll=null;
+    _preparedObserved=false;
+    _preparedProjectionKey=null;
+    _preparedProjection=const {};
     _workflowCoverage=null;
     _latestWorkflowIds=const {};
     _controlPresentationRevision++;
@@ -1166,7 +1204,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     // bounded discovery window for its live browser entry.
     final discovering = _controlDiscoveryUntil != null && now.isBefore(_controlDiscoveryUntil!);
     final catchingUp = _controlCatchUpUntil != null && now.isBefore(_controlCatchUpUntil!);
-    if (running || activeTask || discovering || catchingUp) {
+    final preparedDue=_preparedObserved &&
+      (_nextPreparedPoll==null || !now.isBefore(_nextPreparedPoll!));
+    if (running || activeTask || discovering || catchingUp || preparedDue) {
       unawaited(_refreshControlTasks(connection));
     }
   }
@@ -1198,6 +1238,19 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         return;
       }
       final tasks=snapshot.tasks;
+      final prepared=tasks.where((t)=>t.chatSessionId==chatId &&
+          t.chatScope=='zy-life' && const {'verified','unverified','revoked'}.contains(t.preparationDeliveryState)).toList();
+      final nextPrepared=prepared.where((t)=>t.preparation!=null).toList();
+      String preparedKey(List<MuseTask> value)=>value.map((t)=>
+          (t.taskId,t.requestId,t.workSessionId,t.preparation!.identity)).join('|');
+      final changedPrepared=!identical(_preparedConnection,connection) ||
+        !identical(_preparedGeneration,generation) ||
+        preparedKey(nextPrepared)!=preparedKey(_preparedTasks);
+      _preparedTasks=nextPrepared;
+      _preparedObserved=_preparedObserved || prepared.isNotEmpty;
+      _preparedConnection=connection;
+      _preparedGeneration=generation;
+      _nextPreparedPoll=DateTime.now().add(const Duration(seconds:20));
       final latestWorkflowIds=tasks.where((t)=>t.isNativeWorkflow).map((t)=>t.taskId).toSet();
       // A host can report unknown coverage before ever running a workflow.
       // Do not add a permanent Chat banner without an observed workflow.
@@ -1211,13 +1264,14 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       final updates = <String, MuseTask>{};
       final marks = <MuseTask>[];
       for (final task in tasks) {
-        if (task.chatSessionId != chatId) continue;
+        if (task.chatSessionId != chatId ||
+            task.chatScope=='zy-life' && const {'verified','unverified','revoked'}.contains(task.preparationDeliveryState)) continue;
         final link = 'T${task.taskId}';
         updates[link] = task;
         final key = '${widget.hostKey}|$chatId|${task.taskId}';
         if (_controlSeen.add(key)) marks.add(task);
       }
-      var presentationChanged = changedWorkflow;
+      var presentationChanged = changedWorkflow || changedPrepared;
       for (final entry in updates.entries) {
         if (_mergeControlTask(entry.key, entry.value)) presentationChanged = true;
       }
@@ -1229,11 +1283,17 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       // Legacy Work cache remains available. A failed native index read is
       // no proof the last child is still running or that there are none.
       if (mounted && current(connection) && _chatSessionId==chatId &&
-          identical(generation,connection.client.mux.generation) && _workflowCoverage!=null &&
-          (_workflowCoverage!='unknown' || _latestWorkflowIds.isNotEmpty)) {
-        setState((){
-          _workflowCoverage='unknown';
-          _latestWorkflowIds=const {};
+          identical(generation,connection.client.mux.generation)) {
+        final changedPrepared=_preparedTasks.isNotEmpty;
+        final changedWorkflow=_workflowCoverage!=null &&
+            (_workflowCoverage!='unknown' || _latestWorkflowIds.isNotEmpty);
+        _nextPreparedPoll=DateTime.now().add(const Duration(seconds:20));
+        if(changedPrepared || changedWorkflow)setState((){
+          _preparedTasks=const [];
+          if(changedWorkflow){
+            _workflowCoverage='unknown';
+            _latestWorkflowIds=const {};
+          }
         });
       }
     } finally {
@@ -1365,6 +1425,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         if (media != null && (item.images.isNotEmpty || item.files.isNotEmpty)) {
           media[out.length] = SentAttachments.echoed(
             sessionId: _chatSessionId!,
+            messageScope: (item.messageId ?? item.requestId ?? item.seq).toString(),
             images: item.images,
             files: item.files,
           );
@@ -2565,6 +2626,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final outputs = surfaceReplies(_chatSessionId, _controlTasks.values, chatState?.items ?? const []);
     _refreshNativeDeliveryProjection(chatState, ids, display, events);
     final deliveryGroups = _nativeDeliveryProjection;
+    final preparedConnection=ref.watch(activeConnectionProvider).asData?.value;
+    final preparedGroups=_preparedGroupsFor(chatState,ids,events,preparedConnection);
     final admissions = _nativeAdmissionProjection;
     final visibleMessageKeys = {
       for (var index = 0; index < display.length; index++)
@@ -3021,6 +3084,10 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                   for (final delivery in deliveryGroups[ids[i-1]] ?? const <MuseDeliveryGroup>[])
                                     ArtifactCard(key: ValueKey((widget.hostKey,delivery.session,delivery.task,delivery.group.endSeq)),
                                       sessionId: delivery.session, group: delivery.group, scoped: true),
+                                if (i > 0 && i <= ids.length)
+                                  for (final prepared in preparedGroups[ids[i-1]] ?? const <MuseTask>[])
+                                    MusePreparedCard(key:ValueKey((widget.hostKey,prepared.taskId,prepared.preparation!.identity)),
+                                      task:prepared),
                                 if (i > 0 && timeGroups.contains(i - 1) && times[i - 1] != null)
                                   MuseTimeDivider(key: ValueKey(('muse-time', chatState == null ? i : ids[i - 1])), time: times[i - 1]!),
                               ],

@@ -203,7 +203,7 @@ class _ReplayListState extends ConsumerState<ReplayList> {
         text: withoutAppNotes(item.text),
         attachments: item.images.isEmpty && item.files.isEmpty
             ? null
-            : SentAttachments.echoed(sessionId: replaySessionId, images: item.images, files: item.files),
+            : SentAttachments.echoed(sessionId: replaySessionId, messageScope: (item.messageId ?? item.requestId ?? item.seq).toString(), images: item.images, files: item.files),
       ),
       PendingRow() => const SizedBox.shrink(),
       AssistantRow(:final item, :final showActions, :final footnote) => DshUiScope(

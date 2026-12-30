@@ -282,6 +282,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     if (images.isEmpty && files.isEmpty) return null;
     final session = ref.read(agentChatProvider).session?.key ?? '';
     return SentAttachments.held(
+      messageScope: key,
       files: [for (final path in files) FileAttachment(name: path.split(RegExp(r'[\\/]')).last)],
       <HeldPicture>[
         for (final image in images)

@@ -209,7 +209,8 @@ class Artifact {
   /// Chat previews keep the first successful read of this turn; workspace
   /// previews continue following the live file.
   final bool snapshotImage;
-  /// Optional native presentation proof. Used only by verified Chat deliveries.
+  /// Expected bytes/digest from an authenticated delivery proof. Used by
+  /// verified Chat deliveries and separately verified preparation files.
   final String? presentedSha256;
   final int? presentedBytes;
 

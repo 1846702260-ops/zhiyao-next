@@ -45,6 +45,98 @@ class MuseDeliveredFile {
   Object get identity => (path,turn,endSeq,seq,index,bytes,sha);
 }
 
+/// A preparation is a separately verified Work artifact, not a native
+/// present declaration. The projection is fresh owner authority, never cached
+/// history. Only the current manifest can authorize a file to be shown/opened.
+class MusePreparedFile {
+  const MusePreparedFile(this.path, this.bytes, this.sha);
+  final String path;
+  final int bytes;
+  final String sha;
+  Object get identity => (path, bytes, sha);
+
+  Artifact artifact(int turn) => Artifact(
+    path: path, origin: ArtifactOrigin.written, turn: turn,
+    bytes: bytes, presentedBytes: bytes, presentedSha256: sha,
+  );
+}
+
+class MusePreparationProof {
+  const MusePreparationProof(this.reportMessageId, this.reportSeq, this.files);
+  final String reportMessageId;
+  final int reportSeq;
+  final List<MusePreparedFile> files;
+  Object get identity => (reportMessageId, reportSeq, files.map((f)=>f.identity).join('|'));
+
+  static MusePreparationProof? parse(Map<String,dynamic> body, String? workSessionId,
+      String? workLink, MuseTaskStatus status) {
+    final raw = body['preparedDeliverables'];
+    final id = body['reportMessageId'], seq = body['reportSeq'];
+    if (body['chat'] is! Map || body['chat']['scope'] != 'zy-life' ||
+        body['preparationDeliveryState'] != 'verified' ||
+        body['reportState'] != 'model-delivered' || status != MuseTaskStatus.completed ||
+        workSessionId == null || workSessionId.isEmpty ||
+        (body['workSessionId'] != null && body['workSessionId'] != workSessionId) ||
+        workLink != 'dsh-work://session/$workSessionId' ||
+        id is! String || id.isEmpty || id.length > 200 ||
+        seq is! int || seq < 0 || raw is! List || raw.isEmpty || raw.length > 64) return null;
+    final files = <MusePreparedFile>[], seen = <String>{};
+    for (final r in raw) {
+      if (r is! Map || r['source'] != 'preparation-verified') return null;
+      final path = r['path'], bytes = r['bytes'], sha = r['sha256'];
+      if (path is! String || path.isEmpty || path.length > 1024 ||
+          path.contains(RegExp(r'[\\\x00-\x1F\x7F:%]')) ||
+          path.split('/').any((s) => s.isEmpty || s == '.' || s == '..') ||
+          path.toLowerCase().endsWith('.zysurface') || !seen.add(path) ||
+          bytes is! int || bytes < 0 || bytes > 262144 ||
+          sha is! String || !RegExp(r'^[a-f0-9]{64}$').hasMatch(sha)) return null;
+      files.add(MusePreparedFile(path, bytes, sha));
+    }
+    return MusePreparationProof(id,seq,List.unmodifiable(files));
+  }
+}
+
+/// The report message is a verifiable native assistant id, not the last
+/// reply or a model-authored link. An unrecovered historical report remains
+/// absent until its own original row is available.
+Map<String,List<MuseTask>> musePreparedGroups({
+  required String chatId, required List<ChatItem> items,
+  required Iterable<MuseTask> tasks, required Set<String> visible,
+  required Iterable<SessionLogEvent> events,
+}) {
+  final out = <String,List<MuseTask>>{};
+  final seen = <String>{};
+  for (final task in tasks) {
+    final proof=task.preparation;
+    if (task.chatSessionId!=chatId || task.chatScope!='zy-life' ||
+        proof==null || !seen.add(task.taskId)) continue;
+    // Native transcript UI ids are "a<seq>", not the raw Message.id.
+    // Correlate both independently through the real durable assistant event.
+    final matches=events.whereType<AssistantMessageEvent>().where((event)=>
+        event.seq==proof.reportSeq && event.message.id==proof.reportMessageId &&
+        !event.interrupted && event.message.text.trim().isNotEmpty).toList();
+    if(matches.length!=1) continue;
+    final matched=items.whereType<AssistantChatItem>().where((item)=>
+        item.seq==proof.reportSeq && !item.streaming && !item.interrupted).toList();
+    if (matched.length!=1) continue;
+    final item=matched.single;
+    final anchor='a:${item.rowKey ?? item.id}';
+    if (visible.contains(anchor)) (out[anchor] ??= []).add(task);
+  }
+  return out;
+}
+
+bool samePreparedFile(MuseTask original, MuseTask latest, MusePreparedFile file) {
+  final before=original.preparation, after=latest.preparation;
+  return before!=null && after!=null &&
+      original.taskId==latest.taskId && original.requestId==latest.requestId &&
+      original.chatSessionId==latest.chatSessionId && original.chatScope==latest.chatScope &&
+      original.workSessionId==latest.workSessionId && original.workLink==latest.workLink &&
+      before.reportMessageId==after.reportMessageId && before.reportSeq==after.reportSeq &&
+      after.files.any((f)=>f.identity==file.identity) &&
+      before.files.any((f)=>f.identity==file.identity);
+}
+
 class MuseDeliveryGroup {
   const MuseDeliveryGroup(this.session, this.task, this.group);
   final String session, task;

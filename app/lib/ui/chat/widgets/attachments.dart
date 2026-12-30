@@ -260,23 +260,25 @@ typedef HeldPicture = ({
 /// bytes while the message is in flight, then the session's stored copies.
 class SentAttachments extends StatelessWidget {
   const SentAttachments.pending(this.drafts, {super.key})
-    : sessionId = null,
+    : messageScope = null,
+      sessionId = null,
       images = const [],
       files = const [],
       held = const [];
 
-  const SentAttachments.echoed({super.key, required String this.sessionId, required this.images, required this.files})
+  const SentAttachments.echoed({super.key, required String this.sessionId, required this.images, required this.files, this.messageScope})
     : drafts = const [],
       held = const [];
 
   /// Pictures kept elsewhere than a DSH session ([HeldPicture]).
-  const SentAttachments.held(this.held, {super.key, this.files = const []})
+  const SentAttachments.held(this.held, {super.key, this.files = const [], this.messageScope})
     : drafts = const [],
       sessionId = null,
       images = const [];
 
   final List<DraftAttachment> drafts;
   final String? sessionId;
+  final String? messageScope;
   final List<ImageAttachment> images;
   final List<FileAttachment> files;
   final List<HeldPicture> held;
@@ -290,15 +292,30 @@ class SentAttachments extends StatelessWidget {
     final gallery = _draftGallery(draftImages);
     // One image shows large at its own aspect; several become a grid of squares.
     final single = draftImages.length + images.length + held.length == 1;
+    // Content-addressed native attachments intentionally reuse the same SHA
+    // in different messages. Hero identity is the displayed row and index,
+    // never merely the content cache key. Keep actual image lookup unchanged.
+    final scope = '${messageScope ?? 'message'}-${identityHashCode(context)}';
     final sessionPictures = <HeldPicture>[
-      for (final image in images)
+      for (final (index, image) in images.indexed)
         (
-          tag: 'img-$sessionId-${image.attachmentId}',
+          tag: 'img-$sessionId-$scope-$index-${image.attachmentId}',
           name: image.name,
           width: image.width,
           height: image.height,
           watch: (ref) => ref.watch(sessionImageProvider((sessionId!, image))),
           read: (container) => container.read(sessionImageProvider((sessionId!, image)).future),
+        ),
+    ];
+    final scopedHeld = <HeldPicture>[
+      for (final (index, picture) in held.indexed)
+        (
+          tag: 'held-$scope-$index-${picture.tag}',
+          name: picture.name,
+          width: picture.width,
+          height: picture.height,
+          watch: picture.watch,
+          read: picture.read,
         ),
     ];
     final children = <Widget>[
@@ -310,7 +327,7 @@ class SentAttachments extends StatelessWidget {
           onTap: () => openAttachmentGallery(context, gallery, initialPage: i),
         ),
       for (var i = 0; i < sessionPictures.length; i++) _HeldImage(pictures: sessionPictures, index: i, single: single),
-      for (var i = 0; i < held.length; i++) _HeldImage(pictures: held, index: i, single: single),
+      for (var i = 0; i < scopedHeld.length; i++) _HeldImage(pictures: scopedHeld, index: i, single: single),
       for (final d in drafts)
         if (!d.isImage) FileCard(name: d.name, bytes: d.size),
       for (final f in files) FileCard(name: f.name ?? l10n.chatFile, bytes: f.bytes),

@@ -170,10 +170,14 @@ class MuseTaskReceipt {
 class MuseTask {
   final List<SurfaceProof> surfaces;
   final List<MuseDeliveredFile> deliverables;
+  final MusePreparationProof? preparation;
+  final String? preparationDeliveryState;
   final int? surfaceReplySeq, deliverableReplySeq;
   const MuseTask({
     this.surfaces = const [],
     this.deliverables = const [],
+    this.preparation,
+    this.preparationDeliveryState,
     this.surfaceReplySeq,
     this.deliverableReplySeq,
     required this.taskId,
@@ -332,6 +336,8 @@ class MuseTask {
     return MuseTask(
       surfaces: surfaces,
       deliverables: deliverables,
+      preparation: preparation,
+      preparationDeliveryState: preparationDeliveryState,
       surfaceReplySeq: surfaceReplySeq,
       deliverableReplySeq: deliverableReplySeq,
       taskId: taskId,
@@ -683,6 +689,8 @@ MuseTask decodeMuseTask(Map<String, dynamic> map) {
   return MuseTask(
     surfaces: SurfaceProof.verified(map['executionEvidence']),
     deliverables: MuseDeliveredFile.parse(map['deliverables'], nativeTurn, nativeEndSeq),
+    preparation: MusePreparationProof.parse(map,workSessionId,workLink,status),
+    preparationDeliveryState: const {'verified','unverified','revoked','none'}.contains(map['preparationDeliveryState']) ? map['preparationDeliveryState'] as String : null,
     surfaceReplySeq: map['surfaceReplySeq'] as int?,
     deliverableReplySeq: map['deliverableReplySeq'] is int ? map['deliverableReplySeq'] as int : null,
     taskId: taskId,
@@ -768,9 +776,11 @@ Future<MuseTaskSubmit> submitMuseTask(
 
 /// Read the live state of one task. Throws when the Host is offline so the
 /// caller shows "waiting for host" instead of a stale cached status.
-Future<MuseTask> readMuseTask(DshClient client, String taskId) async {
+Future<MuseTask> readMuseTask(DshClient client, String taskId, {String? chatSessionId,String? scope}) async {
   if (!_taskId.hasMatch(taskId)) throw const FormatException('bad taskId');
-  final response = await _connection(client).get('/dsh-go/v1/muse/tasks/$taskId', timeout: const Duration(seconds: 15));
+  final response = await _connection(client).get('/dsh-go/v1/muse/tasks/$taskId',
+    query:{if(chatSessionId!=null)'chatSessionId':chatSessionId,if(scope!=null)'scope':scope},
+    timeout: const Duration(seconds: 15));
   if (response.statusCode != 200) throw StateError('read failed: ${response.statusCode}');
   final data = _jsonBody(response.body) as Map<String, dynamic>;
   if (data['v'] != 1 || data['task'] is! Map) throw const FormatException('bad task body');
@@ -826,7 +836,13 @@ Future<MuseTaskSnapshot> listMuseTaskSnapshot(
   for (final item in data['tasks'] as List) {
     if (item is! Map) throw const FormatException('bad task');
     final task = decodeMuseTask(Map<String, dynamic>.from(item));
-    if (task.chatSessionId != chatSessionId || (scope != null && task.chatScope != null && task.chatScope != scope)) {
+    // Owner-authorized preparation routes back to the original main Chat
+    // while retaining its real growth scope. No other cross-scope task is
+    // admitted into the main Chat's requested index.
+    final preparation=scope==chatSessionId && task.chatScope=='zy-life' &&
+        const {'verified','unverified','revoked'}.contains(task.preparationDeliveryState) && !task.isNativeWorkflow;
+    if (task.chatSessionId != chatSessionId ||
+        (scope != null && task.chatScope != null && task.chatScope != scope && !preparation)) {
       throw const FormatException('unrelated task');
     }
     tasks.add(task);

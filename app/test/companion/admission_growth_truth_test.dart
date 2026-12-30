@@ -108,6 +108,7 @@ void main() {
       'budget<2',
       'model-not-configured',
       'invalid-json',
+      'model-output-limit',
       'already-covered',
       'suppressed-by-current-policy',
       'candidate-not-admissible',

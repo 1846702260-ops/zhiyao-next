@@ -1722,14 +1722,14 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
         items: _builtState?.items ?? const [],
         attachments: item.images.isEmpty
             ? null
-            : SentAttachments.echoed(sessionId: widget.sessionId, images: item.images, files: const []),
+            : SentAttachments.echoed(sessionId: widget.sessionId, messageScope: key, images: item.images, files: const []),
       );
     }
     final bubble = UserBubble(
       text: withoutAppNotes(item.text),
       attachments: item.images.isEmpty && item.files.isEmpty
           ? null
-          : SentAttachments.echoed(sessionId: widget.sessionId, images: item.images, files: item.files),
+          : SentAttachments.echoed(sessionId: widget.sessionId, messageScope: key, images: item.images, files: item.files),
       onEdit: widget.onEditPrompt == null ? null : () => _editPrompt(item),
       onQuote: widget.onQuote == null ? null : _quote,
       onTap: () => _toggleStamp(key),

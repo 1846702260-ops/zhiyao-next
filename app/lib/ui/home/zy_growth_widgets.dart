@@ -345,6 +345,7 @@ String? zyZeroOutputMessage(BuildContext context, String? reason, {bool unknownA
     'native-memos-not-ready' => ('原生记忆尚未就绪，本轮无法核实机会','Native memory is not ready; opportunities unverified'),
     'budget<2' => ('后台调用额度不足，具体所需见预检','Background allowance insufficient; see call preflight'),
     'model-not-configured' => ('后台模型尚未配置，本轮未生成','Background model not configured; nothing generated'),
+    'model-output-limit' => ('模型输出达到上限，本轮未生成可靠内容','Model output limit reached; no reliable item was produced'),
     'invalid-json' => ('模型返回无法解析，本轮未生成可靠内容','Model output could not be parsed; no reliable item produced'),
     'suppressed-by-current-policy' => ('本轮候选被当前主人规则抑制','Current owner rules suppressed the candidates'),
     'candidate-not-admissible' => ('候选未通过来源或内容核验','Candidates did not meet the evidence or content requirements'),

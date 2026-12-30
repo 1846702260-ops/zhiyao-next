@@ -229,6 +229,36 @@ void main() {
     });
   }
 
+  testWidgets('repeated stored image IDs across rows and within one row never collide on routes', (tester) async {
+    usePhoneView(tester);
+    final image = _stored(1);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: Column(
+            children: [
+              SentAttachments.echoed(sessionId: 'same-session', images: [image, image], files: const [], messageScope: 'msg-1'),
+              SentAttachments.echoed(sessionId: 'same-session', images: [image], files: const [], messageScope: 'msg-2'),
+            ],
+          ),
+        ),
+        overrides: [sessionImageProvider.overrideWith((ref, key) async => _png(1))],
+      ),
+    );
+    await pumpFrames(tester);
+    final tags = tester.widgetList<Hero>(find.byType(Hero)).map((hero) => hero.tag).toList();
+    expect(tags.length, 3);
+    expect(tags.toSet().length, 3);
+    await tester.tap(find.bySemanticsLabel('图片').first);
+    await pumpFrames(tester);
+    _expectPage(1, 2);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byIcon(AppIcons.close));
+    await pumpFrames(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.bySemanticsLabel('图片'), findsNWidgets(3));
+  });
+
   testWidgets('single-image compatibility keeps double-tap and zoomed drags from closing', (tester) async {
     usePhoneView(tester);
     await tester.pumpWidget(

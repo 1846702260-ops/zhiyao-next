@@ -236,7 +236,10 @@ Future<Artifact> _absolute(WidgetRef ref, String sessionId, Artifact artifact) a
     turn: artifact.turn,
     description: artifact.description,
     seq: artifact.seq,
-    bytes: stat.bytes ?? artifact.bytes,
+    bytes: artifact.presentedBytes ?? stat.bytes ?? artifact.bytes,
+    snapshotImage: artifact.snapshotImage,
+    presentedBytes: artifact.presentedBytes,
+    presentedSha256: artifact.presentedSha256,
   );
 }
 
@@ -939,6 +942,28 @@ class _TextPreviewState extends ConsumerState<_TextPreview> {
         ? _lines.clamp(previewPageLines, previewMaxLines)
         : previewPageLines;
     try {
+      // A preparation preview is capped at 256 KiB and must render the
+      // verified bytes, never fetch a second unverified text page by path.
+      if (widget.artifact.origin == ArtifactOrigin.written &&
+          widget.artifact.presentedSha256 != null &&
+          widget.artifact.presentedBytes != null) {
+        final file=await ref.read(artifactFilesProvider).materialize(
+          widget.sessionId,widget.artifact,maxBytes:262144);
+        final bytes=await file.readAsBytes();
+        if(!mounted || token!=_token)return;
+        final text=utf8.decode(bytes,allowMalformed:true);
+        setState((){
+          _text=text;
+          _lines=text.isEmpty?0:text.split('\n').length;
+          _eof=true;
+          _version=widget.artifact.presentedSha256!;
+          _bytes=bytes.length;
+          _loaded=true;
+          _more=false;
+          _error=null;
+        });
+        return;
+      }
       final page = await source.read(widget.artifact.path, offset: 1, limit: limit);
       if (!mounted || token != _token) return;
       setState(() {
@@ -956,7 +981,12 @@ class _TextPreviewState extends ConsumerState<_TextPreview> {
       // A reload that fails keeps what is on screen.
       setState(() {
         if (wasPaging) _more = false;
-        if (!_loaded) _error = error;
+        if (widget.artifact.origin == ArtifactOrigin.written &&
+            widget.artifact.presentedSha256 != null) {
+          _text='';
+          _loaded=false;
+          _error=error;
+        } else if (!_loaded) _error = error;
       });
       // 文件较大 says how large.
       if (_bytes == null && widget.artifact.bytes == null) {
