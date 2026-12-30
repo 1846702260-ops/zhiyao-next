@@ -4,6 +4,7 @@ import {lstatSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {browserTool,browserEvidence} from './control-browser.js';
 import {credential,links} from './control-scope.js';
+import {attachmentInput} from './control-attachments.js';
 import {usesPrivateEvidence,safePublicValue} from './public-web-policy.js';
 
 // Only a digest lives in the plan. Descriptions are not part of the operation.
@@ -39,9 +40,12 @@ export function inScope(row,name,args) {
   if(name===browserTool || /browser/i.test(name)) return false;
   if(name==='web_fetch') return !!plan.urls?.includes(args.url);
   if(name==='glob' && (typeof args.pattern!=='string'||/\.\.|[\\{}]|^\//.test(args.pattern))) return false;
+  if(name==='present'&&Array.isArray(args.files)&&args.files.some(f=>typeof f?.path==='string'&&relative(row.cwd,resolve(row.cwd,f.path)).split('/')[0]==='.zy-work-inputs'))return false;
   const file=name==='glob'?(args.path??'.'):(typeof args.file_path==='string'?args.file_path:null);
   if(file===null) return true;
   if(typeof file!=='string'||!file||file.includes('\0')) return false;
+  const attachmentDir=p=>typeof p==='string'&&relative(row.cwd,resolve(row.cwd,p)).split('/')[0]==='.zy-work-inputs';
+  if(attachmentDir(file)&&(name!=='read'||!attachmentInput(row,file)))return false;
   const rel=relative(row.cwd,resolve(row.cwd,file));
   if(isAbsolute(rel)||rel.startsWith('..')) return false;
   let path=row.cwd;

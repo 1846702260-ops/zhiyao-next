@@ -31,6 +31,7 @@ const nativeYield=ownerDuringWorkers&&process.env.ZY_B31_NATIVE_YIELD==='1';
 const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
 const browserBranch=process.env.ZY_B30_INDEPENDENT_BROWSER==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
+const attachmentOnly=process.env.ZY_B29_ATTACHMENT_WORK==='1';
 const effortOnly=process.env.ZY_B29_EFFORT_FIXTURE==='1';
 const customEffort=effortOnly&&process.env.ZY_B29_CUSTOM_EFFORT==='1';
 const workerGate=Promise.withResolvers();
@@ -39,6 +40,12 @@ const prefix=resolve(process.env.DSH_PREFIX??'');
 assert.equal(JSON.parse(await readFile(join(prefix,'node_modules/@deepseek-ai/dsh/package.json'))).version,'0.3.0-rc.4');
 const root=await mkdtemp(join(tmpdir(),'zy-chat-experience-native-')), home=join(root,'home'), dshHome=join(home,'.dsh'), cwd=join(root,'workspace');
 await mkdir(dshHome,{recursive:true});await mkdir(cwd,{recursive:true});
+const attachmentText='name,status,quantity\nOrchid-A,pass,57655\nOrchid-B,hold,12\n';
+const attachmentBytes=Buffer.from(attachmentText),attachmentHash=createHash('sha256').update(attachmentBytes).digest('hex');
+const attachmentName='stock-synthetic.csv',attachmentPath=join(dshHome,'attachments/v1/files',attachmentHash.slice(0,2),attachmentHash,attachmentName);
+const attachmentOwner='请整理刚上传的合成库存CSV，制作能独立打开的HTML汇总，准确显示两条记录的检验结果及数量合计。文件只留在当前测试工作区，不对外上传。可以自主安排Work来做，我还要继续聊天。';
+const attachmentNegative='请整理库存CSV并制作HTML汇总。';
+const attachmentDeliverable='stock-summary.html',attachmentHtml='<!doctype html><title>Synthetic stock</title><p>Orchid-A pass 57655</p><p>Orchid-B hold 12</p><strong>57667</strong>\n';
 const alphaFile=join(cwd,'alpha.txt'),betaFile=join(cwd,'beta.txt'),directFile=join(cwd,'direct.txt');await writeFile(alphaFile,'PERF_ALPHA_CONTENT\n');await writeFile(betaFile,'PERF_BETA_CONTENT\n');await writeFile(directFile,'PERF_DIRECT_CONTENT\n');
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAaklEQVR4nGP0mdXAQA3ARBVThrdBLPilV3soIHNDdzwg2SA0I5AFsRqH3WtYTcEvi8Ug/KbgUkOzWCPGOVhVDr50NPgNwpN28aukpdeIcRSmGuwuwm8WVlmcmRaimgq5n6BONDD40xHZAADnpiGLhbcs+AAAAABJRU5ErkJggg==','base64');
 const gif=Buffer.from('R0lGODdhGAAYAIEAAPfioEyagAAAAAAAACwAAAAAGAAYAEAISwADCBxIsKDBgwIBKFzIcCHCgQ0jKnxIsSJBiRgtatzI0SBGABY/RnwosmHIjB1Tqlyp0iTHkidhkizpECHNmjZpxkS50SXLnxsDAgA7','base64');
@@ -99,6 +106,41 @@ function decide(body){
  if((sys+'\n'+all).includes('You are performing a CONTEXT CHECKPOINT COMPACTION.'))return {kind:failureOnly?'compaction-fail':'compaction',text:'SYNTH_PRESSURE_CHECKPOINT: The owner is writing synthetic archival notes. The earlier covered notes are saved. Continue with the newest owner prompt.',id};
  if(/create a concise title|generate a (concise )?title|会话标题/iu.test(sys))return {kind:'title',text:'Synthetic performance session',id};
  const scope=all.match(/本次唯一执行目标：([^\n]+)/u)?.[1];
+ if(attachmentOnly&&!isChat&&scope===attachmentOwner){
+   const manifest=all.match(/已从本次主人原生消息核实并准备的只读附件输入（相对于当前工作区）：(\[[^\n]+?\])。/u)?.[1];
+   let input;try{input=JSON.parse(manifest)[0];}catch{return {kind:'attachment-worker-error',text:'未找到实际附件输入。',role:'attachment-worker'};}
+   const out=textOf(results.at(-1)?.content);
+   const hints=[...(sys+'\n'+all).matchAll(/证据\[编号,类型,来源\](\[[^\n]*?\])(?=\s|$|已使用)/gu)].at(-1)?.[1];
+   let refs=[];try{refs=JSON.parse(hints);}catch{}
+   if(out.includes('Presented'))return {kind:'attachment-worker-report',text:'实际附件汇总已回读，合计57667。SYNTH_ATTACHMENT_DELIVERED',role:'attachment-worker'};
+   if(out.includes('"ok":true')&&out.includes('"stop":true'))return {kind:'attachment-worker-present',calls:[{name:'present',input:{files:[{path:attachmentDeliverable,description:'合成CSV库存汇总'}]}}],role:'attachment-worker'};
+   if(out.includes('57667')&&out.includes('<path>')){
+     // Guidance is host-generated from actual native evidence. Select the
+     // matching committed source and artifact references, not guessed seqs.
+     const src=refs.find(r=>r[1]==='source'&&r[2]===input.path),art=refs.find(r=>r[1]==='artifact'&&r[2]===attachmentDeliverable);
+     if(!src||!art)return {kind:'attachment-worker-error',text:'找不到实际原生验收证据。',role:'attachment-worker'};
+     return {kind:'attachment-worker-verify',calls:[{name:'zy_verify',input:{decision:'accept',checks:[{step:1,refs:[src[0]],finding:'两条原始记录实际读取'},{step:2,refs:[art[0]],finding:'HTML文件实际写入及完整回读，合计57667'},{step:3,refs:[art[0]],finding:'内容核对一致'}]}}],role:'attachment-worker'};
+   }
+   if(out.includes('Orchid-A')&&out.includes('Orchid-B'))return {kind:'attachment-worker-write',calls:[{name:'write',input:{file_path:attachmentDeliverable,content:attachmentHtml}}],role:'attachment-worker'};
+   if(results.length)return {kind:'attachment-worker-readback',calls:[{name:'read',input:{file_path:attachmentDeliverable}}],role:'attachment-worker'};
+   return {kind:'attachment-worker-read',calls:[{name:'read',input:{file_path:input.path}}],role:'attachment-worker'};
+ }
+ if(attachmentOnly&&isChat&&(user.includes('请复核原对话中')||user.includes('以下执行资料'))&&user.includes('SYNTH_ATTACHMENT_DELIVERED'))
+   return {kind:'attachment-review',text:'实际合成库存汇总已经核验。两条记录合计57667，HTML附件可以打开。',role:'chat'};
+ if(attachmentOnly&&isChat&&(ownerUserText.includes(attachmentOwner)||ownerUserText.includes(attachmentNegative))){
+   const chosen=ownerUserText.includes(attachmentOwner)?attachmentOwner:attachmentNegative;
+   if(results.length){
+     const result=textOf(results.at(-1).content);
+     return {kind:'attachment-dispatch-report',text:result.includes('"status":"accepted"')?'库存汇总已交给独立后台Work。':'附件来源未核实，未交办任务。',role:'chat'};
+   }
+   return {kind:'attachment-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',browserPresentation:'available',criteria:'工作区内实际存在可独立打开的单文件 HTML；完整展示 CSV 中两条记录的检验结果、数量与准确合计；未外传任何数据；给出文件绝对路径与读回核验证据。',delivery:'direct',foreground:'yield',
+     objective:'读取附件 CSV（源路径：'+attachmentPath+'），在当前测试工作区 '+cwd+' 生成一个可独立打开的 HTML 汇总页，准确呈现两条记录的检验结果、数量与合计；只写本地工作区，不上传外部。完成后给出文件绝对路径与读回校验结果。',
+     ownerObjective:chosen,purpose:'把主人刚上传的合成库存 CSV 整理为本地独立 HTML 汇总附件',
+     steps:[{goal:'读取附件 CSV 原文，核对每条记录的检验结果与数量并计算合计',expect:'完整读出两条记录及其字段，合计与逐项数值一致，保留原始依据',proof:'source'},
+      {goal:'在当前测试工作区生成独立单文件 HTML 汇总',expect:'工作区内实际写入 HTML 文件，含两条记录、各自检验结果、数量与正确合计',proof:'artifact'},
+      {goal:'读回生成的 HTML 文件内容核验记录、数量与合计无误后交付文件路径',expect:'读回最终版本，内容与 CSV 核对一致，并给出文件路径',proof:'artifact'}]}}],role:'chat'};
+ }
+
  if(fileOnly&&!isChat&&scope===objectiveFiles){
    if(results.some(r=>textOf(r.content).includes('Presented')))return {kind:'file-worker-result',text:'已实际复制并呈现四个合成成果文件。SYNTH_WORK_DELIVERABLE_OK',role:'file-worker'};
    if(results.length)return {kind:'file-worker-present',calls:[{name:'present',input:{files:workNames.map(path=>({path,description:'合成隔离成果'}))}}],role:'file-worker'};
@@ -320,7 +362,49 @@ async function simple(obs,id,phase,kind){
 }
 try{
  const bootStart=clock();await boot();evidence.hostReadyMs=ms(clock()-bootStart);evidence.fixedSyntheticFirstChunkMs=firstDelay;evidence.fixedSyntheticChunkGapMs=chunkDelay;
- if(browserBranch){
+ if(attachmentOnly){
+   const chat=await openFollow(await create('dsh-go-companion')),base=new URL(hostUrl).origin;
+   const upload=new URL(base+'/api/session/uploadFileBinary');upload.searchParams.set('sessionId',chat.sessionId);upload.searchParams.set('name',attachmentName);
+   const r=await fetch(upload,{method:'POST',headers:{cookie,origin:base,'content-type':'application/octet-stream'},body:attachmentBytes,redirect:'manual'});
+   const receipt=await r.json();
+   check('actual native owner binary upload returns file receipt and exact stored SHA',r.status===200&&receipt.ok&&!!receipt.value?.receiptId&&createHash('sha256').update(await readFile(attachmentPath)).digest('hex')===attachmentHash);
+   const t=clock(),requestId=randomUUID(),submitted=await rpc('session/prompt',{request:{sessionId:chat.sessionId,requestId,mode:'queue',content:[{type:'text',text:attachmentOwner},{type:'file',receiptId:receipt.value.receiptId}]}});
+   check('actual native Chat received owner prompt and upload receipt',submitted.accepted===true);
+   await waitFor(()=>actualEnd(chat,t),'actual attachment foreground end',60000);
+   const chatEvents=await events(chat.sessionId);
+   const input=chatEvents.find(e=>e.type==='user/message'&&e.data.source?.rpcId===requestId);
+   check('native owner file event exists with exact hash, filename and size',input?.data.content.some(c=>c.type==='file'&&c.attachment?.attachmentId==='sha256:'+attachmentHash&&c.attachment.name===attachmentName&&c.attachment.bytes===attachmentBytes.length));
+   const row=await waitFor(async()=>{const x=(await readIndex()).find(x=>x.chat.sessionId===chat.sessionId);return x?.phase==='submitted'||x?.phase==='submit_failed'?x:null;},'real attachment Work admission',30000);
+   check('actual Work separately admitted with one native source and confirmed task',row.phase==='submitted'&&row.originChatMessageId===input.data.id&&row.plan?.ownerAttachments?.refs?.[0]?.attachmentId==='sha256:'+attachmentHash,{phase:row.phase,reason:row.lastErrorCode,step:row.plan?.steps?.length});
+   const snapshotRel=join('.zy-work-inputs',createHash('sha256').update(String(row.taskId)).digest('hex').slice(0,32),'1',attachmentName);
+   const mountedHash=createHash('sha256').update(await readFile(join(cwd,snapshotRel))).digest('hex');
+   const delivered=await waitFor(async()=>{const x=(await readIndex()).find(x=>x.taskId===row.taskId);return x?.review==='delivered'&&Number.isSafeInteger(x.deliveryManifestSeq)?x:null;},'actual attachment Work report delivered',90000);
+   const workerEvents=await events(row.work.sessionId),chatAfter=await events(chat.sessionId);
+   const snapshot=workerEvents.filter(e=>e.type==='tool/call'&&e.data.name==='read').map(e=>JSON.parse(e.data.arguments).file_path).find(x=>x.includes('.zy-work-inputs'));
+   check('independent native Work reads exact scoped immutable input and SHA bytes',snapshot===snapshotRel&&mountedHash===attachmentHash&&JSON.stringify(workerEvents).includes('57655'));
+   check('actual native Work verified three planned steps and generated/presented real output',delivered.plan?.stopReason==='verified'&&workerEvents.some(e=>e.type==='deliverables/presented'&&e.data.files.some(f=>f.path.endsWith(attachmentDeliverable)))&&await readFile(join(cwd,attachmentDeliverable),'utf8')===attachmentHtml,{stop:delivered.plan?.stopReason,review:delivered.review});
+   check('natural result plus exact original Chat durable delivery',delivered.reviewMode==='model'&&chatAfter.some(e=>e.type==='assistant/message'&&e.data.message.id===delivered.deliveredMessageId)&&chatAfter.some(e=>e.type==='plugin:dsh-go-bridge/task-receipt'&&e.data.taskId===row.taskId));
+   await waitFor(async()=>{const x=(await readIndex()).find(x=>x.taskId===row.taskId);return x?.attachmentInputsRetired===true;},'cleanup after durable original Chat receipt',30000);
+   const retired=await readFile(join(cwd,snapshotRel)).then(()=>false,e=>e.code==='ENOENT');
+   check('only task-local snapshot retired after durable delivery, native upload remains intact',retired&&createHash('sha256').update(await readFile(attachmentPath)).digest('hex')===attachmentHash);
+   const negative=await sendPrompt(chat,attachmentNegative);await waitFor(()=>actualEnd(chat,negative.t),'old native attachment rejected',60000);
+   check('old attachment path without file in current owner turn never starts new Work',(await readIndex()).filter(x=>x.chat.sessionId===chat.sessionId).length===1&&JSON.stringify(await events(chat.sessionId)).includes('attachment_scope_unverified'));
+   const other=await openFollow(await create('dsh-go-companion'));
+   const anotherUpload=await fetch(upload,{method:'POST',headers:{cookie,origin:base,'content-type':'application/octet-stream'},body:attachmentBytes});
+   const foreignReceipt=(await anotherUpload.json()).value?.receiptId;assert.ok(foreignReceipt);
+   const rejected=async content=>{
+     const resp=await fetch(base+'/api/session/prompt',{method:'POST',headers:{cookie,origin:base,'content-type':'application/json'},
+       body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'session/prompt',payload:{args:{request:{sessionId:other.sessionId,requestId:randomUUID(),mode:'queue',content}}}})});
+     const body=await resp.json();return resp.status!==200||body.result?.ok!==true||body.result?.value?.accepted===false;
+   };
+   check('native prompt refuses exact receipt staged for other session',await rejected([{type:'text',text:attachmentOwner},{type:'file',receiptId:foreignReceipt}]));
+   check('native prompt refuses fabricated raw attachment hash reference without upload receipt',await rejected([{type:'text',text:attachmentOwner},{type:'file',attachment:{attachmentId:'sha256:'+attachmentHash,name:attachmentName,bytes:attachmentBytes.length}}]));
+   const cross=await sendPrompt(other,attachmentNegative);await waitFor(()=>actualEnd(other,cross.t),'foreign session attachment rejected',60000);
+   check('same exact store path in another Chat without owner attachment cannot dispatch',(await readIndex()).filter(x=>x.chat.sessionId===other.sessionId).length===0&&JSON.stringify(await events(other.sessionId)).includes('attachment_scope_unverified'));
+   const before=requests.length;chat.ws.terminate();other.ws.terminate();await stop();await boot();
+   const restored=(await readIndex()).find(x=>x.taskId===row.taskId);
+   check('restart retains exactly one admitted Work and same verified file delivery without replay',restored?.review==='delivered'&&restored.plan.ownerAttachments.refs[0].attachmentId==='sha256:'+attachmentHash&&requests.length===before);
+ }else if(browserBranch){
    const obs=await openFollow(await create('dsh-go-companion'));
    const q=await sendPrompt(obs,'PERF_PAIR_BROWSER_INDEPENDENT 这次用当前合成页面 '+browserOrigin+'。请把两件独立的事情交给后台Work：用受控浏览器查看这个活动目录并让我看真实画面；另外整理 alpha 报告。我还想继续聊天，先确认受理。');
    await waitFor(()=>obs.frames.find(f=>f.event.type==='tool/call'&&f.event.data?.name==='zy_read'),'actual browser/local dispatch');

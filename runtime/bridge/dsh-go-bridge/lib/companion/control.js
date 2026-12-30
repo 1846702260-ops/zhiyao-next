@@ -1,5 +1,6 @@
 import {validatePlan} from './control-plan.js';
 import {repairWorkBrief} from './control-brief.js';
+import {claimedAttachments,prepareAttachmentBrief} from './control-attachments.js';
 import {authorize,record,purpose,repairPublicSearch,privateOwnerEvidence,credential,links,isOwnerContinuation,resolveOwnerTargets,extractConstraints,isRevocationText,OWNER_CONTEXT_TTL_MS} from './control-scope.js';
 import {applications,workIntent,groundingText} from './control-work.js';
 import {recall} from './control-memory.js';
@@ -473,6 +474,7 @@ export function createControl(getRoutes, controlOptions = {}) {
       const cachedPrivacy=privateEvidenceBySession.get(agent.session);
       const scopedOrigin={
         historyEndSeq:agent.session.seq,        turn, text, hot, local, clarifying, discussion, owner: valid, city: valid ? resolveCity(text, null, prior?.city) : undefined, id,
+        attachmentClaims:valid&&!discussion?claimedAttachments(message):[],
         nativeMessageId,nativeRpcId:valid?s.rpcId:null,nativeOwnerId:valid?(s.principal?.id??'owner'):null,
         calls: 0, ledger: [], urls: new Set(),
         continuation, targetUrls, ownerCorpus, authText, continuationContextText, intent,
@@ -822,6 +824,15 @@ export function createControl(getRoutes, controlOptions = {}) {
             typeof sourceObjective==='string'&&sourceObjective.length<=500)args.objective=sourceObjective;
         if(args.criteria===undefined||typeof args.criteria==='string'&&!args.criteria.trim())
           args.criteria='按主人目标提供可核验的结果或来源；未执行、失败、未核实的部分须明确说明。';
+        // 'available' is a presentation preference, not a browser request.
+        // A harmless unused default must not block a genuine file Work.
+        if(args.browserPresentation==='available'&&!args.steps?.some?.(s=>s?.proof==='browser')){
+          delete args.browserPresentation;delete args.browserPresentationQuote;
+        }
+        const attachment=prepareAttachmentBrief(args,origin,serviceOf('attachments'),exec.agent.session?.header?.cwd);
+        if(attachment.error)return JSON.stringify({ok:false,kind:'invalid_brief',field:'objective',reason:attachment.error,canRepair:false,
+          message:'附件未能由本轮原生主人文件引用核实，未提交。请在本轮附上实际文件；不能从旧附件、任意路径或模型生成的标识推断授权。'});
+        args=attachment.args;
         const repaired=repairWorkBrief(args,origin,routes.browser);
         if(repaired.error)return JSON.stringify({ok:false,kind:'browser_unavailable',message:repaired.error});
         args=repaired.args;
@@ -862,6 +873,10 @@ export function createControl(getRoutes, controlOptions = {}) {
             ? {...origin, targetUrls:[...(Array.isArray(origin.targetUrls)?origin.targetUrls:[]),selected]}
             : separateNonBrowser?{...origin,targetUrls:[]}:origin;
           const {plan,error}=validatePlan(args,planOrigin,budget,routes.browser);
+          // Native source evidence must be recorded in a scoped plan, rather
+          // than inventing a path or widening a standard task's file access.
+          if(attachment.scope&&!plan&&!error)return JSON.stringify({ok:false,kind:'invalid_plan',message:'附件任务需要提供 source/artifact 等实际验收步骤。'});
+          if(attachment.scope&&plan)plan.ownerAttachments=attachment.scope;
           if(error) return JSON.stringify({ok:false,kind:'invalid_plan',message:error});
           if(usingBrowser && plan && !routes.browser?.supports(plan.urls)){
             const reason=!routes.browser?'当前宿主未配置受控浏览器服务':
@@ -873,6 +888,7 @@ export function createControl(getRoutes, controlOptions = {}) {
           const executionPayload={
             ownerObjective:sourceObjective,ownerScopeKey:ownerDelegationScope(origin,args),operation:args.operation??null,target:args.target??'current',objective:args.objective,
             context:args.context??null,criteria:args.criteria,steps:plan?.steps??null,
+            ...(attachment.scope?{ownerAttachments:attachment.scope}:{}),
             ...(usingBrowser ? {
               url:selected??(typeof args.url==='string'?args.url:null),
               planUrls:plan?.urls??null,browserRevision:plan?.browserRevision??null,
