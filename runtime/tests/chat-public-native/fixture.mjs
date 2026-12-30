@@ -14,7 +14,7 @@ export function apply(ctx,config){
     log('read',url);
     if(!['https://example.com/orbit','https://example.org/orbit','https://peps.python.org/pep-0779/'].includes(url))throw Error('unexpected fixture url');
     await new Promise(r=>setTimeout(r,80));
-    return {url,statusCode:200,body:{kind:'text',content:'Orbit Fixture public evidence '+(url.includes('.com')?'ALPHA':'BETA')}};
+    return {url,statusCode:200,truncated:false,body:{kind:'text',content:'Orbit Fixture public evidence '+(url.includes('.com')?'ALPHA':'BETA')}};
   }; web.fetchProviders.set('http',mocked);
   installed=true;
  }

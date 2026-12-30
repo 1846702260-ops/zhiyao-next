@@ -149,6 +149,7 @@ function decide(body) {
 let nativeRawProviderRequests=0;
 const mock = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  if(url.pathname==='/v1/tools/search'){nativeRawProviderRequests++;res.writeHead(403).end();return;}
   if (req.method === 'GET' && url.pathname === '/models') {
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ object: 'list', data: [{ id: 'synthetic-public', object: 'model' }] }));
@@ -211,6 +212,11 @@ await writeFile(overlayPath,overlayPrefix+`
   config:
     searchProvider: deepseek-search-api
     fetchProvider: ${rawProbe?'http':'deepseek-fetch-api'}
+${rawProbe?`- id: web-deepseek-api
+  config:
+    searchBaseURL: ${endpoint}
+    searchApiKeyEnv: FIXTURE_KEY
+`:''}
 `);
 
 // ---- start real host ----
