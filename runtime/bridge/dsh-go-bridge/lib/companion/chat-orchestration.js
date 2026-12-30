@@ -119,6 +119,10 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     const refused=settled.filter(r=>['repair','rejected'].includes(r.state)).length;
     const unknown=settled.filter(r=>r.state==='unknown').length;
     if(accepted.length+refused+unknown!==settled.length)return false;
+    // A mixed batch must still receive its actual model's bounded repair /
+    // natural settlement. A truthful host status is not a substitute for the
+    // model reading the rejected sibling and explaining the result.
+    if(refused||unknown)return false;
     const label='已确认 '+accepted.length+' 项后台任务受理，'+refused+' 项未受理，'+unknown+' 项受理尚未确认。正在后台的任务继续执行；未受理或未知的部分保留状态，不能当作完成。先处理主人的新消息。';
     try{
       await appendNativeForegroundYield(ctx,agent.session,{v:1,sessionId:agent.id,turn,step,
