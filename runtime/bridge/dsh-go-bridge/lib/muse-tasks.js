@@ -1636,7 +1636,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       const service=getMainChat(),pointer=await service?.get?.({signal:AbortSignal.timeout(1800)});
       if(pointer?.status!=='bound'||!service.isCurrent(pointer)||chatSessionId!==undefined&&chatSessionId!==pointer.sessionId||scopeFilter!==undefined&&scopeFilter!==pointer.sessionId&&scopeFilter!==pointer.scopeId)return {rows:[],runs:[],coverage:'unknown'};
       const projected=await readNativeWorkflowTasks(webCtx,pointer.sessionId,{taskId,limit,owner:principal.id});
-      return service.isCurrent(pointer)?{...projected,rows:projected.rows.map(t=>({...t,chat:{...t.chat,scope:pointer.scopeId}}))}:{rows:[],runs:[],coverage:'unknown'};
+      return service.isCurrent(pointer)?{...projected,rows:projected.rows.map(t=>({...t,ownerScopeId:pointer.scopeId,chat:{...t.chat,scope:pointer.sessionId}}))}:{rows:[],runs:[],coverage:'unknown'};
     }catch{return {rows:[],runs:[],coverage:'unknown'};}
   }
 
