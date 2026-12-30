@@ -64,6 +64,11 @@
       "path": "dist/agent-contract/dto.d.ts",
       "beforeSha256": "7d145e8b35a49dffbe17a4c1f4f519fbd8d5d91d988d4ae606b1af0976801813",
       "afterSha256": "d22144455e80e83bc019fc6c11207888d4e8f55961acdf2f181827dba65df686"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/owner-memory.js",
+      "beforeSha256": "2aae3827566d63e31559363c7a70204e42eda3bd81490f6b0849bf3b1fc8f5bd",
+      "afterSha256": "bad8ab9d33ce95962b7d71266e148e1e5a7eb6236271f3049fb99c89d110abd2"
     }
   ]
 }

@@ -8,6 +8,7 @@ for n in ('repo','node','dsh','plugin','dependency-root','model-cache','lab-pare
 p.add_argument('--keep-lab',action='store_true')
 p.add_argument('--full-independent',action='store_true')
 p.add_argument('--verify-forget-expiry',action='store_true',help='wait real production 120-second approval timeout')
+p.add_argument('--approval-outcomes-only',action='store_true',help='Isolated full-staged native explicit denial, no-witness, approved deletion and cold readback')
 p.add_argument('--history-provenance-only',action='store_true',help='Run provenance-focused native check without legacy unauthenticated admin fixture writes')
 p.add_argument('--full-staged',action='store_true',help='Stage all pinned layers for isolated native provenance verification')
 p.add_argument('--durable-list',action='store_true',help='Stage and independently exercise native owner durable list')
@@ -211,6 +212,63 @@ logging:
     wait(lambda:connect(mp));start()
     health=request(viewer+'/api/v1/health',viewerOnly=True)
     check('same pinned native MemOS owner namespace',health.get('namespace',{}).get('profileId')=='synthetic-helper-native')
+    if a.approval_outcomes_only:
+        if not a.full_staged:raise ValueError('approval outcome test requires the final native stage')
+        import sqlite3,uuid
+        first=prompt('OWNER_CASE_ACTIVE_REMEMBER 请记住，我长期喜欢星空灰色。')
+        sid=first['sessionId'];wait(lambda:len(managed())==1)
+        row=managed()[0];write('target.json',json.dumps({'id':row['id']}))
+        prompt('OWNER_CASE_CORRECT 请更正星空灰色，我长期喜欢珊瑚绿色。',sid)
+        wait(lambda:any(r['summary']=='我长期喜欢珊瑚绿色' for r in managed()))
+        target=next(r for r in managed() if r['summary']=='我长期喜欢珊瑚绿色')
+        write('target.json',json.dumps({'id':target['id']}))
+        confirm_path='/dsh-go/v1/zy/memory-forget-confirm'
+        def rpc(method,args):
+            r=request(base+'/api/'+method,{'type':'client-request','rpcId':secrets.token_hex(8),'method':method,'payload':{'args':args}})
+            if not r.get('result',{}).get('ok'):raise RuntimeError('actual native RPC rejected: '+method)
+            return r['result'].get('value')
+        def frame(sock,predicate):
+            end=time.monotonic()+20
+            while time.monotonic()<end:
+                packet=json.loads(sock.recv(timeout=max(.1,end-time.monotonic())))
+                if packet.get('type')=='item' and packet.get('streamId')=='events' and predicate(packet.get('value',{})):return packet['value']
+            raise TimeoutError('actual native card not observed')
+        def staged_card():
+            prompt('OWNER_CASE_CONTEXT 我说的是珊瑚绿色这条偏好，先看看。',sid)
+            jar=next(h.cookiejar for h in op.handlers if isinstance(h,urllib.request.HTTPCookieProcessor));cookie='; '.join(c.name+'='+c.value for c in jar)
+            sock=ws_connect(base.replace('http:','ws:')+'/api/remote.mux',origin=base,additional_headers={'Cookie':cookie},proxy=None)
+            sock.send(json.dumps({'type':'open','streamId':'events','endpoint':'$events','payload':{'args':{}}}))
+            ready=frame(sock,lambda v:v.get('type')=='ready')
+            pool=concurrent.futures.ThreadPoolExecutor(max_workers=1);future=pool.submit(prompt,'OWNER_CASE_FORGET 这项偏好以后不用再作为参考。',sid)
+            card=frame(sock,lambda v:v.get('type')=='waterfall' and v.get('event')=='approval/request')
+            assert card.get('agentId')==sid and target['id'] in card['request']['reason']
+            check('actual precise native approval card, no deletion before owner decision',get_trace(target['id']) is not None)
+            return sock,pool,future,ready,card
+        def finish(record,decision,outcome):
+            sock,pool,future,ready,card=record
+            if decision is not None:
+                receipt=request(base+confirm_path,{'sessionId':sid,'approvalId':card['eventId'],'decision':decision})
+                assert receipt.get('accepted') is True and 'verified' not in receipt
+            rpc('$events/result',{'clientId':ready['clientId'],'eventId':card['eventId'],'outcome':{'kind':'result','value':outcome}})
+            result=future.result(timeout=30);sock.close();pool.shutdown()
+            return tool_result(result)
+        no_witness=finish(staged_card(),None,'allowed-once')
+        check('actual native allow alone cannot delete; truth distinguishes missing owner decision','forget-not-approved' in no_witness and '"ownerDecision":null' in no_witness and get_trace(target['id']) is not None)
+        denied=staged_card();denial_id=denied[4]['eventId'];rejected=finish(denied,'deny','rejected')
+        check('actual owner deny + native rejected projects explicit denial, not unavailable or timeout','"kind":"forget-denied"' in rejected and '"ownerDecision":"deny"' in rejected and '"nativeOutcome":"rejected"' in rejected and '"delivery":"observed"' in rejected and get_trace(target['id']) is not None)
+        try:request(base+confirm_path,{'sessionId':sid,'approvalId':denial_id,'decision':'allow'});stale=False
+        except urllib.error.HTTPError as err:stale=err.code==404
+        check('denied precise card cannot later be replayed as allow',stale and get_trace(target['id']) is not None)
+        approved=finish(staged_card(),'allow','allowed-once')
+        check('actual exact interactive + native allow verifies deletion','"kind":"forgotten"' in approved and '"verified":true' in approved and get_trace(target['id']) is None)
+        with sqlite3.connect('file:'+str(root/'memos-home/data/memos.db')+'?mode=ro',uri=True) as db:
+            tombstones=db.execute('SELECT COUNT(*) FROM zy_owner_forget WHERE owner_agent_kind=? AND owner_profile_id=? AND target_id=?',('deepseek-harness','synthetic-helper-native',target['id'])).fetchone()[0]
+        check('actual forgotten source exclusion persisted while target removed',tombstones>0)
+        stop(host);start()
+        check('cold native owner memory remains deleted after real host restart',not any(e['id']==target['id'] for e in request(base+'/dsh-go/v1/zy/memory')['memory']['entries']) and get_trace(target['id']) is None)
+        result=prompt('OWNER_CASE_ACTIVE_RECALL 请查我长期喜欢的珊瑚绿色偏好。',sid)
+        check('actual native recall after deletion + restart does not return forgotten original ID',target['id'] not in tool_result(result))
+        raise SystemExit(0)
     if a.owner_card_flutter_command:
         import sqlite3
         first=prompt('OWNER_CASE_ACTIVE_REMEMBER 请记住，我长期喜欢星空灰色。')

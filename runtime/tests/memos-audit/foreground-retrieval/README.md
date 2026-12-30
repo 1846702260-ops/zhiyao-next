@@ -4,7 +4,7 @@ Stage this package from the unmodified pinned MemOS `2.0.16-beta.1`; the
 wrapper first invokes the complete eight-stage owner-memory chain. The ninth
 stage retains the foreground filter and adds the in-process owner growth
 projection plus its keyword-only native recall option. It needs no database
-migration, viewer HTTP endpoint, new setting, or extra model. It does not enable full mode or spending.
+migration, viewer HTTP endpoint, new setting, or extra model. It does not enable full mode or spending. It also distinguishes a verified owner denial, cancellation, expiry, and an unconfirmed approval without ever relaxing the existing exact one-shot deletion fence.
 
 * Foreground semantic filtering is optional refinement of native scoped recall,
   not the source of memory. An absolute retrieval deadline previously looked

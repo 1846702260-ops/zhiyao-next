@@ -559,3 +559,30 @@
      query: RetrievalQueryDTO;
      hits: RetrievalHitDTO[];
      /** Final injected context (already MMR-ranked + de-duplicated). */
+--- a/dist/adapters/deepseek-harness/owner-memory.js
++++ b/dist/adapters/deepseek-harness/owner-memory.js
+@@ -165,9 +165,21 @@
+        if(signal.aborted||await sessions.flush(session)!==true)throw Error("memory approval not durable");
+        asked=true;
+      }});
+-     if(await sessions.flush(session)!==true||signal.aborted||native.outcome!=="allowed-once"||record.decision!=="allow"||
+-        eventId===null||pending.get(eventId)!==record||Date.now()>=record.expires)
+-       return fail("forget-not-approved","未取得主人对这条记忆的明确二次批准，未删除。");
++     const durableOutcome=await sessions.flush(session)===true;
++     const witnessed=eventId!==null&&pending.get(eventId)===record;
++     // A delivered card, an explicit owner denial, and an unavailable or
++     // expired native answer are different facts. Convey the actual state
++     // to the model; do not invite a second destructive approval after denial.
++     // None of these branches relaxes the existing one-shot mutation fence.
++     const approvalState={delivery:witnessed?"observed":"unverified",ownerDecision:record.decision,
++       nativeOutcome:durableOutcome?native.outcome:"unverified"};
++     const notApproved=(kind,message)=>({...fail(kind,message),approval:approvalState,verified:false});
++     if(!durableOutcome)return notApproved("forget-not-approved","原生审批结果无法持久核实，未删除。不可声称主人允许或拒绝。");
++     if(witnessed&&record.decision==="deny")return notApproved("forget-denied","主人已明确点击不允许，未删除；保留这条记忆，不要声称审批卡未显示，也不要重复发起删除，除非主人另有新请求。");
++     if(exec.signal.aborted)return notApproved("forget-cancelled","本次任务已取消，未删除。");
++     if(signal.aborted||Date.now()>=record.expires)return notApproved("forget-expired","二次审批已过期，未删除；不要重用过期确认。");
++     if(!witnessed||native.outcome!=="allowed-once"||record.decision!=="allow")
++       return notApproved("forget-not-approved","未同时取得精确原生审批送达、主人明确允许一次及对应原生结果，未删除。不要猜测卡片是否显示或主人的决定。");
+      // Consume before the sole fenced mutation. Re-read exact version after the
+      // UI confirmation and native outcome: late answers and changed targets fail.
+      pending.delete(eventId);
