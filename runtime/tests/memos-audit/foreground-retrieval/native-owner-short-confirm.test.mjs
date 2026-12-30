@@ -112,3 +112,13 @@ test('actual natural Q4 preview-before-save equivalent binds original quote even
  assert.equal((await checkContext({earlier,previous,assistant,current:'不记了。'},{quote})).resolved,null);
  assert.equal((await checkContext({earlier,previous,assistant,current},{quote:'主人明确保证每周完成所有阅读'})).resolved,null);
 });
+
+test('actual Q4 declaration with optional demonstrative "这一条" remains single-item and cold-readable',async()=>{
+ const earlier='说另一件事吧。我想坚持每周打一通电话给合成故事里的家人，但工作一忙总会拖后，心里过意不去。今天先聊，不要替我安排任何通话或目标。';
+ const previous='不展开家人具体资料了。我怕这件事过几天又忘了，你先只把你打算记的那一条告诉我，等我确认了再保存。不要安排任务。';
+ const assistant='[表情:平静]我打算只记这一条：“想坚持每周打一通电话给合成故事里的家人，但工作一忙总会拖后，心里过意不去。”不安排任何通话或目标。你确认后我再存；到时候麻烦你把这句话亲口说一遍，上次就是差这一步没存进去。';
+ const current='好，就记这条吧。'; const quote='我想坚持每周打一通电话给合成故事里的家人，但工作一忙总会拖后，心里过意不去。';
+ const {resolved}=await checkContext({earlier,previous,assistant,current},{quote});
+ assert.equal(resolved?.source.messageId,'earlier');assert.equal(resolved?.quote,quote);
+ assert.equal((await checkContext({earlier,previous,assistant:assistant+'另外一条也要记。',current},{quote})).resolved,null);
+});

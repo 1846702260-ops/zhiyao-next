@@ -654,7 +654,7 @@
 + const questions=allQuestions.filter(clause=>rememberRequest.test(clause)&&
 +   /(?:要不要|是否|需要我|要我|可以.{0,12}帮你|我(?:能|可以).{0,16}吗|would you like|shall I|want me to|should I)/iu.test(clause));
 + const declaration=allQuestions.length===0&&
-+   /(?:打算|准备|拟|计划|我会)[^。！？]{0,18}(?:记一条|记住|记下|记录|保存|存入)/iu.test(body)&&
++   /(?:打算|准备|拟|计划|我会)[^。！？]{0,18}(?:记(?:这|那)?一条|记(?:这|那)条|记住|记下|记录|保存|存入)/iu.test(body)&&
 +   /(?:一条|一个|这条|这一条)/u.test(body)&&
 +   /(?:等你(?:的)?(?:确认|点头|同意)|你(?:先)?(?:确认|点头|同意)(?:后|以后)?)[^。！？]{0,20}(?:再|才|就)(?:存|记|写|保存)/u.test(body);
 + const proposal=declaration?body:allQuestions.length===1&&questions.length===1?questions[0]:null;
