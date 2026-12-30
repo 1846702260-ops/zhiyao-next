@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../remote/agent_engine_bar.dart';
 import '../companion/muse_main_chat_api.dart';
+import '../spaces/space_drawer_entry.dart';
 import '../../feel/feel.dart';
 import '../../desktop/platform.dart' show isDesktop;
 import '../../l10n/l10n.dart';
@@ -276,6 +277,7 @@ class SessionsDrawer extends ConsumerWidget {
             onClose();
           },
         ),
+      if (!selecting) SpaceDrawerEntry(onClose: onClose),
       if (ref.watch(activeAgentBackendProvider) == null)
         SmoothSize(
           duration: AppMotion.of(context, AppMotion.standard),

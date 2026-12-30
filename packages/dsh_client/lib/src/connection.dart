@@ -482,6 +482,64 @@ class DshConnection {
       maxResponseBytes: 512 * 1024, timeout: const Duration(seconds: 25));
   }
 
+  /// Private durable Spaces. Only fixed host routes are accepted; IDs are
+  /// opaque data, never URLs. Do not forward cookies across redirects.
+  Future<DshHttpResponse> getOwnerSpaces({String? spaceId}) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner Spaces needs a trusted connection');
+    }
+    if (spaceId != null && !RegExp(r'^space-[a-f0-9]{32}$').hasMatch(spaceId)) {
+      throw const DshProtocolException('invalid Space id');
+    }
+    final path = spaceId == null ? '/dsh-go/v1/zy/spaces' : '/dsh-go/v1/zy/spaces/$spaceId';
+    return _exchange(
+      'GET',
+      resolve(path),
+      followRedirects: false,
+      maxResponseBytes: 4 * 1024 * 1024,
+      timeout: const Duration(seconds: 18),
+    );
+  }
+
+  /// Version metadata for an authenticated owner Space, never external URLs.
+  Future<DshHttpResponse> getOwnerSpaceVersions(String spaceId) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https') ||
+        !RegExp(r'^space-[a-f0-9]{32}$').hasMatch(spaceId)) {
+      throw const DshProtocolException('owner Space versions require trusted connection and valid id');
+    }
+    return _exchange('GET', resolve('/dsh-go/v1/zy/spaces/$spaceId/versions'),
+      followRedirects: false, maxResponseBytes: 512 * 1024,
+      timeout: const Duration(seconds: 18));
+  }
+
+  /// Explicit owner export of a private Space, restricted to the same Host.
+  Future<DshHttpResponse> exportOwnerSpace(String spaceId) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https') ||
+        !RegExp(r'^space-[a-f0-9]{32}$').hasMatch(spaceId)) {
+      throw const DshProtocolException('owner Space export requires trusted connection and valid id');
+    }
+    return _exchange('GET', resolve('/dsh-go/v1/zy/spaces/$spaceId/export'),
+      followRedirects: false, maxResponseBytes: 512 * 1024,
+      timeout: const Duration(seconds: 18));
+  }
+
+  /// One explicit owner action, same authenticated Host, bounded JSON.
+  Future<DshHttpResponse> postOwnerSpaceAction(Object? body) {
+    if (!hasCookie || (!const ['127.0.0.1', '::1'].contains(baseUri.host) && baseUri.scheme != 'https')) {
+      throw const DshProtocolException('owner Spaces needs a trusted connection');
+    }
+    return _exchange(
+      'POST',
+      resolve('/dsh-go/v1/zy/spaces'),
+      body: utf8.encode(jsonEncode(body)),
+      contentType: 'application/json',
+      headers: {'Origin': '${baseUri.scheme}://$authority'},
+      followRedirects: false,
+      maxResponseBytes: 512 * 1024,
+      timeout: const Duration(seconds: 25),
+    );
+  }
+
   /// Owner history search is private and read-only. Its query goes in a JSON
   /// body, not a URL or model request. Do not follow redirects with the query.
   Future<DshHttpResponse> searchOwnerMessages(Object? body) {
