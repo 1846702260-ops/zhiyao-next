@@ -358,3 +358,65 @@ test('multiple independently authorized efforts for one model and purpose have s
   assert.equal(b.authorizeCall({selection:high,purpose:'work',callId:'high-two'}),true);
   assert.deepEqual(f.start().snapshot().grants.map(g=>[g.selection.reasoningEffort,g.callsToday,g.status]),[['low',1,'revoked'],['high',2,'approved']]);
 });
+
+test('complete Feed pipeline refuses a three-call plan with only two authorized calls, without spending', async t=>{
+  const f=fixture(t),b=f.start();await grant(b,'growth',{maxCallsPerDay:5});
+  for(let i=0;i<3;i++) assert.equal(b.authorizeCall({selection:alternative,purpose:'growth',callId:'old-'+i}),true);
+  const p=b.growthPreflight({selection:alternative,requiredCalls:3});
+  assert.equal(p.ok,false);assert.equal(p.code,'daily-limit');assert.equal(p.remainingCalls,2);
+  assert.equal(p.resetAt,new Date(Date.UTC(2026,0,6)).toISOString());assert.equal(p.resetTimezone,'UTC');
+  assert.equal(b.reserveGrowthCalls({selection:alternative,runId:'feed-3',requiredCalls:3}).ok,false);
+  assert.equal(b.snapshot().grants[0].callsToday,3);assert.equal(Object.keys(f.read().growthBatches).length,0);
+  assert.equal(b.reserveGrowthCalls({selection:alternative,runId:'feed-2',requiredCalls:2}).ok,true);
+  assert.equal(b.growthPreflight({selection:alternative,requiredCalls:1}).remainingCalls,0);
+  assert.equal(b.authorizeCall({selection:alternative,purpose:'growth',callId:'other-stage'}),false);
+  assert.equal(b.authorizeCall({selection:alternative,purpose:'growth',callId:'plan',growthRunId:'feed-2'}),true);
+  assert.equal(b.authorizeCall({selection:alternative,purpose:'growth',callId:'plan',growthRunId:'feed-2'}),false);
+  assert.deepEqual(b.releaseGrowthCalls({selection:alternative,runId:'feed-2'}),{ok:true,consumedCalls:1,releasedCalls:1});
+  assert.equal(b.growthPreflight({selection:alternative,requiredCalls:1}).remainingCalls,1);
+  assert.equal(b.snapshot().grants[0].callsToday,4);
+  assert.equal(f.start().growthPreflight({selection:alternative,requiredCalls:1}).remainingCalls,1);
+});
+test('growth reservation is durable across restart, competing calls blocked; consumed run may not replay',async t=>{
+  const f=fixture(t);let b=f.start();await grant(b,'growth',{maxCallsPerDay:3});
+  const input={selection:alternative,runId:'full-feed',requiredCalls:3};assert(b.reserveGrowthCalls(input).ok);assert(b.reserveGrowthCalls(input).ok);
+  assert.equal(b.reserveGrowthCalls({...input,runId:'other'}).ok,false);
+  b=f.start();assert.equal(b.growthPreflight({selection:alternative,requiredCalls:1}).remainingCalls,0);
+  const call={selection:alternative,purpose:'growth',growthRunId:input.runId};
+  assert(b.authorizeCall({...call,callId:'plan'}));assert.equal(b.reserveGrowthCalls(input).ok,false);
+  assert(b.authorizeCall({...call,callId:'refine'}));assert(b.authorizeCall({...call,callId:'compose'}));
+  assert.equal(b.authorizeCall({...call,callId:'overflow'}),false);
+  assert.deepEqual(b.releaseGrowthCalls(input),{ok:true,consumedCalls:3,releasedCalls:0});assert.equal(b.snapshot().grants[0].callsToday,3);
+});
+test('revoke, regrant, expiry, UTC reset and wrong model cannot reuse a growth reservation',async t=>{
+  const f=fixture(t);const b=f.start();await grant(b,'growth',{maxCallsPerDay:5});
+  const r={selection:alternative,runId:'old-r',requiredCalls:3};assert(b.reserveGrowthCalls(r).ok);
+  const call={selection:alternative,purpose:'growth',growthRunId:r.runId,callId:'plan'};
+  assert.equal(b.authorizeCall({...call,selection:another}),false);
+  const id=b.snapshot().grants[0].id;await b.update({action:'revoke',revision:b.snapshot().revision,grantId:id});assert.equal(b.authorizeCall(call),false);
+  await grant(b,'growth',{maxCallsPerDay:5});assert.equal(b.authorizeCall(call),false);
+  const late={...r,runId:'late'};assert(b.reserveGrowthCalls(late).ok);
+  f.setNow(Date.UTC(2026,0,6,0,0,1));assert.equal(b.authorizeCall({...call,growthRunId:'late'}),false);
+  assert.equal(b.growthPreflight({selection:alternative,requiredCalls:3}).remainingCalls,5);
+  assert(b.reserveGrowthCalls({...r,runId:'next-day'}).ok);f.stop();assert.equal(b.authorizeCall({...call,growthRunId:'next-day'}),false);
+  assert.equal(b.releaseGrowthCalls({...r,runId:'next-day'}).ok,true);
+});
+test('legacy route is still metered with unknown provider cap, batch count bounded and STOP honored',t=>{
+ const f=fixture(t),b=f.start(),r={selection:original,runId:'legacy-feed',requiredCalls:2};
+ assert.equal(b.growthPreflight(r).legacyRoute,true);assert.equal(b.growthPreflight(r).remainingCalls,null);assert.equal(b.growthPreflight(r).costClass,'paid');
+ assert(b.reserveGrowthCalls(r).ok);const call={selection:original,purpose:'growth',growthRunId:r.runId};
+ assert(b.authorizeCall({...call,callId:'first'}));assert.equal(b.authorizeCall({...call,callId:'first'}),false);
+ assert(b.authorizeCall({...call,callId:'second'}));assert.equal(b.authorizeCall({...call,callId:'third'}),false);
+ assert.deepEqual(b.releaseGrowthCalls(r),{ok:true,consumedCalls:2,releasedCalls:0});
+});
+
+test('lost durable growth reservation acknowledgement stops further sends; restart does not invent a debit',async t=>{
+  const f=fixture(t);let b=f.start();await grant(b,'growth',{maxCallsPerDay:3});
+  const io={...fs,renameSync(from,to){fs.renameSync(from,to);throw Error('synthetic lost acknowledgement');}};
+  b=f.start({io});const r={selection:alternative,runId:'unconfirmed-reservation',requiredCalls:3};
+  const rejected=b.reserveGrowthCalls(r);assert.equal(rejected.ok,false);assert.equal(rejected.code,'reservation-unconfirmed');
+  assert.equal(b.authorizeCall({selection:alternative,purpose:'growth',growthRunId:r.runId,callId:'unsent'}),false);
+  b=f.start();assert.equal(b.snapshot().grants[0].callsToday,0);assert.equal(b.growthPreflight({selection:alternative,requiredCalls:1}).remainingCalls,0);
+  f.advance(15*60_000+1);assert.equal(b.growthPreflight({selection:alternative,requiredCalls:3}).remainingCalls,3);
+  assert.equal(b.authorizeCall({selection:alternative,purpose:'growth',growthRunId:r.runId,callId:'late'}),false);
+});
