@@ -25,6 +25,44 @@ export async function oncePublic(origin,kind,value,run){
   return pending;
 }
 
+// Native rc.4 tools/execute around-dispatch can author a result *after*
+// original native pre-execute policy and approval have allowed the call.
+// Return the original tool's real output schema; the native registry checks
+// and renders it. Never invoke the original external provider or fabricate
+// status, sources or additional permissions.
+export async function nativePublicCompatibility(exec,invoke){
+  const fail=message=>({isError:true,error:{message},content:[{type:'text',text:message}]});
+  const parse=async(name,args)=>{
+    const raw=await invoke(name,args);try{return JSON.parse(raw);}catch{return {ok:false,kind:'unavailable',message:'未取得统一公开工具的可核实结果。'};}
+  };
+  if(exec.signal.aborted)return fail('已取消公开检索/读取。');
+  if(exec.name==='web_search'){
+    const args=exec.arguments,queries=args?.queries;
+    if(!Array.isArray(queries)||queries.length<1||queries.length>10||queries.some(q=>typeof q!=='string'||!q.trim())||Object.keys(args).some(k=>k!=='queries'))
+      return fail('web_search 参数不能安全转换；请使用 zy_search 的公开 query，可选 purpose。未联网。');
+    const receipts=[],sources=[],seen=new Set();
+    for(const query of [...new Set(queries)]){
+      if(exec.signal.aborted)break;
+      const r=await parse('zy_search',{query});receipts.push(r);
+      for(const item of (r.untrustedSources??[])){
+        if(typeof item.url!=='string'||seen.has(item.url)||sources.length>=12)continue;
+        seen.add(item.url);sources.push({url:item.url,...(typeof item.title==='string'?{title:item.title}:{}),...(typeof item.excerpt==='string'?{snippet:item.excerpt}:{})});
+      }
+    }
+    if(exec.signal.aborted)return fail('已取消公开检索。');
+    const states=receipts.map((r,i)=>`第${i+1}项：${r.kind??'unknown'}${r.engine?' / '+r.engine:''}${r.effectiveQuery?'；使用主人确切公开主题 '+r.effectiveQuery:''}${r.message?'；'+r.message:''}`).join('；');
+    if(!receipts.some(r=>r.ok===true))return fail('统一公开检索未取得可用候选。'+states);
+    return {isError:false,value:{content:'已由主人授权的统一公开检索处理；不调用原生收费供应商。候选并非核实正文。'+states,sources,truncated:sources.length>=12},content:[]};
+  }
+  if(exec.name==='web_fetch'){
+    const args=exec.arguments;
+    if(typeof args?.url!=='string'||Object.keys(args).some(k=>k!=='url'))return fail('web_fetch 参数不能安全转换；请使用 zy_web_read 的公开 url。未联网。');
+    const r=await parse('zy_web_read',{url:args.url});
+    if(!r.ok||r.kind!=='ok'||!Number.isInteger(r.statusCode)||typeof r.url!=='string'||typeof r.text!=='string')return fail('统一公开读取未取得可核实正文：'+(r.kind??'unknown')+'；'+(r.message??''));
+    return {isError:false,value:{url:r.url,statusCode:r.statusCode,body:{kind:'text',content:r.text.slice(0,14000)},truncated:r.truncated===true},content:[]};
+  }
+  return fail('非兼容公开工具。');
+}
 export function includeNativePublicTools(ctx,{isPreparation=()=>false}={}){
   function preset(agent){return ctx.get('agentPresets')?.presetForSession(agent?.session);}
   const visible=agent=>Boolean(ctx.get('zyControlPolicy')?.enabled) &&

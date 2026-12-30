@@ -1,5 +1,5 @@
 import {links} from './companion/control-scope.js';
-import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools } from './companion/owner-policy.js';
+import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools, isNativePublicTool,nativePublicRouteRequired } from './companion/owner-policy.js';
 import {selectedSearchRoutes} from './companion/search-router.js';
 import {isPreparationCwd} from './companion/proactive-preparation.js';
 import {parseScheduleDelivery,verifyScheduleDelivery} from './companion/control-schedule.js';
@@ -57,7 +57,7 @@ import {mountNativeWorkflowProjection} from './companion/native-workflow-project
 import {readOwnerIntentSnapshot} from './companion/owner-intent-route.js';
 import {inspectRuntimeCapabilities} from './companion/runtime-capabilities.js';
 import { includeHandbook } from './companion/handbook.js';
-import { includeNativePublicTools } from './companion/native-public-tools.js';
+import { includeNativePublicTools,nativePublicCompatibility } from './companion/native-public-tools.js';
 import { createReviewRecovery } from './companion/review-recovery.js';
 import { MUSE_TASKS_PATH, createMuseTaskRoutes } from './muse-tasks.js';
 import { ROOT as ZY_LIFE_ROOT, createZyLifeRoutes } from './zy-life/routes.js';
@@ -385,14 +385,36 @@ export function apply(ctx, config) {
   // The owner settings are the single live policy for both legacy Chat
   // capabilities and their real native tools. Only companion presets are
   // narrowed; Work/analysis keep their native permissions and approvals.
-  ctx.on('tools/pre-execute', (exec, next) => {
+  ctx.on('tools/pre-execute', async (exec, next) => {
     const action = nativeToolOwnerAction(exec?.name);
-    if (!action || !ownerSettings.blocked(action)) return next();
-    const preset = ctx.get('agentPresets')?.presetForSession(exec.agent?.session);
-    if (companionPresetOwnsNativeTools(preset, CHAT_PRESET, FULL_PRESET))
-      return { kind: 'deny', reason: `主人已关闭此能力（${action}），未执行。` };
+    if(!action)return next();
+    const preset=ctx.get('agentPresets')?.presetForSession(exec.agent?.session);
+    const companion=companionPresetOwnsNativeTools(preset,CHAT_PRESET,FULL_PRESET);
+    if(companion&&ownerSettings.blocked(action))
+      return {kind:'deny',reason:`主人已关闭此能力（${action}），未执行。`};
     return next();
-  }, { prepend: true });
+  }, {prepend:true});
+  // Native around-dispatch runs only after the original call's policy,
+  // approval, and guards, and validates the returned value against its
+  // captured output schema. For a controlled owner scope use the exact same
+  // public implementation under the original native call identity. Keep
+  // independent manual Work's native provider and permission flow unchanged.
+  ctx.on('tools/execute',async(exec,next)=>{
+    if(!isNativePublicTool(exec?.name)||ctx.get('zyControlPolicy')?.enabled!==true)return next();
+    const preset=ctx.get('agentPresets')?.presetForSession(exec.agent?.session);
+    let managed;
+    if(preset==='standard'){
+      try{const index=currentTasks?.index;managed=index?((await index.byWorkSession(exec.agent.id)).length>0):undefined;}catch{managed=undefined;}
+    }
+    if(!nativePublicRouteRequired({name:exec.name,preset,chatPreset:CHAT_PRESET,fullPreset:FULL_PRESET,controlled:true,managed}))return next();
+    const reg=ctx.get('tools');
+    const routedExec={...exec,signal:AbortSignal.any([exec.signal,AbortSignal.timeout(Math.max(1,Math.min(45000,exec.definition?.timeoutMs??45000)))])};
+    return nativePublicCompatibility(routedExec,async(name,args)=>{
+      const tool=reg?.get?.(name,exec.agent);
+      if(typeof tool?.execute!=='function')return JSON.stringify({ok:false,kind:'unavailable',message:'统一公开工具当前不可用，未调用原生外部供应商。'});
+      return tool.execute(args,routedExec);
+    });
+  });
   const legacyCompanionMemory = options.legacyCompanionMemory !== false;
   ctx.provide("dshGoCompanionPolicy", Object.freeze({ legacyMemory: legacyCompanionMemory }));
   // One versioned persona for Chat and Work. It is configuration only: owner

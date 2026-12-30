@@ -1,8 +1,6 @@
-// Shared public web search for Chat zy_search, Work zy_search and zy-life feed generator.
-// Provider priority: local SearXNG JSON API (when ZY_SEARXNG_URL is configured and reachable)
-//   → public Bing RSS (cn.bing.com; avoids the 302 redirect of www.bing.com).
-// No account, model configuration, cookies or arbitrary destination. Rate limiting lives in
-// the host budget; SearXNG is only expected on loopback / private network, never exposed.
+// Compatibility parser and historical diagnostic search entry. Production
+// Chat, Work, Growth and preparation all use search-router.js and
+// searchProviderOnce, under the one existing host/owner budget.
 import {normalizeSearchQuery,parseRawRss,parseRawSearxng} from './public-search-format.js';
 export {searchProviderOnce} from './public-search-providers.js';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Windows NT 10.0; x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';

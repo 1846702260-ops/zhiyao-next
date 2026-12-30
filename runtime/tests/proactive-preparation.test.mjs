@@ -1,3 +1,4 @@
+import {publicHttpFixtureFields} from './public-http-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,symlink,link,stat,rm,chmod} from 'node:fs/promises';
@@ -141,12 +142,22 @@ test('scoped public research uses existing budgeted read-only path, only synthet
  const endpoint='http://127.0.0.1:'+server.address().port;
  const h=await setup(t);let allowed=true,budgetCalls=0,actualQuery=null;
  h.service.zyOwnerPolicy.blocked=()=>!allowed;
- h.service.zyResearchBudget.nativeSearchProvider='local-fixture-search';
+ h.service.zyResearchBudget.searchProvider='bing-rss';
  h.service.zyResearchBudget.search=()=>{budgetCalls++;return true;};
+ const original=globalThis.fetch;
+ t.mock.method(globalThis,'fetch',async(input,options)=>{
+   const u=new URL(typeof input==='string'?input:input.href??input.url);
+   if(u.hostname==='cn.bing.com'){
+     actualQuery=u.searchParams.get('q');await original(endpoint+'/search');
+     return new Response('<rss><channel><item><title>公开技术方案</title><link>https://example.org/guide</link><description>Synthetic public source 公开技术方案</description></item></channel></rss>',{status:200});
+   }
+   assert.equal(u.hostname,'127.0.0.1','no actual external traffic');
+   return original(input,options);
+ });
  h.service.web={
    searchReady:async()=>true,
    selectSearchProvider:()=>({id:'local-fixture-search',async search({query}){actualQuery=query;await fetch(endpoint+'/search');return {sources:[{url:'https://example.org/guide',title:'Synthetic public source'}]};}}),
-   fetchProviders:new Map([['http',{id:'http',async fetch({url}){assert.equal(url,'https://example.org/guide');const r=await fetch(endpoint+'/read');return {statusCode:200,body:{kind:'text',content:await r.text()}};}}]])
+   fetchProviders:new Map([['http',{id:'http',...publicHttpFixtureFields,async fetch({url}){assert.equal(url,'https://example.org/guide');const r=await fetch(endpoint+'/read');return {statusCode:200,body:{kind:'text',content:await r.text()}};}}]])
  };
  const ack=JSON.parse(await h.dispatch({}));assert.equal(ack.status,'accepted');const agent=h.agents.get(ack.workSessionId);
  const search=h.calls.registered.find(x=>x.x.name==='zy_search').x,read=h.calls.registered.find(x=>x.x.name==='zy_web_read').x;

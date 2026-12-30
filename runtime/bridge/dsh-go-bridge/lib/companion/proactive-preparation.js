@@ -148,7 +148,7 @@ function safePublicUrl(raw){
   }catch{return null;}
 }
 function publicQuery(raw,source){
-  if(typeof raw!=='string'||raw.trim().length<2||raw.trim().length>32||SENSITIVE.test(raw)||
+  if(typeof raw!=='string'||raw.trim().length<2||raw.trim().length>120||SENSITIVE.test(raw)||
     credential.test(raw)||SENSITIVE.test(source)||PRIVATE_SOURCE.test(source)||NO_WEB.test(source))return false;
   const q=raw.trim().replace(/\s+/g,''),whole=source.trim().replace(/\s+/g,'');
   return !(q.length>=12&&whole.includes(q));
@@ -241,7 +241,9 @@ export function createPreparationScope({webCtx,index,indexPath=index.path,author
           if(!state.web||!url||!state.urls.has(url)||
             !await live(row,exec.agent,'tool')||webCtx.get('zyOwnerPolicy')?.blocked?.('read'))return JSON.stringify({ok:false,kind:'preparation_read_denied'});
           if(!await claimRetrieval(row)||!await live(row,exec.agent,'tool'))return JSON.stringify({ok:false,kind:'preparation_read_denied'});
-          return readPublic(webCtx.get('web'),url,exec.signal);
+          const text=await readPublic(webCtx.get('web'),url,exec.signal,undefined,undefined,undefined,{live:()=>!exec.signal.aborted&&!webCtx.get('zyOwnerPolicy')?.blocked?.('read')});
+          if(!await live(row,exec.agent,'tool'))return JSON.stringify({ok:false,kind:'preparation_read_denied'});
+          return text;
         }}));
       state.web=true;
     }catch{for(const stop of dispose)try{stop?.();}catch{}}

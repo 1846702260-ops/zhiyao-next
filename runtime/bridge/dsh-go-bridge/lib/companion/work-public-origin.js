@@ -58,6 +58,10 @@ export function trackWorkPublicOrigin(ctx,acceptAgent,{allowManual=true}={}){
    if(repaired){const check=authorize(origin,repaired);if(!check){args=repaired;refusal=null;}}
   }
   if(refusal)return refusal;
+  // An original native Web name may be safely normalized by the around-
+  // dispatch adapter. Its result then comes from the shared public path,
+  // not the potentially private/metered native provider.
+  if(['web_search','web_fetch'].includes(exec.name))origin.privateCalls.delete(exec.callId);
   return record(origin,args,()=>execute(origin,args,policy,live,purpose(origin,args)));
  }
  return {run};

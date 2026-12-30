@@ -334,7 +334,7 @@ function searchScope(origin,args){
   // public request, but never split inside quotes (that could make untrusted
   // reported text look like a new owner command).
   const candidates=inputs.flatMap(source=>splitOutsideQuotes(source,/[。；;！？\n]/gu).flatMap(sentence=>
-    containsPrivateReference(sentence)||credential.test(sentence)?splitOutsideQuotes(sentence,/[，,]/gu):[sentence]));
+    containsPrivateReference(sentence)||credential.test(sentence)||links(sentence).length?splitOutsideQuotes(sentence,/[，,]/gu):[sentence]));
   const query=typeof args.query==='string'?args.query.trim():'';
   const literal=s=>{const q=query.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();const actual=maskQuoted(s).normalize('NFKC').replace(/[^\p{L}\p{N}的]/gu,'').toLowerCase().replace(/的/g,'');return q.length>=4&&actual.includes(q)&&!reportedSearch(maskQuoted(s));};
   const clean=[...new Set(candidates)].filter(s=>(actualPublicQuestion(s)||literal(s))&&safePublicValue(s)&&!containsPrivateReference(s)&&!publicSearchDeclined(s));

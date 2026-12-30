@@ -16,6 +16,10 @@ export function nativeToolOwnerAction(name) {
   if (typeof name === 'string' && name.startsWith('memos_')) return 'memory-search';
   return null;
 }
+export const isNativePublicTool=name=>name==='web_search'||name==='web_fetch';
+export function nativePublicRouteRequired({name,preset,chatPreset,fullPreset,controlled,managed}){
+  return controlled===true&&isNativePublicTool(name)&&(preset===chatPreset||preset===fullPreset||preset==='zy-analysis'||preset==='standard'&&managed!==false);
+}
 export function companionPresetOwnsNativeTools(preset, chatPreset, fullPreset) {
   return preset === chatPreset || preset === fullPreset;
 }

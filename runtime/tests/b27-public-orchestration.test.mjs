@@ -161,3 +161,10 @@ test('actual complex owner questions retain structured reference identities with
  assert.equal(authorize(o,{action:'read',url:'https://docs.python.org/3.14/whatsnew/3.14.html'}),undefined);
  assert.ok(denied(o,{action:'read',url:'http://127.0.0.1/pep-0779/'}));
 });
+
+test('a real public search alongside explicit public URL read stays separately scoped',()=>{
+ const o=origin('请联网搜索 Orbit Fixture，并读取我指定的公开网页 https://example.com/orbit');
+ assert.equal(authorize(o,{action:'search',query:'Orbit Fixture'}),undefined);
+ assert.equal(authorize(o,{action:'read',url:'https://example.com/orbit'}),undefined);
+ assert.ok(denied(o,{action:'search',query:'https://example.com/orbit'}));
+});
