@@ -38,6 +38,7 @@ const fallbackSelection={provider:'deepseek-official',model:'deepseek-v4-pro',re
 const workRequests={}, chatModels=[], choices={}, admissions={FIRST:0},reviewRequests={},manualWorkToolCatalogs=[];
 let reviewHeld=false,releaseReview;const reviewGate=new Promise(r=>{releaseReview=r;});
 const researchObjective='FIXTURE_DISPATCH_RESEARCH 对主人提供的合成资料“样本颜色为蓝色”做只读分析，回报结论';
+const researchDefaultObjective='对主人提供的合成资料“样本颜色为蓝色”做只读分析，回报结论';
 let held=false,releaseHeld;const holdGate=new Promise(r=>{releaseHeld=r;});
 const marker=s=>String(s??'').match(/FIXTURE_DISPATCH_([A-Z]+)/u)?.[1];
 function decide(body){
@@ -48,8 +49,8 @@ function decide(body){
  if(/create a concise title|generate a (concise )?title|会话标题/iu.test(system))return {text:'Synthetic dispatch model'};
  const isChat=system.includes('这是有原生工具能力的知遥主对话。');
  const stage=marker(user)??[...previous.matchAll(/FIXTURE_DISPATCH_([A-Z]+)/gu)].at(-1)?.[1];
- if(!isChat&&previous.includes(researchObjective)){
-  (workRequests.RESEARCH??=[]).push({model:body.model,thinking:body.thinking?.type??null,effort:body.reasoning_effort??null,tools:(body.tools??[]).map(t=>t.name).sort()});
+ if(!isChat&&previous.includes(researchDefaultObjective)){
+  (workRequests[stage]??=[]).push({model:body.model,thinking:body.thinking?.type??null,effort:body.reasoning_effort??null,tools:(body.tools??[]).map(t=>t.name).sort()});
   return {text:'依据主人提供的合成资料，样本颜色为蓝色。DISPATCH_RESEARCH_BLUE'};
  }
  if(!isChat&&previous.includes('本次唯一执行目标：'+objective)){
@@ -82,7 +83,7 @@ function decide(body){
     if(stage==='WRONG')selection={...fallbackSelection,reasoningEffort:'unlisted-effort'};
     if(stage==='UNKNOWN')selection={...fallbackSelection,model:'not-in-native-catalog'};
     if(reviewOnly)selection={provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'off'};
-    const input=stage==='RESEARCH'?{action:'research',objective:researchObjective,criteria:'回报给定资料颜色结论',...selection}:{action:'standard-work',operation:'workspace',objective,criteria:'回报文件内容',...selection};
+    const input=stage==='RESEARCH'?{action:'research',objective:researchObjective,criteria:'回报给定资料颜色结论',...selection}:['DEFAULTRESEARCH','STOPRESEARCH'].includes(stage)?{action:'research',objective:'FIXTURE_DISPATCH_'+stage+' '+researchDefaultObjective,criteria:'回报给定资料颜色结论'}:{action:'standard-work',operation:'workspace',objective,criteria:'回报文件内容',...selection};
     return {name:'zy_read',input,hold:stage==='RACE'};
   }
   if(stage)return {text:'DISPATCH_REJECTED '+String(val?.kind??val?.code??out).slice(0,80)};
@@ -256,6 +257,11 @@ try{
    check('research independently selects same approved exact pro route',rr.research===true&&rr.selection?.model==='deepseek-v4-pro'&&rr.selection.reasoningEffort==='off'&&workRequests.RESEARCH?.length===1&&workRequests.RESEARCH[0].model==='deepseek-v4-pro'&&re.some(e=>e.type==='assistant/message'&&JSON.stringify(e).includes('DISPATCH_RESEARCH_BLUE'))&&JSON.stringify(rep??{}).includes('DISPATCH_RESEARCH_BLUE'),{research:rr.research,selection:rr.selection,status:rr.lastStatus,review:rr.review,requests:workRequests.RESEARCH,workerMarker:re.some(e=>e.type==='assistant/message'&&JSON.stringify(e).includes('DISPATCH_RESEARCH_BLUE')),reportMarker:JSON.stringify(rep??{}).includes('DISPATCH_RESEARCH_BLUE'),reportText:textOf(rep?.data?.message?.content)});
    check('actual research worker wire exposes only the two owner-scoped read-only tools',
      workRequests.RESEARCH?.every(r=>JSON.stringify(r.tools)===JSON.stringify(['zy_search','zy_web_read'])),{tools:workRequests.RESEARCH?.map(r=>r.tools)});
+   await newChat();await ask('DEFAULTRESEARCH',researchDefaultObjective);
+   const defaultResearch=await waitFor(async()=>{const r=parentFor(await readIndex(),'DEFAULTRESEARCH');return r?.review==='delivered'?r:null;},'default research actual native model and return');
+   const defaultOffer=choices.DEFAULTRESEARCH?.catalog?.capabilities?.find(c=>c.id==='research');
+   const defaultActual=workRequests.DEFAULTRESEARCH??[];
+   check('unselected research uses the same actual route in readiness and work admission, native verified read-only catalog',defaultOffer?.availability?.available===true&&defaultOffer.selection?.provider===defaultResearch.selection?.provider&&defaultOffer.selection?.model===defaultResearch.selection?.model&&defaultActual.length===1&&defaultActual[0].model===defaultResearch.selection?.model&&defaultActual[0].tools.join(',')==='zy_search,zy_web_read');
    // Same model second native effort distinct grant: the exact non-first route must bind.
    const highGrant=await budgetRequest(grantInput((await snapshot()).revision,'work',{selection:{...fallbackSelection,reasoningEffort:'high'}}));
    check('owner actually approves simultaneous exact off and high Work grants',highGrant.status===200&&highGrant.body.grants.some(g=>g.purpose==='work'&&g.selection.reasoningEffort==='off'&&g.status==='approved')&&highGrant.body.grants.some(g=>g.purpose==='work'&&g.selection.reasoningEffort==='high'&&g.status==='approved'),{status:highGrant.status});
@@ -271,6 +277,11 @@ try{
    const gs=await snapshot(),gg=grantFor(gs,'growth');await budgetRequest({revision:gs.revision,action:'revoke',grantId:gg.id});
    await negative('FALLBACK',async()=>{const x=await budgetRequest(grantInput((await snapshot()).revision,'work-fallback'));assert.equal(x.status,200);});
    await negative('STOP',async()=>{const x=await budgetRequest(grantInput((await snapshot()).revision,'work'));assert.equal(x.status,200);await writeFile(join(stateDir,'STOP'),'synthetic emergency stop');});
+   await newChat();const beforeStopped=(await readIndex()).length,stoppedLedger=(await snapshot()).totals.tasksTotal;
+   await ask('STOPRESEARCH',researchDefaultObjective);
+   const stoppedResearch=await waitFor(async()=>{const e=await events(sid);return e.some(t=>t.type==='assistant/message'&&JSON.stringify(t).includes('DISPATCH_REJECTED'))&&e.some(t=>t.type==='turn/end')?e:null;},'stopped research preflight rejected');
+   check('research catalog and default admission both honor existing host STOP before new work/budget',choices.STOPRESEARCH?.catalog?.capabilities?.find(c=>c.id==='research')?.availability?.available===false&&toolResultFor(stoppedResearch,'research').at(-1)?.kind==='research_route_unavailable'&&!workRequests.STOPRESEARCH&&(await readIndex()).length===beforeStopped&&(await snapshot()).totals.tasksTotal===stoppedLedger);
+
    const manual=(await rpc('session/create',{request:{cwd,agentPreset:'standard'}})).sessionId;
    await rpc('session/prompt',{request:{sessionId:manual,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:'FIXTURE_MANUAL_DEFAULT 只汇报当前路由'}]}});
    await waitFor(async()=>{const e=await events(manual);return e.some(t=>t.type==='assistant/message'&&JSON.stringify(t).includes('MANUAL_DEFAULT_deepseek-flash'));},'manual Work unaffected');
