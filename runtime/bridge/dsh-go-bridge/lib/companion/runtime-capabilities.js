@@ -12,7 +12,8 @@ export async function inspectResearchReadiness(ctx,{depth='normal',requestId='ca
   const budget=ctx.get('zyResearchBudget'),controller=ctx.get('sessionController'),preset=ctx.get('agentPresets'),llm=ctx.get('llm');
   if(!controller?.create||!ctx.get('permissionPresets')||!preset?.list||typeof budget?.routes!=='function'||typeof budget?.reserve!=='function'||!llm?.resolveCallConfig)return {state:'unavailable',reason:'native-research-components-missing'};
   const snap=typeof budget.snapshot==='function'?await budget.snapshot():null;
-  if(snap?.available===false||snap?.stopped===true)return {state:'not-authorized',reason:snap.stopped?'budget-stopped':'ledger-unavailable'};
+  if(snap?.stopped===true)return {state:'not-authorized',reason:'budget-stopped'};
+  if(snap?.available===false)return {state:'unavailable',reason:'ledger-unavailable'};
   const presets=await withDeadline(()=>preset.list());if(!Array.isArray(presets))return {state:'unknown',reason:'native-preset-unverified'};
   const analysis=presets.find(p=>p.id==='zy-analysis');
   if(!analysis||analysis.broken)return {state:'unavailable',reason:'analysis-preset-unavailable'};
@@ -32,7 +33,7 @@ export async function inspectRuntimeCapabilities(ctx,{routes={},mainChat,ownerPo
  try{http=web?.fetchProviders?.get?.('http')?.id??null;}catch{}
  const budget=ctx.get('zyResearchBudget'),budgetSnap=typeof budget?.snapshot==='function'?await withDeadline(()=>budget.snapshot()):null;
  items.push(scope('read',Boolean(http),'http-provider-missing'));
- items.push(!enabled('search')?row('search','not-authorized','owner-disabled'):!http?unavailable('search','http-provider-missing'):!budgetSnap?row('search','unknown','budget-state-unverified'):budgetSnap.available===false?row('search','unavailable','ledger-unavailable'):budgetSnap.stopped?row('search','not-authorized','budget-stopped'):typeof budget?.search!=='function'||!['bing-rss','searxng'].includes(budget.searchProvider)?row('search','unavailable','search-admission-unavailable'):row('search','available'));
+ items.push(!enabled('search')?row('search','not-authorized','owner-disabled'):!http?unavailable('search','http-provider-missing'):!budgetSnap?row('search','unknown','budget-state-unverified'):budgetSnap.stopped?row('search','not-authorized','budget-stopped'):budgetSnap.available===false?row('search','unavailable','ledger-unavailable'):typeof budget?.search!=='function'||!['bing-rss','searxng'].includes(budget.searchProvider)?row('search','unavailable','search-admission-unavailable'):row('search','available'));
  const research=await inspectResearchReadiness(ctx);
  items.push(row('research',research.state,research.reason,research.selection?{selection:research.selection}:{}));
  let nativeStandard=null;
