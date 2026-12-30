@@ -833,13 +833,22 @@ function memoryLearningCard(learning) {
   model.value=learning.model??'';model.disabled=!(learning.canChangeModel||learning.canPrepareEndpoint);
   const endpoint=learning.canPrepareEndpoint?h('input',{type:'url','aria-label':'首次独立模型 HTTPS 端点',maxLength:256,placeholder:'首次配置，例如 https://api.example.org/v1'}):null;
   const quota=h('input',{type:'checkbox','aria-label':'我确认独立模型的实际免费额度或硬配额'});
+  const evolution=learning.evolution;
+  const hasEvolution=typeof evolution?.enabled==='boolean';
+  const evolve=hasEvolution?h('input',{type:'checkbox','aria-label':'从已核验任务自主学习技能'}):null;
+  const learnCalls=hasEvolution?h('input',{type:'number',min:1,max:1000,step:1,'aria-label':'每日学习请求上限'}):null;
+  const learnTokens=hasEvolution?h('input',{type:'number',min:10000,max:10000000,step:1000,'aria-label':'每日学习保守Token预算'}):null;
+  if(hasEvolution){evolve.checked=evolution.enabled;learnCalls.value=evolution.maxCallsPerDay;learnTokens.value=evolution.maxTokensPerDay;}
   const note=h('p',{class:'small'},'配置与原生保存的模型名称不等于实际生效。保存后需主人安排安全重启，不自动重启、探测外部模型或启动后台学习。轻量模式仍有基础摘要/召回，不保证零模型消耗。');
   const save=h('button',{type:'button',class:'btn btn-primary'},'保存记忆学习设置');
   const changed=()=>{
-    const different=mode.value!==learning.mode||!model.disabled&&model.value.trim()!==(learning.model??'')||!!endpoint?.value.trim();
+    if(hasEvolution){evolve.disabled=mode.value!=='full';learnCalls.disabled=learnTokens.disabled=mode.value!=='full'||!evolve.checked;}
+    const evolutionChanged=hasEvolution&&((mode.value==='full'&&evolve.checked)!==evolution.enabled||
+      Number(learnCalls.value)!==evolution.maxCallsPerDay||Number(learnTokens.value)!==evolution.maxTokensPerDay);
+    const different=mode.value!==learning.mode||!model.disabled&&model.value.trim()!==(learning.model??'')||!!endpoint?.value.trim()||evolutionChanged;
     save.disabled=!learning.canEditMode||!different;
   };
-  for(const input of [mode,model,endpoint,quota])input?.addEventListener('input',changed);
+  for(const input of [mode,model,endpoint,quota,evolve,learnCalls,learnTokens])input?.addEventListener('input',changed);
   changed();
   save.addEventListener('click',()=>{
     const payload={expectedVersion:learning.version,mode:mode.value,confirm:true,quotaConfirmed:quota.checked};
@@ -847,7 +856,13 @@ function memoryLearningCard(learning) {
     if(endpoint?.value.trim()){payload.newEndpoint=endpoint.value.trim();payload.model=model.value.trim();}
     if(payload.model!==undefined&&!validLearningModel(payload.model)){toast('请填写有效模型名称，不要输入密钥。',true);return;}
     if(payload.newEndpoint!==undefined&&(!validLearningEndpoint(payload.newEndpoint)||payload.mode!=='lightweight')){toast('首次配置需保持轻量模式，填写无凭据、查询参数或密钥的 HTTPS 端点。',true);return;}
-    const altering=payload.mode==='full'||payload.model!==undefined||payload.newEndpoint!==undefined;
+    if(hasEvolution){
+      const calls=Number(learnCalls.value),tokens=Number(learnTokens.value);
+      if(!Number.isSafeInteger(calls)||calls<1||calls>1000||!Number.isSafeInteger(tokens)||tokens<10000||tokens>10000000){toast('请输入有效的每日学习限额。',true);return;}
+      payload.evolution={enabled:payload.mode==='full'&&evolve.checked,maxCallsPerDay:calls,maxTokensPerDay:tokens};
+    }
+    const stopping=learning.mode==='full'&&payload.mode==='full'&&evolution?.enabled===true&&payload.evolution?.enabled===false&&payload.model===undefined&&payload.newEndpoint===undefined;
+    const altering=payload.mode==='full'&&!stopping||payload.model!==undefined||payload.newEndpoint!==undefined;
     if(altering&&!quota.checked){toast('请先确认该独立模型的实际免费额度或服务商硬配额。',true);return;}
     runAction(save,'memory.learning.update',payload,{confirmText:'仅保存原生记忆配置，不会自动重启。'+(altering?'指定模型可能产生费用，确认实际服务商额度与凭据已由你核对。':'轻量仍保留基础记忆。'),
       onSuccess:()=>{toast('设置已保存并回读；需要安全重启才可能生效。');loadSection('memory',{silent:true});}});
@@ -857,13 +872,17 @@ function memoryLearningCard(learning) {
       ['端点（仅显示来源）',learning.endpointOrigin??'未配置或不可安全显示'],
       ['凭据',learning.credential==='configured-or-referenced'?'已配置或引用（未验证实际可用）':learning.credential==='absent'?'未配置':'无法确认'],
       ['宿主模型桥接（实际插件状态）',learning.hostLlmEnabled===false?'关闭':learning.hostLlmEnabled===true?'开启':'未核实'],
-      ['策略、环境规律和技能',learning.learningLayers?.policies==='disabled-in-saved-lightweight-mode'?'轻量设置会停用这三层；基础记忆增长不代表已开启深度学习':learning.learningLayers?.policies==='configured-awaiting-eligible-experience'?'按配置可学习，需有符合条件的经历和反馈；不保证每轮产生记录':'尚未核实可用的深度学习路线'],
+      ['策略、环境规律和技能',learning.learningLayers?.policies==='disabled-in-saved-lightweight-mode'?'轻量设置会停用这三层；基础记忆增长不代表已开启深度学习':learning.learningLayers?.policies==='configured-awaiting-eligible-experience'?'按配置可学习，需有符合条件的经历和反馈；不保证每轮产生记录':learning.learningLayers?.policies==='learning-budget-not-authorized'?'完整模式已保存；自主学习限额尚未授权':'尚未核实可用的深度学习路线'],
       ['失败回退',learning.fallbackToHost?'回退宿主':'不回退宿主'],['模型实际费用/余额','由服务商账单或硬配额核对，宿主未验证'],['运行状态','当前保存值，不代表已重启生效']]),
     (learning.reasons??[]).length?h('div',{class:'error-box'},...(learning.reasons??[]).map(r=>h('p',{},problemLabels[r]??'原生条件未确认'))):null,
     h('p',{class:'small'},'当前端点已有凭据时不能从这里更换地址；避免旧密钥被发往新服务。不要在此输入密钥，独立凭据通过宿主现有安全配置提供。'),
     h('label',{class:'field-row'},h('span',{},'学习模式'),mode),
     h('label',{class:'field-row'},h('span',{},'独立学习模型（同一端点）'),model),
     endpoint?h('label',{class:'field-row'},h('span',{},'首次安全配置独立端点（可选）'),endpoint):null,
+    hasEvolution?h('label',{class:'row'},evolve,h('span',{},'从真实已核验任务自主学习技能')):null,
+    hasEvolution?h('label',{class:'field-row'},h('span',{},'每日学习物理请求上限（UTC）'),learnCalls):null,
+    hasEvolution?h('label',{class:'field-row'},h('span',{},'每日学习保守Token预算'),learnTokens):null,
+    hasEvolution?h('p',{class:'small'},'仅额外学习链；重试计入请求，基础记忆另计，不代表真实费用。停止或降低预算保存后拒绝新学习请求，在途可以结束。技能/实际用量见App身份页。'):null,
     h('label',{class:'row'},quota,h('span',{},'我确认此独立模型已有实际免费额度或服务商硬配额。')),
     note,h('div',{class:'row'},save));
 }

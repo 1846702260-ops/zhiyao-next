@@ -69,7 +69,7 @@ async function payloadCheck(name, expected, previous, p){
  {keys:Object.keys(sent??{}).sort(),mode:sent?.mode,quota:sent?.quotaConfirmed});
 }
 try{
- browser=await chromium.launch({executablePath:process.env.ZY_CHROME||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-background-networking','--no-proxy-server'],env:{PATH:process.env.PATH,HOME:home,XDG_CONFIG_HOME:join(home,'.config'),XDG_CACHE_HOME:join(home,'.cache'),LANG:'C.UTF-8'}});
+ browser=await chromium.launch({executablePath:process.env.ZY_CHROME||'/usr/bin/chromium',headless:true,chromiumSandbox:true,args:['--disable-dev-shm-usage','--disable-gpu','--disable-background-networking','--no-proxy-server'],env:{PATH:process.env.PATH,HOME:home,XDG_CONFIG_HOME:join(home,'.config'),XDG_CACHE_HOME:join(home,'.cache'),LANG:'C.UTF-8'}});
  context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1});
  const p=await open({hostLlm:null,mode:'lightweight'},null);
  check('unverified host bridge displayed, full unavailable and mode/model disabled',await p.getByText('未核实',{exact:true}).isVisible()&&await mode(p).isDisabled()&&await model(p).isDisabled()&&await p.locator('option[value=full]').isDisabled()&&await endpoint(p).count()===0);
@@ -121,6 +121,21 @@ try{
  check('new endpoint has no credentials/bridge fallback, still not ready for full',setting.credential==='absent'&&setting.fallbackToHost===false&&await a.locator('option[value=full]').isDisabled());
  await a.screenshot({path:join(out,'first-route-390.png'),fullPage:true});result.screenshots.push('first-route-390.png');
  await a.close();
+ const learn=await open({mode:'full',evolution:{enabled:false,maxCallsPerDay:24,maxTokensPerDay:300000}},{writable:true});
+ const opt=learn.getByRole('checkbox',{name:'从已核验任务自主学习技能',exact:true});
+ const calls=learn.getByRole('spinbutton',{name:'每日学习请求上限',exact:true});
+ const tokens=learn.getByRole('spinbutton',{name:'每日学习保守Token预算',exact:true});
+ check('new learning controls display saved independent opt-in off',!(await opt.isChecked())&&await calls.isDisabled());
+ const beforeGrant=posts.length;await opt.check();await calls.fill('8');await tokens.fill('80000');await save(learn).click();
+ check('evolution grant requires explicit owner quota confirmation before POST',posts.length===beforeGrant&&!(await dialog(learn).isVisible()));
+ await quota(learn).check();await save(learn).click();await dialog(learn).waitFor();await confirm(learn);
+ await learn.waitForFunction(()=>document.querySelector('[aria-label="从已核验任务自主学习技能"]')?.checked===true&&document.querySelector('[aria-label="每日学习请求上限"]')?.value==='8');
+ check('native evolution grant precise fields and preserved independent model',posts.length===beforeGrant+1&&setting.evolution.enabled===true&&setting.evolution.maxCallsPerDay===8&&setting.evolution.maxTokensPerDay===80000&&setting.model==='fixture-model');
+ await learn.screenshot({path:join(out,'learning-quota-390.png'),fullPage:true});result.screenshots.push('learning-quota-390.png');
+ const beforeStop=posts.length;await opt.uncheck();await save(learn).click();await dialog(learn).waitFor();await confirm(learn);
+ await learn.waitForFunction(()=>document.querySelector('[aria-label="从已核验任务自主学习技能"]')?.checked===false);
+ check('explicit stop without new cost grant retains full mode and independent route',posts.length===beforeStop+1&&posts.at(-1).quotaConfirmed===false&&setting.mode==='full'&&setting.evolution.enabled===false);
+ await learn.close();
  check('only expected actions were POSTed, no restart/other endpoint',allPaths.filter(([m])=>m==='POST').every(([,p])=>p==='/zy-admin/api/actions')&&posts.every(p=>p.action==='memory.learning.update'));
  check('no page JS errors',result.errors.length===0);
 }catch(error){
