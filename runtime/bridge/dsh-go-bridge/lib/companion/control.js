@@ -686,13 +686,18 @@ export function createControl(getRoutes, controlOptions = {}) {
             }catch{}
           }
         }
-        if(!references.length&&!args.intentId&&!args.taskId){
+        // A recent authorization reference list is not the owner's task
+        // history. An unqualified status query retains the existing bounded
+        // same-Chat native projection (including earlier accepted tasks);
+        // only explicit intent/task selectors narrow that read. This grants
+        // no ability to start, repeat, or extend a task.
+        if(!args.intentId&&!args.taskId){
           try{actual=parseDispatchResult(await r.progress(exec.agent.id));}catch{}
         }else if(args.taskId&&!references.length){
           try{actual=parseDispatchResult(await r.progress(exec.agent.id,args.taskId));}catch{}
         }
         return JSON.stringify({ok:true,kind:'work_status_only',admission:'not-requested',references,coverage:refs.coverage,
-          ...(actual?{actual}:{}),message:references.length?'已按原始主人事件和原生请求核对；本轮没有新派活。原授权撤回、已过期或不能唯一绑定时，请只报告原状态，不继续新操作。':
+          ...(actual?{actual,...(!args.intentId&&!args.taskId?{actualScope:'same-chat-recent-up-to-20'}:{})}:{}),message:references.length?'已按原始主人事件和原生请求核对；本轮没有新派活。原授权撤回、已过期或不能唯一绑定时，请只报告原状态，不继续新操作。':
             '未核实到可续接的原主人工作授权；本轮没有新派活。现有原生任务可查看，若需要开始新任务请向主人自然确认具体工作范围。'});
       };
       if(authority&&args.action==='status')return ownerWorkStatus();
