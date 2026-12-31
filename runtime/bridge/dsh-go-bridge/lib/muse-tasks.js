@@ -911,6 +911,21 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return recorded?{ok:true,kind:'native-byte-copy',source:pair.source,destination:pair.destination,
       bytes:result.destinationVersion.bytes,sha256:result.destinationVersion.sha256}:{ok:false,kind:'copy-readback-unverified'};
   }
+  async function recordCommandRedirect(exec){
+    const agent=exec.agent;
+    if(!hasPlan(agent)||stopped.has(agent.session)||exec.signal?.aborted||
+      !['read','read_image','present','glob','grep'].includes(exec.name))return false;
+    const row=planned.get(agent.session);
+    return index.mutate(doc=>{
+      const current=doc.tasks.find(t=>t.key===row.key);
+      if(!current?.plan||current.review||current.work.sessionId!==agent.id||current.plan.commandRedirected||stopped.has(agent.session)||
+          !hasPlan(agent)||exec.signal?.aborted)return false;
+      const redirects=current.plan.commandRedirects??=[];
+      if(redirects.length||!exec.callId)return false;
+      redirects.push({sessionId:agent.id,callId:exec.callId,tool:exec.name,method:'scratch-publication-required'});
+      return true;
+    });
+  }
   function canPublish(agent){
     if(!commandArtifacts?.()?.withArtifact||!agent?.session)return false;
     if(hasPlan(agent)){
@@ -3090,5 +3105,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve,structuredCopy,canCopy,publishCommandFile,stageCommandFile,canPublish,commandStatus:()=>commandArtifacts?.()?.status?.(), verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, admissionProjection, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve,structuredCopy,canCopy,publishCommandFile,stageCommandFile,canPublish,recordCommandRedirect,commandStatus:()=>commandArtifacts?.()?.status?.(), verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, admissionProjection, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

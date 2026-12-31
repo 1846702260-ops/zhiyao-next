@@ -67,8 +67,9 @@ export async function inspectRuntimeCapabilities(ctx,{routes={},mainChat,ownerPo
    commands?.platform!=='linux'?'isolated-command-platform-unavailable':'isolated-command-runner-unavailable';
  items.push(row('commands',commandState,commandReason,
    {scope:'isolated-scratch',configured:commands?.nativeBinding===true,hostEffects:false,
-    ...(typeof commands?.verifiedAt==='string'?{verifiedAt:commands.verifiedAt}:{}),
+    ...(Number.isSafeInteger(commands?.verifiedAt)&&commands.verifiedAt>0?{verifiedAt:new Date(commands.verifiedAt).toISOString()}:{}),
     ...(commandState==='available'?{admission:'per-request'}:{})}));
+ items.push(row('script-workflows','unavailable','ptc-isolation-unverified',{scope:'model-script',configured:true,hostEffects:false}));
  items.push(scope('memory-search',typeof ctx.get('zyCuratedMemory')?.list==='function','native-memory-unavailable'));
  items.push(scope('space',typeof routes.ownerSpaceServiceFor==='function','native-space-unavailable'));
  items.push(scope('growth',typeof routes.ownerGrowthOperation==='function','native-growth-unavailable'));

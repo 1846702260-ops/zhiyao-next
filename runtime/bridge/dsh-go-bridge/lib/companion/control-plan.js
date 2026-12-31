@@ -235,6 +235,9 @@ export function advance(plan,events,{anchorSeq,turn,end},cwd,{nativeWriteTrusted
     if(msg.isError||data.error||exit){
       const redirected=call.name==='bash'&&plan.copyAttempts?.some(a=>a.callId===call.callId&&a.sessionId===sessionId&&a.method==='structured-copy-required');
       if(redirected&&!plan.copyRedirected){plan.copyRedirected=true;continue;}
+      const scratchRedirect=plan.commandRedirects?.some(a=>a.callId===call.callId&&a.sessionId===sessionId&&a.tool===call.name&&a.method==='scratch-publication-required');
+      if(scratchRedirect&&!plan.commandRedirected){plan.commandRedirected=true;continue;}
+
 
       const error=[data.error?.code,data.error?.name,text.slice(0,250)].join(' ');
       if(!['read','web_fetch','glob','grep'].includes(call.name) ||
@@ -408,6 +411,7 @@ export function guidance(plan) {
     (plan.lastSeq<0?'步骤[序号,建议,标准,所需类型]'+JSON.stringify(steps):'')+
     ' 证据[编号,类型,来源]'+JSON.stringify(refs)+
     (subjectCandidates(plan).length?' 宿主已绑定当前可候选的步骤与 refs（仍需检查实际内容并给 finding）'+JSON.stringify(subjectCandidates(plan)):'')+
+    (plan.commandRedirected?' 已阻止一次直接访问隔离结果。请走 zy_publish_command_file 后独立原生 read/present，不再直接访问隔离目录。':'')+
     (plan.revision?' 已使用唯一修正机会，改用不同的安全方法，不能重复失败的操作。':'');
 }
 

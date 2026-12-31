@@ -244,3 +244,20 @@ test('same-call real byte witness, exact present and current terminal file form 
     assert.equal(seen.length,0,JSON.stringify(scenario));
   }
 });
+
+test('declared generated artifact cannot be replaced by a present existing source; real source presentation remains available',async()=>{
+  const file='already-existed.txt',path=row.cwd+'/'+file,content='an existing source';
+  const rd=call(3,'read',{file_path:path});
+  const cel=call(5,'present',{files:[{path}]},2);
+  const end=ev(6,'deliverables/presented',{turn:1,callId:cel.data.callId,files:[{path}]});
+  const middle=[rd,result(4,rd,rendered(path,'1: '+content)),cel,end,result(7,cel,'Delivered')];
+  const metadata=()=>({exists:true,bytes:Buffer.byteLength(content),sha256:digest(content),version:'1'.repeat(64)});
+  const requestedArtifact={...row,plan:{proofContract:2,steps:[{proof:'artifact',file}],evidence:[]}};
+  const blocked=await run(middle,{row:requestedArtifact,verifyFile:metadata});
+  assert.equal(blocked.deliverables,undefined);
+  assert.deepEqual(blocked.deliveryObservations,{requested:1,delivered:0,withheld:1});
+  assert.ok(blocked.limitations.includes('native-present-artifact-unverified'));
+  const source=await run(middle,{row:{...row,plan:{proofContract:2,steps:[{proof:'source',file}],evidence:[]}},verifyFile:metadata});
+  assert.equal(source.deliverables[0].role,'source');
+  assert.equal(source.deliverables[0].sha256,digest(content));
+});

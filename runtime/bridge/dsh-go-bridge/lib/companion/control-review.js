@@ -81,7 +81,7 @@ export function deriveReceiptState(row, result) {
     // file that has disappeared/changed before delivery.
     const facts=row?.executionEvidence;
     const artifactUnverified=plan.steps?.some(s=>s.proof==='artifact')&&facts&&
-      (facts.coverage!=='complete'||facts.limitations?.some(x=>['durable-file-mismatch','durable-file-unverified','native-present-readback-incomplete','native-present-version-changed','native-present-copy-unverified','file-readback-limit'].includes(x)));
+      (facts.coverage!=='complete'||facts.limitations?.some(x=>['durable-file-mismatch','durable-file-unverified','native-present-readback-incomplete','native-present-version-changed','native-present-copy-unverified','native-present-artifact-unverified','file-readback-limit'].includes(x)));
     const planVerified = plan.stopReason === 'verified'&&!artifactUnverified;
     if (summary && complex) {
       // Plan verification is evidence, not the user's answer: complex/calculation results
@@ -129,7 +129,9 @@ function evidenceReport(row){
   const facts=evidence?.facts??[];
   const reads=facts.filter(f=>f.kind==='file-read'&&f.status==='returned').length;
   const writes=facts.filter(f=>f.kind==='file-write'&&f.readback?.status==='matches-write').length;
-  const files=evidence?.deliverables?.filter(f=>f.readback==='verified').length??0;
+  const files=evidence?.deliverables?.filter(f=>f.readback==='verified'&&f.role!=='source'&&f.role!=='file').length??0;
+  const sources=evidence?.deliverables?.filter(f=>f.readback==='verified'&&f.role==='source').length??0;
+  const located=evidence?.deliverables?.filter(f=>f.readback==='verified'&&f.role==='file').length??0;
   const partial=evidence?.deliverables?.filter(f=>f.readback==='metadata-only').length??0;
   const planSteps=row?.plan?.steps??[];
   const verifiedSteps=planSteps.filter(s=>s.status==='verified').length;
@@ -137,6 +139,8 @@ function evidenceReport(row){
   if(reads)parts.push('实际读取 '+reads+' 次文件');
   if(writes)parts.push(writes+' 次最终文件写入已独立核对字节');
   if(files)parts.push(files+' 个实际成果文件可查看，字节已核对');
+  if(sources)parts.push(sources+' 个已有资料文件可查看，字节已核对');
+  if(located)parts.push(located+' 个已定位文件可查看，未认定为本任务已核验成果');
   if(partial)parts.push(partial+' 个已定位文件仅核对元数据');
   if(evidence?.deliveryObservations?.withheld>0)
     parts.push('执行侧已请求交付 '+evidence.deliveryObservations.withheld+' 个文件，但当前版本或读取证据尚不能核实，未附入原对话');

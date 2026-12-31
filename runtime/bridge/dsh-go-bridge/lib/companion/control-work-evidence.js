@@ -304,19 +304,36 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
     for(const item of [...presented.values()].slice(0,MAX_FILES)){
       const required=requiredCopies(row.plan??{}).filter(p=>p.destination===item.path);
       const f=files.get(item.path),w=f?.lastWrite,r=f?.lastRead;
+      const generated=row.plan?.steps?.some(step=>step.proof==='artifact'&&!step.readbackOf&&step.file===item.path);
+      const independent=row.plan?.steps?.some(step=>step.proof==='artifact'&&step.readbackOf&&step.file===item.path);
+      const separate=r?.callSeq>w?.resultSeq&&r.resultSeq<item.seq&&r.fact?.tool==='read';
+      const native=w?.nativeReadback&&w.resultSeq<item.seq;
+      const readVersion=separate?row.plan?.evidence?.find(e=>e.kind==='artifact'&&e.file===item.path&&
+        e.seq===r.resultSeq&&e.write===w.resultSeq&&!e.lineageUnknown)?.observedVersion:null;
+      // A present event for a pre-existing file alone isn't proof of the
+      // requested newly generated/modified artifact. A legitimate existing
+      // source file stays deliverable; never quietly promote it to artifact.
+      if(generated&&(!w||w.resultSeq>=item.seq||(!separate&&(independent||w.publishWitness||w.copyWitness||!native))||
+        w.publishWitness&&!sameVersion(readVersion,w.publishWitness.destinationVersion)||
+        !w.expectedHash&&!readVersion)){
+        add('native-present-artifact-unverified');continue;
+      }
       if(required.length&&(!w?.copyWitness||w.fact.readback?.status!=='matches-write'||
           !r||r.callSeq<=w.resultSeq||r.resultSeq>=item.seq||required.some(p=>p.source!==w.copyWitness.source))){
         add('native-present-copy-unverified');continue;
       }
-      let m;try{m=await verifyFile({row,relativePath:item.path,kind:'native-present',strictVersion:!!w?.copyWitness});}catch{/* unavailable */}
+      let m;try{m=await verifyFile({row,relativePath:item.path,kind:'native-present',strictVersion:!!(w?.copyWitness||w?.publishWitness||generated&&readVersion)});}catch{/* unavailable */}
       if(m?.exists!==true||!idx(m.bytes))continue;
       const verified=typeof m.sha256==='string'&&SHA.test(m.sha256);
       // If a native write bound the exact bytes, don't attach a later
       // replacement at the same path as if it were this task's result.
       const expected=files.get(item.path)?.lastWrite?.expectedHash;
-      if(expected&&m.sha256!==expected||w?.copyWitness&&!sameVersion(w.copyWitness.destinationVersion,m)){add('native-present-version-changed');continue;}
+      if(expected&&m.sha256!==expected||w?.copyWitness&&!sameVersion(w.copyWitness.destinationVersion,m)||w?.publishWitness&&!sameVersion(w.publishWitness.destinationVersion,m)||generated&&readVersion&&!sameVersion(readVersion,m)){add('native-present-version-changed');continue;}
+      if(generated&&!verified){add('native-present-artifact-unverified');continue;}
       if(!verified&&m.reason!=='file-too-large')continue;
-      deliverables.push({...item,bytes:m.bytes,...(verified?{sha256:m.sha256}:{}),readback:verified?'verified':'metadata-only'});
+      const role=generated||w?.fact?.readback?.status==='matches-write'&&(separate||native)?'artifact':
+        row.plan?.steps?.some(s=>s.proof==='source'&&s.file===item.path)||!w?'source':'file';
+      deliverables.push({...item,role,bytes:m.bytes,...(verified?{sha256:m.sha256}:{}),readback:verified?'verified':'metadata-only'});
       // An internal consumer may use the same independently verified write,
       // read-after-write and native presentation chain. Never add raw path or
       // extra SHA to the public/model receipt just to learn a procedure.

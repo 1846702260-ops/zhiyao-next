@@ -385,6 +385,7 @@ export function apply(ctx, config) {
   const preparationIndexPath=join(process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),'dsh-go','muse-tasks.json');
   const preparationCwd=agent=>isPreparationCwd(preparationIndexPath,agent?.session?.header?.cwd);
   ctx.provide('zyOwnerPolicy',ownerSettings);
+  let currentTasks;
   let nativeWorkTurnKind=()=> 'unknown';
   const commandIsolation=installCommandIsolation(ctx,{
     verifiedAgent:agent=>!!agent?.session&&typeof agent.id==='string'&&ctx.get('agents')?.get?.(agent.id)===agent,
@@ -393,6 +394,7 @@ export function apply(ctx, config) {
     // The explicit native stage tool copies only a verified chosen input.
     // No live owner workspace is automatically mounted into a command.
     readRoot:()=>null,readInputs:()=>[],
+    onScratchRedirect:exec=>currentTasks?.recordCommandRedirect?.(exec),
   });
   const effectApproval=installManagedDeleteApproval(ctx,{
     mustConfirm:async agent=>agent?.session&&typeof agent.id==='string'&&ctx.get('agents')?.get?.(agent.id)===agent?true:null,
@@ -590,7 +592,6 @@ export function apply(ctx, config) {
     return ownerContext.prepare(agent,turn,prepared,preset,{assigned,signal});
   });
   const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
-  let currentTasks;
   // Only the exact task association, never another budget or model record.
   // A reattached automated worker remains distinguishable from a manual
   // Work session if the budget binding is absent or the budget file fails.
