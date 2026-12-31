@@ -1002,7 +1002,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         const expected=entry.standardWork?'standard':'zy-analysis';
         if (webCtx.get('agentPresets')?.presetForSession(agent.session)!==expected)
           throw Error('Work preset changed before submission');
-        if(entry.dispatchSelection&&JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))throw Error('Work model changed before submission');
+        if((entry.dispatchSelection||entry.admissionToken)&&JSON.stringify(agent.model.current())!==JSON.stringify(entry.selection))throw Error('Work model changed before submission');
+        if(entry.research&&entry.admissionToken&&nativePolicy(agent.session)!=='read-only:read-only:ask')
+          throw new MuseTaskError(409,'muse/research-permission-unverified','原生研究权限已变化，未提交。');
         // Read the native durable anchor before retrying the same plugin ID.
         // If uncertain, fail closed instead of duplicating an execution.
         const events=await readEvents(entry.work.sessionId);
@@ -1746,8 +1748,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if(input.plan?.steps.some(s=>s.proof==='browser')&&
         (!getBrowser()?.supports(input.plan.urls)||getBrowser()?.capacity?.().active))
       throw new MuseTaskError(409,'muse/browser-busy','浏览器正在执行其他任务或未授权当前地址，未提交新任务。');
-    const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research, input.standardWork);
-    if(input.admissionToken)await journalUpdate(key,{stage:'worker-created',workSessionId});
+    const { sessionId: workSessionId, created: sessionCreated } = await createWorkSession(input.work, input.research, input.standardWork,
+      input.admissionToken?workSessionId=>journalUpdate(key,{stage:'worker-created',workSessionId}):null);
     let selection;
     if (input.research && (snapshotInfo||recovery||dispatch||input.analysisSelection)) {
       // Native per-task config: select the approved growth model on THIS Work session's agent.
@@ -1896,7 +1898,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return { entry: updated ?? entry, created: true };
   }
 
-  async function createWorkSession(work, research, standardWork) {
+  async function createWorkSession(work, research, standardWork, onCreated=null) {
     const ctl = controller();
     if (work.sessionId !== undefined) {
       try { await readState(work.sessionId); } catch (error) { throw controllerFailure('work', error); }
@@ -1905,16 +1907,19 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const target = createTarget(work);
     try {
       const result = await ctl.create(research ? {...target, agentPreset: 'zy-analysis'} : standardWork ? {...target,agentPreset:'standard'} : target);
+      if (typeof result?.sessionId !== 'string' || result.sessionId.length === 0)
+        throw new MuseTaskError(502, 'muse/work-create-failed', '宿主未返回新建的 Work 会话');
+      // Record the actual native session identity even when a subsequent
+      // preset/permission/model check refuses to submit a prompt. Never
+      // delete the native history merely to make a failure disappear.
+      if(onCreated)await onCreated(result.sessionId);
       if (research && result?.agentPreset !== 'zy-analysis') throw new Error('Restricted preset unavailable');
-      // Unattended workers must never inherit the host's danger-full-access / never default.
-      // Pin durable read-only sandbox + ask approval BEFORE the first prompt is submitted.
       if (research) {
         const perm = webCtx.get?.('permissionPresets');
         const sessionObj = webCtx.get?.('sessions')?.get?.(result.sessionId);
-        if (perm && sessionObj) perm.set(sessionObj, 'read-only');
-      }
-      if (typeof result?.sessionId !== 'string' || result.sessionId.length === 0) {
-        throw new MuseTaskError(502, 'muse/work-create-failed', '宿主未返回新建的 Work 会话');
+        if (perm && sessionObj) await perm.set(sessionObj, 'read-only');
+        if(onCreated&&(!sessionObj||nativePolicy(sessionObj)!=='read-only:read-only:ask'))
+          throw new MuseTaskError(409,'muse/research-permission-unverified','原生研究会话的只读及确认权限不可核对，未提交。');
       }
       return { sessionId: result.sessionId, created: true };
     } catch (error) {
@@ -2145,9 +2150,10 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if(Number.isInteger(row.admissionEventSeq))return row;
     const agent=webCtx.get('agents')?.get(row.chat.sessionId);
     if(!agent||webCtx.get('agentPresets')?.presetForSession(agent.session)!=='dsh-go-companion')return row;
-    const presentText=row.browser?'浏览器任务已经安排好了，画面是否显示要等真实连接确认。你可以继续和我说话。':
+    const selectionNote=row.selectionSource==='owner-approved-exact-effort'&&row.selection?.reasoningEffort?' 本次 Work 使用已获主人授权的 '+row.selection.reasoningEffort+' 档，不改变主聊天模型。':'';
+    const presentText=(row.browser?'浏览器任务已经安排好了，画面是否显示要等真实连接确认。你可以继续和我说话。':
       row.research?'这项调查已经安排好了。我会核对结果再告诉你。':
-        '这项工作已经安排好了，我会核对真实结果再回来告诉你。你可以继续和我说话。';
+        '这项工作已经安排好了，我会核对真实结果再回来告诉你。你可以继续和我说话。')+selectionNote;
     const persist=async(seq)=>await index.mutate(doc=>{
       const target=doc.tasks.find(x=>x.key===row.key);
       if(target&&!Number.isInteger(target.admissionEventSeq)){
