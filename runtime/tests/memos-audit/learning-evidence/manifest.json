@@ -3,12 +3,12 @@
     {
       "path": "dist/adapters/deepseek-harness/bridge.js",
       "beforeSha256": "c021d6ba3e1a5d0fce21a338ac76b40203e530d50d87fa059d11298752728f31",
-      "afterSha256": "6e99f1b16ee1801784c96798d7ead64128f9fda89ae032f6a33653edb036a012"
+      "afterSha256": "98d65e629dc53024abef21dd46d55de7ae34b453fa2f60fb8acdae0f8e502519"
     },
     {
       "path": "dist/adapters/deepseek-harness/index.js",
       "beforeSha256": "fbe40bfff714378525f1da202b6a895e54bde1c4d78208977fc3a79dbdd02c7f",
-      "afterSha256": "c08ba50e79e7b8992af8f170ac78bf87766d7fbd2a0341ca76cdfba5b2a63c9e"
+      "afterSha256": "f992743ec1ed4543a81a07f9fcc79ac133b3d7150d94e79944c1c059cbcd2273"
     },
     {
       "path": "dist/core/config/defaults.js",
@@ -119,6 +119,21 @@
       "path": "dist/core/storage/repos/skills.js",
       "beforeSha256": "a714bb297335db22df447885b40879c26e7a7ab33314defc175bf4e67bf781e4",
       "afterSha256": "d37e3626f4dfe4bd855e37033cc2b0d8ca2de8145267ec249f9cbda067f704a8"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/owner-memory.js",
+      "beforeSha256": "7352de8018c999a47ee030b4a1ead98fe66538490c5549e2c83f75a389cad81d",
+      "afterSha256": "6136dc595f67eff90f36746b4b00d12dbaa234ff81829ac133328d750ba99e8f"
+    },
+    {
+      "path": "dist/core/pipeline/owner-memory.js",
+      "beforeSha256": "68798e040aea563233e31c9ffcc7a8892680ec09bc77abe712f3113d83082282",
+      "afterSha256": "d9e5869aff50e2d84c077f69eb78bc496badbbf48848538b0b45480c2bee70c6"
+    },
+    {
+      "path": "dist/core/runtime/owner-data-policy.js",
+      "beforeSha256": null,
+      "afterSha256": "e15ca43be9094cb70c84c9567b6dec7bee9583d1b01c557d40a86f1619cd4f0b"
     }
   ]
 }

@@ -23,8 +23,9 @@ with tempfile.TemporaryDirectory(prefix='.memos-learning-stage-',dir=out.parent)
     stage=pathlib.Path(d)/'package'
     subprocess.run(['python3',str(HERE.parent/'foreground-retrieval/stage-runtime.py'),'--source-package',str(src),'--output',str(stage)],check=True)
     verify(stage,'beforeSha256')
-    for flags in (['--dry-run'],[]):
-       subprocess.run(['patch','--batch','--forward','-p1',*flags],cwd=stage,input=(HERE/'runtime.patch').read_bytes(),check=True)
+    for patchname in ('runtime.patch','owner-policy.patch'):
+        for flags in (['--dry-run'],[]):
+            subprocess.run(['patch','--batch','--forward','-p1',*flags],cwd=stage,input=(HERE/patchname).read_bytes(),check=True)
     verify(stage,'afterSha256')
     if out.exists() or out.is_symlink():raise SystemExit('output appeared during staging')
     stage.rename(out)

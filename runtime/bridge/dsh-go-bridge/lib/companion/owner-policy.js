@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {builtinSkillIds,builtinSkillCatalog} from './builtin-skills.js';
 
-const actions = ['search','read','weather','applications','env','memory-search','research','standard-work'];
+const actions = ['search','read','weather','applications','env','memory-search','memory-auto-store','research','standard-work'];
 const modes = ['off','configured','custom','public'];
 const searchIds=['exa-mcp','tavily-keyless','bing-rss','searxng'];
 // The same eight owner controls also govern their real native Chat tools.
