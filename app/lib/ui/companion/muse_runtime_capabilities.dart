@@ -64,16 +64,53 @@ class MuseRuntimeCapabilitiesSheet extends ConsumerWidget {
       'owner-disabled' => zh ? '主人已关闭' : 'Disabled by owner',
       'missing-provider' || 'provider-missing' || 'provider_missing' => zh ? '供应商/路线未接通' : 'Provider or route missing',
       'route-unavailable' || 'not-configured' => zh ? '路线未配置或不可用' : 'Route not configured or unavailable',
+      'analysis-preset-unavailable' => zh ? '缺少可用的专用研究预设' : 'Dedicated research preset unavailable',
+      'provider-not-yet-verified' => zh ? '搜索源尚未实测' : 'Search provider not yet verified',
+      'no-recent-relevant-candidates' => zh ? '近期没有核实到相关候选' : 'No recent relevant candidates verified',
+      'provider-rate-limited' => zh ? '搜索源当前限流' : 'Search provider rate limited',
+      'no-approved-native-model' || 'no-approved-analysis-route' => zh ? '无已授权的执行模型' : 'No authorized execution model',
+      'work-model-readiness-unverified' || 'native-preset-unverified' => zh ? '执行准备状态待核实' : 'Execution readiness unverified',
+      'admission_unconfirmed' || 'admission-unknown' => zh ? '受理状态待核实' : 'Admission unverified',
       'unknown' || null => zh ? '原因尚未核实' : 'Reason unverified',
       _ => code!,
     };
     final rows = {for (final item in runtime?.items ?? const <ZyRuntimeCapability>[]) item.id: item};
     String stateLabel(ZyRuntimeState state) => switch (state) {
-      ZyRuntimeState.available => zh ? '路线及授权已核' : 'Route and grant verified',
+      ZyRuntimeState.available => zh ? '当前路线配置可用' : 'Route configured as available',
       ZyRuntimeState.notAuthorized => zh ? '未获授权' : 'Not authorized',
       ZyRuntimeState.unavailable => zh ? '不可用' : 'Unavailable',
       ZyRuntimeState.unknown => zh ? '待核实' : 'Unverified',
     };
+    String subtitle(String id, ZyRuntimeCapability? row) {
+      final state = row?.state ?? ZyRuntimeState.unknown;
+      final parts = <String>[stateLabel(state)];
+      if (state != ZyRuntimeState.available) parts.add(reason(row?.reason));
+      if (id == 'search') {
+        if (row?.verification == 'candidates-only') {
+          parts.add(zh ? '仅候选已验证，正文待验证' : 'Candidates verified only; full text unverified');
+        } else if (row?.providerReadiness == 'unknown' && row?.reason != 'provider-not-yet-verified') {
+          parts.add(zh ? '搜索源实际响应待核实' : 'Provider response unverified');
+        } else if (state == ZyRuntimeState.available && row?.verification == null) {
+          parts.add(zh ? '实际搜索结果待核实' : 'Search results unverified');
+        }
+      }
+      if (id == 'standard-work' || id == 'browser-work') {
+        if (row?.configured == true && state != ZyRuntimeState.available) {
+          parts.add(zh ? '执行组件已配置' : 'Execution components configured');
+        }
+        if (row?.admission == 'selection-required') {
+          parts.add(zh ? '需选择已授权执行模型' : 'Authorized execution model selection required');
+        } else if (state == ZyRuntimeState.available) {
+          parts.add(zh ? '每次受理须独立核实' : 'Each admission needs verification');
+        }
+        if (id == 'browser-work' && state == ZyRuntimeState.available) {
+          parts.add(zh ? '实际启动及画面须独立验证' : 'Launch and visual frame need verification');
+        }
+        // The latest accepted/unknown/rejected intent is in Pet Activity;
+        // never translate a reusable route declaration into admission success.
+      }
+      return parts.join(' · ');
+    }
     final execution = data?.modelExecution;
     final selected = execution?.selection;
     final toolBudget = data?.chatToolBudget;
@@ -181,7 +218,7 @@ class MuseRuntimeCapabilitiesSheet extends ConsumerWidget {
                     leading: Icon(icon, color: color),
                     title: Text(label(id)),
                     subtitle: Text(
-                      [stateLabel(state), if (state != ZyRuntimeState.available) reason(row?.reason)].join(' · '),
+                      subtitle(id, row),
                     ),
                   );
                 },

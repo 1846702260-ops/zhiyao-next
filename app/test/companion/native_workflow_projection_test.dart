@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
-import 'package:dsh_app/ui/companion/muse_owner_intent.dart';
 import 'package:dsh_app/ui/pets/pet_hub_activity_detail.dart';
 import 'package:dsh_app/ui/pets/pet_hub_data.dart';
 import 'package:dsh_app/ui/pets/pet_hub_tabs.dart';
@@ -135,50 +134,21 @@ void main() {
     expect(rows.where((r) => r.workSessionId == 'child-1'), hasLength(1));
     expect(rows.singleWhere((r) => r.workSessionId == 'chat-main').source, HubActivitySource.chat);
   });
-  testWidgets('native workflow links open readonly detail callback not Work composer', (tester) async {
-    final t = decodeMuseTask(dto(status: 'running', running: true));
-    var normal = 0;
+  testWidgets('native workflow activity row opens readonly detail callback, not Work composer', (tester) async {
+    final t=decodeMuseTask(dto(status:'running',running:true));
     MuseTask? selected;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MuseNativeActivityPill(
-            intents: const [],
-            tasks: [t],
-            current: true,
-            onWork: (_) => normal++,
-            onNativeTask: (x) => selected = x,
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.byKey(const ValueKey('muse-native-intent-status')));
-    await tester.pumpAndSettle();
-    expect(find.text('Sub-agent running'), findsOneWidget);
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:HubActivityCard(
+      row:HubActivityRow(source:HubActivitySource.nativeWorkflow,when:DateTime.utc(2026),task:t),
+      onTap:()=>selected=t,
+    ))));
+    expect(find.textContaining(hubTaskStatus(t)), findsOneWidget);
     await tester.tap(find.text(t.goal));
-    await tester.pumpAndSettle();
-    expect(normal, 0);
-    expect(selected?.taskId, t.taskId);
+    expect(selected?.taskId,t.taskId);
+    expect(find.byKey(const ValueKey('muse-native-intent-status')),findsNothing);
   });
-  testWidgets('missing workflow coverage does not claim no jobs or stale running', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MuseNativeActivityPill(
-            intents: const [],
-            tasks: const [],
-            current: true,
-            workflowCoverage: 'unknown',
-            onWork: (_) {},
-          ),
-        ),
-      ),
-    );
-    expect(find.text('Sub-agents unverified'), findsOneWidget);
-    expect(find.textContaining('Work 1'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('muse-native-intent-status')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('native index coverage is unverified'), findsOneWidget);
+  test('unverified workflow state never claims stale running', () {
+    final t=decodeMuseTask({...dto(status:'running',running:null),'outcome':'unavailable'});
+    expect(hubTaskStatus(t),anyOf('状态未核实','Status unverified','执行状态待核实','Execution state unverified'));
   });
   for (final size in [320.0, 390.0, 430.0]) {
     for (final b in Brightness.values) {

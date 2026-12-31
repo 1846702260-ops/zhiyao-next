@@ -17,6 +17,7 @@ import '../companion/browser_preview.dart';
 import '../companion/browser_tasks_api.dart';
 import '../chat/widgets/owner_memory_approval.dart';
 import '../companion/muse_tasks.dart';
+import '../companion/muse_owner_intent.dart';
 import '../features/schedules_page.dart';
 import '../home/feed_settings.dart';
 import '../home/growth_chat.dart';
@@ -56,12 +57,126 @@ String hubTaskStatus(MuseTask task) {
   }
   return switch (task.status) {
     MuseTaskStatus.pending => ht('等待执行', 'Pending'),
-    MuseTaskStatus.running => ht('进行中', 'Running'),
+    MuseTaskStatus.running => task.nativeRunning == true
+        ? ht('进行中', 'Running') : ht('执行状态待核实', 'Execution state unverified'),
     MuseTaskStatus.waitingApproval => ht('待审批', 'Approval needed'),
     MuseTaskStatus.completed =>
       task.receipt?.verified == true ? ht('已核验完成', 'Verified complete') : ht('执行结束 · 待核验', 'Finished · unverified'),
     MuseTaskStatus.failed => ht('未完成', 'Failed'),
   };
+}
+
+/// The UI makes admission and outcome distinct. A native intent is not a
+/// Work task, and a proposal is not a grant. The only action is to return to
+/// the original Chat; ordinary native approvals still use their existing UI.
+String hubIntentStatus(MuseOwnerIntent intent, DateTime now) => switch (intent.phase) {
+  MuseIntentPhase.proposed => intent.pendingAt(now)
+    ? ht('待主人确认', 'Awaiting owner confirmation')
+    : ht('确认时效待核实', 'Confirmation expiry unverified'),
+  MuseIntentPhase.submitting => ht('提交中 · 未确认受理', 'Submitting · acceptance unverified'),
+  MuseIntentPhase.accepted => ht('宿主已受理 · 非完成', 'Host admitted · not complete'),
+  MuseIntentPhase.completed => ht('宿主记录完成', 'Host recorded complete'),
+  MuseIntentPhase.rejected => ht('未受理', 'Not admitted'),
+  MuseIntentPhase.unknown => ht('结果待核实 · 未确认受理', 'Outcome unverified · admission unconfirmed'),
+  MuseIntentPhase.revoked => intent.code == 'intent_expired'
+    ? ht('确认已过期', 'Confirmation expired') : ht('已撤销／已失效', 'Revoked / superseded'),
+  MuseIntentPhase.failed => ht('执行失败', 'Execution failed'),
+};
+
+class HubIntentCard extends StatelessWidget {
+  const HubIntentCard({super.key, required this.intent, required this.now,
+    this.onOriginalChat, this.approval = false});
+  final MuseOwnerIntent intent;
+  final DateTime now;
+  final VoidCallback? onOriginalChat;
+  final bool approval;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), color = theme.colorScheme;
+    final pending = approval && intent.pendingAt(now);
+    final (tone, glyph) = switch (intent.phase) {
+      MuseIntentPhase.proposed when pending => (theme.brightness == Brightness.dark
+        ? const Color(0xffffba63) : const Color(0xff995100), Icons.pending_actions_outlined),
+      MuseIntentPhase.rejected || MuseIntentPhase.failed => (color.error, Icons.error_outline),
+      MuseIntentPhase.completed => (theme.brightness == Brightness.dark
+        ? const Color(0xff95d9a8) : const Color(0xff187538), Icons.check_circle_outline),
+      MuseIntentPhase.accepted || MuseIntentPhase.submitting => (color.primary, Icons.schedule_outlined),
+      _ => (color.onSurfaceVariant, Icons.help_outline),
+    };
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Padding(
+        key: ValueKey('pet-hub-intent-${intent.id}'),
+        padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children:[
+          Padding(padding: const EdgeInsets.only(top: 3), child: Icon(glyph, color:tone,size:20)),
+          const SizedBox(width:10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children:[
+            Text(hubSafeText(intent.label), style:theme.textTheme.titleSmall,
+              maxLines:3,overflow:TextOverflow.ellipsis),
+            const SizedBox(height:4),
+            Text(hubIntentStatus(intent,now),style:theme.textTheme.bodySmall?.copyWith(color:tone)),
+            if(pending) ...[
+              const SizedBox(height:5),
+              Text(ht('在原聊天自然确认，不代你授权。',
+                'Confirm naturally in the original Chat; no grant here.'),style:theme.textTheme.bodySmall),
+            ],
+          ])),
+          if(onOriginalChat != null)
+            IconButton(key:ValueKey('pet-hub-intent-chat-${intent.id}'),
+              onPressed:onOriginalChat,
+              tooltip:ht('打开原聊天','Open original Chat'),
+              icon:const Icon(Icons.chat_bubble_outline,size:20)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Shared actual Activity row: state is pulled from the existing task/session
+/// record, not a model claim. Tap keeps the existing read-only detail route.
+class HubActivityCard extends StatelessWidget {
+  const HubActivityCard({super.key, required this.row, this.onTap, this.current = true});
+  final HubActivityRow row;
+  final VoidCallback? onTap;
+  final bool current;
+  @override
+  Widget build(BuildContext context) {
+    final task = row.task;
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final (icon, tint) = switch (task) {
+      _ when !current => (Icons.help_outline, colors.onSurfaceVariant),
+      null when row.source == HubActivitySource.chat => (Icons.chat_bubble_outline, colors.onSurfaceVariant),
+      null => (Icons.work_outline, colors.onSurfaceVariant),
+      MuseTask t when t.admissionUnconfirmed || t.executionStateUnverified =>
+        (Icons.help_outline, colors.onSurfaceVariant),
+      MuseTask t when t.admissionRejected || t.status == MuseTaskStatus.failed =>
+        (Icons.error_outline, colors.error),
+      MuseTask t when t.admissionPreparing => (Icons.pending_actions_outlined, colors.primary),
+      MuseTask t when t.pendingApproval || t.status == MuseTaskStatus.waitingApproval =>
+        (Icons.pending_actions_outlined, dark ? const Color(0xffffba63) : const Color(0xff995100)),
+      MuseTask t when t.status == MuseTaskStatus.completed && t.receipt?.verified == true =>
+        (Icons.check_circle_outline, dark ? const Color(0xff95d9a8) : const Color(0xff187538)),
+      MuseTask t when t.status == MuseTaskStatus.completed =>
+        (Icons.fact_check_outlined, colors.onSurfaceVariant),
+      MuseTask t when t.nativeRunning == true => (Icons.timelapse, colors.primary),
+      _ => (Icons.schedule, colors.onSurfaceVariant),
+    };
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: ListTile(
+        key: ValueKey(task == null ? 'activity-session-${row.session!.sessionId}' : 'activity-task-${task.taskId}'),
+        leading: Icon(icon, color: tint),
+        title: Text(row.title.isEmpty ? ht('未命名会话', 'Untitled session') : hubSafeText(row.title),
+          maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: Text('${hubActivitySource(row.source)} · ${!current
+          ? ht('上次记录 · 当前状态待核实','Last recorded · current state unverified')
+          : task == null ? (row.session!.running ? ht('进行中', 'Running') : ht('非运行中', 'Not running')) : hubTaskStatus(task)}\n${hubWhen(row.when)}'),
+        trailing: onTap == null ? null : const Icon(Icons.chevron_right), onTap: onTap,
+      ),
+    );
+  }
 }
 
 class HubSectionTitle extends StatelessWidget {
@@ -283,6 +398,7 @@ class _ActivityState extends HubHostState<HubActivityTab> {
   String? workflowCoverage;
   bool get workflowUncertain=>workflowCoverage=='unknown'||workflowCoverage=='bounded';
   HubRead<List<SessionSummary>>? sessions;
+  HubRead<MuseOwnerIntentSnapshot?>? intents;
   bool busy = false;
   int filter = 0;
   int show = 30;
@@ -312,16 +428,17 @@ class _ActivityState extends HubHostState<HubActivityTab> {
     final g = generation;
     final t = HubRead.capture(api.taskSnapshot);
     final s = HubRead.capture(api.sessions);
+    final i = HubRead.capture(api.ownerIntents);
     final results = (await t, await s);
     if (!mounted) return;
     setState(() {
-      busy = false;
       // A reconnect can finish the first RPC; only accept data when the
       // connection is actually current. Never leave stale rows to imply live.
       if (!hostCurrent() || generation == null || (g != null && !identical(g, generation))) {
         tasks = const HubRead(null, failed: true);
         if(workflowCoverage!=null) workflowCoverage='unknown';
         sessions = const HubRead(null, failed: true);
+        intents = const HubRead(null, failed: true);
       } else {
         if(results.$1.failed) {
           // Retain ordinary old rows with the existing failure notice, but
@@ -336,6 +453,13 @@ class _ActivityState extends HubHostState<HubActivityTab> {
         }
         sessions = results.$2.failed ? HubRead(sessions?.value, failed: true) : results.$2;
       }
+    });
+    final intentResult = await i;
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      // Do not show an earlier admission as currently valid after reconnect.
+      intents = current(g) ? intentResult : const HubRead(null, failed: true);
     });
   }
 
@@ -359,6 +483,9 @@ class _ActivityState extends HubHostState<HubActivityTab> {
   Widget build(BuildContext context) {
     final origins = ref.watch(workSessionOriginsProvider);
     final rows = buildHubActivity(tasks?.value ?? [], sessions?.value ?? [], origins);
+    final now = DateTime.now();
+    final intentSnapshot = intents?.value;
+    final intentRows = hubIntentRows(intentSnapshot, tasks?.value ?? [], approvals: false, now: now);
     final filtered = rows
         .where(
           (r) => switch (filter) {
@@ -424,32 +551,33 @@ class _ActivityState extends HubHostState<HubActivityTab> {
               style: Theme.of(context).textTheme.labelMedium,
             ),
           ),
-          if (!workflowUncertain && filtered.isEmpty && tasks?.failed != true && sessions?.failed != true)
+          if (filter == 0) ...[
+            if (intentSnapshot?.coverage == 'bounded' && intentRows.isNotEmpty)
+              HubMessage(ht('主聊天处理记录仅显示已读取范围。', 'Only retrieved Chat admission records are shown.')),
+            if (intentRows.isNotEmpty) ...[
+              HubSectionTitle(ht('主聊天处理记录', 'Chat admission history'),
+                ht('未关联实际任务的动作状态 · 不是任务数量', 'Actions without a linked task · not task count')),
+              for (final intent in intentRows)
+                HubIntentCard(intent: intent, now: now,
+                  onOriginalChat: () => openSession(intentSnapshot!.sessionId, chat: true)),
+            ],
+          ],
+          if (!workflowUncertain && filtered.isEmpty && (filter != 0 || intentRows.isEmpty) &&
+              tasks?.failed != true && sessions?.failed != true &&
+              (filter != 0 || intentSnapshot?.coverage == 'complete'))
             HubMessage(ht('暂无符合此筛选的活动。', 'No matching activity.'), icon: Icons.history),
           for (final row in filtered.take(show))
-            Card(
-              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: ListTile(
-                key: ValueKey(
-                  row.task == null ? 'activity-session-${row.session!.sessionId}' : 'activity-task-${row.task!.taskId}',
-                ),
-                leading: Icon(
-                  row.source == HubActivitySource.chat ? Icons.chat_bubble_outline : Icons.task_alt_outlined,
-                ),
-                title: Text(
-                  row.title.isEmpty ? ht('未命名会话', 'Untitled session') : hubSafeText(row.title),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  '${hubActivitySource(row.source)} · ${row.task == null ? (row.session!.running ? ht('进行中', 'Running') : ht('非运行中', 'Not running')) : hubTaskStatus(row.task!)}\n${hubWhen(row.when)}',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => unawaited(detail(row)),
-              ),
-            ),
+            HubActivityCard(row: row, onTap: () => unawaited(detail(row)),
+              current: row.task == null ? sessions?.failed != true : tasks?.failed != true),
           if (filtered.length > show)
             TextButton(onPressed: () => setState(() => show += 30), child: Text(ht('加载更多活动', 'Show older activity'))),
+          if (filter == 0 && intents != null &&
+              (intents?.failed == true || intentSnapshot == null || intentSnapshot.coverage == 'unknown'))
+            HubMessage(ht('主聊天处理记录待核实，不能判断是否还有其他活动。',
+              'Chat admission history is unverified; additional activity may exist.'), retry: refresh),
+          if (filter == 0 && intentSnapshot?.coverage == 'bounded' && intentRows.isEmpty)
+            HubMessage(ht('主聊天处理记录仅显示已读取范围。', 'Only retrieved Chat admission records are shown.')),
+
         ],
       ],
     );
@@ -484,6 +612,8 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
   StreamSubscription<DshConnectionState>? states;
   Timer? refreshTimer;
   MuxGeneration? loadedGeneration;
+  HubRead<MuseOwnerIntentSnapshot?>? intentRead;
+  Timer? intentTimer;
   List<ApprovalRequest> get pending => generation == null
       ? []
       : client.mux.pendingRequests.whereType<ApprovalRequestedEvent>().map((e) => e.request).toList();
@@ -509,11 +639,15 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     states = client.mux.states.listen((_) {
       if (mounted) setState(() {});
     });
+    intentTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (ModalRoute.of(context)?.isCurrent == true) unawaited(refresh());
+    });
   }
 
   @override
   void dispose() {
     refreshTimer?.cancel();
+    intentTimer?.cancel();
     unawaited(events?.cancel());
     unawaited(states?.cancel());
     super.dispose();
@@ -548,6 +682,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
         refreshAfterPaging = false;
         sessionRows.clear();
         indexedTasks = [];
+        intentRead = null;
         loaded = false;
       }
     });
@@ -555,8 +690,13 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     // Retain an existing index on each approval event; update through a
     // deliberate refresh only, not per older history page.
     final taskRead = olderSessions ? Future.value(HubRead(indexedTasks)) : HubRead.capture(api.tasks);
-    final result = (await sessionRead, await taskRead);
-    if (!current(g)) return;
+    final ownerRead = olderSessions ? Future.value(intentRead)
+      : HubRead.capture(api.ownerIntents);
+    final result = (await sessionRead, await taskRead, await ownerRead);
+    if (!current(g)) {
+      if (mounted) setState(() { busy = false; intentRead = null; });
+      return;
+    }
     if (result.$1.value case final rows?) {
       sessionRows
         ..clear()
@@ -569,6 +709,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
       loadedGeneration = g;
       directoryFailed = result.$1.failed;
       indexFailed = result.$2.failed;
+      intentRead = result.$3;
     });
     final rows = sessionRows.values.toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     final ids = <String>{...pending.map((p) => p.sessionId), ...rows.take(limit).map((s) => s.sessionId)};
@@ -1060,6 +1201,11 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
         ? client.mux.pendingRequests.whereType<UserQuestionRequestedEvent>().map((e) => e.request).toList()
         : <UserQuestionRequest>[];
     final currentWindows = identical(loadedGeneration, generation) ? windows : <String, _ApprovalWindow>{};
+    final snap = identical(loadedGeneration, generation) ? intentRead?.value : null;
+    final now = DateTime.now();
+    final confirmations = hubIntentRows(snap, indexedTasks, approvals: true, now: now);
+    final proposalsComplete = snap?.coverage == 'complete' && snap?.pendingCountComplete == true &&
+      (snap?.pendingCount ?? -1) == confirmations.length;
     final history = [for (final e in currentWindows.entries) ...hubApprovalHistory(e.key, e.value.events)]
       ..sort((a, b) => b.decision.time.compareTo(a.decision.time));
     final incomplete = currentWindows.values.where((w) => w.failed).length;
@@ -1084,7 +1230,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
             retry: refresh,
           )
         else if (waiting.isEmpty && questions.isEmpty)
-          compactMessage(ht('当前没有待处理的审批。', 'No pending approvals received.'), Icons.verified_user_outlined),
+          compactMessage(ht('当前没有收到原生权限审批。', 'No native permission requests received.'), Icons.verified_user_outlined),
         for (final request in waiting)
           Builder(
             builder: (context) {
@@ -1141,6 +1287,17 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
               onTap: () => unawaited(openApprovalSession(question.sessionId)),
             ),
           ),
+        if (ready) ...[
+          if (confirmations.isNotEmpty)
+            HubSectionTitle(ht('主聊天待确认事项', 'Chat confirmations'),
+              ht('在原对话决定 · 与原生权限审批分开', 'Decide in original Chat · separate from native approvals')),
+          for (final intent in confirmations)
+            HubIntentCard(intent: intent, now: now, approval: true,
+              onOriginalChat: () => openSession(snap!.sessionId, chat: true)),
+          if (loaded && !proposalsComplete && (confirmations.isNotEmpty || waiting.isEmpty && questions.isEmpty))
+            compactMessage(ht('主聊天待确认记录未完整核实，不能据此判断全部为空。',
+              'Chat confirmation history is incomplete; an empty list is not proof of no pending decisions.'), Icons.info_outline),
+        ],
         HubSectionTitle(
           ht('已处理', 'Resolved'),
           ht('已读取 ${currentWindows.length} 个会话', '${currentWindows.length} sessions retrieved'),
@@ -1210,6 +1367,9 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
               ),
             ),
           ),
+        if (ready && loaded && !proposalsComplete && confirmations.isEmpty && (waiting.isNotEmpty || questions.isNotEmpty))
+          compactMessage(ht('主聊天待确认记录未完整核实，不能据此判断全部为空。',
+            'Chat confirmation history is incomplete; an empty list is not proof of no pending decisions.'), Icons.info_outline),
       ],
     );
   }

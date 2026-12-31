@@ -85,7 +85,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Route and grant verified'), findsOneWidget);
+        expect(find.text('Route configured as available · Search results unverified'), findsOneWidget);
         expect(find.text('Not authorized · Purpose authorization required'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.scrollUntilVisible(find.byKey(const ValueKey('muse-runtime-tool-guard')), 220);
@@ -95,6 +95,31 @@ void main() {
       });
     }
   }
+  testWidgets('actual declared components do not imply provider response or native admission', (tester) async {
+    final truth = ZyRuntimeCapabilities.tryParse({
+      'v': 1, 'verifiedAt': '2026-12-31T22:00:00+08:00',
+      'items': [
+        {'id':'search','scope':'current-host','available':null,'state':'unknown',
+          'reason':'provider-not-yet-verified','searchRoutes':{'state':'unknown'}},
+        {'id':'browser-work','scope':'current-host','available':true,'state':'available',
+          'configured':true,'admission':'per-request'},
+        {'id':'standard-work','scope':'current-host','available':true,'state':'available',
+          'configured':true,'admission':'selection-required'},
+        {'id':'research','scope':'current-host','available':false,'state':'unavailable',
+          'reason':'analysis-preset-unavailable'},
+      ],
+    })!;
+    final data=ZyLifeCatalog(contract:zyLifeContract,capabilities:{},mediaSupported:false,runtimeCapabilities:truth);
+    await tester.pumpWidget(ProviderScope(overrides:[museRuntimeCatalogProvider.overrideWith((ref)async=>data)],
+      child:const MaterialApp(home:Scaffold(body:MuseRuntimeCapabilitiesSheet()))));
+    await tester.pumpAndSettle();
+    expect(find.text('Unverified · Search provider not yet verified'),findsOneWidget);
+    expect(find.text('Unavailable · Dedicated research preset unavailable'),findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('muse-capability-browser-work')),160);
+    expect(find.text('Route configured as available · Each admission needs verification · Launch and visual frame need verification'),findsOneWidget);
+    expect(find.text('Route configured as available · Authorized execution model selection required'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('old host ... declared spaces cannot appear ready', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -109,6 +134,6 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('muse-runtime-legacy')), findsOneWidget);
-    expect(find.text('Route and grant verified'), findsNothing);
+    expect(find.text('Route configured as available · Search results unverified'), findsNothing);
   });
 }

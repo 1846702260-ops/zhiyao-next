@@ -22,19 +22,22 @@ const save = ValueKey('owner-policy-save');
 const captureBoundary = ValueKey('owner-policy-capture');
 
 class PolicyPeer extends HostModelRoute {
-  bool oldHost = false, conflict = false, ignoreSearchWrite = false, stopped = false;
+  bool oldHost = false, conflict = false, ignoreSearchWrite = false, stopped = false, ignorePolicyWrite = false;
+  String mode = 'configured';
+  bool memoryPolicy = false;
   int revision = 0, gets = 0;
   List<String>? providers;
   List<String> disabled = [];
   final posts = <Map<String, Object?>>[];
   Map<String, Object?> snapshot() => {
     'revision': revision,
-    'mode': 'configured',
+    'mode': mode,
     'disabled': disabled,
     'browserAvailable': true,
     'sites': [],
     'rules': 'owner',
     'chatAutoReasoning': true,
+    if (memoryPolicy) 'actions':['search','read','weather','env','applications','memory-search','memory-auto-store','research','standard-work'],
     if (!oldHost) ...{
       'searchProviders': providers,
       'searchRoutes': {
@@ -67,7 +70,10 @@ class PolicyPeer extends HostModelRoute {
     if (conflict || body['revision'] != revision) return _json({}, status: 409);
     if (!ignoreSearchWrite && body.containsKey('searchProviders'))
       providers = (body['searchProviders'] as List?)?.cast<String>();
-    disabled = (body['disabled'] as List).cast<String>();
+    if (!ignorePolicyWrite) {
+      disabled = (body['disabled'] as List).cast<String>();
+      mode = body['mode'] as String;
+    }
     revision++;
     return _json(snapshot());
   }
@@ -131,10 +137,56 @@ Future<void> screenshot(WidgetTester tester, String name) async {
 void main() {
   setUpAll(loadTestFonts);
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  testWidgets('public browsing and ordinary search revocation are durable readback, not UI-only', (tester) async {
+    final peer=PolicyPeer();
+    await open(tester,peer,width:319,height:568);
+    final mode=find.byKey(const ValueKey('owner-browser-mode'));
+    await tap(tester,mode);
+    await tester.tap(find.text('普通公网浏览').last);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('owner-browser-public-boundary')),findsOneWidget);
+    await tap(tester,find.byKey(save));
+    expect(peer.mode,'public');
+    expect(peer.gets,greaterThanOrEqualTo(2));
+    final search=find.byKey(const ValueKey('owner-permission-search'));
+    await tap(tester,search);
+    await tap(tester,find.byKey(save));
+    expect(peer.disabled,contains('search'));
+    expect(peer.posts.last['mode'],'public');
+    expect(peer.gets,greaterThanOrEqualTo(3));
+    // Host ignoring a mode change must not be advertised as successfully saved.
+    peer.ignorePolicyWrite=true;
+    tester.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(0);
+    await settle(tester);
+    await show(tester,mode);
+    await tap(tester,mode);
+    await tester.tap(find.text('关闭').last);
+    await settle(tester);
+    await tap(tester,find.byKey(save));
+    expect(peer.mode,'public');
+    expect(tester.widget<FilledButton>(find.byKey(save)).child, isA<Text>());
+    expect((tester.widget<FilledButton>(find.byKey(save)).child as Text).data, '重试');
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('proactive memory switch exists only when advertised and independently revocable', (tester) async {
+    final peer=PolicyPeer()..memoryPolicy=true;
+    await open(tester,peer);
+    final control=find.byKey(const ValueKey('owner-permission-memory-auto-store'));
+    await show(tester,control);
+    expect(tester.widget<SwitchListTile>(control).value,true);
+    await tap(tester,control);
+    await tap(tester,find.byKey(save));
+    expect(peer.disabled,contains('memory-auto-store'));
+    expect(peer.disabled,isNot(contains('memory-search')));
+    await show(tester,control);
+    expect(tester.widget<SwitchListTile>(control).value,false);
+    expect(peer.gets,greaterThanOrEqualTo(2));
+  });
   testWidgets('old host has no search source capability and ordinary save does not add fields', (tester) async {
     final peer = PolicyPeer()..oldHost = true;
     await open(tester, peer);
     expect(find.byKey(card), findsNothing);
+    expect(find.byKey(const ValueKey('owner-permission-memory-auto-store')), findsNothing);
     await tap(tester, find.byKey(save));
     expect(peer.posts.single.containsKey('searchProviders'), false);
   });

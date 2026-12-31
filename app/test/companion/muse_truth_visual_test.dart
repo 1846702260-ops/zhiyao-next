@@ -7,6 +7,8 @@ import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/ui/companion/muse_model_route.dart';
 import 'package:dsh_app/ui/companion/muse_models.dart';
 import 'package:dsh_app/ui/companion/muse_owner_intent.dart';
+import 'package:dsh_app/ui/pets/pet_hub_data.dart';
+import 'package:dsh_app/ui/pets/pet_hub_tabs.dart';
 import 'package:dsh_app/ui/companion/muse_runtime_capabilities.dart';
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_app/ui/home/growth_budget_preflight.dart';
@@ -158,7 +160,6 @@ void main() {
               const MuseModelTile(),
               const MuseRuntimeCapabilitiesTile(),
               const Divider(),
-              MuseNativeActivityPill(intents: [proposal], tasks: [task], current: true, onWork: (_) {}),
               const SizedBox(height: 18),
               const Text('自然交流输入仍可使用'),
               const TextField(decoration: InputDecoration(hintText: '继续聊天…')),
@@ -173,12 +174,14 @@ void main() {
         await capture(tester, key, 'runtime-capabilities-$suffix.png');
         Navigator.of(tester.element(find.byType(MuseRuntimeCapabilitiesSheet))).pop();
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('muse-native-intent-status')));
-        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('muse-native-intent-status')),findsNothing);
+        await pump(ListView(children:[
+          const Text('宠物 · 审批与活动（合成夹具）'),
+          HubIntentCard(intent:proposal,now:DateTime.utc(2026),approval:true,onOriginalChat:(){}),
+          HubActivityCard(row:HubActivityRow(source:HubActivitySource.assigned,when:DateTime.utc(2026),task:task)),
+        ]));
         expect(tester.takeException(), isNull);
         await capture(tester, key, 'owner-intent-$suffix.png');
-        Navigator.of(tester.element(find.text('任务与确认'))).pop();
-        await tester.pumpAndSettle();
         await pump(
           ListView(
             padding: const EdgeInsets.all(16),
