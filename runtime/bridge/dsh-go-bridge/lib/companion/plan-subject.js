@@ -1,4 +1,4 @@
-import {sameVersion,requiredCopies} from './native-copy-proof.js';
+import {sameVersion,requiredCopies,copiedReadMatches} from './native-copy-proof.js';
 // A proof describes evidence, not the verb used to obtain it.  A readback
 // consumes the named result of a particular producer in this same task.
 // These selectors narrow acceptance; they are never used to open a path,
@@ -45,7 +45,7 @@ export function subjectVerdict(step,refs,checked,evidence,opaque){
   const matching=refs.filter(e=>e?.kind===step.proof&&e.file===step.file);
   // Do not let unrelated (even higher seq) events satisfy ordering, version
   // or acceptance. Copied files follow the existing stronger cmp gate.
-  if(!matching.length||matching.some(e=>e.lineageUnknown||step.proof==='artifact'&&opaque>e.write)||refs.some(e=>!e||e.file!==step.file||
+  if(!matching.length||matching.some(e=>e.lineageUnknown||step.proof==='artifact'&&opaque>e.write&&!copiedReadMatches(e,evidence.find(w=>w.seq===e.write)))||refs.some(e=>!e||e.file!==step.file||
      !(e.kind===step.proof||(e.kind==='write'&&matching.some(a=>a.write===e.seq)))))return false;
   if(!step.readbackOf)return true;
   const parent=checked[step.readbackOf-1];
@@ -70,9 +70,9 @@ export function subjectCandidates(plan){
       if(a)refs=[a.seq];
     }else if(s.proof==='artifact'){
       const w=e.findLast(r=>r.file===s.file&&(r.kind==='write'||r.readback==='native-write-readback'));
-      if(w&&!(plan.opaqueFileEvent>w.seq)&&(!copyDestinations.has(s.file)||w.copyWitness)){
+      if(w&&(!(plan.opaqueFileEvent>w.seq)||w.copyWitness)&&(!copyDestinations.has(s.file)||w.copyWitness)){
         const a=e.findLast(r=>r.file===s.file&&r.kind==='artifact'&&!r.lineageUnknown&&r.write===w.seq&&
-          (!s.readbackOf&&!w.copyWitness||r.tool==='read'&&(r.callSeq??r.seq)>w.seq));
+          (!w.copyWitness||copiedReadMatches(r,w))&&(!s.readbackOf&&!w.copyWitness||r.tool==='read'&&(r.callSeq??r.seq)>w.seq));
         if(a)refs=w.compared&&!s.readbackOf?[w.seq,a.seq]:[a.seq];
       }
     }

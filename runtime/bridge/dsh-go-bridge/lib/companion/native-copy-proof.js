@@ -51,20 +51,38 @@ export function copyIntent(plan,cwd,args) {
   return {...pair,...(sourceStep?{sourceStep,destinationStep:destinationStep+1}:{}),supported:allowed};
 }
 
-export function candidateCopySource(plan,cwd,args){
+// Only named source→artifact relationships in this admitted plan qualify
+// for file-local version witnesses. A proposal cannot widen workspace scope.
+export function copySubjects(plan){
+  const sources=new Set(),destinations=new Set();
+  for(const s of plan.steps??[]){
+    if(s.proof!=='artifact'||s.readbackOf||!s.file)continue;
+    for(const n of s.dependsOn){
+      const p=plan.steps[n-1];
+      if(p?.proof==='source'&&p.file&&(s.copyFrom===undefined||s.copyFrom===n)){
+        sources.add(p.file);destinations.add(s.file);
+      }
+    }
+  }
+  if(plan.copy){sources.add(plan.copy.source);destinations.add(plan.copy.destination);}
+  return {sources,destinations};
+}
+export function candidateCopyFile(plan,cwd,args){
   if(!args||args.host!==undefined||args.sandbox_permissions!==undefined||args.offset||args.limit)return null;
   const file=literalTarget(cwd,args.file_path);
-  return file&&plan.steps.some((s,i)=>s.proof==='source'&&s.file===file&&plan.steps.some(p=>
-    p.proof==='artifact'&&!p.readbackOf&&p.file&&p.dependsOn.includes(i+1)))?file:null;
+  const {sources,destinations}=copySubjects(plan);
+  return file&&(sources.has(file)||destinations.has(file))?file:null;
 }
-export function sourceReadVersion(plan,call,result,file,sessionId){
+export function fileReadVersion(plan,call,result,file,sessionId){
   if(result.sourceEventSeqs?.length!==1||result.sourceEventSeqs[0]!==call.seq||call.data.step!==result.data.step||
     result.data.message?.isError!==false||result.data.message?.role!=='tool'||result.data.error||
     result.data.message?.source?.kind!=='tool'||result.data.message.source.callId!==call.data.callId||
     result.data.message.toolCallId!==call.data.callId)return null;
-  const rec=plan.copySourceReads?.find(r=>r.file===file&&r.callId===call.data.callId&&r.sessionId===sessionId);
+  const rec=(plan.copyFileReads??plan.copySourceReads)?.find(r=>r.file===file&&r.callId===call.data.callId&&r.sessionId===sessionId);
   return valid(rec?.version)?rec.version:null;
 }
+export const initialCopySource=(plan,file,sessionId)=>plan.copyInitial?.sessionId===sessionId?
+  plan.copyInitial.sources.find(r=>r.file===file)?.version:null;
 const valid=m=>m?.exists===true&&Number.isSafeInteger(m.bytes)&&m.bytes>=0&&
   /^[0-9a-f]{64}$/.test(m.sha256??'')&&/^[0-9a-f]{64}$/.test(m.version??'');
 export const sameBytes=(a,b)=>valid(a)&&valid(b)&&a.bytes===b.bytes&&a.sha256===b.sha256;
@@ -82,7 +100,8 @@ export function copiedNativeCall(plan,call,result,{events,sessionId,nativeBashTr
   const pair=copyIntent(plan,cwd,args);
   if(!pair?.supported)return null;
   const record=plan.copyAttempts?.find(a=>a.callId===call.data.callId&&a.sessionId===sessionId&&sameCopy(a,pair));
-  if(!record||!valid(record.sourceVersion)||!valid(record.destinationVersion)||!sameBytes(record.sourceVersion,record.destinationVersion))return null;
+  if(!record||!valid(record.sourceVersion)||!valid(record.destinationVersion)||!sameBytes(record.sourceVersion,record.destinationVersion)||
+     !sameVersion(initialCopySource(plan,pair.source,sessionId),record.sourceVersion))return null;
   const committed=validateCommittedRunResult({source:{sessionId,turn:call.data.turn,step:call.data.step,callId:call.data.callId,seq:result.seq},
     metadata:result.data.meta?.[SIGNAL_META]});
   if(committed?.metadata.exitCode!==0||['failed','cancelled','not_run'].includes(committed.metadata.result))return null;
@@ -104,12 +123,16 @@ export function requiredCopies(plan) {
   for(const a of plan.copyAttempts??[])pairs.push({source:a.source,destination:a.destination});
   return [...new Map(pairs.map(p=>[pairKey(p),p])).values()];
 }
+export function copiedReadMatches(read,producer){
+  return read?.kind==='artifact'&&read?.tool==='read'&&read.callSeq>producer?.seq&&read.write===producer.seq&&
+    !!producer.copyWitness&&sameVersion(read.observedVersion,producer.copyWitness.destinationVersion);
+}
 export function selectedCopyProofs(plan,refs,checks) {
   const selected=[];
   for(const pair of requiredCopies(plan)){
     const w=plan.evidence.findLast(e=>e.file===pair.destination&&(e.kind==='write'||e.readback==='native-write-readback'));
-    if(!w?.copyWitness||!sameCopy(w.copyWitness,pair)||plan.opaqueFileEvent>w.seq||
-       !plan.evidence.some(e=>refs.has(e.seq)&&e.file===pair.destination&&e.kind==='artifact'&&e.tool==='read'&&e.callSeq>w.seq&&e.write===w.seq&&!e.lineageUnknown))return null;
+    if(!w?.copyWitness||!sameCopy(w.copyWitness,pair)||
+       !plan.evidence.some(e=>refs.has(e.seq)&&e.file===pair.destination&&!e.lineageUnknown&&copiedReadMatches(e,w)))return null;
     if(w.copyWitness.sourceStep){
       const sourceRefs=checks?.[w.copyWitness.sourceStep-1]?.refs??[];
       if(!plan.evidence.some(e=>sourceRefs.includes(e.seq)&&e.kind==='source'&&e.file===pair.source&&e.tool==='read'&&

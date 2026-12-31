@@ -36,7 +36,7 @@ function shell(command=cmd){
 }
 const history=(command=cmd)=>[...ev(2,'read',src),...shell(command),...ev(9,'read',dst)];
 const checks={decision:'accept',checks:[{step:1,refs:[3],finding:'实际读取原件'},{step:2,refs:[10],finding:'实际按字节复制'},{step:3,refs:[10],finding:'独立读回新文件'}]};
-const record=(p,override={})=>{p.copySourceReads=[{file:src,sessionId:'work',callId:'call2',version:sv}];p.copyAttempts=[{source:src,destination:dst,sessionId:'work',callId:'copy',sourceVersion:sv,destinationVersion:dv,...override}];return p;};
+const record=(p,override={})=>{p.copyInitial={sessionId:'work',sources:[{file:src,version:sv}]};p.copyFileReads=[{file:src,sessionId:'work',callId:'call2',version:sv},{file:dst,sessionId:'work',callId:'call9',version:dv}];p.copyAttempts=[{source:src,destination:dst,sessionId:'work',callId:'copy',sourceVersion:sv,destinationVersion:dv,...override}];return p;};
 const fold=(p,events=history(),trusted=true)=>{advance(p,events,{anchorSeq:1,turn:2},cwd,{nativeBashTrusted:trusted,sessionId:'work'});return p;};
 test('natural reference, explicit and inferred structural copy contract',()=>{
   for(const explicit of [true,false]){
@@ -66,7 +66,7 @@ test('explicit or actual copy cannot be replaced with last-write text, stale rea
  assert.equal(await currentCopyProofs(p,checks,path=>path===src?sv:dv),true);
  assert.equal(await currentCopyProofs(p,checks,path=>({...(path===src?sv:dv),version:'b'.repeat(64)})),false);
  assert.equal(await currentCopyProofs(p,checks,path=>path===src?{...sv,sha256:'b'.repeat(64)}:dv),false);
- const staleSource=record(make());staleSource.copySourceReads[0].version={...sv,version:'9'.repeat(64)};
+ const staleSource=record(make());staleSource.copyFileReads[0].version={...sv,version:'9'.repeat(64)};
  assert.equal(verdict(fold(staleSource),checks).ok,false);
  const earlyRead=history();earlyRead[6].seq=4;earlyRead.sort((a,b)=>a.seq-b.seq);
  assert.equal(verdict(fold(record(make()),earlyRead),checks).ok,false);
@@ -91,4 +91,42 @@ test('actual host bytes/version witness rejects links, outside paths and same-by
  await new Promise(r=>setTimeout(r,5));await writeFile(join(root,src),body);
  assert.equal(copyWitness(prior,await meta(src),b),null);
  assert.equal((await readFile(join(root,dst),'utf8')),body);
+});
+
+test('actual per-file versions preserve only unchanged bound source/destination across opaque native diagnostics',async()=>{
+  // Same original Q4 sequence: initial pwd/ls, source read, independent
+  // diagnostic, cp+cmp, additional opaque read-only-looking diagnostic, then read.
+  // Do not certify the diagnosticians themselves or assume their commands are safe.
+  const cp=shell().map(e=>({...e,seq:e.seq+4,...(e.sourceEventSeqs?{sourceEventSeqs:e.sourceEventSeqs.map(n=>n+4)}:{})}));
+  const events=[...ev(2,'bash','opaque-before'),...ev(4,'read',src),...ev(6,'bash','opaque-source'),...cp,
+    ...ev(13,'bash','opaque-after'),...ev(15,'read',dst)];
+  const refs={decision:'accept',checks:[{step:1,refs:[5],finding:'原件实读'},{step:2,refs:[12,16],finding:'同源字节副本'},{step:3,refs:[16],finding:'独立读回'}]};
+  const bound=()=>{
+    const p=record(make());
+    p.copyFileReads[0].callId='call4';p.copyFileReads[1].callId='call15';
+    return p;
+  };
+  const p=fold(bound(),events);
+  assert.equal(p.opaqueFileEvent,14);assert.equal(p.evidence.find(e=>e.seq===5)?.lineageUnknown,undefined);
+  assert.equal(p.evidence.find(e=>e.seq===16)?.lineageUnknown,undefined);
+  assert.deepEqual(subjectCandidates(p),refs.checks.map(({step,refs})=>({step,refs})));
+  assert.equal(await currentCopyProofs(p,refs,path=>path===src?sv:dv),true);
+  assert.equal(verdict(structuredClone(p),refs).ok,true);
+  for(const change of [
+    q=>delete q.copyInitial,
+    q=>q.copyInitial.sources=[],
+    q=>q.copyInitial.sessionId='another-worker',
+    q=>q.copyInitial.sources[0].version={...sv,version:'5'.repeat(64)},
+    q=>q.copyFileReads[0].version={...sv,version:'6'.repeat(64)},
+    q=>q.copyFileReads[1].version={...dv,version:'7'.repeat(64)},
+    q=>q.copyFileReads.pop()
+  ]){
+    const q=bound();change(q);fold(q,events);
+    assert.equal(verdict(q,refs).ok,false);
+  }
+  // A later opaque command has no global power to wash or invalidate file
+  // versions; final current metadata is still an independent required check.
+  const late=fold(bound(),[...events,...ev(18,'bash','opaque-later')]);
+  assert.equal(await currentCopyProofs(late,refs,path=>path===src?sv:dv),true);
+  assert.equal(await currentCopyProofs(late,refs,path=>path===src?sv:{...dv,version:'8'.repeat(64)}),false);
 });

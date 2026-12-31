@@ -1,5 +1,5 @@
 import {resolve,relative,isAbsolute} from 'node:path';
-import {copiedNativeCall,selectedCopyProofs,requiredCopies,sourceReadVersion} from './native-copy-proof.js';
+import {copiedNativeCall,selectedCopyProofs,requiredCopies,fileReadVersion,initialCopySource,sameVersion} from './native-copy-proof.js';
 import {compileSubjects,subjectVerdict,subjectCandidates} from './plan-subject.js';
 import {lstatSync} from 'node:fs';
 // An optional sequence within ONE native task. No extra prompts, model routes or queues.
@@ -277,10 +277,15 @@ export function advance(plan,events,{anchorSeq,turn,end},cwd,{nativeWriteTrusted
       const write=plan.evidence.findLast(e=>e.file===file&&isWriteEvidence(e));
       const kind=call.name!=='read'?'write':write?'artifact':'source';
       const verified=call.name==='write'&&!requiredCopies(plan).some(p=>p.destination===file)&&!plan.copy&&verifiedNativeWrite(callEvent,event,{trusted:nativeWriteTrusted});
-      const sourceVersion=kind==='source'&&plan.proofContract>=2?
-        sourceReadVersion(plan,callEvent,event,file,sessionId):null;
-      plan.evidence.push({...ref,file,kind:verified?'artifact':kind,...(sourceVersion?{sourceVersion}:{}),
-        ...(call.name==='read'&&plan.opaqueFileEvent>(write?.seq??-1)?{lineageUnknown:true}:{}),
+      const observedVersion=call.name==='read'&&plan.proofContract>=2?
+        fileReadVersion(plan,callEvent,event,file,sessionId):null;
+      // Unknown operations are not certified as read-only. Instead, preserve
+      // only the actual version of this particular bound file, witnessed
+      // before the task (source) or by its committed copy (destination).
+      const preserved=kind==='source'?sameVersion(observedVersion,initialCopySource(plan,file,sessionId)):
+        sameVersion(observedVersion,write?.copyWitness?.destinationVersion);
+      plan.evidence.push({...ref,file,kind:verified?'artifact':kind,...(observedVersion?{observedVersion,...(kind==='source'?{sourceVersion:observedVersion}:{})}:{}),
+        ...(call.name==='read'&&plan.opaqueFileEvent>(write?.seq??-1)&&!preserved?{lineageUnknown:true}:{}),
         ...(verified?{write:seq,readback:'native-write-readback'}:kind==='artifact'?{write:write.seq}:{})});
     } else if(call.name==='web_fetch') {
       let url;
