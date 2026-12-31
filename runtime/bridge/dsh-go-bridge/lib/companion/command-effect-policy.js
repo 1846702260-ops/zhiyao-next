@@ -19,6 +19,10 @@ const commands=new Set(['bash','pwsh']);
 // generated PTC JS and unverified remote tools have no equivalent fence.
 const otherProcessTools=new Set(['terminal_open','terminal_create','terminal_send','terminal_read','terminal_signal','terminal_close','terminal_list',
  'change_host','run_code','workflow','ralph','cua','cua_run_code','cua_reset','peers_send','peers_work','load_workspace_dependencies']);
+// Native model schema and execution guard share this list. run_code is a
+// reserved registry root name; the guard rejects it when selected instead of
+// asking native ToolRestriction to mask a reserved name.
+export const isolatedModelHiddenTools=Object.freeze([...otherProcessTools].filter(x=>x!=='run_code').concat(['pwsh']));
 const pluginLists=new Set(['list_plugins','list_bundles','list_version_exemptions']);
 const scratchRedirectTools=new Set(['read','read_image','present','glob','grep']);
 function blockedProcessRoute(exec){

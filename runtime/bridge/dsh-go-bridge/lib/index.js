@@ -1,4 +1,4 @@
-import {installCommandIsolation} from './companion/command-effect-policy.js';
+import {installCommandIsolation,isolatedModelHiddenTools} from './companion/command-effect-policy.js';
 import {installManagedDeleteApproval} from './companion/effect-approval.js';
 import {createHash} from 'node:crypto';
 import {links} from './companion/control-scope.js';
@@ -396,6 +396,24 @@ export function apply(ctx, config) {
     readRoot:()=>null,readInputs:()=>[],
     onScratchRedirect:exec=>currentTasks?.recordCommandRedirect?.(exec),
   });
+  // Do not advertise never-authorized model process producers as if they
+  // were ordinary tools. The native execution guard stays authoritative for
+  // stale clients, own-scope peer registrations and dynamic MCP definitions.
+  const commandMasks=new Map();
+  function maskModelCommandTools(agent){
+    if(!agent?.session||commandMasks.has(agent.id)||ctx.get('agents')?.get?.(agent.id)!==agent)return;
+    try{
+      const tools=agent.ctx.get('tools');
+      if(typeof tools?.restrict!=='function')return;
+      const hidden=[...isolatedModelHiddenTools,...(process.platform==='linux'?[]:['bash'])];
+      const release=tools.restrict({deny:hidden});
+      commandMasks.set(agent.id,{agent,release});
+    }catch{/* pre-execution guard and explicit catalog still prevent unsafe use */}
+  }
+  ctx.on('agent/created',({agent})=>maskModelCommandTools(agent));
+  ctx.on('agent/pre-step',({agent},next)=>{maskModelCommandTools(agent);return next();},{prepend:true});
+  ctx.on('agent/disposed',({agent})=>{const mask=commandMasks.get(agent.id);if(mask?.agent===agent){commandMasks.delete(agent.id);try{mask.release();}catch{}}});
+  ctx.effect(()=>()=>{for(const mask of commandMasks.values())try{mask.release();}catch{}commandMasks.clear();},'dsh-go model command visibility');
   const effectApproval=installManagedDeleteApproval(ctx,{
     mustConfirm:async agent=>agent?.session&&typeof agent.id==='string'&&ctx.get('agents')?.get?.(agent.id)===agent?true:null,
     policyRevision:()=>ownerSettings.snapshot().revision,
