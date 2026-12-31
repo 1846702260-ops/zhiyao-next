@@ -1,6 +1,7 @@
 import {surfaceFormat} from './companion/surface-format.js';
 import {digest} from './companion/control-browser.js';
 import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
+import {subjectCandidates} from './companion/plan-subject.js';
 import {copyIntent,copyWitness,currentCopyProofs,requiredCopies,sameCopy,candidateCopySource,sameVersion} from './companion/native-copy-proof.js';
 import {reviewReply} from './companion/control-work.js';
 import {collectWorkEvidence} from './companion/control-work-evidence.js';
@@ -846,7 +847,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(args.decision==='accept'&&target.plan.proofContract>=2&&requiredCopies(target.plan).length){
         if(!await currentCopyProofs(target.plan,args,path=>taskFileMetadata(target,path,true))||
            exec.signal.aborted||!hasPlan(agent)||nativePolicy(agent.session)!==target.permission||agent.session.header.cwd!==target.cwd)
-          return {ok:false,message:'原样复制缺少该次原生复制、最后版本独立读取或当前源/目标字节与版本核验；请保留原文件，按相同授权范围重新核对，不要改为文本写入。'};
+          return {ok:false,message:'原样复制缺少该次原生复制、最后版本独立读取或当前源/目标字节与版本核验；请保留原文件，按相同授权范围重新核对，不要改为文本写入。候选编号仅供实际内容核对，若版本改变须重新读取源并复制。',candidateChecks:subjectCandidates(target.plan)};
       }
       const result=verdict(target.plan,args);
       if(result?.ok) bumpStateSeq(target);

@@ -4,6 +4,7 @@ import {mkdtemp,writeFile,readFile,symlink,link,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {validatePlan,bindPlan,advance,verdict} from '../bridge/dsh-go-bridge/lib/companion/control-plan.js';
+import {subjectCandidates} from '../bridge/dsh-go-bridge/lib/companion/plan-subject.js';
 import {copyIntent,copyWitness,currentCopyProofs,selectedCopyProofs} from '../bridge/dsh-go-bridge/lib/companion/native-copy-proof.js';
 import {createWorkspaceDeliverableReader} from '../bridge/dsh-go-bridge/lib/zy-life/deliverable-reader.js';
 import {collectWorkEvidence} from '../bridge/dsh-go-bridge/lib/companion/control-work-evidence.js';
@@ -42,6 +43,7 @@ test('natural reference, explicit and inferred structural copy contract',()=>{
     const p=make(explicit);assert.equal(p.copy,undefined);assert.equal(copyIntent(p,cwd,{command:cmd})?.supported,true);
     assert.equal(copyIntent(p,cwd,{command:'cp -- '+src+' '+dst})?.supported,true);assert.equal(copyIntent(p,cwd,{command:guarded})?.supported,true);
     fold(record(p),history(explicit?guarded:cmd));assert.equal(p.evidence.find(e=>e.seq===8)?.copyWitness?.sourceVersion.sha256,hash);
+    assert.deepEqual(subjectCandidates(p),[{step:1,refs:[3]},{step:2,refs:[8,10]},{step:3,refs:[10]}]);
     assert.equal(verdict(p,checks).ok,true);
   }
 });
