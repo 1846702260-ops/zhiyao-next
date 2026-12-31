@@ -2,7 +2,7 @@ import {surfaceFormat} from './companion/surface-format.js';
 import {digest} from './companion/control-browser.js';
 import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {subjectCandidates} from './companion/plan-subject.js';
-import {plannedCopyPair,copyIntent,currentPublishedProofs,currentCopyProofs,requiredCopies,sameCopy,candidateCopyFile,copySubjects,initialCopySource,sameVersion} from './companion/native-copy-proof.js';
+import {plannedCopyPair,copyIntent,currentGeneratedVersions,currentPublishedProofs,currentCopyProofs,requiredCopies,sameCopy,candidateCopyFile,copySubjects,initialCopySource,sameVersion} from './companion/native-copy-proof.js';
 import {nativeExactCopy,nativeCreateFromBytes,nativeReadSnapshot,copyPath,narrowNativeCopyRoot} from './companion/native-copy-operation.js';
 import {reviewReply} from './companion/control-work.js';
 import {collectWorkEvidence} from './companion/control-work-evidence.js';
@@ -760,6 +760,18 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   const verifiedPresent=new WeakMap();
   const failedOperation=new WeakMap();
   const freshCopyScope=new WeakSet(),copyInitialization=new WeakMap();
+  const nativeMutations=new WeakMap();
+  // The filesystem provider's actual post-mutation FsVersion is emitted by
+  // the native write/edit implementation, not authored by a model response.
+  function nativeMutationObserved(target,observation,exec){
+    const f=nativeMutations.get(exec);
+    if(!f||observation?.kind!=='present'||typeof observation.version!=='string')return;
+    try{
+      if(f.fs.processPath(target)!==resolve(f.row.cwd,f.file))return;
+      f.count++;f.target=target;f.nativeVersion=observation.version;
+    }catch{/* no witness */}
+  }
+
   function planStopped(exec) {
     const session=exec.agent?.session;
     if (!planned.has(session)) return false;
@@ -841,6 +853,32 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         });
       }
       return output;
+    }
+    if(['write','edit'].includes(exec.name)){
+      const file=candidateCopyFile(row.plan,row.cwd,exec.arguments);
+      if(!file||!row.plan.steps.some(s=>s.proof==='artifact'&&s.file===file&&!s.readbackOf)||
+          !inScope(row,exec.name,exec.arguments)||exec.host!==undefined)return next();
+      const fs=exec.agent.ctx?.get?.('fs');
+      if(!fs?.stat||!fs.processPath)return next();
+      const frame={row,file,fs,count:0};
+      nativeMutations.set(exec,frame);
+      let result;
+      try{result=await next();}finally{nativeMutations.delete(exec);}
+      if(result?.isError===false&&frame.count===1&&frame.nativeVersion&&!exec.signal.aborted&&hasPlan(exec.agent)&&!planStopped(exec)){
+        try{
+          const one=await fs.stat(frame.target,exec.signal),version=await taskFileMetadata(row,file,true),
+            two=await fs.stat(frame.target,exec.signal);
+          if(one?.version===frame.nativeVersion&&two?.version===frame.nativeVersion&&version?.version&&
+            !exec.signal.aborted&&hasPlan(exec.agent)&&!planStopped(exec)){
+            await index.mutate(doc=>{
+              const target=doc.tasks.find(t=>t.key===row.key);
+              if(target?.plan&&!target.review&&target.work.sessionId===exec.agent.id&&hasPlan(exec.agent)&&!planStopped(exec))
+                (target.plan.fileMutations??=[]).push({callId:exec.callId,sessionId:exec.agent.id,file,tool:exec.name,version});
+            });
+          }
+        }catch{/* a successful transport without exact native version is not an edit proof */}
+      }
+      return result;
     }
     if(exec.name!=='bash')return next();
     const pair=copyIntent(row.plan,row.cwd,exec.arguments);
@@ -1062,6 +1100,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(args.decision==='accept'&&target.plan.publications?.length&&(!await currentPublishedProofs(target.plan,args,path=>taskFileMetadata(target,path,true))||
         exec.signal.aborted||!hasPlan(agent)||nativePolicy(agent.session)!==target.permission||agent.session.header.cwd!==target.cwd))
         return {ok:false,message:'须独立读回已发布命令成果的最后实际文件版本。',candidateChecks:subjectCandidates(target.plan)};
+      if(args.decision==='accept'&&!await currentGeneratedVersions(target.plan,args,path=>taskFileMetadata(target,path,true)))
+        return {ok:false,message:'该生成/修改文件须匹配实际原生写入版本及最后独立回读，不能将读取时的其他对象当作本任务产物。',candidateChecks:subjectCandidates(target.plan)};
       const result=verdict(target.plan,args);
       if(result?.ok) bumpStateSeq(target);
       if(result.stop){
@@ -3105,5 +3145,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve,structuredCopy,canCopy,publishCommandFile,stageCommandFile,canPublish,recordCommandRedirect,commandStatus:()=>commandArtifacts?.()?.status?.(), verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, admissionProjection, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve,nativeMutationObserved,structuredCopy,canCopy,publishCommandFile,stageCommandFile,canPublish,recordCommandRedirect,commandStatus:()=>commandArtifacts?.()?.status?.(), verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, admissionProjection, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

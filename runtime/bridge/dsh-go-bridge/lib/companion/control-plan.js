@@ -1,5 +1,5 @@
 import {resolve,relative,isAbsolute} from 'node:path';
-import {copiedNativeCall,publishedNativeCall,selectedPublishedProofs,selectedCopyProofs,requiredCopies,fileReadVersion,initialCopySource,sameVersion} from './native-copy-proof.js';
+import {copiedNativeCall,publishedNativeCall,selectedPublishedProofs,selectedCopyProofs,requiredCopies,fileReadVersion,nativeFileMutationVersion,initialCopySource,sameVersion} from './native-copy-proof.js';
 import {compileSubjects,subjectVerdict,subjectCandidates} from './plan-subject.js';
 import {lstatSync} from 'node:fs';
 // An optional sequence within ONE native task. No extra prompts, model routes or queues.
@@ -289,12 +289,15 @@ export function advance(plan,events,{anchorSeq,turn,end},cwd,{nativeWriteTrusted
       const verified=call.name==='write'&&!requiredCopies(plan).some(p=>p.destination===file)&&!plan.copy&&verifiedNativeWrite(callEvent,event,{trusted:nativeWriteTrusted});
       const observedVersion=call.name==='read'&&plan.proofContract>=2?
         fileReadVersion(plan,callEvent,event,file,sessionId):null;
+      const producerVersion=['write','edit'].includes(call.name)&&plan.proofContract>=2?
+        nativeFileMutationVersion(plan,callEvent,event,file,sessionId):null;
+
       // Unknown operations are not certified as read-only. Instead, preserve
       // only the actual version of this particular bound file, witnessed
       // before the task (source) or by its committed copy (destination).
       const preserved=kind==='source'?sameVersion(observedVersion,initialCopySource(plan,file,sessionId)):
-        sameVersion(observedVersion,write?.copyWitness?.destinationVersion??write?.publishWitness?.destinationVersion);
-      plan.evidence.push({...ref,file,kind:verified?'artifact':kind,...(observedVersion?{observedVersion,...(kind==='source'?{sourceVersion:observedVersion}:{})}:{}),
+        sameVersion(observedVersion,write?.copyWitness?.destinationVersion??write?.publishWitness?.destinationVersion??write?.producerVersion);
+      plan.evidence.push({...ref,file,kind:verified?'artifact':kind,...(producerVersion?{producerVersion}:{}),...(observedVersion?{observedVersion,...(kind==='source'?{sourceVersion:observedVersion}:{})}:{}),
         ...(call.name==='read'&&plan.opaqueFileEvent>(write?.seq??-1)&&!preserved?{lineageUnknown:true}:{}),
         ...(verified?{write:seq,readback:'native-write-readback'}:kind==='artifact'?{write:write.seq}:{})});
     } else if(call.name==='web_fetch') {
@@ -368,6 +371,10 @@ export function verdict(plan,args) {
   }
   for(const w of evidence.filter(isWriteEvidence)){
     const last=evidence.findLast(e=>isWriteEvidence(e)&&e.file===w.file);
+    if(last===w&&w.tool==='edit'&&plan.steps.some(s=>s.proof==='artifact'&&!s.readbackOf&&s.file===w.file)&&
+        (!w.producerVersion||!evidence.some(r=>r.file===w.file&&r.kind==='artifact'&&r.tool==='read'&&r.callSeq>w.seq&&r.write===w.seq&&
+          used.has(r.seq)&&sameVersion(r.observedVersion,w.producerVersion))))return fail('修改后的文件须匹配实际原生修改版本和独立读回，无法证明的已有文件不算成果。');
+
     if(evidence.some(e=>e.file===w.file && e.kind==='artifact' && used.has(e.seq) && e.write!==last.seq)) return fail('请剔除旧版本的回读引用。');
     if(!evidence.some(e=>e.write===last.seq && used.has(e.seq))) return fail('有产物未在最后写入后完整读取并引用。');
   }

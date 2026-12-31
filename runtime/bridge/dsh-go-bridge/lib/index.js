@@ -705,6 +705,7 @@ export function apply(ctx, config) {
   ctx.inject(['tools'],scope=>includeBrowser(scope,()=>currentTasks));
   ctx.inject(['tools'],scope=>includeVerification(scope,()=>currentTasks));
   ctx.on('tools/execute',(exec,next)=>currentTasks?.copyObserve?currentTasks.copyObserve(exec,next):next());
+  ctx.on('fs/observed',(target,observation,exec)=>currentTasks?.nativeMutationObserved?.(target,observation,exec));
   // Only an in-memory mark on the exact native session can stop a plan.
   // No task-index read, tool allowlist or permission override for manual Work.
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.preparationToolGate?currentTasks.preparationToolGate(exec,next):preparationCwd(exec.agent)?{kind:'deny',reason:'主动准备的原生任务作用域尚未恢复，未执行。'}:next(),{prepend:true});

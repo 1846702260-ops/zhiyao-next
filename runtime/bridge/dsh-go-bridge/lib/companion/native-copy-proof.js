@@ -93,6 +93,14 @@ export function fileReadVersion(plan,call,result,file,sessionId){
   const rec=(plan.copyFileReads??plan.copySourceReads)?.find(r=>r.file===file&&r.callId===call.data.callId&&r.sessionId===sessionId);
   return valid(rec?.version)?rec.version:null;
 }
+export function nativeFileMutationVersion(plan,call,result,file,sessionId){
+  if(!['write','edit'].includes(call?.data?.name)||result?.sourceEventSeqs?.length!==1||
+      result.sourceEventSeqs[0]!==call.seq||call.data.step!==result.data.step||
+      result.data.message?.isError!==false||result.data.error||result.data.message?.source?.kind!=='tool'||
+      result.data.message.source.callId!==call.data.callId||result.data.message.toolCallId!==call.data.callId)return null;
+  const witness=plan.fileMutations?.find(r=>r.file===file&&r.callId===call.data.callId&&r.sessionId===sessionId&&r.tool===call.data.name);
+  return valid(witness?.version)?witness.version:null;
+}
 export const initialCopySource=(plan,file,sessionId)=>plan.copyInitial?.sessionId===sessionId?
   plan.copyInitial.sources.find(r=>r.file===file)?.version:null;
 const valid=m=>m?.exists===true&&Number.isSafeInteger(m.bytes)&&m.bytes>=0&&
@@ -212,4 +220,26 @@ export async function currentPublishedProofs(plan,args,metadata){
   const selected=selectedPublishedProofs(plan,args);if(!selected)return false;
   for(const p of selected)if(!sameVersion(p.destinationVersion,await metadata(p.destination)))return false;
   return true;
+}
+
+export function nativeProducerReadMatches(read,producer){
+ return read?.kind==='artifact'&&read?.tool==='read'&&read.callSeq>producer?.seq&&read.write===producer.seq&&
+  !!producer.producerVersion&&sameVersion(read.observedVersion,producer.producerVersion);
+}
+export async function currentGeneratedVersions(plan,args,metadata){
+ const refs=new Set(args.checks?.flatMap(c=>Array.isArray(c?.refs)?c.refs:[])??[]);
+ for(const e of plan.evidence??[]){
+  if(!['edit','write'].includes(e.tool)||!['write','artifact'].includes(e.kind))continue;
+  const last=plan.evidence.findLast(w=>w.file===e.file&&(w.kind==='write'||w.readback==='native-write-readback'));
+  if(last!==e)continue;
+  const bound=plan.steps?.some(s=>s.file===e.file&&s.proof==='artifact'&&!s.readbackOf);
+  if(!bound)continue;
+  if(e.tool==='edit'&&!e.producerVersion)return false;
+  if(e.producerVersion){
+   const used=plan.evidence.some(r=>refs.has(r.seq)&&r.file===e.file&&r.kind==='artifact'&&r.write===e.seq&&
+    (r.seq===e.seq&&e.readback==='native-write-readback'||r.tool==='read'&&r.callSeq>e.seq&&sameVersion(r.observedVersion,e.producerVersion)));
+   if(!used||!sameVersion(e.producerVersion,await metadata(e.file)))return false;
+  }
+ }
+ return true;
 }
