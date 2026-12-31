@@ -319,7 +319,7 @@ void main() {
       ),
     );
     await waitUntil(t, () => find.text('已读范围中暂无已处理审批。').evaluate().isNotEmpty);
-    expect(find.text('当前没有待处理的审批。'), findsOneWidget);
+    expect(find.text('当前没有收到原生权限审批。'), findsOneWidget);
     expect(find.byKey(const ValueKey('approval-load-more')), findsNothing);
     expect(t.takeException(), isNull);
     await capture(t, 'pet-approval-empty-320-scaled');

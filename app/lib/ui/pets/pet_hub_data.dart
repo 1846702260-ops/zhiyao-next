@@ -7,6 +7,8 @@ import 'package:dsh_client/dsh_client.dart';
 
 import '../../state/work_session_source_state.dart';
 import '../companion/muse_tasks.dart';
+import '../companion/muse_owner_intent.dart';
+import '../companion/muse_main_chat_api.dart';
 
 typedef HubMap = Map<String, Object?>;
 
@@ -148,6 +150,20 @@ class PetHubHost {
     return (await approvalPage(sessionId)).events;
   }
 
+  /// Canonical owner Chat has one intent history. A snapshot from another
+  /// pointer/revision (or a legacy host) cannot imply current authorization.
+  Future<MuseOwnerIntentSnapshot?> ownerIntents() async {
+    if (!client.canReachDshGo) return null;
+    final pointer = await MuseMainChatApi(client).read();
+    final session = pointer?.sessionId;
+    if (pointer == null || pointer.status != MuseMainChatStatus.bound || session == null) return null;
+    final snapshot = await fetchMuseOwnerIntents(client, session);
+    if (snapshot?.scopeId != pointer.scopeId || snapshot?.mainRevision != pointer.revision) {
+      throw const FormatException('owner intent scope or revision changed');
+    }
+    return snapshot;
+  }
+
   Future<List<SessionSummary>> sessions() => client.listSessions();
   Future<List<MuseTask>> tasks() => listOwnerMuseTasks(client);
   Future<MuseTaskSnapshot> taskSnapshot()=>listOwnerMuseTaskSnapshot(client);
@@ -242,6 +258,31 @@ List<HubActivityRow> buildHubActivity(
     rows.add(HubActivityRow(source: source, when: s.updatedAt, session: s));
   }
   return rows..sort((a, b) => b.when.compareTo(a.when));
+}
+
+/// The intent index is an admission/decision history, never a second task
+/// store. A real task wins only on the same Chat + exact native identifiers.
+/// A short status question or plain Chat message creates no record here.
+List<MuseOwnerIntent> hubIntentRows(
+  MuseOwnerIntentSnapshot? snapshot,
+  List<MuseTask> tasks, {
+  required bool approvals,
+  required DateTime now,
+}) {
+  if (snapshot == null || snapshot.coverage == 'unknown') return const [];
+  final rows = MuseOwnerIntentIndex().update(
+    (snapshot.scopeId, snapshot.sessionId, snapshot.mainRevision), const [], snapshot);
+  return rows.where((intent) {
+    final pending = intent.pendingAt(now);
+    if (approvals) return pending;
+    if (pending) return false;
+    // Never suppress an unknown/rejected attempt just because a different
+    // native task has a similar goal or an orphan session exists.
+    return !tasks.any((task) =>
+      task.chatSessionId == snapshot.sessionId &&
+      ((intent.requestId != null && task.requestId == intent.requestId) ||
+       (intent.action?.startsWith('work.') == true && intent.resultId != null && task.taskId == intent.resultId)));
+  }).toList(growable: false);
 }
 
 bool isApprovalEvidence(SessionLogEvent event) =>

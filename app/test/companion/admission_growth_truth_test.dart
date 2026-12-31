@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:dsh_app/ui/companion/muse_owner_intent.dart';
+import 'package:dsh_app/ui/pets/pet_hub_data.dart';
 import 'package:dsh_app/ui/companion/muse_tasks.dart';
 import 'package:dsh_app/ui/home/zy_growth_widgets.dart';
 import 'package:dsh_app/ui/pets/pet_hub_tabs.dart';
@@ -65,29 +65,26 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: MuseNativeActivityPill(intents: const [], tasks: [task], current: true, onWork: (_) {}),
+          body: HubActivityCard(row:HubActivityRow(source:HubActivitySource.assigned,when:DateTime.utc(2026),task:task)),
         ),
       ),
     );
-    expect(find.byKey(const ValueKey('muse-native-intent-status')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('muse-native-intent-status')));
-    await tester.pumpAndSettle();
-    expect(find.text('Admission unverified; inspect original task'), findsOneWidget);
-    expect(find.text('Running in Work'), findsNothing);
+    expect(find.byKey(const ValueKey('activity-task-muse-admission-fixture')), findsOneWidget);
+    expect(find.textContaining(hubTaskStatus(task)), findsOneWidget);
+    expect(find.textContaining('Running in Work'), findsNothing);
+    expect(find.byKey(const ValueKey('muse-native-intent-status')), findsNothing);
   });
   testWidgets('preparing admission cannot become accepted by a created Work shell', (tester) async {
     final task = decodeMuseTask(taskDto('preparing'));
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: MuseNativeActivityPill(intents: const [], tasks: [task], current: true, onWork: (_) {}),
+          body: HubActivityCard(row:HubActivityRow(source:HubActivitySource.assigned,when:DateTime.utc(2026),task:task)),
         ),
       ),
     );
-    await tester.tap(find.byKey(const ValueKey('muse-native-intent-status')));
-    await tester.pumpAndSettle();
-    expect(find.text('Submitting; acceptance unverified'), findsOneWidget);
-    expect(find.text('Accepted; progress unverified'), findsNothing);
+    expect(find.textContaining(hubTaskStatus(task)), findsOneWidget);
+    expect(find.textContaining('Accepted; progress unverified'), findsNothing);
   });
   testWidgets('growth zero-output preserves actual reasons instead of generic empty content', (tester) async {
     final reasons = [
@@ -158,15 +155,11 @@ void main() {
             key: key,
             child: testApp(
               Scaffold(
-                body: Column(
+                body: ListView(
                   children: [
                     const Text('合成状态事实验收'),
-                    MuseNativeActivityPill(
-                      intents: const [],
-                      tasks: [unknown, preparing, running],
-                      current: true,
-                      onWork: (_) {},
-                    ),
+                    for(final task in [unknown,preparing,running])
+                      HubActivityCard(row:HubActivityRow(source:HubActivitySource.assigned,when:DateTime.utc(2026),task:task)),
                     Builder(builder: (ctx) => Text(zyZeroOutputMessage(ctx, 'search-provider-unavailable')!)),
                     const TextField(decoration: InputDecoration(hintText: '继续聊天')),
                   ],
@@ -177,14 +170,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.textContaining('未核实 1'), findsOneWidget);
-        expect(find.textContaining('后台 1'), findsOneWidget);
-        expect(find.textContaining('提交中 1'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('muse-native-intent-status')));
-        await tester.pumpAndSettle();
-        expect(find.text('受理状态待核实，请核对原任务'), findsOneWidget);
-        expect(find.text('提交中 · 尚未确认受理'), findsOneWidget);
-        expect(find.text('后台执行中'), findsOneWidget);
+        expect(find.textContaining(hubTaskStatus(unknown)), findsOneWidget);
+        expect(find.textContaining(hubTaskStatus(preparing)), findsOneWidget);
+        expect(find.textContaining(hubTaskStatus(running)), findsOneWidget);
+        expect(find.byKey(const ValueKey('muse-native-intent-status')), findsNothing);
         expect(tester.takeException(), isNull);
         final dir = Platform.environment['A2_STATUS_SCREENSHOTS'];
         if (dir != null) {

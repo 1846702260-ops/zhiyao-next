@@ -66,9 +66,6 @@ import 'muse_message_presentation.dart';
 import 'muse_chat_session.dart';
 import 'muse_main_chat_api.dart';
 import 'muse_model_route.dart';
-import 'muse_owner_intent.dart';
-import '../pets/pet_hub_activity_detail.dart';
-import '../pets/pet_hub_data.dart';
 import 'muse_intent.dart';
 
 /// Snapshot of an explicit follow-up send entered while the previous send was
@@ -472,9 +469,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     return _preparedProjection=musePreparedGroups(chatId:id,items:chat.items,
       tasks:_preparedTasks,visible:ids.toSet(),events:events);
   }
-  String? _workflowCoverage;
-  Set<String> _latestWorkflowIds=const {};
-  final _ownerIntentIndex = MuseOwnerIntentIndex();
   String get storageKey => 'muse.work.v1.${widget.scope}';
   String get chatStorageKey => 'muse.chat.session.v1.${widget.hostKey}';
   String get pendingKey => 'muse.work.pending.v1.${widget.hostKey}';
@@ -1140,8 +1134,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     _preparedObserved=false;
     _preparedProjectionKey=null;
     _preparedProjection=const {};
-    _workflowCoverage=null;
-    _latestWorkflowIds=const {};
     _controlPresentationRevision++;
     _receiptProjectionKey = null;
     _receiptProjection = const [];
@@ -1288,16 +1280,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       _preparedConnection=connection;
       _preparedGeneration=generation;
       _nextPreparedPoll=DateTime.now().add(const Duration(seconds:20));
-      final latestWorkflowIds=tasks.where((t)=>t.isNativeWorkflow).map((t)=>t.taskId).toSet();
-      // A host can report unknown coverage before ever running a workflow.
-      // Do not add a permanent Chat banner without an observed workflow.
-      final knownWorkflow=latestWorkflowIds.isNotEmpty || snapshot.nativeWorkflowObserved || _workflowCoverage!=null;
-      final coverage=knownWorkflow ? snapshot.nativeWorkflowCoverage ?? 'unknown' : null;
-      final changedWorkflow=coverage!=_workflowCoverage ||
-          latestWorkflowIds.length!=_latestWorkflowIds.length ||
-          !_latestWorkflowIds.containsAll(latestWorkflowIds);
-      _workflowCoverage=coverage;
-      _latestWorkflowIds=latestWorkflowIds;
       final updates = <String, MuseTask>{};
       final marks = <MuseTask>[];
       for (final task in tasks) {
@@ -1310,7 +1292,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         final key = '${widget.hostKey}|$chatId|${task.taskId}';
         if (_controlSeen.add(key)) marks.add(task);
       }
-      var presentationChanged = changedWorkflow || changedPrepared;
+      var presentationChanged = changedPrepared;
       for (final entry in updates.entries) {
         if (_mergeControlTask(entry.key, entry.value)) presentationChanged = true;
       }
@@ -1324,17 +1306,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       if (mounted && current(connection) && _chatSessionId==chatId &&
           identical(generation,connection.client.mux.generation)) {
         final changedPrepared=_preparedTasks.isNotEmpty;
-        final changedWorkflow=_workflowCoverage!=null &&
-            (_workflowCoverage!='unknown' || _latestWorkflowIds.isNotEmpty);
         _nextPreparedPoll=DateTime.now().add(const Duration(seconds:20));
-        if(changedPrepared || changedWorkflow) {
-          setState((){
-            _preparedTasks=const [];
-            if(changedWorkflow){
-              _workflowCoverage='unknown';
-              _latestWorkflowIds=const {};
-            }
-          });
+        if(changedPrepared) {
+          setState(() => _preparedTasks=const []);
         }
       }
     } finally {
@@ -1494,25 +1468,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       out.add((true, pending.text));
     }
     return out;
-  }
-
-  Future<void> _showNativeWorkflowTask(MuseTask task) async {
-    final connection = ref.read(activeConnectionProvider).asData?.value;
-    final generation = connection?.client.mux.generation;
-    if (!mounted || connection == null || generation == null ||
-        !current(connection) || !task.isNativeWorkflow ||
-        task.chatSessionId != _chatSessionId) { return; }
-    final host = ref.read(activeHostProvider);
-    // Read-only detail uses the same owner/host and authenticates the actual
-    // native child identity before reading its bounded log. Never select the
-    // child in Work or as the canonical Chat.
-    await showModalBottomSheet<HubActivityAction>(
-      context:context, useSafeArea:true, isScrollControlled:true, showDragHandle:true,
-      builder:(_) => HubActivityDetail(
-        row:HubActivityRow(source:HubActivitySource.nativeWorkflow,
-          when:hubDate(task.createdAtMs) ?? DateTime.fromMillisecondsSinceEpoch(0),task:task),
-        client:connection.client, boundHost:host, ownerGeneration:generation),
-    );
   }
 
   /// Reopen recovery: read the bridge's own task list for this Chat session, so
@@ -2582,30 +2537,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final display = chatState == null ? messages : _dshDisplay(chatState, ids, media, receipts, times, timeGroups, streamingRows, events);
     if (chatState == null) times.addAll(List<DateTime?>.filled(display.length, null));
     final connection = ref.watch(activeConnectionProvider).asData?.value;
-    // A bounded transcript alone cannot prove there are no pending proposals.
-    // Hydrate the same owner/host canonical snapshot, then fold actual native
-    // intent events and Work status without locking the composer.
-    final intentSurface = _control && !_previewMain && _chatSessionId != null && chatState != null;
-    final readSnapshot = intentSurface
-        ? ref.watch(museOwnerIntentSnapshotProvider(_chatSessionId!)).asData?.value
-        : null;
-    final pointer = _mainPointer;
-    final snapshot = pointer == null || readSnapshot?.scopeId == pointer.scopeId &&
-        readSnapshot?.mainRevision == pointer.revision ? readSnapshot : null;
-    final nativeIntents = intentSurface
-        ? _ownerIntentIndex.update((widget.hostKey,_chatSessionId), events, snapshot)
-        : const <MuseOwnerIntent>[];
-    final workActivity = intentSurface ? _controlTasks.values.where((task) =>
-        task.chatSessionId == _chatSessionId && (!task.isNativeWorkflow || _latestWorkflowIds.contains(task.taskId))).toList(growable: false) : const <MuseTask>[];
-    final intentPill = MuseNativeActivityPill(
-      intents: nativeIntents,
-      tasks: workActivity,
-      workflowCoverage: intentSurface ? _workflowCoverage : null,
-      current: connection != null && current(connection) && chatState?.controlReady == true &&
-          chatState?.connection == DshConnectionState.connected,
-      onWork: (id) => openMuseWork(ref,id),
-      onNativeTask: (task) => unawaited(_showNativeWorkflowTask(task)),
-    );
+    // Owner-intent history and decisions live in the existing pet hub.
+    // Only true conversation/synchronization status belongs above the composer.
     final nativeActivity = chatState != null
         ? museReplyActivity(chatState,
             stopped: _stoppedActivity == (_chatSessionId, chatState.runningTurn?.startSeq),
@@ -3181,14 +3114,11 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                   limits.maxHeight >= 86 * scale;
                               final showLive = liveHint != null && !mainRecovering && !linkRecovering &&
                                   (!hasConnectionHint || together);
-                              final showNativeIntent = intentPill.hasActivity && !mainRecovering &&
-                                  !linkRecovering && (!hasConnectionHint || together) &&
-                                  (!showLive || together);
                               return Align(
                                 alignment: Alignment.bottomCenter,
                                 child: ClipRect(
                                   child: PetAvoid(
-                                    active: hasConnectionHint || showLive || showNativeIntent,
+                                    active: hasConnectionHint || showLive,
                                     child: Wrap(
                                       key: const ValueKey('muse-composer-status'),
                                       alignment: WrapAlignment.center,
@@ -3198,7 +3128,6 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
                                       children: [
                                         if (hasConnectionHint) statusHint,
                                         if (showLive) MuseLiveHintPill(hint: liveHint),
-                                        if (showNativeIntent) intentPill,
                                       ],
                                     ),
                                   ),

@@ -1133,6 +1133,10 @@ void main() {
 
     expect(find.byKey(const ValueKey('muse-task-cancel')), findsNothing);
     expect(find.byType(MuseTaskCard), findsNothing);
+    // The current pet hub hosts all admission history; never reintroduce the
+    // duplicate status/confirmation entry over the main conversational input.
+    expect(find.byKey(const ValueKey('muse-native-intent-status')), findsNothing);
+    expect(find.text('任务与确认'), findsNothing);
     expect(route.cancels, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });

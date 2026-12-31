@@ -58,12 +58,16 @@ class ZyLifeException implements Exception {
 enum ZyRuntimeState { available, notAuthorized, unavailable, unknown }
 
 class ZyRuntimeCapability {
-  const ZyRuntimeCapability(this.id,this.state,this.reason,this.selection);
+  const ZyRuntimeCapability(this.id,this.state,this.reason,this.selection, {
+    this.providerReadiness, this.verification, this.admission, this.configured,
+  });
   static const ids = ['search','read','research','standard-work','browser-work','memory-search','space','growth'];
   final String id;
   final ZyRuntimeState state;
   final String? reason;
   final ModelSelection? selection;
+  final String? providerReadiness, verification, admission;
+  final bool? configured;
 
   static ZyRuntimeCapability? tryParse(Object? raw) {
     if (raw is! Map || !ids.contains(raw['id']) || raw['scope'] != 'current-host') return null;
@@ -73,10 +77,16 @@ class ZyRuntimeCapability {
       ('unavailable',false) => ZyRuntimeState.unavailable,
       _ => ZyRuntimeState.unknown,
     };
-    final reason = raw['reason'];
+    String? safe(Object? value) =>
+      value is String && RegExp(r'^[A-Za-z0-9_.:/-]{1,100}$').hasMatch(value) ? value : null;
+    final search = raw['searchRoutes'] is Map ? raw['searchRoutes'] as Map : const {};
     return ZyRuntimeCapability(raw['id'] as String,state,
-      reason is String && RegExp(r'^[A-Za-z0-9_.:/-]{1,100}$').hasMatch(reason) ? reason : null,
-      ModelSelection.fromJson(raw['selection']));
+      safe(raw['reason']), ModelSelection.fromJson(raw['selection']),
+      providerReadiness: safe(raw['providerReadiness'] ?? search['state']),
+      verification: safe(raw['verification'] ?? search['verification']),
+      admission: safe(raw['admission']),
+      configured: raw['configured'] is bool ? raw['configured'] as bool : null,
+    );
   }
 }
 
