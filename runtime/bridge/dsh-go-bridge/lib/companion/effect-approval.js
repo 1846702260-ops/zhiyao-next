@@ -11,8 +11,9 @@ const fail=why=>{throw Object.assign(new Error(why),{code:'zy-owner-effect/confi
 const result=(status,body)=>({status,body});
 const safeLabel=v=>typeof v==='string'&&v.length>0&&v.length<=600&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(v)&&!/(?:Bearer\s+\S+|-----BEGIN [^-]*PRIVATE KEY-----|(?:sk-|ghp_|github_pat_|xoxb-)[A-Za-z0-9_-]{12,}|\w+:\/\/[^/\s]*@|[?&](?:token|key|signature)=)/i.test(v);
 const TOOL='zy_owner_delete_file';
-export function installManagedDeleteApproval(ctx,{mustConfirm}={}){
- if(typeof mustConfirm!=='function')throw new TypeError('Trusted managed-session resolver required');
+export function installManagedDeleteApproval(ctx,{mustConfirm,policyRevision}={}){
+ if(typeof mustConfirm!=='function'||typeof policyRevision!=='function')throw new TypeError('Trusted agent and owner-policy resolvers required');
+ const revision=()=>{try{const n=policyRevision();return Number.isSafeInteger(n)&&n>=0?n:null;}catch{return null;}};
  const pending=new Map();
  // apply_patch performs an observed-version preflight and asks the same
  // waterfall again during actual commit. Reuse exactly once for that SAME
@@ -34,8 +35,8 @@ export function installManagedDeleteApproval(ctx,{mustConfirm}={}){
    const agent=exec?.agent;
    if(!agent)return next(); // Non-agent filesystem callers are unchanged.
    if(!agent.session)return fail('无法核实删除所属会话；未删除。');
-   const classification=await mustConfirm(agent);
-   if(classification!==true)return fail('无法核实删除所属会话；未删除。');
+   const rev=revision(),classification=await mustConfirm(agent);
+   if(rev===null||revision()!==rev||classification!==true)return fail('无法核实删除所属会话；未删除。');
    // Resolve native observed version FIRST. Downstream refusal is final.
    const intent=await next();
    const version=intent?.version,key=target?.targetKey,path=target?.displayPath,host=exec.host?.id??null;
@@ -47,15 +48,15 @@ export function installManagedDeleteApproval(ctx,{mustConfirm}={}){
    const saved=patch?patchPreflightReceipts.get(exec)?.get(key):undefined;
    if(saved){
      patchPreflightReceipts.get(exec).delete(key);
-     if(saved.agent!==agent||saved.token!==exec.token||saved.callId!==exec.callId||saved.path!==path||
+     if(saved.rev!==rev||saved.agent!==agent||saved.token!==exec.token||saved.callId!==exec.callId||saved.path!==path||
         saved.host!==host||saved.version!==version||saved.signal.aborted||exec.signal.aborted||
         Date.now()>=saved.expires||await mustConfirm(agent)!==true||target.targetKey!==key||
-        target.displayPath!==path||intent.version!==version||Date.now()>=saved.expires||saved.signal.aborted)
+        target.displayPath!==path||(exec.host?.id??null)!==host||intent.version!==version||Date.now()>=saved.expires||saved.signal.aborted||revision()!==rev)
        return fail('审批后的提交目标已变化或授权已失效；未删除。');
      return {version};
    }
    const scope=agent.ctx??ctx,sessions=scope.get('sessions'),approval=scope.get('approval');
-   if(!sessions?.flush||!approval?.dshGoRequestTask)return fail('原生审批不可用；未删除。');
+   if(revision()!==rev||!sessions?.flush||!approval?.dshGoRequestTask)return fail('原生审批不可用；未删除。');
    const ttl=120000,expires=Date.now()+ttl,signal=AbortSignal.any([exec.signal,AbortSignal.timeout(ttl)]);
    signal.throwIfAborted();
    const {dshGoBindTaskDelivery}=await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-api-gateway')).href);
@@ -75,11 +76,11 @@ export function installManagedDeleteApproval(ctx,{mustConfirm}={}){
         response.outcome!=='allowed-once'||row.decision!=='allow')return fail('未取得主人对当前文件的有效单次确认；未删除。');
      // The FS provider checks version atomically; never replace it with a
      // fresh stat or approve a different operation after the dialog.
-     if(await mustConfirm(agent)!==true||target.targetKey!==key||target.displayPath!==path||(exec.host?.id??null)!==host||intent.version!==version||signal.aborted||Date.now()>=expires)return fail('会话、目标或版本已变化；未删除。');
+     if(await mustConfirm(agent)!==true||revision()!==rev||target.targetKey!==key||target.displayPath!==path||(exec.host?.id??null)!==host||intent.version!==version||signal.aborted||Date.now()>=expires)return fail('会话、目标或版本已变化；未删除。');
      if(patch){
        let receipts=patchPreflightReceipts.get(exec);
        if(!receipts){receipts=new Map();patchPreflightReceipts.set(exec,receipts);}
-       receipts.set(key,{agent,token:exec.token,callId:exec.callId,path,host,version,signal,expires});
+       receipts.set(key,{agent,rev,token:exec.token,callId:exec.callId,path,host,version,signal,expires});
      }
      return {version};
    } finally {unbind();if(event&&pending.get(event)===row)pending.delete(event);}
