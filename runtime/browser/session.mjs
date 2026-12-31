@@ -6,7 +6,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {display,capacity,effectiveMode,allowedModes,geometry} from './display.mjs';
 import {network,publicTarget,safeNavigation,previewNavigation} from './network.mjs';
 
-const sensitive='input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"],input[type=file]';
+const sensitive='iframe[src*="hcaptcha.com"],iframe[src*="/recaptcha/"],iframe[src*="challenges.cloudflare.com"],input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"],input[type=file]';
 const danger=/password|otp|secret|token|credit card|login|sign in|purchase|checkout|place\s+order|refund|captcha|verify\s+(?:you|human)|submit|send|delete|支付|购买|结[算账]|下单|退款|发帖|发布|提交|删除|密码|验证码|人机验证|登录|发送|转账|上传|授权/i;
 const terminal=new Set(['completed','failed','stopped']);
 export function profile(config,scope){
@@ -224,6 +224,7 @@ export class Session{
     for(const frame of this.page.frames()){
       if(frame!==this.page.mainFrame()&&new URL(frame.url()||'about:blank').origin!==this.scope.origin)return true;
       if(await frame.locator(sensitive).count())return true;
+      if(await frame.getByRole('heading',{name:/^(?:verify (?:that )?you are human|security verification|unusual traffic|人机验证|安全验证|请完成验证|请进行安全验证)[.!。！]?$/iu}).count())return true;
     }
     return false;
   }
