@@ -5,14 +5,14 @@ import {createHash} from 'node:crypto';
 import {isAbsolute,relative,resolve} from 'node:path';
 import {fileEvidence} from './control-plan.js';
 import {nativeDigestReadback} from './native-file-readback.js';
-import {copiedNativeCall,requiredCopies,sameVersion} from './native-copy-proof.js';
+import {copiedNativeCall,publishedNativeCall,requiredCopies,sameVersion} from './native-copy-proof.js';
 import {verifiedNativeWrite} from './native-write-readback.js';
 import {calibrateDeliveredResult} from './result-calibration.js';
 import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
 import {preparationArtifactPath} from './proactive-preparation.js';
 
 const MAX_FACTS=24,MAX_FILES=8,MAX_TEXT=300_000,MAX_WINDOW=2400;
-const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create','present','zy_verify','zy_copy_file']);
+const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create','present','zy_verify','zy_copy_file','zy_publish_command_file']);
 const SENSITIVE_PATH=/(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.git|\.ssh|\.aws|\.gnupg|\.config|[^\\/]*(?:credential|secret|password|token|id_rsa|id_ed25519)[^\\/]*|[^\\/]*\.(?:pem|key|p12|pfx|sqlite|db))(?:$|[\\/])/iu;
 const SHA=/^[a-f0-9]{64}$/;
 const CONTROLLED_PROMPT=/^muse-[A-Za-z0-9_-]{22}-p$/;
@@ -154,7 +154,14 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
     out.tools.paired++;
     let fact={tool,callSeq:call.seq,resultSeq:result.seq,kind:tool==='read'?'file-read':['write','edit'].includes(tool)?'file-write':'tool',
       status:message.isError===true||result.data.error?'failed':message.isError===false?'returned':'unknown'};
-    if(tool==='zy_copy_file'){
+    if(tool==='zy_publish_command_file'){
+      const publication=publishedNativeCall(row.plan?.publications??row.nativePublications,call,result,row.work.sessionId,row.cwd);
+      if(publication&&!SENSITIVE_PATH.test(publication.destination)){
+        fact.kind='file-write';fact.status='returned';fact.fileRef=fileRef(publication.destination);
+        fact.nativePublication='command-scratch-copy';
+        files.set(publication.destination,{lastWrite:{fact,resultSeq:result.seq,callSeq:call.seq,expectedHash:publication.destinationVersion.sha256,publishWitness:publication},lastRead:null});
+      }else{fact.status='unknown';add('command-publication-unverified');}
+    }else if(tool==='zy_copy_file'){
       const copied=row.plan?.proofContract>=2?copiedNativeCall(row.plan,call,result,
         {events:range,sessionId:row.work.sessionId,nativeBashTrusted,cwd:row.cwd}):null;
       if(copied&&!SENSITIVE_PATH.test(copied.destination)&&!SENSITIVE_PATH.test(copied.source)){
@@ -247,12 +254,13 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       const readAfterWrite=f.lastRead&&f.lastRead.callSeq>w.resultSeq;
       let metadata;
       try{metadata=await verifyFile({row,relativePath,callSeq:w.callSeq,resultSeq:w.resultSeq,kind:'file-write',
-        readAfterWrite:Boolean(readAfterWrite),readResultSeq:readAfterWrite?f.lastRead.resultSeq:null,strictVersion:!!w.copyWitness});}catch{/* unavailable */}
+        readAfterWrite:Boolean(readAfterWrite),readResultSeq:readAfterWrite?f.lastRead.resultSeq:null,strictVersion:!!(w.copyWitness||w.publishWitness)});}catch{/* unavailable */}
       if(!obj(metadata)||metadata.exists!==true||!idx(metadata.bytes)){
         w.fact.readback={status:metadata?.exists===false?'missing-or-unavailable':'unavailable'};
         add('durable-file-unverified');continue;
       }
       let match=w.expectedHash&&typeof metadata.sha256==='string'&&SHA.test(metadata.sha256)?metadata.sha256===w.expectedHash:null;
+      if(w.publishWitness)match=!!match&&sameVersion(w.publishWitness.destinationVersion,metadata);
       if(w.copyWitness){
         let source;try{source=await verifyFile({relativePath:w.copyWitness.source,strictVersion:true});}catch{}
         match=!!match&&sameVersion(w.copyWitness.destinationVersion,metadata)&&sameVersion(w.copyWitness.sourceVersion,source);

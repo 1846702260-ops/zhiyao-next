@@ -385,6 +385,7 @@ export function apply(ctx, config) {
   const preparationCwd=agent=>isPreparationCwd(preparationIndexPath,agent?.session?.header?.cwd);
   ctx.provide('zyOwnerPolicy',ownerSettings);
   let nativeWorkTurnKind=()=> 'unknown';
+  let commandIsolation=null;
   const effectApproval=installManagedDeleteApproval(ctx,{
     mustConfirm:async agent=>agent?.session&&typeof agent.id==='string'&&ctx.get('agents')?.get?.(agent.id)===agent?true:null,
     policyRevision:()=>ownerSettings.snapshot().revision,
@@ -482,6 +483,13 @@ export function apply(ctx, config) {
       });
     }
   }
+  // Truthful execution contract for ordinary manual Work as well as Chat
+  // and its native children. This explanation does not authorize a tool.
+  ctx.inject(['systemPrompt'],scope=>{
+    const prompt=scope.get('systemPrompt');if(typeof prompt?.section!=='function')return;
+    scope.effect(()=>prompt.section({name:'dsh-go:command-isolation',order:2,interpolate:false,
+      text:({agent}={})=>agent?'通用命令只在本会话安全隔离目录运行，不能直接改真实工作区、联网或以提权/其他执行器绕过。普通文件读写仍走原生文件工具。明确需要加工已有文件时，工具可见才用 zy_stage_command_file 投入隔离副本；实际命令成果用 zy_publish_command_file 创建新工作区文件，再独立读回或交付。原样复制已有资料用 zy_copy_file。无法安全执行的宿主修改给主人具体方案，由本人决定和操作。不将隔离输出误称宿主修改。':''}), 'dsh-go command isolation contract');
+  });
   const persist = options.persist !== false;
   const open = [...DEFAULT_OPEN_ROUTES, ...(Array.isArray(options.openRoutes) ? options.openRoutes.filter((r) => typeof r === "string") : [])];
   let occupancy;
@@ -849,7 +857,7 @@ export function apply(ctx, config) {
       };
     };
 
-    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody,getMainChat:()=>mainChat, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options), nativeWriteCapability:(agent,options)=>companionSignals.writeEvidence(agent,options),nativeManualCopyScope:agent=>!isCompanion(agent)&&nativeWorkTurnKind(agent)==='manual' });
+    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody,getMainChat:()=>mainChat, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options), nativeWriteCapability:(agent,options)=>companionSignals.writeEvidence(agent,options),nativeManualCopyScope:agent=>!isCompanion(agent)&&nativeWorkTurnKind(agent)==='manual',nativeOwnerWorkKind:agent=>!isCompanion(agent)?nativeWorkTurnKind(agent):'unknown',commandArtifacts:()=>commandIsolation });
     currentTasks = museTaskRoutes;
     museTaskRoutes.browser?.setPolicy?.(ownerSettings.snapshot());
     const browserViewer=()=>museTaskRoutes.browser?.viewer;

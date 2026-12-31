@@ -61,6 +61,14 @@ export async function inspectRuntimeCapabilities(ctx,{routes={},mainChat,ownerPo
  }
  items.push(standard);
  items.push(!enabled('standard-work')?row('browser-work','not-authorized','owner-disabled'):!routes.browser||routes.browser.enabled===false?unavailable('browser-work','browser-broker-unavailable'):standard.state!=='available'?row('browser-work',standard.state,standard.reason):row('browser-work','available',null,{configured:true,selectionRequired:standard.selectionRequired,admission:standard.admission,...(standard.selection?{selection:standard.selection,selectionSource:standard.selectionSource}:{})}));
+ const commands=await withDeadline(()=>routes.commandStatus?.());
+ const commandState=['available','unavailable','unknown'].includes(commands?.status)?commands.status:'unavailable';
+ const commandReason=commandState==='available'?null:commandState==='unknown'?'isolated-command-not-yet-verified':
+   commands?.platform!=='linux'?'isolated-command-platform-unavailable':'isolated-command-runner-unavailable';
+ items.push(row('commands',commandState,commandReason,
+   {scope:'isolated-scratch',configured:commands?.nativeBinding===true,hostEffects:false,
+    ...(typeof commands?.verifiedAt==='string'?{verifiedAt:commands.verifiedAt}:{}),
+    ...(commandState==='available'?{admission:'per-request'}:{})}));
  items.push(scope('memory-search',typeof ctx.get('zyCuratedMemory')?.list==='function','native-memory-unavailable'));
  items.push(scope('space',typeof routes.ownerSpaceServiceFor==='function','native-space-unavailable'));
  items.push(scope('growth',typeof routes.ownerGrowthOperation==='function','native-growth-unavailable'));

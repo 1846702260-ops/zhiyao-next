@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {validatePlan,bindPlan,advance,verdict} from '../bridge/dsh-go-bridge/lib/companion/control-plan.js';
 import {subjectCandidates} from '../bridge/dsh-go-bridge/lib/companion/plan-subject.js';
-import {copyIntent,copyWitness,currentCopyProofs,selectedCopyProofs} from '../bridge/dsh-go-bridge/lib/companion/native-copy-proof.js';
+import {copyIntent,copyWitness,currentCopyProofs,selectedCopyProofs,publishedNativeCall,currentPublishedProofs} from '../bridge/dsh-go-bridge/lib/companion/native-copy-proof.js';
 import {createWorkspaceDeliverableReader} from '../bridge/dsh-go-bridge/lib/zy-life/deliverable-reader.js';
 import {collectWorkEvidence} from '../bridge/dsh-go-bridge/lib/companion/control-work-evidence.js';
 const owner={id:'literal-owner',text:'先读已有 calibration-a.txt，保留原文件，把它原文复制到 mixed-calibration.txt，并独立读回目标，最后给我。',ledger:[]};
@@ -129,4 +129,39 @@ test('actual per-file versions preserve only unchanged bound source/destination 
   const late=fold(bound(),[...events,...ev(18,'bash','opaque-later')]);
   assert.equal(await currentCopyProofs(late,refs,path=>path===src?sv:dv),true);
   assert.equal(await currentCopyProofs(late,refs,path=>path===src?sv:{...dv,version:'8'.repeat(64)}),false);
+});
+
+test('command publication has a separate native write witness and cannot satisfy a required original-byte copy',async()=>{
+  const output='derived.txt',args={source:'result.txt',destination:output};
+  const proposed=validatePlan({steps:[
+    {goal:'生成 derived.txt',expect:'计算结果',proof:'artifact',file:output,dependsOn:[]},
+    {goal:'独立回读',expect:'结果内容',proof:'artifact',readbackOf:1,dependsOn:[1]}
+  ]},{id:'owner',text:'通过离线计算创建 derived.txt，读回给我。',ledger:[]});assert.ok(proposed.plan,proposed.error);
+  const publicationRecord={method:'native-command-publication-v1',source:args.source,destination:output,sessionId:'work',callId:'published',destinationVersion:dv};
+  const call={seq:5,type:'tool/call',data:{name:'zy_publish_command_file',callId:'published',step:5,turn:2,arguments:JSON.stringify(args)}};
+  const result={seq:6,type:'tool/result',sourceEventSeqs:[5],data:{turn:2,step:5,message:{role:'tool',source:{kind:'tool',callId:'published'},toolCallId:'published',isError:false,content:[{type:'text',text:JSON.stringify({ok:true,kind:'native-command-publication',destination:output,bytes:dv.bytes,sha256:dv.sha256})}]}}};
+  assert.ok(publishedNativeCall([publicationRecord],call,result,'work',cwd));
+  for(const bad of [{...publicationRecord,sessionId:'other'},{...publicationRecord,source:'different.txt'},
+    {...publicationRecord,callId:'other'},{...publicationRecord,destinationVersion:{...dv,sha256:'e'.repeat(64)}}])
+    assert.equal(publishedNativeCall([bad],call,result,'work',cwd),null);
+  const current=bindPlan(proposed.plan,'task');
+  current.publications=[publicationRecord];current.copyFileReads=[{file:output,sessionId:'work',callId:'call9',version:dv}];
+  const events=[call,result,...ev(9,'read',output)];
+  fold(current,events,false);
+  const verify={decision:'accept',checks:[{step:1,refs:[6,10],finding:'真实生成并发布'},{step:2,refs:[10],finding:'独立回读'}]};
+  assert.equal(await currentPublishedProofs(current,verify,()=>dv),true);
+  assert.equal(await currentPublishedProofs(current,verify,()=>({...dv,version:'5'.repeat(64)})),false);
+  assert.equal(verdict(structuredClone(current),verify).ok,true);
+  const missing=structuredClone(verify);missing.checks[1].refs=[6];
+  assert.equal(verdict(structuredClone(current),missing).ok,false);
+  const overwritten=structuredClone(current);
+  fold(overwritten,[...events,...ev(12,'write',output),...ev(14,'read',output)]);
+  const latest={decision:'accept',checks:[{step:1,refs:[13,15],finding:'不同生产者'},{step:2,refs:[15],finding:'独立读回'}]};
+  assert.equal(verdict(overwritten,latest).ok,false);
+  const required=record(make());
+  const copyCall={...call,data:{...call.data,arguments:JSON.stringify({...args,destination:dst})}};
+  const copyResult={...result,data:{...result.data,message:{...result.data.message,content:[{type:'text',text:JSON.stringify({ok:true,kind:'native-command-publication',destination:dst,bytes:dv.bytes,sha256:dv.sha256})}]}}};
+  required.publications=[{...publicationRecord,destination:dst}];required.copyAttempts=[];
+  fold(required,[...ev(2,'read',src),copyCall,copyResult,...ev(9,'read',dst)],false);
+  assert.equal(verdict(required,checks).ok,false);
 });

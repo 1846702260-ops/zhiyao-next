@@ -82,7 +82,8 @@ export function candidateCopyFile(plan,cwd,args){
   if(!args||args.host!==undefined||args.sandbox_permissions!==undefined||args.offset||args.limit)return null;
   const file=literalTarget(cwd,args.file_path);
   const {sources,destinations}=copySubjects(plan);
-  return file&&(sources.has(file)||destinations.has(file))?file:null;
+  return file&&(sources.has(file)||destinations.has(file)||
+    plan.steps?.some(s=>s.proof==='artifact'&&s.file===file))?file:null;
 }
 export function fileReadVersion(plan,call,result,file,sessionId){
   if(result.sourceEventSeqs?.length!==1||result.sourceEventSeqs[0]!==call.seq||call.data.step!==result.data.step||
@@ -169,5 +170,46 @@ export async function currentCopyProofs(plan,args,metadata) {
     if(!sameVersion(p.sourceVersion,await metadata(p.source))||
        !sameVersion(p.destinationVersion,await metadata(p.destination)))return false;
   }
+  return true;
+}
+
+// The command output was a snapshot of *this* session's isolated scratch;
+// its trusted host receipt records a new native file write, not proof of an
+// arbitrary shell's success, original owner's input, or modified old file.
+export function publishedNativeCall(records,call,result,sessionId,cwd){
+  if(!Array.isArray(records)||call?.data?.name!=='zy_publish_command_file'||result?.sourceEventSeqs?.length!==1||
+      result.sourceEventSeqs[0]!==call.seq||call.data.step!==result.data.step||
+      result.data.message?.isError!==false||result.data.error||result.data.message?.source?.kind!=='tool'||
+      result.data.message.source.callId!==call.data.callId||result.data.message.toolCallId!==call.data.callId)return null;
+  let args,receipt;try{
+    args=JSON.parse(call.data.arguments);
+    receipt=JSON.parse(result.data.message.content?.filter(c=>c.type==='text').map(c=>c.text).join(''));
+  }catch{return null;}
+  const destination=literalTarget(cwd,args.destination);
+  const row=records.find(a=>a.method==='native-command-publication-v1'&&a.callId===call.data.callId&&a.sessionId===sessionId&&
+      a.source===args.source&&a.destination===destination);
+  if(!destination||!valid(row?.destinationVersion)||receipt?.ok!==true||receipt.kind!=='native-command-publication'||
+      receipt.destination!==destination||receipt.bytes!==row.destinationVersion.bytes||receipt.sha256!==row.destinationVersion.sha256)return null;
+  return {destination,destinationVersion:row.destinationVersion};
+}
+export function publishedReadMatches(read,producer){
+  return read?.kind==='artifact'&&read?.tool==='read'&&read.callSeq>producer?.seq&&read.write===producer.seq&&
+    !!producer.publishWitness&&sameVersion(read.observedVersion,producer.publishWitness.destinationVersion);
+}
+export function selectedPublishedProofs(plan,args){
+  const refs=new Set(args.checks?.flatMap(c=>Array.isArray(c?.refs)?c.refs:[])??[]);
+  const selected=[];
+  const files=new Set(plan.evidence?.filter(e=>e.publishWitness).map(e=>e.file)??[]);
+  for(const file of files){
+    const w=plan.evidence.findLast(e=>e.file===file&&(e.kind==='write'||e.readback==='native-write-readback'));
+    if(!w?.publishWitness)return null;
+    if(!plan.evidence.some(e=>refs.has(e.seq)&&e.file===w.file&&!e.lineageUnknown&&publishedReadMatches(e,w)))return null;
+    selected.push(w.publishWitness);
+  }
+  return selected;
+}
+export async function currentPublishedProofs(plan,args,metadata){
+  const selected=selectedPublishedProofs(plan,args);if(!selected)return false;
+  for(const p of selected)if(!sameVersion(p.destinationVersion,await metadata(p.destination)))return false;
   return true;
 }

@@ -2,8 +2,8 @@ import {surfaceFormat} from './companion/surface-format.js';
 import {digest} from './companion/control-browser.js';
 import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {subjectCandidates} from './companion/plan-subject.js';
-import {plannedCopyPair,copyIntent,currentCopyProofs,requiredCopies,sameCopy,candidateCopyFile,copySubjects,initialCopySource,sameVersion} from './companion/native-copy-proof.js';
-import {nativeExactCopy,narrowNativeCopyRoot} from './companion/native-copy-operation.js';
+import {plannedCopyPair,copyIntent,currentPublishedProofs,currentCopyProofs,requiredCopies,sameCopy,candidateCopyFile,copySubjects,initialCopySource,sameVersion} from './companion/native-copy-proof.js';
+import {nativeExactCopy,nativeCreateFromBytes,nativeReadSnapshot,copyPath,narrowNativeCopyRoot} from './companion/native-copy-operation.js';
 import {reviewReply} from './companion/control-work.js';
 import {collectWorkEvidence} from './companion/control-work-evidence.js';
 import {calibrationCurrent,calibrationForModel} from './companion/result-calibration.js';
@@ -596,7 +596,7 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
 /**
  * 创建 Muse 任务路由（挂在 dsh-go-bridge 的 /dsh-go 前缀 handler 内，已由宿主鉴权为 owner）。
  */
-export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, getMainChat,nativeCommandCapability,nativeWriteCapability,nativeManualCopyScope } = {}) {
+export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, getMainChat,nativeCommandCapability,nativeWriteCapability,nativeManualCopyScope,nativeOwnerWorkKind,commandArtifacts } = {}) {
   const index = createTaskIndex({ filePath, io, now });
   const inflight = new Map();
   const controller = () => {
@@ -911,6 +911,116 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return recorded?{ok:true,kind:'native-byte-copy',source:pair.source,destination:pair.destination,
       bytes:result.destinationVersion.bytes,sha256:result.destinationVersion.sha256}:{ok:false,kind:'copy-readback-unverified'};
   }
+  function canPublish(agent){
+    if(!commandArtifacts?.()?.withArtifact||!agent?.session)return false;
+    if(hasPlan(agent)){
+      const row=planned.get(agent.session);
+      return row.plan?.proofContract===2&&!row.plan.browserId&&!row.preparation&&!!row.originChatMessageId;
+    }
+    try{
+      const kind=nativeOwnerWorkKind?.(agent);
+      return kind==='derived'||kind==='manual'&&!!narrowNativeCopyRoot(agent.session.header.cwd);
+    }catch{return false;}
+  }
+  async function stageCommandFile(args,exec){
+    const agent=exec.agent;
+    const denied=kind=>({ok:false,kind,message:'源文件未进入隔离命令目录；需要本会话范围内已授权的普通源文件与不存在的隔离目标。'});
+    if(!canPublish(agent)||!commandArtifacts?.()?.stageInput||exec.host!==undefined||exec.signal?.aborted)return denied('stage-scope');
+    const root=agent.session.header.cwd,source=copyPath(root,args?.source);
+    if(!source||typeof args?.destination!=='string'||isAbsolute(args.destination)||!copyPath('/scratch',args.destination))return denied('stage-path');
+    const managed=planned.get(agent.session);let row=managed;
+    if(!row&&nativeOwnerWorkKind?.(agent)==='derived'){
+      const rows=await index.byWorkSession(agent.id);
+      if(rows.length!==1)return denied('stage-task-ambiguous');
+      row=rows[0];
+      if(!row.standardWork||row.preparation||row.plan||row.review||row.phase!=='submitted'||
+        row.nativePromptDurable!==true||!row.acceptedAtMs||row.cwd!==root||!await learningOwnerSource(row))
+        return denied('stage-task-unverified');
+    }
+    if(managed&&(!managed.plan.steps?.some(step=>step.proof==='source'&&step.file===source)||
+        !inScope(managed,'read',{file_path:source})))return denied('stage-plan-subject');
+    const revision=webCtx.get('zyOwnerPolicy')?.snapshot?.()?.revision;
+    const active=()=>webCtx.get('zyOwnerPolicy')?.snapshot?.()?.revision===revision&&canPublish(agent)&&
+      webCtx.get('agents')?.get(agent.id)===agent&&agent.session.header.cwd===root&&!exec.signal?.aborted&&
+      (managed?hasPlan(agent)&&!planStopped(exec)&&nativePolicy(agent.session)===managed.permission&&
+        webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')!==true:row?nativeOwnerWorkKind?.(agent)==='derived'&&
+        nativePolicy(agent.session)===row.permission&&webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')!==true:
+        nativeManualCopyScope?.(agent)===true);
+    if(!active())return denied('stage-scope');
+    const artifact=await nativeReadSnapshot(exec,{root,source,active,
+      metadata:path=>row?taskFileMetadata(row,path,true):deliverableMetadataReader.readMetadata({
+        chatSessionId:agent.id,path,expectedCwd:root,strictVersion:true})});
+    if(!artifact.ok)return artifact;
+    if(!active())return denied('stage-scope');
+    try{
+      const result=await commandArtifacts().stageInput(agent,args.destination,{bytes:artifact.bytes,sha256:artifact.sha256,active});
+      return result?.relativePath===args.destination&&result.sha256===artifact.sha256&&result.size===artifact.bytes.byteLength&&active()?{ok:true,kind:'native-command-input',destination:args.destination,
+        bytes:artifact.bytes.byteLength,sha256:artifact.sha256}:denied('stage-unavailable');
+    }catch{return denied('stage-unavailable');}
+  }
+  async function publishCommandFile(args,exec){
+    const agent=exec.agent;
+    const denied=kind=>({ok:false,kind,message:'隔离命令文件未发布到主人工作区；仅允许本会话新生成的普通文件和不存在的已授权目标。'});
+    if(!canPublish(agent)||exec.host!==undefined||exec.signal?.aborted||typeof args?.source!=='string')return denied('publish-scope');
+    const root=agent.session.header.cwd,destination=copyPath(root,args.destination);
+    if(!destination)return denied('publish-path');
+    const source=args.source;
+    if(isAbsolute(source)||!copyPath('/scratch',source))return denied('publish-path');
+    const revision=webCtx.get('zyOwnerPolicy')?.snapshot?.()?.revision;
+    const samePolicy=()=>webCtx.get('zyOwnerPolicy')?.snapshot?.()?.revision===revision;
+    const managed=planned.get(agent.session);
+    let row=managed;
+    if(!row&&nativeOwnerWorkKind?.(agent)==='derived'){
+      const rows=await index.byWorkSession(agent.id);
+      if(rows.length!==1)return denied('publish-task-ambiguous');
+      row=rows[0];
+      if(!row.standardWork||row.preparation||row.plan||row.review||row.phase!=='submitted'||
+        row.nativePromptDurable!==true||!row.acceptedAtMs||row.cwd!==root||!await learningOwnerSource(row))
+        return denied('publish-task-unverified');
+    }
+    if(managed&&(!managed.plan.steps?.some(step=>step.proof==='artifact'&&!step.readbackOf&&step.file===destination)||
+      requiredCopies(managed.plan).some(pair=>pair.destination===destination)||!inScope(managed,'write',{file_path:destination})))
+      return denied('publish-plan-subject');
+    const active=()=>samePolicy()&&canPublish(agent)&&webCtx.get('agents')?.get(agent.id)===agent&&
+      agent.session.header.cwd===root&&!exec.signal?.aborted&&
+      (managed?copyActive(exec,managed):row?nativeOwnerWorkKind?.(agent)==='derived'&&
+        nativePolicy(agent.session)===row.permission&&row.permission.split(':').includes('workspace-write')&&
+        webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')!==true:nativeManualCopyScope?.(agent)===true);
+    if(!active())return denied('publish-scope');
+    const record={method:'native-command-publication-v1',source,destination,sessionId:agent.id,callId:exec.callId};
+    if(row){
+      const admitted=await index.mutate(doc=>{
+        const target=doc.tasks.find(t=>t.key===row.key);
+        if(!active()||!target||target.review||target.work.sessionId!==agent.id)return false;
+        const records=target.plan?(target.plan.publications??=[]):(target.nativePublications??=[]);
+        if(records.some(r=>r.callId===record.callId)||records.length>=64)return false;
+        records.push(record);return true;
+      });
+      if(!admitted)return denied('publish-scope');
+    }
+    let result;
+    try{
+      result=await commandArtifacts().withArtifact(agent,source,async artifact=>{
+        if(!active())return denied('publish-scope');
+        if(artifact?.bytes&&/(?:-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{18,}|\bBearer[ \t]+[A-Za-z0-9._-]{18,})/i.test(Buffer.from(artifact.bytes).toString('utf8')))
+          return denied('publish-sensitive-content');
+        return nativeCreateFromBytes(exec,{root,destination,bytes:artifact?.bytes,sha256:artifact?.sha256,active,
+          metadata:path=>row?taskFileMetadata(row,path,true):deliverableMetadataReader.readMetadata({
+              chatSessionId:agent.id,path,expectedCwd:root,strictVersion:true})});
+      });
+    }catch{return denied('publish-artifact-unavailable');}
+    if(!result?.ok)return result??denied('publish-artifact-unavailable');
+    if(row){
+      const saved=await index.mutate(doc=>{
+        const target=doc.tasks.find(t=>t.key===row.key),records=target?.plan?.publications??target?.nativePublications;
+        const entry=records?.find(r=>r.callId===record.callId&&r.sessionId===record.sessionId&&r.destination===record.destination&&r.source===record.source);
+        if(!active()||!entry||target.review)return false;
+        entry.destinationVersion=result.destinationVersion;return true;
+      });
+      if(!saved)return denied('publish-readback-unverified');
+    }
+    return {ok:true,kind:'native-command-publication',destination,bytes:result.destinationVersion.bytes,sha256:result.destinationVersion.sha256};
+  }
   async function verify(args,exec) {
     const agent=exec.agent;
     if(!hasPlan(agent)||exec.signal.aborted) return {ok:false};
@@ -934,6 +1044,9 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
            exec.signal.aborted||!hasPlan(agent)||nativePolicy(agent.session)!==target.permission||agent.session.header.cwd!==target.cwd)
           return {ok:false,message:'原样复制缺少该次原生复制、最后版本独立读取或当前源/目标字节与版本核验；请保留原文件，按相同授权范围重新核对，不要改为文本写入。候选编号仅供实际内容核对，若版本改变须重新读取源并复制。',candidateChecks:subjectCandidates(target.plan)};
       }
+      if(args.decision==='accept'&&target.plan.publications?.length&&(!await currentPublishedProofs(target.plan,args,path=>taskFileMetadata(target,path,true))||
+        exec.signal.aborted||!hasPlan(agent)||nativePolicy(agent.session)!==target.permission||agent.session.header.cwd!==target.cwd))
+        return {ok:false,message:'须独立读回已发布命令成果的最后实际文件版本。',candidateChecks:subjectCandidates(target.plan)};
       const result=verdict(target.plan,args);
       if(result?.ok) bumpStateSeq(target);
       if(result.stop){
@@ -2977,5 +3090,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve,structuredCopy,canCopy, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, admissionProjection, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve,structuredCopy,canCopy,publishCommandFile,stageCommandFile,canPublish,commandStatus:()=>commandArtifacts?.()?.status?.(), verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, admissionProjection, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }
