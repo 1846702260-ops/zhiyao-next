@@ -11,7 +11,7 @@ import '../l10n/l10n.dart';
 /// 不把展示后缀塞进 iOS 数字字段，也不破坏 semver 解析。
 abstract final class AppInfo {
   /// The numeric version the platform stores: `2.1.0+29`.
-  /// `CFBundleShortVersionString` stays `2.1.0`, `CFBundleVersion` is the build number (28).
+  /// `CFBundleShortVersionString` stays `2.1.0`, `CFBundleVersion` is the build number (29).
   static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.1.0+29');
 
   /// The version people see: upstream release + fork revision, e.g. `2.1.0-EC0.21`.
