@@ -50,6 +50,8 @@ class MuseRuntimeCapabilitiesSheet extends ConsumerWidget {
       'research' => zh ? '公开研究（Work）' : 'Research (Work)',
       'standard-work' => zh ? '原生 Work' : 'Native Work',
       'browser-work' => zh ? '可视化浏览器' : 'Interactive browser',
+      'commands' => zh ? '隔离命令执行' : 'Isolated commands',
+      'script-workflows' => zh ? '脚本工作流' : 'Scripted workflows',
       'memory-search' => zh ? '长期记忆查询' : 'Memory retrieval',
       'space' => zh ? '空间' : 'Spaces',
       'growth' => zh ? '动态、点子与目标' : 'Feed, ideas and goals',
@@ -70,6 +72,10 @@ class MuseRuntimeCapabilitiesSheet extends ConsumerWidget {
       'provider-rate-limited' => zh ? '搜索源当前限流' : 'Search provider rate limited',
       'no-approved-native-model' || 'no-approved-analysis-route' => zh ? '无已授权的执行模型' : 'No authorized execution model',
       'work-model-readiness-unverified' || 'native-preset-unverified' => zh ? '执行准备状态待核实' : 'Execution readiness unverified',
+      'isolated-command-not-yet-verified' => zh ? '隔离环境尚未真实启动核验' : 'Isolated launch not yet verified',
+      'isolated-command-platform-unavailable' => zh ? '当前平台不支持此隔离方式' : 'Isolation unavailable on this platform',
+      'isolated-command-runner-unavailable' => zh ? '隔离执行器当前不可用' : 'Isolated runner unavailable',
+      'ptc-isolation-unverified' => zh ? '脚本执行尚无等价隔离保障' : 'Equivalent isolation not verified for scripts',
       'admission_unconfirmed' || 'admission-unknown' => zh ? '受理状态待核实' : 'Admission unverified',
       'unknown' || null => zh ? '原因尚未核实' : 'Reason unverified',
       _ => code!,
@@ -83,7 +89,12 @@ class MuseRuntimeCapabilitiesSheet extends ConsumerWidget {
     };
     String subtitle(String id, ZyRuntimeCapability? row) {
       final state = row?.state ?? ZyRuntimeState.unknown;
-      final parts = <String>[stateLabel(state)];
+      final parts = <String>[
+        if ((id == 'commands' || id == 'script-workflows') && state == ZyRuntimeState.available)
+          zh ? '隔离执行已核验' : 'Isolated launch verified'
+        else
+          stateLabel(state),
+      ];
       if (state != ZyRuntimeState.available) parts.add(reason(row?.reason));
       if (id == 'search') {
         if (row?.verification == 'candidates-only') {
@@ -108,6 +119,15 @@ class MuseRuntimeCapabilitiesSheet extends ConsumerWidget {
         }
         // The latest accepted/unknown/rejected intent is in Pet Activity;
         // never translate a reusable route declaration into admission success.
+      }
+      if (id == 'commands') {
+        if (state == ZyRuntimeState.available) {
+          parts.add(zh ? '每次启动独立核验' : 'Each launch requires verification');
+        }
+        parts.add(zh ? '仅限隔离临时目录，不可任意操作宿主' : 'Isolated scratch only; no arbitrary host effects');
+      }
+      if (id == 'script-workflows' && state != ZyRuntimeState.available) {
+        parts.add(zh ? '此限制不影响原生 Work 和子代理' : 'This restriction does not affect native Work or subagents');
       }
       return parts.join(' · ');
     }

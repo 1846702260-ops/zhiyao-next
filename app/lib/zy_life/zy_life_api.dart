@@ -61,7 +61,7 @@ class ZyRuntimeCapability {
   const ZyRuntimeCapability(this.id,this.state,this.reason,this.selection, {
     this.providerReadiness, this.verification, this.admission, this.configured,
   });
-  static const ids = ['search','read','research','standard-work','browser-work','memory-search','space','growth'];
+  static const ids = ['search','read','research','standard-work','browser-work','commands','script-workflows','memory-search','space','growth'];
   final String id;
   final ZyRuntimeState state;
   final String? reason;
@@ -70,13 +70,28 @@ class ZyRuntimeCapability {
   final bool? configured;
 
   static ZyRuntimeCapability? tryParse(Object? raw) {
-    if (raw is! Map || !ids.contains(raw['id']) || raw['scope'] != 'current-host') return null;
-    final state = switch ((raw['state'],raw['available'])) {
+    if (raw is! Map || !ids.contains(raw['id'])) return null;
+    final expectedScope = switch (raw['id']) {
+      'commands' => 'isolated-scratch',
+      'script-workflows' => 'model-script',
+      _ => 'current-host',
+    };
+    if (raw['scope'] != expectedScope) return null;
+    var state = switch ((raw['state'],raw['available'])) {
       ('available',true) => ZyRuntimeState.available,
       ('not-authorized',false) => ZyRuntimeState.notAuthorized,
       ('unavailable',false) => ZyRuntimeState.unavailable,
       _ => ZyRuntimeState.unknown,
     };
+    // A declared or configured runner is not proof that an isolated command
+    // actually launched. Nor may an unrestricted/contradictory row earn a check.
+    final effectCapability = raw['id'] == 'commands' || raw['id'] == 'script-workflows';
+    final effectVerified = raw['hostEffects'] == false &&
+        raw['admission'] == 'per-request' && raw['verifiedAt'] is String &&
+        DateTime.tryParse(raw['verifiedAt'] as String) != null;
+    if (state == ZyRuntimeState.available && effectCapability && !effectVerified) {
+      state = ZyRuntimeState.unknown;
+    }
     String? safe(Object? value) =>
       value is String && RegExp(r'^[A-Za-z0-9_.:/-]{1,100}$').hasMatch(value) ? value : null;
     final search = raw['searchRoutes'] is Map ? raw['searchRoutes'] as Map : const {};

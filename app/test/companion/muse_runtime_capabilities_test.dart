@@ -3,6 +3,7 @@ import 'package:dsh_app/zy_life/zy_life_api.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 ZyRuntimeCapabilities runtime() => ZyRuntimeCapabilities.tryParse({
   'v': 1,
@@ -136,4 +137,68 @@ void main() {
     expect(find.byKey(const ValueKey('muse-runtime-legacy')), findsOneWidget);
     expect(find.text('Route configured as available · Search results unverified'), findsNothing);
   });
+
+  test('sandbox catalog scopes and actual launch verification are not interchangeable', () {
+    final row = {'id':'commands','scope':'isolated-scratch','available':true,'state':'available',
+      'hostEffects':false,'verifiedAt':'2026-12-31T22:49:00+08:00','admission':'per-request'};
+    expect(ZyRuntimeCapability.tryParse(row)?.state,ZyRuntimeState.available);
+    expect(ZyRuntimeCapability.tryParse({...row,'scope':'current-host'}),isNull);
+    expect(ZyRuntimeCapability.tryParse({...row,'hostEffects':true})?.state,ZyRuntimeState.unknown);
+    expect(ZyRuntimeCapability.tryParse({...row,'verifiedAt':null})?.state,ZyRuntimeState.unknown);
+    expect(ZyRuntimeCapability.tryParse({...row,'admission':null})?.state,ZyRuntimeState.unknown);
+    final script = {'id':'script-workflows','scope':'model-script','state':'unavailable','available':false,
+      'reason':'ptc-isolation-unverified','hostEffects':false,'configured':true};
+    expect(ZyRuntimeCapability.tryParse(script)?.state,ZyRuntimeState.unavailable);
+    expect(ZyRuntimeCapability.tryParse({...script,'scope':'isolated-scratch'}),isNull);
+    expect(ZyRuntimeCapability.tryParse({...script,'state':'available','available':true})?.state,ZyRuntimeState.unknown);
+    // Future genuinely isolated script launches are not frozen out by the UI.
+    expect(ZyRuntimeCapability.tryParse({...script,'state':'available','available':true,
+        'verifiedAt':'2026-12-31T22:49:00+08:00','admission':'per-request'})?.state,ZyRuntimeState.available);
+  });
+  for(final (state,reason,expected) in [
+    ('available',null,'隔离执行已核验 · 每次启动独立核验'),
+    ('unknown','isolated-command-not-yet-verified','待核实 · 隔离环境尚未真实启动核验'),
+    ('unavailable','isolated-command-runner-unavailable','不可用 · 隔离执行器当前不可用'),
+    ('unavailable','isolated-command-platform-unavailable','不可用 · 当前平台不支持此隔离方式'),
+  ]) {
+    testWidgets('command catalog truthful narrow zh: $state $reason', (tester) async {
+      tester.view.devicePixelRatio=1;
+      tester.view.physicalSize=const Size(319,660);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final caps = ZyRuntimeCapabilities.tryParse({
+        'v':1,'verifiedAt':'2026-12-31T22:49:00+08:00',
+        'items':[
+          {'id':'standard-work','scope':'current-host','state':'available','available':true,'admission':'per-request'},
+          {'id':'commands','scope':'isolated-scratch','state':state,
+            'available':state=='unknown'?null:state=='available','reason':reason,'hostEffects':false,
+            'configured':true,
+            if(state=='available') ...{'verifiedAt':'2026-12-31T22:49:00+08:00','admission':'per-request'}},
+          {'id':'script-workflows','scope':'model-script','state':'unavailable','available':false,
+           'reason':'ptc-isolation-unverified','configured':true,'hostEffects':false},
+        ],
+      })!;
+      final data = ZyLifeCatalog(contract:zyLifeContract,capabilities:const {},mediaSupported:false,runtimeCapabilities:caps);
+      await tester.pumpWidget(ProviderScope(
+        overrides:[museRuntimeCatalogProvider.overrideWith((ref)async => data)],
+        child:MaterialApp(
+          locale:const Locale('zh'),supportedLocales:const [Locale('zh'),Locale('en')],
+          localizationsDelegates:const [GlobalMaterialLocalizations.delegate,GlobalWidgetsLocalizations.delegate,GlobalCupertinoLocalizations.delegate],
+          theme:ThemeData.dark(),home:const Scaffold(body:MuseRuntimeCapabilitiesSheet()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('muse-capability-commands')),150);
+      await tester.pumpAndSettle();
+      expect(find.text('隔离命令执行'),findsOneWidget);
+      expect(find.textContaining(expected), findsOneWidget);
+      expect(find.textContaining('仅限隔离临时目录，不可任意操作宿主'),findsOneWidget);
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('muse-capability-script-workflows')),120);
+      await tester.pumpAndSettle();
+      expect(find.text('脚本工作流'),findsOneWidget);
+      expect(find.text('不可用 · 脚本执行尚无等价隔离保障 · 此限制不影响原生 Work 和子代理'),findsOneWidget);
+      expect(tester.takeException(),isNull);
+    });
+  }
+
 }
