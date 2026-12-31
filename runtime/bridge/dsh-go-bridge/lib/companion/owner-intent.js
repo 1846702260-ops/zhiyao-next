@@ -515,7 +515,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
       ...(selector?{selector}:{}),...(ambiguous?{ambiguous:true}:{}),...(selectorConflict?{selectorConflict:true}:{})};
     // Internal provenance, intentionally omitted from model/UI serialization.
     Object.defineProperty(result,'statusOwnerScope',{value:{ownerId:origin.owner,ownerMessageIds,foreignMessageIds,
-      legacyCanonical:origin.owner==='owner'&&eventCoverage!=='unknown'&&foreignMessageIds.size===0}});
+      legacyCanonical:origin.owner==='owner'&&eventCoverage==='complete'&&foreignMessageIds.size===0}});
     return result;
    }catch{return unavailable();}
   },

@@ -956,6 +956,9 @@ export function createControl(getRoutes, controlOptions = {}) {
           return origin.receipt;
         }
         if (args.action === 'status') {
+          if (controlOptions.ctx) return JSON.stringify({ok:false,kind:'work_status_only',admission:'not-requested',references:[],
+            coverage:'unknown',eventCoverage:'unknown',referenceCoverage:'unknown',total:0,hasMore:null,
+            message:'当前真实主人事件尚未核实；未读取任务状态、未提交新任务。'});
           try { return await routes.progress(chat.sessionId,args.taskId); }
           catch (error) { return JSON.stringify(typedError(error, 'provider_missing')); }
         }
