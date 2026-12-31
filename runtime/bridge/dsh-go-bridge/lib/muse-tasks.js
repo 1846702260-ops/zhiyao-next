@@ -104,7 +104,7 @@ function sanitizeIntent(intent) {
   const ownerEventRef = typeof intent.ownerEventRef === 'string' && /^[a-f0-9]{16,64}$/.test(intent.ownerEventRef) ? intent.ownerEventRef : null;
   const targetRefs = Array.isArray(intent.targetRefs)
     ? intent.targetRefs.slice(0, 6).filter((t) => t && t.kind === 'url' && typeof t.url === 'string' && /^https?:\/\//i.test(t.url))
-      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : t.source==='owner-confirmed-proposal'?'owner-confirmed-proposal':t.source==='scheduled-owner-task'?'scheduled-owner-task':'current-owner-message', ...(idOk(t.messageId)&&ownerEventIds.includes(t.messageId)?{messageId:t.messageId}:{}) }))
+      .map((t) => ({ kind: 'url', url: t.url.slice(0, 400), source: t.source === 'previous-owner-message' ? 'previous-owner-message' : t.source==='owner-confirmed-proposal'?'owner-confirmed-proposal':t.source==='scheduled-owner-task'?'scheduled-owner-task':'current-owner-message', ...(idOk(t.messageId??t.ownerMessageId)&&ownerEventIds.includes(t.messageId??t.ownerMessageId)?{messageId:t.messageId??t.ownerMessageId}:{}) }))
     : [];
   if (!currentEventId && ownerEventIds.length === 0 && intentRevision === null && targetRefs.length === 0 && !ownerEventRef) return null;
   // Native scheduler origin is not a freshly spoken user message. This
@@ -114,7 +114,11 @@ function sanitizeIntent(intent) {
   const scheduleDelivery=sd&&typeof sd.scheduleId==='string'&&/^schedule-[a-f0-9-]{36}$/i.test(sd.scheduleId)&&
     typeof sd.occurrenceAt==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(sd.occurrenceAt)&&Number.isFinite(Date.parse(sd.occurrenceAt))&&idOk(sd.messageId)
     ?{scheduleId:sd.scheduleId,occurrenceAt:sd.occurrenceAt,messageId:sd.messageId}:null;
-  return { currentEventId, ownerEventIds, ownerEventRef, intentRevision, targetRefs, ...(scheduleDelivery?{scheduleDelivery}:{}) };
+  const so=intent.scopeOwner;
+  const scopeOwner=so&&idOk(so.messageId)&&Number.isSafeInteger(so.eventSeq)&&so.eventSeq>=0&&
+    typeof so.eventRef==='string'&&/^[a-f0-9]{64}$/.test(so.eventRef)&&typeof so.ownerId==='string'&&so.ownerId.length<=200&&so.ownerId!=='unauthenticated'
+    ?{messageId:so.messageId,eventSeq:so.eventSeq,eventRef:so.eventRef,ownerId:so.ownerId}:null;
+  return { currentEventId, ownerEventIds, ownerEventRef, intentRevision, targetRefs, ...(scopeOwner?{scopeOwner}:{}), ...(scheduleDelivery?{scheduleDelivery}:{}) };
 }
 
 /** 校验并规范化 POST /muse/tasks 请求体。返回 {ok, value} 或 {ok:false, error}。 */
@@ -1856,6 +1860,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           ownerEventRef: intentInfo.ownerEventRef,
           intentRevision: intentInfo.intentRevision,
           intentTargets: intentInfo.targetRefs,
+          ...(intentInfo.scopeOwner?{scopeOwner:intentInfo.scopeOwner}:{}),
           ...(intentInfo.scheduleDelivery?{scheduleDelivery:intentInfo.scheduleDelivery}:{}),
         } : {}),
         acceptedAtMs: null,

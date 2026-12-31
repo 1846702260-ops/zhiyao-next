@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {links} from './companion/control-scope.js';
 import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools, isNativePublicTool,nativePublicRouteRequired } from './companion/owner-policy.js';
 import {selectedSearchRoutes} from './companion/search-router.js';
@@ -582,6 +583,33 @@ export function apply(ctx, config) {
       // Goal/scheduled Work already bound by the scheduler's real owner
       // policy uses its durable scoped brief, never a new model purpose.
       return {kind:'managed',text:row.scheduleDelivery||row.growthSnapshotId?row.goal:null};
+    }
+    // A newly admitted Work has an exact immutable native source-event
+    // locator, independent of how far the long-lived original Chat has
+    // progressed. Read only that event from live/cold storage and reverify
+    // its owner/message/RPC identity. A short confirmation is not the goal.
+    if(row.scopeOwner){
+      const scope=row.scopeOwner,signal=AbortSignal.timeout(2500);let handle;
+      try{
+        const live=ctx.get('sessions')?.get?.(row.chat.sessionId);
+        let records;
+        if(live?.id===row.chat.sessionId&&typeof live.readEvents==='function'){
+          records=await live.readEvents(scope.eventSeq,scope.eventSeq+1);
+        }else{
+          const storage=ctx.get('sessionPersistence');
+          if(typeof storage?.open!=='function')return null;
+          handle=await storage.open(row.chat.sessionId,'read',{signal});
+          if(handle.header?.id!==row.chat.sessionId)return null;
+          records=(await handle.read(scope.eventSeq,1,{signal})).events;
+        }
+        const e=Array.isArray(records)&&records.length===1?records[0]:null,m=e?.data,source=m?.source;
+        if(e?.seq!==scope.eventSeq||e.type!=='user/message'||m?.role!=='user'||m.id!==scope.messageId||
+          source?.kind!=='user'||typeof source.rpcId!=='string'||source.principal&&source.principal.kind!=='owner'||
+          (source.principal?.id??'owner')!==scope.ownerId||createHash('sha256').update(source.rpcId).digest('hex')!==scope.eventRef)return null;
+        const text=(m.content??[]).filter(b=>b?.type==='text').map(b=>b.text).join('\n');
+        if(!text)return null;
+        return {kind:'managed',text,targetUrls:links(text)};
+      }catch{return null;}finally{try{await handle?.close?.();}catch{}}
     }
     // ownerEventIds is a recent context/provenance list, not a set of
     // simultaneous permissions. Prior unrelated refusal, private material

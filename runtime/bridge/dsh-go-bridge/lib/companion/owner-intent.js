@@ -174,7 +174,7 @@ const phaseResult=rec=>ACCEPTED.has(rec.phase)?{ok:true,replay:true,outcome:rec.
  rec.phase==='rejected'?fail(rec.code??'rejected','原动作已经明确被拒绝；不可重复提交。',{replay:true,outcome:'rejected'}):
  rec.phase==='revoked'?fail('intent_revoked','主人已撤回原操作，未继续。',{replay:true,outcome:'revoked'}):
  fail('admission_unknown','原操作受理或结果尚不确定，请先核对实际状态，不重复提交。',{replay:true,outcome:rec.phase==='submitting'?'unknown':rec.phase});
-const refFields=r=>({intentId:r.intentId,actionHash:r.actionHash,requestId:r.requestId,ownerEventRef:r.ownerEventRef,ownerEventIds:[r.proposalMessageId,r.ownerMessageId].filter((x,i,a)=>x&&a.indexOf(x)===i),targetRefs:r.targetRefs,targetVersion:r.targetVersion,confirmation:r.confirmation});
+const refFields=r=>({intentId:r.intentId,actionHash:r.actionHash,requestId:r.requestId,ownerEventRef:r.ownerEventRef,scopeOwner:r.scopeOwner??null,ownerEventIds:[r.proposalMessageId,r.ownerMessageId].filter((x,i,a)=>x&&a.indexOf(x)===i),targetRefs:r.targetRefs,targetVersion:r.targetVersion,confirmation:r.confirmation});
 function pendingView(data,now,revision,origin){
  const pending=[...data.records.values()].filter(r=>r.phase==='proposed'&&r.ownerId===origin.owner&&r.expiresAtMs>=now&&r.ownerPolicyRevision===revision&&r.proposalMessageId===data.previous?.data?.id&&r.seq>data.previous.seq&&r.seq<data.current.seq&&data.events.some(e=>visibleAssistant(e)&&e.seq>r.seq&&e.seq<data.current.seq));
  return pending;
@@ -284,6 +284,10 @@ export function workClaimMode(value,{ownerObjective,hasReference=false}={}){
  return 'proposal';
 }
 
+export function workRequestReferences(sessionId,intentId){
+ if(typeof sessionId!=='string'||typeof intentId!=='string'||!/^[a-f0-9]{64}$/.test(intentId))return [];
+ return ['work.standard-work','work.research'].map(action=>({action,requestId:hash({intentId,action,sessionId})}));
+}
 export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevision,callId,now=Date.now,writer=appendNativeOwnerIntentRecord}={}){
  const sessionId=origin?.sessionId;
  const live=()=>{try{return !!origin&&origin.owner!=='unauthenticated'&&typeof origin.owner==='string'&&typeof origin.messageId==='string'&&typeof origin.rpcId==='string'&&!!origin.rpcId&&typeof sessionId==='string'&&session?.id===sessionId&&typeof valid==='function'&&valid()===true;}catch{return false;}};
@@ -371,7 +375,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
          isRevocationText(text(p.data))||deniedAction(text(p.data),action)||
          !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))
          return fail('owner_source_mismatch','上一主人目标未能从相邻原生消息核实。');
-       verifiedPrior={id:p.data.id,text:normalized(text(p.data)),quote:normalized(pr.quote)};
+       verifiedPrior={id:p.data.id,seq:p.seq,ref:digest(p.data.source.rpcId),text:normalized(text(p.data)),quote:normalized(pr.quote)};
      }
      const scopeHash=hash({sessionId,owner:origin.owner,messageId:verifiedPrior?.id??origin.messageId,action,refs:action.startsWith('work.')?exact.targetRefs.filter(r=>r.kind==='owner-work-scope'):exact.targetRefs,clause:oneOwnerClause(verifiedPrior?.text??normalized(origin.text),verifiedPrior?.quote??q)});
      const intentId=scopeHash,requestId=hash({intentId,action,sessionId});
@@ -424,6 +428,10 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      // non-confirmation above take precedence over pending authority.
      const row={v:1,sessionId,ownerId:origin.owner,intentId,requestId,phase:direct?'submitting':'proposed',
       ...exact,ownerMessageId:origin.messageId,ownerEventRef:digest(origin.rpcId),proposalMessageId:origin.messageId,
+      // The source of the task scope is an exact original native event. A
+      // later affirmative is the confirmation, not the replacement goal.
+      ...((action.startsWith('work.'))?{scopeOwner:{messageId:verifiedPrior?.id??origin.messageId,
+        eventSeq:verifiedPrior?.seq??d.current.seq,eventRef:verifiedPrior?.ref??digest(origin.rpcId),ownerId:origin.owner}}:{}),
       ownerPolicyRevision:rev,...(verifiedPrior?{proposalMessageId:verifiedPrior.id}:{}),callSeq:call.seq,callId,toolName:options.toolName,argumentsHash:call.argumentsHash,
       label:safeLabel(options.label,action),createdAtMs:stamp,updatedAtMs:stamp,expiresAtMs:stamp+TTL,
       repairCount:known?.repairable===true?(known.repairCount??0)+1:0,...(direct?{confirmation:'direct'}:{})};
