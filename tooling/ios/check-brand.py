@@ -209,9 +209,9 @@ def main():
     check("AppInfo.name = Dsh ZhiYao", "static const name = 'Dsh ZhiYao';" in app_info)
     check("AppInfo.shortName/wordmark = 知遥",
           "static const shortName = '知遥';" in app_info and "static const wordmark = shortName;" in app_info)
-    check("展示版本 = 2.1.0-EC0.21", "defaultValue: '2.1.0-EC0.21'" in app_info)
-    check("原生数字版本仍为 2.1.0+29（不带展示后缀）", "defaultValue: '2.1.0+29'" in app_info)
-    check("pubspec 版本与 AppInfo 一致（2.1.0+29）", "version: 2.1.0+29" in read(ROOT / "app" / "pubspec.yaml"))
+    check("展示版本 = 2.1.0-EC0.22", "defaultValue: '2.1.0-EC0.22'" in app_info)
+    check("原生数字版本仍为 2.1.0+30（不带展示后缀）", "defaultValue: '2.1.0+30'" in app_info)
+    check("pubspec 版本与 AppInfo 一致（2.1.0+30）", "version: 2.1.0+30" in read(ROOT / "app" / "pubspec.yaml"))
     # The non-official fork notice belongs in Settings/About, not a mandatory
     # startup screen. Check the actual rendering, attribution and license path.
     about = read(ROOT / "app/lib/ui/settings/about_page.dart")
