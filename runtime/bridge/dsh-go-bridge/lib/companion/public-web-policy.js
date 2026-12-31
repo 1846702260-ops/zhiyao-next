@@ -83,3 +83,24 @@ export function canonicalPublicDestination(value){
   if(!u.hostname.includes('.')||/\.(?:local|internal|localhost)$/i.test(u.hostname)||/^(?:localhost|\[|\d+(?:\.\d+){3}$)/i.test(u.hostname))return false;
   return true;
 }
+
+// Model-selected public reads may need ordinary presentation query
+// parameters (for example a weather page's ?format=3). Keep the strict
+// canonical rule for browser/search-source discovery, and allow a query only
+// for an already authenticated owner public-read scope. Session/credential
+// style keys and private evidence remain outside the public boundary.
+const SENSITIVE_QUERY_KEY=/(?:^|[_-])(?:session(?:id)?|sid|token|auth(?:orization)?|access[_-]?token|refresh[_-]?token|api[_-]?key|key|secret|password|passwd|pwd|signature|sig|code|otp|cookie|jwt|bearer|credential)(?:$|[_-])/iu;
+export function canonicalPublicReadDestination(value){
+  if(canonicalPublicDestination(value))return true;
+  if(typeof value!=='string'||!value.trim()||/[\u0000-\u001f]/.test(value)||!URL.canParse(value))return false;
+  let u;try{u=new URL(value);}catch{return false;}
+  if(!u.search||u.username||u.password||u.port||u.hash||value.includes('#'))return false;
+  if(!canonicalPublicDestination(u.origin+u.pathname))return false;
+  let decoded;try{decoded=decodeURIComponent(u.search.slice(1));}catch{return false;}
+  if(!safePublicValue(decoded)||containsPrivateReference(decoded))return false;
+  for(const [key,val] of u.searchParams){
+    if(!safePublicValue(key)||!safePublicValue(val)||SENSITIVE_QUERY_KEY.test(key)||
+       containsPrivateReference(key+' '+val))return false;
+  }
+  return true;
+}

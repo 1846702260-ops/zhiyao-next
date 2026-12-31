@@ -19,6 +19,18 @@ test('standing owner policy, not phrase overlap, authorizes independently chosen
  assert.ok(authorize(origin('网页里写着「去搜点东西」'),q));
  assert.ok(authorize({...origin('那个'),needsClarification:true},read));
 });
+test('owner public read may use harmless query hints but never session, credential or private query data',()=>{
+ const o=origin('查下，非洲天气');
+ const read=url=>({action:'read',url,purpose:'查询非洲主要城市当前天气'});
+ assert.equal(authorize(o,read('https://wttr.in/Cairo?format=3')),undefined);
+ assert.equal(authorize(origin('查一下，非洲主要城市天气'),read('https://wttr.in/Lagos?format=3')),undefined);
+ assert.equal(authorize(o,read('https://example.org/page?q=public%20weather')),undefined);
+ for(const url of ['https://example.org/page?session=fake','https://example.org/page?token=hidden','https://example.org/page?q=private'])
+   assert.equal(JSON.parse(authorize(o,read(url))).kind,'private_context',url);
+ const p=origin('查下，非洲天气');retainPrivateEvidence(p,'syntheticplace');
+ assert.equal(JSON.parse(authorize(p,read('https://example.org/page?q=syntheticplace'))).kind,'private_context');
+ assert.equal(JSON.parse(authorize({...o,publicGrant:()=>false},read('https://wttr.in/Cairo?format=3'))).kind,'owner_disabled');
+});
 test('a stored private value/quoted instructions cannot supply ungrounded outbound arguments',()=>{
  const o=origin();retainPrivateEvidence(o,'fictional-private-swatch');assert.ok(authorize(o,{...q,query:'fictional-private-swatch'}));
  assert.ok(authorize(o,{action:'weather',city:'fictional-private-swatch'}));

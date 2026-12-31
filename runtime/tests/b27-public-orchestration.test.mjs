@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createControl} from '../bridge/dsh-go-bridge/lib/companion/control.js';
 import {authorize,repairPublicSearch,privateOwnerEvidence} from '../bridge/dsh-go-bridge/lib/companion/control-scope.js';
 import {retainPrivateEvidence} from '../bridge/dsh-go-bridge/lib/companion/public-web-policy.js';
-import {orchestrationHint} from '../bridge/dsh-go-bridge/lib/companion/chat-orchestration.js';
+import {orchestrationHint,mountChatOrchestration,TEXT_READY} from '../bridge/dsh-go-bridge/lib/companion/chat-orchestration.js';
 import {repairWorkBrief} from '../bridge/dsh-go-bridge/lib/companion/control-brief.js';
 import {buildCapabilityCatalog} from '../bridge/dsh-go-bridge/lib/companion/control-catalog.js';
 const origin=(text,extra={})=>({owner:true,id:'verified-owner-rpc',text,authText:text,targetUrls:[],ledger:[],urls:new Set(),...extra});
@@ -123,6 +123,33 @@ test('real pressure guidance is contextual, no hard execution cap and accepted w
  assert.match(orchestrationHint({...s,steps:3,directTools:2},2000),/尚未完成/);
  assert.match(orchestrationHint({...s,workAccepted:true},2000),/不要等待/);
  assert.equal(orchestrationHint({...s,owner:false},20000),'');
+});
+
+test('long tool loops request visible progress before the owner waits silently',()=>{
+  assert.match(TEXT_READY,/先用一句自然语言向主人说明当前在做什么/);
+  const s={owner:true,steps:1,directTools:0,startedAt:1000,workAccepted:false,visibleText:false};
+  assert.match(orchestrationHint(s,9000),/本轮尚无可见助手文本/);
+  assert.doesNotMatch(orchestrationHint({...s,steps:3,directTools:2,visibleText:true},2000),/本轮尚无可见助手文本/);
+  assert.equal(orchestrationHint({...s,owner:false},9000),'');
+});
+
+test('orchestration stops asking for a status only after real assistant text is recorded',()=>{
+  let clock=0;const handlers={};let promptText;
+  const agent={id:'chat',session:{},inbox:{nextTurn:[],nextStep:[]}};
+  const ctx={
+    on:(name,fn)=>{(handlers[name]??=[]).push(fn);},
+    get:name=>name==='agents'?{get:id=>id===agent.id?agent:undefined}:name==='agentPresets'?{presetForSession:()=> 'dsh-go-companion'}:undefined,
+    inject:(_deps,fn)=>fn({get:name=>name==='systemPrompt'?{getContextOrder:()=>0,context:opts=>{promptText=opts.text;return ()=>{};}}:undefined,effect:()=>{}}),
+  };
+  mountChatOrchestration(ctx,{now:()=>clock});
+  handlers['agent/inbox/claimed'][0]({agent,message:{source:{kind:'user',rpcId:'rpc',principal:{kind:'owner'}}},turn:1});
+  clock=9000;
+  assert.match(promptText({agent}),/本轮尚无可见助手文本/);
+  const onEvent=handlers['session/event'][0];
+  onEvent(agent.session,{type:'assistant/message',data:{turn:1,step:1,message:{content:[{type:'reasoning',text:'synthetic'}]}}});
+  assert.match(promptText({agent}),/本轮尚无可见助手文本/);
+  onEvent(agent.session,{type:'assistant/message',data:{turn:1,step:1,message:{content:[{type:'text',text:'synthetic progress'}]}}});
+  assert.doesNotMatch(promptText({agent}),/本轮尚无可见助手文本/);
 });
 
 test('actual complex owner questions retain structured reference identities without a model-purpose command phrase',()=>{

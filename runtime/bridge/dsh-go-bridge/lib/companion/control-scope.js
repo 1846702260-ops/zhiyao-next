@@ -1,4 +1,4 @@
-import {canonicalPublicDestination,containsPrivateReference,hasPublicTopicAnchor,retainPrivateEvidence,safePublicValue,usesPrivateEvidence} from './public-web-policy.js';
+import {canonicalPublicDestination,canonicalPublicReadDestination,containsPrivateReference,hasPublicTopicAnchor,retainPrivateEvidence,safePublicValue,usesPrivateEvidence} from './public-web-policy.js';
 import {publicWebDeclined,publicSearchDeclined} from './control-web.js';
 // Only owner text and public search result URLs may supply outbound arguments.
 // Keep provenance, not copies of private results, in the per-turn ledger.
@@ -442,7 +442,7 @@ function standingPublicScope(origin,args) {
     origin.standingOwnerEvidenceRecorded=true;
   }
   if(action==='read') {
-    if(!canonicalPublicDestination(args.url)||privateDestination(origin,args.url,text))return;
+    if(!canonicalPublicReadDestination(args.url)||privateDestination(origin,args.url,text))return;
     const targets=[...links(text),...(origin.targetUrls??[])];
     if(targets.length&&!targets.includes(args.url)&&!origin.urls?.has(args.url))return;
   } else {
@@ -508,7 +508,7 @@ export function authorize(origin,args) {
     // protected. Pinned HTTP still enforces actual resolved IP and redirects.
     const ownerConcrete=!origin.needsClarification||(typeof quote==='string'&&quote.trim().length>=8);
     const inferred=ownerConcrete&&scopedPublic&&!origin.revokedReference&&!origin.ambiguousTargets?.length&&
-      !origin.consumedReference&&!origin.expiredReference&&!ownerUrls.length&&canonicalPublicDestination(args.url)&&
+      !origin.consumedReference&&!origin.expiredReference&&!ownerUrls.length&&canonicalPublicReadDestination(args.url)&&
       !usesPrivateEvidence(origin,args.url,quote);
     const allowed=(known||inferred||!!standingPublicScope(origin,args))&&!privateDestination(origin,args.url,scopedPublic?quote:'');
     if (!allowed) {

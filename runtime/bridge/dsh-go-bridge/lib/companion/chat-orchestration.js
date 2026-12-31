@@ -5,7 +5,7 @@
 import {dispatchOutcome} from './control.js';
 import {appendNativeForegroundYield,TASK_ADMISSION_EVENT} from './control-review.js';
 const NAME='zy-chat:orchestration';
-const TEXT_READY='对话优先。日常直接答/办；适合长期、多阶段或并行的目标交给真实原生Work。同批只在全部受理结果返回后逐项自然报告，拒绝可修复项限一次，已受理/未知不重派。后台继续工作，主Chat及时结束并接收新消息；最后只按真实回执汇报。';
+export const TEXT_READY='对话优先。日常直接答/办；适合长期、多阶段或并行的目标交给真实原生Work。同批只在全部受理结果返回后逐项自然报告，拒绝可修复项限一次，已受理/未知不重派。后台继续工作，主Chat及时结束并接收新消息；最后只按真实回执汇报。需要多步工具或可能等待时，先用一句自然语言向主人说明当前在做什么，再继续；不要长时间只有思考或工具调用而没有可见回复。';
 export function orchestrationHint(state, now=Date.now()) {
   if(!state||state.owner!==true)return '';
   const elapsed=Math.max(0,Math.floor((now-state.startedAt)/1000));
@@ -20,8 +20,10 @@ export function orchestrationHint(state, now=Date.now()) {
   }
   if(queue>0)lines.push('已有 '+queue+' 条真实主人新消息进入下一轮队列。它们不是取消旧任务，也不属于旧任务授权；尽快报告已受理/未受理/未知，适合独立执行的剩余范围按原任务授权交给Work，勿轮询或等待；保留未完成范围，不宣称没做过的事。随后让新消息独立处理。');
   if(state.workAccepted)lines.push('本轮已有原生 Work 受理回执。仅在确有另一独立目标或可明确修正的未提交项时继续派活；不要等待/轮询运行中的子任务。现在用自然语言报告已确认的受理或进度并结束本轮，让主Chat可接收新消息；最终结果由原生回执返回。若尚有未受理步骤，不能说已派出。');
-  else if(state.steps>=3||state.directTools>=2||elapsed>=12)
-    lines.push('主Chat目前已经历 '+state.steps+' 个实际模型步骤、'+state.directTools+' 次直接工具操作，约 '+elapsed+' 秒。请重估尚未完成的部分：若仍需多步、等待或独立探索，将剩余范围交给真实原生 Work，保留已完成的证据和副作用，不重做；若当前已有可靠答案，直接结束。若确有必要继续一次短操作，先自然说明真实进度，不编造工具或回执。不要在主Chat反复试同一失败路径。');
+  else if(state.steps>=3||state.directTools>=2||elapsed>=8)
+    lines.push('主Chat目前已经历 '+state.steps+' 个实际模型步骤、'+state.directTools+' 次直接工具操作，约 '+elapsed+' 秒。'+
+      (state.visibleText?'':'本轮尚无可见助手文本；请现在先用一句自然语言向主人报告真实进度，再继续。')+
+      '请重估尚未完成的部分：若仍需多步、等待或独立探索，将剩余范围交给真实原生 Work，保留已完成的证据和副作用，不重做；若当前已有可靠答案，直接结束。若确有必要继续一次短操作，先自然说明真实进度，不编造工具或回执。不要在主Chat反复试同一失败路径。');
   return lines.join('\n');
 }
 const ownerMessage=m=>m?.source?.kind==='user'&&typeof m.source.rpcId==='string'&&!!m.source.rpcId&&(!m.source.principal||m.source.principal.kind==='owner');
@@ -32,6 +34,11 @@ const delegation=(name,args)=>{
   return ['standard-work','research'].includes(args?.action)&&args.operation!=='applications';
 };
 const resultText=content=>Array.isArray(content)?content.filter(x=>x?.type==='text').map(x=>x.text??'').join('\n'):String(content??'');
+const hasVisibleAssistantText=message=>{
+  const content=message?.content;
+  if(typeof content==='string')return !!content.trim();
+  return Array.isArray(content)&&content.some(part=>part?.type==='text'&&typeof part.text==='string'&&!!part.text.trim());
+};
 const safeId=v=>typeof v==='string'&&/^[a-zA-Z0-9_/-]{1,128}$/.test(v)?v:null;
 export function mountChatOrchestration(ctx,{now=Date.now}={}){
   const states=new WeakMap();
@@ -42,7 +49,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     const s=message.source;
     const owner=typeof s.rpcId==='string'&&!!s.rpcId&&(!s.principal||s.principal.kind==='owner');
     const old=states.get(agent.session);
-    if(!old||old.turn!==turn)states.set(agent.session,{turn,owner,startedAt:now(),steps:0,directTools:0,workAccepted:false,toolCalls:new Map(),stepsByCall:new Map(),batches:new Map(),lastBatch:null,admittedTasks:new Set(),nativeWorkflowJobs:new Map(),lastBatchStep:null,stepOtherCalls:new Set(),keepForeground:new Set(),yielded:false});
+    if(!old||old.turn!==turn)states.set(agent.session,{turn,owner,startedAt:now(),steps:0,directTools:0,visibleText:false,workAccepted:false,toolCalls:new Map(),stepsByCall:new Map(),batches:new Map(),lastBatch:null,admittedTasks:new Set(),nativeWorkflowJobs:new Map(),lastBatchStep:null,stepOtherCalls:new Set(),keepForeground:new Set(),yielded:false});
     else if(!owner)old.owner=false;
     // New owner messages in the same native turn are not cancellation.
     // Start fresh only if previous scope was unrelated/new turn; keep actual
@@ -53,6 +60,7 @@ export function mountChatOrchestration(ctx,{now=Date.now}={}){
     if(event.type==='turn/end'){states.delete(session);return;}
     const d=event.data??{};
     if(d.turn!==undefined&&d.turn!==state.turn)return;
+    if(event.type==='assistant/message'&&hasVisibleAssistantText(d.message))state.visibleText=true;
     if(event.type==='step/start')state.steps++;
     if(event.type==='job/registered'&&d.kind==='workflow'&&d.owner===session.id&&safeId(d.jobId)&&d.toolCall?.callId===d.toolCall?.rootCallId&&
       state.toolCalls.get(d.toolCall.callId)==='workflow'&&state.stepsByCall.has(d.toolCall.callId)){
