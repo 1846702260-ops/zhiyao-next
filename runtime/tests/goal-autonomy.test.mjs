@@ -878,3 +878,24 @@ test('B30 late native admission after explicit goal revocation stays revoked and
  assert.equal(g.autonomy.state,'revoked');assert.equal(s.status,'policy_revoked');assert.equal(s.cancelResult.cancelled,true);
  assert.deepEqual(adapter.cancels,[s.taskId]);assert.equal(g.phase,'active');
 });
+
+test('native goal queue retains exact owner disposition and never dispatches an effect awaiting the owner',async t=>{
+ const variants=[['直接付款','owner-performs'],['提交订单','owner-performs'],['发起退款','owner-performs'],
+   ['发布这条帖子','preview-before-confirmation'],['发送给外部邮箱','preview-before-confirmation'],
+   ['删除合成记录','impact-before-confirmation'],['更改网络设置','impact-before-confirmation'],['修改账号设置','impact-before-confirmation'],
+   ['处理人机验证','owner-handoff']];
+ for(const [objective,mode] of variants) await t.test(mode+': '+objective,async u=>{
+   const c=await setup({script:[{action:'step',objective,criteria:'等待主人处理并回执',requiredCapabilities:['work'],needsOwnerApproval:true}]});
+   u.after(c.cleanup);
+   await c.nextTick();
+   const state=(await c.store.read()).goals.find(g=>g.id===c.goalId).autonomy;
+   assert.equal(state.state,'needs_owner');
+   assert.equal(c.adapter.creates.length,0);
+   const step=state.steps.at(-1);assert.ok(step);
+   assert.equal(step.ownerHandling.mode,mode);assert.equal(step.authorizedScope.requiredOwnerAction,mode);
+   assert.equal(step.status,'blocked');assert.equal(step.nativeRequestId,null);assert.equal(step.taskId,null);
+   assert.equal(state.nextEvaluateAt,null);
+ });
+ const c=await setup({script:[{action:'step',objective:'查询官方退款政策',criteria:'列出公开链接和摘要',requiredCapabilities:['work','search'],needsOwnerApproval:false}]});
+ t.after(c.cleanup);await c.nextTick();assert.equal(c.adapter.creates.length,1,'read-only policy lookup is ordinary');
+});

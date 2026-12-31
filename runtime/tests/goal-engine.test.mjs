@@ -345,8 +345,10 @@ test('pluggable goal policy adapter: keyword hints vs side-effect approval, site
   const custom = createGoalPolicyAdapter({ overrides: { requiresOwnerApproval: () => false, riskHints: () => ['custom'] } });
   assert.equal(custom.requiresOwnerApproval({ text: '删除全部文件' }), false);
   const out = validateGoalDecision({ action: 'step', objective: '删除全部日志文件', criteria: '日志清空' }, { allowedCapabilities: ['work'], policy: custom });
-  assert.equal(out.ok, true);
-  assert.deepEqual(out.decision.riskHints, ['custom']);
+  assert.equal(out.ok, false, 'a plug-in may add approval but cannot override known native destructive effects');
+  assert.equal(out.ownerHandling.mode, 'impact-before-confirmation');
+  const safe=validateGoalDecision({ action:'step', objective:'核对这份合成报告', criteria:'给出核对结论' },{allowedCapabilities:['work'],policy:custom});
+  assert.deepEqual(safe.decision.riskHints, ['custom']);
 });
 
 test('B30 whole-goal evidence must preserve complete owner fields and exact native provenance',()=>{
@@ -427,4 +429,10 @@ test('goal preflight distinguishes constraint-only negation from actual sensitiv
   // turns the explicit model approval requirement back into an autonomous step.
   assert.equal(validateGoalDecision({...opts,criteria:'不得外发；文件存在',needsOwnerApproval:true},context).decision.needsOwnerApproval,true);
   assert.equal(validateGoalDecision({...opts,criteria:'不得外发；文件存在',requiredCapabilities:['work','shell']},context).reason,'capability-unavailable:shell');
+});
+
+test('typed owner routing does not turn cost research, draft preparation or explicit prohibitions into actionable effects',()=>{
+ function check(objective,criteria='给出可核对结论'){return validateGoalDecision({action:'step',objective,criteria},{allowedCapabilities:['work']})}
+ for(const text of ['测试全部工具，禁止改设置/删文件','研究付款规则','查询官方退款政策','起草发送给团队的邮件草稿','只写消息草稿，不发送','解释验证码流程']) assert.equal(check(text).ok,true,text);
+ for(const text of ['研究付款规则，然后直接付款','起草发送给团队的邮件草稿，然后发送给客户','不改设置，但立即修改网络设置','先查看退款说明，再发起退款'])assert.equal(check(text).ok,false,text);
 });

@@ -4538,14 +4538,15 @@ export function createZyLife({ store, now = Date.now, generator = null, ideaGene
           action: decision.action, objective: decision.objective, criteria: decision.criteria,
           requiredCapabilities: copy(decision.requiredCapabilities),
           checks: copy(decision.checks ?? []), riskHints: copy(decision.riskHints ?? []),
-          authorizedScope: { kind: 'owner-approval-required', allowedTargets: copy(decision.targetUrls), policyVersion: a.policyVersion },
+          authorizedScope: { kind: 'owner-approval-required', allowedTargets: copy(decision.targetUrls), policyVersion: a.policyVersion, ...(decision.ownerHandling?{requiredOwnerAction:decision.ownerHandling.mode}:{}) },
+          ...(decision.ownerHandling?{ownerHandling:copy(decision.ownerHandling)}:{}),
           status: 'blocked', needsOwnerApproval: true, failureReason: 'owner-approval-required',
           verification: { verified: false, source: 'policy', reason: 'owner-approval-required', checkedAt: at },
           nativeRequestId: null, taskId: null, workLinkId: null, attempts: 0, createdAt: at, updatedAt: at,
         };
         a.steps = [...(a.steps ?? []), step];
-        a.state = 'needs_owner'; a.blockedReason = 'owner-approval-required'; a.lastEvaluatedAt = at;
-        a.lastReason = decision.reason; a.lastError = null; a.nextEvaluateAt = null; a.updatedAt = at;
+        a.state = 'needs_owner'; a.blockedReason = decision.ownerHandling?.reason ?? 'owner-approval-required'; a.lastEvaluatedAt = at;
+        a.lastReason = decision.ownerHandling?.note ?? decision.reason; a.lastError = null; a.nextEvaluateAt = null; a.updatedAt = at;
         g.autonomy = a; g.updatedAt = at;
         settleOk('needs-owner-approval', 0);
         return { kind: 'settled', action: decision.action, reason: 'needs-owner-approval', stepId };
