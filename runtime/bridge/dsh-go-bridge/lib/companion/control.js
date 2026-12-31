@@ -22,6 +22,7 @@ import {parseScheduleDelivery,verifyScheduleDelivery} from './control-schedule.j
 import {recoveryAuthorization,recoveryNote,deniesRecovery} from './control-recovery.js';
 import {createOwnerIntentAuthority,naturalOwnerConfirmation,workClaimMode,workRequestReferences} from './owner-intent.js';
 import {inspectResearchReadiness} from './runtime-capabilities.js';
+import {goalApprovalRiskCategories,ownerEffectDisposition} from '../zy-life/goal-policy.js';
 
 function parseDispatchResult(raw){try {const value=JSON.parse(raw);return value&&typeof value==='object'&&!Array.isArray(value)?value:null;}catch{return null;}}
 export function dispatchOutcome(raw){
@@ -927,6 +928,13 @@ export function createControl(getRoutes, controlOptions = {}) {
             typeof sourceObjective==='string'&&sourceObjective.length<=500)args.objective=sourceObjective;
         if(args.criteria===undefined||typeof args.criteria==='string'&&!args.criteria.trim())
           args.criteria='按主人目标提供可核验的结果或来源；未执行、失败、未核实的部分须明确说明。';
+        // Preflight actual proposed effects, not just the user's wording.
+        // This is a stop/owner-handoff gate, never a new permission.
+        const requestedEffects=[sourceObjective,args.objective,...(Array.isArray(args.steps)?args.steps.flatMap(step=>[step?.goal,step?.expect]):[])];
+        const disposition=ownerEffectDisposition([...new Set(requestedEffects.flatMap(v=>goalApprovalRiskCategories(v)))]);
+        if(disposition)return JSON.stringify({ok:false,kind:'owner_effect_checkpoint',admission:'not-requested',
+          canRepair:false,mode:disposition.mode,reason:disposition.reason,message:disposition.note,
+          note:'本次未创建Work、未预留模型预算。仅准备草稿或核对公开资料可以独立执行；实际效果必须按对应主人确认边界处理。'});
         // 'available' is a presentation preference, not a browser request.
         // A harmless unused default must not block a genuine file Work.
         if(args.browserPresentation==='available'&&!args.steps?.some?.(s=>s?.proof==='browser')){

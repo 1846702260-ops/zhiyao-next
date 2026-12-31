@@ -34,9 +34,10 @@ test('weather sends coordinates only, rejects stale or unsupported replies',asyn
     assert.equal(options.redirect,'error');
     return {ok:true,json:async()=>({current:{time:'2001-01-01T00:00',temperature_2m:0,weather_code:0}})};
   };
-  await weather('invalid',signal,request);
+  await weather('password: synthetic',signal,request);
   await assert.rejects(weather('广州',signal,request));
-  assert.equal(calls,1);
+  await assert.rejects(weather('Guangzhou',signal,request));
+  assert.equal(calls,2);
 
   let yangjiangCalls=0;
   const yangjiangRequest=async(url)=>{
