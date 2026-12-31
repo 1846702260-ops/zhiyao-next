@@ -65,3 +65,37 @@ test('owner automatic source evidence, live policies, confirmation, cold sqlite 
  assert.equal((await run()).kind,'forgotten-source');const searched=await core.searchMemory({agent:owner.agentKind,namespace:owner,query:'雾蓝色',top:6,reason:'tool'});
  assert(!JSON.stringify(searched).includes(saved.id));
 });
+
+test('actual DSH approval event and native MemOS exact-target delete: revoke, deny, allow, single use', {skip:!pkg||!process.env.DSH_PREFIX,timeout:25000},async t=>{
+ const {createTaskEngine,waitFor}=await import('../../fixtures/companion-task-engine.mjs');
+ const f=await createTaskEngine(t);const client=await f.client();
+ const {createForgetApproval}=await imp('dist/adapters/deepseek-harness/owner-memory.js');
+ const {bootstrapMemoryCoreFull}=await imp('dist/core/pipeline/memory-core.js');
+ const {resolveHome,loadConfig}=await imp('dist/core/config/index.js');
+ const dir=await mkdtemp(join(tmpdir(),'zy-owner-chain-')),home=resolveHome(owner.agentKind,dir),policy=ownerPolicy(dir);
+ const config=(await loadConfig(home,owner.agentKind)).config;
+ const {core}=await bootstrapMemoryCoreFull({agent:owner.agentKind,namespace:owner,home,config:{...config,embedding:{...config.embedding,provider:'not-configured'},llm:{...config.llm,provider:''}},initLogging:false,autoRecovery:false});
+ await core.init();t.after(async()=>{await core.shutdown();await rm(dir,{recursive:true,force:true})});
+ const saved=await core.mutateOwnerMemory(owner,{action:'remember',category:'preference',quote:textB,source:{sessionId:f.agent.id,messageId:'fixture-one',userText:textB,turn:1}});
+ assert.equal(saved.verified,true);const prepared={action:'forget',targetId:saved.id,expectedVersion:saved.version,reference:textB,source:{sessionId:f.agent.id}};
+ const proposal=createForgetApproval({get:k=>k==='zyOwnerPolicy'?policy:k==='approval'?f.approval:f.ctx.get(k)},core);
+ async function trial(decision,interleave){
+   const n=client.frames.length;let result;
+   const running=f.agent.dshGoRunTaskTurn(async signal=>{result=await proposal.ask({namespace:owner},prepared,{agent:f.agent,callId:'fixture-del-'+n,signal})});
+   const frame=await waitFor(()=>client.frames.length>n&&client.frames[n],'owner card not delivered');
+   assert.equal(frame.request.toolName,'memos_owner_forget');assert(frame.request.reason.includes(textB)&&frame.request.reason.includes(saved.version));
+   const click={approvalId:frame.eventId,sessionId:f.agent.id,decision};
+   assert.equal(proposal.confirm({...click,sessionId:'not-this-session'}).ok,false);
+   assert.equal(proposal.confirm(click).accepted,true);
+   assert.equal(proposal.confirm(click).ok,false);
+   interleave?.();assert.equal((await f.answer(client,frame.eventId,decision==='allow'?'allowed-once':'rejected')).ok,true);
+   await running;assert.equal(proposal.confirm(click).ok,false);return result;
+ }
+ const revoked=await trial('allow',()=>policy.update({...policy.snapshot(),disabled:['memory-search']}));
+ assert.equal(revoked.kind,'owner-disabled');assert.equal((await core.getTrace(saved.id,owner)).id,saved.id);
+ policy.update({...policy.snapshot(),disabled:[]});
+ const denied=await trial('deny');assert.equal(denied.kind,'forget-denied');assert.equal((await core.getTrace(saved.id,owner)).id,saved.id);
+ const removed=await trial('allow');assert.equal(removed.verified,true);assert.equal(await core.getTrace(saved.id,owner),null);
+ const journal=(await f.agent.session.readEvents()).map(e=>e.type);assert.equal(journal.filter(k=>k==='approval/asked').length,3);assert.equal(journal.filter(k=>k==='approval/decided').length,3);
+ assert.equal(f.requests.length,0);
+});

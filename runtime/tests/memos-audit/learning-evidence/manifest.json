@@ -123,12 +123,12 @@
     {
       "path": "dist/adapters/deepseek-harness/owner-memory.js",
       "beforeSha256": "7352de8018c999a47ee030b4a1ead98fe66538490c5549e2c83f75a389cad81d",
-      "afterSha256": "6136dc595f67eff90f36746b4b00d12dbaa234ff81829ac133328d750ba99e8f"
+      "afterSha256": "10f03d0424eff8ed3d4e33a00f4e0f4c41e5d461bfcd9ea45f4bce7e10a0d314"
     },
     {
       "path": "dist/core/pipeline/owner-memory.js",
       "beforeSha256": "68798e040aea563233e31c9ffcc7a8892680ec09bc77abe712f3113d83082282",
-      "afterSha256": "d9e5869aff50e2d84c077f69eb78bc496badbbf48848538b0b45480c2bee70c6"
+      "afterSha256": "3035685b899347d26b88c180fb2a29610cc287bdd4b584b8e6ce517f863b7494"
     },
     {
       "path": "dist/core/runtime/owner-data-policy.js",
