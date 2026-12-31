@@ -1,6 +1,7 @@
 // Regression cases adapted from the G54 R1 independent review. The screen,
 // controller, draft store and loopback HTTP/WS path remain real.
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/pets/pet_state.dart';
@@ -8,6 +9,10 @@ import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/state/workspaces_state.dart';
+import 'package:dsh_app/state/models_state.dart';
+import 'package:dsh_app/state/features_state.dart' show skillsProvider;
+import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/widgets/attachments.dart';
@@ -105,6 +110,18 @@ Future<void> disposeHarness(WidgetTester tester, SyncHarness h) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
   });
   await tester.pump();
+}
+
+class _ReadyWorkspaces extends WorkspacesController {
+  @override
+  WorkspacesState build() => const WorkspacesState(status: WorkspacesStatus.ready);
+}
+
+class _EmptyWorkspacePrefs extends WorkspacePrefsController {
+  @override
+  WorkspacePrefs build() => const WorkspacePrefs(loaded: true);
+  @override
+  Future<String?> selection() async => null;
 }
 
 void main() {
@@ -398,6 +415,283 @@ void main() {
       expect(tester.takeException(), isNull);
     } finally {
       await disposeHarness(tester, h);
+    }
+  });
+
+  testWidgets('manual Work creates once, selects scoped model, sends once and resumes on a new native mux', (
+    tester,
+  ) async {
+    usePhoneView(tester);
+    mockClipboard(tester);
+    const id = 'manual-work-a2';
+    const question = '手动任务联验：返回一句文字';
+    const result = '手动工作已经完成。';
+    const initialModel = {'provider': 'deepseek-official', 'model': 'deepseek-v4-pro', 'reasoningEffort': 'high'};
+    const selectedModel = {'provider': 'deepseek-official', 'model': 'deepseek-flash', 'reasoningEffort': 'high'};
+    Map model = initialModel;
+    final order = <String>[];
+    final createArgs = <Map>[];
+    final modelArgs = <Map>[];
+    final followSession = <String, String>{};
+    final ui = ChatHarness(newChatCatalogs: true);
+    late SyncHarness h;
+    bool created = false;
+    Map<String, Object?> projections(int seq) => {
+      'asOfSeq': seq,
+      'values': {
+        'agentPreset': 'standard',
+        'modelSelection': {'next': model},
+        'inbox': {'next-turn': <Object?>[], 'next-step': <Object?>[]},
+      },
+    };
+    Map<String, Object?> row(String type, int seq, Map<String, Object?> data) => {
+      'type': 'event',
+      'event': {'type': type, 'seq': seq, 'time': 1792700000000 + seq, 'data': data},
+    };
+    Map<String, Object?> snapshot({String? requestId}) {
+      final records = requestId == null
+          ? <Map<String, Object?>>[]
+          : [
+              row('turn/start', 0, {'turn': 1}),
+              row('user/message', 1, {
+                'id': 'u',
+                'role': 'user',
+                'content': [
+                  {'type': 'text', 'text': question},
+                ],
+                'source': {'kind': 'user', 'rpcId': requestId},
+              }),
+              row('assistant/message', 2, {
+                'turn': 1,
+                'step': 1,
+                'message': {
+                  'id': 'a',
+                  'role': 'assistant',
+                  'content': [
+                    {'type': 'text', 'text': result},
+                  ],
+                  'source': {'kind': 'llm', 'provider': 'deepseek-official', 'model': 'deepseek-flash'},
+                },
+              }),
+              row('turn/end', 3, {'turn': 1, 'reason': 'completed'}),
+            ];
+      return {
+        ...syncSnapshot(1),
+        'header': {...syncSnapshot(1)['header']! as Map, 'id': id, 'agentPreset': 'standard'},
+        'cursor': records.isEmpty ? -1 : 3,
+        'records': records,
+        'projections': projections(records.isEmpty ? -1 : 3),
+      };
+    }
+
+    await tester.runAsync(
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        h = await SyncHarness.start(
+          initialSnapshot: false,
+          overrides: [
+            ...ui.overrides.where(
+              (o) =>
+                  o.origin != activeConnectionProvider &&
+                  o.origin != chatProvider &&
+                  o.origin != sessionsProvider &&
+                  o.origin != modelCatalogProvider,
+            ),
+            workspacesProvider.overrideWith(_ReadyWorkspaces.new),
+            workspacePrefsProvider.overrideWith(_EmptyWorkspacePrefs.new),
+            // Unrelated slash-composer skill catalog is fixture-local, as in session_sync_screen_test.
+            skillsProvider.overrideWith((ref, sessionId) async => const []),
+            petScopedStateProvider.overrideWith((ref, scope) => const PetState()),
+          ],
+        );
+        final originalOpen = h.host.onOpen!;
+        h.host.onOpen = (socket, streamId, endpoint, payload) {
+          originalOpen(socket, streamId, endpoint, payload);
+          if (endpoint == 'session/follow') {
+            final actual = (payload['args'] as Map)['request'] as Map;
+            followSession[streamId] = (actual['address'] as Map)['sessionId'] as String;
+            if (followSession[streamId] == 'S') socket.item(streamId, syncSnapshot(1));
+          }
+        };
+        // The harness's initial read-only S watch predates our routing capture.
+        h.follows.first.socket.item(h.follows.first.id, syncSnapshot(1));
+        h.host.handlers['session/create'] = (a) {
+          order.add('create');
+          created = true;
+          createArgs.add(a['request']! as Map);
+          return {
+            'ok': true,
+            'value': {'sessionId': id, 'agentPreset': 'standard'},
+          };
+        };
+        h.host.handlers['agentPresets/list'] = (_) => {
+          'ok': true,
+          'value': {
+            'presets': [
+              {'id': 'standard', 'name': 'Standard'},
+              {'id': 'dsh-go-companion-full', 'name': 'Companion', 'isDefault': true},
+            ],
+          },
+        };
+        h.host.handlers['permissionPresets/catalog'] = (_) => {
+          'ok': true,
+          'value': {
+            'options': [
+              {'value': 'workspace-write', 'name': 'Workspace write'},
+            ],
+            'defaultPreset': 'workspace-write',
+          },
+        };
+        h.host.handlers['settings/describe'] = (_) => {
+          'ok': true,
+          'value': {'namespaces': <Object?>[]},
+        };
+        h.host.handlers['session/list'] = (_) => {
+          'ok': true,
+          'value': {
+            'items': created
+                ? [
+                    {
+                      'sessionId': id,
+                      'title': '手动工作',
+                      'createdAt': 1792700000000,
+                      'updatedAt': 1792700000000,
+                      'agentPreset': 'standard',
+                      'projections': {'agentPreset': 'standard'},
+                      'running': false,
+                      'blank': false,
+                    },
+                  ]
+                : <Object?>[],
+          },
+        };
+        h.host.handlers['session/projections'] = (_) => {'ok': true, 'value': projections(-1)};
+        h.host.handlers['models/catalog'] = (_) => {
+          'ok': true,
+          'value': {
+            'default': initialModel,
+            'routableProviders': ['deepseek-official'],
+            'groups': [
+              {
+                'id': 'deepseek-official',
+                'name': 'DeepSeek',
+                'models': [
+                  {
+                    'id': 'deepseek-v4-pro',
+                    'name': 'DeepSeek-V4-Pro',
+                    'reasoning': {
+                      'defaultEffort': 'high',
+                      'efforts': [
+                        {'id': 'high', 'name': 'High'},
+                      ],
+                    },
+                  },
+                  {
+                    'id': 'deepseek-flash',
+                    'name': 'DeepSeek-V41-Flash',
+                    'reasoning': {
+                      'defaultEffort': 'high',
+                      'efforts': [
+                        {'id': 'high', 'name': 'High'},
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        };
+        h.host.customOwnerHttp = (req) async {
+          if (req.uri.path != '/dsh-go/v1/work/model') return false;
+          final data = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+          order.add('select');
+          modelArgs.add(data);
+          model = data['model'] as Map;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({'sessionId': data['sessionId'], 'model': model}));
+          await req.response.close();
+          return true;
+        };
+        final oldPrompt = h.host.handlers['session/prompt']!;
+        h.host.handlers['session/prompt'] = (a) {
+          order.add('prompt');
+          return oldPrompt(a);
+        };
+      }, RealSyncHttp()),
+    );
+    try {
+      await mount(tester, h);
+      await settleIo(tester, () => h.container.read(modelCatalogProvider).hasValue);
+      await pumpFrames(tester);
+      await tester.tap(find.byType(AttachButton));
+      await pumpFrames(tester, 6);
+      await tester.tap(find.byKey(const ValueKey('plus-model')));
+      await pumpFrames(tester, 8);
+      await tester.tap(find.text('V41 Flash'));
+      await pumpFrames(tester, 2);
+      expect(h.container.read(pendingModelProvider)?.model, 'deepseek-flash');
+      await tester.tapAt(const Offset(20, 120));
+      await pumpFrames(tester, 4);
+      await tester.enterText(find.byType(TextField), question);
+      await tester.pump();
+      await tester.tap(find.byIcon(AppIcons.send));
+      await settleIo(tester, () => followSession.containsValue(id) && order.contains('select'));
+      expect(order, ['create', 'select']);
+      expect(createArgs.single['agentPreset'], 'standard');
+      expect(modelArgs.single, {'sessionId': id, 'model': selectedModel});
+      await tester.runAsync(() async {
+        final work = h.follows.lastWhere((f) => followSession[f.id] == id);
+        work.socket.item(work.id, snapshot());
+      });
+      await settleIo(tester, () => order.contains('prompt'));
+      expect(order, ['create', 'select', 'prompt']);
+      final prompt = h.boundary.single['request'] as Map;
+      expect(prompt['sessionId'], id);
+      final requestId = prompt['requestId'] as String;
+      expect(jsonEncode(prompt), contains(question));
+      final prior = h.follows.length;
+      final generation = h.client.mux.generation!.number;
+      await tester.runAsync(() async {
+        await h.follows.last.socket.ws.close(1001, 'manual-work-loss');
+      });
+      await settleIo(
+        tester,
+        () =>
+            (h.client.mux.generation?.number ?? 0) > generation &&
+            h.follows.skip(prior).any((f) => followSession[f.id] == id),
+      );
+      // SyncHarness deliberately holds both S and the real Work watch. The
+      // Work watch must come back with the same selected session, never create
+      // or send the admitted request again.
+      await tester.runAsync(() async {
+        for (final follow in h.follows.skip(prior)) {
+          if (followSession[follow.id] == id) follow.socket.item(follow.id, snapshot(requestId: requestId));
+        }
+      });
+      await settleIo(tester, () => h.container.read(chatProvider(id)).controlReady);
+      await pumpFrames(tester, 4);
+      expect(h.container.read(currentSessionProvider), id);
+      expect(h.container.read(chatProvider(id)).model?.model, 'deepseek-flash');
+      expect(find.textContaining(result), findsWidgets);
+      expect(order, ['create', 'select', 'prompt']);
+      expect(h.host.requests.where((r) => r['path'] == '/dsh-go/v1/chat/model'), isEmpty);
+      expect(h.methods.where((m) => m == 'session/selectModel'), isEmpty);
+      expect(tester.takeException(), isNull);
+      syncTrace('A2/manual-Work-real-transport', {
+        'create': createArgs.single,
+        'model': modelArgs.single,
+        'actionOrder': order,
+        'newMuxGeneration': h.client.mux.generation?.number,
+        'session': h.container.read(currentSessionProvider),
+        'resultVisible': true,
+      });
+    } finally {
+      // Close this controlled server and every transport; fail if resources leak.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.runAsync(() async {
+        await h.close().timeout(const Duration(seconds: 8));
+      });
+      await tester.pump();
     }
   });
 }

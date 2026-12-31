@@ -429,6 +429,19 @@ class DshConnection {
         maxResponseBytes: 8192, timeout: const Duration(seconds: 12));
   }
 
+  /// The file-effect endpoint is fixed to this authenticated owner authority;
+  /// never send an explicit destructive decision to a caller-supplied URL.
+  Future<DshHttpResponse> postOwnerEffectConfirmation(Map<String, String> body) {
+    if (!hasCookie || (baseUri.scheme != 'https' &&
+        !const ['127.0.0.1', '::1'].contains(baseUri.host))) {
+      throw const DshProtocolException('owner-effect/secure-connection-required');
+    }
+    return _exchange('POST', resolve('/dsh-go/v1/zy/owner-effect-confirm'),
+        body: utf8.encode(jsonEncode(body)), contentType: 'application/json',
+        headers: {'Origin': '${baseUri.scheme}://$authority'}, followRedirects: false,
+        maxResponseBytes: 8192, timeout: const Duration(seconds: 12));
+  }
+
   /// Existing native browser control is owner-scoped. Never send a ticket,
   /// lease or explicit mode/stop action through a caller-provided redirect.
   Future<DshHttpResponse> postOwnerBrowserControl(Object? body) {

@@ -80,7 +80,7 @@ class _CompanionAskState extends ConsumerState<CompanionAsk> {
     // A desktop decision or room change may arrive after the card was drawn.
     if (_pending(request)) {
       await ref.read(chatProvider(widget.sessionId).notifier).respond(request, decision);
-    } else if (request.isOwnerMemoryForget) {
+    } else if (request.requiresExplicitOwnerDecision) {
       throw const DshProtocolException('owner-memory/stale-or-unavailable');
     }
   }
@@ -117,7 +117,7 @@ class _CompanionAskState extends ConsumerState<CompanionAsk> {
     // Details still on their way: nothing to allow yet.
     final waiting =
         approval != null &&
-        !approval.isOwnerMemoryForget &&
+        !approval.requiresExplicitOwnerDecision &&
         approval.callId != null &&
         (tool == null || tool.status == ToolStatus.streaming) &&
         _waitedFor != approval.eventId;

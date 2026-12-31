@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../common/chat_status_palette.dart';
 
-/// The reason is produced by the native owner-memory tool for one immutable
+/// The reason is produced by the native owner-effect or memory tool for one immutable
 /// target and version. No parsing, synthesized preview, or model-provided args.
 class OwnerMemoryApprovalCard extends StatefulWidget {
   const OwnerMemoryApprovalCard({super.key, required this.request, required this.onDecision});
@@ -24,12 +24,22 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.request.eventId != widget.request.eventId ||
         oldWidget.request.sessionId != widget.request.sessionId ||
-        oldWidget.request.reason != widget.request.reason) {
+        oldWidget.request.reason != widget.request.reason ||
+        oldWidget.request.toolName != widget.request.toolName ||
+        oldWidget.request.callId != widget.request.callId) {
       busy = false;
       sent = null;
       failure = null;
     }
   }
+
+  bool matches(ApprovalRequest request) =>
+      mounted &&
+      widget.request.sessionId == request.sessionId &&
+      widget.request.eventId == request.eventId &&
+      widget.request.toolName == request.toolName &&
+      widget.request.callId == request.callId &&
+      widget.request.reason == request.reason;
 
   Future<void> decide(ApprovalDecision which) async {
     if (busy || sent != null || failure != null) return;
@@ -40,14 +50,14 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
     });
     try {
       await widget.onDecision(request, which);
-      if (mounted && widget.request.eventId == request.eventId && widget.request.reason == request.reason) {
+      if (matches(request)) {
         setState(() {
           busy = false;
           sent = which;
         });
       }
     } catch (e) {
-      if (!mounted || widget.request.eventId != request.eventId || widget.request.reason != request.reason) return;
+      if (!matches(request)) return;
       final code = e.toString();
       final message = switch (code) {
         _ when code.contains('http-403') || code.contains('http-401') => say(
@@ -55,8 +65,8 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
           'Owner access required. Check the host and sign-in.',
         ),
         _ when code.contains('http-409') => say(
-          '请求已处理或记忆版本已变。请刷新核对。',
-          'Already decided or memory changed. Refresh to check.',
+          '请求已处理或目标版本已变。请刷新核对。',
+          'Already decided or target changed. Refresh to check.',
         ),
         _ when code.contains('http-404') || code.contains('http-410') => say(
           '请求不存在或已过期。请刷新核对。',
@@ -81,7 +91,17 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
     final green = chatStatusPalette(context, ChatStatusTone.success).accent;
     final red = chatStatusPalette(context, ChatStatusTone.failure).accent;
     final reason = widget.request.reason;
-    final enabled = !busy && sent == null && failure == null && reason != null && reason.trim().isNotEmpty;
+    final isFile = widget.request.isOwnerDeleteFile;
+    final actionZh = isFile ? '删除文件' : '删除记忆';
+    final actionEn = isFile ? 'Delete file' : 'Forget memory';
+    final keyPrefix = isFile ? 'file-delete' : 'memory-forget';
+    final enabled =
+        widget.request.requiresExplicitOwnerDecision &&
+        !busy &&
+        sent == null &&
+        failure == null &&
+        reason != null &&
+        reason.trim().isNotEmpty;
     final tone = failure != null || sent == ApprovalDecision.reject
         ? red
         : sent == null
@@ -119,10 +139,10 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
                   Expanded(
                     child: Text(
                       busy
-                          ? say('删除记忆 · 提交中', 'Forget memory · submitting')
+                          ? say('$actionZh · 提交中', '$actionEn · submitting')
                           : sent == null && failure == null
-                          ? say('删除记忆 · 待主人确认', 'Forget memory · awaiting your decision')
-                          : say('删除记忆', 'Forget memory'),
+                          ? say('$actionZh · 待主人确认', '$actionEn · awaiting your decision')
+                          : say(actionZh, actionEn),
                       style: theme.textTheme.titleSmall?.copyWith(color: tone),
                     ),
                   ),
@@ -164,14 +184,14 @@ class _OwnerMemoryApprovalCardState extends State<OwnerMemoryApprovalCard> {
                   spacing: 6,
                   children: [
                     TextButton.icon(
-                      key: const ValueKey('memory-forget-deny'),
+                      key: ValueKey('$keyPrefix-deny'),
                       onPressed: enabled ? () => decide(ApprovalDecision.reject) : null,
                       style: TextButton.styleFrom(foregroundColor: red),
                       icon: const Icon(Icons.close, size: 17),
                       label: Text(say('拒绝', 'Deny')),
                     ),
                     TextButton.icon(
-                      key: const ValueKey('memory-forget-allow'),
+                      key: ValueKey('$keyPrefix-allow'),
                       onPressed: enabled ? () => decide(ApprovalDecision.allowOnce) : null,
                       style: TextButton.styleFrom(foregroundColor: green),
                       icon: const Icon(Icons.check, size: 17),

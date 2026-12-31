@@ -892,7 +892,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     final g = generation;
     setState(() => responding = request.eventId);
     try {
-      if (request.isOwnerMemoryForget) {
+      if (request.requiresExplicitOwnerDecision) {
         await showModalBottomSheet<void>(
           context: context,
           useSafeArea: true,
@@ -906,7 +906,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
               child: OwnerMemoryApprovalCard(
                 request: request,
                 onDecision: (req, choice) async {
-                  await client.respondOwnerMemoryCard(
+                  await client.respondExplicitOwnerCard(
                     req,
                     choice,
                     scopeCurrent: () => sheet.mounted && current(g) && isPending(req),

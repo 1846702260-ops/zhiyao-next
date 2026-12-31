@@ -739,14 +739,18 @@ class DshClient {
   // ---------------------------------------------------------------------------
   // Approvals and questions
 
-  /// Background, batch or legacy approvals cannot decide an owner memory deletion.
+  /// Background, batch or legacy approvals cannot decide an explicit owner effect.
   Future<void> respondApproval(ApprovalRequest request, ApprovalDecision decision) async {
-    if (request.isOwnerMemoryForget) throw const DshProtocolException('owner-memory/explicit-card-required');
+    if (request.requiresExplicitOwnerDecision) {
+      throw DshProtocolException(request.isOwnerMemoryForget
+          ? 'owner-memory/explicit-card-required'
+          : 'owner-effect/explicit-card-required');
+    }
     await respondHostEvent(request.eventId,
       decision == ApprovalDecision.pass ? {'kind': 'next'} : {'kind': 'result', 'value': decision.wire});
   }
 
-  final _ownerMemoryClicks = <(String, String)>{};
+  final _explicitOwnerClicks = <(String, String)>{};
 
   /// Called only after the owner taps a decision on the full native reason.
   /// A successful HTTP receipt records consent, not deletion. Never replay a
@@ -754,36 +758,54 @@ class DshClient {
   Future<void> respondOwnerMemoryCard(ApprovalRequest request, ApprovalDecision decision, {
     required bool Function() scopeCurrent,
   }) async {
+    // Preserve the original memory-specific API and reject cross-tool callers.
+    if (!request.isOwnerMemoryForget) {
+      throw const DshProtocolException('owner-memory/stale-or-unavailable');
+    }
+    await respondExplicitOwnerCard(request, decision, scopeCurrent: scopeCurrent);
+  }
+
+  /// Only the full card's actual owner click calls this path. The native
+  /// request's reason identifies the target/version/impact, and the fixed
+  /// owner endpoint binds consent to that exact pending effect. HTTP success
+  /// registers a decision, never reports that the effect itself completed.
+  Future<void> respondExplicitOwnerCard(ApprovalRequest request, ApprovalDecision decision, {
+    required bool Function() scopeCurrent,
+  }) async {
+    final source = request.isOwnerMemoryForget ? 'owner-memory' : 'owner-effect';
     final generation = mux.generation;
     bool exactPending() => scopeCurrent() && generation != null && identical(generation, mux.generation) &&
         mux.pendingRequests.whereType<ApprovalRequestedEvent>().any((e) =>
-            e.request.isOwnerMemoryForget && e.request.sessionId == request.sessionId &&
+            e.request.toolName == request.toolName && e.request.sessionId == request.sessionId &&
             e.request.eventId == request.eventId && e.request.callId == request.callId &&
             e.request.reason == request.reason);
-    if (!request.isOwnerMemoryForget || request.reason?.trim().isNotEmpty != true ||
-        request.sessionId.isEmpty || request.eventId.isEmpty || decision == ApprovalDecision.pass ||
+    if (!request.requiresExplicitOwnerDecision || request.reason?.trim().isNotEmpty != true ||
+        request.sessionId.isEmpty || request.eventId.isEmpty ||
+        (decision != ApprovalDecision.allowOnce && decision != ApprovalDecision.reject) ||
         carrier is! DshHttpCarrier || !exactPending()) {
-      throw const DshProtocolException('owner-memory/stale-or-unavailable');
+      throw DshProtocolException('$source/stale-or-unavailable');
     }
     final key = (request.sessionId, request.eventId);
-    if (!_ownerMemoryClicks.add(key)) throw const DshProtocolException('owner-memory/already-submitting');
+    if (!_explicitOwnerClicks.add(key)) throw DshProtocolException('$source/already-submitting');
     try {
       final data = {'sessionId': request.sessionId, 'approvalId': request.eventId,
           'decision': decision == ApprovalDecision.allowOnce ? 'allow' : 'deny'};
-      final response = await connection.postOwnerMemoryForgetConfirmation(data);
-      if (response.statusCode != 200) throw DshProtocolException('owner-memory/http-${response.statusCode}');
+      final response = request.isOwnerMemoryForget
+          ? await connection.postOwnerMemoryForgetConfirmation(data)
+          : await connection.postOwnerEffectConfirmation(data);
+      if (response.statusCode != 200) throw DshProtocolException('$source/http-${response.statusCode}');
       final decoded = response.contentType == 'application/json' ? jsonDecode(response.text) : null;
       if (decoded is! Map || decoded['v'] != 1 || decoded['ok'] != true || decoded['accepted'] != true ||
           !data.entries.every((e) => decoded[e.key] == e.value)) {
-        throw const DshProtocolException('owner-memory/unverified-receipt');
+        throw DshProtocolException('$source/unverified-receipt');
       }
-      if (!exactPending()) throw const DshProtocolException('owner-memory/stale-or-unavailable');
-      // No implicit reconnect/retry for this two-phase irreversible decision.
+      if (!exactPending()) throw DshProtocolException('$source/stale-or-unavailable');
+      // Never reissue a prior click across reconnects.
       await rpc.call(r'$events/result', {'clientId': generation!.clientId, 'eventId': request.eventId,
           'outcome': {'kind': 'result', 'value': decision.wire}});
       if (exactPending()) mux.resolvePendingRequest(request.eventId);
     } finally {
-      _ownerMemoryClicks.remove(key);
+      _explicitOwnerClicks.remove(key);
     }
   }
 

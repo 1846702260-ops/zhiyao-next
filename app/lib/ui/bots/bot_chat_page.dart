@@ -396,7 +396,13 @@ class _OwnApprovalsState extends ConsumerState<_OwnApprovals> {
               key: ValueKey(request.eventId),
               request: request,
               onRespond: (request, decision) async {
-                await client.respondApproval(request, decision);
+                if (request.requiresExplicitOwnerDecision) {
+                  await client.respondExplicitOwnerCard(request, decision,
+                    scopeCurrent: () => mounted && identical(client, _client) &&
+                        widget.sessionId == request.sessionId);
+                } else {
+                  await client.respondApproval(request, decision);
+                }
                 _read();
               },
             ),
