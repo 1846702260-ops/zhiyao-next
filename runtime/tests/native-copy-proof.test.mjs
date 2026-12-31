@@ -19,6 +19,7 @@ const make=(explicit=true)=>{
 };
 const hash='a'.repeat(64),sv={exists:true,bytes:41,sha256:hash,version:'1'.repeat(64)},dv={...sv,version:'2'.repeat(64)};
 const cmd='cd /scope && cp calibration-a.txt mixed-calibration.txt && wc -c calibration-a.txt mixed-calibration.txt && cmp calibration-a.txt mixed-calibration.txt && echo IDENTICAL';
+const guarded='wc -c -- '+src+' && sha256sum -- '+src+' && cp -- '+src+' '+dst+' && cmp -- '+src+' '+dst+' && echo CMP_OK && wc -c -- '+dst+' && sha256sum -- '+dst;
 const end=(seq=35)=>({seq,type:'turn/end',data:{turn:2,reason:{kind:'completed'}}});
 const ev=(seq,name,file)=>{
   const id='call'+seq;
@@ -39,15 +40,15 @@ const fold=(p,events=history(),trusted=true)=>{advance(p,events,{anchorSeq:1,tur
 test('natural reference, explicit and inferred structural copy contract',()=>{
   for(const explicit of [true,false]){
     const p=make(explicit);assert.equal(p.copy,undefined);assert.equal(copyIntent(p,cwd,{command:cmd})?.supported,true);
-    assert.equal(copyIntent(p,cwd,{command:'cp -- '+src+' '+dst})?.supported,true);
-    fold(record(p));assert.equal(p.evidence.find(e=>e.seq===8)?.copyWitness?.sourceVersion.sha256,hash);
+    assert.equal(copyIntent(p,cwd,{command:'cp -- '+src+' '+dst})?.supported,true);assert.equal(copyIntent(p,cwd,{command:guarded})?.supported,true);
+    fold(record(p),history(explicit?guarded:cmd));assert.equal(p.evidence.find(e=>e.seq===8)?.copyWitness?.sourceVersion.sha256,hash);
     assert.equal(verdict(p,checks).ok,true);
   }
 });
 test('no arbitrary shell, external destinations, wrong producer or replaced native stdout',()=>{
  for(const command of [cmd+' && touch '+dst,cmd+'; echo IDENTICAL','cp '+src+' ../'+dst,'cp '+src+' /tmp/'+dst,
    'cp -- a.txt '+dst,'cp '+src+' '+src,'cp -a '+src+' '+dst,'cd /other && cp '+src+' '+dst,
-   'echo IDENTICAL && cp '+src+' '+dst,'cp '+src+' '+dst+' && cmp different.txt '+dst]){
+   'echo IDENTICAL && cp '+src+' '+dst,'sha256sum '+dst+' && cp '+src+' '+dst,'touch '+src+' && cp '+src+' '+dst,'cp '+src+' '+dst+' && cp '+src+' '+dst,'cp '+src+' '+dst+' && cmp different.txt '+dst]){
    const p=record(make());fold(p,history(command));assert.equal(verdict(p,checks).ok,false,command);
  }
  for(const x of [{source:'/tmp/foreign.txt'},{destination:'other.txt'},{callId:'other'},{sessionId:'other'},{sourceVersion:undefined},{destinationVersion:{...dv,sha256:'3'.repeat(64)}}]){

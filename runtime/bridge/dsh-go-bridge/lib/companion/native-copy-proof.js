@@ -22,8 +22,9 @@ export function copyIntent(plan,cwd,args) {
     const a=groups.shift().slice(1);if(a[0]==='--')a.shift();
     if(a.length!==1||resolve(cwd,a[0])!==cwd)return null;
   }
-  const first=groups.shift();if(!first||program(first[0])!=='cp')return null;
-  const operands=first.slice(1);if(operands[0]==='--')operands.shift();
+  const cpIndex=groups.findIndex(g=>program(g[0])==='cp');
+  if(cpIndex<0)return null;
+  const operands=groups[cpIndex].slice(1);if(operands[0]==='--')operands.shift();
   if(operands.length!==2)return null;
   const [source,destination]=operands.map(p=>literalTarget(cwd,p));
   if(!source||!destination||source===destination)return null;
@@ -34,14 +35,18 @@ export function copyIntent(plan,cwd,args) {
   const step=plan.steps[destinationStep];
   const sourceStep=step?.dependsOn.find(i=>plan.steps[i-1]?.proof==='source'&&plan.steps[i-1]?.file===source);
   if(!sameCopy(plan.copy,pair)&&(!sourceStep||destinationStep<0||step.copyFrom!==undefined&&step.copyFrom!==sourceStep))return null;
-  const allowed=groups.every(([exe,...a])=>{
-    const name=program(exe);
-    if(name==='echo')return a.length===1&&/^[\w.-]+$/u.test(a[0]);
+  const allowed=groups.every(([exe,...a],i)=>{
+    if(i===cpIndex)return true;
+    const name=program(exe),before=i<cpIndex;
+    if(name==='echo')return !before&&a.length===1&&/^[\w.-]+$/u.test(a[0]);
     if(name==='wc'){if(a.shift()!=='-c')return false;}
     else if(name==='ls'){if(['-l','-la'].includes(a[0]))a.shift();}
     else if(!['cmp','sha256sum'].includes(name))return false;
     if(a[0]==='--')a.shift();
-    return a.length===2&&a.map(p=>literalTarget(cwd,p)).join('\0')===[source,destination].join('\0');
+    const paths=a.map(p=>literalTarget(cwd,p));
+    if(name==='cmp')return !before&&paths.length===2&&paths[0]===source&&paths[1]===destination;
+    return paths.length>=1&&paths.length<=2&&new Set(paths).size===paths.length&&
+      paths.every(p=>p===source||!before&&p===destination);
   });
   return {...pair,...(sourceStep?{sourceStep,destinationStep:destinationStep+1}:{}),supported:allowed};
 }
