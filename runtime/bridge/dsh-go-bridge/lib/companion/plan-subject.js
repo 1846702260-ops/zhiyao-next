@@ -73,7 +73,7 @@ export function subjectCandidates(plan){
       if(w&&(!(plan.opaqueFileEvent>w.seq)||w.copyWitness||w.publishWitness||w.producerVersion)&&(!copyDestinations.has(s.file)||w.copyWitness)){
         const a=e.findLast(r=>r.file===s.file&&r.kind==='artifact'&&!r.lineageUnknown&&r.write===w.seq&&
           (!w.copyWitness||copiedReadMatches(r,w))&&(!w.publishWitness||publishedReadMatches(r,w))&&(!w.producerVersion||nativeProducerReadMatches(r,w)||r.seq===w.seq&&w.readback==='native-write-readback')&&(!s.readbackOf&&!w.copyWitness&&!w.publishWitness||r.tool==='read'&&(r.callSeq??r.seq)>w.seq));
-        if(a)refs=(w.compared||w.publishWitness)&&!s.readbackOf?[w.seq,a.seq]:[a.seq];
+        if(a)refs=w.kind==='write'&&(w.compared||w.publishWitness||w.producerVersion)&&!s.readbackOf?[w.seq,a.seq]:[a.seq];
       }
     }
     if(refs.length)out.push({step:i+1,refs});

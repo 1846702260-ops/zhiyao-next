@@ -21,7 +21,7 @@ test('seven versioned native builtin metadata only, no body or execution',async 
  assert.equal(rows.length,7);assert.equal(new Set(rows.map(r=>r.name)).size,7);
  for(const row of rows){
   assert.equal(row.source,'builtin');assert.equal(row.provider,builtinProvider);
-  assert.equal(row.metadata.origin,'builtin');assert.equal(row.metadata.version,'1.0.0');
+  assert.equal(row.metadata.origin,'builtin');assert.equal(row.metadata.version,row.name==='zy-builtin-file-delivery'?'1.1.0':'1.0.0');
   assert.equal(row.metadata.scope,'dsh-go-companion');assert.equal(row.content,undefined);
   assert.equal(row.invocation.modelInvocable,true);assert.equal(row.invocation.userInvocable,true);
   const skill=await provider.get(row,{});

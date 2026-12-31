@@ -38,6 +38,12 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
   const webScope={ownerSessionRequired:true,ownerPurposeRequired:needsPublicPurpose,
     canonicalSourceOnly:true,privateDataExport:false,queryRewriteSupported:true,
     note:'目录说明实际路由与当前主人范围，不保证外部来源能访问。明显改写、先私有工具或另选公开来源时提供主人本轮公开目的片段 purpose；凭据、私有数据、私网、撤回/拒绝仍受保护。'};
+  // This is a background policy, not another direct zy_read action. The
+  // native registered owner-memory contract must be installed; even then
+  // only an actual successful memory write/readback proves a saved item.
+  const ownerMemory=toolGet('memos_manage_owner_memory');
+  const automaticMemory=Boolean(ownerMemory&&ownerMemory.description?.includes('宿主已启用自主长期记忆'));
+  let commandStatus;try{commandStatus=routes.commandStatus?.();}catch{}
   const caps = [
     entry('direct-answer', '闲聊、常识与已有上下文可直接回答；不调用工具、不产生模型外费用', 'direct', { costClass: 'free' }),
     entry('clock', '当前宿主本地日期时间', 'direct', { costClass: 'free' }),
@@ -63,6 +69,19 @@ export function buildCapabilityCatalog({ enabled = () => true, origin = null, ro
     entry('memory-search', '同 owner MemOS 记忆按需检索（需主人明确请求；不外发）', 'direct', {
       available: Boolean(toolGet('memos_search')), reason: 'memos-not-configured', grantState: 'owner-memos-namespace', costClass: 'free',
       state: 'native-approval',
+    }),
+    entry('memory-auto-store','主人长期记忆的自主保存策略（不是额外直接工具；真正是否保存由同 owner 原生 MemOS 核验）','background',{
+      available:automaticMemory&&enabled('memory-search'),reason:!enabled('memory-search')?'memory-owner-disabled':'native-automatic-memory-policy-unverified',
+      grantState:'owner-memory-policy',state:'native-policy-configured',configured:automaticMemory,
+      note:'任务事实须真实主人原文、长期价值、权限和实际回读；网页及第三方资料不是主人授权。',
+    }),
+    entry('commands','当前会话安全隔离命令；现有原生文件投入和新成果发布，不能直接改真实宿主','nativeTool',{
+      available:commandStatus?.status==='available',reason:commandStatus?.status==='unavailable'?'isolated-command-unavailable':'isolated-command-not-yet-verified',
+      grantState:'native-isolated-execution',state:'verified-isolated-scratch',configured:commandStatus?.nativeBinding===true,
+      hostEffects:false,note:'即使可用仍逐次核验；未等价隔离的执行器不允许调用。',
+    }),
+    entry('script-workflows','动态PTC/ralph脚本暂无等价隔离；正常原生Work/Subagent继续','nativeTool',{
+      available:false,reason:'ptc-isolation-unverified',hostEffects:false,note:'不要改走其他执行器绕过。',
     }),
     entry('research', '只读公开研究：原生 zy-analysis Work 会话执行并回报', 'nativeWork', {
       available: Boolean(researchRoute && hasBudgetReserve && (!researchReadiness||researchReadiness.state==='available')),

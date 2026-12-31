@@ -338,7 +338,8 @@ export function verdict(plan,args) {
     const refs=check.refs.map(find);
     // A native copy's comparison may accompany its matching read, never replace it.
     const unsupported=refs.some(r=>!r || (r.kind==='write' &&
-      !((r.compared||r.publishWitness) && refs.some(a=>a?.kind==='artifact' && a.write===r.seq))));
+      !refs.some(a=>a?.kind==='artifact'&&a.write===r.seq&&
+        (r.compared||r.publishWitness||r.producerVersion&&a.tool==='read'&&a.callSeq>r.seq&&sameVersion(a.observedVersion,r.producerVersion)))));
     if(!subjectVerdict(s,refs,checked,evidence,plan.opaqueFileEvent))return {ok:false,step:i+1,
       message:'第 '+(i+1)+' 项需要绑定文件的实际证据；独立回读必须是同一产出步骤最后写入版本之后的独立 read，不接受写入回执或别的文件。可使用宿主给出的 candidateChecks 编号组合，逐项按实际内容给 finding。',
       candidateChecks:subjectCandidates(plan)};

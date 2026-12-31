@@ -170,8 +170,12 @@ test('one real review opens one durable native alternative, replay and rebuild c
     for(const expected of [original,alternative]){
       const exact=JSON.parse(await h.routes.progress(ownerId,expected.taskId));
       assert.equal(exact.ok,true);assert.deepEqual(exact.tasks,[expected]);
-      assert.deepEqual(JSON.parse(await h.routes.progress('chat-foreign-fixture',expected.taskId)),
-        {ok:false,kind:'task_not_found'});
+      const foreign=JSON.parse(await h.routes.progress('chat-foreign-fixture',expected.taskId));
+      assert.equal(foreign.kind,'task_not_found');
+      assert.deepEqual(foreign.tasks,[]);assert.deepEqual(foreign.admissions,[]);
+      assert.doesNotMatch(JSON.stringify(foreign),new RegExp(expected.taskId));
+      // Status never reserves or replays a foreign native task.
+      assert.equal(h.reserves.length,1);
     }
   };
   await checkProgress('pending');
