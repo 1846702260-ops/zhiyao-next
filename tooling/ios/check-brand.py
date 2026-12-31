@@ -212,11 +212,16 @@ def main():
     check("展示版本 = 2.1.0-EC0.20", "defaultValue: '2.1.0-EC0.20'" in app_info)
     check("原生数字版本仍为 2.1.0+28（不带展示后缀）", "defaultValue: '2.1.0+28'" in app_info)
     check("pubspec 版本与 AppInfo 一致（2.1.0+28）", "version: 2.1.0+28" in read(ROOT / "app" / "pubspec.yaml"))
-    # 官方渠道页必须说清「这是二创构建，不是官方渠道发的」，否则等于冒充官方
-    channels = read(ROOT / "app" / "lib" / "ui" / "onboarding" / "official_channels_page.dart")
-    check("官方渠道页有本仓二创说明", "shellOfficialForkNote" in channels,
-          "缺 shellOfficialForkNote：二创身份未声明")
-    check("官方渠道页指向原作官方坐标", "AppInfo.officialRepoUrl" in channels and "AppInfo.officialWebsiteUrl" in channels)
+    # The non-official fork notice belongs in Settings/About, not a mandatory
+    # startup screen. Check the actual rendering, attribution and license path.
+    about = read(ROOT / "app/lib/ui/settings/about_page.dart")
+    notice = json.loads(read(ROOT / "app/lib/l10n/app_zh.arb")).get("hubAboutForkBody", "")
+    check("设置/关于保留非官方二创身份说明",
+          "l10n.hubAboutForkBody" in about and all(x in notice for x in ("DSH Go", "非原作者或 DeepSeek 官方版本", "AGPL-3.0")))
+    check("关于页保留上游源码、二创仓和许可证入口",
+          all(x in about for x in ("AppInfo.upstreamProjectUrl", "AppInfo.forkProjectUrl", "showLicensePage(")))
+    check("冷启动未重新挂接废弃的强制渠道页",
+          all("OfficialChannelsPage(" not in read(p) for p in (ROOT / "app/lib").rglob("*.dart")))
     check("启动动画字标与正式名解耦",
           "launchWordmark = 'DSH Go'" in app_info, "启动动画若跟随正式名会溢出/破版")
 
