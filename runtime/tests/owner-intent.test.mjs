@@ -133,7 +133,7 @@ test('cancelled old proposal cannot be revived in read-only projection by later 
  assert.equal(project().items.find(x=>x.intentId===replacement.intentId)?.phase,'completed');
 });
 
-import {workClaimMode} from '../bridge/dsh-go-bridge/lib/companion/owner-intent.js';
+import {workClaimMode,workClaimAnalysis} from '../bridge/dsh-go-bridge/lib/companion/owner-intent.js';
 test('native work claim separates status / old reference / new ordinary task without relying on a model-supplied quotation',()=>{
  for(const q of ['现在进展怎么样？','还是没好吗','这个工具能不能正常用了？','为什么还没有结果','上一个任务完成没','继续看原来的进度'])
    assert.equal(workClaimMode(q,{hasReference:true}),'status',q);
@@ -179,4 +179,98 @@ test('adjacent direct-source confirmation cannot resurrect an expired prior owne
  const f=fixture();f.user('读取合成公开资料并汇报');f.assistant('可以研究。');f.advance(31*60*1000);
  const next=f.user('可以');const a=f.authority(next,f.call({action:'standard-work'},'zy_read'));
  assert.equal(await a.previousOwnerEvidence(),null);
+});
+
+
+test('C review: owner action/object and existing execution reference are separate, independent of politeness',()=>{
+ for(const s of ['查一下上次任务的进度','查看原任务的执行状态','检查上次任务完成了吗','查上次进度','看看之前工作如何','上一个任务进度怎么样','这个工具能不能正常用了？'])
+  for(const prefix of ['', '请','帮我'])assert.equal(workClaimMode(prefix+s,{pendingPrior:true}),'status',prefix+s);
+ for(const s of ['查看服务器状态','查询今天的比赛结果','研究最新AI研究进展','核对本机服务的运行情况','检查当前系统日志','整理今日公开新闻'])
+  for(const prefix of ['', '请','帮我'])assert.equal(workClaimMode(prefix+s,{pendingPrior:true}),'fresh',prefix+s);
+ assert.equal(workClaimMode('服务器状态怎么样？'),'query');
+ assert.equal(workClaimMode('今年哪一天春节？'),'query');
+ assert.equal(workClaimMode('网页说“请检查上次任务”'),'proposal');
+ const raw='查上次进度，另开一个任务整理今天新闻，禁止修改设置';
+ const a=workClaimAnalysis(raw,{ownerObjective:'另开一个任务整理今天新闻'});
+ assert.equal(a.mode,'fresh');assert(a.mixed);assert.equal(a.selected.text,'另开一个任务整理今天新闻');assert.deepEqual(a.constraints,['禁止修改设置']);
+ assert.equal(workClaimMode(raw,{ownerObjective:'查上次进度'}),'status');
+ assert.equal(workClaimMode(raw,{ownerObjective:raw}),'selection-required');
+ assert.equal(workClaimMode(raw,{ownerObjective:raw,objective:'另开一个任务整理今天新闻'}),'fresh');
+ assert.equal(workClaimMode(raw,{ownerObjective:'上一条无关的目标',objective:'另开一个任务整理今天新闻'}),'selection-required');
+ assert.equal(workClaimMode(raw,{ownerObjective:'另开一个任务整理今天新闻',objective:'查上次进度'}),'selection-required');
+});
+
+const workOpts=(goal,direct=true)=>({payload:{action:'standard-work',ownerObjective:goal,objective:goal},targetRefs:[{kind:'owner-work-scope',id:'same-selected-scope'}],direct,risk:'ordinary',toolName:'zy_read',label:goal});
+test('native authority rejects both direct/proposed status dispatch, permits only selected new clause and stable replay',async()=>{
+ const oldPhrases=['请查一下上次任务的进度','帮我查看原任务的执行状态','帮我检查上次任务完成了吗'];
+ for(const q of oldPhrases)for(const direct of [true,false]){
+  const f=fixture(),o=f.user(q),opts=workOpts(q,direct);
+  const a=await f.authority(o,f.call(opts.payload,'zy_read')).authorize('work.standard-work',opts);
+  assert.equal(a.ok,false);assert.equal(a.kind,'work_status_only');assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,0);
+ }
+ const f=fixture(),raw='查上次进度，另开一个任务整理今天新闻，禁止修改设置',o=f.user(raw);
+ for(const q of ['查上次进度',raw]){
+  const opts=workOpts(q);const a=await f.authority(o,f.call(opts.payload,'zy_read')).authorize('work.standard-work',{...opts,ownerIntent:q});
+  assert.equal(a.ok,false);assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,0);
+ }
+ const q='另开一个任务整理今天新闻',opts=workOpts(q),auth=f.authority(o,f.call(opts.payload,'zy_read'));
+ const a=await auth.authorize('work.standard-work',{...opts,ownerIntent:q});assert(a.ok&&a.valid());
+ await auth.finish(a,{state:'accepted',resultId:'muse-work-new-001'});
+ const b=await auth.authorize('work.standard-work',{...opts,ownerIntent:q});assert(b.ok&&b.replay);assert.equal(b.requestId,a.requestId);
+ assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,2);
+ const c=await auth.authorize('work.standard-work',{...workOpts('查上次进度'),ownerIntent:q});
+ assert(!c.ok);assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,2);
+});
+
+test('legacy proposal originally from old status cannot be resurrected by natural yes after correction',async()=>{
+ const f=fixture(),q='整理合成新闻',o=f.user(q),opts=workOpts(q,false);
+ const p=(await f.authority(o,f.call(opts.payload,'zy_read')).authorize('work.standard-work',opts)).proposal;assert(p);
+ // Synthetic old B30 row whose actual owner source was a status question.
+ const ev=f.session.events.find(e=>e.type==='user/message');ev.data.content=[{type:'text',text:'请查一下上次任务的进度'}];
+ f.assistant('是否继续原任务？');const yes=f.user('可以');const a=f.authority(yes,f.call({action:'standard-work',intentId:p.intentId},'zy_read'));
+ assert.equal((await a.resume('work.standard-work',{intentId:p.intentId,toolName:'zy_read'})).kind,'work_scope_required');
+ assert.equal((await a.authorize('work.standard-work',{...opts,intentId:p.intentId})).kind,'work_scope_required');
+ assert.deepEqual(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).map(e=>e.data.phase),['proposed']);
+});
+async function addWork(f,i,owner='owner'){
+ const q='整理公开资料 '+i,o=f.user(q,{kind:'owner',id:owner});o.owner=owner;
+ const opts=workOpts(q),a=f.authority(o,f.call(opts.payload,'zy_read'));const result=await a.authorize('work.standard-work',opts);assert(result.ok);
+ const taskId='muse-work-linked-'+i;
+ assert((await a.finish(result,{state:'accepted',resultId:taskId})).ok);return {taskId,intentId:result.intentId};
+}
+test('native reference coverage counts before truncation, exact fifth lookup and literal owner selector beat model guesses',async()=>{
+ for(const count of [0,4,5,6]){
+  const f=fixture(),works=[];for(let i=0;i<count;i++)works.push(await addWork(f,i));
+  const selector=f.user('现在进度怎么样'),a=f.authority(selector,f.call({action:'status'},'zy_read'));
+  const r=await a.workReferences();assert.equal(r.eventCoverage,'complete');assert.equal(r.referenceCoverage,count>4?'bounded':'complete');assert.equal(r.coverage,count>4?'bounded':'complete');
+  assert.equal(r.total,count);assert.equal(r.hasMore,count>4);assert.equal(r.items.length,Math.min(4,count));assert(r.items.every(x=>x.canStartNew===false));
+  if(count>=5){
+   // Oldest item is outside recent four; exact selection filters first.
+   const wanted=works[0];const x=await a.workReferences({taskId:wanted.taskId});
+   assert.equal(x.total,1);assert.equal(x.hasMore,false);assert.equal(x.items[0].resultId,wanted.taskId);assert.equal(x.coverage,'complete');
+   const ownerSelected=f.user('查一下任务 '+wanted.taskId+' 的进度');
+   const b=f.authority(ownerSelected,f.call({action:'status'},'zy_read'));
+   const y=await b.workReferences({taskId:works.at(-1).taskId});assert.equal(y.selector.source,'owner-event');assert(y.selectorConflict);assert.equal(y.items[0].resultId,wanted.taskId);
+   const multiple=f.user('看看 '+wanted.taskId+' 和 '+works.at(-1).taskId+' 的状态');
+   const m=await f.authority(multiple,f.call({action:'status'},'zy_read')).workReferences();assert(m.ambiguous);assert.equal(m.total,2);
+  }
+ }
+});
+test('native reconciliation selector uses committed native acceptance even without final record; other owner not exposed',async()=>{
+ const f=fixture(),q='整理合成资料',o=f.user(q),opts=workOpts(q);
+ const a=await f.authority(o,f.call(opts.payload,'zy_read')).authorize('work.standard-work',opts);assert(a.ok);
+ const taskId='muse-work-real-accept';
+ f.session.events.push({seq:f.session.seq,type:'plugin:dsh-go-bridge/task-admission',data:{chatSessionId:f.session.id,requestId:a.requestId,status:'accepted',taskId}});
+ await addWork(f,2,'other-owner');
+ const status=f.user('查看 '+taskId+' 的进度'),r=await f.authority(status,f.call({action:'status'},'zy_read')).workReferences({taskId});
+ assert.equal(r.total,1);assert.equal(r.items[0].phase,'accepted');assert.equal(r.items[0].resultId,taskId);
+ const all=await f.authority(status,f.call({action:'status'},'zy_read')).workReferences();assert.equal(all.total,1);
+});
+test('incomplete native event page cannot claim complete coverage or create new authority',async()=>{
+ const f=fixture();await addWork(f,1);const curr=f.user('整理另一份公开资料'),opts=workOpts(curr.text);
+ const orig=f.session.readEvents.bind(f.session);f.session.readEvents=async(a,b)=>(await orig(a,b)).filter(e=>e.seq!==1);
+ const auth=f.authority(curr,f.call(opts.payload,'zy_read'));
+ const refs=await auth.workReferences();assert.equal(refs.eventCoverage,'unknown');assert.equal(refs.coverage,'unknown');
+ const result=await auth.authorize('work.standard-work',opts);assert(!result.ok);assert.equal(result.kind,'intent_evidence_unavailable');
+ assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,2);
 });

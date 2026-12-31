@@ -3,7 +3,7 @@
 // Uses the existing native event log, not a second task/permission store.
 import {createHash} from 'node:crypto';
 import {OWNER_INTENT_EVENT,appendNativeOwnerIntentRecord} from './control-review.js';
-import {isRevocationText} from './control-scope.js';
+import {isRevocationText,links} from './control-scope.js';
 
 export {OWNER_INTENT_EVENT};
 const MAX_EVENTS=4096, MAX_JSON=3*1024*1024, TTL=30*60*1000;
@@ -155,7 +155,10 @@ async function recentEvents(session){
  const end=session.seq,start=Math.max(0,end-MAX_EVENTS);
  const events=await session.readEvents(start,end);
  if(!Array.isArray(events))throw Error('native events unavailable');
- return events.filter(e=>Number.isSafeInteger(e?.seq)&&e.seq>=start&&e.seq<end).sort((a,b)=>a.seq-b.seq);
+ const result=events.filter(e=>Number.isSafeInteger(e?.seq)&&e.seq>=start&&e.seq<end).sort((a,b)=>a.seq-b.seq);
+ const intact=result.length===end-start&&result.every((e,i)=>e.seq===start+i)&&session.seq===end;
+ Object.defineProperty(result,'eventCoverage',{value:!intact?'unknown':start===0?'complete':'bounded'});
+ return result;
 }
 function fromEvents(events,origin,sessionId){
  const records=new Map(),ownerEvents=[];
@@ -246,54 +249,129 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
  });
  return {ok:true,v:1,sessionId,coverage,throughSeq:events.length?Math.max(...events.map(e=>e.seq).filter(Number.isSafeInteger)):-1,items:items.slice(0,24),pendingCount:items.filter(r=>r.phase==='proposed').length,pendingCountComplete:coverage==='complete'};
 }
-/** Side-effect safety classification, NOT a password or model intent
- * classifier. The model may always propose a concrete new task; only a
- * fresh owner instruction with an independent objective can bypass natural
- * confirmation. A question about a prior execution never becomes a tool
- * instruction merely because a model copies its wording into a new brief. */
-export function workClaimMode(value,{ownerObjective,hasReference=false,pendingPrior=false}={}){
- const t=normalized(value);
- if(!t||isRevocationText(t))return 'revoked';
- if(naturalOwnerConfirmation(t))return 'confirmation';
- const citation=typeof ownerObjective==='string'?normalized(ownerObjective):null;
- const foreignCitation=!!citation&&!t.includes(citation);
- // Positive evidence must be an independent requested action/object, not
- // a verb substring buried in a name/description (e.g. 浏览器视图). This
- // conservative fallback is NOT required wording: an unclear concrete
- // model proposal may be naturally confirmed; an original status question
- // must never create another Work by simply becoming its citation.
- const clauses=t.split(/[。；;！？!?\n，,]+/u).map(x=>x.trim()).filter(Boolean);
- const observation=/(?:进展|进度|状态|结果|怎么样|如何了|做得怎样|还在|完成(?:了)?[吗没么]|好(?:了)?[吗没么]|成功(?:了)?[吗没么]|有没(?:有)?(?:完成|结果|进展|进度)|为什(?:么|麽)(?:还|没有|没|不)|怎么(?:还|没有|没|不|样)|哪(?:一)?步|是否(?:已经|完成|在做|成功)|什么时候|多久|卡(?:住|了)|status|progress|how far|done yet|is .* finished)/iu;
- const action=/^(?:(?:我想(?:请|让)?你|我需要你|请(?:你)?|帮我|替我|给我|能否|能不能|可以|麻烦(?:你)?|先|再|立即|现在就|现在|去|另外|另开|重新|要你|让你|你|做个|做一份|做一个|只读|公开|实际|独立|后台|(?:在|从|到|用|使用|通过|基于|针对)[^，。；！？\n]{1,38}?(?=(?:查询|搜索|验证|测试|检查|整理|调研|研究|分析|创建|写|读取|查看|打开|访问|操作|执行|生成|修复|复制)))\s*){0,4}(?:查询|搜索|查阅|查找|查一下|查查|验证|测验|实测|测试|检查|审核|审查|核对|校验|整理|调研|研究|分析|比较|对比|制作|生成|创建|新建|撰写|写|读取|阅读|查看|看一下|打开|访问|浏览(?!器)|点击|保存|下载|统计|计算|安排|交办|启动|执行|完成|修复|修改|操作|部署|安装|复制|列出|汇总|处理|search|research|test|check|create|read|open|run|write|compare|summarize|fix)\s*(.+)/iu;
- const independent=clauses.some(c=>{
-   if(/^(?:不要|别|禁止|不许|不准|无需|不必|不想|never|don't|do not)/iu.test(c))return false;
-   if(observation.test(c)&&!/(?:请|帮我|替我|麻烦|去查|去测|去做|重新|另[外开]|再次|现在就)/iu.test(c))return false;
-   const m=action.exec(c);if(!m){
-     // Explicitly requesting a deliverable need not contain an imperative.
-     return /^(?:我(?:想要|需要)|请给我|给我|能给我)(?!知道|看看|说说|看看进度)\s*\S{4,}$/u.test(c)&&!observation.test(c);
-   }
-   const target=m[1].trim();
-   if(!target||/^(?:了|了吗|了么|了吗?没有|没|吗|么|吧|一下|这(?:个|些)?|那(?:个|些)?|它|上面|之前|刚才|继续|下去|完了|好的|它们|原任务|原工作|它就行)(?:[，,。！？?! ]*)$/u.test(target))return false;
-   if(/^(?:这个|那个|它|刚才|上面|之前|原(?:任务|工作))(?:(?:的)?(?:状态|进展|进度|结果|情况|完成情况))?$/u.test(target))return false;
-   return true;
- });
- if(independent)return 'fresh';
- if(foreignCitation)return 'reference';
- // A continuation/observation or a first-person account of what the owner
- // already did is not a fresh delegated action, irrespective of how the
- // model rephrases it. Pending prior work is actual native evidence, not
- // the prompt's arbitrary historical snippets.
- const dependent=/^(?:(?:那|现在|然后|目前|接着|刚才|上面|之前|原来|这个|那个|那项|它|还是|继续|再来)(?:呢|么|吗|吧|啊|一下|如何|怎么样)?[，,。？！?!\s]*)$/u.test(t)||
-   /(?:还|仍然|依旧|又)(?:是|没|不|不能|能否|能不|在)/u.test(t);
- if(observation.test(t)||dependent||hasReference)return 'status';
- const question=/[?？]$/.test(t)||/^(?:如何|什么|哪些|哪里|怎样|请问|能否|能不能|可不可以|有没有|how|what|where|when|can you)\s*.+/iu.test(t);
- // A self-contained question may be answered/researched even if some old
- // unrelated Work remains open. A mere conversational correction to an
- // unresolved original task cannot create another proposal or authority.
- if(question)return 'query';
- if(pendingPrior&&t.length<=100||/^(?:我|主人|我们).{0,24}(?:已经|已|过了|了)[^?？]*$/u.test(t))return 'status';
- return 'proposal';
+/** Native admission scope analysis. This is a conservative structural
+ * backstop, not an NL intent oracle: the model interprets the request, while
+ * the host distinguishes an actual action/object from a reference to an
+ * existing execution and binds an exact owner clause to every side effect.
+ * Politeness and status nouns do not grant or revoke authority. */
+const priorNoun=/(?:任务|工作|派活|派单|后台工作|委派|work|job|task)/iu;
+const priorMarker=/(?:上(?:一?个|次|回)|前(?:一?个|次)|先前|此前|之前|刚才|刚刚|原(?:来|本|先)?|那(?:个|项|份)?|这(?:个|项|份)?|该|已有|现有|当前|previous|prior|last|existing|that|this)/iu;
+const observation=/(?:进展|进度|状态|结果|完成情况|运行情况|怎么样|如何了|做得怎样|还在|完成(?:了)?[吗没么]|好(?:了)?[吗没么]|成功(?:了)?[吗没么]|有没(?:有)?(?:完成|结果|进展|进度)|为什(?:么|麽)(?:还|没有|没|不)|怎么(?:还|没有|没|不|样)|哪(?:一)?步|是否(?:已经|完成|在做|成功)|什么时候|多久|卡(?:住|了)|status|progress|how far|done yet|is .* finished)/iu;
+const readVerb=/^(?:查询|搜索|查阅|查找|查一下|查查|查|检查|核对|查看|看一下|看看|看|读取|阅读|列出|核验|check|search|read|show|look(?: up)?|find)\s*/iu;
+const action=/^(?:(?:我想(?:请|让)?你|我需要你|请(?:你)?|帮我|替我|给我|能否|能不能|可以|麻烦(?:你)?|先|再|立即|现在就|现在|去|另外|(?:另(?:开|起|建|安排)|再(?:开|起|建|安排)|新开)(?:一个|一项|个)?(?:独立|新的?)?(?:任务|工作|Work)(?:给我|来|去|用于)?|另开|重新|要你|让你|你|做个|做一份|做一个|只读|公开|实际|独立|后台|(?:在|从|到|用|使用|通过|基于|针对)[^，。；！？\n]{1,38}?(?=(?:查询|搜索|验证|测试|检查|整理|调研|研究|分析|创建|写|读取|查看|打开|访问|操作|执行|生成|修复|复制)))\s*){0,4}(查询|搜索|查阅|查找|查一下|查查|查|验证|测验|实测|测试|检查|审核|审查|核对|校验|核验|整理|调研|研究|分析|比较|对比|制作|生成|创建|新建|撰写|写|读取|阅读|查看|看一下|看看|打开|访问|浏览(?!器)|点击|保存|下载|统计|计算|安排|交办|启动|执行|完成|修复|修改|操作|部署|安装|复制|列出|汇总|处理|search|research|test|check|create|read|open|run|write|compare|summarize|fix)\s*(.+)/iu;
+const negative=/^(?:不要|别|禁止|不许|不准|无需|不必|不想|不得|不可|勿|never\b|don't\b|do not\b)/iu;
+const dependent=/^(?:(?:那|现在|然后|目前|接着|刚才|上面|之前|原来|这个|那个|那项|它|还是|继续|再来)(?:呢|么|吗|吧|啊|一下|如何|怎么样)?[，,。？！?!\s]*)$/u;
+const ongoing=/(?:还|仍然|依旧|又)(?:是|没|不|不能|能否|能不|在)/u;
+const bareObject=/^(?:了|了吗|了么|了吗?没有|没|吗|么|吧|一下|这(?:个|些)?|那(?:个|些)?|它|上面|之前|刚才|继续|下去|完了|好的|它们|原任务|原工作|它就行|现在|目前|当前)(?:\s*)$/iu;
+const question=/[?？]$|^(?:如何|什么|哪些|哪里|怎样|请问|能否|能不能|可不可以|有没有|how|what|where|when|can you)\s*.+/iu;
+const genericSubject=/^(?:(?:目前|当前|现在|原来|之前|刚才|上一回|上次|那|这|你|它|还|已经|这个|那个|该|任务|工作|work|job|task|的|一下|请|帮我|替我|麻烦)\s*)*$/iu;
+const nativeTaskToken=/(?:\bmuse-[a-z0-9_-]{8,128}\b|\b(?:work|task)[-_][a-z0-9_-]{6,128}\b|\btaskId\s*[:=：]\s*[a-z0-9_-]{8,128}\b)/iu;
+function priorSubject(t){
+ // Referent construction: a deictic/temporal qualifier attached to the
+ // execution noun, or used as the object of an observation. A domain noun
+ // such as “比赛结果” or “服务器状态” is not an execution reference.
+ const n=normalized(t);
+ if(nativeTaskToken.test(n))return true;
+ for(const m of n.matchAll(new RegExp(priorNoun.source,'giu'))){
+  const left=n.slice(Math.max(0,m.index-18),m.index),right=n.slice(m.index+m[0].length,m.index+m[0].length+14);
+  if(new RegExp('(?:'+priorMarker.source+')(?:的|那个|一项|一个|项|份|\\s){0,4}$','iu').test(left)||
+     /^\s*#?\d{1,4}(?:\s|的|进度|状态|结果|完成|$)/u.test(right))return true;
+ }
+ const obs=observation.exec(n);
+ if(obs){
+  const subject=n.slice(0,obs.index).trim();
+  if(genericSubject.test(subject))return true;
+  if(new RegExp('^(?:'+priorMarker.source+')(?:的|那项|那份|那次|\\s)*$','iu').test(subject))return true;
+ }
+ return false;
 }
+function workClauses(value){
+ // Split only actual top-level owner clauses; URLs and quoted/reported
+ // strings cannot contribute separators or a fabricated action frame.
+ const raw=String(value??''),spans=[];
+ for(const m of raw.matchAll(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|```[\s\S]*?```/gu))spans.push([m.index,m.index+m[0].length]);
+ for(const u of links(raw)){let at=0;while((at=raw.indexOf(u,at))>=0){spans.push([at,at+u.length]);at+=u.length;}}
+ const covered=i=>spans.some(([a,b])=>i>=a&&i<b);
+ const out=[];let start=0;
+ const add=(end,delimiter="")=>{
+  const before=raw.slice(start,end),clause=before.trim();
+  if(!clause)return;
+  const base=start+before.indexOf(clause);
+  // Retain URL/quoted text as the actual object but never interpret
+  // instructions inside quotes as if they were the owner's imperative.
+  const masked=clause.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|```[\s\S]*?```/gu,m=>' '.repeat(m.length));
+  out.push({text:clause,normalized:normalized(clause),masked:normalized(masked),start:base,end:base+clause.length,question:/[?？]/u.test(delimiter)});
+ };
+ for(const m of raw.matchAll(/[。；;！？!?\n，,]+/gu)){
+  if(covered(m.index))continue;add(m.index,m[0]);start=m.index+m[0].length;
+ }
+ add(raw.length);return out;
+}
+function clauseMode(c){
+ const t=c.masked;if(!t)return 'context';
+ if(negative.test(t))return 'constraint';
+ // A reported instruction or question about something another agent did
+ // is information; no fresh authorization is inferred from its prose.
+ if(/^(?:他说|她说|它说|知遥说|模型说|助手说|别人说|网页(?:写着|说|要求)|文件(?:写着|说|要求)|假设|例如|比如|if\b|quoted\b)/iu.test(t))return 'context';
+ const m=action.exec(t);
+ if(m){
+  const target=m[2].trim();
+  if(priorSubject(target)||priorSubject(t)&&readVerb.test(m[1]))return 'status';
+  if(bareObject.test(target)||genericSubject.test(target))return observation.test(t)||dependent.test(target)?'status':'context';
+  // Observation predicates attached to a standalone object are allowed
+  // fresh reads/queries. Observing an existing execution is instead status.
+  return 'fresh';
+ }
+ const unprefixed=t.replace(/^(?:(?:请(?:你)?|帮我|替我|麻烦(?:你)?)\s*){0,3}/u,'');
+ if(priorSubject(t)||dependent.test(unprefixed)||ongoing.test(t)||/^(?:这(?:个|项|份)|那(?:个|项|份)|该|它|上面|刚才|之前)(?:.*?)(?:能不能|能否|怎么办|如何|怎么样|了吗|吗|么|可不可以)/u.test(unprefixed))return 'status';
+ const obs=observation.exec(t);
+ if(obs){
+  const subject=t.slice(0,obs.index).trim();
+  if(genericSubject.test(subject))return 'status';
+  if(c.question||question.test(c.text))return 'query';
+  // "进度怎么样" is a reference; "比赛结果如何" has a new subject
+  // but may require the model to formulate a proposal if no question/action.
+  return /(?:怎么样|如何|多少|何时|多久|了吗|没|吗|么|what|how|when)/iu.test(t)?'query':'context';
+ }
+ if(/^(?:我(?:想要|需要)|请给我|给我|能给我)(?!知道|看看|说说|看看进度)\s*\S{4,}$/u.test(t))return 'fresh';
+ return c.question||question.test(c.text)?'query':'context';
+}
+export function workClaimAnalysis(value,{ownerObjective,objective,hasReference=false,pendingPrior=false}={}){
+ const t=normalized(value);
+ if(!t||isRevocationText(t))return {mode:'revoked',clauses:[],newClauses:[]};
+ if(naturalOwnerConfirmation(t))return {mode:'confirmation',clauses:[],newClauses:[]};
+ const clauses=workClauses(value).map(c=>({...c,kind:clauseMode(c)}));
+ const newClauses=clauses.filter(c=>['fresh','query'].includes(c.kind));
+ const statusClauses=clauses.filter(c=>c.kind==='status');
+ const citation=typeof ownerObjective==='string'?normalized(ownerObjective):null;
+ const objectiveText=typeof objective==='string'?normalized(objective):null;
+ const foreignCitation=!!citation&&!t.includes(citation);
+ // When status and fresh objectives coexist, a tool call must identify a
+ // unique actual clause. A whole mixed message cannot be a new task's
+ // source. A locator supplied by the model is checked, not trusted.
+ const mixed=!!newClauses.length&&!!statusClauses.length;
+ if(mixed){
+  const find=s=>s?clauses.filter(c=>c.normalized.includes(s)):[];
+  const matches=find(citation);
+  if(matches.length===1&&matches[0].kind==='status')return {mode:'status',mixed,clauses,newClauses,selected:matches[0]};
+  const exact=matches.length===1&&newClauses.includes(matches[0])?matches[0]:null;
+  const obj=find(objectiveText);
+  const fromObjective=obj.length===1&&newClauses.includes(obj[0])?obj[0]:null;
+  // An explicitly contradictory or foreign citation is not replaced with
+  // a possibly unrelated model objective.
+  const selected=exact??(!foreignCitation&&(!citation||citation===t)?fromObjective:null);
+  if(!selected)return {mode:'selection-required',mixed,clauses,newClauses};
+  if(obj.length===1&&obj[0]!==selected&&['fresh','query','status'].includes(obj[0].kind))return {mode:'selection-required',mixed,clauses,newClauses};
+  return {mode:selected.kind,mixed,selected,clauses,newClauses,
+   constraints:clauses.filter(c=>c.kind==='constraint').map(c=>c.text)};
+ }
+ if(newClauses.length)return {mode:newClauses.some(c=>c.kind==='fresh')?'fresh':'query',clauses,newClauses};
+ if(foreignCitation)return {mode:'reference',clauses,newClauses};
+ if(statusClauses.length||hasReference||dependent.test(t)||ongoing.test(t)||observation.test(t))return {mode:'status',clauses,newClauses};
+ if(pendingPrior&&t.length<=100||/^(?:我|主人|我们).{0,24}(?:已经|已|过了|了)[^?？]*$/u.test(t))return {mode:'status',clauses,newClauses};
+ return {mode:'proposal',clauses,newClauses};
+}
+export function workClaimMode(value,context={}){return workClaimAnalysis(value,context).mode;}
 
 export function workRequestReferences(sessionId,intentId){
  if(typeof sessionId!=='string'||typeof intentId!=='string'||!/^[a-f0-9]{64}$/.test(intentId))return [];
@@ -317,22 +395,55 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
    * permission or automatic restart. Native accepted jobs continue their
    * previously frozen own scope, not a later Chat remark. */
   async workReferences({intentId,taskId}={}){
+   const unavailable=()=>({ok:false,coverage:'unknown',eventCoverage:'unknown',referenceCoverage:'unknown',total:0,hasMore:null,items:[]});
    try{
-    const d=await state();if(!d)return {ok:false,coverage:'unknown',items:[]};
-    const stamp=now(),rev=revision(),records=[...d.records.values()].filter(r=>r.ownerId===origin.owner&&r.action.startsWith('work.')&&
-      (intentId===undefined||r.intentId===intentId)&&(taskId===undefined||r.resultId===taskId));
-    const items=records.sort((a,b)=>b.seq-a.seq).filter(r=>{
+    const d=await state();if(!d)return unavailable();
+    const stamp=now(),rev=revision(),eventCoverage=d.events.eventCoverage??'unknown';
+    // Match actual same-owner records to their native source first; resolve
+    // a committed admission's task ID before applying an exact selector.
+    const records=[...d.records.values()].filter(r=>r.ownerId===origin.owner&&r.action.startsWith('work.'));
+    const verified=records.sort((a,b)=>b.seq-a.seq).flatMap(r=>{
       const source=d.ownerEvents.find(e=>e.data.id===r.ownerMessageId&&nativeOwnerId(e.data)===origin.owner);
-      return !!source&&digest(source.data.source.rpcId)===r.ownerEventRef;
-    }).slice(0,4).map(r=>{
+      if(!source||digest(source.data.source.rpcId)!==r.ownerEventRef)return [];
       const later=d.ownerEvents.some(e=>e.seq>r.seq&&nativeOwnerId(e.data)===origin.owner&&isRevocationText(text(e.data)));
       const referenceState=later?'revoked':r.ownerPolicyRevision!==rev?'policy-changed':stamp>r.expiresAtMs?'expired':'original-scope';
       const accepted=d.events.find(e=>e.seq>r.seq&&e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.chatSessionId===sessionId&&e.data.requestId===r.requestId&&e.data.status==='accepted'&&SAFE_ID.test(e.data.taskId??''));
-      return {intentId:r.intentId,requestId:r.requestId,action:r.action,phase:accepted?'accepted':r.phase,label:r.label,
-        ownerMessageId:r.ownerMessageId,resultId:r.resultId??accepted?.data.taskId??null,referenceState,canStartNew:false};
+      return [{intentId:r.intentId,requestId:r.requestId,action:r.action,phase:accepted?'accepted':r.phase,label:r.label,
+        ownerMessageId:r.ownerMessageId,resultId:r.resultId??accepted?.data.taskId??null,referenceState,canStartNew:false}];
     });
-    return {ok:true,coverage:d.events[0]?.seq===0?'complete':'bounded',items};
-   }catch{return {ok:false,coverage:'unknown',items:[]};}
+    // A literal native identifier in the current authenticated owner message
+    // is a stronger selector than a model guess. Multiple identifiers are a
+    // read ambiguity, never a grant. Never choose a task just by recency.
+    const tokens=new Set(normalized(origin.text).match(/[A-Za-z0-9_.:@-]+/gu)??[]);
+    const explicit=verified.filter(r=>tokens.has(r.intentId)||r.resultId&&tokens.has(r.resultId));
+    const choices=[...new Set(explicit.map(r=>r.resultId??r.intentId))];
+    let selector=null,ambiguous=false,selectorConflict=false;
+    if(choices.length>1){ambiguous=true;}
+    else if(explicit.length){
+      const r=explicit[0],byTask=r.resultId&&tokens.has(r.resultId);
+      selector={kind:byTask?'task':'intent',value:byTask?r.resultId:r.intentId,source:'owner-event'};
+      selectorConflict=(intentId!==undefined&&intentId!==r.intentId)||(taskId!==undefined&&taskId!==r.resultId);
+      if(byTask){taskId=r.resultId;intentId=undefined;}else{intentId=r.intentId;taskId=undefined;}
+    }else {
+      const raw=normalized(origin.text);
+      const literalTasks=[...new Set([...tokens].filter(x=>/^muse-[A-Za-z0-9_-]{8,123}$/.test(x)).concat(
+        [...raw.matchAll(/\btaskId\s*[:=：]\s*([A-Za-z0-9_-]{8,128})/giu)].map(x=>x[1])))];
+      const literalIntents=[...new Set([...raw.matchAll(/\bintentId\s*[:=：]\s*([a-f0-9]{64})/giu)].map(x=>x[1].toLowerCase()))];
+      if(literalTasks.length+literalIntents.length>1){ambiguous=true;}
+      else if(literalTasks.length===1){selectorConflict=taskId!==undefined&&taskId!==literalTasks[0]||intentId!==undefined;taskId=literalTasks[0];intentId=undefined;selector={kind:'task',value:taskId,source:'owner-event'};}
+      else if(literalIntents.length===1){selectorConflict=intentId!==undefined&&intentId!==literalIntents[0]||taskId!==undefined;intentId=literalIntents[0];taskId=undefined;selector={kind:'intent',value:intentId,source:'owner-event'};}
+      else if(taskId!==undefined)selector={kind:'task',value:taskId,source:'tool-selector'};
+      else if(intentId!==undefined)selector={kind:'intent',value:intentId,source:'tool-selector'};
+    }
+    const filtered=ambiguous?explicit:verified.filter(r=>(intentId===undefined||r.intentId===intentId)&&(taskId===undefined||r.resultId===taskId));
+    const total=filtered.length,items=filtered.slice(0,4),hasMore=total>items.length;
+    // Native events may have been bounded or incomplete independently of the
+    // returned four reference rows. "complete" means BOTH are complete.
+    const referenceCoverage=hasMore?'bounded':'complete';
+    const coverage=eventCoverage==='unknown'?'unknown':eventCoverage==='bounded'||hasMore?'bounded':'complete';
+    return {ok:true,coverage,eventCoverage,referenceCoverage,total,totalScope:'verified-in-event-window',hasMore,items,
+      ...(selector?{selector}:{}),...(ambiguous?{ambiguous:true}:{}),...(selectorConflict?{selectorConflict:true}:{})};
+   }catch{return unavailable();}
   },
   /** A read-only scope can continue the immediately adjacent authenticated
    * owner's goal, never an arbitrary history lookup or model-authored notice.
@@ -341,7 +452,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
    try{
     if(!live()||!naturalOwnerConfirmation(origin.text,'__generic-only__')||isRevocationText(origin.text))return null;
     const d=await state(),p=d?.previous;
-    if(!p||!Number.isFinite(p.time)||p.time>now()||now()-p.time>TTL||nativeOwnerId(p.data)!==origin.owner||isRevocationText(text(p.data))||
+    if(!d||d.events.eventCoverage==='unknown'||!p||!Number.isFinite(p.time)||p.time>now()||now()-p.time>TTL||nativeOwnerId(p.data)!==origin.owner||isRevocationText(text(p.data))||
       !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))return null;
     return {messageId:p.data.id,text:normalized(text(p.data)),scopeText:text(p.data),ownerEventRef:digest(p.data.source.rpcId),
       alreadyAdmitted:d.events.some(e=>e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.originChatMessageId===p.data.id)||[...d.records.values()].some(r=>r.ownerId===origin.owner&&r.action.startsWith('work.')&&r.phase!=='proposed'&&(r.ownerMessageId===p.data.id||r.proposalMessageId===p.data.id||r.scopeOwner?.messageId===p.data.id))};
@@ -353,13 +464,20 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
     try{
      if(!live())return fail('owner_turn_required','当前不是已确认的主人主对话。');
      const rev=revision();const d=await state();
-     if(!d||rev===null)return fail('intent_evidence_unavailable','原生主人记录未核实。');
+     if(!d||d.events.eventCoverage==='unknown'||rev===null)return fail('intent_evidence_unavailable','原生主人记录未核实。');
      if(ownerQuote(origin,ownerIntent)===null)return fail('owner_source_mismatch','请使用真实当前主人原话。');
      const known=intentId?d.records.get(intentId):null;
      const picked=known&&known.phase!=='proposed'&&known.ownerId===origin.owner&&known.action===action
        ?{ok:true,record:known}:selectedPending(d,origin,rev,now(),action,intentId);
      if(!picked.ok)return picked;
      const p=picked.record;
+     if(action.startsWith('work.')&&p.phase==='proposed'){
+      const source=d.ownerEvents.find(e=>e.data.id===p.proposalMessageId&&nativeOwnerId(e.data)===origin.owner);
+      const original=d.events.find(e=>e.seq===p.callSeq&&e.type==='tool/call'&&e.data?.callId===p.callId);
+      let originalArgs={};try{originalArgs=JSON.parse(original?.data?.arguments??'{}');}catch{}
+      const mode=source?workClaimMode(text(source.data),{ownerObjective:originalArgs.ownerObjective,objective:originalArgs.objective}):'reference';
+      if(['status','reference','revoked','selection-required','confirmation'].includes(mode))return fail('work_scope_required','原记录不能证明是可执行新任务；仅可核对旧状态。');
+     }
      if(p.toolName!==toolName)return fail('intent_tool_mismatch','拟议动作来自不同原生工具。');
      const original=d.events.find(e=>e.seq===p.callSeq&&e.type==='tool/call'&&e.data?.callId===p.callId&&e.data?.name===toolName);
      if(!original||typeof original.data.arguments!=='string'||digest(original.data.arguments)!==p.argumentsHash||original.data.arguments.length>MAX_JSON)return fail('intent_payload_unavailable','原拟议参数尚未核实，未执行。');
@@ -375,20 +493,29 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      if(!live())return fail('owner_turn_required','当前不是已确认的主人主对话。');
      const q=ownerQuote(origin,options.ownerIntent);
      if(q===null)return fail('owner_source_mismatch','必须引用当前真实主人消息。');
-     const rev=revision(),stamp=now(),d=await state();if(!d||rev===null)return fail('intent_evidence_unavailable','原生主人授权记录不可核实。');
+     const rev=revision(),stamp=now(),d=await state();if(!d||d.events.eventCoverage==='unknown'||rev===null)return fail('intent_evidence_unavailable','原生主人授权记录不可核实。');
      const exact=normalizeAction(action,options);
      if(deniedAction(origin.text,action)||(isRevocationText(origin.text)&&!pauseConfirmation(origin.text,action)&&!(shrinkAction(action)&&options.direct===true)))return fail('intent_revoked','主人已取消或明确禁止该具体操作，未继续。');
      let verifiedPrior=null;
      if(options.directFromPrior&&options.direct===true&&exact.risk!=='approval'&&naturalOwnerConfirmation(origin.text,'__generic-only__')){
        const p=d.previous,pr=options.directFromPrior;
-       if(!p||!Number.isFinite(p.time)||p.time>stamp||stamp-p.time>TTL||nativeOwnerId(p.data)!==origin.owner||p.data.id!==pr.messageId||
+       if(!d||d.events.eventCoverage==='unknown'||!p||!Number.isFinite(p.time)||p.time>stamp||stamp-p.time>TTL||nativeOwnerId(p.data)!==origin.owner||p.data.id!==pr.messageId||
          typeof pr.quote!=='string'||!normalized(text(p.data)).includes(normalized(pr.quote))||
          isRevocationText(text(p.data))||deniedAction(text(p.data),action)||
          !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))
          return fail('owner_source_mismatch','上一主人目标未能从相邻原生消息核实。');
        verifiedPrior={id:p.data.id,seq:p.seq,ref:digest(p.data.source.rpcId),text:normalized(text(p.data)),quote:normalized(pr.quote)};
      }
-     const scopeHash=hash({sessionId,owner:origin.owner,messageId:verifiedPrior?.id??origin.messageId,action,refs:action.startsWith('work.')?exact.targetRefs.filter(r=>r.kind==='owner-work-scope'):exact.targetRefs,clause:oneOwnerClause(verifiedPrior?.text??normalized(origin.text),verifiedPrior?.quote??q)});
+     const workScope=action.startsWith('work.')?workClaimAnalysis(verifiedPrior?.text??origin.text,
+       {ownerObjective:verifiedPrior?.quote??q,objective:options.payload?.objective}):null;
+     if(workScope&&['status','reference','revoked','selection-required'].includes(workScope.mode))
+      return fail(workScope.mode==='selection-required'?'work_scope_required':'work_status_only','真实主人事件未授权独立新任务；仅核对原状态或定位独立新目标。');
+     if(workScope?.mixed&&workScope.selected&&options.payload?.ownerObjective!==undefined&&
+       !workScope.selected.normalized.includes(normalized(options.payload.ownerObjective)))
+      return fail('work_scope_required','拟议执行范围包含旧任务或不匹配的新目标。');
+     const ownerClause=workScope?.mixed&&workScope.selected?workScope.selected.normalized:
+       oneOwnerClause(verifiedPrior?.text??normalized(origin.text),verifiedPrior?.quote??q);
+     const scopeHash=hash({sessionId,owner:origin.owner,messageId:verifiedPrior?.id??origin.messageId,action,refs:action.startsWith('work.')?exact.targetRefs.filter(r=>r.kind==='owner-work-scope'):exact.targetRefs,clause:ownerClause});
      const intentId=scopeHash,requestId=hash({intentId,action,sessionId});
      // Same native owner message and exact scope replays a durable action.
      const known=d.records.get(intentId);
@@ -404,6 +531,13 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
       const chosen=selectedPending(d,origin,rev,stamp,action,options.intentId);
       if(chosen.ok){
        const p=chosen.record;
+       if(action.startsWith('work.')){
+        const source=d.ownerEvents.find(e=>e.data.id===p.proposalMessageId&&nativeOwnerId(e.data)===origin.owner);
+        const call=d.events.find(e=>e.seq===p.callSeq&&e.type==='tool/call'&&e.data?.callId===p.callId);
+        let originalArgs={};try{originalArgs=JSON.parse(call?.data?.arguments??'{}');}catch{}
+        const mode=source?workClaimMode(text(source.data),{ownerObjective:originalArgs.ownerObjective,objective:originalArgs.objective}):'reference';
+        if(['status','reference','revoked','selection-required','confirmation'].includes(mode))return fail('work_scope_required','原记录不能证明是可执行新任务；仅可核对旧状态。');
+       }
        if(p.risk==='approval')return fail('native_approval_required','该动作仍必须经过现有原生审批。');
        if(p.actionHash!==exact.actionHash)return fail('intent_payload_changed','拟议参数或对象版本已有变化，须重新确认。');
        if(p.toolName!==options.toolName)return fail('intent_tool_mismatch','拟议动作属于不同原生工具。');
@@ -434,6 +568,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      }
      if(options.risk==='approval'&&!options.direct)return fail('native_approval_required','该动作必须由主人通过现有明确授权/原生审批。');
      const direct=options.direct===true;
+     if(direct&&workScope&&!['fresh','query','confirmation'].includes(workScope.mode))return fail('owner_confirmation_required','该任务尚需主人对具体范围自然确认，不直接执行。');
      // Denials of an unrelated scope (e.g., no Internet for local file Work)
      // are checked by each native resource adapter. Clear revocation and
      // non-confirmation above take precedence over pending authority.

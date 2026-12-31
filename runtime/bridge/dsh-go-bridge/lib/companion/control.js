@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { nativeToolOwnerAction,isNativePublicTool } from './owner-policy.js';
 import {parseScheduleDelivery,verifyScheduleDelivery} from './control-schedule.js';
 import {recoveryAuthorization,recoveryNote,deniesRecovery} from './control-recovery.js';
-import {createOwnerIntentAuthority,naturalOwnerConfirmation,workClaimMode,workRequestReferences} from './owner-intent.js';
+import {createOwnerIntentAuthority,naturalOwnerConfirmation,workClaimAnalysis,workClaimMode,workRequestReferences} from './owner-intent.js';
 import {inspectResearchReadiness} from './runtime-capabilities.js';
 import {goalApprovalRiskCategories,ownerEffectDisposition} from '../zy-life/goal-policy.js';
 
@@ -512,9 +512,9 @@ export function createControl(getRoutes, controlOptions = {}) {
         consumedReference: scoped && Boolean(resolved.consumed),
         expiredReference: scoped && Boolean(resolved.expired),
         revokedReference: scoped && Boolean(resolved.revoked || revokedNow),
-        markDispatched: () => {
+        markDispatched: (selectedTargets=targetUrls) => {
           hist.dispatchedAt = Date.now();
-          for (const url of targetUrls) hist.consumed[url] = Date.now();
+          for (const url of selectedTargets) if(targetUrls.includes(url))hist.consumed[url] = Date.now();
         },
       };
       // Fingerprints are only volatile local privacy evidence, not an
@@ -662,42 +662,48 @@ export function createControl(getRoutes, controlOptions = {}) {
       // Use the prior authenticated owner event + original request/task ID
       // even after a long gap/restart. The native authority never enlarges
       // an old goal or refreshes an expired permission from a status turn.
-      const claimContext={ownerObjective:args.ownerObjective,
+      const claimContext={ownerObjective:args.ownerObjective,objective:args.objective,
         hasReference:args.intentId!==undefined||args.taskId!==undefined||origin.consumedReference||origin.expiredReference};
-      let claimMode=authority?workClaimMode(claimedOrigin.text,claimContext):'fresh';
-      if(authority&&dispatchAction&&claimMode==='proposal'&&claimedOrigin.text.length<=100){
+      let claim=authority?workClaimAnalysis(claimedOrigin.text,claimContext):{mode:'fresh'};
+      if(authority&&dispatchAction&&claim.mode==='proposal'&&claimedOrigin.text.length<=100){
         const prior=await authority.workReferences();
-        claimMode=workClaimMode(claimedOrigin.text,{...claimContext,pendingPrior:prior.items.some(r=>['submitting','unknown'].includes(r.phase))});
+        claim=workClaimAnalysis(claimedOrigin.text,{...claimContext,pendingPrior:prior.items.some(r=>['submitting','unknown'].includes(r.phase))});
       }
+      let claimMode=claim.mode;
       const ownerWorkStatus=async()=>{
         const refs=await authority.workReferences({intentId:args.intentId,taskId:args.taskId});
-        const r=getRoutes();
+        const r=getRoutes(), selector=refs.selector;
+        const selectedIntent=selector?.kind==='intent'?selector.value:selector?undefined:args.intentId;
+        const selectedTask=selector?.kind==='task'?selector.value:selector?undefined:args.taskId;
         const references=await Promise.all(refs.items.map(async item=>{
           let actual=null;
           try{actual=parseDispatchResult(await r.progress(exec.agent.id,item.resultId??undefined,item.requestId));}catch{}
           return {...item,actual:actual??{ok:false,kind:'state_unavailable'}};
         }));
         let actual=null;
-        if(!references.length&&args.intentId&&!args.taskId){
-          for(const known of workRequestReferences(exec.agent.id,args.intentId)){
+        if(!refs.ambiguous&&!references.length&&selectedIntent&&!selectedTask){
+          for(const known of workRequestReferences(exec.agent.id,selectedIntent)){
             try{const task=parseDispatchResult(await r.progress(exec.agent.id,undefined,known.requestId));
               if(task&&(task.tasks?.length||task.admissions?.length||task.originalAdmission?.reservationState==='legacy-unverified'))
-                references.push({...known,intentId:args.intentId,referenceState:'origin-outside-readable-window',canStartNew:false,actual:task});
+                references.push({...known,intentId:selectedIntent,referenceState:'origin-outside-readable-window',canStartNew:false,actual:task});
             }catch{}
           }
         }
-        // A recent authorization reference list is not the owner's task
-        // history. An unqualified status query retains the existing bounded
-        // same-Chat native projection (including earlier accepted tasks);
-        // only explicit intent/task selectors narrow that read. This grants
-        // no ability to start, repeat, or extend a task.
-        if(!args.intentId&&!args.taskId){
+        // Authorizations and actual task projections are different bounded
+        // sets. No specific selector may fall back to unrelated tasks or
+        // confer new execution authority.
+        if(!refs.ambiguous&&!selectedIntent&&!selectedTask){
           try{actual=parseDispatchResult(await r.progress(exec.agent.id));}catch{}
-        }else if(args.taskId&&!references.length){
-          try{actual=parseDispatchResult(await r.progress(exec.agent.id,args.taskId));}catch{}
+        }else if(!refs.ambiguous&&selectedTask&&!references.length){
+          try{actual=parseDispatchResult(await r.progress(exec.agent.id,selectedTask));}catch{}
         }
-        return JSON.stringify({ok:true,kind:'work_status_only',admission:'not-requested',references,coverage:refs.coverage,
-          ...(actual?{actual,...(!args.intentId&&!args.taskId?{actualScope:'same-chat-recent-up-to-20'}:{})}:{}),message:references.length?'已按原始主人事件和原生请求核对；本轮没有新派活。原授权撤回、已过期或不能唯一绑定时，请只报告原状态，不继续新操作。':
+        const coverage={coverage:refs.coverage,eventCoverage:refs.eventCoverage,referenceCoverage:refs.referenceCoverage,
+          total:refs.total,totalScope:refs.totalScope,hasMore:refs.hasMore};
+        return JSON.stringify({ok:refs.ok!==false,kind:'work_status_only',admission:'not-requested',references,...coverage,
+          ...(selector?{selector}:{}),...(refs.selectorConflict?{selectorConflict:true}:{}),...(refs.ambiguous?{selectionRequired:true}:{}),
+          ...(actual?{actual,...(!selectedIntent&&!selectedTask?{actualScope:'same-chat-recent-up-to-20'}:{})}:{}),
+          message:refs.ambiguous?'主人原话指向多个真实任务，请说明要核对哪一项。本轮没有新派活。':
+            references.length?'已按原始主人事件和原生请求核对；本轮没有新派活。原授权撤回、已过期或不能唯一绑定时，请只报告原状态，不继续新操作。':
             '未核实到可续接的原主人工作授权；本轮没有新派活。现有原生任务可查看，若需要开始新任务请向主人自然确认具体工作范围。'});
       };
       if(authority&&args.action==='status')return ownerWorkStatus();
@@ -707,6 +713,47 @@ export function createControl(getRoutes, controlOptions = {}) {
           if(refs.items.some(r=>r.phase!=='proposed'))return ownerWorkStatus();
         }
         if(['status','reference','revoked'].includes(claimMode)||args.taskId!==undefined)return ownerWorkStatus();
+        if(claimMode==='selection-required')return JSON.stringify({ok:false,kind:'work_scope_required',admission:'not-requested',
+          newObjectives:claim.newClauses.map(c=>c.text.slice(0,800)),message:'本轮同时含原任务状态和独立新目标。先查原状态；若需派活，选择一个实际新目标，不把旧进度或整个混合句重新派发。'});
+      }
+      // A mixed utterance contains separate operations. Only the actual
+      // selected new owner clause and explicit sibling constraints belong
+      // to this worker. The original session/event remains the authority,
+      // and all privacy, budget, receipt and cancellation state is shared.
+      if(authority&&dispatchAction&&claim.mixed&&claim.selected&&['fresh','query'].includes(claimMode)){
+        const selected=claim.selected.text, siblings=claim.clauses.filter(c=>c.kind==='status'), constraints=claim.constraints??[];
+        const scopedText=[selected,...constraints].join('；');
+        const oldUrls=new Set(siblings.flatMap(c=>links(c.text)));
+        const oldIds=new Set(siblings.flatMap(c=>c.text.match(/\b(?:muse-[A-Za-z0-9_-]{8,128}|[a-f0-9]{64})\b/gu)??[]));
+        const urls=links(selected), allUrls=new Set(urls);
+        const foreignStatus=value=>{
+          if(typeof value!=='string'||!value.trim())return false;
+          const norm=value.normalize('NFKC').replace(/\s+/gu,' ').trim();
+          if(siblings.some(c=>norm.includes(c.normalized)))return true;
+          if(links(value).some(u=>oldUrls.has(u)&&!allUrls.has(u)))return true;
+          if([...oldIds].some(id=>value.includes(id)&&!selected.includes(id)))return true;
+          const interpretation=workClaimAnalysis(value);
+          return interpretation.mode==='status'||interpretation.mode==='reference'||interpretation.mixed===true;
+        };
+        if([args.objective,args.context,args.criteria,...(Array.isArray(args.steps)?args.steps.flatMap(s=>[s?.goal,s?.expect,s?.url]):[])].some(foreignStatus)||
+          oldUrls.has(args.url)&&!allUrls.has(args.url))
+          return JSON.stringify({ok:false,kind:'work_scope_required',admission:'not-requested',newObjectives:[selected],
+            message:'本次仅能执行选定的新目标；计划或说明包含原任务状态/目标，请从新目标重新组织本次执行内容。'});
+        const sharedOrigin=origin;
+        sharedOrigin.publicOperations??=new Map();sharedOrigin.privateWebEvidence??=new Set();sharedOrigin.dispatchAttempts??=new Map();
+        origin={...origin,text:selected,authText:scopedText,ownerCorpus:scopedText,continuationContextText:'',
+          targetUrls:urls,continuation:false,needsClarification:false,ambiguousTargets:[],consumedReference:false,expiredReference:false,
+          // Never revive revoked authority. An explicit mixed cancellation is
+          // stopped above by the current event's own revocation check.
+          intent:{...origin.intent,goal:selected.slice(0,800),ownerEventIds:[origin.nativeMessageId],
+            constraints:[...new Set([...extractConstraints(scopedText),...constraints])],
+            targetRefs:(origin.intent?.targetRefs??[]).filter(x=>x.kind==='url'&&allUrls.has(x.url)&&x.source==='current-owner-message')},
+          markDispatched:()=>sharedOrigin.markDispatched?.(urls)};
+        // Keep actual owner source and original task goal, not model prose,
+        // as the source of the new worker and idempotency key.
+        args={...args,ownerObjective:selected,objective:selected,context:'',criteria:'按本次独立目标返回可核验的实际成果与来源；未核验部分明确说明。',...(args.purpose!==undefined?{purpose:selected}:{})};
+        for(const k of ['searchCount','searchRateLimited','memoryUsed','direct','focus','sample','publicAttempt','privateWebRead'])
+          Object.defineProperty(origin,k,{get:()=>sharedOrigin[k],set:v=>{sharedOrigin[k]=v;},enumerable:true,configurable:true});
       }
       let priorIntent=null;
       if(authority&&(dispatchAction||['read','search','weather','memory-search'].includes(args.action))&&
@@ -1037,7 +1084,7 @@ export function createControl(getRoutes, controlOptions = {}) {
           const {requestId}=admission,{requestHash}=identity;
           // The checked objective is the single worker scope. The full owner
           // utterance remains authority/constraints, not a second task list.
-          const delegationText=groundingText(origin,args.objective);
+          const delegationText=claim.mixed&&claim.selected?String(origin.authText??origin.text):groundingText(origin,args.objective);
           const workerObjective=String(args.ownerObjective??args.objective??'').trim();
           // Already answered private/context questions are not necessary worker
           // context. Retain every owner constraint and all unresolved clauses.

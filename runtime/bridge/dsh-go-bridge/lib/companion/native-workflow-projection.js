@@ -175,8 +175,9 @@ export async function readNativeWorkflowTasks(ctx,parent,{limit=20,taskId,signal
   if(!projected||projected.sessionId!==parent||!Array.isArray(projected.runs))return empty();
   const runs=projected.runs.filter(r=>!owner||r.ownerId==='owner'||r.ownerId===owner);
   // Sort latest children, verify native header and exact live/end state.
-  const selected=runs.flatMap(r=>r.children.map(c=>({r,c}))).filter(({c})=>!taskId||nativeWorkflowTaskId(parent,c.childId)===taskId)
-   .sort((a,b)=>b.r.registeredSeq-a.r.registeredSeq||b.c.startSeq-a.c.startSeq).slice(0,taskId?1:limit);
+  const matching=runs.flatMap(r=>r.children.map(c=>({r,c}))).filter(({c})=>!taskId||nativeWorkflowTaskId(parent,c.childId)===taskId)
+   .sort((a,b)=>b.r.registeredSeq-a.r.registeredSeq||b.c.startSeq-a.c.startSeq);
+  const selected=matching.slice(0,taskId?1:limit);
   const statuses=new Map(runs.map(r=>[r.runId,jobStatus(ctx,parent,r)]));
   const rows=[];
   for(let i=0;i<selected.length;i+=4){
@@ -184,6 +185,7 @@ export async function readNativeWorkflowTasks(ctx,parent,{limit=20,taskId,signal
    rows.push(...batch.filter(Boolean));
   }
   return {rows,runs:runs.slice(-50).map(r=>({runId:r.runId,jobId:r.jobId,originChatMessageId:r.ownerMessageId,state:statuses.get(r.runId),nativeChildCount:r.children.length})),
-   coverage:projected.truncated||rows.length!==selected.length?'bounded':'complete'};
+   matchingCount:matching.length,selectedCount:selected.length,hasMore:matching.length>selected.length,
+   coverage:projected.truncated||matching.length>selected.length||rows.length!==selected.length?'bounded':'complete'};
  }catch{return empty();}
 }

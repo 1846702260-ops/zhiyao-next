@@ -2749,12 +2749,19 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return out;
   }
   async function progress(sessionId,taskId,requestId) {
-    const rows=(await index.list()).filter(r=>(r.research||r.standardWork)&&r.chat.sessionId===sessionId&&(taskId===undefined||r.taskId===taskId)&&(requestId===undefined||r.requestId===requestId))
-      .sort((a,b)=>b.createdAtMs-a.createdAtMs).slice(0,20);
-    const native=requestId?{rows:[],coverage:'request-scoped'}:await readNativeWorkflowTasks(webCtx,sessionId,{taskId,limit:20});
-    const journals=(await index.admissions()).filter(a=>a.chatSessionId===sessionId&&(!requestId||a.requestId===requestId)&&(!taskId||a.taskId===taskId)&&!rows.some(r=>r.key===a.key));
-    const admissions=await Promise.all(journals.map(async a=>journalReply(await reconcileJournal(a))));
-    if(!rows.length&&!native.rows.length&&!admissions.length)return JSON.stringify({ok:true,kind:taskId||requestId?'task_not_found':'no_verified_task',tasks:[],admissions:[],message:'没有核实到对应原生后台任务；不要推测或重新派活。',...(requestId?{originalAdmission:(await admissionProjection(sessionId,[requestId]))[requestId]}:{})});
+    const matchingRows=(await index.list()).filter(r=>(r.research||r.standardWork)&&r.chat.sessionId===sessionId&&(taskId===undefined||r.taskId===taskId)&&(requestId===undefined||r.requestId===requestId))
+      .sort((a,b)=>b.createdAtMs-a.createdAtMs),rows=matchingRows.slice(0,20);
+    const native=requestId?{rows:[],coverage:'request-scoped',matchingCount:0,hasMore:false}:await readNativeWorkflowTasks(webCtx,sessionId,{taskId,limit:20});
+    const matchingJournals=(await index.admissions()).filter(a=>a.chatSessionId===sessionId&&(!requestId||a.requestId===requestId)&&(!taskId||a.taskId===taskId)&&!matchingRows.some(r=>r.key===a.key))
+      .sort((a,b)=>(b.updatedAtMs??b.createdAtMs??0)-(a.updatedAtMs??a.createdAtMs??0));
+    const journals=matchingJournals.slice(0,20),admissions=await Promise.all(journals.map(async a=>journalReply(await reconcileJournal(a))));
+    const projection={scope:taskId||requestId?'exact-selector':'same-chat-recent',taskLimit:20,admissionLimit:20,
+      managedMatched:matchingRows.length,managedSelected:rows.length,managedCoverage:matchingRows.length>rows.length?'bounded':'complete',
+      admissionsMatched:matchingJournals.length,admissionsReturned:admissions.length,admissionCoverage:matchingJournals.length>journals.length?'bounded':'complete',
+      nativeWorkflowCoverage:native.coverage,nativeWorkflowMatched:native.matchingCount??null,
+      hasMore:matchingRows.length>rows.length||matchingJournals.length>journals.length||native.hasMore===true,
+      coverage:native.coverage==='unknown'?'unknown':native.coverage==='bounded'||matchingRows.length>rows.length||matchingJournals.length>journals.length?'bounded':'complete'};
+    if(!rows.length&&!native.rows.length&&!admissions.length)return JSON.stringify({ok:true,kind:taskId||requestId?'task_not_found':'no_verified_task',tasks:[],admissions:[],actualProjection:{...projection,tasksReturned:0},message:'没有核实到对应原生后台任务；不要推测或重新派活。',...(requestId?{originalAdmission:(await admissionProjection(sessionId,[requestId]))[requestId]}:{})});
     const tasks=await Promise.all(rows.map(async row=>{
       try{
         const t=await liveView(row);
@@ -2767,8 +2774,12 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
           ...(row.plan?{planId:row.plan.planId,cursor:row.plan.cursor,total:row.plan.steps.length,revision:row.plan.revision,stopReason:row.plan.stopReason}:{})};
       }catch{return {taskId:row.taskId,title:row.title,status:'unknown',outcome:'state_unavailable',...admissionFields(row),...recoveryProgress(row),detail:'无法核对原生状态，不要推测或重派。'};}
     }));
-    const combined=[...tasks,...native.rows.filter(t=>!tasks.some(x=>x.workSessionId===t.work.sessionId)).map(t=>({taskId:t.taskId,title:t.title,workSessionId:t.work.sessionId,status:t.outcome==='unavailable'?'unknown':t.status,outcome:t.outcome,detail:t.detail,originType:t.originType,nativeWorkflowId:t.nativeWorkflowId,nativeWorkflowJobId:t.nativeWorkflowJobId,workflowState:t.workflowState,originChatMessageId:t.originChatMessageId,stateSeq:t.stateSeq}))];
-    return JSON.stringify({ok:true,...(combined.length===1&&taskId===undefined?combined[0]:{}),tasks:combined,admissions,nativeWorkflowCoverage:native.coverage});
+    const ordered=[...tasks.map((t,i)=>({value:t,at:rows[i].createdAtMs})),...native.rows.filter(t=>!tasks.some(x=>x.workSessionId===t.work.sessionId)).map(t=>({at:t.createdAtMs,value:{taskId:t.taskId,title:t.title,workSessionId:t.work.sessionId,status:t.outcome==='unavailable'?'unknown':t.status,outcome:t.outcome,detail:t.detail,originType:t.originType,nativeWorkflowId:t.nativeWorkflowId,nativeWorkflowJobId:t.nativeWorkflowJobId,workflowState:t.workflowState,originChatMessageId:t.originChatMessageId,stateSeq:t.stateSeq}}))]
+      .sort((a,b)=>(b.at??0)-(a.at??0));
+    const combined=ordered.slice(0,20).map(t=>t.value);
+    const actualProjection={...projection,tasksReturned:combined.length,hasMore:projection.hasMore||ordered.length>combined.length,
+      coverage:projection.coverage==='unknown'?'unknown':projection.coverage==='bounded'||ordered.length>combined.length?'bounded':'complete'};
+    return JSON.stringify({ok:true,...(combined.length===1&&taskId===undefined?combined[0]:{}),tasks:combined,admissions,nativeWorkflowCoverage:native.coverage,actualProjection});
   }
 
   // Read backwards at one pinned native log cut. For an ordinary Work's
