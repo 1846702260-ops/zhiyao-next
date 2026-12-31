@@ -119,6 +119,7 @@ class _CoreBRoute extends HostModelRoute {
   List<String> capabilities = const ['muse-tasks'];
   Object? responseWorkCreated = true;
   bool failCapabilities = false;
+  bool modelCatalogUnavailable = false;
   bool chatPresetAvailable = true;
   Map<String,Object?>? mainPointer;
   int mainReads = 0, nativeCreates = 0;
@@ -163,8 +164,30 @@ class _CoreBRoute extends HostModelRoute {
         final request = args['request'] as Map?;
         return _json(ok({'sessionId': _chatSession, 'agentPreset': request?['agentPreset']}));
       }
+      // B29 verifies the actual model route before releasing a Chat send.
+      // This old fixture previously returned an unrelated HTTP 400 for
+      // models/catalog, exercising model refusal rather than send/retry.
+      const selection = {'provider':'fixture-provider','model':'fixture-model','reasoningEffort':'off'};
+      if (name == 'models/catalog' || name == 'session/modelCatalog') {
+        if (modelCatalogUnavailable) return _json({'error':'fixture-model-directory-unavailable'},status:503);
+        return _json(ok({
+          'default':selection,'routableProviders':['fixture-provider'],
+          'groups':[{'id':'fixture-provider','name':'Fixture','models':[
+            {'id':'fixture-model','name':'Fixture','reasoning':{'efforts':[{'id':'off','name':'Off'}]}}
+          ]}],
+        }));
+      }
       if (name == 'session/projections') {
-        return _json(ok({'asOfSeq': 0, 'values': {'agentPreset': 'dsh-go-companion'}}));
+        return _json(ok({'asOfSeq': 0, 'values': {
+          'agentPreset': 'dsh-go-companion','modelSelection':{'next': selection},
+        }}));
+      }
+      if (name == 'session/selectModel') {
+        return _json(ok({'selected':{
+          'provider':args['request'] is Map ? (args['request'] as Map)['provider'] : null,
+          'model':args['request'] is Map ? (args['request'] as Map)['model'] : null,
+          'reasoningEffort':args['request'] is Map ? (args['request'] as Map)['reasoningEffort'] : null,
+        }}));
       }
       if (name == 'session/cancel') {
         final request = args['request'] as Map?;
@@ -445,6 +468,24 @@ void main() {
       img.dispose();
     });
   }
+
+  testWidgets('unavailable model directory keeps the explicit draft and does not silently send', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({'muse.chat.session.v1.$_hostKey':_chatSession});
+    final route=_CoreBRoute()..capabilities=['muse-tasks','zy-control-v1','zy-main-chat-v1']
+      ..mainPointer=pointer()..modelCatalogUnavailable=true;
+    final sender=_IntentSender();
+    await _open(tester,route,sender,ValueNotifier((CompanionDrawerAction.newChat,0)));
+    await _settle(tester);
+    await tester.enterText(find.byType(TextField),'retained fixture draft');
+    tester.widget<Composer>(find.byType(Composer)).onSend();
+    await _settle(tester);
+    expect(sender.sent,isEmpty);
+    expect(find.textContaining('聊天模型路线未核实'),findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,'retained fixture draft');
+    expect(route.posts,isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('one tap intent survives a lost acceptance while identical new input has a new ID', (tester) async {
     usePhoneView(tester);
