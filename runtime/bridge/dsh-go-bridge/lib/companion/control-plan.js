@@ -313,8 +313,10 @@ export function verdict(plan,args) {
   const checked=[];
   for(const [i,s] of plan.steps.entries()){
     const check=args.checks[i];
-    if(check?.step!==i+1||!Array.isArray(check.refs)||!check.refs.length||!validText(check.finding))
-      return fail('第 '+(i+1)+' 项需要对应证据编号和简短实测结论。');
+    if(check?.step!==i+1||!Array.isArray(check.refs)||!check.refs.length)
+      return {ok:false,step:i+1,message:'第 '+(i+1)+' 项需要对应实际证据编号。',candidateChecks:subjectCandidates(plan)};
+    if(!validText(check.finding))
+      return {ok:false,step:i+1,message:'第 '+(i+1)+' 项 finding 需为1–220字简短实际核对结论，不含换行、凭据或提权内容；本次不需要复述全部日志。',findingMaxLength:220,candidateChecks:subjectCandidates(plan)};
     const refs=check.refs.map(find);
     // A native copy's comparison may accompany its matching read, never replace it.
     const unsupported=refs.some(r=>!r || (r.kind==='write' &&
@@ -403,7 +405,7 @@ export function includeVerification(ctx,routes) {
     parameters:{type:'object',additionalProperties:false,required:['decision'],properties:{
       decision:{type:'string',enum:['accept','revise','insufficient']},ref:{type:'integer'},change:{type:'string'},
       checks:{type:'array',items:{type:'object',additionalProperties:false,required:['step','refs','finding'],
-        properties:{step:{type:'integer'},refs:{type:'array',items:{type:'integer'}},finding:{type:'string'}}}}
+        properties:{step:{type:'integer'},refs:{type:'array',items:{type:'integer'}},finding:{type:'string',minLength:1,maxLength:220}}}}
     }},
     output:{schema:{type:'string'},render:(_,text)=>[{type:'text',text}]},
     execute:async(args,exec)=>JSON.stringify(await routes()?.verify(args,exec)??{ok:false})};

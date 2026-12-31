@@ -1,4 +1,4 @@
-import {sameVersion} from './native-copy-proof.js';
+import {sameVersion,requiredCopies} from './native-copy-proof.js';
 // A proof describes evidence, not the verb used to obtain it.  A readback
 // consumes the named result of a particular producer in this same task.
 // These selectors narrow acceptance; they are never used to open a path,
@@ -59,7 +59,7 @@ export function subjectVerdict(step,refs,checked,evidence,opaque){
 // verdict on the business requirement. No model guessing of event numbers.
 // Never infer refs from prose or include obsolete/other-file events.
 export function subjectCandidates(plan){
-  const e=plan.evidence??[],out=[];
+  const e=plan.evidence??[],out=[],copyDestinations=new Set(requiredCopies(plan).map(p=>p.destination));
   for(const [i,s] of (plan.steps??[]).entries()){
     if(!s.file)continue;
     let refs=[];
@@ -70,7 +70,7 @@ export function subjectCandidates(plan){
       if(a)refs=[a.seq];
     }else if(s.proof==='artifact'){
       const w=e.findLast(r=>r.file===s.file&&(r.kind==='write'||r.readback==='native-write-readback'));
-      if(w&&!(plan.opaqueFileEvent>w.seq)){
+      if(w&&!(plan.opaqueFileEvent>w.seq)&&(!copyDestinations.has(s.file)||w.copyWitness)){
         const a=e.findLast(r=>r.file===s.file&&r.kind==='artifact'&&!r.lineageUnknown&&r.write===w.seq&&
           (!s.readbackOf&&!w.copyWitness||r.tool==='read'&&(r.callSeq??r.seq)>w.seq));
         if(a)refs=w.compared&&!s.readbackOf?[w.seq,a.seq]:[a.seq];
