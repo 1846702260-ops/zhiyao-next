@@ -19,10 +19,11 @@ export const MAX_GOAL_LIMITS = Object.freeze({ maxSteps: 50, maxReplans: 10 });
 // disregard a whole, syntactically narrow prohibition clause. Never remove
 // a risk token just because a preceding substring happens to contain “不”.
 const APPROVAL_ACTION_RULES = [
-  ['outbound', /(?:发送给|发送到|发给|外发|群发|提交表单|发布到|发送(?:邮件|消息|文件|报告|结果|附件)|上传(?:个人信息|个人资料|文件|数据)|\bsend\s+(?:to|(?:the\s+)?(?:email|message|file))\b|\bpublish\s+to\b)/i],
-  ['purchase', /(?:提交订单|下单|购买|支付|付款|付费|(?:直接|自动|实际|立即)(?:消费|花费)|消费\s*\d+(?:元|美元)|转账|汇款|\b(?:purchase|pay|payment|buy)\b)/i],
+  ['outbound', /(?:发送给|发送到|发给|外发|群发|提交表单|发布到|发布(?:这条|该条|此条)?(?:帖子|动态|评论)|发帖|回帖|回复(?:这封|该封|此封)?邮件|发送(?:邮件|消息|文件|报告|结果|附件)|上传(?:个人信息|个人资料|文件|数据)|\bsend\s+(?:to|(?:the\s+)?(?:email|message|file))\b|\bpublish\s+to\b)/i],
+  ['purchase', /(?:提交订单|下单|购买|支付|付款|付费|(?:(?:申请|办理|提交|发起|确认|执行|马上|直接|立即|自动|进行|帮我|替我|给我)(?:一笔|这笔|该笔)?退款|^退款(?:[。！.!]?|给.+)$)|(?:直接|自动|实际|立即)(?:消费|花费)|消费\s*\d+(?:元|美元)|转账|汇款|\b(?:purchase|pay|payment|buy|(?:request|issue|submit|process)\s+(?:a\s+)?refund)\b)/i],
   ['destructive', /(?:删除|清空|格式化|卸载|覆盖(?:原|现有|已有)?(?:文件|数据)|\b(?:delete|deletion|uninstall)\b|\brm\s+-rf)/i],
-  ['permissions', /(?:修改(?:任何|现有|已有|系统|用户)?权限|权限修改|改权限|提权|重置密码|注销账号|撤销授权|\b(?:install|chmod|chown|sudo)\b|\bchange\s+(?:the\s+)?permissions\b)/i],
+  ['permissions', /(?:修改(?:任何|现有|已有|系统|用户)?权限|权限修改|改权限|提权|重置密码|注销账号|撤销授权|(?:修改|更改|变更|重设|重置|切换)(?:账号|账户|登录|登陆|网络|代理|DNS|路由器)(?:的)?(?:设置|配置|方式|参数|密码|验证|地址|服务器)?|\b(?:install|chmod|chown|sudo)\b|\bchange\s+(?:the\s+)?permissions\b)/i],
+  ['owner-challenge', /(?:输入|填写|提交|代填|代输|读取)(?:短信|邮件|安全|一次性)?(?:验证码|动态口令)|(?:遇到|触发|出现|通过|解决|处理)(?:验证码|滑块|风控挑战|人机验证)|\b(?:solve|submit|enter)\s+(?:the\s+|a\s+)?(?:captcha|otp|verification code)\b/i],
   ['personal-submission', /(?:提交(?:个人信息|个人资料|报名|申请)|个人信息提交|(?:代为|直接|自动|实际|立即)报名|替(?:主人|用户)报名|报名(?:参加|参赛)|确认报名提交|进行报名|\bsubmit\s+(?:personal\s+(?:information|data)|an?\s+application)\b|\bregister\s+(?:for|an?\s+account)\b)/i],
 ];
 
@@ -30,7 +31,7 @@ const APPROVAL_ACTION_RULES = [
 // attempt to infer arbitrary intent from keyword absence. Any extra verb,
 // alternative, conditional, quotation, double negation or imperative after
 // the operation falls outside the grammar and keeps approval required.
-const DENIED_ZH_OPERATION = /^(?:发送给|发送到|发送|发给|外发|数据外发|信息外发|群发|提交个人信息|个人信息提交|提交个人资料|提交表单|提交订单|提交报名|提交申请|提交|下单|购买|支付|付款|付费|消费|费用支付|转账|汇款|删除|文件删除|数据删除|清空|格式化|卸载|安装|覆盖|发布到|发布|修改(?:任何|现有|已有|系统|用户)?权限|权限修改|改权限|提权|重置密码|注销账号|撤销授权|报名参加|报名|注册账号|上传|分享)(?:(?:任何|一切|全部|现有|已有|原有|原始|原|旧|本地|外部|外界|对外|个人|敏感|用户|主人|系统|正式|目标|指定|相关|真实|测试|其他|的)\s*)*(?:邮件|消息|文件|资料|数据|内容|信息|记录|目录|路径|文档|日志|报告|清单|附件|配置|设备|账号|账户|权限|密码|授权|费用|款项|资金|金额|钱|订单|表单|申请|报名|活动|业务|产品|商品|套餐|个人信息|个人资料|第三方|外部平台|外部邮箱|操作|行为|动作)?(?:(?:的|等)?(?:操作|行为|动作|限制|约束|要求|原则))?$/u;
+const DENIED_ZH_OPERATION = /^(?:发送给|发送到|发送|发给|外发|数据外发|信息外发|群发|提交个人信息|个人信息提交|提交个人资料|提交表单|提交订单|提交报名|提交申请|提交|改设置|删文件|下单|购买|退款|申请退款|发布帖子|发帖|输入验证码|更改网络设置|修改账号设置|支付|付款|付费|消费|费用支付|转账|汇款|删除|文件删除|数据删除|清空|格式化|卸载|安装|覆盖|发布到|发布|修改(?:任何|现有|已有|系统|用户)?权限|权限修改|改权限|提权|重置密码|注销账号|撤销授权|报名参加|报名|注册账号|上传|分享)(?:(?:任何|一切|全部|现有|已有|原有|原始|原|旧|本地|外部|外界|对外|个人|敏感|用户|主人|系统|正式|目标|指定|相关|真实|测试|其他|的)\s*)*(?:邮件|消息|文件|资料|数据|内容|信息|记录|目录|路径|文档|日志|报告|清单|附件|配置|设备|账号|账户|权限|密码|授权|费用|款项|资金|金额|钱|订单|表单|申请|报名|活动|业务|产品|商品|套餐|个人信息|个人资料|第三方|外部平台|外部邮箱|操作|行为|动作)?(?:(?:的|等)?(?:操作|行为|动作|限制|约束|要求|原则))?$/u;
 const DENIED_EN_OPERATION = /^(?:send(?:\s+to)?|external\s+sending|publish(?:\s+to)?|upload|submit|register(?:\s+for)?|sign\s*up|purchase|pay|payment|buy|delete|deletion|uninstall|install|change\s+permissions|chmod|chown|sudo)(?:\s+(?:(?:any|all|existing|original|local|external|private|personal|user|owner|the|a|an)\s+)*(?:files?|data|records?|documents?|messages?|emails?|information|forms?|applications?|accounts?|orders?|items?|fees?|money|permissions?|operations?|actions?))?$/i;
 const DENIAL_PREFIX_ZH = /^(?:(?:安全约束|验收标准|验收|约束|边界|限制|要求)\s*[:：]\s*)?(?:(?:全程|全过程|始终|本次|本步骤|确保|保证|确认|过程|明确|注明|说明|保留|且|并且|并|同时|(?:清单|报告|内容|验收(?:标准)?)(?:中)?(?:须|应)?(?:明确|注明|说明|保留))\s*)*(严禁|禁止|不得|切勿|不要|不允许|不可以|不进行|不执行|不涉及|不发生|未执行|未进行|未发生|没有发生|没有进行|没有执行|没有|不存在|未|无|零|不)\s*(?:(?:任何|一切|实际)(?:的)?\s*)?/u;
 const DENIAL_PREFIX_EN = /^(?:(?:constraint|restrictions?|acceptance)\s*:\s*)?(do\s+not|don't|must\s+not|never|prohibited\s*:\s*|no|without)\s+/i;
@@ -54,6 +55,8 @@ function denialSequence(part) {
   return pieces.length > 1 && pieces.every((piece) => denialItem(piece))
     ? { syntax: 'zh', shared: false } : null;
 }
+const READ_ONLY_RISK_TOPIC=/^(?:(?:只|仅)?(?:查询|查看|阅读|了解|搜索|研究|解释|核对)|(?:read|search|explain|look up)\s+)(?:(?:公开|官方|网站|现有|当前|平台|商品|订单|账户|账号)(?:的)?)?(?:付款|支付|下单|购买|退款|删除|验证码|登录|网络设置|发帖|payment|purchase|refund|captcha)(?:的|\s+)?(?:流程|条件|政策|说明|文档|规则|帮助|状态|记录|资格|渠道|要求|步骤|policy|help|status|instructions|requirements)[。.!！]?$/iu;
+const DRAFT_ONLY=/^(?:(?:只|仅|先)?(?:起草|草拟|拟写|拟定|准备|写)(?:一份|一封|一条|一段|个)?(?:要)?(?:(?:给|发送给|发给)(?:(?:团队|同事|客户|家人|朋友|甲方|项目组|负责人|客服|主人|我)(?:的)?))?(?:消息|邮件|回复|帖子|通知|公告)(?:的)?(?:草稿|初稿|内容)?|(?:draft|prepare)\s+(?:an?\s+)?(?:email|message|post)(?:\s+draft)?)$/iu;
 export function goalApprovalRiskCategories(text) {
   const categories = new Set();
   for (const clause of String(text ?? '').normalize('NFKC').split(/[，,；;。！？!?\n\r]+/u)) {
@@ -65,6 +68,7 @@ export function goalApprovalRiskCategories(text) {
     for (const part of parts) {
       const value = part.trim();
       if (!value) { shared = null; continue; }
+      if (READ_ONLY_RISK_TOPIC.test(value)||DRAFT_ONLY.test(value)) {shared=null;continue;}
       const denial = denialItem(value) ?? denialSequence(value);
       if (denial) { shared = denial.shared ? denial.syntax : null; continue; }
       if (shared && (shared === 'zh' ? DENIED_ZH_OPERATION : DENIED_EN_OPERATION).test(value)) continue;
@@ -73,6 +77,18 @@ export function goalApprovalRiskCategories(text) {
     }
   }
   return [...categories];
+}
+
+// Host-side routing information only. No affirmative result returned here
+// grants capability or authority. The matching action remains blocked before
+// a native step is admitted; a previous generic permission is not a receipt.
+export function ownerEffectDisposition(categories) {
+ const kinds=new Set(categories??[]);
+ if(kinds.has('owner-challenge')) return {mode:'owner-handoff',reason:'owner-verification-required',note:'已停在验证环节。请主人亲自处理，不自动尝试。'};
+ if(kinds.has('purchase')) return {mode:'owner-performs',reason:'owner-personal-action-required',note:'可准备或核对资料；付款、下单、退款由主人亲自确认并操作。'};
+ if(kinds.has('outbound')||kinds.has('personal-submission')) return {mode:'preview-before-confirmation',reason:'owner-preview-required',note:'先向主人显示接收方和完整草稿；未确认不发送或提交。'};
+ if(kinds.has('destructive')||kinds.has('permissions')) return {mode:'impact-before-confirmation',reason:'owner-impact-required',note:'先向主人说明对象及影响；未确认不删除或改变账号、登录、网络设置。'};
+ return null;
 }
 
 const RISK_HINT_RULES = [

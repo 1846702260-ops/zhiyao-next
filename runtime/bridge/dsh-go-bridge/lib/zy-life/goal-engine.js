@@ -12,7 +12,7 @@ import {callGrowthModel} from './model-adapter.js';
 import { GOAL_ACCEPTANCE_PROTOCOL, GOAL_ACCEPTANCE_SYSTEM, goalStepsUsed, hasWholeGoalAcceptance } from './goal-acceptance.js';
 import { randomUUID } from 'node:crypto';
 import { normalizeIdeaTargetUrls } from './idea-engine.js';
-import { DEFAULT_GOAL_LIMITS, normalizeGoalLimits, goalRiskHints, goalRequiresOwnerApproval, goalApprovalRiskCategories, authorizeGoalTargets } from './goal-policy.js';
+import { DEFAULT_GOAL_LIMITS, normalizeGoalLimits, goalRiskHints, goalRequiresOwnerApproval, goalApprovalRiskCategories, ownerEffectDisposition, authorizeGoalTargets } from './goal-policy.js';
 
 export const GOAL_AUTONOMY_PROTOCOL = 'zy-goal-autonomy/1';
 export const GOAL_AUTONOMY_ACTIONS = ['step', 'replan', 'wait', 'blocked', 'done'];
@@ -338,11 +338,12 @@ export function validateGoalDecision(raw, context = {}) {
   const riskCategories = goalApprovalRiskCategories(text);
   const policy = context.policy && typeof context.policy === 'object' ? context.policy : null;
   const riskHints = typeof policy?.riskHints === 'function' ? (policy.riskHints(text) ?? []) : goalRiskHints(text);
-  const requiresApproval = typeof policy?.requiresOwnerApproval === 'function'
+  const disposition = ownerEffectDisposition(riskCategories);
+  const requiresApproval = !!disposition || (typeof policy?.requiresOwnerApproval === 'function'
     ? policy.requiresOwnerApproval({ text, decision: raw }) === true
-    : goalRequiresOwnerApproval(text);
+    : goalRequiresOwnerApproval(text));
   if (requiresApproval && raw.needsOwnerApproval !== true) {
-    return { ok: false, reason: 'owner-approval-required', riskCategories };
+    return { ok: false, reason: 'owner-approval-required', riskCategories, ...(disposition?{ownerHandling:disposition}:{}) };
   }
   const needsOwnerApproval = raw.needsOwnerApproval === true;
   const defaultCaps = (Array.isArray(context.allowedCapabilities) && context.allowedCapabilities.length
@@ -372,7 +373,7 @@ export function validateGoalDecision(raw, context = {}) {
     ok: true,
     decision: {
       action, objective, criteria, requiredCapabilities, targetUrls, needsOwnerApproval,
-      checks: checksResult.checks, riskHints,
+      checks: checksResult.checks, riskHints, ...(disposition?{ownerHandling:disposition}:{}),
       reason, replanReason: action === 'replan' ? cleanLine(raw.replanReason ?? raw.reason, 300) : null,
       waitUntil, retryAfterMinutes,
       ...(acceptance ? { acceptance } : {}),
