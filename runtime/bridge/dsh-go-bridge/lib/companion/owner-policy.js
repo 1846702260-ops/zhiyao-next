@@ -48,7 +48,10 @@ export function ownerPolicy(home=process.env.DSH_HOME?.trim()||join(homedir(),'.
   if(existsSync(file)){
     const doc=JSON.parse(readFileSync(file,'utf8'));
     if(!Number.isSafeInteger(doc.revision)||doc.revision<1)throw Error('invalid policy revision');
-    current={...normalize(doc),revision:doc.revision,updatedAt:doc.updatedAt};
+    // Existing pre-switch policies lack the field. This owner requested
+    // task-based depth, so migrate them on; explicit false and new/empty
+    // homes remain explicit opt-in.
+    current={...normalize(doc,true),revision:doc.revision,updatedAt:doc.updatedAt};
   }
   const skillListeners=new Set();
   const snapshot=()=>({...structuredClone(current),source:'owner',actions,builtinSkills:builtinSkillCatalog(current.disabledBuiltinSkills)});

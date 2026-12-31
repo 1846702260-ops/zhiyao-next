@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync, statSync} from 'node:fs';
+import {mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools} from '../bridge/dsh-go-bridge/lib/companion/owner-policy.js';
@@ -142,5 +142,12 @@ test('automatic Chat effort is a persisted explicit owner choice; legacy updates
   const {chatAutoReasoning:_omit,...legacy}=p.snapshot();
   p.update({...legacy,rules:'owner rule'});assert.equal(ownerPolicy(dir).snapshot().chatAutoReasoning,true);
   assert.throws(()=>p.update({...p.snapshot(),chatAutoReasoning:'yes'}));
+  p.update({...p.snapshot(),chatAutoReasoning:false});assert.equal(ownerPolicy(dir).snapshot().chatAutoReasoning,false);
+});
+
+test('pre-switch owner policy migrates automatic Chat effort on, explicit off persists',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'owner-reasoning-legacy-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  writeFileSync(join(dir,'zy-owner-policy.json'),JSON.stringify({revision:1,mode:'configured',disabled:[],sites:[],rules:''}));
+  let p=ownerPolicy(dir);assert.equal(p.snapshot().chatAutoReasoning,true);
   p.update({...p.snapshot(),chatAutoReasoning:false});assert.equal(ownerPolicy(dir).snapshot().chatAutoReasoning,false);
 });
