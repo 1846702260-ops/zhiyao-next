@@ -13,8 +13,8 @@ import {searchChatHistory} from './chat-history.js';
 // Opt-in Chat preset plugin. No shell, arbitrary RPC or unapproved model route.
 import {directPrefix,receiptPrefix} from './control-check.js';
 import {notice} from './control-review.js';
-import {publicWebDeclined,nativeWeather, readPublic} from './control-web.js';
-import {containsPrivateReference,retainPrivateEvidence} from './public-web-policy.js';
+import {publicWebDeclined,nativeWeather,readPublic,resolvePublicCity} from './control-web.js';
+import {canonicalPublicDestination,containsPrivateReference,retainPrivateEvidence,usesPrivateEvidence} from './public-web-policy.js';
 import {envInfo,hostClock} from './env-info.js';
 import { createHash } from 'node:crypto';
 import { nativeToolOwnerAction,isNativePublicTool } from './owner-policy.js';
@@ -160,13 +160,16 @@ function resolveCity(text, requested, previous) {
 }
 
 export async function weather(city, signal, request = fetch) {
+  const selected=resolvePublicCity(city);
+  if(!selected)return '请确认查询城市。';
+  city=selected;
   let point = cities.get(city);
   if (!point) {
-    if (!/^[\p{Script=Han}]{2,10}$/u.test(city)) return '暂不支持该城市。';
+    const language=/\p{Script=Han}/u.test(city)?'zh':'en';
     const geo = new URL('https://geocoding-api.open-meteo.com/v1/search');
-    geo.search = new URLSearchParams({name:city, count:5,language:'zh'});
+    geo.search = new URLSearchParams({name:city, count:5,language});
     const data = await (await request(geo,{signal:AbortSignal.any([signal,AbortSignal.timeout(6000)])})).json();
-    const matches = data.results?.filter(r=>r.name===city && Number.isFinite(r.latitude) && Number.isFinite(r.longitude));
+    const matches = data.results?.filter(r=>String(r.name??'').normalize('NFKC').toLowerCase()===city.toLowerCase() && Number.isFinite(r.latitude) && Number.isFinite(r.longitude));
     if (matches?.length !== 1) return '地名不明确，请确认所在地区。';
     point = [matches[0].latitude,matches[0].longitude];
   }
@@ -197,8 +200,10 @@ export function weatherAnswer({city,celsius,wmo}) {
 export function searchDestination(origin,value) {
   if (typeof value!=='string' || !origin.urls.has(value) || origin.targetUrls?.length ||
       origin.revokedReference || origin.expiredReference || origin.consumedReference ||
-      origin.ambiguousTargets?.length || origin.ledger.some(item=>item.visibility!=='public') ||
-      credential.test(value) || !URL.canParse(value)) return;
+      origin.ambiguousTargets?.length || credential.test(value) || !URL.canParse(value) ||
+      usesPrivateEvidence(origin,value,purpose(origin,{action:'read',url:value})??'')) return;
+  if(typeof origin.publicGrant==='function'&&origin.publicGrant('read')===true&&canonicalPublicDestination(value))return value;
+  if(origin.ledger.some(item=>item.visibility!=='public'))return;
   const url=new URL(value);
   if (url.protocol==='https:' && !url.username && !url.password && !url.port &&
       !url.search && !url.hash && !value.includes('?') && !value.includes('#')) return value;
@@ -835,11 +840,13 @@ export function createControl(getRoutes, controlOptions = {}) {
             queryNote:'关键词改写未能可靠核实与主人公开意图一致；本次只提交主人真实公开目标的确切原句或编号/版本，未发送未经核实的改写。'}):receipt;
         }
         if (args.action === 'weather') {
-          const city=resolveCity(origin.text,args.city,origin.city);
+          const city=args.city===undefined?resolveCity(origin.text,null,origin.city):resolvePublicCity(args.city);
           if (!city) return '请确认查询城市。';
           origin.city=city;
+          const activeOrigin=turns.get(exec.agent?.session);
+          const live=()=>!exec.signal.aborted&&enabled('weather')&&turns.get(exec.agent?.session)===activeOrigin;
           let result;
-          try { result=await weather(city,exec.signal,nativeWeather(web)); }
+          try { if(!live())return JSON.stringify({ok:false,kind:'owner_revoked'});result=await weather(city,exec.signal,nativeWeather(web,live));if(!live())return JSON.stringify({ok:false,kind:'owner_revoked'}); }
           catch (e) {
             const missing=e.message==='unapproved provider';
             return JSON.stringify({ok:false,city,kind:missing?'unavailable':e.status?'http_error':

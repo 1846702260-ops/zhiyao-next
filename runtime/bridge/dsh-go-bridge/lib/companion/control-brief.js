@@ -25,12 +25,13 @@ export function repairWorkBrief(args,origin,browser) {
   if(candidateUrls.length!==1)return {args,selected,changed};
   const candidate=candidateUrls[0],quote=purpose(origin,args);
   const explicitScope=typeof quote==='string'&&quote&&!containsPrivateReference(quote);
-  const fresh=workClaimMode(ownerText,{ownerObjective:args.ownerObjective})==='fresh';
+  const fresh=['fresh','query'].includes(workClaimMode(ownerText,{ownerObjective:args.ownerObjective}));
   // An exact citation can bind a concrete action, but a status question
   // is never authority for a model-invented public destination.
   const browserGoal=/(?:浏览器|网页|网站|网址|公开|公网|browser|website|public)/iu.test(quote||ownerText);
-  const publicGoal=fresh&&browserGoal&&(explicitScope||(!origin.needsClarification&&!containsPrivateReference(ownerText)&&!origin.privateWebRead));
-  const effectiveScope=quote||ownerText;
+  const standingScope=typeof origin.publicGrant==='function'&&origin.publicGrant('read')===true?purpose(origin,{action:'read',url:candidate}):null;
+  const publicGoal=fresh&&(!!standingScope||browserGoal&&(explicitScope||(!origin.needsClarification&&!containsPrivateReference(ownerText)&&!origin.privateWebRead)));
+  const effectiveScope=standingScope||quote||ownerText;
   if(!publicGoal||!canonicalPublicDestination(candidate)||usesPrivateEvidence(origin,candidate,effectiveScope))return {args,selected,changed};
   // Existing browser policy is the actual permission boundary. A candidate
   // that isn't allowed is never repaired into an ordinary shell task.
