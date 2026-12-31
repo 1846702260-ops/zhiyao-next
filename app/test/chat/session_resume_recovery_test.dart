@@ -20,6 +20,8 @@ class _Mux extends DshMux {
   final connectionController = StreamController<DshConnectionState>.broadcast();
   int reconnects = 0;
   @override
+  bool renewalPending = false;
+  @override
   Stream<DshConnectionState> get states => connectionController.stream;
   @override
   DshConnectionState get state => DshConnectionState.connected;
@@ -113,6 +115,28 @@ void main() {
     expect(sub.read().streamLost, isFalse, reason: '取得新快照后应恢复');
     expect(sub.read().error, isNull);
 
+    sub.close();
+    container.dispose();
+  });
+
+  testWidgets('宿主正在换连接时，恢复会话只重开 follow，不打断握手', (tester) async {
+    final client = _Client();
+    final container = _remote(client);
+    container.read(currentSessionProvider.notifier).select('a');
+    final sub = container.listen(chatProvider('a'), (_, _) {});
+    await tester.pump();
+    client.watches.single.add(_snapshot('旧内容'));
+    await tester.pump(const Duration(milliseconds: 40));
+    container.read(appForegroundProvider.notifier).set(false);
+    await tester.pump();
+    client._mux.renewalPending = true;
+    container.read(appForegroundProvider.notifier).set(true);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(client._mux.reconnects, 0);
+    expect(client.watches, hasLength(2));
+    client.watches.last.add(_snapshot('恢复后'));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(sub.read().items.whereType<UserChatItem>().map((item) => item.text), contains('恢复后'));
     sub.close();
     container.dispose();
   });

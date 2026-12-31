@@ -929,7 +929,9 @@ class ChatController extends Notifier<ChatState> {
     final owner = ref;
     final attempt = _resyncOwner = Object();
     state = state.copyWith(resyncing: true);
-    if (forceReconnect) client.mux.reconnect();
+    // The host link may already be replacing this socket on the same resume.
+    // Keep the fresh follow, but do not retire an in-flight handshake.
+    if (forceReconnect && !client.mux.renewalPending) client.mux.reconnect();
     _listen(client, ref.read(runPulseProvider(sessionId)));
     final listener = _listenOwner;
     if (!forceReconnect && client.mux.state != DshConnectionState.connected) client.mux.reconnect();

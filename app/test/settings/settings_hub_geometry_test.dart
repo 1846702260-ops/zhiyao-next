@@ -24,6 +24,37 @@ const _width = 390.0;
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('pushed settings delays host sections until the slide finishes', (tester) async {
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(780, 1688);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(goldenApp(
+      home: const Scaffold(body: Text('open')),
+      animations: true,
+      brightness: Brightness.light,
+      overrides: [
+        activeHostProvider.overrideWith(() => FixedActiveHost(HostRef.local)),
+        hostsProvider.overrideWith(FixedHosts.new),
+        localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus))),
+        settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
+      ],
+    ));
+    await tester.pumpAndSettle();
+    final nav = Navigator.of(tester.element(find.text('open')));
+    nav.push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+    await tester.pump();
+    expect(find.byType(SettingsOverview, skipOffstage: false), findsOneWidget);
+    expect(find.byType(SettingsSection, skipOffstage: false), findsNothing);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('AI'), findsOneWidget);
+    expect(find.text('能力'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('能力'), findsOneWidget);
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('six groups on one grid', (tester) async {
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(_width * 2, 2600 * 2);

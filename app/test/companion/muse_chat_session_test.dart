@@ -35,6 +35,16 @@ class _PresetRoute extends HostModelRoute {
     Uri uri,
     MemoryRow? body,
   ) {
+    // This fixture represents the legacy preset-only host, not the newer
+    // capability bridge. Returning a model capability object here is not a
+    // valid response and correctly prevents the real client from sending.
+    if (method == 'GET' && uri.path == dshGoCapabilitiesPath) {
+      return (
+        status: 404,
+        contentType: 'application/json',
+        body: Stream.value(utf8.encode('{"error":{"code":"route-not-found"}}')),
+      );
+    }
     if (method == 'POST' && uri.path == '/api/agentPresets/list') {
       final rpcId = body?['rpcId'] as String?;
       if (fail) {

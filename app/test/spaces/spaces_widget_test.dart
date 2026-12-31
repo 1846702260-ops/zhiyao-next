@@ -2,6 +2,14 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/pets/pet_overlay_bridge.dart';
+import 'package:dsh_app/pets/pet_sheets.dart';
+import 'package:dsh_app/state/sessions_state.dart';
+import '../pets/support.dart' as pets;
+import 'package:dsh_app/state/artifacts.dart';
+import 'package:dsh_app/state/artifact_files.dart';
+import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/ui/spaces/library_page.dart';
 import 'package:dsh_app/ui/spaces/space_api.dart';
 import 'package:dsh_app/ui/spaces/spaces_page.dart';
 import 'package:dsh_app/ui/spaces/space_record_editor.dart';
@@ -115,6 +123,86 @@ Future<void> capture(WidgetTester t, GlobalKey key, String file) async {
 }
 
 void main() {
+  test('library preserves separate turns at the same path and prefers authentic receipts', () async {
+    const older = Artifact(path: 'notes.txt', origin: ArtifactOrigin.delivered, turn: 1);
+    const latest = Artifact(path: 'notes.txt', origin: ArtifactOrigin.delivered, turn: 2);
+    const receipt = Artifact(path: 'notes.txt', origin: ArtifactOrigin.delivered, turn: 2, presentedBytes: 23);
+    final c = ProviderContainer(overrides: [
+      activeHostProvider.overrideWith(_Host.new),
+      activeConnectionProvider.overrideWithValue(AsyncData(fakeConnection)),
+      currentSessionProvider.overrideWith(() => FixedSession('work-1')),
+      sessionArtifactsProvider('work-1').overrideWith((ref) => [
+        TurnArtifacts(turn: 1, endSeq: 2, files: [older]),
+        TurnArtifacts(turn: 2, endSeq: 4, files: [latest]),
+      ]),
+      libraryMainChatProvider.overrideWith((ref) async => null),
+      libraryTasksProvider.overrideWith((ref) async => [(session: 'work-1', file: receipt)]),
+    ]);
+    addTearDown(c.dispose);
+    final sub = c.listen(libraryFilesProvider, (_, _) {});
+    addTearDown(sub.close);
+    await c.read(libraryTasksProvider.future);
+    expect(c.read(libraryFilesProvider).map((row) => row.file), [receipt, older]);
+  });
+
+  testWidgets('library separates media from files and opens actual spaces', (t) async {
+    usePhoneView(t);
+    final api = _Api();
+    final key = GlobalKey();
+    final pack = pets.diskPack('spark-3d');
+    await pets.warmSheets(t, pack);
+    addTearDown(() => PetSheets.enabled = false);
+    final covers = {
+      for (final name in ['files.webp', 'workspace.webp', 'community.webp'])
+        name: MemoryImage(File('assets/tiles/glassy/$name').readAsBytesSync()),
+    };
+    final files = [
+      for (final path in ['行前准备.md', '行程安排.pdf', '预算清单.xlsx', '拍摄计划.txt', 'files.webp', 'workspace.webp', 'community.webp', '旅途随记.mp3', '海边日落.mp4', '出行提示.wav'])
+        (session: 'work-1', file: Artifact(path: path, origin: ArtifactOrigin.delivered, turn: 1)),
+    ];
+    await t.pumpWidget(testApp(
+      RepaintBoundary(key: key, child: const LibraryPage()),
+      overrides: [
+        activeHostProvider.overrideWith(_Host.new),
+        activeConnectionProvider.overrideWithValue(AsyncData(fakeConnection)),
+        spacesApiProvider.overrideWithValue(api),
+        petOverlayBridgeProvider.overrideWith((ref) {}),
+        ...pets.petOverrides(pack: pack, clock: pets.TestClock()),
+        currentSessionProvider.overrideWith(() => FixedSession('work-1')),
+        sessionArtifactsProvider('work-1').overrideWith((ref) => [
+          TurnArtifacts(turn: 1, endSeq: 2, files: files.map((entry) => entry.file).toList()),
+        ]),
+        libraryMainChatProvider.overrideWith((ref) async => null),
+        libraryTasksProvider.overrideWith((ref) async => [files.first]),
+        for (final cover in covers.entries)
+          turnArtifactThumbnailProvider(('work-1', cover.key, 1)).overrideWith((ref) async => cover.value),
+      ],
+    ));
+    await settle(t);
+    expect(find.text('行前准备.md'), findsOneWidget);
+    expect(find.text('旅途随记.mp3'), findsNothing);
+    await settle(t);
+    await capture(t, key, 'library-files');
+    await t.runAsync(() async {
+      for (final image in covers.values) {
+        await precacheImage(ResizeImage(image, width: 360), t.element(find.byType(LibraryPage)));
+      }
+    });
+    await t.tap(find.text('影音内容'));
+    await settle(t);
+    expect(find.text('旅途随记.mp3'), findsOneWidget);
+    expect(find.text('海边日落.mp4'), findsOneWidget);
+    expect(find.text('行前准备.md'), findsNothing);
+    expect(find.descendant(of: find.byType(GridView), matching: find.byType(Image)), findsNWidgets(3));
+    await capture(t, key, 'library-media');
+    await t.tap(find.text('文件'));
+    await settle(t);
+    await t.tap(find.text(api.title));
+    await settle(t);
+    expect(find.byType(OwnerSpacesPage), findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'owner edits an existing checklist item, adds and removes individual records, preserves identity/check state',
     (t) async {

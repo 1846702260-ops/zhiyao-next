@@ -93,8 +93,64 @@ abstract final class SettingsHues {
 /// 关于. Every row that opens a page says
 /// where it stands; nothing here loosens a safeguard or deletes anything:
 /// those live on their own pages.
-class SettingsScreen extends ConsumerWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+// Give the incoming route a light first frame. Populate AI on the next
+// frame, then subscribe to host/plugin inventory when the slide finishes.
+class _SettingsScreenState extends State<SettingsScreen> {
+  Animation<double>? _animation;
+  bool _started = false;
+  int _stage = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    // Hero discovery temporarily reports a completed animation offstage.
+    final route = ModalRoute.of(context);
+    final animation = route?.animation;
+    if (isDesktop || MediaQuery.disableAnimationsOf(context) ||
+        animation == null || (route?.offstage != true && animation.status != AnimationStatus.forward)) {
+      _stage = 2;
+      return;
+    }
+    _animation = animation..addStatusListener(_status);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _stage != 0) return;
+      if (animation.status == AnimationStatus.completed) {
+        _status(AnimationStatus.completed);
+      } else if (animation.status == AnimationStatus.forward) {
+        setState(() => _stage = 1);
+      }
+    });
+  }
+
+  void _status(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    _animation?.removeStatusListener(_status);
+    _animation = null;
+    setState(() => _stage = 2);
+  }
+
+  @override
+  void dispose() {
+    _animation?.removeStatusListener(_status);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _SettingsContent(stage: _stage);
+}
+
+class _SettingsContent extends ConsumerWidget {
+  const _SettingsContent({required this.stage});
+  final int stage;
 
   void _push(BuildContext context, Widget page) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
@@ -132,10 +188,10 @@ class SettingsScreen extends ConsumerWidget {
         ),
         const SettingsOverview(),
         if (slim.shows(SlimFeature.whaleIsland)) const WhaleIslandSettingsBanner(),
-        _SettingsHubGroup(
+        if (stage >= 1) _SettingsHubGroup(
           builder: (context, ref, _) {
             final colors = DshColors.of(context);
-            final permission = _permissionValue(ref);
+            final permission = stage == 2 ? _permissionValue(ref) : null;
             final prefs = canEditReplyPrefs(ref)
                 ? (replyPrefsSummary(ref) == null ? l10n.commonNotSet : l10n.hubValueSet)
                 : null;
@@ -184,7 +240,7 @@ class SettingsScreen extends ConsumerWidget {
             );
           },
         ),
-        _SettingsHubGroup(
+        if (stage == 2) _SettingsHubGroup(
           builder: (context, ref, _) {
             final colors = DshColors.of(context);
             final phoneValue = android || ios
@@ -268,7 +324,7 @@ class SettingsScreen extends ConsumerWidget {
             );
           },
         ),
-        _SettingsHubGroup(
+        if (stage == 2) _SettingsHubGroup(
           builder: (context, ref, _) {
             final foldTurns = ref.watch(settingsProvider.select((s) => s.foldCompletedTurns));
             final notifier = ref.read(settingsProvider.notifier);
@@ -290,7 +346,7 @@ class SettingsScreen extends ConsumerWidget {
             );
           },
         ),
-        _SettingsHubGroup(
+        if (stage == 2) _SettingsHubGroup(
           builder: (context, ref, _) {
             final colors = DshColors.of(context);
             final exempt = android ? ref.watch(batteryExemptProvider.select((s) => s.value)) : null;
@@ -350,7 +406,7 @@ class SettingsScreen extends ConsumerWidget {
             );
           },
         ),
-        _SettingsHubGroup(
+        if (stage == 2) _SettingsHubGroup(
           builder: (context, ref, _) {
             final engine = ref.watch(
               localRuntimeProvider.select((runtime) {
@@ -392,7 +448,7 @@ class SettingsScreen extends ConsumerWidget {
             );
           },
         ),
-        _SettingsHubGroup(
+        if (stage == 2) _SettingsHubGroup(
           builder: (context, ref, _) {
             final update = ref.watch(
               appUpdateProvider.select((s) => (newVersion: s.hasUpdate && !s.isSkipped, version: s.current.name)),
@@ -454,7 +510,7 @@ class SettingsScreen extends ConsumerWidget {
       fit: StackFit.expand,
       children: [
         themedPage,
-        const Positioned(left: 0, top: 0, child: SeatProbe()),
+        if (stage == 2) const Positioned(left: 0, top: 0, child: SeatProbe()),
       ],
     );
   }

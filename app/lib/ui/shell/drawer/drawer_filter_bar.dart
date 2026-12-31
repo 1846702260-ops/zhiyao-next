@@ -1,4 +1,4 @@
-// The drawer's one compact Work filter: All, Running, owner-created, ZhiYao-assigned.
+// The drawer's one compact Work filter: All, Running, Work, and a shortcut to Spaces.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,13 +16,15 @@ import '../../../state/work_session_source_state.dart';
 import '../../common/capsule_chip.dart';
 import '../../common/read_list_status.dart';
 import '../../theme/app_icons.dart';
+import '../../spaces/spaces_page.dart';
 import '../../theme/theme.dart';
 
 /// One row of filter capsules, the first one's edge on the drawer's 10 line.
-/// Scrolls sideways when a large text size needs it. Hidden while the list is
-/// empty and nothing is filtered.
+/// Scrolls sideways when a large text size needs it. Without the Spaces shortcut, hide when
+/// the list is empty and nothing is filtered.
 class DrawerFilterBar extends ConsumerStatefulWidget {
-  const DrawerFilterBar({super.key});
+  const DrawerFilterBar({super.key, this.onOpenSpaces});
+  final VoidCallback? onOpenSpaces;
 
   /// Gap between capsules.
   static const gap = 4.0;
@@ -48,15 +50,21 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
     });
     final l10n = context.l10n;
     final desktop = isDesktop;
+    final openSpaces = widget.onOpenSpaces;
+    String label(DrawerFilter f) => f == DrawerFilter.running && !desktop ? spText(context, '运行', 'Running') : f.label;
+    final work = desktop ? l10n.workSourceOwner : l10n.modeWork;
     final filter = ref.watch(drawerFilterProvider);
     final sourceFilter = ref.watch(workSessionSourceFilterProvider);
-    final scope = ref.watch(drawerScopeProvider);
+    final scope =
+        ref.watch(drawerScopeProvider) ??
+        (openSpaces == null ? null : const DrawerScope(sessions: [], bots: [], scoped: false, readOnly: true));
     final origins = ref.watch(workSessionOriginsProvider);
-    final visibleSessions = scope?.sessions.where(
-      (s) => drawerWorkVisible(drawerWorkSource(s, origins)),
-    );
+    final visibleSessions = scope?.sessions.where((s) => drawerWorkVisible(drawerWorkSource(s, origins)));
     if (scope == null ||
-        (visibleSessions!.isEmpty && filter == DrawerFilter.all && sourceFilter == WorkSessionSourceFilter.all)) {
+        (visibleSessions!.isEmpty &&
+            openSpaces == null &&
+            filter == DrawerFilter.all &&
+            sourceFilter == WorkSessionSourceFilter.all)) {
       return const SizedBox(width: double.infinity);
     }
     final requests = scope.readOnly ? const <String, PendingKind>{} : ref.watch(pendingInteractionsProvider);
@@ -121,8 +129,8 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
         Semantics(
           label: l10n.shellFilterLabel(
             f == filter && sourceFilter == WorkSessionSourceFilter.all && stale
-                ? readListHeading(f.label, scope.status)
-                : f.label,
+                ? readListHeading(label(f), scope.status)
+                : label(f),
           ),
           selected: f == filter && sourceFilter == WorkSessionSourceFilter.all,
           excludeSemantics: true,
@@ -134,14 +142,14 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
             child: desktop
                 ? _DesktopFilterChip(
                     key: ValueKey('drawer-filter-${f.name}'),
-                    label: f.label,
+                    label: label(f),
                     selected: f == filter && sourceFilter == WorkSessionSourceFilter.all,
                     onSelected: () => select(f),
                   )
                 : CapsuleChoiceChip(
                     segment: DrawerSegment.status,
                     indicator: indicator(f),
-                    label: f.label,
+                    label: label(f),
                     selected: f == filter && sourceFilter == WorkSessionSourceFilter.all,
                     onSelected: () => select(f),
                   ),
@@ -152,33 +160,32 @@ class _DrawerFilterBarState extends ConsumerState<DrawerFilterBar> {
           selected: sourceFilter == source,
           button: true,
           excludeSemantics: true,
-          label: l10n.shellFilterLabel(
-            sourceFilter == source && stale
-                ? readListHeading(
-                    source == WorkSessionSourceFilter.owner ? l10n.workSourceOwner : l10n.workSourceZhiyao,
-                    scope.status,
-                  )
-                : source == WorkSessionSourceFilter.owner
-                ? l10n.workSourceOwner
-                : l10n.workSourceZhiyao,
-          ),
+          label: l10n.shellFilterLabel(sourceFilter == source && stale ? readListHeading(work, scope.status) : work),
           onTap: () => selectSource(source),
           child: _StatusHalo(
             key: ValueKey('drawer-source-filter-${source.name}'),
             active: sourceFilter == source && stale,
             child: desktop
                 ? _DesktopFilterChip(
-                    label: source == WorkSessionSourceFilter.owner ? l10n.workSourceOwner : l10n.workSourceZhiyao,
+                    label: work,
                     selected: sourceFilter == source,
                     onSelected: () => selectSource(source),
                   )
                 : CapsuleChoiceChip(
                     segment: DrawerSegment.status,
-                    label: source == WorkSessionSourceFilter.owner ? l10n.workSourceOwner : l10n.workSourceZhiyao,
+                    label: work,
                     selected: sourceFilter == source,
                     onSelected: () => selectSource(source),
                   ),
           ),
+        ),
+      if (openSpaces != null)
+        CapsuleChoiceChip(
+          key: const ValueKey('drawer-owner-spaces'),
+          segment: DrawerSegment.status,
+          label: spText(context, '空间', 'Spaces'),
+          selected: false,
+          onSelected: openSpaces,
         ),
     ];
     return DrawerSegments(children: chips);

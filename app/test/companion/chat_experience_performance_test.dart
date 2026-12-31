@@ -678,6 +678,28 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('idle resume waits for a frame, syncs once and keeps the draft', (tester) async {
+    final peer = _Peer();
+    await _open(tester, peer, _Chat(_state()));
+    await tester.enterText(find.byType(TextField), '保留草稿');
+    await tester.pump();
+    final before = peer.lists;
+    for (final state in const [
+      AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused,
+      AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    expect(peer.lists, before);
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 4));
+    await pumpFrames(tester);
+    expect(peer.lists - before, 1);
+    expect(peer.taskWrites, 0);
+    expect(find.text('保留草稿'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('60 streaming UI updates keep one current message and draft, with measured historical reads and task-list calls', (tester) async {
     final peer = _Peer();
     final history = List<ChatItem>.generate(300, (i) =>

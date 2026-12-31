@@ -5,18 +5,21 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../theme/app_icons.dart';
+import 'library_page.dart';
 import 'space_api.dart';
 import 'spaces_page.dart';
 
 class SpaceDrawerEntry extends ConsumerWidget {
-  const SpaceDrawerEntry({super.key, required this.onClose});
+  const SpaceDrawerEntry({super.key, required this.onClose, this.library = false});
+  final bool library;
   final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // HomeShell hides the retained drawer with Visibility/TickerMode. This
     // branch disposes pinned polling before it subscribes to the current Host.
-    if (!TickerMode.of(context)) return const SizedBox.shrink();
+    if (!TickerMode.valuesOf(context).enabled) return const SizedBox.shrink();
     final api = ref.watch(spacesApiProvider);
     void open([String? id]) {
       unawaited(openOwnerSpaces(context, spaceId: id));
@@ -29,12 +32,20 @@ class SpaceDrawerEntry extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ListTile(
-            key: const ValueKey('drawer-owner-spaces'),
+            key: ValueKey(library ? 'drawer-library' : 'drawer-owner-spaces'),
             dense: true,
-            leading: Icon(Icons.dashboard_customize_outlined, color: Theme.of(context).colorScheme.primary),
-            title: Text(spText(context, '空间', 'Spaces')),
+            leading: Icon(
+              library ? AppIcons.files : Icons.dashboard_customize_outlined,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            title: Text(library ? spText(context, '资料库', 'Library') : spText(context, '空间', 'Spaces')),
             trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-            onTap: open,
+            onTap: library
+                ? () {
+                    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LibraryPage()));
+                    onClose();
+                  }
+                : open,
           ),
           _PinnedSpaces(key: ObjectKey(api), api: api, onOpen: open),
         ],
@@ -81,8 +92,13 @@ class _PinnedSpacesState extends State<_PinnedSpaces> {
   }
 
   Future<void> _refresh() async {
-    if (!mounted || !_foreground || _reading || !TickerMode.of(context) || !(ModalRoute.of(context)?.isCurrent ?? true))
+    if (!mounted ||
+        !_foreground ||
+        _reading ||
+        !TickerMode.valuesOf(context).enabled ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
       return;
+    }
     _reading = true;
     try {
       final rows = await widget.api.list();

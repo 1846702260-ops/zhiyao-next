@@ -22,7 +22,8 @@ class RecentPhotos {
   final Future<List<AssetEntity>?> Function(bool request) list;
   final Future<Uint8List?> Function(AssetEntity asset) read;
   final _pending = <String, Future<Uint8List?>>{};
-  final _ready = <String, Uint8List>{};
+  final _ready = <(String, int?), Uint8List>{};
+  (String, int?) _key(AssetEntity asset) => (asset.id, asset.modifiedDateSecond);
   Future<List<AssetEntity>?>? _page;
   List<AssetEntity>? _items;
 
@@ -41,16 +42,31 @@ class RecentPhotos {
 
   static Future<Uint8List?> _read(AssetEntity asset) => asset.thumbnailDataWithSize(const ThumbnailSize.square(240));
 
-  void clear() {
+  // Drop the authorization snapshot on resume. Recheck permission and the
+  // album only when visible, then reuse unchanged, still accessible images.
+  void invalidateAlbum() {
     _page = null;
     _items = null;
     _pending.clear();
+  }
+
+  void clear() {
+    invalidateAlbum();
     _ready.clear();
   }
 
   Future<List<AssetEntity>?> load({bool request = false}) {
     if (request) clear();
-    return _page ??= list(request);
+    if (_page case final current?) return current;
+    late final Future<List<AssetEntity>?> page;
+    page = list(request).then((assets) {
+      if (page != _page) return null;
+      final allowed = assets?.map(_key).toSet();
+      _ready.removeWhere((key, _) => allowed == null || !allowed.contains(key));
+      _items = assets;
+      return assets;
+    });
+    return _page = page;
   }
 
   Future<void> warmUp(BuildContext context) async {
@@ -58,7 +74,6 @@ class RecentPhotos {
     try {
       final assets = await page;
       if (page != _page || assets == null || !context.mounted) return;
-      _items = assets;
       for (final asset in assets.take(8)) {
         if (page != _page || !context.mounted) break;
         unawaited(_precache(asset, context, page));
@@ -78,8 +93,10 @@ class RecentPhotos {
   Future<Uint8List?> thumbnail(AssetEntity asset) => _pending.putIfAbsent(asset.id, () async {
     final page = _page;
     try {
+      final cached = _ready[_key(asset)];
+      if (cached != null) return cached;
       final bytes = await read(asset);
-      if (bytes != null && page == _page) _ready[asset.id] = bytes;
+      if (bytes != null && page == _page) _ready[_key(asset)] = bytes;
       return bytes;
     } on Object {
       return null;
@@ -143,6 +160,9 @@ class _MusePlusState extends State<MusePlus> {
                 if (photos != null)
                   Expanded(
                     child: FutureBuilder<List<AssetEntity>?>(
+                      // FutureBuilder otherwise retains the previous (possibly
+                      // revoked) selection until the permission read completes.
+                      key: ObjectKey(photos.load()),
                       future: photos.load(),
                       initialData: photos._items,
                       builder: (context, snapshot) {
@@ -179,7 +199,7 @@ class _MusePlusState extends State<MusePlus> {
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(9),
                                 child: FutureBuilder<Uint8List?>(
-                                  initialData: photos._ready[asset.id],
+                                  initialData: photos._ready[photos._key(asset)],
                                   future: photos.thumbnail(asset),
                                   builder: (context, s) => s.data == null
                                       ? ColoredBox(color: colors.surfaceContainerHigh)
