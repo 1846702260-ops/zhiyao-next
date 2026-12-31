@@ -34,6 +34,20 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import * as fsp from 'node:fs/promises';
 
+// Native status identity fence. With an exact owner scope the persisted
+// scope owner dominates every fallback. Legacy records can be read when
+// the current native event proves the owner/source or the only canonical
+// owner of this Chat is established; model-supplied IDs are not proofs.
+export function statusTaskOwnerAllowed(row,scope){
+ if(!scope||scope.ownerId===undefined)return true; // pre-existing internal callers
+ if(typeof scope.ownerId!=='string'||!scope.ownerId||scope.ownerId==='unauthenticated')return false;
+ if(row.scopeOwner)return row.scopeOwner.ownerId===scope.ownerId;
+ const source=row.originChatMessageId;
+ if(source&&scope.foreignMessageIds?.has(source))return false;
+ if(source&&scope.ownerMessageIds?.has(source))return true;
+ if(typeof scope.verifiedRequestId==='string'&&row.requestId===scope.verifiedRequestId)return true;
+ return scope.ownerId==='owner'&&scope.legacyCanonical===true;
+}
 export const MUSE_TASKS_PATH = '/dsh-go/v1/muse/tasks';
 const MAX_BODY = 64 * 1024;
 const MAX_TASKS = 200;
@@ -1893,7 +1907,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(doc.admissions.length>=4096||doc.admissions.some(x=>x.key===key))throw new MuseTaskError(409,'muse/admission-identity','原请求已记录或准入记录容量已满。');
       doc.admissions.push({key,token,mode,requestId:input.requestId,chatSessionId:input.chat.sessionId,payloadHash:journalHash(input),
         stage:'preparing',selection,selectionSource,originChatMessageId:intent?.currentEventId??null,ownerEventRef:intent?.ownerEventRef??null,
-        createdAtMs:now(),updatedAtMs:now()});
+        ...(intent?.scopeOwner?{scopeOwner:intent.scopeOwner}:{}),createdAtMs:now(),updatedAtMs:now()});
     });}catch(error){activeAdmissions.delete(key);throw error;}
     return token;
   }
@@ -2690,7 +2704,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
         if(!await stillAuthorized()){await mark('route-revoked');return recoveryResult('recovery_route_not_authorized','主人授权、原任务或备选模型路线已改变，未启动新工作。');}
         // Reuse exact original admitted goal, same workspace, native permission
         // and current route checks; no model-authored expansion or new URLs.
-        const intent={currentEventId:parent.originChatMessageId,ownerEventIds:parent.ownerEventIds,ownerEventRef:parent.ownerEventRef,intentRevision:parent.intentRevision,targetRefs:parent.intentTargets,scheduleDelivery:parent.scheduleDelivery};
+        const intent={currentEventId:parent.originChatMessageId,ownerEventIds:parent.ownerEventIds,ownerEventRef:parent.ownerEventRef,intentRevision:parent.intentRevision,targetRefs:parent.intentTargets,scheduleDelivery:parent.scheduleDelivery,scopeOwner:parent.scopeOwner};
         const key=idemKey(parent.chat,attempt.requestId);
         const out=await submitNew({chat:parent.chat,requestId:attempt.requestId,requestHash:attempt.requestId,goal:parent.goal,title:('续办 · '+parent.title).slice(0,MAX_TITLE),
           work:parent.standardWork?{cwd:parent.cwd}:{},research:Boolean(parent.research),standardWork:Boolean(parent.standardWork),operation:parent.operation,depth:parent.depth,intent,signal,owner,
@@ -2748,12 +2762,22 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     return out;
   }
-  async function progress(sessionId,taskId,requestId) {
-    const matchingRows=(await index.list()).filter(r=>(r.research||r.standardWork)&&r.chat.sessionId===sessionId&&(taskId===undefined||r.taskId===taskId)&&(requestId===undefined||r.requestId===requestId))
-      .sort((a,b)=>b.createdAtMs-a.createdAtMs),rows=matchingRows.slice(0,20);
-    const native=requestId?{rows:[],coverage:'request-scoped',matchingCount:0,hasMore:false}:await readNativeWorkflowTasks(webCtx,sessionId,{taskId,limit:20});
-    const matchingJournals=(await index.admissions()).filter(a=>a.chatSessionId===sessionId&&(!requestId||a.requestId===requestId)&&(!taskId||a.taskId===taskId)&&!matchingRows.some(r=>r.key===a.key))
+  async function progress(sessionId,taskId,requestId,ownerScope) {
+    const sameChatRows=(await index.list()).filter(r=>(r.research||r.standardWork)&&r.chat.sessionId===sessionId);
+    const sameChatJournals=(await index.admissions()).filter(a=>a.chatSessionId===sessionId);
+    // The product is single-owner by default, but explicit foreign scope in
+    // this Chat must disable unverified legacy fallback. Never let actual
+    // projection side-step a proven owner/event mismatch in references.
+    const scope=ownerScope&&{...ownerScope,legacyCanonical:ownerScope.legacyCanonical===true&&
+      ![...sameChatRows,...sameChatJournals].some(r=>r.scopeOwner&&r.scopeOwner.ownerId!==ownerScope.ownerId)};
+    const selectedRows=sameChatRows.filter(r=>(taskId===undefined||r.taskId===taskId)&&(requestId===undefined||r.requestId===requestId));
+    const matchingRows=selectedRows.filter(r=>statusTaskOwnerAllowed(r,scope)).sort((a,b)=>b.createdAtMs-a.createdAtMs),rows=matchingRows.slice(0,20);
+    const native=requestId?{rows:[],coverage:'request-scoped',matchingCount:0,hasMore:false}:await readNativeWorkflowTasks(webCtx,sessionId,{taskId,limit:20,owner:scope?.ownerId});
+    const selectedJournals=sameChatJournals.filter(a=>(!requestId||a.requestId===requestId)&&(!taskId||a.taskId===taskId));
+    const matchingJournals=selectedJournals.filter(a=>statusTaskOwnerAllowed(a,scope)&&!selectedRows.some(r=>r.key===a.key))
       .sort((a,b)=>(b.updatedAtMs??b.createdAtMs??0)-(a.updatedAtMs??a.createdAtMs??0));
+    const requestProjectionAllowed=requestId&&(!scope||scope.legacyCanonical===true||scope.verifiedRequestId===requestId)&&
+      ![...selectedRows,...selectedJournals].some(r=>!statusTaskOwnerAllowed(r,scope));
     const journals=matchingJournals.slice(0,20),admissions=await Promise.all(journals.map(async a=>journalReply(await reconcileJournal(a))));
     const projection={scope:taskId||requestId?'exact-selector':'same-chat-recent',taskLimit:20,admissionLimit:20,
       managedMatched:matchingRows.length,managedSelected:rows.length,managedCoverage:matchingRows.length>rows.length?'bounded':'complete',
@@ -2761,7 +2785,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       nativeWorkflowCoverage:native.coverage,nativeWorkflowMatched:native.matchingCount??null,
       hasMore:matchingRows.length>rows.length||matchingJournals.length>journals.length||native.hasMore===true,
       coverage:native.coverage==='unknown'?'unknown':native.coverage==='bounded'||matchingRows.length>rows.length||matchingJournals.length>journals.length?'bounded':'complete'};
-    if(!rows.length&&!native.rows.length&&!admissions.length)return JSON.stringify({ok:true,kind:taskId||requestId?'task_not_found':'no_verified_task',tasks:[],admissions:[],actualProjection:{...projection,tasksReturned:0},message:'没有核实到对应原生后台任务；不要推测或重新派活。',...(requestId?{originalAdmission:(await admissionProjection(sessionId,[requestId]))[requestId]}:{})});
+    if(!rows.length&&!native.rows.length&&!admissions.length)return JSON.stringify({ok:true,kind:taskId||requestId?'task_not_found':'no_verified_task',tasks:[],admissions:[],actualProjection:{...projection,tasksReturned:0},message:'没有核实到对应原生后台任务；不要推测或重新派活。',...(requestProjectionAllowed?{originalAdmission:(await admissionProjection(sessionId,[requestId]))[requestId]}:{})});
     const tasks=await Promise.all(rows.map(async row=>{
       try{
         const t=await liveView(row);

@@ -319,3 +319,43 @@ test('native owner literal identifier matches natural punctuation but never a lo
  const r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences({taskId:b.taskId});
  assert.equal(r.total,0);assert.equal(r.selector.value,longer);assert.equal(r.items.length,0);assert(r.selectorConflict);
 });
+
+import {createControl} from '../bridge/dsh-go-bridge/lib/companion/control.js';
+import {statusTaskOwnerAllowed} from '../bridge/dsh-go-bridge/lib/muse-tasks.js';
+
+test('status actual projection cannot read any task when authentic current owner event is unavailable',async()=>{
+ const session={id:'session-native-owner-status',seq:1,readEvents:async()=>[]},agent={id:session.id,session,status:'running'};
+ const policy={blocked:()=>false,snapshot:()=>({revision:1})};
+ let reads=0;const ctl=createControl(()=>({progress:async()=>{reads++;return JSON.stringify({ok:true,tasks:[{private:'never expose'}]});}}),
+  {ctx:{},getService:name=>name==='agents'?{get:()=>agent,currentInitiator:()=>agent}:name==='zyOwnerPolicy'?policy:null});
+ ctl.claim(agent,{id:'native-status-claim',role:'user',source:{kind:'user',rpcId:'actual-rpc',principal:{kind:'owner',id:'owner'}},content:[{type:'text',text:'查看上次任务状态'}]},1);
+ const result=JSON.parse(await ctl.run({action:'status'},{agent,callId:'actual-call',signal:new AbortController().signal},()=>true,null,{},{}));
+ assert.equal(result.ok,false);assert.equal(result.kind,'work_status_only');assert.equal(reads,0);assert.deepEqual(result.references,[]);assert.equal(result.actual,undefined);
+});
+
+test('actual task index owner projection: real scope dominates; legacy canonical single-owner or verified exact owner request only',()=>{
+ const owner={ownerId:'owner',legacyCanonical:true,ownerMessageIds:new Set(['o']),foreignMessageIds:new Set(['foreign'])};
+ const other={ownerId:'other',legacyCanonical:false,ownerMessageIds:new Set(['foreign']),foreignMessageIds:new Set(['o'])};
+ assert(statusTaskOwnerAllowed({scopeOwner:{ownerId:'owner'}},owner));
+ assert(!statusTaskOwnerAllowed({scopeOwner:{ownerId:'other'},originChatMessageId:'o'},owner));
+ assert(!statusTaskOwnerAllowed({scopeOwner:{ownerId:'owner'},requestId:'r'},{...other,verifiedRequestId:'r'}));
+ assert(statusTaskOwnerAllowed({originChatMessageId:'o'},{...owner,legacyCanonical:false}));
+ assert(!statusTaskOwnerAllowed({originChatMessageId:'foreign',requestId:'r'},{...owner,verifiedRequestId:'r'}));
+ assert(statusTaskOwnerAllowed({requestId:'legacy'},owner));
+ assert(!statusTaskOwnerAllowed({requestId:'legacy'},{...owner,legacyCanonical:false}));
+ assert(!statusTaskOwnerAllowed({requestId:'legacy'},other));
+ assert(statusTaskOwnerAllowed({requestId:'legacy'},{...other,verifiedRequestId:'legacy'}));
+ assert(!statusTaskOwnerAllowed({requestId:'wrong'},{...other,verifiedRequestId:'legacy'}));
+ assert(!statusTaskOwnerAllowed({scopeOwner:{}},owner));
+ assert(!statusTaskOwnerAllowed({},{ownerId:'unauthenticated',legacyCanonical:true}));
+});
+
+test('specific ordinal or named-object historic task lookup preserves exact verified selector instead of generic original ambiguity',async()=>{
+ const f=fixture(),first=await addWork(f,1),second=await addWork(f,2);
+ for(const q of ['只核对第二份比较表对应的原任务。','检查第一项原任务','核对alpha.txt对应的原任务']){
+  const o=f.user(q),r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences({taskId:first.taskId});
+  assert.equal(r.total,1);assert.equal(r.items[0].resultId,first.taskId);assert.equal(r.selector.source,'tool-selector');assert(!r.ambiguous);
+ }
+ const o=f.user('查看原任务状态'),r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences({taskId:second.taskId});
+ assert(r.ambiguous);assert.equal(r.total,2);
+});

@@ -173,7 +173,7 @@ export async function readNativeWorkflowTasks(ctx,parent,{limit=20,taskId,signal
   const p=await ctx.get('sessionController')?.projections?.({sessionId:parent},signal);
   const projected=p?.kind==='sequenced'?p.values?.[KEY]:null;
   if(!projected||projected.sessionId!==parent||!Array.isArray(projected.runs))return empty();
-  const runs=projected.runs.filter(r=>!owner||r.ownerId==='owner'||r.ownerId===owner);
+  const runs=projected.runs.filter(r=>!owner||r.ownerId===owner);
   // Sort latest children, verify native header and exact live/end state.
   const matching=runs.flatMap(r=>r.children.map(c=>({r,c}))).filter(({c})=>!taskId||nativeWorkflowTaskId(parent,c.childId)===taskId)
    .sort((a,b)=>b.r.registeredSeq-a.r.registeredSeq||b.c.startSeq-a.c.startSeq);

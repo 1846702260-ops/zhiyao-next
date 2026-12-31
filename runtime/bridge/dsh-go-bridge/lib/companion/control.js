@@ -672,18 +672,25 @@ export function createControl(getRoutes, controlOptions = {}) {
       let claimMode=claim.mode;
       const ownerWorkStatus=async()=>{
         const refs=await authority.workReferences({intentId:args.intentId,taskId:args.taskId});
-        const r=getRoutes(), selector=refs.selector;
+        // The actual task index is not an alternate authorization source.
+        // If the current native owner event cannot be verified, do not read
+        // even the same-Chat actual projection or call a guessed request.
+        if(!refs.ok||!refs.statusOwnerScope||refs.statusOwnerScope.ownerId!==claimedOrigin.nativeOwnerId)
+          return JSON.stringify({ok:false,kind:'work_status_only',admission:'not-requested',references:[],
+            coverage:'unknown',eventCoverage:'unknown',referenceCoverage:'unknown',total:0,hasMore:null,
+            message:'当前真实主人事件尚未核实；未读取任务状态、未提交新任务。'});
+        const r=getRoutes(),scope=refs.statusOwnerScope,selector=refs.selector;
         const selectedIntent=selector?.kind==='intent'?selector.value:selector?undefined:args.intentId;
         const selectedTask=selector?.kind==='task'?selector.value:selector?undefined:args.taskId;
         const references=await Promise.all(refs.items.map(async item=>{
           let actual=null;
-          try{actual=parseDispatchResult(await r.progress(exec.agent.id,item.resultId??undefined,item.requestId));}catch{}
+          try{actual=parseDispatchResult(await r.progress(exec.agent.id,item.resultId??undefined,item.requestId,{...scope,verifiedRequestId:item.requestId}));}catch{}
           return {...item,actual:actual??{ok:false,kind:'state_unavailable'}};
         }));
         let actual=null;
         if(!refs.ambiguous&&!references.length&&selectedIntent&&!selectedTask){
           for(const known of workRequestReferences(exec.agent.id,selectedIntent)){
-            try{const task=parseDispatchResult(await r.progress(exec.agent.id,undefined,known.requestId));
+            try{const task=parseDispatchResult(await r.progress(exec.agent.id,undefined,known.requestId,scope));
               if(task&&(task.tasks?.length||task.admissions?.length||task.originalAdmission?.reservationState==='legacy-unverified'))
                 references.push({...known,intentId:selectedIntent,referenceState:'origin-outside-readable-window',canStartNew:false,actual:task});
             }catch{}
@@ -693,9 +700,9 @@ export function createControl(getRoutes, controlOptions = {}) {
         // sets. No specific selector may fall back to unrelated tasks or
         // confer new execution authority.
         if(!refs.ambiguous&&!selectedIntent&&!selectedTask){
-          try{actual=parseDispatchResult(await r.progress(exec.agent.id));}catch{}
+          try{actual=parseDispatchResult(await r.progress(exec.agent.id,undefined,undefined,scope));}catch{}
         }else if(!refs.ambiguous&&selectedTask&&!references.length){
-          try{actual=parseDispatchResult(await r.progress(exec.agent.id,selectedTask));}catch{}
+          try{actual=parseDispatchResult(await r.progress(exec.agent.id,selectedTask,undefined,scope));}catch{}
         }
         const coverage={coverage:refs.coverage,eventCoverage:refs.eventCoverage,referenceCoverage:refs.referenceCoverage,
           total:refs.total,totalScope:refs.totalScope,hasMore:refs.hasMore};
@@ -809,7 +816,7 @@ export function createControl(getRoutes, controlOptions = {}) {
           ...(priorIntent?{directFromPrior:{messageId:priorIntent.messageId,quote:sourceObjective}}:{}),
           direct:['fresh','query'].includes(claimMode)||claimMode==='confirmation'&&!!priorIntent,risk:'ordinary',toolName:'zy_read',label:sourceObjective});
         if(v.replay&&v.resultId&&v.outcome==='accepted'){
-          try{return {ok:false,raw:await getRoutes().progress(exec.agent.id,v.resultId)};}
+          try{return {ok:false,raw:await getRoutes().progress(exec.agent.id,v.resultId,v.requestId,{ownerId:claimedOrigin.nativeOwnerId,verifiedRequestId:v.requestId})};}
           catch{return {ok:false,raw:JSON.stringify({...v,kind:'admission_unconfirmed',message:'原任务已受理，请通过 status 核对原任务，未重复提交。'})};}
         }
         return v.ok===true&&!v.replay&&v.valid?.()?v:{ok:false,raw:JSON.stringify(v.kind==='intent_scope_conflict'?{...v,kind:'request_conflict',intentCode:v.kind}:v)};

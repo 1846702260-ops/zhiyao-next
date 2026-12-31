@@ -398,7 +398,8 @@ function ownerIdMention(value,id){
 function temporalWorkReference(value){
  const t=normalized(value);
  if(isRevocationText(t))return null;
- if(/(?:所有|全部|各个|各项|两个|多个|几项|哪些|分别|第[一二三四五六七八九十\d]+个|倒数|汇总|all\b|each\b)/iu.test(t))return null;
+ if(/(?:对应|属于|相关|有关|涉及)(?:的)?(?:原(?:来|先|本)?(?:的)?)?(?:任务|工作|派单)/u.test(t))return null;
+ if(/(?:所有|全部|各个|各项|两个|多个|几项|哪些|分别|第[一二三四五六七八九十百\d]+(?:个|份|项|条|轮|次|张|篇|种|组|批|步)|倒数|汇总|all\b|each\b)/iu.test(t))return null;
  const last=/(?:上(?:一?(?:个|项|份)|一次|次|回)|前(?:一个|一项)|刚才|刚刚|last|previous|prior)(?:的|\s){0,3}(?:任务|工作|派单|work|job|task)|(?:上次|上一回)(?:的)?(?:进度|状态|结果|完成情况)/iu;
  if(last.test(t))return 'latest-owner-event';
  if(/(?:原(?:来|先|本)?(?:的)?|之前的?|先前的?|该)(?:任务|工作|派单)/iu.test(t))return 'original-owner-event';
@@ -503,8 +504,14 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
     // returned four reference rows. "complete" means BOTH are complete.
     const referenceCoverage=hasMore?'bounded':'complete';
     const coverage=eventCoverage==='unknown'?'unknown':eventCoverage==='bounded'||hasMore?'bounded':'complete';
-    return {ok:true,coverage,eventCoverage,referenceCoverage,total,totalScope:'verified-in-event-window',hasMore,items,
+    const ownerMessageIds=new Set(d.ownerEvents.filter(e=>nativeOwnerId(e.data)===origin.owner).map(e=>e.data.id));
+    const foreignMessageIds=new Set(d.ownerEvents.filter(e=>nativeOwnerId(e.data)!==origin.owner).map(e=>e.data.id));
+    const result={ok:true,coverage,eventCoverage,referenceCoverage,total,totalScope:'verified-in-event-window',hasMore,items,
       ...(selector?{selector}:{}),...(ambiguous?{ambiguous:true}:{}),...(selectorConflict?{selectorConflict:true}:{})};
+    // Internal provenance, intentionally omitted from model/UI serialization.
+    Object.defineProperty(result,'statusOwnerScope',{value:{ownerId:origin.owner,ownerMessageIds,foreignMessageIds,
+      legacyCanonical:origin.owner==='owner'&&eventCoverage!=='unknown'&&foreignMessageIds.size===0}});
+    return result;
    }catch{return unavailable();}
   },
   /** A read-only scope can continue the immediately adjacent authenticated
