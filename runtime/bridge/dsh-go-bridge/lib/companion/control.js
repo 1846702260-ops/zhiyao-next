@@ -702,7 +702,7 @@ export function createControl(getRoutes, controlOptions = {}) {
         return JSON.stringify({ok:refs.ok!==false,kind:'work_status_only',admission:'not-requested',references,...coverage,
           ...(selector?{selector}:{}),...(refs.selectorConflict?{selectorConflict:true}:{}),...(refs.ambiguous?{selectionRequired:true}:{}),
           ...(actual?{actual,...(!selectedIntent&&!selectedTask?{actualScope:'same-chat-recent-up-to-20'}:{})}:{}),
-          message:refs.ambiguous?'主人原话指向多个真实任务，请说明要核对哪一项。本轮没有新派活。':
+          message:refs.ambiguous?'原话对应任务尚未能唯一核实（可能有多个任务或来源不完整），请确认要核对哪一项。本轮没有新派活。':
             references.length?'已按原始主人事件和原生请求核对；本轮没有新派活。原授权撤回、已过期或不能唯一绑定时，请只报告原状态，不继续新操作。':
             '未核实到可续接的原主人工作授权；本轮没有新派活。现有原生任务可查看，若需要开始新任务请向主人自然确认具体工作范围。'});
       };

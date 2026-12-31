@@ -254,7 +254,7 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
  * the host distinguishes an actual action/object from a reference to an
  * existing execution and binds an exact owner clause to every side effect.
  * Politeness and status nouns do not grant or revoke authority. */
-const priorNoun=/(?:任务|工作|派活|派单|后台工作|委派|work|job|task)/iu;
+const priorNoun=/(?:任务|工作|派活|派单|后台工作|委派|\b(?:work|job|task)\b)/iu;
 const priorMarker=/(?:上(?:一?个|次|回)|前(?:一?个|次)|先前|此前|之前|刚才|刚刚|原(?:来|本|先)?|那(?:个|项|份)?|这(?:个|项|份)?|该|已有|现有|当前|previous|prior|last|existing|that|this)/iu;
 const observation=/(?:进展|进度|状态|结果|完成情况|运行情况|怎么样|如何了|做得怎样|还在|完成(?:了)?[吗没么]|好(?:了)?[吗没么]|成功(?:了)?[吗没么]|有没(?:有)?(?:完成|结果|进展|进度)|为什(?:么|麽)(?:还|没有|没|不)|怎么(?:还|没有|没|不|样)|哪(?:一)?步|是否(?:已经|完成|在做|成功)|什么时候|多久|卡(?:住|了)|status|progress|how far|done yet|is .* finished)/iu;
 const readVerb=/^(?:查询|搜索|查阅|查找|查一下|查查|查|检查|核对|查看|看一下|看看|看|读取|阅读|列出|核验|check|search|read|show|look(?: up)?|find)\s*/iu;
@@ -302,8 +302,15 @@ function workClauses(value){
   const masked=clause.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|```[\s\S]*?```/gu,m=>' '.repeat(m.length));
   out.push({text:clause,normalized:normalized(clause),masked:normalized(masked),start:base,end:base+clause.length,question:/[?？]/u.test(delimiter)});
  };
- for(const m of raw.matchAll(/[。；;！？!?\n，,]+/gu)){
-  if(covered(m.index))continue;add(m.index,m[0]);start=m.index+m[0].length;
+ for(const m of raw.matchAll(/[。；;！？!?\n，,]+|(?:并且|然后|以及|同时|另外|另开|并)/gu)){
+  if(covered(m.index))continue;
+  const punctuation=/^[。；;！？!?\n，,]/u.test(m[0]);
+  if(punctuation){add(m.index,m[0]);start=m.index+m[0].length;continue;}
+  // Conjunctions separate owner source spans only when the continuation
+  // has its own action frame, not when "并" occurs in a domain noun.
+  const keep=/^(?:另开|另外)$/u.test(m[0]);
+  const next=m.index+(keep?0:m[0].length);
+  if(m.index>start&&action.test(normalized(raw.slice(next)))){add(m.index);start=next;}
  }
  add(raw.length);return out;
 }
@@ -373,6 +380,19 @@ export function workClaimAnalysis(value,{ownerObjective,objective,hasReference=f
 }
 export function workClaimMode(value,context={}){return workClaimAnalysis(value,context).mode;}
 
+// Resolve only explicit singular execution references, not generic status
+// or ordinal queries. A native origin event may have several sibling Work
+// requests; its source sequence is the referent, not which finished last.
+function temporalWorkReference(value){
+ const t=normalized(value);
+ if(isRevocationText(t))return null;
+ if(/(?:所有|全部|各个|各项|两个|多个|几项|哪些|分别|第[一二三四五六七八九十\d]+个|倒数|汇总|all\b|each\b)/iu.test(t))return null;
+ const last=/(?:上(?:一?(?:个|项|份)|一次|次|回)|前(?:一个|一项)|刚才|刚刚|last|previous|prior)(?:的|\s){0,3}(?:任务|工作|派单|work|job|task)|(?:上次|上一回)(?:的)?(?:进度|状态|结果|完成情况)/iu;
+ if(last.test(t))return 'latest-owner-event';
+ if(/(?:原(?:来|先|本)?(?:的)?|之前的?|先前的?|该)(?:任务|工作|派单)/iu.test(t))return 'original-owner-event';
+ return null;
+}
+
 export function workRequestReferences(sessionId,intentId){
  if(typeof sessionId!=='string'||typeof intentId!=='string'||!/^[a-f0-9]{64}$/.test(intentId))return [];
  return ['work.standard-work','work.research'].map(action=>({action,requestId:hash({intentId,action,sessionId})}));
@@ -408,8 +428,16 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
       const later=d.ownerEvents.some(e=>e.seq>r.seq&&nativeOwnerId(e.data)===origin.owner&&isRevocationText(text(e.data)));
       const referenceState=later?'revoked':r.ownerPolicyRevision!==rev?'policy-changed':stamp>r.expiresAtMs?'expired':'original-scope';
       const accepted=d.events.find(e=>e.seq>r.seq&&e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.chatSessionId===sessionId&&e.data.requestId===r.requestId&&e.data.status==='accepted'&&SAFE_ID.test(e.data.taskId??''));
+      // The actual operation's origin can precede the confirmation; retain
+      // the native source-event identity only when its original owner and
+      // RPC digest both verify. Do not rank by result/completion timestamp.
+      const sc=r.scopeOwner;
+      const scopeSource=sc?d.ownerEvents.find(e=>e.seq===sc.eventSeq&&e.data.id===sc.messageId&&
+        nativeOwnerId(e.data)===origin.owner&&sc.ownerId===origin.owner&&digest(e.data.source.rpcId)===sc.eventRef):
+        r.proposalMessageId===r.ownerMessageId?source:null;
       return [{intentId:r.intentId,requestId:r.requestId,action:r.action,phase:accepted?'accepted':r.phase,label:r.label,
-        ownerMessageId:r.ownerMessageId,resultId:r.resultId??accepted?.data.taskId??null,referenceState,canStartNew:false}];
+        ownerMessageId:r.ownerMessageId,resultId:r.resultId??accepted?.data.taskId??null,referenceState,canStartNew:false,
+        _sourceSeq:scopeSource?.seq??null}];
     });
     // A literal native identifier in the current authenticated owner message
     // is a stronger selector than a model guess. Multiple identifiers are a
@@ -417,7 +445,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
     const tokens=new Set(normalized(origin.text).match(/[A-Za-z0-9_.:@-]+/gu)??[]);
     const explicit=verified.filter(r=>tokens.has(r.intentId)||r.resultId&&tokens.has(r.resultId));
     const choices=[...new Set(explicit.map(r=>r.resultId??r.intentId))];
-    let selector=null,ambiguous=false,selectorConflict=false;
+    let selector=null,ambiguous=false,selectorConflict=false,temporalMatches=null;
     if(choices.length>1){ambiguous=true;}
     else if(explicit.length){
       const r=explicit[0],byTask=r.resultId&&tokens.has(r.resultId);
@@ -432,11 +460,34 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
       if(literalTasks.length+literalIntents.length>1){ambiguous=true;}
       else if(literalTasks.length===1){selectorConflict=taskId!==undefined&&taskId!==literalTasks[0]||intentId!==undefined;taskId=literalTasks[0];intentId=undefined;selector={kind:'task',value:taskId,source:'owner-event'};}
       else if(literalIntents.length===1){selectorConflict=intentId!==undefined&&intentId!==literalIntents[0]||taskId!==undefined;intentId=literalIntents[0];taskId=undefined;selector={kind:'intent',value:intentId,source:'owner-event'};}
-      else if(taskId!==undefined)selector={kind:'task',value:taskId,source:'tool-selector'};
-      else if(intentId!==undefined)selector={kind:'intent',value:intentId,source:'tool-selector'};
+      else {
+        const requestedKnown=(intentId===undefined&&taskId===undefined)||verified.some(r=>(intentId===undefined||r.intentId===intentId)&&(taskId===undefined||r.resultId===taskId));
+        const ref=requestedKnown?temporalWorkReference(origin.text):null;
+        if(ref&&verified.length){
+          const provable=eventCoverage!=='unknown'&&verified.every(r=>Number.isSafeInteger(r._sourceSeq));
+          const last=d.previous?.seq,prevTokens=new Set(normalized(text(d.previous?.data)).match(/[A-Za-z0-9_.:@-]+/gu)??[]);
+          const previousExplicit=verified.filter(r=>prevTokens.has(r.intentId)||r.resultId&&prevTokens.has(r.resultId));
+          if(provable){
+            if(ref==='latest-owner-event'){
+              const newest=Math.max(...verified.map(r=>r._sourceSeq));
+              temporalMatches=verified.filter(r=>r._sourceSeq===newest);
+            }else{
+              const adjacent=verified.filter(r=>r._sourceSeq===last);
+              temporalMatches=previousExplicit.length?previousExplicit:adjacent.length?adjacent:verified;
+            }
+          }else temporalMatches=verified;
+          if(provable&&temporalMatches.length===1){
+            const r=temporalMatches[0];
+            selectorConflict=(intentId!==undefined&&intentId!==r.intentId)||(taskId!==undefined&&taskId!==r.resultId);
+            if(r.resultId){selector={kind:'task',value:r.resultId,source:ref};taskId=r.resultId;intentId=undefined;}
+            else{selector={kind:'intent',value:r.intentId,source:ref};intentId=r.intentId;taskId=undefined;}
+          }else{ambiguous=true;}
+        }else if(taskId!==undefined)selector={kind:'task',value:taskId,source:'tool-selector'};
+        else if(intentId!==undefined)selector={kind:'intent',value:intentId,source:'tool-selector'};
+      }
     }
-    const filtered=ambiguous?explicit:verified.filter(r=>(intentId===undefined||r.intentId===intentId)&&(taskId===undefined||r.resultId===taskId));
-    const total=filtered.length,items=filtered.slice(0,4),hasMore=total>items.length;
+    const filtered=ambiguous?(temporalMatches??explicit):verified.filter(r=>(intentId===undefined||r.intentId===intentId)&&(taskId===undefined||r.resultId===taskId));
+    const total=filtered.length,items=filtered.slice(0,4).map(({_sourceSeq,...r})=>r),hasMore=total>items.length;
     // Native events may have been bounded or incomplete independently of the
     // returned four reference rows. "complete" means BOTH are complete.
     const referenceCoverage=hasMore?'bounded':'complete';

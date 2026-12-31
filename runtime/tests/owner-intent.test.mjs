@@ -274,3 +274,37 @@ test('incomplete native event page cannot claim complete coverage or create new 
  const result=await auth.authorize('work.standard-work',opts);assert(!result.ok);assert.equal(result.kind,'intent_evidence_unavailable');
  assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,2);
 });
+
+test('last execution resolves verified original owner event rather than completion order; siblings require selection',async()=>{
+ const f=fixture(),old=f.user('整理公开资料 A'),optA=workOpts(old.text),authA=f.authority(old,f.call(optA.payload,'zy_read'));
+ const a=await authA.authorize('work.standard-work',optA);assert(a.ok);
+ const newer=f.user('整理公开资料 B'),optB=workOpts(newer.text),authB=f.authority(newer,f.call(optB.payload,'zy_read'));
+ const b=await authB.authorize('work.standard-work',optB);assert(b.ok);
+ // Earlier task finishes later than newer task, but is not "last task".
+ await authB.finish(b,{state:'accepted',resultId:'muse-work-newer'});
+ await authA.finish(a,{state:'accepted',resultId:'muse-work-earlier'});
+ const q=f.user('请查一下上次任务的进度'),r=await f.authority(q,f.call({action:'status'},'zy_read')).workReferences({taskId:'muse-work-earlier'});
+ assert(r.selectorConflict);assert.equal(r.selector.source,'latest-owner-event');assert.equal(r.total,1);assert.equal(r.items[0].resultId,'muse-work-newer');
+ const sibling=f.user('读取 alpha.txt。读取 beta.txt');
+ const al=workOpts('读取 alpha.txt'),be={...workOpts('读取 beta.txt'),targetRefs:[{kind:'owner-work-scope',id:'second-distinct-scope'}]};
+ const x=f.authority(sibling,f.call(al.payload,'zy_read')),y=f.authority(sibling,f.call(be.payload,'zy_read'));
+ const xa=await x.authorize('work.standard-work',{...al,ownerIntent:'读取 alpha.txt'}),ya=await y.authorize('work.standard-work',{...be,ownerIntent:'读取 beta.txt'});
+ assert(xa.ok&&ya.ok);await x.finish(xa,{state:'accepted',resultId:'muse-work-sibling-a'});await y.finish(ya,{state:'accepted',resultId:'muse-work-sibling-b'});
+ const last=f.user('请查上次任务进度'),many=await f.authority(last,f.call({action:'status'},'zy_read')).workReferences({taskId:'muse-work-sibling-a'});
+ assert(many.ambiguous);assert.equal(many.total,2);assert.equal(many.selector,undefined);
+ const vague=f.user('查看原任务执行状态'),unknown=await f.authority(vague,f.call({action:'status'},'zy_read')).workReferences();
+ assert(unknown.ambiguous);assert(unknown.total>=2);
+ const explicit=f.user('查原任务 muse-work-sibling-b 的进度'),one=await f.authority(explicit,f.call({action:'status'},'zy_read')).workReferences();
+ assert.equal(one.total,1);assert.equal(one.items[0].resultId,'muse-work-sibling-b');
+ const generic=f.user('汇总所有任务历史进展'),all=await f.authority(generic,f.call({action:'status'},'zy_read')).workReferences();
+ assert.equal(all.total,4);assert.equal(all.selector,undefined);assert(!all.ambiguous);
+});
+
+test('conjunction separates old progress from independent new operation without removing action frame',()=>{
+ const s='查上次任务进度并整理今天新闻';
+ assert.equal(workClaimMode(s,{ownerObjective:'查上次任务进度'}),'status');
+ assert.equal(workClaimMode(s,{ownerObjective:'整理今天新闻'}),'fresh');
+ assert.equal(workClaimMode(s,{ownerObjective:s}),'selection-required');
+ assert.equal(workClaimMode('查看合并状态'),'fresh'); // not a fake split
+ assert.equal(workClaimMode('创建报告并核验文件'),'fresh'); // normal same-owner work
+});
