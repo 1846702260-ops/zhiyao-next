@@ -238,16 +238,21 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
     values=parsePatch(args.input).flatMap(op=>[op.path,op.moveTo]);
    }catch(error){
     if(error?.name==='PatchParseError')return false; // Native rejects malformed input itself.
-    return true; // Missing native parser: fail closed.
+    return 'unverified'; // Missing native parser: fail closed.
    }
   }
   if(!values.length)return false;
   const wd=ctx.get('workingDirectory');
   const cwd=wd?.ensure?await wd.ensure(exec.agent,exec.signal):exec.agent.session.header?.cwd;
+  let matched=false;const own=scratchPath(exec.agent);
   for(const v of values){
    if(typeof v!=='string')continue;
    const path=v.startsWith('~/')?resolve(homedir(),v.slice(2)):resolve(cwd??homedir(),v);
-   if(within(base,path))return true;
+   if(within(base,path)){
+    const real=await realpath(path).catch(()=>null);
+    if(!within(own,path)||!real||!within(own,real))return 'foreign';
+    matched='own';continue;
+   }
    if(search&&within(path,base))return 'ancestor';
    // Resolve the existing ancestor too, so an absent destination reached
    // through a symbolic directory cannot write into another scratch.
@@ -255,19 +260,24 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
    while(ancestor!==dirname(ancestor)){
     canonical=await realpath(ancestor).catch(()=>null);if(canonical)break;ancestor=dirname(ancestor);
    }
-   if(canonical&&within(base,canonical))return true;
+   if(canonical&&within(base,canonical))return 'foreign';
    if(canonical&&search&&within(canonical,base))return 'ancestor';
   }
-  return false;
+  return matched;
+ }
+ async function scratchGuard(exec){
+  const match=await referencesScratch(exec);if(!match)return null;
+  if(match==='own')await scratchRedirect(exec);
+  return deny(match==='ancestor'?'搜索根包含命令隔离结果区，请缩小到明确的普通工作目录。':
+    match==='own'?'命令工作区是可变隔离区；先用 zy_publish_command_file 验证并复制真实结果，再用原生读/展示。':
+    '不允许直接访问其他会话、未核实或非普通的隔离文件。未执行。');
  }
  // Hooks execute before native escalation prompts. Unknown modes cannot
  // widen this boundary; remote/PTY/persistent paths are not silently used.
  ctx.on('tools/pre-execute',async(exec,next)=>{
   if(!exec?.agent)return next();
   if(blockedProcessRoute(exec))return deny(processDenial(exec));
-  const scratchMatch=await referencesScratch(exec);
-  if(scratchMatch){if(scratchMatch===true)await scratchRedirect(exec);return deny(scratchMatch==='ancestor'?
-   '搜索根包含命令隔离结果区，请缩小到明确的普通工作目录。':'命令工作区是可变隔离区；先用 zy_publish_command_file 验证并复制真实结果，再用原生读/展示。');}
+  const scratchDenied=await scratchGuard(exec);if(scratchDenied)return scratchDenied;
   if(!commands.has(exec.name))return next();
   if(exec.name!=='bash'||exec.host!==undefined||!schemaIsNative(exec)||!bindings||!await facts||
      verifiedAgent(exec.agent)!==true||rev()===null)return deny(unavailable);
@@ -360,7 +370,7 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
   if(!exec?.agent)return next();
   if(blockedProcessRoute(exec))return fail(processDenial(exec));
   const scratchMatch=await referencesScratch(exec);
-  if(scratchMatch){if(scratchMatch===true)await scratchRedirect(exec);return fail(scratchMatch==='ancestor'?
+  if(scratchMatch){if(scratchMatch==='own')await scratchRedirect(exec);return fail(scratchMatch==='ancestor'?
    '搜索根包含命令隔离结果区，请缩小到明确的普通工作目录。':'须先用 zy_publish_command_file 从安全结果区正式交付。');}
   if(!commands.has(exec.name))return als.run({kind:'other-model-call'},()=>next());
   if(exec.name!=='bash'||exec.host!==undefined||!schemaIsNative(exec)||!bindings||!await facts||
@@ -412,7 +422,7 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
   }finally{if(reserved){pending--;busy.delete(scratchId);}}
  },{prepend:true});
  ctx.effect(()=>()=>{for(const scope of live)scope.controller.abort(new Error('命令隔离已停止'));},'zy-command-isolation-shutdown');
- return Object.freeze({scratchFor:agent=>verifiedAgent(agent)===true?scratchPath(agent):null,withArtifact,stageInput,
+ return Object.freeze({scratchFor:agent=>verifiedAgent(agent)===true?scratchPath(agent):null,withArtifact,stageInput,scratchGuard,
   status:()=>({status:platformState==='unavailable'||!bindings?'unavailable':lastLaunch,scope:'isolated-scratch',
     platform:process.platform,nativeBinding:bindings!==null,verifiedAt})});
 }

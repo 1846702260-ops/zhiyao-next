@@ -81,8 +81,9 @@ export function deriveReceiptState(row, result) {
     // file that has disappeared/changed before delivery.
     const facts=row?.executionEvidence;
     const artifactUnverified=plan.steps?.some(s=>s.proof==='artifact')&&facts&&
-      (facts.coverage!=='complete'||facts.limitations?.some(x=>['durable-file-mismatch','durable-file-unverified','native-present-readback-incomplete','native-present-version-changed','native-present-copy-unverified','native-present-artifact-unverified','file-readback-limit'].includes(x)));
-    const planVerified = plan.stopReason === 'verified'&&!artifactUnverified;
+      (facts.coverage!=='complete'||facts.limitations?.some(x=>['durable-file-mismatch','durable-file-unverified','native-present-readback-incomplete','native-present-version-changed','native-present-copy-unverified','native-present-artifact-unverified','native-present-source-unverified','file-readback-limit'].includes(x)));
+    const sourceDeliveryUnverified=facts?.limitations?.includes('native-present-source-unverified');
+    const planVerified = plan.stopReason === 'verified'&&!artifactUnverified&&!sourceDeliveryUnverified;
     if (summary && complex) {
       // Plan verification is evidence, not the user's answer: complex/calculation results
       // still go through the authorized model review (when allowed), carrying plan findings.

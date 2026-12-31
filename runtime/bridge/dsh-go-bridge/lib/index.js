@@ -709,8 +709,14 @@ export function apply(ctx, config) {
   // Only an in-memory mark on the exact native session can stop a plan.
   // No task-index read, tool allowlist or permission override for manual Work.
   ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.preparationToolGate?currentTasks.preparationToolGate(exec,next):preparationCwd(exec.agent)?{kind:'deny',reason:'主动准备的原生任务作用域尚未恢复，未执行。'}:next(),{prepend:true});
-  ctx.on('tools/pre-execute',(exec,next)=>currentTasks?.planStopped?.(exec)
-    ? {kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'} : next(),{prepend:true});
+  ctx.on('tools/pre-execute',async(exec,next)=>{
+    if(!currentTasks?.planStopped?.(exec))return next();
+    // A verified direct reference to this call's own scratch is still
+    // denied, but the actual command boundary records one safe correction
+    // before the general outside-workspace error would end the plan.
+    const scratchDenied=await commandIsolation.scratchGuard(exec);
+    return scratchDenied??{kind:'deny',reason:'计划已停止或验收已结束，请按真实结果汇报。'};
+  },{prepend:true});
   mountNativeWorkflowProjection(ctx);
   const orchestration=mountChatOrchestration(ctx);
   ctx.provide('zyForegroundYield',orchestration);

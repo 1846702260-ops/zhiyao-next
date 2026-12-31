@@ -257,7 +257,7 @@ test('declared generated artifact cannot be replaced by a present existing sourc
   assert.equal(blocked.deliverables,undefined);
   assert.deepEqual(blocked.deliveryObservations,{requested:1,delivered:0,withheld:1});
   assert.ok(blocked.limitations.includes('native-present-artifact-unverified'));
-  const source=await run(middle,{row:{...row,plan:{proofContract:2,steps:[{proof:'source',file}],evidence:[]}},verifyFile:metadata});
+  const source=await run(middle,{row:{...row,plan:{proofContract:2,steps:[{proof:'source',file}],evidence:[{kind:'source',tool:'read',file,seq:4,observedVersion:metadata()}]}},verifyFile:metadata});
   assert.equal(source.deliverables[0].role,'source');
   assert.equal(source.deliverables[0].sha256,digest(content));
 });

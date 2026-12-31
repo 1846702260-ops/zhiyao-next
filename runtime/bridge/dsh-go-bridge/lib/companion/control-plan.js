@@ -399,11 +399,27 @@ export function acceptedArtifactPaths(plan) {
   return [...paths];
 }
 
+// Post-verification delivery may also include an owner's already-existing
+// requested source file, but only a selected native read with a version in
+// this exact plan. It is not promoted to a generated artifact.
+export function acceptedSourcePaths(plan){
+  if(!plan||plan.stopReason&&plan.stopReason!=='verified'||plan.cursor!==plan.steps.length||
+      plan.steps.some(s=>s.status!=='verified'))return [];
+  const paths=new Set();
+  for(const step of plan.steps){
+    if(step.proof!=='source'||typeof step.file!=='string')continue;
+    const selected=step.refs?.map(n=>plan.evidence.find(e=>e.seq===n))??[];
+    if(selected.some(e=>e?.kind==='source'&&e.tool==='read'&&e.file===step.file&&!e.lineageUnknown&&e.observedVersion))
+      paths.add(step.file);
+  }
+  return [...paths];
+}
+
 export function guidance(plan) {
   if(plan.stopReason || plan.cursor===plan.steps.length){
     if(!plan.browserId&&!plan.stopReason&&plan.cursor===plan.steps.length){
-      const files=acceptedArtifactPaths(plan);
-      if(files.length)return '原生验收已结束。仅可在确实有未交付的成果时调用一次 present（文件必须来自已验收的实际成果：'+JSON.stringify(files)+'），然后直接自然汇报；禁止其他工具或重复交付。';
+      const files=[...new Set([...acceptedArtifactPaths(plan),...acceptedSourcePaths(plan)])];
+      if(files.length)return '原生验收已结束。仅可在主人确实需要交付且尚未交付时调用一次 present（文件必须来自本任务已验收的实际成果或已有原件：'+JSON.stringify(files)+'），然后直接自然汇报；禁止其他工具或重复交付。';
     }
     return '停止调用工具，按已有证据报告。未通过验收不得声称完成。';
   }

@@ -83,7 +83,7 @@ export function candidateCopyFile(plan,cwd,args){
   const file=literalTarget(cwd,args.file_path);
   const {sources,destinations}=copySubjects(plan);
   return file&&(sources.has(file)||destinations.has(file)||
-    plan.steps?.some(s=>s.proof==='artifact'&&s.file===file))?file:null;
+    plan.steps?.some(s=>['source','artifact'].includes(s.proof)&&s.file===file))?file:null;
 }
 export function fileReadVersion(plan,call,result,file,sessionId){
   if(result.sourceEventSeqs?.length!==1||result.sourceEventSeqs[0]!==call.seq||call.data.step!==result.data.step||

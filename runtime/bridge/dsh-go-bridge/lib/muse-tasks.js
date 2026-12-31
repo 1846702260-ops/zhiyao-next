@@ -1,6 +1,6 @@
 import {surfaceFormat} from './companion/surface-format.js';
 import {digest} from './companion/control-browser.js';
-import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
+import {acceptedArtifactPaths,acceptedSourcePaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {subjectCandidates} from './companion/plan-subject.js';
 import {plannedCopyPair,copyIntent,currentGeneratedVersions,currentPublishedProofs,currentCopyProofs,requiredCopies,sameCopy,candidateCopyFile,copySubjects,initialCopySource,sameVersion} from './companion/native-copy-proof.js';
 import {nativeExactCopy,nativeCreateFromBytes,nativeReadSnapshot,copyPath,narrowNativeCopyRoot} from './companion/native-copy-operation.js';
@@ -1107,7 +1107,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       if(result.stop){
         stopped.add(agent.session);
         if(result.ok&&args.decision==='accept'&&!target.plan.browserId&&!target.preparation){
-          const paths=acceptedArtifactPaths(target.plan);
+          const paths=[...new Set([...acceptedArtifactPaths(target.plan),...acceptedSourcePaths(target.plan)])];
           if(paths.length)verifiedPresent.set(agent.session,new Set(paths));
         }
       }
