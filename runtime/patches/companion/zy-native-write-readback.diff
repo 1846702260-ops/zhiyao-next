@@ -80,7 +80,7 @@
  				}
  			},
  			render: (_args, value) => [{
-@@ -653,7 +681,9 @@
+@@ -653,12 +681,14 @@
  			} catch (error) {
  				throw remediateFsError(sandbox.mapError(error, policy), target.displayPath);
  			}
@@ -91,6 +91,11 @@
  		},
  		presentCall(args) {
  			return {
+ 				card: "diff",
+ 				title: `Write ${args.file_path}`,
+ 				diffs: [{
+ 					path: args.file_path,
+ 					oldText: null,
 @@ -680,7 +710,8 @@
  				diffs
  			};
