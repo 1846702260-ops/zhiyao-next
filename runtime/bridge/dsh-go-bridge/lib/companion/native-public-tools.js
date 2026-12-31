@@ -109,4 +109,5 @@ export function includeNativePublicTools(ctx,{isPreparation=()=>false}={}){
   };
   const tools=[search,read];
   ctx.tools.include({get:(name,agent)=>visible(agent)?tools.find(t=>t.name===name):undefined,getAll:agent=>visible(agent)?tools:[]});
+  return workScope.turnKind;
 }
