@@ -109,6 +109,20 @@ test('manual Work uses its own authenticated turn, global read revocation surviv
  assert.equal(JSON.parse(revokedResult).kind,'owner_disabled');
  assert.equal(JSON.parse(await invoke('read','https://docs.python.org/3/',async()=>{ran++;})).kind,'owner_disabled');
  revoked=false;receipt='unknown';
+ assert.equal(api.turnKind(agent),'manual');
+ // Without a Chat task index the real owner RPC remains independent.
+ assert.equal(JSON.parse(await invoke('read','https://docs.python.org/3/',async()=>'{"ok":true}')).ok,true);
+ // The generated task brief and even an owner+bridge mixed turn cannot
+ // mint that authority from a missing or ambiguous managed index.
+ inbox({kind:'plugin:dsh-go-bridge',plugin:'dsh-go-bridge',form:'notice'});
+ assert.equal(api.turnKind(agent),'derived');
  assert.equal(JSON.parse(await invoke('read','https://docs.python.org/3/',async()=>{ran++;})).kind,'owner_origin_missing');
+ assert.equal(ran,2);
+ hooks.get('session/event')(session,{type:'turn/end',data:{turn:1}});
+ assert.equal(api.turnKind(agent),'unknown');
+ inbox({kind:'user',rpcId:'muse-abcdefghijklmnopqrstuv-p',principal:{kind:'owner'}});
+ assert.equal(api.turnKind(agent),'derived');
+ assert.equal(JSON.parse(await invoke('read','https://docs.python.org/3/',async()=>{ran++;})).kind,'owner_origin_missing');
+ inbox({kind:'user',rpcId:'g',principal:{kind:'guest'}});assert.equal(api.turnKind(agent),'unknown');
  assert.equal(ran,2);
 });
