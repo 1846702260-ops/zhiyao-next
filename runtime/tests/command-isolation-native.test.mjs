@@ -20,9 +20,10 @@ test('actual native shell/work scratch succeeds; indirect writes/network/credent
  await f.mount('dsh-bash-sandbox',{cwd:f.home,timeoutMs:5000,graceMs:50});
  await f.mount('dsh-shell-env');
  await f.mount('dsh-tool-bash',{enableRunInBackground:false,promoteOnTimeout:false});
- await f.mount('dsh-fs-observation-policy');await f.mount('dsh-tool-fs',{read:true,readImage:false,write:true,edit:false,applyPatch:false});await f.mount('dsh-tool-present',{maxFiles:4});
+ await f.mount('dsh-fs-observation-policy');await f.mount('dsh-tool-fs',{read:true,readImage:false,write:true,edit:false,applyPatch:true});await f.mount('dsh-tool-present',{maxFiles:4});
+ const redirects=[];
  const isolation=installCommandIsolation(f.ctx,{verifiedAgent:a=>a===f.agent,
-  policyRevision:()=>policy.snapshot().revision,home:f.home,maxDurationMs:10000});
+  policyRevision:()=>policy.snapshot().revision,home:f.home,maxDurationMs:10000,onScratchRedirect:exec=>redirects.push({name:exec.name,callId:exec.callId})});
  const protectedFile=join(f.home,'synthetic-protected.txt');
  await writeFile(protectedFile,'protected-v1');
  let hits=0;
@@ -41,6 +42,8 @@ test('actual native shell/work scratch succeeds; indirect writes/network/credent
   });return v;
  }
  assert.notEqual(isolation.status().status,'available','unexecuted host must not report ready');
+ const firstBlocked=await call('printf bad > blocked-first.txt',{sandbox_permissions:'danger-full-access',justification:'synthetic owner effect'});
+ assert.equal(firstBlocked.isError,true);assert.notEqual(isolation.status().status,'available','denied first call is no ready evidence');
  const good=await call("printf 'working\\n' > result.txt; cat result.txt");
  assert.equal(good.isError,false,JSON.stringify(good));assert.equal(good.value.exitCode,0,JSON.stringify(good.value));
  const scratch=isolation.scratchFor(f.agent);
@@ -103,10 +106,33 @@ test('actual native shell/work scratch succeeds; indirect writes/network/credent
  assert.equal(rawRead.isError,true);assert.equal(rawPresent.isError,true);
  const rawWrite=await call('',{file_path:join(scratch,'link.txt'),content:'bad'},'write');
  assert.equal(rawWrite.isError,true);
+ const scratchPatch=await call('',{input:'*** Begin Patch\n*** Add File: '+join(scratch,'native-bypass.txt')+'\n+blocked\n*** End Patch'},'apply_patch');
+ assert.equal(scratchPatch.isError,true);await assert.rejects(access(join(scratch,'native-bypass.txt')));
+ assert.deepEqual(redirects.map(x=>x.name),['read','present'],'only actual safe read redirects, not mutating tools');
+ assert.equal(new Set(redirects.map(x=>x.callId)).size,2);
  await assert.rejects(isolation.stageInput(f.agent,'link.txt',{bytes:input,sha256:hash}));
  await assert.rejects(isolation.stageInput(f.agent,'pipe',{bytes:input,sha256:hash}));
  // Changing real persisted owner policy while the process is active aborts
  // its native handle; no later write is possible.
+ // Real registry dispatch with registered sentinel tools representing the
+ // audited plugin/peer/PTC/CUA/MCP producers; no actual external services or
+ // installers are invoked in this synthetic negative fixture.
+ const invoked=[];
+ for(const name of ['plugin_manager','plugin_market','peers_send','peers_work','workflow','ralph','cua','cua_run_code','load_workspace_dependencies','mcp__fixture__mutate']){
+  f.ctx.tools.register({name,description:'Synthetic native tool boundary marker',parameters:{type:'object',additionalProperties:true},host:'independent',
+   output:{schema:{type:'string'},render:(_a,value)=>[{type:'text',text:value}]},
+   async execute(args){invoked.push({name,action:args.action??null});return 'fixture read';}});
+ }
+ for(const [name,args] of [
+  ['plugin_manager',{action:'install_bundle'}],['plugin_manager',{action:'set_plugin'}],['plugin_market',{action:'list_versions'}],
+  ['peers_send',{}],['peers_work',{}],['workflow',{}],['ralph',{}],['cua',{}],['cua_run_code',{}],
+  ['load_workspace_dependencies',{}],['mcp__fixture__mutate',{}],['run_code',{}]
+ ])assert.equal((await call('',args,name)).isError,true,name);
+ assert.deepEqual(invoked,[]);
+ for(const action of ['list_plugins','list_bundles','list_version_exemptions'])
+  assert.equal((await call('',{action},'plugin_manager')).isError,false,action);
+ assert.equal((await call('',{action:'list_indexes'},'plugin_market')).isError,false);
+ assert.deepEqual(invoked.map(x=>x.action),['list_plugins','list_bundles','list_version_exemptions','list_indexes']);
  const revisionRun=call("sleep 2; printf late > late.txt");
  await new Promise(resolve=>setTimeout(resolve,450));
  const current=policy.snapshot();policy.update({...current,disabled:['read']});

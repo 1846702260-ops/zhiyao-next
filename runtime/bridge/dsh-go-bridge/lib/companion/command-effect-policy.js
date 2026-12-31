@@ -14,11 +14,35 @@ const ORIGINAL=Symbol.for('cordis.original');
 const COMMAND_SCOPE=Symbol('zy-native-command-execution');
 const raw=v=>v?.[ORIGINAL]??v;
 const commands=new Set(['bash','pwsh']);
-const otherProcessTools=new Set(['terminal_open','terminal_create','terminal_send','terminal_read','terminal_signal','terminal_close','terminal_list','change_host','run_code']);
+// These are actual current rc4/bridge model tool producers, not guesses
+// about the words in a requested command. External peer CLI, raw CUA,
+// generated PTC JS and unverified remote tools have no equivalent fence.
+const otherProcessTools=new Set(['terminal_open','terminal_create','terminal_send','terminal_read','terminal_signal','terminal_close','terminal_list',
+ 'change_host','run_code','workflow','ralph','cua','cua_run_code','cua_reset','peers_send','peers_work','load_workspace_dependencies']);
+const pluginLists=new Set(['list_plugins','list_bundles','list_version_exemptions']);
+const scratchRedirectTools=new Set(['read','read_image','present','glob','grep']);
+function blockedProcessRoute(exec){
+ const name=exec.name;
+ if(otherProcessTools.has(name))return true;
+ if(name==='plugin_manager')return !pluginLists.has(exec.arguments?.action);
+ if(name==='plugin_market')return exec.arguments?.action!=='list_indexes';
+ // Pinned MCP producer registers external tools under this namespace.
+ // Externally advertised readOnlyHint is not a host effect proof.
+ return typeof name==='string'&&name.startsWith('mcp__');
+}
 const LIMIT=64*1024*1024, MAX_ENTRIES=2048, MAX_ARTIFACT=262144, TOTAL_BYTES=384*1024*1024, TOTAL_ENTRIES=8192, MAX_SESSIONS=64;
 const fail=message=>{throw Object.assign(new Error(message),{code:'ZY_COMMAND_ISOLATION_REQUIRED'});};
 const deny=reason=>({kind:'deny',reason});
 const unavailable='此宿主/执行方式尚无可验证的命令隔离，未启动。可使用原生读写工具，或把需影响宿主的方案交主人亲自操作。';
+function processDenial(exec){
+ if(['workflow','ralph','run_code','cua_run_code'].includes(exec.name))
+  return '此动态程序未接入已验证的进程隔离，未执行。可改用原生 Work 或 subagent 并行处理，保留真实结果验证。';
+ if(['peers_send','peers_work'].includes(exec.name))
+  return '跨外部 CLI 的任务派发未接入同一权限与隔离，未发送。可使用原生 Work 或 subagent。';
+ if(['plugin_manager','plugin_market','load_workspace_dependencies'].includes(exec.name))
+  return '此调用可能修改/安装宿主插件或访问未核联网源，未执行。请把具体方案交主人决定。';
+ return unavailable;
+}
 const within=(base,file)=>file===base||file.startsWith(base+sep);
 function schemaIsNative(exec) {
  const props=exec.definition?.parameters?.properties;
@@ -112,10 +136,15 @@ function confinementArgv(scope,command,exe){
   '--','/usr/bin/prlimit','--fsize=33554432','--core=0','--nofile=128','--cpu=120','--','/usr/bin/bash','--noprofile','--norc','-c',command);
  return args;
 }
-export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRoot=()=>null,readInputs=()=>[],home=process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),maxDurationMs=600000}={}){
- if(typeof verifiedAgent!=='function'||typeof policyRevision!=='function'||typeof readRoot!=='function'||typeof readInputs!=='function')throw new TypeError('Command isolation requires trusted owner/session callbacks');
+export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRoot=()=>null,readInputs=()=>[],onScratchRedirect=()=>{},home=process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),maxDurationMs=600000}={}){
+ if(typeof verifiedAgent!=='function'||typeof policyRevision!=='function'||typeof readRoot!=='function'||typeof readInputs!=='function'||typeof onScratchRedirect!=='function')throw new TypeError('Command isolation requires trusted owner/session callbacks');
  const als=new AsyncLocalStorage(),base=join(resolve(home),'dsh-go','command-scratch'),live=new Set(),busy=new Set();
  let bindings=null,pending=0,lastGlobalScan=0,platformState='unknown',lastLaunch='unknown',verifiedAt=null;
+ const redirected=new WeakSet();
+ async function scratchRedirect(exec){
+  if(!scratchRedirectTools.has(exec.name)||redirected.has(exec))return;
+  redirected.add(exec);try{await onScratchRedirect(exec);}catch{/* denial is authoritative regardless of record failure */}
+ }
  const rev=()=>{try{const x=policyRevision();return Number.isSafeInteger(x)&&x>=0?x:null;}catch{return null;}};
  const active=scope=>scope&&scope.rev!==null&&scope.rev===rev()&&!scope.controller.signal.aborted&&verifiedAgent(scope.exec.agent)===true;
  const scratchPath=agent=>join(base,'session-'+createHash('sha256').update(String(agent.id)).digest('hex').slice(0,32));
@@ -214,14 +243,16 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
   for(const v of values){
    if(typeof v!=='string')continue;
    const path=v.startsWith('~/')?resolve(homedir(),v.slice(2)):resolve(cwd??homedir(),v);
-   if(within(base,path)||search&&within(path,base))return true;
+   if(within(base,path))return true;
+   if(search&&within(path,base))return 'ancestor';
    // Resolve the existing ancestor too, so an absent destination reached
    // through a symbolic directory cannot write into another scratch.
    let ancestor=path,canonical=null;
    while(ancestor!==dirname(ancestor)){
     canonical=await realpath(ancestor).catch(()=>null);if(canonical)break;ancestor=dirname(ancestor);
    }
-   if(canonical&&(within(base,canonical)||search&&within(canonical,base)))return true;
+   if(canonical&&within(base,canonical))return true;
+   if(canonical&&search&&within(canonical,base))return 'ancestor';
   }
   return false;
  }
@@ -229,8 +260,10 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
  // widen this boundary; remote/PTY/persistent paths are not silently used.
  ctx.on('tools/pre-execute',async(exec,next)=>{
   if(!exec?.agent)return next();
-  if(otherProcessTools.has(exec.name))return deny(unavailable);
-  if(await referencesScratch(exec))return deny('命令工作区是可变隔离区；先用 zy_publish_command_file 验证并复制真实结果，再用原生读/展示。');
+  if(blockedProcessRoute(exec))return deny(processDenial(exec));
+  const scratchMatch=await referencesScratch(exec);
+  if(scratchMatch){if(scratchMatch===true)await scratchRedirect(exec);return deny(scratchMatch==='ancestor'?
+   '搜索根包含命令隔离结果区，请缩小到明确的普通工作目录。':'命令工作区是可变隔离区；先用 zy_publish_command_file 验证并复制真实结果，再用原生读/展示。');}
   if(!commands.has(exec.name))return next();
   if(exec.name!=='bash'||exec.host!==undefined||!schemaIsNative(exec)||!bindings||!await facts||
      verifiedAgent(exec.agent)!==true||rev()===null)return deny(unavailable);
@@ -285,10 +318,11 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
    // no extra command and leaves the Job's original handle unchanged.
    handle.done.then(async()=>{
     try{const proof=await handle.result();
-     if(proof?.sandbox?.enforcement==='full'&&Number.isInteger(proof.exitCode)){
+     if(bindings?.shell===shell&&bindings?.sandbox===sandbox&&proof?.sandbox?.enforcement==='full'&&
+        proof.sandbox.runnerFailed!==true&&!proof.aborted&&!proof.timedOut&&Number.isInteger(proof.exitCode)){
       lastLaunch='available';verifiedAt=Date.now();
      }
-    }catch(error){if(error?.code==='SANDBOX_UNAVAILABLE')lastLaunch='unavailable';}
+    }catch(error){if(bindings?.shell===shell&&bindings?.sandbox===sandbox&&error?.code==='SANDBOX_UNAVAILABLE')lastLaunch='unavailable';}
    }).catch(()=>{});
    return handle;
   }
@@ -310,7 +344,7 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
    Object.defineProperty(shell,'execute',{configurable:true,writable:true,value:wrappedExecute});
    Object.defineProperty(shell,'resolve',{configurable:true,writable:true,value:wrappedResolve});
    Object.defineProperty(sandbox,'confine',{configurable:true,writable:true,value:wrappedConfine});
-   const current={shell,sandbox,wrappedExecute,wrappedResolve,wrappedConfine};bindings=current;
+   const current={shell,sandbox,wrappedExecute,wrappedResolve,wrappedConfine};bindings=current;lastLaunch='unknown';verifiedAt=null;
    return ()=>{
     if(bindings===current)bindings=null;
     for(const scope of live)scope.controller.abort(new Error('命令隔离服务重载'));
@@ -320,8 +354,10 @@ export function installCommandIsolation(ctx,{verifiedAgent,policyRevision,readRo
  });
  ctx.on('tools/execute',async(exec,next)=>{
   if(!exec?.agent)return next();
-  if(otherProcessTools.has(exec.name))return fail(unavailable);
-  if(await referencesScratch(exec))return fail('须先用 zy_publish_command_file 从安全结果区正式交付。');
+  if(blockedProcessRoute(exec))return fail(processDenial(exec));
+  const scratchMatch=await referencesScratch(exec);
+  if(scratchMatch){if(scratchMatch===true)await scratchRedirect(exec);return fail(scratchMatch==='ancestor'?
+   '搜索根包含命令隔离结果区，请缩小到明确的普通工作目录。':'须先用 zy_publish_command_file 从安全结果区正式交付。');}
   if(!commands.has(exec.name))return als.run({kind:'other-model-call'},()=>next());
   if(exec.name!=='bash'||exec.host!==undefined||!schemaIsNative(exec)||!bindings||!await facts||
     verifiedAgent(exec.agent)!==true||rev()===null||typeof exec.arguments?.command!=='string'||
