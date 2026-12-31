@@ -308,3 +308,14 @@ test('conjunction separates old progress from independent new operation without 
  assert.equal(workClaimMode('查看合并状态'),'fresh'); // not a fake split
  assert.equal(workClaimMode('创建报告并核验文件'),'fresh'); // normal same-owner work
 });
+
+test('native owner literal identifier matches natural punctuation but never a longer identifier substring',async()=>{
+ const f=fixture(),a=await addWork(f,1),b=await addWork(f,2);
+ for(const utterance of ['查看任务：'+a.taskId+'。','查看任务 '+a.taskId+'.','查一下('+a.taskId+')的状态']){
+  const o=f.user(utterance),r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences({taskId:b.taskId});
+  assert.equal(r.total,1);assert.equal(r.items[0].resultId,a.taskId);assert(r.selectorConflict);assert.equal(r.selector.source,'owner-event');
+ }
+ const longer=a.taskId+'-unknown',o=f.user('查看任务：'+longer+'。');
+ const r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences({taskId:b.taskId});
+ assert.equal(r.total,0);assert.equal(r.selector.value,longer);assert.equal(r.items.length,0);assert(r.selectorConflict);
+});

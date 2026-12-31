@@ -383,6 +383,18 @@ export function workClaimMode(value,context={}){return workClaimAnalysis(value,c
 // Resolve only explicit singular execution references, not generic status
 // or ordinal queries. A native origin event may have several sibling Work
 // requests; its source sequence is the referent, not which finished last.
+// Identifier match at a real token boundary. Adjacent Chinese/punctuation
+// delimiters are valid; a substring inside another native identifier is not.
+function ownerIdMention(value,id){
+ if(typeof id!=='string'||!SAFE_ID.test(id))return false;
+ const t=normalized(value);let at=0;
+ while((at=t.indexOf(id,at))>=0){
+  const end=at+id.length;
+  if((at===0||!/[A-Za-z0-9_-]/u.test(t[at-1]))&&(end===t.length||!/[A-Za-z0-9_-]/u.test(t[end])))return true;
+  at=end;
+ }
+ return false;
+}
 function temporalWorkReference(value){
  const t=normalized(value);
  if(isRevocationText(t))return null;
@@ -442,19 +454,18 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
     // A literal native identifier in the current authenticated owner message
     // is a stronger selector than a model guess. Multiple identifiers are a
     // read ambiguity, never a grant. Never choose a task just by recency.
-    const tokens=new Set(normalized(origin.text).match(/[A-Za-z0-9_.:@-]+/gu)??[]);
-    const explicit=verified.filter(r=>tokens.has(r.intentId)||r.resultId&&tokens.has(r.resultId));
+    const explicit=verified.filter(r=>ownerIdMention(origin.text,r.intentId)||ownerIdMention(origin.text,r.resultId));
     const choices=[...new Set(explicit.map(r=>r.resultId??r.intentId))];
     let selector=null,ambiguous=false,selectorConflict=false,temporalMatches=null;
     if(choices.length>1){ambiguous=true;}
     else if(explicit.length){
-      const r=explicit[0],byTask=r.resultId&&tokens.has(r.resultId);
+      const r=explicit[0],byTask=ownerIdMention(origin.text,r.resultId);
       selector={kind:byTask?'task':'intent',value:byTask?r.resultId:r.intentId,source:'owner-event'};
       selectorConflict=(intentId!==undefined&&intentId!==r.intentId)||(taskId!==undefined&&taskId!==r.resultId);
       if(byTask){taskId=r.resultId;intentId=undefined;}else{intentId=r.intentId;taskId=undefined;}
     }else {
       const raw=normalized(origin.text);
-      const literalTasks=[...new Set([...tokens].filter(x=>/^muse-[A-Za-z0-9_-]{8,123}$/.test(x)).concat(
+      const literalTasks=[...new Set([...raw.matchAll(/\bmuse-[A-Za-z0-9_-]{8,123}\b/gu)].map(x=>x[0]).concat(
         [...raw.matchAll(/\btaskId\s*[:=：]\s*([A-Za-z0-9_-]{8,128})/giu)].map(x=>x[1])))];
       const literalIntents=[...new Set([...raw.matchAll(/\bintentId\s*[:=：]\s*([a-f0-9]{64})/giu)].map(x=>x[1].toLowerCase()))];
       if(literalTasks.length+literalIntents.length>1){ambiguous=true;}
@@ -465,8 +476,8 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
         const ref=requestedKnown?temporalWorkReference(origin.text):null;
         if(ref&&verified.length){
           const provable=eventCoverage!=='unknown'&&verified.every(r=>Number.isSafeInteger(r._sourceSeq));
-          const last=d.previous?.seq,prevTokens=new Set(normalized(text(d.previous?.data)).match(/[A-Za-z0-9_.:@-]+/gu)??[]);
-          const previousExplicit=verified.filter(r=>prevTokens.has(r.intentId)||r.resultId&&prevTokens.has(r.resultId));
+          const last=d.previous?.seq,previousText=text(d.previous?.data);
+          const previousExplicit=verified.filter(r=>ownerIdMention(previousText,r.intentId)||ownerIdMention(previousText,r.resultId));
           if(provable){
             if(ref==='latest-owner-event'){
               const newest=Math.max(...verified.map(r=>r._sourceSeq));
