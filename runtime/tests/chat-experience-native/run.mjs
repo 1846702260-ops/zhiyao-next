@@ -33,6 +33,7 @@ const mixedOnly=process.env.ZY_B30_MIXED_BATCH==='1';
 const browserBranch=process.env.ZY_B30_INDEPENDENT_BROWSER==='1';
 const fileOnly=process.env.ZY_B29_FILE_FIXTURE==='1';
 const numericOnly=process.env.ZY_B29_NUMERIC_FIXTURE==='1';
+const planContract=numericOnly&&process.env.ZY_PLAN_CONTRACT_FIXTURE==='1';
 const nativeWriteFast=numericOnly&&process.env.ZY_NATIVE_WRITE_FAST==='1';
 const longWork=process.env.ZY_B29_LONG_WORK==='1';
 const attachmentOnly=process.env.ZY_B29_ATTACHMENT_WORK==='1';
@@ -150,11 +151,11 @@ function decide(body){
        return {kind:'numeric-worker-claimed',text:'已生成表格并核对。',role:'numeric-worker'};
      }
      if(out.includes('Presented')){
-       const art=refs.find(r=>r[1]==='artifact'&&r[2]===n.path);
+       const art=refs.findLast(r=>r[1]==='artifact'&&r[2]===n.path);
        if(!art)return {kind:'numeric-test-bad-proof',text:'没有取得真实回读。',role:'numeric-worker'};
-       return {kind:'numeric-verify',calls:[{name:'zy_verify',input:{decision:'accept',checks:[{step:1,refs:[art[0]],finding:'表格存在且完整回读。'},{step:2,refs:[art[0]],finding:'合计已核对。'}]}}],role:'numeric-worker'};
+       return {kind:'numeric-verify',calls:[{name:'zy_verify',input:{decision:'accept',checks:[{step:1,refs:[art[0]],finding:'表格存在且完整回读。'},...(planContract||!nativeWriteFast?[{step:2,refs:[art[0]],finding:'实际读回文件。'}]:[])]}}],role:'numeric-worker'};
      }
-     if(out.includes(n.path)&&(out.includes('合计')||nativeWriteFast&&out.includes('Native byte readback matched the exact write')&&refs.some(r=>r[1]==='artifact'&&r[2]===n.path)))return {kind:'numeric-present',calls:[{name:'present',input:{files:[{path:n.path,description:'实际合成比较表'}]}}],role:'numeric-worker'};
+     if(out.includes(n.path)&&(out.includes('合计')&&!out.includes('Native byte readback')||nativeWriteFast&&!planContract&&out.includes('Native byte readback matched the exact write')&&refs.some(r=>r[1]==='artifact'&&r[2]===n.path)))return {kind:'numeric-present',calls:[{name:'present',input:{files:[{path:n.path,description:'实际合成比较表'}]}}],role:'numeric-worker'};
      if(results.length)return {kind:'numeric-readback',calls:[{name:'read',input:{file_path:n.path}}],role:'numeric-worker'};
      return {kind:'numeric-write',calls:[{name:'write',input:{file_path:n.path,content:n.csv}}],role:'numeric-worker'};
    }
@@ -162,9 +163,15 @@ function decide(body){
      return {kind:'numeric-erroneous-model-review',text:'合计9999页。',role:'chat'};
    const c=numericCases.filter(n=>all.includes(n.owner)).sort((a,b)=>all.lastIndexOf(a.owner)-all.lastIndexOf(b.owner)).at(-1);
    if(isChat&&c){
-     if(results.length)return {kind:'numeric-admitted',text:'这项表格任务已经安排后台。',role:'chat'};
-     return {kind:'numeric-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',ownerObjective:c.owner,objective:c.owner,criteria:'真实CSV、回读和独立核对单位/逐项差额/合计，原Chat实际交付',foreground:'yield',delivery:'direct',
-       steps:[{goal:'生成实际计算表格',expect:'真实文件内容完整',proof:'artifact'},{goal:'读回独立核对差额和合计',expect:'与原始数据相符',proof:'artifact'}]}}],role:'chat'};
+     const retry=planContract&&results.some(r=>textOf(r.content).includes('proof_subject'));
+     if(retry){
+       const issue=JSON.parse(textOf(results.find(r=>textOf(r.content).includes('proof_subject')).content)).contractIssue;
+       return {kind:'numeric-narrow-repair',calls:[{name:'zy_read',input:{action:'standard-work',proofRepair:{id:issue.id,bindings:[{step:1,file:c.path},{step:2,proof:'artifact',readbackOf:1}]}}}],role:'chat'};
+     }
+     if(results.length&&!retry)return {kind:'numeric-admitted',text:'这项表格任务已经安排后台。',role:'chat'};
+     const steps=[{goal:'生成实际计算表格 '+c.path,expect:'真实文件内容完整',proof:'artifact',...(retry||!planContract?{file:c.path}:{})}];
+     if(planContract||!nativeWriteFast)steps.push({goal:'独立读取结果文件',expect:'实际回读内容以便核对',proof:planContract&&!retry?'source':'artifact',...(retry||!planContract?{readbackOf:1}:{})});
+     return {kind:'numeric-dispatch',calls:[{name:'zy_read',input:{action:'standard-work',ownerObjective:c.owner,objective:c.owner,criteria:'真实CSV、回读和独立核对单位/逐项差额/合计，原Chat实际交付',foreground:'yield',delivery:'direct',steps}}],role:'chat'};
    }
  }
  if(longWork&&!isChat&&ownerUserText.includes('PERF_PAIR_DURING_WORK'))return {kind:'long-work-later-chat',text:'这是新的独立后续轮次。',role:'long-worker'};
@@ -466,7 +473,10 @@ try{
      }else{
        check('numeric false verification rejected '+c.key,receipt.data.executionEvidence?.resultCalibration?.assertions?.[0]?.state==='unverified'&&receipt.data.executionEvidence?.resultCalibration?.assertions?.[0]?.reason===c.reason&&receipt.data.verified===false&&receipt.data.reportText.includes('暂不确认合计')&&!receipt.data.reportText.includes('9999')&&(c.key!=='modified'||(receipt.data.deliverables??[]).length===0),{reason:receipt?.data?.executionEvidence?.resultCalibration?.assertions?.[0]?.reason,report:receipt?.data?.reportText});
      }
-     if(nativeWriteFast){
+     if(planContract){
+       const child=workerEvents.filter(e=>e.type==='tool/call'),v=row.plan.steps[1],deny=(await events(chat.sessionId)).some(e=>e.type==='tool/result'&&textOf(e.data.message?.content).includes('proof_subject'));
+       check('rejected ambiguous proposal before actual work, original requirement satisfied by independent native read '+c.key,deny&&v.readbackOf===1&&v.file===c.path&&v.status==='verified'&&child.some(e=>e.data.name==='read')&&row.plan.evidence.some(e=>v.refs.includes(e.seq)&&e.tool==='read'&&e.write<e.seq));
+     } else if(nativeWriteFast){
        const writes=workerEvents.filter(e=>e.type==='tool/call'&&e.data.name==='write'),reads=workerEvents.filter(e=>e.type==='tool/call'&&e.data.name==='read');
        const proof=workerEvents.find(e=>e.type==='tool/result'&&e.sourceEventSeqs?.includes(writes[0]?.seq))?.data?.meta?.['dsh-go/native-write-readback'];
        check('native same-write verified version proof skips separate model read '+c.key,writes.length===1&&reads.length===0&&proof?.status==='matches-write'&&Number.isInteger(proof.bytes)&&/^[a-f0-9]{64}$/.test(proof.sha256)&&

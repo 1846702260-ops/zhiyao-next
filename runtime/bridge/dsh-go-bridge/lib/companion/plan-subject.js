@@ -25,8 +25,8 @@ export function compileSubjects(steps,raw,{copy,ownerText}) {
       s.readbackOf=from;s.file=p.file;
     }
     if(['source','artifact'].includes(s.proof)&&!s.readbackOf&&[...deps].some(k=>steps[k-1].proof==='artifact')){
-      if(copy&&!own(r,'file')&&!own(r,'readbackOf'))continue; // exact native owner-scoped cp+cmp compatibility contract
-      if(!s.file||[...deps].some(k=>steps[k-1].file===s.file&&steps[k-1].proof==='artifact'))
+      if(copy&&steps.length===2&&!own(r,'file')&&!own(r,'readbackOf'))continue; // exact native owner-scoped cp+cmp compatibility contract
+      if(!s.file||[...deps].some(k=>steps[k-1].proof==='artifact'&&(!steps[k-1].file||steps[k-1].file===s.file)))
         return {error:'先区分读取对象，再派活：若为上一步生成的成果，给产出步骤补 file，当前步骤用 proof=artifact、readbackOf=产出步骤序号；若为另一份已有资料，用 proof=source 并填实际 file；另一份新成果用 artifact+file。保留各步 goal、expect 和依赖，不删验收项。',step:i+1};
     }
   }
@@ -44,4 +44,25 @@ export function subjectVerdict(step,refs,checked,evidence){
   return !!parent&&independent.length>0&&independent.every(r=>
     parent.refs.some(n=>evidence.some(p=>p.seq===n&&p.file===r.file&&p.kind==='artifact'&&p.write===r.write))&&
     evidence.findLast(p=>p.file===r.file&&(p.kind==='write'||p.readback==='native-write-readback'))?.seq===r.write);
+}
+
+// Apply a bounded proposal edit BEFORE dispatch, never to an executing or
+// terminal plan. Copy the original owner/context/goal/expect/tool/model and
+// only add an evidence subject to the challenged step or its predecessors.
+export function applySubjectRepair(draft,repair){
+  const steps=draft?.args?.steps, edits=repair?.bindings, bad=()=>null;
+  if(!Array.isArray(steps)||!Array.isArray(edits)||!edits.length||edits.length>steps.length||
+     Object.keys(repair).some(k=>k!=='id'&&k!=='bindings')||!draft.step)return bad();
+  const out=structuredClone(draft.args),seen=new Set();
+  for(const b of edits){
+    if(!b||typeof b!=='object'||Object.keys(b).some(k=>!['step','file','readbackOf','proof'].includes(k))||
+       !Number.isSafeInteger(b.step)||b.step<1||b.step>draft.step||seen.has(b.step))return bad();
+    seen.add(b.step);
+    const s=out.steps[b.step-1];
+    if(!['source','artifact'].includes(s.proof??'source')||s.file!==undefined&&b.file!==undefined&&b.file!==s.file||
+       s.readbackOf!==undefined&&b.readbackOf!==undefined&&s.readbackOf!==b.readbackOf||
+       b.proof!==undefined&&(b.step!==draft.step||!['source','artifact'].includes(b.proof)))return bad();
+    for(const k of ['proof','readbackOf','file'])if(own(b,k))s[k]=b[k];
+  }
+  return seen.has(draft.step)?out:bad();
 }
