@@ -132,7 +132,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
   _made;
 
   Future<void> _noRespond(ApprovalRequest request, ApprovalDecision _) async {
-    if (request.isOwnerMemoryForget) throw const DshProtocolException('owner-memory/stale-or-unavailable');
+    if (request.requiresExplicitOwnerDecision) throw const DshProtocolException('owner-memory/stale-or-unavailable');
   }
 
   /// The one message whose time line shows (a tap on it), as DSH's.

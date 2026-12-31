@@ -160,7 +160,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.request.isOwnerMemoryForget) {
+    if (widget.request.requiresExplicitOwnerDecision) {
       return OwnerMemoryApprovalCard(key: ValueKey((widget.request.sessionId, widget.request.eventId)),
           request: widget.request, onDecision: widget.onRespond);
     }

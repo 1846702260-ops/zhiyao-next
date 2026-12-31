@@ -256,7 +256,11 @@ String? _clipSnippet(String? flat, int max) {
 
 /// The approval line, with the same verbs as the approval card.
 String approvalText(ApprovalRequest request) {
-  if (request.isOwnerMemoryForget) {
+  if (request.requiresExplicitOwnerDecision) {
+    if (request.isOwnerDeleteFile) {
+      return AppLocale.isEnglish ? 'A file deletion needs your decision. Open the original conversation.'
+          : '有一条删除文件请求待你确认，请打开原会话。';
+    }
     return AppLocale.isEnglish ? 'A memory deletion needs your decision. Open the original conversation.'
         : '有一条删除记忆请求待你确认，请打开原会话。';
   }
@@ -280,6 +284,7 @@ String approvalText(ApprovalRequest request) {
 /// Null unless [call] is exactly the approved call with something to show; such an
 /// approval gets no buttons.
 ({String text, String fullText})? approvalPreview(ApprovalRequest request, ToolCallPart? call) {
+  if (request.requiresExplicitOwnerDecision) return null;
   if (call == null || request.callId != call.id || request.toolName != call.name) return null;
   final args = call.decodedArguments;
   if (args == null) return null;
@@ -307,6 +312,7 @@ String questionText(UserQuestionRequest request) {
 /// The phone card must show the whole exact call, never a shortened command.
 /// Oversize, secret-masked or unreadable calls open the full in-app approval.
 String? phoneApprovalPreview(ApprovalRequest request, ToolCallPart? call) {
+  if (request.requiresExplicitOwnerDecision) return null;
   if (call == null ||
       request.callId != call.id ||
       request.toolName != call.name ||
@@ -336,6 +342,7 @@ const petApprovalMax = 120;
 /// one line, nothing masked, no invisible direction marks, at most
 /// [petApprovalMax] characters. Only then may the bubble answer it.
 String? petApprovalText(ApprovalRequest request, ToolCallPart? call) {
+  if (request.requiresExplicitOwnerDecision) return null;
   if (call == null || request.callId != call.id || request.toolName != call.name) return null;
   final args = call.decodedArguments;
   if (args == null) return null;
@@ -812,14 +819,14 @@ class HostAlertTracker {
       if (announceDelay > Duration.zero) await Future<void>.delayed(announceDelay);
       final root = await _rootOf(agentId);
       if (!current()) return;
-      if (kind == AlertKind.approval && approval?.isOwnerMemoryForget != true && (skipApproval?.call(agentId) ?? false)) return;
+      if (kind == AlertKind.approval && approval?.requiresExplicitOwnerDecision != true && (skipApproval?.call(agentId) ?? false)) return;
       _requests[eventId] = root;
       // Buttons only when the notification can say exactly what gets approved.
       ({String text, String fullText})? preview;
       String? petText;
-      // Private memory is never reproduced or approved from a notification,
+      // Explicit owner effects are never reproduced or approved from a notification,
       // floating pet bubble, or shortcut. Only the full in-app card may decide.
-      if (approval != null && !approval.isOwnerMemoryForget) {
+      if (approval != null && !approval.requiresExplicitOwnerDecision) {
         try {
           final call = await source.approvalCall(approval).timeout(const Duration(seconds: 3));
           if (!current()) return;

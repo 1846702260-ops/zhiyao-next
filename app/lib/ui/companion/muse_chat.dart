@@ -2834,7 +2834,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     final showPlus = _plus && MediaQuery.viewInsetsOf(context).bottom == 0;
     // Only a live native owner-forget waterfall can surface this card. A
     // technical receipt, quoted message or historical event cannot create it.
-    final forgetApproval = chatState?.approvals.where((r) => r.isOwnerMemoryForget &&
+    final forgetApproval = chatState?.approvals.where((r) => r.requiresExplicitOwnerDecision &&
         r.sessionId == _chatSessionId && !(chatState.autoAnswered.contains(r.eventId))).firstOrNull;
     final footer = Column(
       mainAxisSize: MainAxisSize.min,

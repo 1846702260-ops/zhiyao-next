@@ -132,7 +132,7 @@ class MuseWorkCard extends ConsumerWidget {
                       identical(ref.read(activeConnectionProvider).asData?.value, connected) &&
                       ref.read(chatProvider(session)).openApproval?.eventId == r.eventId) {
                     await ref.read(chatProvider(session).notifier).respond(r, d);
-                  } else if (r.isOwnerMemoryForget) {
+                  } else if (r.requiresExplicitOwnerDecision) {
                     throw const DshProtocolException('owner-memory/stale-or-unavailable');
                   }
                 },

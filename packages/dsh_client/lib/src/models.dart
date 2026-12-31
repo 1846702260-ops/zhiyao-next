@@ -1066,6 +1066,12 @@ class ApprovalRequest {
   /// This native action always needs a specific, visible owner confirmation.
   bool get isOwnerMemoryForget => toolName == 'memos_owner_forget';
 
+  /// Destructive file effects proposed by the owner-authorized agent, not
+  /// ordinary manual Work approvals. A native allow-once alone is not consent.
+  bool get isOwnerDeleteFile => toolName == 'zy_owner_delete_file';
+
+  bool get requiresExplicitOwnerDecision => isOwnerMemoryForget || isOwnerDeleteFile;
+
   /// The exact `tool/call` being decided, when the asker had one.
   final String? callId;
   final String? reason;

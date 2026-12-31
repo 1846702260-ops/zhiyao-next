@@ -10,7 +10,8 @@ Future<bool> answerPhoneApproval({
   required ApprovalDecision decision,
   required bool Function() current,
 }) async {
-  if (decision != ApprovalDecision.allowOnce && decision != ApprovalDecision.reject) {
+  if (request.requiresExplicitOwnerDecision ||
+      (decision != ApprovalDecision.allowOnce && decision != ApprovalDecision.reject)) {
     return false;
   }
   return answerNativeRequest(
