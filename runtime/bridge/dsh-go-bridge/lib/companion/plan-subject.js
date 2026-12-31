@@ -7,29 +7,30 @@ const bad=s=>!!s.match(/[\\:*?"<>|\x00-\x1f\x7f]/u)||s.split('/').some(p=>!p||p=
 const escaped=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const named=(text,s)=>new RegExp('(?<![A-Za-z0-9._/\\-])'+escaped(s)+'(?![A-Za-z0-9._/\\-])','u').test(text);
 export function compileSubjects(steps,raw,{copy,ownerText}) {
-  const ancestors=[];
+  const ancestors=[],issues=[];
   for(const [i,s] of steps.entries()){
     const r=raw[i],from=r.readbackOf,file=r.file;
     const deps=new Set(s.dependsOn.flatMap(k=>[k,...ancestors[k-1]]));ancestors.push(deps);
     if(file!==undefined){
       if(!['source','artifact'].includes(s.proof)||typeof file!=='string'||file.length>200||bad(file)||
          ![s.goal,s.expect,ownerText].some(t=>typeof t==='string'&&named(t,file)))
-        return {error:'file 必须是该步骤或主人目标内可核对的工作区相对文件名，仅限 source/artifact。',step:i+1};
+        {issues.push({error:'file 必须是该步骤或主人目标内可核对的工作区相对文件名，仅限 source/artifact。',step:i+1});continue;}
       s.file=file;
     }
     if(own(r,'readbackOf')){
       const p=steps[from-1];
       if(!Number.isSafeInteger(from)||!s.dependsOn.includes(from)||p?.proof!=='artifact'||!p.file||
          s.proof!=='artifact'||(file!==undefined&&file!==p.file)||p.readbackOf)
-        return {error:'独立回读须 proof=artifact、readbackOf 指向直接依赖的 artifact 产出步骤（产出步骤填 file），不得更改其对象。',step:i+1};
+        {issues.push({error:'独立回读须 proof=artifact、readbackOf 指向直接依赖的 artifact 产出步骤（产出步骤填 file），不得更改其对象。',step:i+1});continue;}
       s.readbackOf=from;s.file=p.file;
     }
     if(['source','artifact'].includes(s.proof)&&!s.readbackOf&&[...deps].some(k=>steps[k-1].proof==='artifact')){
       if(copy&&steps.length===2&&!own(r,'file')&&!own(r,'readbackOf'))continue; // exact native owner-scoped cp+cmp compatibility contract
       if(!s.file||[...deps].some(k=>steps[k-1].proof==='artifact'&&(!steps[k-1].file||steps[k-1].file===s.file)))
-        return {error:'先区分读取对象，再派活：若为上一步生成的成果，给产出步骤补 file，当前步骤用 proof=artifact、readbackOf=产出步骤序号；若为另一份已有资料，用 proof=source 并填实际 file；另一份新成果用 artifact+file。保留各步 goal、expect 和依赖，不删验收项。',step:i+1};
+        issues.push({error:'先区分读取对象，再派活：若为上一步生成的成果，给产出步骤补 file，当前步骤用 proof=artifact、readbackOf=产出步骤序号；若为另一份已有资料，用 proof=source 并填实际 file；另一份新成果用 artifact+file。保留各步 goal、expect 和依赖，不删验收项。',step:i+1});
     }
   }
+  if(issues.length)return {...issues[0],steps:issues.map(p=>p.step)};
 }
 export function subjectVerdict(step,refs,checked,evidence){
   if(!step.file)return true;
@@ -53,16 +54,17 @@ export function applySubjectRepair(draft,repair){
   const steps=draft?.args?.steps, edits=repair?.bindings, bad=()=>null;
   if(!Array.isArray(steps)||!Array.isArray(edits)||!edits.length||edits.length>steps.length||
      Object.keys(repair).some(k=>k!=='id'&&k!=='bindings')||!draft.step)return bad();
+  const targets=new Set(draft.steps??[draft.step]);
   const out=structuredClone(draft.args),seen=new Set();
   for(const b of edits){
     if(!b||typeof b!=='object'||Object.keys(b).some(k=>!['step','file','readbackOf','proof'].includes(k))||
-       !Number.isSafeInteger(b.step)||b.step<1||b.step>draft.step||seen.has(b.step))return bad();
+       !Number.isSafeInteger(b.step)||b.step<1||b.step>Math.max(...targets)||seen.has(b.step))return bad();
     seen.add(b.step);
     const s=out.steps[b.step-1];
     if(!['source','artifact'].includes(s.proof??'source')||s.file!==undefined&&b.file!==undefined&&b.file!==s.file||
        s.readbackOf!==undefined&&b.readbackOf!==undefined&&s.readbackOf!==b.readbackOf||
-       b.proof!==undefined&&(b.step!==draft.step||!['source','artifact'].includes(b.proof)))return bad();
+       b.proof!==undefined&&(!targets.has(b.step)||!['source','artifact'].includes(b.proof)))return bad();
     for(const k of ['proof','readbackOf','file'])if(own(b,k))s[k]=b[k];
   }
-  return seen.has(draft.step)?out:bad();
+  return [...targets].every(i=>seen.has(i))?out:bad();
 }

@@ -48,3 +48,12 @@ test('independent native read after producer, not the write receipt or another t
  assert.equal(accept(structuredClone(p),[[18],[27]]).ok,false);assert.equal(accept(structuredClone(p),[[18],[41]]).ok,false);
  assert.ok(accept(p,[[41],[41]]).ok);
 });
+test('one repair can bind independent result branches without combining their evidence',()=>{
+ const base={steps:[...structuredClone(initial.steps),{goal:'生成 other.txt',expect:'指定内容',proof:'artifact',dependsOn:[]},{...initial.steps[1],dependsOn:[3]}]};
+ const v=validatePlan(base,owner);assert.deepEqual(v.contractIssue.steps,[2,4]);
+ const changes=[...bindings,{step:3,file:'other.txt'},{step:4,proof:'artifact',readbackOf:3}];
+ const a=applySubjectRepair({args:base,...v.contractIssue},{id:'x',bindings:changes});
+ const p=populate(make(a),[...local(10,'write','output.txt'),...local(12,'read','output.txt'),...local(20,'write','other.txt'),...local(22,'read','other.txt')]);
+ assert.equal(accept(structuredClone(p),[[13],[13],[23],[13]]).ok,false);
+ assert.equal(accept(structuredClone(p),[[13],[13],[23],[23]]).ok,true);
+});

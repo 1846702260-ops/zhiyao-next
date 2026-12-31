@@ -38,20 +38,21 @@ export function dispatchOutcome(raw){
 }
 // A retry may bind proof objects but may not delete/rewrite requirements, swap scope,
 // routing, delivery, dependencies or the producer classification to escape a rejection.
-function proofRetryKey(args,step,original=args.steps){
+function proofRetryKey(args,issue,original=args.steps){
+  const targets=new Set(issue.steps??[issue.step]);
   const {steps,...rest}=args;
   if(!Array.isArray(steps)||!Array.isArray(original))return null;
   // Only add fields to the challenged file step or its declared producer;
   // declared file and producer references are immutable, including siblings.
-  const affected=new Set([step]);
+  const affected=new Set();
   const include=n=>{if(!Number.isInteger(n)||n<1||affected.has(n))return;affected.add(n);
     for(const k of original[n-1]?.dependsOn??(n>1?[n-1]:[]))include(k);};
-  for(const n of original[step-1]?.dependsOn??(step>1?[step-1]:[]))include(n);
+  for(const n of targets)include(n);
   for(const [i,st] of steps.entries())for(const key of ['file','readbackOf']){
     const prev=original[i]?.[key];
-    if((prev!==undefined||!affected.has(i+1)||key==='readbackOf'&&i+1!==step)&&st?.[key]!==prev)return null;
+    if((prev!==undefined||!affected.has(i+1)||key==='readbackOf'&&!targets.has(i+1))&&st?.[key]!==prev)return null;
   }
-  const shape=steps.map((s,i)=>{if(!s||typeof s!=='object')return null;const {file,readbackOf,proof,dependsOn,...other}=s;return {...other,dependsOn:dependsOn??(i?[i]:[]),proof:i===step-1&&['artifact','source'].includes(proof)?'file-role':proof};});
+  const shape=steps.map((s,i)=>{if(!s||typeof s!=='object')return null;const {file,readbackOf,proof,dependsOn,...other}=s;return {...other,dependsOn:dependsOn??(i?[i]:[]),proof:targets.has(i+1)&&['artifact','source'].includes(proof)?'file-role':proof};});
   return JSON.stringify(canonicalJson({...rest,steps:shape}));
 }
 function canonicalJson(value) {
@@ -732,7 +733,7 @@ export function createControl(getRoutes, controlOptions = {}) {
       const attempts=dispatchAction?(origin.dispatchAttempts??=new Map()):null;
       const previousAttempt=attempts?.get(key);
       const fingerprint=dispatchAction?JSON.stringify(canonicalJson(args)):null;
-      if(previousAttempt?.contractKey&&previousAttempt.contractKey!==proofRetryKey(args,previousAttempt.result.contractIssue.step,previousAttempt.originalSteps))
+      if(previousAttempt?.contractKey&&previousAttempt.contractKey!==proofRetryKey(args,previousAttempt.result.contractIssue,previousAttempt.originalSteps))
         return JSON.stringify({...previousAttempt.result,ok:false,canRepair:true,message:'仅可修正原提案的证据文件与来源；不得改变原目标、步骤、依赖、验收标准、模型或授权。尚未派发。'});
       if(previousAttempt?.state==='unknown')return JSON.stringify({...previousAttempt.result,ok:false,kind:'admission_unconfirmed',message:'同一目标上次受理未确认；请用 status 核对原任务，不要再提交。'});
       if(previousAttempt?.state==='rejected'&&previousAttempt.result.taskId)return JSON.stringify({...previousAttempt.result,ok:false,canRepair:false,duplicate:true,message:'同一目标已明确未受理；请告知主人原因，不重新提交或消耗预算。'});
@@ -928,7 +929,7 @@ export function createControl(getRoutes, controlOptions = {}) {
               const id=createHash('sha256').update(JSON.stringify([origin.id,key,fingerprint])).digest('hex');
               const drafts=claimedOrigin.proofDrafts??=new Map();
               if(drafts.size>=16&&!drafts.has(id))drafts.delete(drafts.keys().next().value);
-              drafts.set(id,{step:contractIssue.step,key,ownerTurn:origin.id,args:structuredClone(args)});
+              drafts.set(id,{step:contractIssue.step,steps:contractIssue.steps,key,ownerTurn:origin.id,args:structuredClone(args)});
               return JSON.stringify({ok:false,kind:'invalid_plan',message:error+' 可只提交 standard-work 和 proofRepair:{id,bindings:[{step:产出序号,file:文件名},{step:读回序号,proof:"artifact",readbackOf:产出序号}]}；宿主保留原任务，不用复述。',contractIssue:{...contractIssue,id},canRepair:true});
             }
             return JSON.stringify({ok:false,kind:'invalid_plan',message:error,...(contractIssue?{contractIssue,canRepair:true}:{})});
@@ -1029,7 +1030,7 @@ export function createControl(getRoutes, controlOptions = {}) {
         // Unknown is never repaired as if it were a rejection.
         if(outcome.state==='repair'||outcome.state==='unknown'||outcome.state==='rejected'&&outcome.result.taskId)attempts.set(key,{
           state:outcome.state,result:outcome.result,count:(previousAttempt?.count??0)+1,fingerprint,
-          ...(outcome.result.contractIssue?{contractKey:proofRetryKey(args,outcome.result.contractIssue.step),originalSteps:structuredClone(args.steps)}:{})});
+          ...(outcome.result.contractIssue?{contractKey:proofRetryKey(args,outcome.result.contractIssue),originalSteps:structuredClone(args.steps)}:{})});
         else attempts.delete(key);
       }
       return raw;

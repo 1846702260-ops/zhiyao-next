@@ -167,7 +167,7 @@ export function validatePlan(args,origin,budget={},browser=null) {
   const copy=pair && pair[1]!==pair[2] && steps.some(s=>s.proof==='artifact')
     ? {source:pair[1],destination:pair[2]} : undefined;
   const issue=compileSubjects(steps,args.steps,{copy,ownerText:origin.text});
-  if(issue)return {error:issue.error,contractIssue:{kind:'proof_subject',step:issue.step}};
+  if(issue)return {error:issue.error,contractIssue:{kind:'proof_subject',step:issue.step,steps:issue.steps}};
   return {plan:{version:2,proofContract:1,steps,urls,remaining,...(hasBrowser?{browserMode:args.browserMode??'auto',presentationIntent:show?'show':'available',...(show?{presentationSource:{kind:'owner_message',turnRef:origin.id}}:{}),...(takeover?{ownerHandoffRequested:true}:{})}:{}),...(copy?{copy}:{}),ownerTurnRef:origin.id,
     inputs:origin.ledger.map(({action,visibility,ref,ok,ownerSpan})=>({action,visibility,ref,ok,ownerSpan}))}};
 }
