@@ -104,7 +104,7 @@ class MuseOwnerIntentSnapshot {
   }
 }
 
-Future<MuseOwnerIntentSnapshot?> fetchMuseOwnerIntents(DshClient client, String session) async {
+Future<MuseOwnerIntentSnapshot?> fetchMuseOwnerIntents(DshClient client, String session, {DshHttpAbort? abort}) async {
   final connection = client.connection;
   if (!client.canReachDshGo ||
       !connection.hasCookie ||
@@ -112,8 +112,11 @@ Future<MuseOwnerIntentSnapshot?> fetchMuseOwnerIntents(DshClient client, String 
     return null;
   }
   try {
-    final response = await connection.getBounded('/dsh-go/v1/zy/owner-intents',
-      maxBytes: 512 * 1024, autoUncompress: true, timeout: const Duration(seconds: 8));
+    final response = abort == null
+        ? await connection.getBounded('/dsh-go/v1/zy/owner-intents',
+            maxBytes:512*1024, autoUncompress:true, timeout:const Duration(seconds:8))
+        : await connection.getBoundedCancellable('/dsh-go/v1/zy/owner-intents',
+            abort:abort,maxBytes:512*1024,autoUncompress:true,timeout:const Duration(seconds:8));
     if (response.statusCode != 200) return null;
     return MuseOwnerIntentSnapshot.decode(jsonDecode(utf8.decode(response.body)), session);
   } on Object {

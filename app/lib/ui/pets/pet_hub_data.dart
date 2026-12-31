@@ -81,7 +81,9 @@ class PetHubHost {
     int? cursor,
     int? beforeSeq,
     List<String> callIds = const [],
+    DshHttpAbort? abort,
   }) async {
+    if (abort?.isAborted == true) throw const DshClosedException('approval read retired');
     if (!client.canReachDshGo) {
       final page = await hubSessionHistory(client, sessionId, cursor: cursor, beforeSeq: beforeSeq, limit: 30);
       return HubApprovalPage(
@@ -92,19 +94,20 @@ class PetHubHost {
         legacy: true,
       );
     }
-    final response = await connection.getBounded(
-      '/dsh-go/v1/zy/approval-history',
-      query: {
-        'sessionId': sessionId,
-        if (cursor != null) 'throughSeq': '$cursor',
-        if (beforeSeq != null) 'beforeSeq': '$beforeSeq',
-        if (callIds.isNotEmpty) 'callIds': callIds.join(','),
-        'limit': '30',
-      },
-      maxBytes: 2 * 1024 * 1024,
-      autoUncompress: true,
-      timeout: const Duration(seconds: 18),
-    );
+    final query = {
+      'sessionId': sessionId,
+      if (cursor != null) 'throughSeq': '$cursor',
+      if (beforeSeq != null) 'beforeSeq': '$beforeSeq',
+      if (callIds.isNotEmpty) 'callIds': callIds.join(','),
+      'limit': '30',
+    };
+    final response = abort == null
+        ? await connection.getBounded('/dsh-go/v1/zy/approval-history',
+            query: query,maxBytes: 2 * 1024 * 1024,
+            autoUncompress: true,timeout: const Duration(seconds:18))
+        : await connection.getBoundedCancellable('/dsh-go/v1/zy/approval-history',
+            query: query,abort:abort,maxBytes: 2 * 1024 * 1024,
+            autoUncompress: true, timeout: const Duration(seconds:18));
     if (response.statusCode == 404) {
       // A real missing session is not an old host, and a previously supported
       // route must never silently downgrade to another view.
@@ -152,12 +155,14 @@ class PetHubHost {
 
   /// Canonical owner Chat has one intent history. A snapshot from another
   /// pointer/revision (or a legacy host) cannot imply current authorization.
-  Future<MuseOwnerIntentSnapshot?> ownerIntents() async {
+  Future<MuseOwnerIntentSnapshot?> ownerIntents({DshHttpAbort? abort}) async {
     if (!client.canReachDshGo) return null;
+    if (abort?.isAborted == true) throw const DshClosedException('owner read retired');
     final pointer = await MuseMainChatApi(client).read();
+    if (abort?.isAborted == true) throw const DshClosedException('owner read retired');
     final session = pointer?.sessionId;
     if (pointer == null || pointer.status != MuseMainChatStatus.bound || session == null) return null;
-    final snapshot = await fetchMuseOwnerIntents(client, session);
+    final snapshot = await fetchMuseOwnerIntents(client, session, abort:abort);
     if (snapshot?.scopeId != pointer.scopeId || snapshot?.mainRevision != pointer.revision) {
       throw const FormatException('owner intent scope or revision changed');
     }

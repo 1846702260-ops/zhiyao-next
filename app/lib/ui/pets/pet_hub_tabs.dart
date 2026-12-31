@@ -599,58 +599,255 @@ class _ApprovalWindow {
   final bool failed;
 }
 
-class _ApprovalsState extends HubHostState<HubApprovalsTab> {
+/// A cancelled waterfall may precede its durable decision event. Recheck
+/// that exact session and call a bounded number of times; never infer an
+/// allow/reject from the disappearance of a pending card.
+class _ResolutionProbe {
+  _ResolutionProbe(this.request, this.approvalId);
+  final ApprovalRequest request;
+  final String? approvalId;
+  int remaining = 3;
+
+  bool verified(List<SessionLogEvent> events) {
+    if (approvalId != null) {
+      return events.whereType<ApprovalDecidedEvent>().any((e) => e.approvalId == approvalId);
+    }
+    final callId = request.callId;
+    if (callId == null) {
+      return events.whereType<ApprovalDecidedEvent>().any((e) => e.approvalId == request.eventId);
+    }
+    return hubApprovalHistory(request.sessionId, events).any((r) =>
+        r.asked?.callId == callId && r.asked?.toolName == request.toolName);
+  }
+}
+
+class _ApprovalsState extends HubHostState<HubApprovalsTab> with WidgetsBindingObserver {
   final windows = <String, _ApprovalWindow>{};
+  List<HubApprovalRecord> _historyCache = const [];
+  bool _historyDirty = true;
   final sessionRows = <String, SessionSummary>{};
   List<MuseTask> indexedTasks = [];
   int limit = 6;
   bool busy = false, loaded = false, directoryFailed = false, indexFailed = false;
   String? responding;
-  bool paging = false, refreshAfterPaging = false;
+  bool paging = false;
   String? lastPaged;
   StreamSubscription<HostEvent>? events;
   StreamSubscription<DshConnectionState>? states;
-  Timer? refreshTimer;
+  Timer? refreshTimer, resolutionTimer, intentTimer, expiryTimer;
   MuxGeneration? loadedGeneration;
   HubRead<MuseOwnerIntentSnapshot?>? intentRead;
-  Timer? intentTimer;
-  List<ApprovalRequest> get pending => generation == null
+
+  final _dirtySessions = <String>{};
+  final _pendingByEvent = <String, ApprovalRequest>{};
+  final _resolutions = <String, _ResolutionProbe>{};
+  final _removed = <String>{};
+  bool _fullQueued = false, _olderQueued = false, _directoryQueued = false, _intentQueued = false;
+  bool _foreground = true, _routeVisible = false, _visible = false;
+  int _visibilityEpoch = 0, _directoryEpoch = 0;
+  Future<void>? _draining;
+  Object? _drainOwner, _pagingOwner;
+  DshHttpAbort? _drainAbort, _pagingAbort;
+
+  // A late HTTP response must not hold the next visibility/Mux generation's
+  // refresh lock. Abort our owned bounded GETs; other already-issued native
+  // RPCs are ignored on return and never acquire the new scope.
+  void _retireReads() {
+    _drainAbort?.abort();
+    _pagingAbort?.abort();
+    _drainAbort = _pagingAbort = null;
+    _drainOwner = _pagingOwner = null;
+    _draining = null;
+    busy = paging = false;
+  }
+
+  List<ApprovalRequest> get pending => generation == null || !hostCurrent()
       ? []
       : client.mux.pendingRequests.whereType<ApprovalRequestedEvent>().map((e) => e.request).toList();
+
+  bool get _canRead => _visible && hostCurrent() && generation != null;
+  bool _valid(MuxGeneration? g, int epoch) => _canRead && current(g) && epoch == _visibilityEpoch;
+  bool get _queued => _fullQueued || _olderQueued || _directoryQueued || _intentQueued || _dirtySessions.isNotEmpty;
 
   @override
   void initState() {
     super.initState();
-    unawaited(refresh());
-    events = client.hostEvents
-        .where(
-          (e) =>
-              e is HostReadyEvent ||
-              e is HostRequestCancelledEvent ||
-              e is ApprovalRequestedEvent ||
-              e is UserQuestionRequestedEvent,
-        )
-        .listen((_) {
-          if (!mounted) return;
-          setState(() {});
-          refreshTimer?.cancel();
-          refreshTimer = Timer(const Duration(milliseconds: 500), () => unawaited(refresh()));
-        });
+    _foreground = (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+    loadedGeneration = generation;
+    for (final request in pending) {
+      _pendingByEvent[request.eventId] = request;
+    }
+    // A queued callback from a retired socket must not dirty the next
+    // generation's cache or resurrect a cancelled waterfall.
+    events = client.mux.hostEventReceipts
+        .where((receipt) => receipt.provenance.current)
+        .map((receipt) => receipt.event)
+        .listen(_onHostEvent);
     states = client.mux.states.listen((_) {
-      if (mounted) setState(() {});
-    });
-    intentTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (ModalRoute.of(context)?.isCurrent == true) unawaited(refresh());
+      if (!mounted) return;
+      // The old generation remains in memory only until its UI is retired.
+      // A fresh generation needs a complete compensation read.
+      _syncGeneration();
+      if (_visible) {
+        setState(() {});
+        if (_canRead) _scheduleRead();
+      }
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Depend on the route's current flag so an overlaid page/sheet actually
+    // stops scheduled network reads, not just the PetHub tab disposal.
+    _routeVisible = ModalRoute.isCurrentOf(context) ?? true;
+    _updateVisibility();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _updateVisibility();
+  }
+
+  void _updateVisibility() {
+    final next = _foreground && _routeVisible;
+    if (next == _visible) return;
+    _visible = next;
+    _visibilityEpoch++;
+    _fullQueued = true; // Catch up after being hidden; never trust old emptiness.
+    if (!next) {
+      _retireReads();
+      refreshTimer?.cancel();
+      refreshTimer = null;
+      intentTimer?.cancel();
+      intentTimer = null;
+      resolutionTimer?.cancel();
+      resolutionTimer = null;
+      expiryTimer?.cancel();
+      expiryTimer = null;
+      return;
+    }
+    // Only the canonical owner confirmation snapshot is polled during idle.
+    // No directory, task index or native history scans on the periodic tick.
+    intentTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!_canRead) return;
+      _intentQueued = true;
+      unawaited(_drain());
+    });
+    // didChangeDependencies can run while the parent is building.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_canRead) unawaited(_drain());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _retireReads();
     refreshTimer?.cancel();
+    resolutionTimer?.cancel();
     intentTimer?.cancel();
+    expiryTimer?.cancel();
     unawaited(events?.cancel());
     unawaited(states?.cancel());
     super.dispose();
+  }
+
+  void _scheduleRead() {
+    if (!_canRead || refreshTimer != null) return;
+    // Coalesce a burst without repeatedly postponing an already queued read.
+    refreshTimer = Timer(const Duration(milliseconds: 500), () {
+      refreshTimer = null;
+      if (_canRead) unawaited(_drain());
+    });
+  }
+
+  void _syncGeneration() {
+    final g = generation;
+    if (identical(loadedGeneration, g)) return;
+    _retireReads();
+    loadedGeneration = g;
+    loaded = false;
+    windows.clear();
+    _historyCache = const [];
+    _historyDirty = true;
+    lastPaged = null;
+    sessionRows.clear();
+    indexedTasks = [];
+    intentRead = null;
+    directoryFailed = indexFailed = false;
+    _dirtySessions.clear();
+    _resolutions.clear();
+    _removed.clear();
+    _directoryEpoch++;
+    _pendingByEvent
+      ..clear()
+      ..addEntries(pending.map((p) => MapEntry(p.eventId, p)));
+    _fullQueued = true;
+    resolutionTimer?.cancel();
+    resolutionTimer = null;
+    expiryTimer?.cancel();
+    expiryTimer = null;
+  }
+
+  void _onHostEvent(HostEvent event) {
+    if (!mounted || !hostCurrent()) return;
+    _syncGeneration();
+    switch (event) {
+      case HostReadyEvent():
+        _fullQueued = true;
+        break;
+      case ApprovalRequestedEvent(:final request):
+        _pendingByEvent[request.eventId] = request;
+        _dirtySessions.add(request.sessionId);
+        _intentQueued = true;
+        // Directory/index metadata is only needed when this is a previously
+        // unseen session, not on every approval or periodic poll.
+        if (!sessionRows.containsKey(request.sessionId)) _directoryQueued = true;
+        break;
+      case HostRequestCancelledEvent(:final eventId):
+        final request = _pendingByEvent.remove(eventId);
+        if (request != null) {
+          final asked = hubApprovalContext(request, windows[request.sessionId]?.events ?? []).asked;
+          _resolutions[eventId] = _ResolutionProbe(request, asked?.approvalId);
+          _dirtySessions.add(request.sessionId);
+          _intentQueued = true;
+        } else {
+          // A question (or another client's already retired waterfall) may
+          // disappear. Never invent an approval session from the event id.
+          _intentQueued = true;
+        }
+        break;
+      case UserQuestionRequestedEvent():
+        _intentQueued = true;
+        break;
+      case SessionRemovedEvent(:final sessionId):
+        _directoryEpoch++;
+        _removed.add(sessionId);
+        if (windows.remove(sessionId) != null) _historyDirty = true;
+        sessionRows.remove(sessionId);
+        _resolutions.removeWhere((_, item) => item.request.sessionId == sessionId);
+        _dirtySessions.remove(sessionId);
+        _directoryQueued = true;
+        _intentQueued = true;
+        break;
+      case SessionAddedEvent(:final summary):
+        _directoryEpoch++;
+        _removed.remove(summary.sessionId);
+        // Native directory evidence is directly available; no history scan.
+        sessionRows[summary.sessionId] = summary;
+        _directoryQueued = true;
+        break;
+      default:
+        return;
+    }
+    if (_visible) {
+      setState(() {}); // Pending native cards follow the existing mux immediately.
+      _scheduleRead();
+    }
   }
 
   List<String> callIds(String sessionId) {
@@ -663,92 +860,211 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     );
     return {
       ...pending.where((p) => p.sessionId == sessionId).map((p) => p.callId).whereType<String>(),
+      ..._resolutions.values.where((r) => r.request.sessionId == sessionId).map((r) => r.request.callId).whereType<String>(),
       ...unresolved.map((e) => e.callId).whereType<String>(),
     }.take(30).toList();
   }
 
-  Future<void> refresh({bool olderSessions = false}) async {
-    if (paging) {
-      refreshAfterPaging = true;
-      return;
+  Future<void> refresh({bool olderSessions = false}) {
+    if (olderSessions) {
+      _olderQueued = true;
+    } else {
+      _fullQueued = true;
     }
-    if (busy || !hostCurrent() || generation == null) return;
-    final g = generation;
-    setState(() {
-      busy = true;
-      if (!identical(loadedGeneration, g)) {
-        windows.clear();
-        lastPaged = null;
-        refreshAfterPaging = false;
-        sessionRows.clear();
-        indexedTasks = [];
-        intentRead = null;
-        loaded = false;
+    return _drain();
+  }
+
+  Future<void> _refreshAffected(String sessionId) {
+    _dirtySessions.add(sessionId);
+    _intentQueued = true;
+    return _drain();
+  }
+
+  Future<void> _drain() {
+    if (!mounted || !hostCurrent()) return Future<void>.value();
+    _syncGeneration();
+    if (_draining case final active?) return active;
+    if (!_queued || !_canRead || paging) return Future<void>.value();
+    final done = Completer<void>(), runOwner = Object(), abort = DshHttpAbort();
+    _draining = done.future;
+    _drainOwner = runOwner;
+    _drainAbort = abort;
+    setState(() => busy = true);
+    unawaited(() async {
+      try {
+        while (identical(_drainOwner,runOwner) && _queued && _canRead && !paging) {
+          final full = _fullQueued;
+          final olderSessions = _olderQueued;
+          final directory = _directoryQueued;
+          final owner = _intentQueued;
+          final affected = Set<String>.of(_dirtySessions);
+          _fullQueued = _olderQueued = _directoryQueued = _intentQueued = false;
+          _dirtySessions.clear();
+          final g = generation, epoch = _visibilityEpoch;
+          await _readBatch(g, epoch, abort, full: full, olderSessions: olderSessions,
+            directory: directory, owner: owner, affected: affected);
+          if (!identical(_drainOwner,runOwner)) break;
+          if (!_valid(g, epoch)) {
+            _fullQueued = true;
+            break;
+          }
+        }
+      } catch (_) {
+        if (identical(_drainOwner,runOwner) && _canRead) {
+          setState(() {
+            directoryFailed = indexFailed = true;
+            intentRead = const HubRead(null, failed: true);
+            loaded = true;
+          });
+        }
+      } finally {
+        if (identical(_drainOwner,runOwner)) {
+          _draining = null;
+          _drainOwner = null;
+          _drainAbort = null;
+          if (mounted) setState(() => busy = false);
+          if (_queued && _canRead) scheduleMicrotask(() => unawaited(_drain()));
+        }
+        done.complete();
       }
-    });
-    final sessionRead = HubRead.capture(api.sessions);
-    // Retain an existing index on each approval event; update through a
-    // deliberate refresh only, not per older history page.
-    final taskRead = olderSessions ? Future.value(HubRead(indexedTasks)) : HubRead.capture(api.tasks);
-    final ownerRead = olderSessions ? Future.value(intentRead)
-      : HubRead.capture(api.ownerIntents);
-    final result = (await sessionRead, await taskRead, await ownerRead);
-    if (!current(g)) {
-      if (mounted) setState(() { busy = false; intentRead = null; });
-      return;
-    }
-    if (result.$1.value case final rows?) {
-      sessionRows
+    }());
+    return done.future;
+  }
+
+  Future<void> _readBatch(MuxGeneration? g, int epoch, DshHttpAbort abort, {
+    required bool full, required bool olderSessions, required bool directory, required bool owner,
+    required Set<String> affected,
+  }) async {
+    final directoryEpoch = _directoryEpoch;
+    final readDirectory = full || olderSessions || directory;
+    final readTasks = full || directory;
+    // All three independent metadata reads may run together.
+    final sessionFuture = readDirectory ? HubRead.capture(api.sessions) : null;
+    final taskFuture = readTasks ? HubRead.capture(api.tasks) : null;
+    final intentFuture = full || owner ? HubRead.capture(() => api.ownerIntents(abort:abort)) : null;
+    final sessionRead = await sessionFuture, taskRead = await taskFuture, ownerRead = await intentFuture;
+    if (abort.isAborted || !_valid(g, epoch)) return;
+
+    final nextRows = Map<String, SessionSummary>.of(sessionRows);
+    final nextWindows = Map<String, _ApprovalWindow>.of(windows);
+    if (sessionRead?.value case final rows?) {
+      nextRows
         ..clear()
         ..addEntries(rows.map((s) => MapEntry(s.sessionId, s)));
-      // Entries from a removed session cannot be promised available.
-      windows.removeWhere((id, _) => !sessionRows.containsKey(id) && !pending.any((p) => p.sessionId == id));
+      nextWindows.removeWhere((id, _) => !nextRows.containsKey(id) && !pending.any((p) => p.sessionId == id));
     }
-    if (result.$2.value case final tasks?) indexedTasks = tasks;
-    setState(() {
-      loadedGeneration = g;
-      directoryFailed = result.$1.failed;
-      indexFailed = result.$2.failed;
-      intentRead = result.$3;
-    });
-    final rows = sessionRows.values.toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final ids = <String>{...pending.map((p) => p.sessionId), ...rows.take(limit).map((s) => s.sessionId)};
-    // Older-session pagination does not rescan previously fetched sessions.
-    // Regular refresh updates the newest window and then keeps older evidence.
-    final requested = olderSessions
-        ? ids.where((id) => !windows.containsKey(id)).toList()
-        : <String>{
-            ...pending.map((p) => p.sessionId),
-            ...rows.take(6).map((s) => s.sessionId),
-            ...ids.where((id) => windows[id]?.failed == true),
-          }.toList();
-    for (final id in requested) {
-      if (!current(g)) break;
-      final result = await HubRead.capture(() => api.approvalPage(id, callIds: callIds(id)));
-      if (!current(g)) break;
-      final previous = windows[id], page = result.value;
-      if (page == null) {
-        windows[id] = _ApprovalWindow(previous?.page, previous?.events ?? [], failed: true);
-      } else {
-        // A fresh tail can move forward. Keep already fetched older events by
-        // their original seq; page cursors for an already expanded range stay
-        // anchored to that range, while live decisions merge in by seq.
-        final combined = combine(previous?.events ?? [], page.events);
-        final expanded =
-            previous?.page != null &&
-            previous!.events.isNotEmpty &&
-            (previous.page!.nextBeforeSeq ?? -1) < (page.nextBeforeSeq ?? -1);
-        windows[id] = _ApprovalWindow(expanded ? previous.page : page, combined);
+    final rows = nextRows.values.toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final wanted = <String>{...pending.map((p) => p.sessionId), ...rows.take(limit).map((s) => s.sessionId)};
+    final requested = <String>{
+      if (full) ...[
+        ...pending.map((p) => p.sessionId),
+        ...rows.take(6).map((s) => s.sessionId),
+        ...wanted.where((id) => nextWindows[id]?.failed == true),
+        ..._resolutions.values.map((r) => r.request.sessionId),
+      ],
+      if (olderSessions) ...wanted.where((id) => !nextWindows.containsKey(id)),
+      ...affected,
+    }.where((id) => !_removed.contains(id)).toList();
+
+    // Bound network pressure on the small host and apply all windows together.
+    // No serial six-round latency and no rebuilding the page once per response.
+    for (var i = 0; i < requested.length; i += 3) {
+      if (abort.isAborted || !_valid(g, epoch)) return;
+      final group = requested.skip(i).take(3).toList();
+      final replies = await Future.wait(group.map((id) =>
+          HubRead.capture(() => api.approvalPage(id, callIds: callIds(id),abort:abort))));
+      if (abort.isAborted || !_valid(g, epoch)) return;
+      for (var j = 0; j < group.length; j++) {
+        final id = group[j], previous = nextWindows[id], page = replies[j].value;
+        if (_removed.contains(id)) continue;
+        if (page == null) {
+          nextWindows[id] = _ApprovalWindow(previous?.page, previous?.events ?? [], failed: true);
+        } else {
+          final combined = combine(previous?.events ?? [], page.events);
+          final expanded = previous?.page != null && previous!.events.isNotEmpty &&
+              (previous.page!.nextBeforeSeq ?? -1) < (page.nextBeforeSeq ?? -1);
+          nextWindows[id] = _ApprovalWindow(expanded ? previous.page : page, combined);
+        }
       }
-      if (current(g)) setState(() {});
     }
-    if (!mounted) return;
+    if (abort.isAborted || !_valid(g, epoch)) return;
+    // Directory events during the read may have added a newer session.
+    if (sessionRead?.value == null || directoryEpoch != _directoryEpoch) nextRows.addAll(sessionRows);
+    for (final id in _removed) {
+      nextRows.remove(id);
+      nextWindows.remove(id);
+    }
+    if (sessionRead?.value != null && directoryEpoch == _directoryEpoch) {
+      // The current complete directory has confirmed those removals.
+      _removed.removeWhere((id) => !sessionRead!.value!.any((row) => row.sessionId == id));
+    }
+    // Cancellation is not a verified decision. If journal evidence hasn't
+    // arrived, request related callIds and retry only this session, bounded.
+    var later = false;
+    for (final entry in _resolutions.entries.toList()) {
+      final r = entry.value, id = r.request.sessionId;
+      if (!requested.contains(id)) continue;
+      final window = nextWindows[id];
+      if (window != null && r.verified(window.events)) {
+        _resolutions.remove(entry.key);
+      } else {
+        r.remaining--;
+        if (r.remaining > 0) {
+          later = true;
+        } else {
+          _resolutions.remove(entry.key);
+          nextWindows[id] = _ApprovalWindow(window?.page, window?.events ?? [], failed: true);
+        }
+      }
+    }
+
     setState(() {
-      busy = false;
+      // The periodic owner-intent-only path reuses the immutable native
+      // history projection instead of sorting every previously loaded page.
+      final historyChanged = windows.length != nextWindows.length ||
+          nextWindows.entries.any((e) => !identical(windows[e.key], e.value));
+      if (historyChanged) {
+        windows
+          ..clear()
+          ..addAll(nextWindows);
+        _historyDirty = true;
+      }
+      sessionRows
+        ..clear()
+        ..addAll(nextRows);
+      if (sessionRead != null) directoryFailed = sessionRead.failed;
+      if (taskRead != null) {
+        indexFailed = taskRead.failed;
+        if (taskRead.value case final tasks?) indexedTasks = tasks;
+      }
+      if (ownerRead != null) intentRead = ownerRead;
       loaded = true;
-      loadedGeneration = current(g) ? g : null;
-      directoryFailed = result.$1.failed || !current(g);
-      indexFailed = result.$2.failed;
+    });
+    _scheduleExpiry();
+    if (later && resolutionTimer == null) {
+      resolutionTimer = Timer(const Duration(milliseconds: 850), () {
+        resolutionTimer = null;
+        if (!_canRead) return;
+        _dirtySessions.addAll(_resolutions.values.map((r) => r.request.sessionId));
+        unawaited(_drain());
+      });
+    }
+  }
+
+  void _scheduleExpiry() {
+    expiryTimer?.cancel();
+    expiryTimer = null;
+    if (!_canRead) return;
+    final now = DateTime.now();
+    final expiries = hubIntentRows(intentRead?.value, indexedTasks, approvals: true, now: now)
+        .map((r) => r.expiresAt!).toList()..sort();
+    if (expiries.isEmpty) return;
+    expiryTimer = Timer(expiries.first.difference(now), () {
+      expiryTimer = null;
+      if (!_canRead) return;
+      setState(() {}); // Hide the locally expired proposal immediately.
+      _intentQueued = true;
+      unawaited(_drain());
     });
   }
 
@@ -758,13 +1074,13 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
 
   bool canPage(_ApprovalWindow window) => window.page?.hasMore == true && window.page?.nextBeforeSeq != null;
 
-  Future<void> older(String id, MuxGeneration? g) async {
+  Future<void> older(String id, MuxGeneration? g, int epoch,DshHttpAbort abort) async {
     final previous = windows[id], page = previous?.page;
-    if (!current(g) || previous == null || page == null || !canPage(previous)) return;
+    if (abort.isAborted || !_valid(g, epoch) || previous == null || page == null || !canPage(previous)) return;
     final result = await HubRead.capture(
-      () => api.approvalPage(id, cursor: page.cursor, beforeSeq: page.nextBeforeSeq, callIds: callIds(id)),
+      () => api.approvalPage(id, cursor: page.cursor, beforeSeq: page.nextBeforeSeq, callIds: callIds(id),abort:abort),
     );
-    if (!current(g)) return;
+    if (abort.isAborted || !_valid(g, epoch)) return;
     setState(() {
       final currentWindow = windows[id] ?? previous;
       final fresh = result.value;
@@ -775,39 +1091,45 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
       windows[id] = !advances
           ? _ApprovalWindow(page, currentWindow.events, failed: true)
           : _ApprovalWindow(fresh, combine(currentWindow.events, fresh.events));
+      _historyDirty = true;
     });
   }
 
   Future<void> loadMore() async {
-    final g = generation;
-    if (!current(g) || busy || paging) return;
+    final g = generation, epoch = _visibilityEpoch;
+    if (!_valid(g, epoch) || busy || paging) return;
     final ids = windows.entries.where((item) => canPage(item.value)).map((item) => item.key).toList();
     // Round robin over existing sessions: one slow/long history cannot
     // permanently hide older sessions. Each click fetches at most three pages.
     final previous = ids.indexOf(lastPaged ?? '');
     final ordered = [...ids.skip(previous + 1), ...ids.take(previous + 1)];
+    final owner=Object(), abort=DshHttpAbort();
+    _pagingOwner=owner;
+    _pagingAbort=abort;
     setState(() => paging = true);
     try {
       for (final id in ordered.take(3)) {
-        if (!current(g)) return;
-        await older(id, g);
-        if (!current(g)) return;
+        if (!_valid(g, epoch)) return;
+        await older(id, g, epoch,abort);
+        if (!_valid(g, epoch)) return;
         lastPaged = id;
       }
     } finally {
-      if (mounted) setState(() => paging = false);
+      if (identical(_pagingOwner,owner)) {
+        _pagingOwner=null;
+        _pagingAbort=null;
+        if (mounted) setState(() => paging = false);
+        if (!_valid(g, epoch) && _canRead) unawaited(_drain());
+      }
     }
-    if (!current(g)) return;
+    if (abort.isAborted || !_valid(g, epoch)) return;
     // Read a bounded next directory range too, using the same compact entry.
     // The current directory and existing evidence remain available on failure.
     if (sessionRows.length > limit) {
       limit += 3;
       await refresh(olderSessions: true);
     }
-    if (current(g) && refreshAfterPaging) {
-      refreshAfterPaging = false;
-      await refresh();
-    }
+    if (current(g)) await _drain();
   }
 
   Widget compactMessage(String text, IconData icon) => Padding(
@@ -919,7 +1241,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
             ),
           ),
         );
-        if (current(g)) await refresh();
+        if (current(g)) await _refreshAffected(request.sessionId);
         return;
       }
       final log = await requestEvidence(request, g);
@@ -1023,7 +1345,7 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
             ? ht('请求已发送，宿主决议尚未回读，请勿重复授权。', 'Sent; decision not yet verified. Do not repeat.')
             : '${ht('宿主已回读：', 'Host verified: ')}${outcomeLabel(decided.outcome)}',
       );
-      await refresh();
+      await _refreshAffected(request.sessionId);
     } catch (_) {
       if (current(g)) notice(ht('审批结果未核实，请刷新真实记录。', 'Decision not verified. Refresh actual history.'));
     } finally {
@@ -1194,20 +1516,30 @@ class _ApprovalsState extends HubHostState<HubApprovalsTab> {
     if (result == true && current(g)) await openApprovalSession(record.session);
   }
 
+  List<HubApprovalRecord> _resolvedHistory() {
+    if (_historyDirty) {
+      _historyCache = List.unmodifiable([
+        for (final e in windows.entries) ...hubApprovalHistory(e.key,e.value.events),
+      ]..sort((a,b) => b.decision.time.compareTo(a.decision.time)));
+      _historyDirty = false;
+    }
+    return _historyCache;
+  }
+
   @override
   Widget build(BuildContext context) {
     final waiting = pending, ready = generation != null;
     final questions = ready
         ? client.mux.pendingRequests.whereType<UserQuestionRequestedEvent>().map((e) => e.request).toList()
         : <UserQuestionRequest>[];
-    final currentWindows = identical(loadedGeneration, generation) ? windows : <String, _ApprovalWindow>{};
-    final snap = identical(loadedGeneration, generation) ? intentRead?.value : null;
+    final currentScope = ready && identical(loadedGeneration,generation) && hostCurrent();
+    final currentWindows = currentScope ? windows : <String, _ApprovalWindow>{};
+    final snap = currentScope ? intentRead?.value : null;
     final now = DateTime.now();
     final confirmations = hubIntentRows(snap, indexedTasks, approvals: true, now: now);
     final proposalsComplete = snap?.coverage == 'complete' && snap?.pendingCountComplete == true &&
       (snap?.pendingCount ?? -1) == confirmations.length;
-    final history = [for (final e in currentWindows.entries) ...hubApprovalHistory(e.key, e.value.events)]
-      ..sort((a, b) => b.decision.time.compareTo(a.decision.time));
+    final history = currentScope ? _resolvedHistory() : const <HubApprovalRecord>[];
     final incomplete = currentWindows.values.where((w) => w.failed).length;
     final legacy = currentWindows.values.any((w) => w.page?.legacy == true);
     final canLoadMore =
