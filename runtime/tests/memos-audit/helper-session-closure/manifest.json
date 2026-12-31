@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "package": "@memtensor/memos-local-plugin",
+  "version": "2.0.16-beta.1",
+  "afterStage": "owner-needs-closure",
+  "runtimeFiles": [
+    {
+      "path": "dist/adapters/deepseek-harness/host-llm.js",
+      "beforeSha256": "72b3b38fe83722aed8f70b84e932b53e9226329cfa6fd8c86dcbb903fbf724f9",
+      "afterSha256": "64305d9671bd279d7c4acbc39403be251f4f66c760c5c7521383d86ba8c2638c"
+    }
+  ],
+  "sourceFiles": [
+    {
+      "path": "adapters/deepseek-harness/host-llm.ts",
+      "beforeSha256": "0166b331acf0b02bb1f48e51d213d9e800bf103e8c021ece168c213190fc5abb",
+      "afterSha256": "5d594441000a783780e1ac878d4ff65aae228f3c5a248932e3460e6d0bd2c81e"
+    }
+  ]
+}

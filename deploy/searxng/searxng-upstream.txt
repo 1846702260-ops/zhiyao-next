@@ -1,0 +1,6 @@
+upstream_repo=https://github.com/searxng/searxng
+tested_commit=9d6818d9a54aaea9a11f0f47c67cc3e2574aa02e
+tested_commit_date=2026-12-25
+license=AGPL-3.0
+language=Python (>=3.10; tested on Python 3.13.12)
+note=Third-party source is NOT vendored in this repository. install.sh fetches the pinned commit into a local directory outside the repo at deploy time; keep the corresponding source available to users as required by AGPL-3.0 when you distribute or operate a modified version.

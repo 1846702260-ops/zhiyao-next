@@ -1,0 +1,18 @@
+# Example isolated-host overlay wiring for zy-host-admin.
+# Merge the zy-host-admin item into the existing `- insert:` list of your profile patch
+# or --patch overlay; do not add a second top-level list if one already exists.
+# Restart the host after saving. No build step, no new port, no extra dependency.
+- insert:
+    - id: zy-host-admin
+      name: /absolute/path/to/zhiyao-next-e/runtime/plugins/zy-host-admin/lib/index.js
+      config:
+        # Host-side MemOS viewer REST base; never sent to the browser.
+        memosUrl: http://127.0.0.1:18816
+        # Optional tunnel health probe URL; when unset the overview reports tunnel=unknown.
+        tunnelUrl: ''
+        # Editable native settings namespaces exposed in 权限与配置.
+        settingsNamespaces:
+          - permission
+          - agent-default-model
+          - ui-settings-general
+        bridgePrefix: /dsh-go

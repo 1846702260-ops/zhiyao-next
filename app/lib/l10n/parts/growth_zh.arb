@@ -1,0 +1,229 @@
+{
+  "zyNoHostTitle": "未连接宿主",
+  "zyNoHostHint": "连接知遥宿主后才能读取动态、点子与目标。",
+  "zyUnsupportedTitle": "当前宿主未提供自主成长服务",
+  "zyUnsupportedHint": "请升级或启动带 zy-life/1 能力的知遥宿主。",
+  "zyLoadFailedTitle": "读取失败",
+  "zyLoadFailedHint": "未能从宿主读取数据：{message}",
+  "@zyLoadFailedHint": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "zyActionFailed": "操作失败：{message}",
+  "@zyActionFailed": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "zyRetry": "重试",
+  "zyLoadMore": "加载更多",
+  "zyLoadMoreFailed": "加载更多失败，点击重试",
+  "zyRefresh": "刷新",
+  "zySave": "保存",
+  "zyFeedEmpty": "还没有动态",
+  "zyFeedEmptyHint": "点「立即探索」让知遥按指令主动找一轮；没有内容时保持真实空态，不生成假动态。",
+  "zyFeedInstructionNote": "保存后用于下一次自主探索，历史动态保持不变。",
+  "zyFeedInstructionSaved": "指令已保存，将在下一版动态生效",
+  "zyFeedInstructionConflict": "指令已被其他操作更新，已刷新为最新内容，请再保存一次",
+  "zyFeedExplore": "立即探索",
+  "zyFeedExploring": "正在探索…",
+  "zyFeedExploreDone": "探索完成，新增 {n} 条动态",
+  "@zyFeedExploreDone": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "zyFeedExploreUpdated": "探索完成，更新了 {count} 条动态",
+  "@zyFeedExploreUpdated": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "zyFeedExploreMixed": "探索完成，新增 {created} 条，更新 {count} 条",
+  "@zyFeedExploreMixed": {
+    "placeholders": {
+      "created": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "zyFeedExploreEmpty": "探索完成，本轮没有新的动态",
+  "zyFeedExploreBusy": "已有探索正在进行，请稍后再看",
+  "zyFeedExploreFailed": "探索失败：{message}",
+  "@zyFeedExploreFailed": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "zyFeedLike": "有用",
+  "zyFeedDislike": "不感兴趣",
+  "zyFeedToIdea": "转成点子",
+  "zyFeedToIdeaAlready": "已转成点子",
+  "zyFeedToIdeaDone": "已转成点子",
+  "zyFeedSource": "查看来源",
+  "zyFeedWhy": "为什么推荐：{text}",
+  "@zyFeedWhy": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "zyFeedVerified": "已核实",
+  "zyFeedUnverified": "未核实",
+  "zyFeedRumor": "传闻",
+  "zyFeedCorrected": "已更正",
+  "zyFeedBackground": "背景资料",
+  "zyFeedTimeUnknown": "时间未确认",
+  "zyFeedPrevious": "更正前：{title}",
+  "@zyFeedPrevious": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "zyIdeaNewHint": "记一个点子…",
+  "zyIdeaAdd": "添加",
+  "zyIdeaAdded": "已添加点子",
+  "zyIdeaStatusOpen": "待考虑",
+  "zyIdeaStatusAdopted": "已采纳",
+  "zyIdeaStatusParked": "已暂存",
+  "zyIdeaStatusConverted": "已转化",
+  "zyIdeaStatusArchived": "已归档",
+  "zyIdeaFromFeed": "来自动态",
+  "zyIdeaToGoal": "转成目标",
+  "zyIdeaToGoalDone": "已转成目标",
+  "zyIdeaConvertedGoal": "已转成目标",
+  "zyIdeaConvertedWork": "已交给工作",
+  "zyIdeaConverted": "已转化",
+  "zyIdeasEmptyHint": "在动态里点「转成点子」，或在上方记下第一个点子。",
+  "zyGoalTitleHint": "目标标题，例如：每周跑步三次",
+  "zyGoalAdd": "创建",
+  "zyGoalCreated": "已创建目标",
+  "zyGoalTitleRequired": "请输入目标标题",
+  "zyGoalTitleTooLong": "目标标题不能超过 140 个字符",
+  "zyGoalCreating": "正在创建并确认…",
+  "zyGoalRetryCreate": "重试确认",
+  "zyGoalCreateUnconfirmed": "暂未确认是否成功。重试会核对原请求，不会重复创建。",
+  "zyGoalCreatedReceiptRetained": "已创建目标。若再次提交相同目标，将先核对本次回执。",
+  "zyGoalStagePlanned": "计划中",
+  "zyGoalStageInProgress": "进行中",
+  "zyGoalStageReview": "复核中",
+  "zyGoalStageDone": "已完成",
+  "zyGoalStageBlocked": "受阻",
+  "zyGoalPhaseActive": "进行中",
+  "zyGoalPhasePaused": "已暂停",
+  "zyGoalPhaseCompleted": "已完成",
+  "zyGoalNextStep": "下一步：{text}",
+  "@zyGoalNextStep": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "zyGoalEvidence": "{count} 条证据",
+  "@zyGoalEvidence": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "zyGoalFromIdea": "来自点子",
+  "zyGoalHasWork": "已交 Work",
+  "zyGoalPause": "暂停",
+  "zyGoalResume": "恢复",
+  "zyGoalComplete": "完成",
+  "zyGoalPaused": "已暂停目标",
+  "zyGoalResumed": "已恢复目标",
+  "zyGoalCompleted": "已完成目标",
+  "zyGoalsEmptyHint": "在上方创建第一个目标，或到点子页把点子转成目标。",
+  "zyGoalImportant": "重要",
+  "zyGoalAutonomyEnable": "开启自主",
+  "zyGoalAutonomyPause": "暂停自主",
+  "zyGoalAutonomyResume": "恢复自主",
+  "zyGoalAutonomyRevoke": "撤回授权",
+  "zyGoalAutonomyTagRunning": "自主推进中",
+  "zyGoalAutonomyTagWaiting": "自主等待中",
+  "zyGoalAutonomyTagNeedsConfirm": "待主人确认",
+  "zyGoalAutonomyTagNeedsOwner": "待主人处理",
+  "zyGoalAutonomyTagBlocked": "自主受阻",
+  "zyGoalAutonomyTagPaused": "自主已暂停",
+  "zyGoalAutonomyTagRevoked": "自主已撤回",
+  "zyGoalAutonomyEnableTitle": "开启目标自主推进？",
+  "zyGoalAutonomyEnableBody": "开启后，知遥会按授权范围调用原生 Work 逐步推进，消耗已授权的模型与任务额度；涉及发送、购买、账户或删除等操作仍需主人确认。",
+  "zyGoalAutonomyAutoComplete": "允许普通目标自动完成",
+  "zyGoalAutonomyAutoCompleteHint": "仅当全部步骤都由原生结果核验且验收标准已记录；重要目标始终等你确认",
+  "zyGoalAutonomyRevokeTitle": "撤回自主授权？",
+  "zyGoalAutonomyRevokeBody": "将停止自主推进并请求取消在途的原生任务，之后不会自动派发新工作；已产生的真实结果仍会如实记录。",
+  "zyGoalAutonomyEnabled": "已开启自主推进",
+  "zyGoalAutonomyPaused": "已暂停自主推进",
+  "zyGoalAutonomyResumed": "已恢复自主推进",
+  "zyGoalAutonomyRevoked": "已撤回自主授权，在途任务已请求取消",
+  "zyGoalAutonomyUpdated": "已更新自主推进",
+  "zyGoalAutonomyCancel": "取消",
+  "zyGoalAutonomyEnableConfirm": "开启自主",
+  "zyGoalAutonomyRevokeConfirm": "撤回授权",
+  "zyGoalFollowupManual": "手动目标",
+  "zyGoalFollowupDisabled": "后台停用",
+  "zyGoalFollowupScheduled": "等待检查",
+  "zyGoalFollowupExecuting": "正在推进",
+  "zyGoalFollowupCompleted": "已完成",
+  "zyGoalFollowupLegacy": "已授权 · 待核实",
+  "zyGoalFollowupManualReason": "尚未授权此目标自动推进。",
+  "zyGoalFollowupGoalsOff": "目标自动推进总开关未开启。",
+  "zyGoalFollowupScheduleOff": "后台成长调度未开启。",
+  "zyGoalFollowupStopped": "后台已急停。",
+  "zyGoalFollowupNoModel": "尚未配置后台模型。",
+  "zyGoalFollowupModelGrant": "后台模型尚未获得此用途授权。",
+  "zyGoalFollowupCostGrant": "模型费用授权不足。",
+  "zyGoalFollowupBudget": "今日模型额度已用完。",
+  "zyGoalFollowupNotDue": "尚未到计划检查时间。",
+  "zyGoalFollowupStepWaiting": "等待现有任务或证据。",
+  "zyGoalFollowupOverallPending": "等待对主人完整原始目标进行整体验收。",
+  "zyGoalFollowupOverallPassed": "主人完整原始目标已通过整体验收。",
+  "zyGoalFollowupOverallUnmet": "原始目标尚有要求未取得通过证据。",
+  "zyGoalFollowupOverallChanged": "目标证据或授权发生变化，需重新核验。",
+  "zyGoalFollowupOverallUnavailable": "整体验收尚未取得可靠结论。",
+  "zyGoalFollowupStepBudget": "该目标已达到步骤或重规划上限，需要主人复核。",
+  "zyGoalFollowupUnknown": "尚有后台条件需要核实。",
+  "zyGoalFollowupNextCheck": "计划检查：",
+  "zyGoalFollowupSchedulerCheck": "调度检查：",
+  "zyGoalFollowupRemaining": "今日剩余额度：",
+  "zyGoalFollowupCostFree": "免费模型",
+  "zyGoalFollowupCostPaid": "付费模型",
+  "zyGoalFollowupCostUnknown": "费用未知",
+  "zyGoalFollowupGlobalOn": "目标自动推进开关已开启",
+  "zyGoalFollowupGlobalOff": "目标自动推进开关未开启",
+  "zyGoalFollowupSettings": "后台设置",
+  "zyGoalFollowupEdit": "编辑目标",
+  "zyGoalFollowupDescription": "目标说明（可选）",
+  "zyGoalFollowupOwnerStep": "我希望的下一步（可选）",
+  "zyGoalFollowupEditNote": "修改目标将暂停原有自动推进，需要你确认后再恢复。",
+  "zyGoalFollowupEditSaved": "已核实目标修改。",
+  "zyGoalFollowupLastReason": "后台说明：",
+  "zyGoalFollowupPlan": "知遥自动计划",
+  "zyGoalFollowupCriteria": "验收标准",
+  "zyGoalFollowupStepState": "步骤状态",
+  "zyGoalFollowupModelUnavailable": "当前后台模型不可用，请检查模型设置。",
+  "zyGoalFollowupPlannerUnavailable": "宿主的自动规划暂不可用。",
+  "zyGoalFollowupOwnerPaused": "主人已暂停此目标。",
+  "zyGoalFollowupReapproval": "目标已修改，请重新确认后恢复自动推进。",
+  "zyGoalFollowupInvalidModel": "上次模型请求被拒绝，请检查模型设置并验证后恢复。"
+}

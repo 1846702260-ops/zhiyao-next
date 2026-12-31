@@ -1,0 +1,55 @@
+{
+  "runtimeFiles": [
+    {
+      "path": "dist/core/pipeline/owner-memory.js",
+      "beforeSha256": "8f6a5f36f6ef98ea58bbf58b96afe62de6e6a79b86c3ecb7c8c1303b5dc1cb48",
+      "afterSha256": "68798e040aea563233e31c9ffcc7a8892680ec09bc77abe712f3113d83082282"
+    },
+    {
+      "path": "dist/core/storage/repos/traces.js",
+      "beforeSha256": "eaac565bb698f89c454947bb0ea366afdd917a12f52fd05f920c7eba3a7de7b9",
+      "afterSha256": "2eb26aaa1e0e69c9125eafc1270b7a332d996c62b54c80b4cbb5b67e41581595"
+    },
+    {
+      "path": "dist/core/pipeline/memory-core.js",
+      "beforeSha256": "643314c45e087dde343dad739f81086085babb3cc4c695c86222322517fde6cd",
+      "afterSha256": "bc8107047416b76fb35b0a7805ebb2412cc91e60b1251d46eb3ea399d750336b"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/index.js",
+      "beforeSha256": "4fa586174d619f33893745b3a305e2eb0052d05be1b2a234c63318b658b4fa5a",
+      "afterSha256": "8bc5f037d34599f604ddcd2503cdbf8ceec2052f0a2ea3f9972552bdb7f5a586"
+    },
+    {
+      "path": "dist/core/capture/summarizer.js",
+      "beforeSha256": "075fcb8d5bff133e5d60834d643ade6de6028cb31a9c2f31a5770b4a38369b57",
+      "afterSha256": "92939ff4dc6591906a958a5d1ba720242d63883498ad5c29b7cbae6ac7e8c059"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/owner-memory.js",
+      "beforeSha256": "547e1264a9812463c3448c84fea2b97c2c1d803c0ecc7aed16d022653bc967ea",
+      "afterSha256": "2aae3827566d63e31559363c7a70204e42eda3bd81490f6b0849bf3b1fc8f5bd"
+    },
+    {
+      "path": "dist/core/capture/capture.js",
+      "beforeSha256": "2cba90f1bf2e56c98a05d01f333ca660d41111e703fb44e582168904fd82c7a3",
+      "afterSha256": "bc5975601c4e1b9c2588b53d1159785349dcff5e2265c0a83d9ca12e8d4713c0"
+    },
+    {
+      "path": "dist/core/pipeline/bundle-import.js",
+      "beforeSha256": "835ecc1a6bc113f449fba015d69268e0f14b4cc6c35674b7fdd0d2b2dc2e1673",
+      "afterSha256": "b24147dc594e92433785501cda40609d5535113f0d2a6b6c2fc47c5f2fe97025"
+    },
+    {
+      "path": "dist/core/storage/migrations/020-zy-owner-forget.sql",
+      "beforeSha256": null,
+      "afterSha256": "5d04046133cfd94adaa57bc67fab8ce59d82a388b272268ee6753cab3724f498"
+    },
+    {
+      "path": "dist/core/pipeline/retrieval-repos.js",
+      "beforeSha256": "8595c415da7c52b35a05da7cff2aafe58b242251bc87fc57d2f2c552cd6c8759",
+      "afterSha256": "ee96315a3b1caf1f6e2c64d4a728439e309796ba4a09559e25367a06755d8937"
+    }
+  ],
+  "description": "Native owner-selected memory projection and CAS editing; continue active-owner-memory stage"
+}

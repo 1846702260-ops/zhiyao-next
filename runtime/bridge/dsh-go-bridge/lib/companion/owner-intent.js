@@ -1,0 +1,398 @@
+// Trust boundary for natural owner intent. Native owner/call events are the
+// authority; a model's interpretation or an external quotation never is a grant.
+// Uses the existing native event log, not a second task/permission store.
+import {createHash} from 'node:crypto';
+import {OWNER_INTENT_EVENT,appendNativeOwnerIntentRecord} from './control-review.js';
+import {isRevocationText} from './control-scope.js';
+
+export {OWNER_INTENT_EVENT};
+const MAX_EVENTS=4096, MAX_JSON=3*1024*1024, TTL=30*60*1000;
+const KEY=/^[\p{L}\p{N}_.:@-]{1,180}$/u;
+const SAFE_ID=/^[A-Za-z0-9_.:@-]{1,180}$/u;
+const ACCEPTED=new Set(['accepted','completed']);
+const TERMINAL=new Set(['accepted','completed','rejected','unknown','revoked']);
+const inFlight=new WeakMap(); // serialization only; durable truth is native events
+const fail=(kind,message,extra={})=>({ok:false,kind,message,...extra});
+const digest=s=>createHash('sha256').update(s).digest('hex');
+function canonical(value){
+ if(Array.isArray(value))return value.map(canonical);
+ if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,canonical(value[k])]));
+ return value;
+}
+const hash=value=>digest(JSON.stringify(canonical(value)));
+const normalized=s=>String(s??'').normalize('NFKC').replace(/\s+/gu,' ').trim();
+const text=m=>(m?.content??[]).filter(x=>x?.type==='text'&&typeof x.text==='string').map(x=>x.text).join(' ');
+const nativeOwner=m=>m?.role==='user'&&m?.source?.kind==='user'&&typeof m.source.rpcId==='string'&&!!m.source.rpcId&&(!m.source.principal||m.source.principal.kind==='owner');
+const nativeOwnerId=m=>typeof m?.source?.principal?.id==='string'&&m.source.principal.id?m.source.principal.id:'owner';
+const ownerRecord=e=>e?.type==='user/message'&&e.surfaceOp?.op!=='replace'&&nativeOwner(e.data);
+const visibleAssistant=e=>e?.type==='assistant/message'&&e.data?.message?.role==='assistant'&&
+ (e.data.message.content??[]).some(x=>x?.type==='text'&&typeof x.text==='string'&&!!x.text.trim());
+const shrinkAction=action=>/^growth\.(?:pause-goal|revoke-goal-autonomy|revoke-autonomy|stop-goal)$/u.test(action);
+const deniedAction=(raw,action)=>{
+ const t=normalized(raw),family=String(action.split('.')[0]);
+ if(shrinkAction(action))return /(?:不要|别|禁止|不许|不准|无需|不必)(?:再|先|帮我)?(?:暂停|停止|撤销|停用|关闭)/u.test(t);
+ // Negative guard by action family: a local file request can expressly forbid
+ // network, while a denied network/creation action itself must not execute.
+ const verbs=family==='space'?'(?:创建|新建|建立|制作|修改|删除|发布|操作)(?:.{0,12})(?:空间|小应用|记录)|(?:空间|小应用).{0,6}(?:不要|别|不许|不准|不需要)':
+ family==='growth'?'(?:创建|新建|修改|删除|执行|启动|恢复|继续)(?:.{0,12})(?:目标|点子|动态)|(?:目标|点子|动态).{0,6}(?:不要|别|不许|不准)':
+ family==='public'?'(?:联网|上网|搜索|搜|查|读取|打开|访问|浏览|请求|外发)':
+ family==='browser'?'(?:联网|打开|访问|查看|浏览|操作|使用)(?:.{0,10})(?:浏览器|网页|网站|网址)':
+ family==='work'?'(?:委派|派活|交办|启动后台|后台执行|让Work做)':'(?:执行|操作|修改|删除|写入)';
+ return new RegExp('(?:不要|别|禁止|不许|不准|无需|不必|不想)(?:再|先|帮我|给我|使用|用|去)?(?:'+verbs+')','iu').test(t);
+};
+const policyOf=fn=>{try{const p=typeof fn==='function'?fn():fn;const n=typeof p==='object'?p?.revision:p;return Number.isSafeInteger(n)&&n>=0?n:null;}catch{return null;}};
+const stripQuote=s=>normalized(s).replace(/^[“”"'‘’「」『』]+|[“”"'‘’「」『』]+$/gu,'');
+// Approval phrases alone are never an authorization. This bounded negative/
+// positive test is ONLY applied to a previously concrete uniquely pending
+// action; actual task meaning is supplied by the model + native scope.
+const noConfirm=s=>/(?:不(?:要|用了|必|同意|确认|支持|行|能|可以)|别|算了|取消|撤销|暂停|停下|暂缓|拒绝|先不|等一下|等会|等等|later|not now|don.t|stop|cancel|no\b)/iu.test(s);
+const positive=/^(?:(?:嗯+|那|哦|噢|ok|okay|好)[，,\s]*)?(?:好(?:的|啊|呀|吧)?|可以(?:了|啊|吧|呀)?|行(?:了|啊|吧)?|对(?:的|啊|就是)?|确认|同意|批准|没问题|没错|是的|继续(?:做|吧|执行)?|(?:就)?(?:按|照)(?:你(?:刚才|上面)?(?:所)?说的|刚才的|上面说的|这个|这个方案|这样|这个计划)(?:来|做|办|继续|执行)?(?:吧|就行)?|就这样(?:吧|做|办|继续)?|(?:开始|做|办|执行|来)(?:吧|就行)|嗯+|yes|sure|ok(?:ay)?|go ahead|proceed|do it)(?:[啊呀吧哈了]|[,，。.!！\s])*$/iu;
+// A terse affirmative can include a verb referring to the single frozen
+// operation (e.g. “好，建吧”). Treat it as action-restricted, never as an
+// authorization for a different kind of write or a newly supplied object.
+const elliptical=/^(?:(?:好(?:的)?|行|可以|对|嗯+|ok(?:ay)?|yes)[，,\s]*)?(?:那|就|先)?(新建|创建|建立|建|生成|制作|保存|更新|修改|改|启用|开启|安排|交办|派|查询|搜索|查)(?:吧|就行|啊|呀)(?:[,，。.!！\s])*$/iu;
+function ellipticalMatches(verb,action){
+ if(typeof action!=='string')return true; // recognizes the utterance, not authority
+ if(action==='__generic-only__')return false;
+ if(/^(?:新建|创建|建立|建|生成|制作)$/.test(verb))
+   return /(?:^|\.)(?:create(?:-|$)|app-create$|feed-to-idea$|idea-to-goal$|generate(?:-|$))/.test(action);
+ if(verb==='保存'||/^(?:更新|修改|改)$/.test(verb))
+   return /(?:^|\.)(?:update(?:-|$)|edit(?:-|$)|save(?:-|$)|app-update$|record-(?:create|update)$)/.test(action);
+ if(/^(?:启用|开启)$/.test(verb))return /(?:^|\.)(?:enable(?:-|$)|resume(?:-|$))/.test(action);
+ if(/^(?:安排|交办|派)$/.test(verb))return action==='work.standard-work'||action==='work.research';
+ if(/^(?:查询|搜索|查)$/.test(verb))return /(?:^|\.)(?:search|read|lookup)$/.test(action);
+ return false;
+}
+// Narrowing a single frozen Goal is not cancellation of the proposal to
+// narrow it. Accept conversational pause + later-resume/retain-history
+// expressions only for that exact action, never for starting work, deleting,
+// revoking unrelated authority, or a new object. All other clauses fail closed.
+function pauseConfirmation(value,action){
+ if(action!==undefined&&action!=='growth.pause-goal')return false;
+ const s=normalized(value);
+ if(!s||s.length>90||deniedAction(s,'growth.pause-goal'))return false;
+ const clauses=s.split(/[，,。.!！；;？?]+/u).map(c=>c.trim()).filter(Boolean);
+ if(/^(?:好(?:的|吧|啊)?|嗯+|行|可以|对(?:的)?|那|ok(?:ay)?)$/iu.test(clauses[0]??''))clauses.shift();
+ if(!/^(?:嗯+|好|那)?(?:就)?(?:先|暂时|暂且)?(?:放着|放一放|放放|暂停|停一下|缓一缓|搁一搁|搁置)(?:吧|就行|一下)?$/u.test(clauses.shift()??''))return false;
+ return clauses.every(c=>/^(?:等|待)我(?:忙完|有空|回来|想清楚|确认)(?:咱|咱们|我们)?再(?:继续|处理|说|谈|决定)(?:吧)?$/u.test(c)||
+   /^(?:还是|也|仍|继续)?(?:请)?保留(?:原来|原有|现有|之前|已有)(?:的)?(?:记录|进度|历史|内容)(?:吧)?$/u.test(c));
+}
+export function naturalOwnerConfirmation(value,action){
+ const s=normalized(value);
+ if(pauseConfirmation(s,action))return true;
+ if(!s||s.length>90||noConfirm(s)||isRevocationText(s))return false;
+ if(positive.test(s))return true;
+ const match=elliptical.exec(s);
+ return !!match&&ellipticalMatches(match[1],action);
+}
+const secretLike=s=>/(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{25,}|sk-[A-Za-z0-9_-]{24,}|Bearer\s+\S+|-----BEGIN .*PRIVATE KEY-----|(?:密码|密钥|令牌|password|secret|api[_ -]?key)\s*[:=：])/iu.test(s);
+const safeLabel=(label,action)=>{
+ let x=normalized(label??action).slice(0,120);
+ if(!x||secretLike(x))x=action;
+ return x.replace(/https?:\/\/[^\s]+/gu,'[目标地址]');
+};
+function safeRefs(refs){
+ if(!Array.isArray(refs)||refs.length>16)throw Error('invalid refs');
+ return refs.map(x=>{
+  if(!x||typeof x!=='object'||typeof x.kind!=='string'||!KEY.test(x.kind))throw Error('invalid ref');
+  const out={kind:x.kind};
+  const id=x.id??x.targetId??x.messageId??x.ownerMessageId??x.spaceId??x.goalId;
+  if(typeof id==='string'&&SAFE_ID.test(id))out.id=id;
+  const version=x.version??x.revision;
+  if(Number.isSafeInteger(version)&&version>=0)out.version=version;
+  if(typeof x.url==='string'){
+   if(x.url.length>400||secretLike(x.url))throw Error('unsafe target URL');
+   const u=new URL(x.url);
+   if(u.protocol!=='https:'||u.username||u.password||[...u.searchParams.keys()].some(k=>/(?:token|api[_-]?key|password|secret|auth|session|credential)/i.test(k)))throw Error('unsafe target URL');
+   out.url=u.href;out.refHash=hash(out.url);
+  }
+  if(typeof x.source==='string'&&KEY.test(x.source))out.source=x.source;
+  return out;
+ });
+}
+function cleanVersion(value){
+ if(value==null)return null;
+ if(Number.isSafeInteger(value)&&value>=0)return value;
+ if(typeof value==='string'&&SAFE_ID.test(value))return value;
+ if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length<=4){
+  const out={};for(const [k,v] of Object.entries(value)){if(!KEY.test(k))throw Error('invalid version key');out[k]=cleanVersion(v);if(out[k]===null||typeof out[k]==='object')throw Error('invalid version value');}return out;
+ }
+ throw Error('invalid version');
+}
+const eq=(a,b)=>hash(a)===hash(b);
+function normalizeAction(action,{payload,targetRefs=[],targetVersion=null,risk='ordinary'}){
+ if(typeof action!=='string'||!KEY.test(action)||!['read','ordinary','approval'].includes(risk))throw Error('invalid action');
+ const serialized=JSON.stringify(canonical(payload));
+ if(typeof serialized!=='string'||serialized.length>MAX_JSON)throw Error('invalid payload size');
+ const refs=safeRefs(targetRefs),version=cleanVersion(targetVersion);
+ return {action,risk,targetRefs:refs,targetVersion:version,actionHash:hash({action,risk,payloadHash:digest(serialized),targetRefs:refs,targetVersion:version})};
+}
+const validRecord=(d,sessionId)=>d&&d.v===1&&d.sessionId===sessionId&&typeof d.intentId==='string'&&/^[a-f0-9]{64}$/.test(d.intentId)&&
+ typeof d.actionHash==='string'&&/^[a-f0-9]{64}$/.test(d.actionHash)&&typeof d.requestId==='string'&&/^[a-f0-9]{64}$/.test(d.requestId)&&
+ ['proposed','submitting',...TERMINAL].includes(d.phase)&&Number.isFinite(d.expiresAtMs)&&typeof d.ownerMessageId==='string';
+function oneOwnerClause(owner,quote){
+ if(!quote||!owner.includes(quote))return normalized(owner);
+ const pieces=owner.split(/[。；;！？\n]/u).filter(Boolean);
+ const matches=pieces.filter(x=>normalized(x).includes(quote));
+ return normalized(matches.length===1?matches[0]:owner);
+}
+function ownerQuote(origin,quote){
+ const actual=normalized(origin.text);
+ if(quote===undefined||quote===null||quote==='')return actual;
+ if(typeof quote!=='string'||quote.length>800)return null;
+ const q=stripQuote(quote);return q&&actual.includes(q)?q:null;
+}
+async function exclusive(session,fn){
+ if(!session||typeof session!=='object')return fail('owner_turn_required','当前原生会话不可用。');
+ const prior=inFlight.get(session)??Promise.resolve();
+ let release;const done=new Promise(r=>{release=r;});
+ const next=prior.catch(()=>{}).then(()=>done);inFlight.set(session,next);
+ await prior.catch(()=>{});
+ try{return await fn();}finally{release();if(inFlight.get(session)===next)inFlight.delete(session);}
+}
+async function recentEvents(session){
+ if(!Number.isSafeInteger(session?.seq)||session.seq<0||typeof session?.readEvents!=='function')throw Error('native events unavailable');
+ const end=session.seq,start=Math.max(0,end-MAX_EVENTS);
+ const events=await session.readEvents(start,end);
+ if(!Array.isArray(events))throw Error('native events unavailable');
+ return events.filter(e=>Number.isSafeInteger(e?.seq)&&e.seq>=start&&e.seq<end).sort((a,b)=>a.seq-b.seq);
+}
+function fromEvents(events,origin,sessionId){
+ const records=new Map(),ownerEvents=[];
+ for(const e of events){
+  if(ownerRecord(e))ownerEvents.push(e);
+  if(e.type===OWNER_INTENT_EVENT&&validRecord(e.data,sessionId))records.set(e.data.intentId,{...e.data,seq:e.seq});
+ }
+ const current=ownerEvents.findLast(e=>e.data.id===origin.messageId&&e.data.source.rpcId===origin.rpcId&&nativeOwnerId(e.data)===origin.owner);
+ if(!current||normalized(text(current.data))!==normalized(origin.text))return null;
+ // A later direct owner claim dominates any prior pending authority.
+ if(ownerEvents.some(e=>e.seq>current.seq))return null;
+ const previous=ownerEvents.findLast(e=>e.seq<current.seq&&e.data.source.rpcId!==origin.rpcId);
+ return {records,current,previous,ownerEvents,events};
+}
+const phaseResult=rec=>ACCEPTED.has(rec.phase)?{ok:true,replay:true,outcome:rec.phase,resultId:rec.resultId??null}:
+ rec.phase==='rejected'?fail(rec.code??'rejected','原动作已经明确被拒绝；不可重复提交。',{replay:true,outcome:'rejected'}):
+ rec.phase==='revoked'?fail('intent_revoked','主人已撤回原操作，未继续。',{replay:true,outcome:'revoked'}):
+ fail('admission_unknown','原操作受理或结果尚不确定，请先核对实际状态，不重复提交。',{replay:true,outcome:rec.phase==='submitting'?'unknown':rec.phase});
+const refFields=r=>({intentId:r.intentId,actionHash:r.actionHash,requestId:r.requestId,ownerEventRef:r.ownerEventRef,ownerEventIds:[r.proposalMessageId,r.ownerMessageId].filter((x,i,a)=>x&&a.indexOf(x)===i),targetRefs:r.targetRefs,targetVersion:r.targetVersion,confirmation:r.confirmation});
+function pendingView(data,now,revision,origin){
+ const pending=[...data.records.values()].filter(r=>r.phase==='proposed'&&r.ownerId===origin.owner&&r.expiresAtMs>=now&&r.ownerPolicyRevision===revision&&r.proposalMessageId===data.previous?.data?.id&&r.seq>data.previous.seq&&r.seq<data.current.seq&&data.events.some(e=>visibleAssistant(e)&&e.seq>r.seq&&e.seq<data.current.seq));
+ return pending;
+}
+function selectedPending(data,origin,revision,now,action,intentId){
+ const candidates=pendingView(data,now,revision,origin);
+ const confirmedPause=pauseConfirmation(origin.text,action);
+ if(!confirmedPause&&!intentId&&shrinkAction(action)&&isRevocationText(origin.text)&&!deniedAction(origin.text,action))return fail('no_pending_intent','当前是新的具体缩权请求，交当前主人明确授权判断。');
+ if(!confirmedPause&&(isRevocationText(origin.text)||(intentId&&noConfirm(normalized(origin.text)))))return fail('intent_revoked','主人已取消或没有确认原操作。');
+ if(!naturalOwnerConfirmation(origin.text))return intentId?fail('owner_confirmation_required','本轮不是对原拟议操作的明确确认。'):fail('no_pending_intent','本轮没有可自动承接的确认。');
+ if(candidates.length!==1)return fail(candidates.length>1?'intent_ambiguous':'no_pending_intent',candidates.length>1?'有多个待确认动作，请明确选择。':'没有唯一有效待确认动作，请先核实。');
+ const r=candidates[0];
+ if(intentId&&r.intentId!==intentId)return fail('intent_reference_mismatch','待确认对象不匹配。');
+ if(r.action!==action||!naturalOwnerConfirmation(origin.text,r.action))return fail('intent_action_mismatch','本轮确认并非该动作，不能变为其他操作。');
+ return {ok:true,record:r};
+}
+function nativeCall(data,callId,toolName,{before,maxSeq}={}){
+ if(typeof callId!=='string'||!callId||typeof toolName!=='string'||!KEY.test(toolName))return null;
+ const found=data.events.filter(e=>e.type==='tool/call'&&e.data?.callId===callId&&e.data?.name===toolName&&e.seq>before&&(maxSeq===undefined||e.seq<=maxSeq));
+ if(found.length!==1)return null;
+ const ev=found[0];if(typeof ev.data.arguments!=='string'||ev.data.arguments.length>MAX_JSON)return null;
+ try{const args=JSON.parse(ev.data.arguments);if(!args||typeof args!=='object'||Array.isArray(args))return null;return {seq:ev.seq,args,argumentsHash:digest(ev.data.arguments)};}catch{return null;}
+}
+/** Read-only owner UI hydration from the native canonical session log;
+ * never project raw arguments, owner text, or guessed successful effects. */
+export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Date.now(),policyRevision=null,active=null}={}){
+ if(!Array.isArray(events)||typeof sessionId!=='string')return {ok:false,v:1,sessionId:null,coverage:'unknown',items:[]};
+ const records=new Map(),owners=[];
+ for(const e of [...events].sort((a,b)=>a.seq-b.seq)){
+  if(ownerRecord(e))owners.push(e);
+  if(e.type===OWNER_INTENT_EVENT&&validRecord(e.data,sessionId))records.set(e.data.intentId,{seq:e.seq,...e.data});
+ }
+ const recent=[...records.values()].sort((a,b)=>b.seq-a.seq);
+ const latestOwner=owners.at(-1);
+ const items=recent.map(r=>{
+  let phase=r.phase,code=r.code,resultId=r.resultId,projected=false;
+  if(phase==='submitting'){
+   // A native Work admission may have committed before the owner-intent
+   // finalize record. Reconcile the same durable request, never resubmit.
+   const admission=events.find(e=>e.seq>r.seq&&e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.chatSessionId===sessionId&&e.data.requestId===r.requestId&&e.data.status==='accepted'&&SAFE_ID.test(e.data.taskId??''));
+   if(admission){phase='accepted';resultId=admission.data.taskId;code='native_admission_readback';projected=true;}
+   else{const call=events.find(e=>e.seq===r.callSeq&&e.type==='tool/call');
+    const ended=events.some(e=>e.seq>r.seq&&e.type==='turn/end'&&(!call||e.data?.turn===call.data?.turn));
+    if(active===false||ended||latestOwner?.seq>r.seq){phase='unknown';code='admission_unconfirmed';projected=true;}
+   }
+  }
+  if(phase==='proposed'){
+   if(now>r.expiresAtMs){phase='revoked';code='intent_expired';projected=true;}
+   else if(Number.isSafeInteger(policyRevision)&&policyRevision!==r.ownerPolicyRevision){phase='revoked';code='owner_policy_changed';projected=true;}
+   else {
+    // A proposal is eligible only for the immediately following owner
+    // request. Project the FIRST superseding request, not merely the most
+    // recent utterance. Later generic agreement must not make a cancelled
+    // historical proposal appear pending again, even after a cold restart.
+    const nextOwners=owners.filter(e=>e.seq>r.seq);
+    const first=nextOwners[0];
+    const replaced=first&&nextOwners.some(e=>e.data.source.rpcId!==first.data.source.rpcId);
+    if(first&&(replaced||!naturalOwnerConfirmation(text(first.data),r.action)||
+      (isRevocationText(text(first.data))&&!pauseConfirmation(text(first.data),r.action)))){
+      phase='revoked';code='intent_superseded';projected=true;
+    }
+   }
+  }
+  // Only whitelisted receipt fields, no original native tool payload.
+  return {v:1,seq:r.seq,intentId:r.intentId,phase,action:r.action,actionHash:r.actionHash,requestId:r.requestId,
+    ownerMessageId:r.ownerMessageId,proposalMessageId:r.proposalMessageId,targetRefs:r.targetRefs,
+    targetVersion:r.targetVersion,ownerPolicyRevision:r.ownerPolicyRevision,expiresAtMs:r.expiresAtMs,label:r.label,
+    ...(typeof code==='string'?{code}:{}),...(typeof resultId==='string'?{resultId}:{}),...(r.confirmation?{confirmation:r.confirmation}:{}),...(projected?{projected:true}:{})};
+ });
+ return {ok:true,v:1,sessionId,coverage,throughSeq:events.length?Math.max(...events.map(e=>e.seq).filter(Number.isSafeInteger)):-1,items:items.slice(0,24),pendingCount:items.filter(r=>r.phase==='proposed').length,pendingCountComplete:coverage==='complete'};
+}
+export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevision,callId,now=Date.now,writer=appendNativeOwnerIntentRecord}={}){
+ const sessionId=origin?.sessionId;
+ const live=()=>{try{return !!origin&&origin.owner!=='unauthenticated'&&typeof origin.owner==='string'&&typeof origin.messageId==='string'&&typeof origin.rpcId==='string'&&!!origin.rpcId&&typeof sessionId==='string'&&session?.id===sessionId&&typeof valid==='function'&&valid()===true;}catch{return false;}};
+ const revision=()=>policyOf(policyRevision??(()=>ctx?.get?.('zyOwnerPolicy')?.snapshot?.()));
+ async function state(){
+  if(!live())return null;const events=await recentEvents(session);
+  if(!live())return null;return fromEvents(events,origin,sessionId);
+ }
+ const append=async(row)=>{const seq=await writer(ctx,session,row);if(!Number.isSafeInteger(seq)||seq<0)throw Error('intent append unconfirmed');return seq;};
+ const fresh=(r)=>({...r,ownerMessageId:origin.messageId,ownerEventRef:digest(origin.rpcId)});
+ const safeResult=(r,extra={})=>({...refFields(r),...extra});
+ const verified=(r)=>({ok:true,...refFields(r),valid:()=>live()&&revision()===r.ownerPolicyRevision});
+ return {
+  /** A read-only scope can continue the immediately adjacent authenticated
+   * owner's goal, never an arbitrary history lookup or model-authored notice.
+   * This returns raw source only to the native tool driver. */
+  async previousOwnerEvidence(){
+   try{
+    if(!live()||!naturalOwnerConfirmation(origin.text,'__generic-only__')||isRevocationText(origin.text))return null;
+    const d=await state(),p=d?.previous;
+    if(!p||nativeOwnerId(p.data)!==origin.owner||isRevocationText(text(p.data))||
+      !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))return null;
+    return {messageId:p.data.id,text:normalized(text(p.data)),scopeText:text(p.data),ownerEventRef:digest(p.data.source.rpcId),
+      alreadyAdmitted:d.events.some(e=>e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.originChatMessageId===p.data.id)};
+   }catch{return null;}
+  },
+  /** Use frozen arguments only inside the called native tool adapter. */
+  async resume(action,{intentId,ownerIntent,toolName}={}){
+   return exclusive(session,async()=>{
+    try{
+     if(!live())return fail('owner_turn_required','当前不是已确认的主人主对话。');
+     const rev=revision();const d=await state();
+     if(!d||rev===null)return fail('intent_evidence_unavailable','原生主人记录未核实。');
+     if(ownerQuote(origin,ownerIntent)===null)return fail('owner_source_mismatch','请使用真实当前主人原话。');
+     const known=intentId?d.records.get(intentId):null;
+     const picked=known&&known.phase!=='proposed'&&known.ownerId===origin.owner&&known.action===action
+       ?{ok:true,record:known}:selectedPending(d,origin,rev,now(),action,intentId);
+     if(!picked.ok)return picked;
+     const p=picked.record;
+     if(p.toolName!==toolName)return fail('intent_tool_mismatch','拟议动作来自不同原生工具。');
+     const original=d.events.find(e=>e.seq===p.callSeq&&e.type==='tool/call'&&e.data?.callId===p.callId&&e.data?.name===toolName);
+     if(!original||typeof original.data.arguments!=='string'||digest(original.data.arguments)!==p.argumentsHash||original.data.arguments.length>MAX_JSON)return fail('intent_payload_unavailable','原拟议参数尚未核实，未执行。');
+     const args=JSON.parse(original.data.arguments);
+     if(!args||typeof args!=='object'||Array.isArray(args))return fail('intent_payload_unavailable','原拟议参数无法恢复。');
+     return {ok:true,intentId:p.intentId,args};
+    }catch{return fail('intent_evidence_unavailable','原生意图记录不可用，未执行。');}
+   });
+  },
+  async authorize(action,options={}){
+   return exclusive(session,async()=>{
+    try{
+     if(!live())return fail('owner_turn_required','当前不是已确认的主人主对话。');
+     const q=ownerQuote(origin,options.ownerIntent);
+     if(q===null)return fail('owner_source_mismatch','必须引用当前真实主人消息。');
+     const rev=revision(),stamp=now(),d=await state();if(!d||rev===null)return fail('intent_evidence_unavailable','原生主人授权记录不可核实。');
+     const exact=normalizeAction(action,options);
+     if(deniedAction(origin.text,action)||(isRevocationText(origin.text)&&!pauseConfirmation(origin.text,action)&&!(shrinkAction(action)&&options.direct===true)))return fail('intent_revoked','主人已取消或明确禁止该具体操作，未继续。');
+     let verifiedPrior=null;
+     if(options.directFromPrior&&options.direct===true&&exact.risk!=='approval'&&naturalOwnerConfirmation(origin.text,'__generic-only__')){
+       const p=d.previous,pr=options.directFromPrior;
+       if(!p||nativeOwnerId(p.data)!==origin.owner||p.data.id!==pr.messageId||
+         typeof pr.quote!=='string'||!normalized(text(p.data)).includes(normalized(pr.quote))||
+         isRevocationText(text(p.data))||deniedAction(text(p.data),action)||
+         !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))
+         return fail('owner_source_mismatch','上一主人目标未能从相邻原生消息核实。');
+       verifiedPrior={id:p.data.id,text:normalized(text(p.data)),quote:normalized(pr.quote)};
+     }
+     const scopeHash=hash({sessionId,owner:origin.owner,messageId:verifiedPrior?.id??origin.messageId,action,refs:action.startsWith('work.')?exact.targetRefs.filter(r=>r.kind==='owner-work-scope'):exact.targetRefs,clause:oneOwnerClause(verifiedPrior?.text??normalized(origin.text),verifiedPrior?.quote??q)});
+     const intentId=scopeHash,requestId=hash({intentId,action,sessionId});
+     // Same native owner message and exact scope replays a durable action.
+     const known=d.records.get(intentId);
+     if(known&&known.ownerPolicyRevision===rev&&known.actionHash===exact.actionHash&&known.phase!=='proposed')return safeResult(known,phaseResult(known));
+     // A previously proposed action can only be confirmed by an actual next owner event.
+     const explicitKnown=options.intentId?d.records.get(options.intentId):null;
+     if(explicitKnown&&explicitKnown.ownerId===origin.owner&&explicitKnown.action===action&&explicitKnown.phase!=='proposed'){
+       if(explicitKnown.actionHash!==exact.actionHash)return fail('intent_scope_conflict','原操作已有实际状态，不能改变参数再次执行。');
+       return safeResult(explicitKnown,phaseResult(explicitKnown));
+     }
+     const wantsResume=options.intentId!==undefined||naturalOwnerConfirmation(origin.text);
+     if(wantsResume){
+      const chosen=selectedPending(d,origin,rev,stamp,action,options.intentId);
+      if(chosen.ok){
+       const p=chosen.record;
+       if(p.risk==='approval')return fail('native_approval_required','该动作仍必须经过现有原生审批。');
+       if(p.actionHash!==exact.actionHash)return fail('intent_payload_changed','拟议参数或对象版本已有变化，须重新确认。');
+       if(p.toolName!==options.toolName)return fail('intent_tool_mismatch','拟议动作属于不同原生工具。');
+       const rec=fresh({...p,phase:'submitting',confirmation:'confirmed',updatedAtMs:stamp});
+       delete rec.seq;
+       await append(rec);
+       if(!live()||revision()!==rev)return safeResult(rec,fail('admission_unknown','确认已记录，但当前会话或权限已变更；不要重复提交。'));
+       return verified(rec);
+      }
+      // Explicit intent IDs and affirmative replies without a valid unique
+      // proposal never manufacture a direct mutation.
+      if(options.intentId!==undefined)return chosen;
+      if(!(verifiedPrior&&chosen.kind==='no_pending_intent'))return fail(chosen.kind==='no_pending_intent'?'owner_confirmation_required':chosen.kind,chosen.message);
+      if(d.events.some(e=>e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.originChatMessageId===verifiedPrior.id)&&!known)
+        return fail('admission_unknown','上一真实主人目标已有原生Work受理记录；先查原任务，不重复派发。');
+     }
+     if(known&&known.phase!=='proposed'){
+      // Only an independently proven pre-admission validation error can
+      // allow one corrected payload, never failed/unknown actual effects.
+      const repair=known.phase==='rejected'&&known.repairable===true&&(known.repairCount??0)<1&&known.ownerPolicyRevision===rev;
+      if(!repair)return fail('intent_scope_conflict','同一主人目标已存在请求；先核实原状态，不能以改参数重派。',{intentId:known.intentId,replay:true,outcome:known.phase});
+     }
+     const call=nativeCall(d,callId,options.toolName,{before:d.current.seq});
+     if(!call)return fail('intent_evidence_unavailable','本轮实际原生工具调用无法核实，未执行。');
+     if(known?.phase==='proposed'){
+       if(known.actionHash!==exact.actionHash)return fail('intent_scope_conflict','同一个拟议动作的实际参数已变化，不可静默覆盖待主人确认的原参数。',{intentId:known.intentId});
+       return fail('owner_confirmation_required','已有该待确认动作，请自然说明内容、结束本轮并等待主人确认；普通明确短肯定即可，无需固定口令。',{proposal:{intentId:known.intentId,action,label:known.label,expiresAt:known.expiresAtMs,targetVersion:known.targetVersion,targetRefs:known.targetRefs}});
+     }
+     if(options.risk==='approval'&&!options.direct)return fail('native_approval_required','该动作必须由主人通过现有明确授权/原生审批。');
+     const direct=options.direct===true;
+     // Denials of an unrelated scope (e.g., no Internet for local file Work)
+     // are checked by each native resource adapter. Clear revocation and
+     // non-confirmation above take precedence over pending authority.
+     const row={v:1,sessionId,ownerId:origin.owner,intentId,requestId,phase:direct?'submitting':'proposed',
+      ...exact,ownerMessageId:origin.messageId,ownerEventRef:digest(origin.rpcId),proposalMessageId:origin.messageId,
+      ownerPolicyRevision:rev,...(verifiedPrior?{proposalMessageId:verifiedPrior.id}:{}),callSeq:call.seq,callId,toolName:options.toolName,argumentsHash:call.argumentsHash,
+      label:safeLabel(options.label,action),createdAtMs:stamp,updatedAtMs:stamp,expiresAtMs:stamp+TTL,
+      repairCount:known?.repairable===true?(known.repairCount??0)+1:0,...(direct?{confirmation:'direct'}:{})};
+     if(!live()||revision()!==rev)return fail('owner_policy_changed','当前主人授权已变化，未提交。');
+     await append(row);
+     if(!live()||revision()!==rev)return fail('admission_unknown','原生记录已写入但当前授权变化；需查询状态，未重复执行。',{intentId,requestId});
+     if(!direct)return fail('owner_confirmation_required','尚未执行。请用自然语言向主人说明这一具体拟议动作并结束本轮、等待确认；普通明确短肯定即可，无需固定口令。',{proposal:{intentId,action,label:row.label,expiresAt:row.expiresAtMs,targetVersion:row.targetVersion,targetRefs:row.targetRefs}});
+     return verified(row);
+    }catch{return fail('intent_evidence_unavailable','无法持久核验本轮主人授权；未确认实际操作，不重复提交。');}
+   });
+  },
+  async finish(verifiedAction,{state:phase,resultId,code,repairable=false}={}){
+   return exclusive(session,async()=>{
+    try{
+     if(!['accepted','completed','rejected','unknown'].includes(phase)||!verifiedAction?.intentId)return fail('invalid_intent_receipt','无可核验意图回执。');
+     // The terminal receipt records an effect that may already have occurred
+     // even if the owner changed policy in the meantime. It grants no new authority.
+     const events=await recentEvents(session);const r=events.findLast(e=>e.type===OWNER_INTENT_EVENT&&e.data?.intentId===verifiedAction.intentId&&validRecord(e.data,sessionId))?.data;
+     if(!r||r.requestId!==verifiedAction.requestId||r.actionHash!==verifiedAction.actionHash)return fail('intent_receipt_unverified','原请求记录未核实。');
+     if(r.phase!=='submitting'){
+      if(r.phase===phase)return {ok:true,replay:true};
+      return fail('intent_receipt_conflict','原请求已有不同状态，请按实际执行记录核实。');
+     }
+     const row={...r,phase,updatedAtMs:now(),...(typeof resultId==='string'&&SAFE_ID.test(resultId)?{resultId}:{}),
+      ...(typeof code==='string'&&SAFE_ID.test(code)?{code}:{}),
+      ...(phase==='rejected'&&repairable===true?{repairable:true}:{})};
+     await append(row);return {ok:true};
+    }catch{return fail('intent_receipt_unverified','实际意图回执未核实；不要重复提交。');}
+   });
+  },
+ };
+}

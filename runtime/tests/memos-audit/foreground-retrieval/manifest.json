@@ -1,0 +1,79 @@
+{
+  "runtimeFiles": [
+    {
+      "path": "dist/core/retrieval/llm-filter.js",
+      "beforeSha256": "e570a240f67b1f94fc85e768c2c7b2bd6fd035618bfead4f835c198519a16548",
+      "afterSha256": "73560ea24527c3c2d8468b3a415448560dc354098849300c2c16483dd988f94b"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/index.js",
+      "beforeSha256": "a83a4295cf27c4e609d434240e5523cd1e506f31ad9c54853e992006bc77fd93",
+      "afterSha256": "fbe40bfff714378525f1da202b6a895e54bde1c4d78208977fc3a79dbdd02c7f"
+    },
+    {
+      "path": "dist/core/pipeline/memory-core.js",
+      "beforeSha256": "44a15484bfa87e66323157172c91407465d83c4af803f3030bc4d9f78091f99e",
+      "afterSha256": "f7166644cbe79dcb82fb50c85f2bff275921e425cdda819b78c02d835a4aa3c6"
+    },
+    {
+      "path": "dist/core/retrieval/retrieve.js",
+      "beforeSha256": "0760212e26d5cb54a0c88c4bc77cdd88dc29a0d3e4172109fe304c4576d94415",
+      "afterSha256": "6fa23ee0b23b292a91498c30e88a952535576d6c37c47e59ceb61e42a734354b"
+    },
+    {
+      "path": "dist/core/pipeline/owner-growth.js",
+      "beforeSha256": null,
+      "afterSha256": "dd606019a9da6fdbdce5bc91951934cc80e020859238f54b567f78645b2d1f03"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/host-llm.js",
+      "beforeSha256": "64305d9671bd279d7c4acbc39403be251f4f66c760c5c7521383d86ba8c2638c",
+      "afterSha256": "2af017c1ab616ddfcbfa2df8266d53aad8ac6ef717f5b4320c2d14aa092aff9c"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/bridge.js",
+      "beforeSha256": "ecf991fced3d644f8697a97b49f26edeb4ab0196d92ca68bfb7eeca134a23704",
+      "afterSha256": "c021d6ba3e1a5d0fce21a338ac76b40203e530d50d87fa059d11298752728f31"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/tools.js",
+      "beforeSha256": "f01f6e0684167e7ed96d150458fd27c077c3ffff2cbcfed8aef77311b69b17af",
+      "afterSha256": "ab792828a90a4240000d708ef62d818f60be9108226bd033c29a9dcee5f831dd"
+    },
+    {
+      "path": "dist/core/llm/host-bridge.d.ts",
+      "beforeSha256": "e4455a80e5f2befd90171ebdf8a84beb284aa9913397c8ebd037b8203fc80ed1",
+      "afterSha256": "843d3feef4337bee85c2825d30b2e225aa7e17d15a9501724432b13e524bcf80"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/host-llm.d.ts",
+      "beforeSha256": "d7684a7ed9fa25aef783d25ec407cd94d956fc16c01883dffdac6ecdbe4c9f66",
+      "afterSha256": "1af8f1bf6a0d1743bf7cebc98e5d924a92451245135935c8c7ab99c5d72adc7e"
+    },
+    {
+      "path": "dist/core/retrieval/llm-filter.d.ts",
+      "beforeSha256": "07d847b3b6ca4f2c7837e214e1048ea98ef18081182d055aa910cfad2974d0b9",
+      "afterSha256": "c32de9097e31632f9c76e66ad0261473a019c2b4a6d3fef2a406f1554b684e35"
+    },
+    {
+      "path": "dist/core/retrieval/types.d.ts",
+      "beforeSha256": "11806ab3fd50dbca7d2ca2bdd263939164d0fbe5c901eb9c52a0884d5bdae325",
+      "afterSha256": "69a8ab218660d96da92df1d0dafe7689cd1b01454c76d5f0f6fc45a9a88cd572"
+    },
+    {
+      "path": "dist/agent-contract/dto.d.ts",
+      "beforeSha256": "7d145e8b35a49dffbe17a4c1f4f519fbd8d5d91d988d4ae606b1af0976801813",
+      "afterSha256": "d22144455e80e83bc019fc6c11207888d4e8f55961acdf2f181827dba65df686"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/owner-memory.js",
+      "beforeSha256": "2aae3827566d63e31559363c7a70204e42eda3bd81490f6b0849bf3b1fc8f5bd",
+      "afterSha256": "7352de8018c999a47ee030b4a1ead98fe66538490c5549e2c83f75a389cad81d"
+    },
+    {
+      "path": "dist/core/capture/summarizer.js",
+      "beforeSha256": "92939ff4dc6591906a958a5d1ba720242d63883498ad5c29b7cbae6ac7e8c059",
+      "afterSha256": "2338191d2abb740f49803d35fd35ddcca7e8979e03054406306b401d07aa308f"
+    }
+  ]
+}

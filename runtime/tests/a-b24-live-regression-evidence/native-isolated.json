@@ -1,0 +1,430 @@
+{
+  "base": "55cac616c379c04b71fe6d34d2b5db141449fe21",
+  "engine": "0.3.0-rc.4",
+  "mode": "isolated native host with synthetic model/fixtures only; no production changes; not iPhone real-life speed",
+  "checks": {
+    "pressure-result.json": {
+      "passed": 2,
+      "total": 2,
+      "names": [
+        "native same-model long and short pressure paths retain all raw notes and latest user prompt",
+        "Chat early soft pressure compacts via true native checkpoint, smaller final request than unmodified Work"
+      ]
+    },
+    "permanent-chat-result.json": {
+      "passed": 12,
+      "total": 12,
+      "names": [
+        "confirmed synthetic owner rules saved before long Chat pressure",
+        "native summary requests contain no stale or current private dynamic owner rules",
+        "native same-model long and short pressure paths retain all raw notes and latest user prompt",
+        "Chat early soft pressure compacts via true native checkpoint, smaller final request than unmodified Work",
+        "same permanent Chat resumes after native host restart",
+        "owner rules persisted across restart",
+        "after multiple summaries and restart precise original owner record is read through actual native tool then naturally reported",
+        "task identities and durable completion retained across summary and restart, no duplicate Work",
+        "owner correction saves in same restored permanent Chat",
+        "current rule physically appears exactly once, old rule absent after compaction/restart/replacement",
+        "owner can withdraw rules without new session",
+        "withdrawn rule physically absent from later request"
+      ]
+    },
+    "soft-failure-result.json": {
+      "passed": 1,
+      "total": 1,
+      "names": [
+        "failed soft summary attempts at most once in multi-step native turn, direct tool still completes"
+      ]
+    },
+    "memory-admin-final-result.json": {
+      "passed": 16,
+      "total": 16,
+      "names": [
+        "actual native namespace equals isolated profile",
+        "canonical installed bundle ownership",
+        "native effective plugin config is false hostLlmEnabled for same namespace",
+        "unauthenticated admin owner page denied",
+        "owner memory learning projection available and route properly verified",
+        "admin config excludes raw credentials or secret placeholders",
+        "full and model change require quota confirmation",
+        "admin native config PATCH saves full independent model with readback",
+        "native GET config confirms full saved and no fallback",
+        "save does not restart or call model automatically",
+        "stale learning version refused",
+        "admin rejects raw native credential parameter",
+        "explicit isolated restart retained native settings",
+        "actual post-restart MemOS learning requests go to independent mock model",
+        "fallback-enabled route cannot enable full learning",
+        "isolated no real provider calls"
+      ]
+    },
+    "memory-helper-result.json": {
+      "passed": 20,
+      "total": 20,
+      "names": [
+        "same pinned native MemOS namespace",
+        "genuine imported fixture memories",
+        "helper requests actually sent to loopback provider with isolated header",
+        "no MissingSessionID error in patched wire",
+        "main native request retains true transport session",
+        "separate helper header corresponds to native route, not live conversation",
+        "native helper carries true internal session and auxiliary purpose only",
+        "main native request retains true transport session",
+        "separate helper header corresponds to native route, not live conversation",
+        "native helper carries true internal session and auxiliary purpose only",
+        "helper IDs are unique per owning session",
+        "recall filter actually traversed helper transport",
+        "native turn terminal and helper requests do not add assistant turns",
+        "helper requests actually sent to loopback provider with isolated header",
+        "no MissingSessionID error in patched wire",
+        "main native request retains true transport session",
+        "separate helper header corresponds to native route, not live conversation",
+        "native helper carries true internal session and auxiliary purpose only",
+        "helper IDs are unique per owning session",
+        "same helper alias retained after isolated restart"
+      ]
+    },
+    "active-memory-result.json": {
+      "passed": 20,
+      "total": 20,
+      "names": [
+        "same pinned native MemOS owner namespace",
+        "actual model sees and invokes native explicit owner memory tool",
+        "native remember verified through readback",
+        "single exact managed owner trace, no duplicate native auto-capture",
+        "repeat exact fact is idempotent, same native record",
+        "stale version rejects precise update, actual old row unchanged",
+        "native model uses actual get result version and correction readback",
+        "correction replaces old trace and index target, no old text in new trace",
+        "explicit native recall after host restart sees corrected fact, no original trace ID",
+        "explicit native forget verified target deletion through owner CAS",
+        "after deletion the managed target ID never reappears in actual native recall",
+        "inferred/low-confidence model assertion cannot create durable managed memory",
+        "quoted external webpage cannot become owner fact",
+        "manual Work lacks active owner memory management tool",
+        "Work cannot create owner managed durable trace",
+        "native explicit stable fact and open unmet need are independently persisted",
+        "foreign synthetic owner fixture imported",
+        "foreign owner trace refused before mutation, not merely stale version",
+        "owner can close memory tool through actual existing settings",
+        "owner disabled memory tool prevents native active write"
+      ]
+    },
+    "active-memory-full-result.json": {
+      "passed": 21,
+      "total": 21,
+      "names": [
+        "same pinned native MemOS owner namespace",
+        "actual model sees and invokes native explicit owner memory tool",
+        "native remember verified through readback",
+        "single exact managed owner trace, no duplicate native auto-capture",
+        "repeat exact fact is idempotent, same native record",
+        "stale version rejects precise update, actual old row unchanged",
+        "native model uses actual get result version and correction readback",
+        "correction replaces old trace and index target, no old text in new trace",
+        "explicit native recall after host restart sees corrected fact, no original trace ID",
+        "explicit native forget verified target deletion through owner CAS",
+        "after deletion the managed target ID never reappears in actual native recall",
+        "inferred/low-confidence model assertion cannot create durable managed memory",
+        "quoted external webpage cannot become owner fact",
+        "manual Work lacks active owner memory management tool",
+        "Work cannot create owner managed durable trace",
+        "native explicit stable fact and open unmet need are independently persisted",
+        "foreign synthetic owner fixture imported",
+        "foreign owner trace refused before mutation, not merely stale version",
+        "owner can close memory tool through actual existing settings",
+        "owner disabled memory tool prevents native active write",
+        "real full-mode learning auxiliary route independent and authorized"
+      ]
+    },
+    "experience-final-result.json": {
+      "passed": 24,
+      "total": 24,
+      "names": [
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual chat/cold-session provider and native WS",
+        "simple actual work/cold-session provider and native WS",
+        "simple actual chat/warm-session provider and native WS",
+        "simple actual work/warm-session provider and native WS",
+        "direct simple native tool, no delegated Work, real natural Chat",
+        "complex two independent native workers actually read distinct files and report to originating Chat",
+        "natural first response really streams before dispatch in same native model step",
+        "parallel worker physical model requests overlap; natural ack genuinely before result"
+      ]
+    },
+    "public-result.json": {
+      "passed": 18,
+      "total": 18,
+      "names": [
+        "chat real physical catalog custom-go: native paid Web absent, public tools available",
+        "chat actual same-turn two search calls reuse one network result",
+        "chat native read batch gets two actual HTTP fixture sources",
+        "chat private target refused, zero network calls",
+        "chat empty response not misrepresented as successful source",
+        "chat fresh accepted turn does not cache an empty result forever",
+        "standard real physical catalog custom-go: native paid Web absent, public tools available",
+        "standard actual same-turn two search calls reuse one network result",
+        "standard native read batch gets two actual HTTP fixture sources",
+        "standard private target refused, zero network calls",
+        "standard empty response not misrepresented as successful source",
+        "standard fresh accepted turn does not cache an empty result forever",
+        "Chat owner switch saved in isolated host",
+        "owner Chat off refuses alias and makes no network request",
+        "same Chat-specific switch does not narrow manually created native Work fallback",
+        "manual Work explicit owner no-web remains binding",
+        "actual configured paid provider readiness false, not altered by mock",
+        "no actual external network request"
+      ]
+    },
+    "parity-final/evidence.json": {
+      "passed": 40,
+      "total": 40,
+      "names": [
+        "both sessions resolved with same cwd/preset",
+        "same model envelope for both tool schemas",
+        "Chat native tool schema equals standard",
+        "Chat keeps zy_read compatibility tool",
+        "only main Chat has the documented five-page growth control tool",
+        "Chat keeps Chen Zhiyao persona",
+        "actual model system envelope removes legacy no-tools sentence only from native Chat composition",
+        "actual native Chat model request keeps host approval and memory correction boundaries",
+        "actual Chat and Work system requests share latest owner correction, historical authorization and conflict verification rules",
+        "native web/fs/bash/skill tools present in Chat",
+        "synthetic MemOS six tools discovered in Chat and Work",
+        "chat native skill tool invoked",
+        "chat native memos_search invoked",
+        "chat native read readback",
+        "chat native pre-execute deny applies",
+        "standard native skill tool invoked",
+        "standard native memos_search invoked",
+        "standard native read readback",
+        "standard native pre-execute deny applies",
+        "dynamic tool appears live in both presets",
+        "dynamic tool disappears live in both presets",
+        "two distinct standard-work subtasks in one turn are both admitted once",
+        "both subtasks returned accepted results to the Chat turn",
+        "two native workers execute only their unique owner-grounded scopes",
+        "both native worker results reach original Chat natural replies with exact native evidence",
+        "owner policy endpoint readable",
+        "owner policy CAS update enables native-tool restrictions",
+        "stale owner policy save refused",
+        "Chat native memos tool denied by owner memory switch",
+        "Chat native web_search denied by owner search switch",
+        "Work native memos tool is not downgraded by Chat owner switch",
+        "owner policy revocation restores native Chat tools",
+        "Chat native memos tool works after owner revocation",
+        "owner rules CAS update saved",
+        "real pending review crash window has no followup notice yet",
+        "real host crash and same Chat attachment recover exactly one native Work result without user-message/model replay",
+        "owner rules survive restart in a fresh Chat session",
+        "owner rules survive restart in a fresh standard Work session",
+        "owner rules clear CAS update saved",
+        "cleared owner rules are absent in new Chat and Work sessions"
+      ]
+    },
+    "browser-native-test-3/evidence.json": {
+      "passed": 22,
+      "total": 22,
+      "names": [
+        "capabilities 含 muse-tasks",
+        "opt-in control capability",
+        "unrestricted POST blocked",
+        "forged browser rejected",
+        "viewer authenticated",
+        "anonymous socket denied",
+        "short ticket",
+        "live noVNC",
+        "disconnect leaves task paused",
+        "human lease",
+        "stale epoch rejected",
+        "short ticket",
+        "live noVNC",
+        "concurrent recovery rejected",
+        "resume human control",
+        "retired lease rejected",
+        "short ticket",
+        "live noVNC",
+        "wrong lease rejected",
+        "resume",
+        "real browser proof",
+        "one original chat model report"
+      ]
+    },
+    "browser-native-stop/evidence.json": {
+      "passed": 8,
+      "total": 8,
+      "names": [
+        "capabilities 含 muse-tasks",
+        "opt-in control capability",
+        "unrestricted POST blocked",
+        "stop accepted",
+        "native cancellation",
+        "no fresh ticket",
+        "pre-stop ticket revoked",
+        "no prompt replay"
+      ]
+    }
+  },
+  "pressure": {
+    "chat": {
+      "shortBytes": 3502,
+      "finalBytes": 108810,
+      "finalMarkers": [
+        "SYNTH_PRESSURE_CHECKPOINT",
+        "SYNTH_PRESSURE_NOTE_6",
+        "SYNTH_PRESSURE_NOTE_7",
+        "SYNTH_PRESSURE_LATEST"
+      ],
+      "summaries": 4,
+      "rawOriginalNotes": 8,
+      "latestVisible": true,
+      "compactionEvents": 17,
+      "success": true
+    },
+    "work": {
+      "shortBytes": 4465,
+      "finalBytes": 430021,
+      "finalMarkers": [
+        "SYNTH_PRESSURE_NOTE_0",
+        "SYNTH_PRESSURE_NOTE_1",
+        "SYNTH_PRESSURE_NOTE_2",
+        "SYNTH_PRESSURE_NOTE_3",
+        "SYNTH_PRESSURE_NOTE_4",
+        "SYNTH_PRESSURE_NOTE_5",
+        "SYNTH_PRESSURE_NOTE_6",
+        "SYNTH_PRESSURE_NOTE_7",
+        "SYNTH_PRESSURE_LATEST"
+      ],
+      "summaries": 0,
+      "rawOriginalNotes": 8,
+      "latestVisible": true,
+      "compactionEvents": 9,
+      "success": true
+    }
+  },
+  "parallel": {
+    "initialEndMs": 558.14,
+    "ackVisibleMs": 485.73,
+    "taskAcceptVisibleMs": [
+      297.86,
+      334.73
+    ],
+    "firstWorkerProviderMs": 385.09,
+    "overlapMs": 225.46,
+    "workerFirstProviderGapMs": 26,
+    "allResultVisibleMs": 1605.09,
+    "workTasks": 2,
+    "physicalWorkRequests": 4,
+    "reviewPhysicalRequests": 2
+  },
+  "sameModelVisibleTtftMs": {
+    "cold-session-chat": {
+      "n": 5,
+      "p50": 221.44,
+      "p95": 328.33,
+      "min": 209.53,
+      "max": 328.33
+    },
+    "cold-session-work": {
+      "n": 5,
+      "p50": 219.51,
+      "p95": 240.81,
+      "min": 209.2,
+      "max": 240.81
+    },
+    "warm-session-chat": {
+      "n": 5,
+      "p50": 193.31,
+      "p95": 218.88,
+      "min": 178.47,
+      "max": 218.88
+    },
+    "warm-session-work": {
+      "n": 5,
+      "p50": 204.86,
+      "p95": 230.77,
+      "min": 181.95,
+      "max": 230.77
+    }
+  },
+  "controlledCumulativePressure": {
+    "chat": {
+      "physicalCalls": 15,
+      "summaryCalls": 4,
+      "wireBytes": 2297482,
+      "messageBytes": 1459954
+    },
+    "work": {
+      "physicalCalls": 11,
+      "summaryCalls": 0,
+      "wireBytes": 2966756,
+      "messageBytes": 2379597
+    }
+  },
+  "permanentChatPressure": {
+    "chat": {
+      "shortBytes": 14100,
+      "finalBytes": 109036,
+      "finalMarkers": [
+        "SYNTH_PRESSURE_CHECKPOINT",
+        "SYNTH_PRESSURE_NOTE_6",
+        "SYNTH_PRESSURE_NOTE_7",
+        "SYNTH_PRESSURE_LATEST"
+      ],
+      "summaries": 4,
+      "rawOriginalNotes": 8,
+      "latestVisible": true,
+      "compactionEvents": 21,
+      "success": true
+    },
+    "work": {
+      "shortBytes": 4691,
+      "finalBytes": 430247,
+      "finalMarkers": [
+        "SYNTH_PRESSURE_NOTE_0",
+        "SYNTH_PRESSURE_NOTE_1",
+        "SYNTH_PRESSURE_NOTE_2",
+        "SYNTH_PRESSURE_NOTE_3",
+        "SYNTH_PRESSURE_NOTE_4",
+        "SYNTH_PRESSURE_NOTE_5",
+        "SYNTH_PRESSURE_NOTE_6",
+        "SYNTH_PRESSURE_NOTE_7",
+        "SYNTH_PRESSURE_LATEST"
+      ],
+      "summaries": 0,
+      "rawOriginalNotes": 8,
+      "latestVisible": true,
+      "compactionEvents": 9,
+      "success": true
+    }
+  },
+  "browserRealSyntheticViewerFrame": {
+    "sha256": "12b2faf82c8c80e62d39fab34e9b25477f92a57d8f8baafd7b3f7579338c4fea",
+    "width": 1023,
+    "height": 680,
+    "mode": "actual isolated Chromium/noVNC live frame; not iPhone"
+  },
+  "targetPatchChecks": {
+    "android": "all target pins matched",
+    "ohos": "all target pins matched"
+  },
+  "targetedUnitTests": {
+    "passed": 45,
+    "failed": 0
+  }
+}
