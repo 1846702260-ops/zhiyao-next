@@ -1,0 +1,19 @@
+# Host-controlled native foreground handoff only at fully settled step boundary.
+--- a/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
+@@ -992,6 +992,15 @@
+ 					});
+ 				}
+ 				signal.throwIfAborted();
++				// Dsh ZhiYao: native safe-point handoff AFTER the entire durable tool batch.
++				// Only a host-supplied companion service may accept this yield; no inbox
++				// claim/rejection, cancellation, or Work completion is implied.
++				if (!turnEnds && this.inbox.nextStep.length === 0 && this.inbox.nextTurn.length > 0) {
++					const handoff = this.loopCtx.get("zyForegroundYield");
++					if (handoff?.afterNativeStep && await handoff.afterNativeStep({agent: this, turn, step, signal}) === true && this.inbox.nextStep.length === 0)
++						turnEnds = {kind: "completed"};
++				}
++				signal.throwIfAborted();
+ 				if (turnEnds && this.inbox.nextStep.length === 0) {
+ 					await this.dispatch.serial("agent/turn-stopping", {
+ 						turn,

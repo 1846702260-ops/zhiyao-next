@@ -1,0 +1,19 @@
+--- a/dist/adapters/deepseek-harness/host-llm.js
++++ b/dist/adapters/deepseek-harness/host-llm.js
+@@ -125,11 +125,11 @@
+         ...config,
+         messages,
+         ...(system ? { system } : {}),
+-        // Deliberately omit DSH sessionId. These are auxiliary memory-model calls,
+-        // not conversation turns; binding them to the live session would trigger
+-        // DSH durability checkpoints and project helper traffic into the owning
+-        // agent lifecycle. The per-turn route still selects the exact provider and
+-        // model without coupling the call to session state.
++        // Keep internal ownership for budget accounting, but mark this as an
++        // auxiliary request. The bridge derives a separate transport session for
++        // OpenCode; these calls never append conversation messages.
++        ...(route.sessionId === undefined ? {} : { sessionId: route.sessionId }),
++        purpose: "zy-memory-aux",
+     };
+ }
+ /**

@@ -1,0 +1,32 @@
+{
+  "name": "zy-host-admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "知遥统一 Web 管理后台：DSH Web 同源插件，聚合宿主、模型与用量、任务与成长、MemOS 记忆、权限配置与备份。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "public",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check lib/index.js && node --check lib/sections.js && node --check lib/memory-learning.js && node --check lib/actions.js && node --check lib/backup.js && node --check public/admin.js"
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.4 <0.4.0-0",
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

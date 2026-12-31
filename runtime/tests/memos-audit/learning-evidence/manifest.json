@@ -1,0 +1,124 @@
+{
+  "runtimeFiles": [
+    {
+      "path": "dist/adapters/deepseek-harness/bridge.js",
+      "beforeSha256": "c021d6ba3e1a5d0fce21a338ac76b40203e530d50d87fa059d11298752728f31",
+      "afterSha256": "6e99f1b16ee1801784c96798d7ead64128f9fda89ae032f6a33653edb036a012"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/index.js",
+      "beforeSha256": "fbe40bfff714378525f1da202b6a895e54bde1c4d78208977fc3a79dbdd02c7f",
+      "afterSha256": "c08ba50e79e7b8992af8f170ac78bf87766d7fbd2a0341ca76cdfba5b2a63c9e"
+    },
+    {
+      "path": "dist/core/config/defaults.js",
+      "beforeSha256": "f711f0b6e35a89ab2d436b7aca16ef040112777da390d25c117e2e7b0a9336b1",
+      "afterSha256": "e42f75ba9d1336bbd57f127a13abe86ce5c7c6d5b027d2cdf0e3413638a329c9"
+    },
+    {
+      "path": "dist/core/config/schema.js",
+      "beforeSha256": "03f13b95372802f9867ab4f208ab82d7221f8368f7d6f070c1c323bdf677c353",
+      "afterSha256": "1cbaf941134d08f29f0d5f678e8bc7f71e1b839761fc0eec000e622a9fed0624"
+    },
+    {
+      "path": "dist/core/llm/fetcher.js",
+      "beforeSha256": "9bded0f7a290acaf0ded5831b961e2428f17c399cd78378360fcefccf5aef286",
+      "afterSha256": "8ba5ace14f3098a53db0a362d3dbaa6fb406f9e67011fc48c53d4e697057ceb3"
+    },
+    {
+      "path": "dist/core/memory/l2/associate.js",
+      "beforeSha256": "1fd3217e1ea718e872fc5bcebc2ca7716104aeee038ed0a647f4c6b3a53eb55f",
+      "afterSha256": "45e5cc2da30cdff2a52c2aee3f5de33f5b56b835eb4d6d46e5dad35ac9efff3c"
+    },
+    {
+      "path": "dist/core/memory/l2/candidate-pool.js",
+      "beforeSha256": "86aa532dca3b1f947385798d4746d7017bfb7986832acf3dda5174e0b9d2025b",
+      "afterSha256": "1b707c69754328fa5a0b4ea51bac38acb2870d179ae1b5de5a271725e90ea7b7"
+    },
+    {
+      "path": "dist/core/memory/l2/l2.js",
+      "beforeSha256": "995e7bdd492fe17a254f537c3f996400896d1dae5f83961cb7db36a36f512d31",
+      "afterSha256": "283fdcbff0d42112cfe6b12cf087e620e8311cf66c6fcfa2a58f1a1c0d706bcb"
+    },
+    {
+      "path": "dist/core/memory/l3/l3.js",
+      "beforeSha256": "cca228761d28004803a13d7b62e73ad110e22158e5bf06e12e7ac4836fb1608f",
+      "afterSha256": "a00cffff705dafd90bd410ae12c9841efde04edc8df45445a4fcf83571eea3b2"
+    },
+    {
+      "path": "dist/core/pipeline/deps.js",
+      "beforeSha256": "3bf7181abc2d7cfc8bd9e6b6ab8aadc68db72bdd1f2576949cf37b90140ec6d3",
+      "afterSha256": "0b175adbfa2c788c5a30a211e9412f9fa53095619844b905b337b513fc3f1c70"
+    },
+    {
+      "path": "dist/core/pipeline/memory-core.js",
+      "beforeSha256": "f7166644cbe79dcb82fb50c85f2bff275921e425cdda819b78c02d835a4aa3c6",
+      "afterSha256": "05796a64e8392803b9136317edc01427d656346e6c8b344e189aef464b5dd6a0"
+    },
+    {
+      "path": "dist/core/pipeline/orchestrator.js",
+      "beforeSha256": "5c3409d32a23efbd1f1e4e06b2e166efcf901b7b6963d883a920d5a3baa8188c",
+      "afterSha256": "bbcd8af053eda9f6b0d31acc57c4765103a413a4aaa16c4d544e5be6c16536e6"
+    },
+    {
+      "path": "dist/core/pipeline/retrieval-repos.js",
+      "beforeSha256": "ee96315a3b1caf1f6e2c64d4a728439e309796ba4a09559e25367a06755d8937",
+      "afterSha256": "b32b77745d15611575e6d8df09369ec9724b30da2ba9a7a3bfa2283e3ec349df"
+    },
+    {
+      "path": "dist/core/pipeline/zy-learning.js",
+      "beforeSha256": null,
+      "afterSha256": "b227afb8c2a6aa90ab2697e099b0c6d018ecbfa5489df57b58ef0c6010b8dcd1"
+    },
+    {
+      "path": "dist/core/retrieval/injector.js",
+      "beforeSha256": "e8f4b00f95f7f3b88471ef271f348eee84c4f9e01eff05fa9acdb6ca15d53ab9",
+      "afterSha256": "38ceeb76b3bef70a85b07ce8d2a9e064fbeaa36205197d4d17aefced5ada227d"
+    },
+    {
+      "path": "dist/core/retrieval/learned-discovery.js",
+      "beforeSha256": null,
+      "afterSha256": "6695bb126dbb2e8e6776198549820e42d7afbd65e5d0c089bf2062584a1477b1"
+    },
+    {
+      "path": "dist/core/retrieval/llm-filter.js",
+      "beforeSha256": "73560ea24527c3c2d8468b3a415448560dc354098849300c2c16483dd988f94b",
+      "afterSha256": "d2910e7746db65b8293b0b8d8e4119559a748e3426f87bfd602bb4690e81e253"
+    },
+    {
+      "path": "dist/core/retrieval/ranker.js",
+      "beforeSha256": "f354ac9f281edd9109549dd6704839acf88b30fbee4f3032a9e78c6e3f9d0a67",
+      "afterSha256": "bdd3705bb66414382117b266340f9f38ccd8e4cc3b9068f6af196d84c1f332bf"
+    },
+    {
+      "path": "dist/core/retrieval/retrieve.js",
+      "beforeSha256": "6fa23ee0b23b292a91498c30e88a952535576d6c37c47e59ceb61e42a734354b",
+      "afterSha256": "42290a8573401100d0b550bfc3ce3eb3ef5ef5d01bb13a1637296a663f01bc3e"
+    },
+    {
+      "path": "dist/core/reward/reward.js",
+      "beforeSha256": "2572b9c6d3bb98d7bfb584e9d3d8466339675eb5ea917b82c616b6b585128839",
+      "afterSha256": "982a109f46f7caea37184c524d3c382aee5bde0794aab49723c57245c8a1a3e0"
+    },
+    {
+      "path": "dist/core/skill/evidence.js",
+      "beforeSha256": "f1c309637a2b6ec0a03c850f23750fda54e93a1f22a005062870ac653d0d90e6",
+      "afterSha256": "536b79b3eb44eac35f41698d927fd7953a67a112e819cee69dddd7996bbe8775"
+    },
+    {
+      "path": "dist/core/skill/skill.js",
+      "beforeSha256": "8a409465d0a9163d1a152197c4dea4f02440d79bce2c1772bcfa85dfc196be0e",
+      "afterSha256": "6b8a4f7eb4eca94d87c4b8a4430b79dcf12a6de6d15ae7de3cb447e90a51b025"
+    },
+    {
+      "path": "dist/core/skill/subscriber.js",
+      "beforeSha256": "b3ada454d4f4935bdc43b6b132689e99cd2a77d50f55e4efd222263ef416e7ba",
+      "afterSha256": "7ee51717e01cb1617d4a86e3a9f5411a7e1d08ddd8ad80d538170f18763f0648"
+    },
+    {
+      "path": "dist/core/storage/repos/skills.js",
+      "beforeSha256": "a714bb297335db22df447885b40879c26e7a7ab33314defc175bf4e67bf781e4",
+      "afterSha256": "d37e3626f4dfe4bd855e37033cc2b0d8ca2de8145267ec249f9cbda067f704a8"
+    }
+  ]
+}

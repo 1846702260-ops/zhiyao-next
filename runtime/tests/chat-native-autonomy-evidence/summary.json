@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "base": "a824ae05a6ae64d5b0f573965a1137e3263f3d03",
+  "testedCodeSha": "a665b446220cc4d0b06f089c4f14b22166ebcf68",
+  "engine": "0.3.0-rc.4",
+  "memoryPackage": "2.0.16-beta.1",
+  "nodeRelated": {
+    "total": 484,
+    "passed": 479,
+    "skipped": 5,
+    "failed": 0,
+    "skippedReason": "optional installed memory adapter and four live public-web/accelerated background scenarios"
+  },
+  "flutterRelated": {
+    "passed": 108,
+    "skipped": 2,
+    "failed": 0,
+    "skippedReason": "isolated host/browser environment conditional tests",
+    "finalStyleOnlyProjectionRetest": {
+      "pass": 19,
+      "fail": 0
+    }
+  },
+  "dartScopedStaticAnalysis": {
+    "errors": 0,
+    "warnings": 0,
+    "newInfosCorrected": 5,
+    "projectionFinalDiagnostics": 0,
+    "note": "Flutter analysis LSP transport failed on path JSON; direct Dart analyzer successfully completed, fixed brace-only lints and retested."
+  },
+  "nativeParity": {
+    "passed": 39,
+    "total": 39,
+    "actualDedicatedCrashAndReceipt": {
+      "sameTask": true,
+      "sameWork": true,
+      "mode": "receipt",
+      "reason": "review_interrupted",
+      "nativeReceiptCount": 1,
+      "receiptHasOwn": true,
+      "noNewUserMessage": true,
+      "noModelReplay": true
+    }
+  },
+  "realSameVersionMemoryCrossPage": {
+    "passed": 6,
+    "total": 6,
+    "semanticModelQualityVerified": false
+  },
+  "sourceSha256": {
+    "app/lib/state/chat_state.dart": "8c821f8217d724299061ab205035c99b3364945abeea4b898dc49577cecb515e",
+    "app/lib/ui/companion/muse_chat.dart": "f910680ce069b52612a9a83dc7ecbf0b3c9dfca664928ad7932be96ac6c996f4",
+    "app/lib/ui/companion/muse_receipt_projection.dart": "90cb04f1b814050e7c44231fb870374d567863721b982ce6a82858880c0c1384",
+    "app/lib/ui/companion/muse_tasks.dart": "5c71f82826406329fae6c8c7ba1fafe6c3186a5f57f0eb687f00df2cf9cf707e",
+    "app/test/chat/chat_host_approval_test.dart": "cb7ec9cdeb10f8b1b9ef2fa7932a0c43020eab5bbeb5834ab9783ce98ee451fa",
+    "app/test/companion/companion_memory_owner_test.dart": "3bc199c3814ac2cc9904965a9b653db8ea6981634e4ba0a17db64e80828a258d",
+    "app/test/companion/muse_core_b_dispatch_test.dart": "f976cac4dc634ce81003555918f82849fda21072533a0a407749a19288671c90",
+    "app/test/companion/muse_receipt_projection_test.dart": "13fd6459f26354c79e4c82c1e2418ee3506b1b345bfd76e6d01660a58810e7a2",
+    "runtime/bridge/dsh-go-bridge/cordis.patch.yml": "1207ac81793220b03f31b1e6dbf1f8766d202233eb3cc60e42cdc67333f3c8a0",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-review.js": "1145c4188c2be0f7bd5b6659fdc08f178a265b1cfc7d79a8a00ad57abe1cd6fc",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control-work.js": "78db4e7e1387f6a89b56e96ff49561560cc26b88b409221facb5c19a17a3f4e7",
+    "runtime/bridge/dsh-go-bridge/lib/companion/control.js": "a2f577b072fe27648b54e4b0c22192f6f19f042559ebab1b2790f4b407255799",
+    "runtime/bridge/dsh-go-bridge/lib/index.js": "8e3e214551e2ec04032e279e898ad4c965dc41633a62936304cbe266a42b035c",
+    "runtime/bridge/dsh-go-bridge/lib/muse-tasks.js": "dc36e00182b1526a0d1c737a165fadcb8f7b119c19d04e3efe049eb0e9603496",
+    "runtime/bridge/dsh-go-bridge/persona/loader.js": "22a83c908c7e7e8a05ab426470fea91bba1a509f22089c1b32e66d280208fb85",
+    "runtime/tests/chat-browser-public.test.mjs": "a3184fbdcc9923c459921ae32be22e63bc27e41d926bc8765d85153685dd28a6",
+    "runtime/tests/chat-control-review.test.mjs": "8b50bec6611ab70ee5e628565722b1fa598605976b9608a3732378f6b9b8bff0",
+    "runtime/tests/chat-native-parity/run.mjs": "2da0c5e3abf9d7a1853fabbe045700654fd91183d61a65bdd9a802bed1062398",
+    "runtime/tests/chat-standard-multi.test.mjs": "6eacb9d8606c2e23725e29df9aeb18a4bf8a9d1dfc4e9c0d9bb7b014379705c8",
+    "runtime/tests/chat-subtask-identity.test.mjs": "6ec719b12a8d33151d9168bf29c880bd5e7a186cfab1d7f180d67406895b0f13",
+    "runtime/tests/muse-tasks-bridge.test.mjs": "f63262a7a67a8eea0f3bbd29902afae30899a69fd15e4d1a0381684af197c0a4",
+    "runtime/tests/muse-tasks/budget.mjs": "4512e186bc9b35a9a6a449be15bf6afc82c64980c9b5e4485cb89b506efee825",
+    "runtime/tests/persona-registry.test.mjs": "e02c9ea96c6cfbcef56a2810f233374135405f232b3c32e84bb23e9ca76c3a35",
+    "runtime/tests/zy-life.test.mjs": "ae7a95aba00bd336363fa914acf93d2e0d2ce9fc6123d11696777d8a1bcc41f9"
+  },
+  "evidenceSha256": {
+    "README.md": "a80fe81e0fdecd7eb2d23543445ed1f4bcddca3bf1c82193979d7213da4db5ed",
+    "actual-native-parity.json": "46a915fd02441b6ee6b05613787f02b04c7410be6d5980515cc659a25c2fafda",
+    "native-memory-priority-audit.json": "69509247c054de4ac036ea1dedf2da6385551c918bfdbe3c1eefe6861dd3f070",
+    "native-memory-prompt-audit.py": "20adfde4c2eb8da1a1aa2a3ad755579f1eb3124fd6c1cb9b447c417639558cf2"
+  },
+  "productionChanged": false,
+  "actualProviderCalls": 0,
+  "releaseTriggered": false
+}

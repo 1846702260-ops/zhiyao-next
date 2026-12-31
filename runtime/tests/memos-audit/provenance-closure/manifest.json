@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "package": "@memtensor/memos-local-plugin",
+  "version": "2.0.16-beta.1",
+  "afterStage": "skill-closure",
+  "sourceFiles": [
+    {
+      "path": "adapters/deepseek-harness/bridge.ts",
+      "beforeSha256": "7664f814c9012d5cbbf1e5c85c53c69043466cb0a1a81d6a7a8b9e980ede7739",
+      "afterSha256": "d30ea8e3afbf0f88a9979ca5b7193be36c31bb96d3bb5c506168a7536434d8e5"
+    },
+    {
+      "path": "adapters/deepseek-harness/index.ts",
+      "beforeSha256": "81c37205cf990ff0ca69aa0c8a9247cffe748f7f404e65012443e84fa469a345",
+      "afterSha256": "77810c38cce75fd5db093b51e63aaa89ad2492f23e8d385b1a09ff88c16d8594"
+    },
+    {
+      "path": "adapters/deepseek-harness/provenance.ts",
+      "beforeSha256": null,
+      "afterSha256": "462c8a385ccfba5120391de7e95679cc89a2479b0a481ca58143a9024cf7ff8f"
+    },
+    {
+      "path": "adapters/deepseek-harness/tools.ts",
+      "beforeSha256": "c8da6c1d7f4441db39de1d9ae5ba3f0dd5ce437bb1fa0ee989a4838cce7df7df",
+      "afterSha256": "a827dceb6de65f24634a5a762ed5eebc232b4f9ec9a9c12555f758b87fd45017"
+    },
+    {
+      "path": "core/capture/capture.ts",
+      "beforeSha256": "8ef0cac7bf3ef80a3139b3ad454a232831c33bce03707d9bf430c8d153a51884",
+      "afterSha256": "88e6bf2d33192a8c77e603703e7657cd697e15f7eb9d0a0be6aecdfbf939dd90"
+    },
+    {
+      "path": "core/capture/step-extractor.ts",
+      "beforeSha256": "ae15d5b8e16caa10136b3b19097db19ec3f1db9e72051e2a1b4dde19284e487a",
+      "afterSha256": "96ba47d21126236a65c22f0505211b997fb5f7a3588dd61885089233e6c7f7dd"
+    },
+    {
+      "path": "core/capture/summarizer.ts",
+      "beforeSha256": "9aa3263330e282e1a9b93a1f83f81bc35be9be193b3964e0ce9981a2f8cc238d",
+      "afterSha256": "08d16eee03c44363f98b4b5a8003044c8abd25b15e7faf576d3e7dbca8b2eabb"
+    },
+    {
+      "path": "core/llm/prompts/l2-induction.ts",
+      "beforeSha256": "58fc981f2b9d35250dedb9db57a6683140c22f046cea8451e2102e420315b18d",
+      "afterSha256": "93d19b7682834a9b6358572aa0be9627f9ab4239e525a42db457696cc6ca220d"
+    },
+    {
+      "path": "core/llm/prompts/l3-abstraction.ts",
+      "beforeSha256": "6eb04ea290d62704299e9d322427f113f4612f4fda00af0c0c7f9a4edfa9053c",
+      "afterSha256": "b978a8a444f75fa6f24674502965f36fe3a4594af251f307acb77b9e5f0e849b"
+    }
+  ],
+  "runtimeFiles": [
+    {
+      "path": "dist/adapters/deepseek-harness/bridge.d.ts",
+      "beforeSha256": "13eec60001344398118d116a89fbd3de3057321cfe03bc7df98b89839bf3cc21",
+      "afterSha256": "c75fbdc766d518c50cdd5fa01bda25df87e29ec8756252ff601e206eb24d00ee"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/bridge.js",
+      "beforeSha256": "53806cca632c92aa0eabd7c446ee183c037142730f1e02260418f07d757df521",
+      "afterSha256": "471131d1bd8d3faea54096279adc846696e869b7f910faebd7bff7bc301b5dd1"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/index.js",
+      "beforeSha256": "e118c0b65cb9c5d4bf5bceb2b792e518b5f9fefa3e56a021ef0a2495c5653360",
+      "afterSha256": "a0bfb0d7aa48c5d5cd14ee802a6eef83ac4be4c6e8ea6cabbfb398e67beb7745"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/provenance.d.ts",
+      "beforeSha256": null,
+      "afterSha256": "6f4c1030b97003e92697a22e08e7630c2c729790340bf082dcfd44c2f84769b9"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/provenance.js",
+      "beforeSha256": null,
+      "afterSha256": "579c8ce524f89d6fe4eced47358e5f2411cd2e6a135d51943ce28d7ae6097241"
+    },
+    {
+      "path": "dist/adapters/deepseek-harness/tools.js",
+      "beforeSha256": "3ef748976d9b26973af6aa738195d0b2508992327702dc6f6bf7946b54754ffe",
+      "afterSha256": "2a599413edc91eb93d7164cc7872c9e2d7d0912dabf61149f68f3949f4d5fc0b"
+    },
+    {
+      "path": "dist/core/capture/capture.js",
+      "beforeSha256": "7408b37a103bc64240cf534a68c5fddce1b94fbb696689bffa199cc52cf92601",
+      "afterSha256": "2cba90f1bf2e56c98a05d01f333ca660d41111e703fb44e582168904fd82c7a3"
+    },
+    {
+      "path": "dist/core/capture/step-extractor.js",
+      "beforeSha256": "ef0a97c6d917a73b7901bb86606de0565b7be60ca6606617a837447238fe6a06",
+      "afterSha256": "434569e2438d02d01ac6c33fafe4a5922de81362a0270fb651ea80e9be73ca57"
+    },
+    {
+      "path": "dist/core/capture/summarizer.d.ts",
+      "beforeSha256": "4f77efecac471d3392cf9b8fd12ef124470c5c0fdf01853b528f64aec94bf433",
+      "afterSha256": "e93ff1a24d38e14d79b10c755bfe662d8b070f30d762a3c61a0e30cab365519d"
+    },
+    {
+      "path": "dist/core/capture/summarizer.js",
+      "beforeSha256": "ac9b9e830456e92fd8fe3362d4904e75f4f503db58d37aad0ae63d9d9bb9f50d",
+      "afterSha256": "b6aabb37d66f5e8e995ef1a5322a79a791cac4838181c7bb1e479e2cc1406c8f"
+    },
+    {
+      "path": "dist/core/llm/prompts/l2-induction.js",
+      "beforeSha256": "9411089953e3c5d0729c25ef525d28209dc896d107a736660312c8e9228df349",
+      "afterSha256": "e773c7493a83426c4e986b70410ae55436151fae2f67111fd7eae9c5c4307c47"
+    },
+    {
+      "path": "dist/core/llm/prompts/l3-abstraction.js",
+      "beforeSha256": "e2db9202713306223282f67f4043a199329d02c85aed9266ad3993f4df2fde0a",
+      "afterSha256": "77c07d052bfec286577c3023e8a3b73cb23a6287019ce91ea4b3045cf8f32072"
+    }
+  ]
+}

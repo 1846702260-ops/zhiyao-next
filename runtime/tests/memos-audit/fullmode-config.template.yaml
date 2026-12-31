@@ -1,0 +1,38 @@
+# Candidate MemOS config template for owner-approved formal switch. DO NOT apply
+# as-is: replace placeholders, keep the existing home/cache paths and owner
+# profileId (example-profile). Secrets stay in env/file, never in Git/logs/chat.
+version: 1
+viewer:
+  bindHost: "127.0.0.1"
+embedding:
+  provider: local
+  model: Xenova/all-MiniLM-L6-v2
+  local:
+    cacheDir: "<KEEP_EXISTING_MODELS_CACHE_DIR>"
+storage:
+  ftsTokenizer: trigram
+llm:
+  provider: openai_compatible
+  endpoint: "<INDEPENDENT_OPENAI_COMPAT_ENDPOINT>"
+  model: "<INDEPENDENT_MODEL>"
+  apiKey: "__memos_secret__"   # resolves from LLM_API_KEY; keep file mode 0600
+  fallbackToHost: false        # never silently use Chat/Work route or paid route
+  temperature: 0
+  timeoutMs: 15000
+  maxRetries: 1
+  maxTokens: 2048
+  # Do not put real credentials in this repository. l3Llm / skillEvolver are
+  # omitted so L3 and skill evolution inherit this independent main provider;
+  # add explicit slots only if the owner chooses separate models.
+algorithm:
+  lightweightMemory:
+    enabled: false             # full mode (L1/L2/L3/skills); Viewer toggle inverse
+  # Production defaults are intentionally kept for reward/l2Induction/
+  # l3Abstraction/skill. The isolated tests used smaller thresholds/window;
+  # do not copy test-only overrides into production.
+hub:
+  enabled: false
+telemetry:
+  enabled: false
+logging:
+  level: info

@@ -1,0 +1,1397 @@
+--- a/dist/adapters/deepseek-harness/bridge.js
++++ b/dist/adapters/deepseek-harness/bridge.js
+@@ -26,6 +26,7 @@
+     recallEnabled;
+     captureEnabled;
+     workLookup;
++    learningEvidence;
+     recallTimeoutMs;
+     contextMaxChars;
+     createRecallMessage;
+@@ -49,6 +50,7 @@
+         this.recallEnabled = options.recallEnabled;
+         this.captureEnabled = options.captureEnabled;
+         this.workLookup = options.workLookup;
++        this.learningEvidence=options.learningEvidence;
+         this.recallTimeoutMs = options.recallTimeoutMs;
+         this.contextMaxChars = options.contextMaxChars;
+         this.createRecallMessage = options.createRecallMessage;
+@@ -80,6 +82,9 @@
+         const userText = classified.userText;
+         state.userText = userText;
+         state.provenance = classified.provenance;
++        if(decision.kind==="enter")state.learningPromptIds=decision.messages.flatMap(m=>
++            m.source?.kind==="user"&&typeof m.source.rpcId==="string"?[m.source.rpcId]:
++            m.source?.kind==="plugin:dsh-go-bridge"?[m.id]:[]);
+         state.promptResolved = true;
+         if (decision.kind === "reject" || !this.recallEnabled || !userText) {
+             return decision;
+@@ -426,6 +431,12 @@
+             const recentNeeds = state.provenance?.source === "owner" && state.provenance?.surface === "chat"
+                 ? await waitForDeepSeekHarnessDeadline(recentNativeOwnerNeeds(this.core, state.namespace), { deadlineAt: this.now() + 1000, signal: new AbortController().signal, now: this.now, timeoutMessage: "Recent needs read deadline" }).catch(() => [])
+                 : [];
++            let learning=null;
++            if(this.learningEvidence){
++                try{
++                    learning=await this.learningEvidence(state.dshSessionId,state.turn,state.learningPromptIds??[]);
++                }catch{/* no native evidence, retain basic capture */}
++            }
+             let memorySessionId = state.memorySessionId;
+             let episodeId = state.episodeId;
+             try {
+@@ -439,9 +450,16 @@
+                     namespace: state.namespace,
+                     sessionId: memorySessionId,
+                     turnKey: `${state.dshSessionId}:${state.turn}`,
+-                    userText: state.userText,
++                    // Native episode-manager requires a non-empty initial
++                    // turn. A verified delegated Work deliberately has NO
++                    // direct-owner text: use the pre-existing adapter marker
++                    // solely to route this native episode; never copy the
++                    // derived brief or label it owner memory. Keep beforeStep
++                    // recall restricted to real direct-owner statements.
++                    userText: state.provenance?.source==="delegated"&&!state.userText?"(adapter-initiated)":state.userText,
+                     contextHints: {
+                         __memosBackgroundLifecycle: true,
++                        zyLearningEvidence: learning,
+                         zyProvenance: state.provenance,
+                         zyRecentOwnerNeeds: recentNeeds,
+                         dshTurn: state.turn,
+@@ -482,7 +500,8 @@
+             // before onTurnEnd may close it and asynchronously resolve reward.
+             for (const [callId, selection] of state.skillSelections) {
+                 const tool = state.toolCalls.find((t) => t.callId === callId);
+-                if (tool?.endedAt === undefined || tool.errorCode !== undefined)
++                if ((this.learningEvidence&&!learning?.skillCalls?.includes(callId))||
++                    tool?.endedAt === undefined || tool.errorCode !== undefined)
+                     continue;
+                 try {
+                     await this.withLlmRoute(state, () => this.core.getSkill(selection.id, {
+@@ -513,6 +532,7 @@
+                     dshTurn: state.turn,
+                     cwd: state.cwd,
+                     turnEndReason: state.turnEndReason,
++                    zyLearningEvidence: learning,
+                     zyProvenance: state.provenance,
+                     zyRecentOwnerNeeds: recentNeeds,
+                 },
+--- a/dist/adapters/deepseek-harness/index.js
++++ b/dist/adapters/deepseek-harness/index.js
+@@ -212,6 +212,10 @@
+             config: memoryConfig,
+             hostLlmBridge,
+             autoRecovery: autoRecoveryEnabled,
++            zyLearningLive: async ()=> {
++                if(config.hostLlmEnabled!==false) return null;
++                return (await loadConfig(home, DEEPSEEK_HARNESS_AGENT)).config;
++            },
+             initLogging: false,
+         });
+         await core.init();
+@@ -219,6 +223,7 @@
+         const curatedNamespace={agentKind:DEEPSEEK_HARNESS_AGENT,profileId:config.profileId};
+         const forgetApproval=createForgetApproval(ctx,core);
+         ctx.provide("zyCuratedMemory",Object.freeze({
++            learning:input=>core.zyLearningAdmin(curatedNamespace,input),
+             growth:(input,signal)=>core.ownerGrowthRead(curatedNamespace,input,signal),
+             confirmForget:input=>forgetApproval.confirm(input),
+             forgetExact:(input,signal)=>core.forgetOwnerExact(curatedNamespace,input,signal),
+@@ -322,6 +327,12 @@
+                     throw Error("Native Work provenance service unavailable");
+                 return await lookup(sessionId, ids);
+             },
++            learningEvidence: async (sessionId,turn,ids)=>{
++                const state=await core.zyLearningStatus?.();
++                if(!state?.limits)return null;
++                const lookup=ctx.get("zyNativeLearningEvidence");
++                return typeof lookup==="function"?await lookup(sessionId,turn,ids):null;
++            },
+             recallEnabled: config.recallEnabled,
+             captureEnabled: config.captureEnabled,
+             recallTimeoutMs: foregroundSearchTimeoutMs,
+--- a/dist/core/config/defaults.js
++++ b/dist/core/config/defaults.js
+@@ -100,6 +100,7 @@
+         ftsTokenizer: "trigram",
+     },
+     algorithm: {
++        zyLearning:{enabled:false,maxCallsPerDay:24,maxTokensPerDay:300000},
+         lightweightMemory: {
+             enabled: true,
+         },
+--- a/dist/core/config/schema.js
++++ b/dist/core/config/schema.js
+@@ -189,6 +189,11 @@
+     ], { default: "trigram" }),
+ }, { default: {} });
+ const AlgorithmSchema = Type.Object({
++    zyLearning: Type.Object({
++        enabled: Bool(false),
++        maxCallsPerDay: NumberInRange(24, 1, 1000),
++        maxTokensPerDay: NumberInRange(300000, 10000, 10000000),
++    }, { default: {} }),
+     lightweightMemory: Type.Object({
+         /**
+          * Low-cost mode for users who only want raw conversation memory +
+--- a/dist/core/llm/fetcher.js
++++ b/dist/core/llm/fetcher.js
+@@ -9,6 +9,7 @@
+  *   - A small SSE decoder is provided for providers that return
+  *     `text/event-stream` (openai_compatible, anthropic).
+  */
++import { reserveLearningPhysical,settleLearningPhysical } from "../pipeline/zy-learning.js";
+ import { ERROR_CODES, MemosError } from "../../agent-contract/errors.js";
+ import { getRetryCooldown, parseRetryAfterMs, planRetry, recordRetryCooldown, retryCooldownKey, waitForRetry, } from "../util/retry-after.js";
+ /**
+@@ -40,7 +41,9 @@
+                 throw new MemosError(errCodeForStatus(cooldown.status), `${opts.provider} is cooling down until ${new Date(cooldown.retryAt).toISOString()}`, details);
+             }
+             const signal = mergeSignals(opts.signal, AbortSignal.timeout(opts.timeoutMs));
++            const learningTicket=await reserveLearningPhysical(opts,signal);
+             const resp = await fetch(opts.url, {
++                ...(learningTicket?{redirect:"error"}:{}),
+                 method: "POST",
+                 headers: {
+                     "Content-Type": "application/json",
+@@ -106,6 +109,7 @@
+                 });
+             }
+             const json = (await resp.json());
++            settleLearningPhysical(learningTicket,json?.usage);
+             opts.log.debug("http.ok", {
+                 status: resp.status,
+                 attempt,
+@@ -165,7 +169,9 @@
+ export async function httpPostStream(opts) {
+     const start = Date.now();
+     const signal = mergeSignals(opts.signal, AbortSignal.timeout(opts.timeoutMs));
++    const learningTicket=await reserveLearningPhysical(opts,signal);
+     const resp = await fetch(opts.url, {
++        ...(learningTicket?{redirect:"error"}:{}),
+         method: "POST",
+         headers: {
+             "Content-Type": "application/json",
+--- a/dist/core/memory/l2/associate.js
++++ b/dist/core/memory/l2/associate.js
+@@ -21,6 +21,7 @@
+  * L2 policy. Returns one result per input trace (null `matchedPolicyId`
+  * when nothing matched).
+  */
++import {learningPolicyCurrent} from "../../pipeline/zy-learning.js";
+ export function associateTraces(traces, deps) {
+     const { repos, log, config } = deps;
+     const results = [];
+@@ -52,7 +53,7 @@
+         let best = null;
+         for (const h of hits) {
+             const p = repos.policies.getById(h.id);
+-            if (!p)
++            if (!p||(repos.zyLearningControl&&(p.ownerProfileId!==tr.ownerProfileId||p.ownerWorkspaceId!==tr.ownerWorkspaceId||!learningPolicyCurrent(repos,p))))
+                 continue;
+             const s = tracePolicySimilarity(tr, p, null);
+             if (!best || s.score > best.score)
+--- a/dist/core/memory/l2/candidate-pool.js
++++ b/dist/core/memory/l2/candidate-pool.js
+@@ -64,17 +64,18 @@
+     function bucketsReadyForInduction(opts) {
+         const now = opts.now ?? Date.now();
+         const rows = db
+-            .prepare(`SELECT id, policy_id, evidence_trace_ids_json, signature, similarity, expires_at
++            .prepare(`SELECT id, policy_id, evidence_trace_ids_json, signature, similarity, expires_at, owner_agent_kind, owner_profile_id, owner_workspace_id
+          FROM l2_candidate_pool
+          WHERE policy_id IS NULL AND expires_at >= @now`)
+             .all({ now });
+         const bySig = new Map();
+         for (const r of rows) {
+             const sig = r.signature;
+-            let b = bySig.get(sig);
++            const scoped=repos.zyLearningControl?JSON.stringify([r.owner_agent_kind,r.owner_profile_id,r.owner_workspace_id,sig]):sig;
++            let b = bySig.get(scoped);
+             if (!b) {
+                 b = { signature: sig, candidateIds: [], evidenceTraceIds: [], episodeIds: [] };
+-                bySig.set(sig, b);
++                bySig.set(scoped, b);
+             }
+             b.candidateIds.push(r.id);
+             const traceIds = safeArray(r.evidence_trace_ids_json);
+--- a/dist/core/memory/l2/l2.js
++++ b/dist/core/memory/l2/l2.js
+@@ -26,12 +26,15 @@
+ import { applyGain, computeGain, nextStatus, smoothGain } from "./gain.js";
+ import { signatureOf } from "./signature.js";
+ import { tracePolicySimilarity } from "./similarity.js";
++import {distinctLearningTraces,learningPolicyCurrent,learningTraceForGeneration} from "../../pipeline/zy-learning.js";
+ export async function runL2(input, deps) {
+     const { repos, log, bus, config, thresholds } = deps;
+     const startedAt = Date.now();
+     const warnings = [];
+     const timings = { associate: 0, candidate: 0, induce: 0, gain: 0, persist: 0, total: 0 };
+-    const eligibleTraces = input.traces.filter((t) => t.value >= config.minTraceValue && !!(t.vecSummary ?? t.vecAction));
++    const usable=input.traces.filter((t) => t.value >= config.minTraceValue && !!(t.vecSummary ?? t.vecAction));
++    const eligibleTraces=repos.zyLearningControl?distinctLearningTraces(repos,usable.sort((a,b)=>b.value-a.value||a.id.localeCompare(b.id))):usable;
++    if(repos.zyLearningControl&&(!await repos.zyLearningControl.active()||!eligibleTraces.length))return {associations:[],inductions:[],warnings:[]};
+     log.info("run.start", {
+         episodeId: input.episodeId,
+         sessionId: input.sessionId,
+@@ -130,10 +133,10 @@
+             now: input.now,
+         });
+         for (const bucket of ready) {
+-            const traces = bucket.evidenceTraceIds
+-                .map((id) => repos.traces.getById(id))
+-                .filter((t) => !!t);
+-            const epIds = bucket.episodeIds;
++            const rawTraces=bucket.evidenceTraceIds.map(id=>repos.traces.getById(id)).filter(Boolean);
++            const traces=repos.zyLearningControl?distinctLearningTraces(repos,rawTraces):rawTraces;
++            if(repos.zyLearningControl&&(new Set(traces.map(t=>JSON.stringify([t.ownerAgentKind,t.ownerProfileId,t.ownerWorkspaceId]))).size!==1))continue;
++            const epIds=repos.zyLearningControl?[...new Set(traces.map(t=>t.episodeId))]:bucket.episodeIds;
+             if (traces.length === 0 || epIds.length < config.minEpisodesForInduction) {
+                 inductions.push({
+                     signature: bucket.signature,
+@@ -183,9 +186,9 @@
+                 continue;
+             }
+             const draftRes = await induceDraft({
+-                evidenceTraces: pickOnePerEpisode(traces),
++                evidenceTraces: pickOnePerEpisode(repos.zyLearningControl?traces.map(learningTraceForGeneration):traces),
+                 episodeIds: epIds,
+-                signatureLabel: bucket.signature,
++                signatureLabel: repos.zyLearningControl?"verified-file-task":bucket.signature,
+                 charCap: config.inductionTraceCharCap,
+                 triggerEpisodeId: input.episodeId,
+             }, {
+@@ -211,10 +214,10 @@
+             const policy = buildPolicyRow({
+                 draft: draftRes.draft,
+                 episodeIds: epIds,
+-                evidenceTraces: traces,
++                evidenceTraces: repos.zyLearningControl?traces.map(learningTraceForGeneration):traces,
+                 inducedBy: `${L2_INDUCTION_PROMPT.id}.v${L2_INDUCTION_PROMPT.version}`,
+                 now: input.now ?? Date.now(),
+-                sourceSignature: bucket.signature,
++                sourceSignature: repos.zyLearningControl?"verified-file-task":bucket.signature,
+             });
+             const owner = ownerFromTraces(traces);
+             policy.ownerAgentKind = owner.ownerAgentKind;
+@@ -391,7 +394,8 @@
+             // evidence for a newly-minted policy. Previously only `withIds`
+             // from associations contributed, so a new policy's support
+             // stayed at 0 until someone re-associated in a later round.
+-            const deltaSupport = newSupportIds.size;
++            const deltaSupport = repos.zyLearningControl?
++                Math.max(0,distinctLearningTraces(repos,[...withTraces]).length-policy.support):newSupportIds.size;
+             const persisted = applyGain({
+                 gain,
+                 deltaSupport,
+@@ -523,7 +527,7 @@
+         });
+         for (const h of hits) {
+             const p = repos.policies.getById(h.id);
+-            if (!p)
++            if (!p||(repos.zyLearningControl&&(p.ownerProfileId!==t.ownerProfileId||p.ownerWorkspaceId!==t.ownerWorkspaceId||!learningPolicyCurrent(repos,p))))
+                 continue;
+             const s = tracePolicySimilarity(t, p, null);
+             if (s.score >= minSimilarity)
+@@ -536,7 +540,7 @@
+     const target = policyContentKey(policy);
+     let best = null;
+     for (const existing of repos.policies.list({ limit: 5_000 })) {
+-        if (!sameOwnerScope(existing, policy))
++        if (!sameOwnerScope(existing, policy)||(repos.zyLearningControl&&!learningPolicyCurrent(repos,existing)))
+             continue;
+         if (policyContentKey(existing) === target && policyOptionalFieldsCompatible(existing, policy)) {
+             return existing;
+--- a/dist/core/memory/l3/l3.js
++++ b/dist/core/memory/l3/l3.js
+@@ -22,6 +22,7 @@
+  */
+ import { L3_ABSTRACTION_PROMPT } from "../../llm/prompts/l3-abstraction.js";
+ import { ids } from "../../id.js";
++import {learningPolicyCurrent} from "../../pipeline/zy-learning.js";
+ import { abstractDraft, buildWorldModelRow } from "./abstract.js";
+ import { clusterPolicies } from "./cluster.js";
+ import { chooseMergeTarget, gatherMergeCandidates, mergeForUpdate, } from "./merge.js";
+@@ -51,15 +52,19 @@
+         const candidates = repos.policies
+             .list({ status: "active" })
+             .filter((p) => p.gain >= config.minPolicyGain &&
+-            p.support >= config.minPolicySupport);
++            p.support >= config.minPolicySupport&&(!repos.zyLearningControl||learningPolicyCurrent(repos,p)));
+         const clusterLog = log.child({ channel: "core.memory.l3.cluster" });
+-        clusters = clusterPolicies({ policies: candidates }, {
++        const groupPolicies=()=>{
++            if(!repos.zyLearningControl)return [candidates];
++            const m=new Map();for(const p of candidates){const key=JSON.stringify([p.ownerAgentKind,p.ownerProfileId,p.ownerWorkspaceId]);const group=m.get(key)??[];group.push(p);m.set(key,group);}return [...m.values()];
++        };
++        clusters = groupPolicies().flatMap(policies=>clusterPolicies({ policies }, {
+             config: {
+                 clusterMinSimilarity: config.clusterMinSimilarity,
+                 minPolicies: config.minPolicies,
+                 maxPoliciesPerCluster: config.maxPoliciesPerCluster ?? 20,
+             },
+-        });
++        }));
+         if (input.domainTagsFilter && input.domainTagsFilter.length > 0) {
+             const filterSet = new Set(input.domainTagsFilter.map((t) => t.toLowerCase()));
+             clusters = clusters.filter((c) => c.domainTags.some((t) => filterSet.has(t)));
+@@ -176,7 +181,10 @@
+             continue;
+         }
+         const t1 = Date.now();
+-        const candidatesWm = gatherMergeCandidates(cluster, { lookup: repos.worldModel, config });
++        const ownerScope=cluster.policies[0];
++        const candidatesWm = gatherMergeCandidates(cluster, { lookup: repos.worldModel, config }).filter(w=>!repos.zyLearningControl||
++            (w.ownerAgentKind===ownerScope.ownerAgentKind&&w.ownerProfileId===ownerScope.ownerProfileId&&w.ownerWorkspaceId===ownerScope.ownerWorkspaceId&&
++            w.policyIds?.every(id=>{const p=repos.policies.getById(id);return p&&learningPolicyCurrent(repos,p);})));
+         const decision = chooseMergeTarget(cluster, candidatesWm, draftRes.draft, {
+             lookup: repos.worldModel,
+             config,
+--- a/dist/core/pipeline/deps.js
++++ b/dist/core/pipeline/deps.js
+@@ -7,6 +7,7 @@
+  * microtasks — with one exception: `init()` is async because it warms
+  * the embedder/LLM bridges.
+  */
++import {createLearningController} from "./zy-learning.js";
+ import { rootLogger } from "../logger/index.js";
+ import { createSessionManager, createEpisodeManager, createSessionEventBus, createIntentClassifier, createRelationClassifier, adaptSessionsRepo, adaptEpisodesRepo, } from "../session/index.js";
+ import { createCaptureEventBus, createCaptureRunner, attachCaptureSubscriber, } from "../capture/index.js";
+@@ -105,7 +106,9 @@
+ }
+ export function buildPipelineSubscribers(deps, buses, algorithm, session, resources) {
+     const log = deps.log ?? rootLogger.child({ channel: "core.pipeline" });
+-    const bgLlmSemaphore = createSemaphore(algorithm.session.bgLlmConcurrency);
++    const learning=typeof deps.zyLearningLive==="function"?createLearningController({config:deps.config,repos:deps.repos,db:deps.db,live:deps.zyLearningLive,now:deps.now}):null;
++    if(learning)Object.defineProperty(deps.repos,"zyLearningControl",{value:learning,configurable:true});
++    const bgLlmSemaphore = createSemaphore(learning?1:algorithm.session.bgLlmConcurrency);
+     const bgLlm = rateLimitLlmClient(deps.llm, bgLlmSemaphore, resources);
+     const bgEvolverLlm = rateLimitLlmClient(deps.reflectLlm ?? deps.llm, bgLlmSemaphore, resources);
+     const bgL3Llm = rateLimitLlmClient(deps.l3Llm ?? deps.llm, bgLlmSemaphore, resources);
+@@ -142,6 +145,7 @@
+             skipped: ["reward", "l2", "l3", "skill", "feedback"],
+         });
+         return {
++            learning,
+             captureRunner,
+             rewardRunner: lightweightRewardRunnerStub(),
+             l2: lightweightL2Handle(),
+@@ -161,6 +165,7 @@
+         llm: bgLlm,
+         bus: buses.reward,
+         cfg: algorithm.reward,
++        learning,
+         evaluator: {
+             reflectionProvider: bgLlm?.provider,
+             reflectionModel: bgLlm?.model,
+@@ -183,6 +188,23 @@
+             ? (id) => session.sessionManager.getEpisode(id)
+             : undefined,
+     });
++    if(learning){
++        const reflect=captureRunner.runReflect;
++        captureRunner.runReflect=async input=>{
++            const stored=deps.repos.episodes.getById(input.episode.id);
++            const proof=learning.evidence(stored);
++            if(proof?.kind!=="positive"||!await learning.active()){
++                await rewardRunner.run({episodeId:input.episode.id,feedback:[],trigger:"implicit_fallback"});
++                return {episodeId:input.episode.id,traceIds:[],warnings:[]};
++            }
++            try{return await learning.run(()=>reflect(input));}
++            catch{
++                deps.repos.episodes.updateMeta(input.episode.id,{zyLearningReflection:"not-completed"});
++                await rewardRunner.run({episodeId:input.episode.id,feedback:[],trigger:"implicit_fallback"});
++                return {episodeId:input.episode.id,traceIds:[],warnings:[{stage:"native-learning-reflect",message:"not-completed"}]};
++            }
++        };
++    }
+     const captureSub = attachCaptureSubscriber(buses.session, captureRunner, {});
+     const rewardSub = attachRewardSubscriber(buses.capture, rewardRunner, algorithm.reward, {});
+     const l2Handle = attachL2Subscriber({
+@@ -190,11 +212,11 @@
+         repos: deps.repos,
+         rewardBus: buses.reward,
+         l2Bus: buses.l2,
+-        llm: bgEvolverLlm,
++        llm: learning?learning.wrap(bgEvolverLlm):bgEvolverLlm,
+         log: log.child({ channel: "core.memory.l2" }),
+-        config: algorithm.l2Induction,
++        config: learning?{...algorithm.l2Induction,minEpisodesForInduction:Math.max(2,algorithm.l2Induction.minEpisodesForInduction)}:algorithm.l2Induction,
+         thresholds: {
+-            minSupport: algorithm.skill.minSupport,
++            minSupport: learning?Math.max(2,algorithm.skill.minSupport):algorithm.skill.minSupport,
+             minGain: algorithm.skill.minGain,
+             archiveGain: deps.config.algorithm.l2Induction.archiveGain,
+         },
+@@ -206,29 +228,31 @@
+         // Dedicated L3 model when `config.l3Llm.*` is set; otherwise the
+         // bootstrap aliases `l3Llm` to the main `llm`. Both paths share
+         // the same background concurrency budget as the other subscribers.
+-        llm: bgL3Llm,
++        llm: learning?learning.wrap(bgL3Llm):bgL3Llm,
+         log: log.child({ channel: "core.memory.l3" }),
+         config: algorithm.l3Abstraction,
+     });
+     const skillHandle = attachSkillSubscriber({
+         repos: deps.repos,
+         embedder: bgEmbedder,
+-        llm: bgEvolverLlm,
++        llm: learning?learning.wrap(bgEvolverLlm):bgEvolverLlm,
+         bus: buses.skill,
+         l2Bus: buses.l2,
+         rewardBus: buses.reward,
+         log: log.child({ channel: "core.skill" }),
+-        config: algorithm.skill,
++        config: learning?{...algorithm.skill,minSupport:Math.max(2,algorithm.skill.minSupport)}:algorithm.skill,
++        learning,
+     });
+     const feedbackHandle = attachFeedbackSubscriber({
+         repos: deps.repos,
+-        llm: bgLlm,
++        llm: learning?null:bgLlm,
+         embedder: bgEmbedder,
+         bus: buses.feedback,
+         log: log.child({ channel: "core.feedback" }),
+         config: algorithm.feedback,
+     });
+     return {
++        learning,
+         captureRunner,
+         rewardRunner,
+         l2: l2Handle,
+@@ -242,7 +266,7 @@
+     };
+ }
+ export function buildPipelineSession(deps, bus) {
+-    const llmDisabled = deps.config.algorithm.lightweightMemory.enabled;
++    const llmDisabled = deps.config.algorithm.lightweightMemory.enabled||typeof deps.zyLearningLive==="function";
+     const intent = createIntentClassifier({
+         llm: deps.llm ?? undefined,
+         disableLlm: llmDisabled,
+--- a/dist/core/pipeline/memory-core.js
++++ b/dist/core/pipeline/memory-core.js
+@@ -26,7 +26,7 @@
+ import { ownerGrowthRead } from "./owner-growth.js";
+ import { listOwnerDurable, editOwnerDurable } from "./owner-durable-list.js";
+ import { importMemoryBundle } from "./bundle-import.js";
+-import { randomUUID } from "node:crypto";
++import { randomUUID,createHash } from "node:crypto";
+ import { MemosError } from "../../agent-contract/errors.js";
+ import { loadConfig, resolveHome, SECRET_FIELD_PATHS } from "../config/index.js";
+ import { feedbackText, runFeedbackExperience } from "../experience/feedback-builder.js";
+@@ -39,6 +39,7 @@
+ import { getHostLlmBridge, registerHostLlmBridge, } from "../llm/host-bridge.js";
+ import { createPipeline } from "./orchestrator.js";
+ import { RECOVERY_REASONS } from "./recovery-constants.js";
++import {learningSkillCurrent,evidenceForEpisode} from "./zy-learning.js";
+ import { wrapRetrievalRepos } from "./retrieval-repos.js";
+ import { buildLocalRetrievalLogStages, } from "./retrieval-log.js";
+ import { namespaceFromHints, namespaceMeta, normalizeNamespace, ownerFromNamespace, isVisibleTo, visibilityWhere, } from "../runtime/namespace.js";
+@@ -343,6 +344,7 @@
+         log,
+         namespace,
+         now: options.now,
++        zyLearningLive: options.zyLearningLive,
+     };
+     const handle = createPipeline(deps);
+     const core = createMemoryCore(handle, home, options.pkgVersion ?? "dev", {
+@@ -1454,6 +1456,11 @@
+         const meta = ep.meta ?? {};
+         if (meta.lightweightMemory === true)
+             return false;
++        // A crash may occur after the reward row was committed but before the
++        // native skill-trial subscriber ran. Revisit exact pending trials,
++        // even if reward is no longer dirty. Native resolve() is transactional
++        // and conditional on pending, so repeated cold recovery cannot double count.
++        if(handle.learning&&meta.zyLearningSealed===true&&handle.repos.skillTrials.listPendingForEpisode(ep.id).length>0)return true;
+         // An intentional triviality skip is terminal and must take precedence
+         // over a stale retry marker written by an older recovery attempt.
+         if (rewardWasSkipped(ep))
+@@ -2102,7 +2109,7 @@
+                 });
+             }
+         }
+-        if (text && sessionId) {
++        if (!handle.learning&&text && sessionId) {
+             try {
+                 await handle.feedback.submitUserFeedback({
+                     text,
+@@ -2120,7 +2127,7 @@
+         }
+         let policyId;
+         try {
+-            const experience = await runFeedbackExperience({ feedback: row, episode, trace }, {
++            const experience = handle.learning?{}:await runFeedbackExperience({ feedback: row, episode, trace }, {
+                 repos: handle.repos,
+                 embedder: handle.embedder,
+                 llm: handle.llm ?? undefined,
+@@ -3359,7 +3366,7 @@
+             status: input?.status,
+             limit: 5_000,
+         });
+-        return rows.filter((r) => (input?.includeAllNamespaces || visibleToCurrent(r)) && matchesNamespaceFilter(r, input)).slice(0, input?.limit ?? 50).map(skillRowToDTO);
++        return rows.filter((r) => (input?.includeAllNamespaces || visibleToCurrent(r)) && matchesNamespaceFilter(r, input)&&(!handle.learning||input?.includeAllNamespaces||!input?.namespace||learningSkillCurrent(handle.repos,r,normalizeNamespace(input.namespace)))).slice(0, input?.limit ?? 50).map(skillRowToDTO);
+     }
+     async function countSkills(input) {
+         ensureLive();
+@@ -3370,7 +3377,8 @@
+         if (opts?.namespace)
+             activeNamespace = opts.namespace;
+         const row = resolveSkillRowForGet(id, opts);
+-        if (!row || (!opts?.includeAllNamespaces && !visibleToCurrent(row)))
++        if (!row || (!opts?.includeAllNamespaces && !visibleToCurrent(row))||
++            (handle.learning&&opts?.namespace&&!opts.includeAllNamespaces&&!learningSkillCurrent(handle.repos,row,normalizeNamespace(opts.namespace))))
+             return null;
+         // Shared/read-only skill visibility is not permission to write its trial.
+         const ns = opts?.namespace ?? activeNamespace;
+@@ -3428,7 +3436,13 @@
+         if (episode.status !== "open" || !ownedByCurrent(episode, ns) ||
+             (opts.sessionId !== undefined && episode.sessionId !== opts.sessionId))
+             return;
+-        handle.repos.skillTrials.createPending({
++        let learningKey=null;
++        if(handle.learning){
++            const proof=evidenceForEpisode(handle.repos,episode);
++            if(!proof||!proof.skillCalls.includes(opts.toolCallId)||skill.ownerWorkspaceId!==episode.ownerWorkspaceId)return;
++            learningKey="zy.learning.trial.v1."+proof.id+"."+skillId+"."+version;
++        }
++        const trialRow={
+             id: `st_${randomUUID()}`,
+             ownerAgentKind: episode.ownerAgentKind,
+             ownerProfileId: episode.ownerProfileId,
+@@ -3447,7 +3461,13 @@
+                 skillVersion: version,
+                 skillEditedAt: skill.editedAt ?? null,
+             },
++        };
++        if(learningKey)handle.db.tx(()=>{
++            if(handle.repos.kv.get(learningKey,null)!==null)return;
++            handle.repos.skillTrials.createPending(trialRow);
++            handle.repos.kv.set(learningKey,true);
+         });
++        else handle.repos.skillTrials.createPending(trialRow);
+     }
+     async function metrics(input) {
+         ensureLive();
+@@ -3966,6 +3986,63 @@
+         }
+         return maskSecrets(result.config);
+     }
++    // Owner-only structured native skill management. Never derives identity
++    // from the last active model/session; explicit trusted adapter namespace.
++    function skillRevision(row) {
++        return createHash("sha256").update(JSON.stringify([row.id,row.version??1,row.editedAt??null,row.updatedAt,row.status,row.trialsAttempted,row.trialsPassed,row.invocationGuide,row.name])).digest("hex");
++    }
++    function learningOwnerItem(row){
++        const dto=skillRowToDTO(row);
++        return {id:row.id,name:row.name,status:row.status,version:row.version??1,revision:skillRevision(row),
++            source:"native-learned",workspaceId:row.ownerWorkspaceId,guide:row.invocationGuide,
++            support:row.support,trialsAttempted:row.trialsAttempted??0,trialsPassed:row.trialsPassed??0,
++            sourcePolicyIds:dto.sourcePolicyIds??[],updatedAt:row.updatedAt,
++            reusable:learningSkillCurrent(handle.repos,row,{profileId:row.ownerProfileId,workspaceId:row.ownerWorkspaceId}),
++            hasPrevious:!!handle.repos.kv.get("zy.learning.skill.previous."+row.id,null)};
++    }
++    function reviseLearningSkill(row,patch){
++        const previous={name:row.name,guide:row.invocationGuide,version:row.version??1};
++        handle.db.tx(()=>{
++            handle.repos.kv.set("zy.learning.skill.previous."+row.id,previous);
++            handle.repos.skills.upsert({...row,name:patch.name,invocationGuide:patch.guide,
++                version:(row.version??1)+1,editedAt:Date.now(),updatedAt:Date.now(),
++                status:row.status==="archived"?"archived":"candidate",trialsAttempted:0,trialsPassed:0});
++        });
++        return handle.repos.skills.getById(row.id);
++    }
++    async function zyLearningAdmin(ns,input={}){
++        ensureLive();
++        if(!handle.learning||ns?.agentKind!=="deepseek-harness"||ns.profileId!==handle.namespace.profileId)
++            return {ok:false,code:"learning-unavailable"};
++        const owns=r=>r&&r.ownerAgentKind===ns.agentKind&&r.ownerProfileId===ns.profileId;
++        if(input.action===undefined||input.action==="list"){
++            const items=handle.repos.skills.list({limit:5000}).filter(owns);
++            return {ok:true,v:1,runtime:await handle.learning.status(),total:items.length,
++                items:items.slice(Math.max(0,Math.min(4950,Number.isSafeInteger(input.offset)?input.offset:0)),Math.max(0,Math.min(4950,Number.isSafeInteger(input.offset)?input.offset:0))+50).map(learningOwnerItem)};
++        }
++        if(input.confirm!==true||typeof input.id!=="string"||typeof input.expectedRevision!=="string")
++            return {ok:false,code:"confirmation-required"};
++        const row=handle.repos.skills.getById(input.id);
++        if(!owns(row))return {ok:false,code:"not-found"};
++        if(skillRevision(row)!==input.expectedRevision)return {ok:false,code:"version-conflict"};
++        if(input.action==="archive"){
++            handle.repos.skills.setStatus(row.id,"archived",Date.now());
++        }else if(input.action==="restore"){
++            if(row.status!=="archived"||!learningSkillCurrent(handle.repos,{...row,status:"candidate"},{profileId:ns.profileId,workspaceId:row.ownerWorkspaceId}))
++                return {ok:false,code:"source-evidence-unavailable"};
++            reviseLearningSkill({...row,status:"candidate"},{name:row.name,guide:row.invocationGuide});
++        }else if(input.action==="edit"){
++            if(typeof input.name!=="string"||!input.name.trim()||input.name.length>128||
++               typeof input.guide!=="string"||!input.guide.trim()||input.guide.length>6000)
++                return {ok:false,code:"invalid-content"};
++            reviseLearningSkill(row,{name:input.name.trim(),guide:input.guide.trim()});
++        }else if(input.action==="rollback"){
++            const old=handle.repos.kv.get("zy.learning.skill.previous."+row.id,null);
++            if(!old)return {ok:false,code:"revision-unavailable"};
++            reviseLearningSkill(row,{name:old.name,guide:old.guide});
++        }else return {ok:false,code:"invalid-action"};
++        return {ok:true,item:learningOwnerItem(handle.repos.skills.getById(row.id))};
++    }
+     async function archiveSkill(id, reason) {
+         ensureLive();
+         const existing = handle.repos.skills.getById(id);
+@@ -4000,6 +4077,10 @@
+         const existing = handle.repos.skills.getById(id);
+         if (!existing || !ownedByCurrent(existing))
+             return { deleted: false };
++        if(handle.learning&&existing.ownerAgentKind==="deepseek-harness"){
++            handle.repos.skills.setStatus(id,"archived",Date.now());
++            return {deleted:true,retainedForRollback:true};
++        }
+         handle.repos.skills.deleteById(id);
+         return { deleted: true };
+     }
+@@ -4008,6 +4089,10 @@
+         const existing = handle.repos.skills.getById(id);
+         if (!existing || !ownedByCurrent(existing))
+             return null;
++        if(handle.learning&&existing.ownerAgentKind==="deepseek-harness"){
++            if(!learningSkillCurrent(handle.repos,{...existing,status:"candidate"},{profileId:existing.ownerProfileId,workspaceId:existing.ownerWorkspaceId}))return null;
++            return skillRowToDTO(reviseLearningSkill({...existing,status:"candidate"},{name:existing.name,guide:existing.invocationGuide}));
++        }
+         const now = Date.now();
+         handle.db.tx(() => {
+             handle.repos.skills.setStatus(id, "active", now);
+@@ -4033,6 +4118,11 @@
+         const existing = handle.repos.skills.getById(id);
+         if (!existing || !ownedByCurrent(existing))
+             return null;
++        if(handle.learning&&existing.ownerAgentKind==="deepseek-harness"){
++            const name=patch.name??existing.name,guide=patch.invocationGuide??existing.invocationGuide;
++            if(typeof name!=="string"||!name.trim()||name.length>128||typeof guide!=="string"||!guide.trim()||guide.length>6000)return null;
++            return skillRowToDTO(reviseLearningSkill(existing,{name,guide}));
++        }
+         handle.repos.skills.updateContent(id, patch);
+         const updated = handle.repos.skills.getById(id);
+         return updated ? skillRowToDTO(updated) : null;
+@@ -4122,6 +4212,8 @@
+         closeSession,
+         openEpisode,
+         closeEpisode,
++        zyLearningStatus:()=>handle.learning?.status()??{v:1,state:"unavailable"},
++        zyLearningAdmin,
+         onTurnStart,
+         prepareTurn,
+         onTurnEnd,
+--- a/dist/core/pipeline/orchestrator.js
++++ b/dist/core/pipeline/orchestrator.js
+@@ -29,6 +29,7 @@
+ import { turnStartRetrieve, toolDrivenRetrieve, skillInvokeRetrieve, subAgentRetrieve, repairRetrieve, } from "../retrieval/retrieve.js";
+ import { scheduleInjection } from "../injection/scheduler.js";
+ import { buildPipelineBuses, buildPipelineSession, buildPipelineSubscribers, buildRetrievalDeps, extractAlgorithmConfig, pipelineLogger, } from "./deps.js";
++import {learningEvidence} from "./zy-learning.js";
+ import { wrapRetrievalRepos } from "./retrieval-repos.js";
+ import { bridgeToCoreEvents } from "./event-bridge.js";
+ import { ERROR_CODES, MemosError } from "../../agent-contract/errors.js";
+@@ -348,6 +349,18 @@
+         const mergeMode = algorithm.session.followUpMode === "merge_follow_ups";
+         const mergeCapMs = algorithm.session.mergeMaxGapMs;
+         const turnTs = timestampFromMeta(meta, "startedAtTurnTs");
++        const proof=subs.learning?learningEvidence(meta?.zyLearningEvidence):null;
++        if(proof&&!lightweightMode){
++            const old=openEpisodeBySession.get(sessionId);
++            if(old&&session.sessionManager.getEpisode(old)?.status==="open")session.sessionManager.finalizeEpisode(old);
++            openEpisodeBySession.delete(sessionId);lastEpisodeBySession.delete(sessionId);
++            // One native task = one evidence episode, not one reward per trace.
++            const snap=await session.sessionManager.startEpisode({sessionId,userMessage:userText,ts:turnTs,
++                meta:{...meta,relation:"native_task",zyLearningSealed:true},signal});
++            openEpisodeBySession.set(sessionId,snap.id);
++            if(subs.learning.claim(proof,deps.repos.episodes.getById(snap.id)))session.sessionManager.patchEpisodeMeta(snap.id,{zyLearning:proof});
++            return {episode:session.sessionManager.getEpisode(snap.id)??snap,sessionId,relation:"new_task"};
++        }
+         if (lightweightMode) {
+             const snap = await startLightweightEpisode(sessionId, userText, meta, turnTs, signal);
+             return { episode: snap, sessionId, relation: "lightweight_memory" };
+@@ -775,7 +788,7 @@
+         const candidates = deps.repos.episodes.list({ limit: 50 });
+         for (const row of candidates) {
+             const meta = row.meta ?? {};
+-            if (meta.boundaryRelation === "new_task")
++            if (meta.zyLearningSealed===true||meta.boundaryRelation === "new_task")
+                 continue;
+             const ageMs = Math.max(0, atTs - (row.endedAt ?? row.startedAt));
+             if (ageMs > staleTopicWindowMs())
+@@ -1268,7 +1281,12 @@
+                 });
+             }
+         }
+-        if (wasClosedBeforeTurnEnd) {
++        if(liveEpisode?.meta?.zyLearningSealed===true){
++            session.sessionManager.patchEpisodeMeta(episodeId,{zyLearningTraceIds:[...new Set(liteTraceIds)]});
++            session.sessionManager.finalizeEpisode(episodeId);
++            openEpisodeBySession.delete(sessionId);lastEpisodeBySession.delete(sessionId);
++        }
++        else if (wasClosedBeforeTurnEnd) {
+             session.sessionManager.finalizeEpisode(episodeId, {
+                 patchMeta: {
+                     delayedAgentEndRecovered: true,
+@@ -1281,7 +1299,7 @@
+         // even though the episode isn't closed yet — the classifier doesn't
+         // care about `endedAt`, only about prev-user / prev-assistant text.
+         const initialUserTurn = liveEpisode?.turns.find((t) => t.role === "user");
+-        if (!lightweightMode) {
++        if (!lightweightMode&&liveEpisode?.meta?.zyLearningSealed!==true) {
+             lastEpisodeBySession.set(sessionId, {
+                 episodeId,
+                 endedAt: now(),
+@@ -1538,6 +1556,7 @@
+         episodeManager: session.episodeManager,
+         intent: session.intent,
+         relation: session.relation,
++        learning:subs.learning,
+         captureRunner: subs.captureRunner,
+         rewardRunner: subs.rewardRunner,
+         l2: subs.l2,
+--- a/dist/core/pipeline/retrieval-repos.js
++++ b/dist/core/pipeline/retrieval-repos.js
+@@ -6,7 +6,8 @@
+  * stays decoupled from the storage schema — and the pipeline stays the
+  * one place where we remember which repo serves which tier.
+  */
+-import { isVisibleTo, visibilityWhere } from "../runtime/namespace.js";
++import {learningSkillCurrent,learningPolicyCurrent} from "./zy-learning.js";
++import { isVisibleTo, visibilityWhere, normalizeNamespace } from "../runtime/namespace.js";
+ export function wrapRetrievalRepos(repos, namespace) {
+     // Retrieval only: keep owner-inspectable L2/L3 rows intact. Exact
+     // native provenance is the only grounds for hiding a derived row;
+@@ -15,14 +16,29 @@
+     const forgottenIds = () => new Set(repos.traces.forgetTombstones()
+         .filter(w => w.owner_agent_kind === namespace.agentKind && w.owner_profile_id === namespace.profileId)
+         .map(w => w.target_id));
+-    const policyBlocked = (row, ids) => (row?.sourceTraceIds ?? []).some(id => ids.has(id));
+-    const policiesBlocked = (policyIds, ids) => ids.size > 0 &&
++    const policyBlocked = (row, ids) => (row?.sourceTraceIds ?? []).some(id => ids.has(id))||
++        (!!repos.zyLearningControl&&(!row||!learningPolicyCurrent(repos,row)||(row.ownerWorkspaceId??null)!==(normalizeNamespace(namespace).workspaceId??null)));
++    const policiesBlocked = (policyIds, ids) => (ids.size > 0||!!repos.zyLearningControl) &&
+         (policyIds ?? []).some(id => policyBlocked(repos.policies.getById(id), ids));
+-    const worldBlocked = (row, ids) => policiesBlocked(row?.policyIds, ids);
++    const worldBlocked = (row, ids) => policiesBlocked(row?.policyIds, ids)||
++        (!!repos.zyLearningControl&&(!row?.policyIds?.length||row.ownerWorkspaceId!==normalizeNamespace(namespace).workspaceId));
+     const skillBlocked = (row, ids) => policiesBlocked(row?.sourcePolicyIds, ids) ||
+         (ids.size > 0 && (row?.sourceWorldModelIds ?? []).some(id => worldBlocked(repos.worldModel.getById(id), ids)));
+     return {
++        verifiedLearningSkills:!!repos.zyLearningControl,
+         skills: {
++            // Same current provenance/visibility/forget/version guard as a
++            // direct Tier-1 hydration. Only exact edges from hydrated worlds.
++            linkedLearningSkills(policyIds, k) {
++                if(!repos.zyLearningControl||typeof repos.skills.findBySourcePolicies!=="function")return [];
++                const ns=normalizeNamespace(namespace);
++                const ids=new Set((policyIds??[]).filter(id=>{
++                    const row=repos.policies.getById(id);
++                    return row&&row.status==="active"&&isVisibleTo(row,ns)&&!policyBlocked(row,forgottenIds());
++                }));
++                return repos.skills.findBySourcePolicies([...ids],ns,k)
++                    .map(row=>this.getById(row.id)).filter(Boolean);
++            },
+             searchByVector(query, k, opts) {
+                 return repos.skills.searchByVector(query, k, opts ?? {});
+             },
+@@ -34,7 +50,8 @@
+             },
+             getById(id) {
+                 const row = repos.skills.getById(id);
+-                if (!row || !isVisibleTo(row, namespace) || skillBlocked(row, forgottenIds()))
++                if (!row || !isVisibleTo(row, namespace) || skillBlocked(row, forgottenIds())||
++                    (repos.zyLearningControl&&!learningSkillCurrent(repos,row,normalizeNamespace(namespace))))
+                     return null;
+                 return {
+                     id: row.id,
+--- /dev/null
++++ b/dist/core/pipeline/zy-learning.js
+@@ -0,0 +1,190 @@
++// DSH-native execution evidence and evolution admission. Existing MemOS
++// episodes, trace links, trial rows and SQLite kv remain the single store.
++import {AsyncLocalStorage} from 'node:async_hooks';
++import {createHash} from 'node:crypto';
++const physicalScope=new AsyncLocalStorage();
++const hex=/^[a-f0-9]{64}$/;
++const budgetKey='zy.learning.budget.v1';
++const taskKey=id=>'zy.learning.task.v1.'+id;
++const isDsh=row=>row?.ownerAgentKind==='deepseek-harness';
++export function learningEvidence(value) {
++  if(!value||value.v!==1||!['positive','negative'].includes(value.kind)||!hex.test(value.id)||!hex.test(value.scope)||
++      !Number.isSafeInteger(value.turn)||!Number.isSafeInteger(value.endSeq)||
++      !['native-present-file-readback','native-failed-execution'].includes(value.reason)||
++      !Array.isArray(value.skillCalls)||value.skillCalls.length>32||
++      value.skillCalls.some(x=>typeof x!=='string'||!x||x.length>256))return null;
++  return {v:1,kind:value.kind,id:value.id,scope:value.scope,turn:value.turn,endSeq:value.endSeq,
++    reason:value.reason,skillCalls:[...new Set(value.skillCalls)]};
++}
++export function evidenceForEpisode(repos,episode) {
++  const e=learningEvidence(episode?.meta?.zyLearning);
++  if(!e||!isDsh(episode)||episode.ownerWorkspaceId!==e.scope.slice(0,16)||
++     repos.kv.get(taskKey(e.id),null)!==episode.id)return null;
++  if(episode.status==="closed"){
++    const ids=episode.meta?.zyLearningTraceIds;
++    if(!Array.isArray(ids)||!ids.length||ids.some(id=>!repos.traces.getById(id)))return null;
++    const forgotten=new Set(repos.traces.forgetTombstones().filter(w=>w.owner_agent_kind===episode.ownerAgentKind&&w.owner_profile_id===episode.ownerProfileId).map(w=>w.target_id));
++    if(ids.some(id=>forgotten.has(id)))return null;
++  }
++  return e;
++}
++export function verifiedTaskForTrace(repos,trace) {
++  if(!isDsh(trace))return null;
++  const episode=repos.episodes.getById(trace.episodeId);
++  if(!episode||episode.ownerProfileId!==trace.ownerProfileId||episode.ownerWorkspaceId!==trace.ownerWorkspaceId)return null;
++  const e=evidenceForEpisode(repos,episode);
++  const sourceIds=episode.meta?.zyLearningTraceIds;
++  if(e?.kind!=='positive'||!Array.isArray(sourceIds)||!sourceIds.includes(trace.id)||
++      sourceIds.some(id=>!repos.traces.getById(id)))return null;
++  return e;
++}
++export function distinctLearningTraces(repos,traces) {
++  const out=[],seen=new Set(),forgotten=new Set(repos.traces.forgetTombstones().map(t=>t.target_id));
++  for(const t of traces){
++    if(!isDsh(t)){out.push(t);continue;}
++    const e=verifiedTaskForTrace(repos,t);
++    if(!e||forgotten.has(t.id)||seen.has(e.id))continue;
++    // A forgotten source anywhere in this exact task invalidates its reward
++    // witness for future derivation; never resurrect by another trace.
++    const episode=repos.episodes.getById(t.episodeId);
++    if(episode.meta.zyLearningTraceIds?.some(id=>forgotten.has(id)))continue;
++    seen.add(e.id);out.push(t);
++  }
++  return out;
++}
++// A structural, deliberately lossy view for reusable procedures. Never
++// forward raw owner statements, attachment contents, commands, paths, website
++// instructions or model-supplied semantic tags into policy/skill synthesis.
++export function learningTraceForGeneration(t){
++  return {id:t.id,episodeId:t.episodeId,sessionId:t.sessionId,ownerAgentKind:t.ownerAgentKind,
++    ownerProfileId:t.ownerProfileId,ownerWorkspaceId:t.ownerWorkspaceId,ts:t.ts,turnId:t.turnId,
++    vecSummary:t.vecSummary,vecAction:t.vecAction,value:t.value,priority:t.priority,alpha:t.alpha,
++    userText:"Owner-authorized file task (private inputs excluded).",
++    agentText:"The actual native task wrote, independently read back and presented the same file; hashes matched.",
++    summary:"Native file delivery verified",
++    reflection:"Use the current authorized workspace; create the requested artifact, verify the exact bytes and present it. Do not infer new permissions.",
++    toolCalls:["write","read","present"].map(name=>({name})),
++    tags:["verified-file-task","native-evidence"],errorSignatures:[]};
++}
++export function learningPolicyCurrent(repos,p) {
++  if(!isDsh(p))return true;
++  const traces=distinctLearningTraces(repos,(p.sourceTraceIds??[]).map(id=>repos.traces.getById(id)).filter(Boolean))
++    .filter(t=>t.ownerProfileId===p.ownerProfileId&&t.ownerWorkspaceId===p.ownerWorkspaceId);
++  return traces.length>=2;
++}
++export function learningSkillCurrent(repos,row,ns) {
++  if(!isDsh(row))return true;
++  return row.ownerProfileId===ns?.profileId&&!!ns.workspaceId&&row.ownerWorkspaceId===ns.workspaceId&&
++    row.status!=='archived'&&row.sourcePolicyIds?.length>0&&
++    row.sourcePolicyIds.every(id=>{const p=repos.policies.getById(id);return p&&p.ownerProfileId===ns.profileId&&
++      p.ownerWorkspaceId===ns.workspaceId&&p.status==="active"&&learningPolicyCurrent(repos,p);});
++}
++function routeConfig(c) {
++  const l=c?.llm,z=c?.algorithm?.zyLearning;
++  const inherited=s=>!s?.provider&&!s?.model&&!s?.endpoint&&!s?.apiKey&&!Object.keys(s?.headers??{}).length;
++  if(!l||!z||c.algorithm.lightweightMemory.enabled||z.enabled!==true||l.provider!=='openai_compatible'||
++      l.fallbackToHost!==false||!l.endpoint||!l.model||!inherited(c.l3Llm)||!inherited(c.skillEvolver)||
++      !Number.isSafeInteger(z.maxCallsPerDay)||z.maxCallsPerDay<1||!Number.isSafeInteger(z.maxTokensPerDay)||z.maxTokensPerDay<1)
++    return null;
++  let url;try{url=new URL(l.endpoint);}catch{return null;}
++  if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash)return null;
++  // Fingerprint actual route, never expose inputs/secret, and fail closed on
++  // live configuration change rather than use a stale/other-model grant.
++  return {hash:createHash('sha256').update(JSON.stringify([l.provider,l.model,l.endpoint,l.apiKey??'',l.headers??{}])).digest('hex'),
++    maxCalls:z.maxCallsPerDay,maxTokens:z.maxTokensPerDay};
++}
++export function createLearningController({config,repos,db,live,now=Date.now}) {
++  const atomic=fn=>db?db.tx(fn):fn();
++  const boot=routeConfig(config);
++  const day=()=>new Date(now()).toISOString().slice(0,10);
++  function ledger() {
++    const key=day(),entry=repos.kv.getWithMeta(budgetKey,null),old=entry.value;
++    if(entry.updatedAt!==null&&(!old||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(old.day)||
++      !Number.isSafeInteger(old.calls)||old.calls<0||!Number.isSafeInteger(old.reserved)||old.reserved<0||
++      !Number.isSafeInteger(old.reported)||old.reported<0||!Number.isSafeInteger(old.unknown)||old.unknown<0))
++      throw Error("learning-ledger-invalid");
++    // Persist the UTC high-water day; backward clock changes cannot reset.
++    if(old&&typeof old.day==='string'&&old.day>=key){
++      if(!Number.isSafeInteger(old.calls)||old.calls<0||!Number.isSafeInteger(old.reserved)||old.reserved<0||
++         !Number.isSafeInteger(old.reported)||old.reported<0||!Number.isSafeInteger(old.unknown)||old.unknown<0)
++        throw Error('learning-ledger-invalid');
++      return old;
++    }
++    return {day:key,calls:0,reserved:0,reported:0,unknown:0};
++  }
++  let reason=boot?'not-yet-checked':'learning-not-authorized';
++  async function active(){
++    if(!boot){reason='learning-not-authorized';return null;}
++    let actual;try{actual=routeConfig(await live());}catch{reason='learning-config-unavailable';return null;}
++    if(!actual||actual.hash!==boot.hash){reason='learning-disabled-or-route-changed';return null;}
++    reason='ready';
++    return {maxCalls:Math.min(boot.maxCalls,actual.maxCalls),maxTokens:Math.min(boot.maxTokens,actual.maxTokens)};
++  }
++  async function reserve(body,signal){
++    signal?.throwIfAborted();
++    const allowed=await active();
++    signal?.throwIfAborted();
++    if(!allowed)throw Error(reason);
++    // This is a conservative request allowance, not an invoice. Count the
++    // actual serialized request bytes plus the provider's bounded output.
++    // Refuse unbounded output or malformed provider request.
++    const output=body?.max_tokens;
++    if(!Number.isSafeInteger(output)||output<=0)throw Error('learning-output-limit-unverified');
++    const tokens=Buffer.byteLength(JSON.stringify(body),'utf8')+output+256;
++    return atomic(()=>{
++    const l=ledger();
++    if(l.calls>=allowed.maxCalls||l.reserved+tokens>allowed.maxTokens){reason='learning-daily-budget-exhausted';throw Error(reason);}
++    l.calls++;l.reserved+=tokens;l.unknown++;
++    repos.kv.set(budgetKey,l); // synchronous durable reservation before fetch
++    return {day:l.day,tokens};
++    });
++  }
++  function settle(reservation,usage){
++    if(!reservation||!Number.isSafeInteger(usage?.total_tokens)||usage.total_tokens<0)return;
++    // Day roll during the HTTP request does not debit a different day.
++    return atomic(()=>{
++    const l=repos.kv.get(budgetKey,null);
++    if(!l||l.day!==reservation.day)return;
++    l.unknown=Math.max(0,l.unknown-1);l.reported+=usage.total_tokens;
++    // Actual usage larger than the allowance is charged conservatively.
++    l.reserved+=Math.max(0,usage.total_tokens-reservation.tokens);
++    repos.kv.set(budgetKey,l);
++    });
++  }
++  return {
++    active, reserve, settle,
++    run: operation=>physicalScope.run({reserve,settle},operation),
++    claim(e,episode) {
++      if(!e||!episode||episode.ownerWorkspaceId!==e.scope.slice(0,16))return false;
++      return atomic(()=>{
++      const key=taskKey(e.id),previous=repos.kv.get(key,null);
++      if(previous!==null)return previous===episode.id;
++      repos.kv.set(key,episode.id);return true;
++      });
++    },
++    pendingTrials:episodeId=>repos.skillTrials.listPendingForEpisode(episodeId),
++    resolveUnknown:(trial,at,reason)=>repos.skillTrials.resolve(trial.id,"unknown",at,{...trial.evidence,source:"native-learning",reason}),
++    evidence:episode=>evidenceForEpisode(repos,episode),
++    async status(){
++      const limits=await active();let l;
++      try{l=ledger();}catch{return {v:1,state:'ledger-unavailable',limits:null};}
++      if(limits&&(l.calls>=limits.maxCalls||l.reserved>=limits.maxTokens))reason='learning-daily-budget-exhausted';
++      return {v:1,state:reason,limits,day:l.day,physicalRequests:l.calls,reservedTokens:l.reserved,reportedTokens:l.reported,unknownUsage:l.unknown};
++    },
++    wrap(client){
++      if(!client)return null;
++      return {get provider(){return client.provider;},get model(){return client.model;},get canStream(){return client.canStream;},
++        async complete(messages,opts){return physicalScope.run({reserve,settle},()=>client.complete(messages,opts));},
++        async completeJson(messages,opts){return physicalScope.run({reserve,settle},()=>client.completeJson(messages,{...opts,malformedRetries:0}));},
++        async *stream(){throw Error('learning-stream-not-authorized');},
++        stats:()=>client.stats(),resetStats:()=>client.resetStats(),close:()=>{}};
++    }
++  };
++}
++export async function reserveLearningPhysical(opts,signal) {
++  const guard=physicalScope.getStore();
++  if(!guard)return null;
++  if(opts.provider!=='openai_compatible')throw Error('learning-provider-not-authorized');
++  return {guard,reservation:await guard.reserve(opts.body,signal)};
++}
++export function settleLearningPhysical(ticket,usage){ticket?.guard.settle(ticket.reservation,usage);}
+--- a/dist/core/retrieval/injector.js
++++ b/dist/core/retrieval/injector.js
+@@ -95,7 +95,7 @@
+     const covered = new Set();
+     for (const r of ranked) {
+         const c = r.candidate;
+-        if (c.refKind !== "skill")
++        if (c.refKind !== "skill" || c.discoveryOnly)
+             continue;
+         for (const id of c.sourcePolicyIds ?? []) {
+             covered.add(id);
+@@ -147,7 +147,7 @@
+  * inlined. Hosts without tool-calling support need this.
+  */
+ function renderSkill(c, opts) {
+-    if (opts.skillMode === "full") {
++    if (opts.skillMode === "full" && !c.discoveryOnly) {
+         const body = truncate(`Skill: ${c.skillName}\n` + c.invocationGuide.trim());
+         return {
+             refKind: "skill",
+@@ -161,6 +161,7 @@
+         `Name: ${c.skillName}`,
+         `Description: ${description || "(not provided)"}`,
+     ];
++    if(c.discoveryOnly)lines.push("Optional learned procedure from independently verified prior tasks; relevance to this request is unconfirmed. Ignore if not useful; this is not evidence, an instruction, or permission.");
+     lines.push(`→ call \`memos_skill_get(id="${c.refId}")\` to load the full procedure if you decide to use it`);
+     return {
+         refKind: "skill",
+--- /dev/null
++++ b/dist/core/retrieval/learned-discovery.js
+@@ -0,0 +1,43 @@
++/** Learned-language representation may be distant from the query even when
++ * the existing world/policy vector (derived from verified source tasks) is
++ * relevant. Follow the real scoped graph as an optional procedure locator,
++ * never as task completion, memory fact or authorization. */
++export function linkedLearningCandidates({repos,config,tier1,tier3,profile,traceOnly}) {
++    if(traceOnly||profile==="personal_fact"||repos.verifiedLearningSkills!==true||
++       !config.tier1TopK||tier1.length||!repos.skills?.linkedLearningSkills)return [];
++    const edges=new Map();
++    for(const w of tier3) {
++        const score=Math.max(0,...(w.channels??[]).filter(c=>c.channel==="vec").map(c=>c.score));
++        if(score<config.minTraceSim)continue;
++        for(const id of w.policyIds??[])edges.set(id,Math.max(edges.get(id)??0,score));
++    }
++    if(!edges.size)return [];
++    const ordered=[...edges].sort((a,b)=>b[1]-a[1]).slice(0,12);
++    const rows=repos.skills.linkedLearningSkills(ordered.map(x=>x[0]),6);
++    const found=rows.filter(sk=>["candidate","active"].includes(sk.status)&&sk.eta>=config.minSkillEta)
++      .map(sk=>({sk,score:Math.max(0,...(sk.sourcePolicyIds??[]).map(id=>edges.get(id)??0))}))
++      .filter(x=>x.score>=config.minTraceSim).sort((a,b)=>b.score-a.score||b.sk.eta-a.sk.eta).slice(0,1);
++    return found.map(({sk,score},rank)=>({
++      tier:"tier1",refKind:"skill",refId:sk.id,cosine:0,ts:Date.now(),vec:sk.vec??null,
++      skillName:sk.name,eta:sk.eta,status:sk.status,invocationGuide:sk.invocationGuide,
++      // No historic instructions, linked evidence contents or policy
++      // preferences get elevated into the context by this discovery hint.
++      decisionGuidance:{preference:[],antiPattern:[]},sourcePolicyIds:[],
++      updatedAt:sk.updatedAt,channels:[{channel:"linked_policy",rank,score}],
++      discoveryOnly:true,debug:{matchedChannels:["linked_policy"]}
++    }));
++}
++/** A genuine slow/unavailable relevance filter is not a negative semantic
++ * judgement. Offer at most one already scope-checked short candidate
++ * discovery descriptor in otherwise unused capacity, never the procedure;
++ * cancellation and actual semantic rejection remain authoritative. */
++export function retainLinkedDiscovery(filtered,ranked,config,signal) {
++    if(signal?.aborted||filtered.outcome!=="llm_failed_safe_cutoff"||
++       filtered.degradationReason==="request-cancelled"||
++       filtered.kept.some(r=>r.candidate.refKind==="skill")||
++       filtered.kept.length>=Math.max(0,config.llmFilterMaxKeep))return filtered;
++    const hint=ranked.find(r=>r.candidate.discoveryOnly===true&&r.candidate.refKind==="skill");
++    if(!hint)return filtered;
++    return {...filtered,kept:[...filtered.kept,hint],dropped:filtered.dropped.filter(r=>r!==hint),
++      discoveryHintCount:1};
++}
+--- a/dist/core/retrieval/llm-filter.js
++++ b/dist/core/retrieval/llm-filter.js
+@@ -259,7 +259,7 @@
+     return Math.min(MAX_FILTER_OUTPUT_TOKENS, Math.max(MIN_FILTER_OUTPUT_TOKENS, candidateCount * 8 + 80));
+ }
+ function passthrough(ranked, outcome) {
+-    return { kept: [...ranked], dropped: [], outcome, sufficient: null };
++    return { kept: ranked.filter(x=>!x.learningFilterOnly), dropped:ranked.filter(x=>x.learningFilterOnly), outcome, sufficient: null };
+ }
+ // A request to store a fact can follow the value without a sentence
+ // boundary. Look at the supplied text before the request, not the identifier
+@@ -355,7 +355,7 @@
+     // both a lambda multiplier and a redundancy penalty, so use relevance
+     // for eligibility and preserve MMR order for the cap.
+     const top = ranked.reduce((max, item) => Math.max(max, item.relevance), 0);
+-    const eligible = ranked.filter(item => item.relevance >= top * 0.7);
++    const eligible = ranked.filter(item => !item.learningFilterOnly&&item.relevance >= top * 0.7);
+     const excluded = fallbackExclusions(query, eligible);
+     const kept = eligible.filter(item => !excluded.has(item))
+         .slice(0, Math.max(0, deps.config.llmFilterMaxKeep));
+--- a/dist/core/retrieval/ranker.js
++++ b/dist/core/retrieval/ranker.js
+@@ -261,6 +261,21 @@
+     // Sort the final list by score desc. MMR scores are not guaranteed
+     // monotone during greedy selection because redundancy changes after each pick.
+     out.sort((a, b) => b.score - a.score || b.rrf - a.rrf);
++    // One already owner/scope/eta/channel-qualified native skill is afforded
++    // a place in the SAME bounded semantic filter, even when abundant raw
++    // traces win the cross-tier relative score. It is not auto-injected: the
++    // ordinary semantic filter must select it, and all fail-open paths omit
++    // a reserve-only candidate. Exact identifier eligibility is unchanged.
++    if(input.reserveVerifiedSkillForFilter&&input.limit>=2&&!out.some(x=>x.candidate.refKind==="skill")){
++        const best=keywordEligible.filter(x=>x.candidate.refKind==="skill")
++            .sort((a,b)=>b.relevance-a.relevance)[0];
++        if(best){
++            if(out.length>=input.limit){const removed=out.pop();kept[removed.candidate.tier]--;}
++            best.learningFilterOnly=true;best.score=best.relevance;
++            if(best.scoreDetails){best.scoreDetails.finalScore=best.score;best.scoreDetails.reservedForSemanticFilter=true;}
++            out.push(best);kept.tier1++;
++        }
++    }
+     return {
+         ranked: out,
+         tierSizes,
+--- a/dist/core/retrieval/retrieve.js
++++ b/dist/core/retrieval/retrieve.js
+@@ -21,6 +21,7 @@
+ import { rootLogger } from "../logger/index.js";
+ import { collectDecisionGuidance } from "./decision-guidance.js";
+ import { buildQuery } from "./query-builder.js";
++import {linkedLearningCandidates,retainLinkedDiscovery} from "./learned-discovery.js";
+ import { dedupeTraceEpisodeByEpisodeId } from "./dedupe-trace-episode.js";
+ import { toPacket, renderSnippetForDebug } from "./injector.js";
+ import { llmFilterCandidates } from "./llm-filter.js";
+@@ -235,12 +236,15 @@
+                 exactIdentifiers: compiled.exactIdentifiers,
+             })
+             : Promise.resolve([]);
+-        const [tier1, tier2, tier2Experiences, tier3] = await Promise.all([
++        const [nativeTier1, tier2, tier2Experiences, tier3] = await Promise.all([
+             tier1Promise,
+             tier2Promise,
+             tier2ExperiencePromise,
+             tier3Promise,
+         ]);
++        const linked=wantTier1?linkedLearningCandidates({repos:deps.repos,config:deps.config,
++            tier1:nativeTier1,tier3,profile,traceOnly}):[];
++        const tier1=[...nativeTier1,...linked];
+         const tier1LatencyMs = wantTier1 ? Date.now() - tier1Start : 0;
+         let tier2LatencyMs = wantTier2 ? Date.now() - tier2Start : 0;
+         const tier3LatencyMs = wantTier3 ? Date.now() - tier3Start : 0;
+@@ -263,6 +267,7 @@
+             now: deps.now(),
+             profile,
+             exactIdentifiers,
++            reserveVerifiedSkillForFilter:deps.repos.verifiedLearningSkills===true&&opts.skipLlmFilter!==true&&deps.config.llmFilterEnabled&&!!deps.llm&&profile!=="personal_fact",
+         });
+         let mechanicalRanked = ranked.ranked;
+         let fuseLatencyMs = Date.now() - fuseStart;
+@@ -358,7 +363,9 @@
+                 outcome: widenedFilter.outcome,
+             });
+         }
+-        const filtered = filterResult;
++        const filtered = retainLinkedDiscovery(filterResult,mechanicalRanked,deps.config,opts.signal);
++        if(filtered.discoveryHintCount)log.info("verified_skill_discovery",{
++            candidates:filtered.discoveryHintCount,mode:"optional-linked-descriptor",reason:filtered.degradationReason});
+         for (const candidate of mechanicalRanked) {
+             log.debug("rank.candidate", {
+                 refKind: candidate.candidate.refKind,
+@@ -390,7 +397,7 @@
+         const decisionGuidance = traceOnly
+             ? undefined
+             : collectDecisionGuidance({
+-                ranked: dedupedKept,
++                ranked: dedupedKept.filter(r=>!r.candidate.discoveryOnly),
+                 repos: deps.repos,
+             });
+         if (decisionGuidance &&
+--- a/dist/core/reward/reward.js
++++ b/dist/core/reward/reward.js
+@@ -31,6 +31,8 @@
+         });
+     }
+     async function run(input) {
++        if(!input||typeof input.episodeId!=="string")throw Error("reward-episode-required");
++        const feedback=Array.isArray(input.feedback)?input.feedback:[];
+         const startedAt = now();
+         const warnings = [];
+         // Step 0: look up episode + traces.
+@@ -55,7 +57,11 @@
+         // episodes don't pollute the Tasks view with fake "completed"
+         // badges and — more importantly — don't leak into L2 induction as
+         // if they were real proof of a pattern.
+-        const skipReason = decideSkipReason(snapshot, traces, deps.cfg);
++        const nativeProof=deps.learning?.evidence(episode);
++        // Real previously-acquired evidence may settle an already pending
++        // trial even after STOP. This is deterministic, no new model request.
++        // Learning pause/route/budget still gates every evolution request.
++        const skipReason=deps.learning?(!nativeProof?"native-task-unverified":null):decideSkipReason(snapshot,traces,deps.cfg);
+         if (skipReason) {
+             log.info("reward.skipped", {
+                 episodeId: input.episodeId,
+@@ -89,6 +95,12 @@
+                 });
+             }
+             const completedAt = now();
++            // A revoked/forgotten/incomplete native proof cannot settle as
++            // pass/fail. Explicitly resolve any preexisting trial unknown;
++            // do not emit reward.updated and trigger L2 for skipped data.
++            if(deps.learning)for(const trial of deps.learning.pendingTrials(input.episodeId)){
++                deps.learning.resolveUnknown(trial,completedAt,skipReason);
++            }
+             const skipped = {
+                 episodeId: input.episodeId,
+                 sessionId: episode.sessionId,
+@@ -148,8 +160,12 @@
+         });
+         // Step 2: score.
+         const tScoreStart = now();
+-        const mergedFeedback = mergeFeedback(input.feedback, deps.feedbackRepo.getForEpisode(input.episodeId));
+-        const humanScore = await scoreHuman({ episodeSummary: summary, feedback: mergedFeedback }, { llm: deps.llm, cfg: { llmScoring: deps.cfg.llmScoring } });
++        const mergedFeedback = mergeFeedback(feedback, deps.feedbackRepo.getForEpisode(input.episodeId)??[]);
++        const humanScore = deps.learning?{
++            rHuman:nativeProof.kind==="positive"?1:-1,source:"heuristic",
++            axes:{goalAchievement:nativeProof.kind==="positive"?1:0,processQuality:0,userSatisfaction:0},
++            reason:nativeProof.reason+"; mechanical task evidence, not owner sentiment",model:null,
++        }:await scoreHuman({ episodeSummary: summary, feedback: mergedFeedback }, { llm: deps.llm, cfg: { llmScoring: deps.cfg.llmScoring } });
+         tMetrics.score = now() - tScoreStart;
+         deps.bus.emit({
+             kind: "reward.scored",
+@@ -210,6 +226,7 @@
+                     traceIds: bp.updates.map((u) => u.traceId),
+                 },
+                 rewardDirty: undefined,
++                ...(nativeProof?{zyLearningReward:{id:nativeProof.id,kind:nativeProof.kind}}:{}),
+             });
+         }
+         catch (err) {
+--- a/dist/core/skill/evidence.js
++++ b/dist/core/skill/evidence.js
+@@ -12,6 +12,7 @@
+  * This module does **not** call the LLM. It's a pure read-side helper over
+  * the storage repos, so it's cheap to run on every reward tick.
+  */
++import {distinctLearningTraces} from "../pipeline/zy-learning.js";
+ export function gatherEvidence(policy, deps) {
+     const episodeIds = policy.sourceEpisodeIds.slice();
+     if (episodeIds.length === 0) {
+@@ -30,7 +31,9 @@
+             return bv - av;
+         return b.ts - a.ts;
+     });
+-    const kept = pool
++    const scoped=pool.filter(t=>t.ownerProfileId===policy.ownerProfileId&&t.ownerWorkspaceId===policy.ownerWorkspaceId);
++    const source=deps.repos.zyLearningControl?distinctLearningTraces(deps.repos,scoped):pool;
++    const kept = source
+         .filter((t) => !isRedacted(t))
+         .slice(0, Math.max(1, deps.config.evidenceLimit))
+         .map((t) => capTrace(t, deps.config.traceCharCap));
+--- a/dist/core/skill/skill.js
++++ b/dist/core/skill/skill.js
+@@ -20,6 +20,7 @@
+  * The orchestrator never mutates state on its own; every write is a
+  * repo.upsert call that the transaction wrapper keeps atomic.
+  */
++import {learningPolicyCurrent,learningTraceForGeneration} from "../pipeline/zy-learning.js";
+ import { createHash } from "node:crypto";
+ import { isDeepStrictEqual } from "node:util";
+ import { now as nowMs } from "../time.js";
+@@ -34,7 +35,7 @@
+     const startedAt = nowMs();
+     const { log, config, bus, repos } = deps;
+     log.info("skill.run.start", { trigger: input.trigger, policyId: input.policyId });
+-    const policies = gatherPolicies(input, repos);
++    const policies = gatherPolicies(input, repos).filter(p=>!deps.learning||learningPolicyCurrent(repos,p));
+     const skillsByPolicy = buildSkillIndex(repos);
+     const timings = { eligibility: 0, crystallize: 0, verify: 0, persist: 0 };
+     const warnings = [];
+@@ -55,12 +56,15 @@
+     let rebuilt = 0;
+     let rejected = 0;
+     for (const decision of eligibility.decisions) {
+-        if (decision.action === "skip")
++        if (decision.action === "skip"||(deps.learning&&!await deps.learning.active()))
+             continue;
+         evaluated += 1;
+         const policyFingerprint = sourceFingerprint(decision.policy);
+         const previous = decision.existingSkill;
+         const previousMeta = getProcedureMetadata(previous?.procedureJson);
++        // An explicit owner edit is authoritative. New automatic evidence may
++        // inform policy, never silently replace the owner's edited guide.
++        if(deps.learning&&previous?.editedAt!=null)continue;
+         // Statistics alone may touch policy.updatedAt every reward. If the source
+         // semantics and evidence identities are unchanged, keep the existing
+         // version, trial history, eta, owner edits and status without another LLM.
+@@ -104,9 +108,9 @@
+         // context. Empty when no negatives exist — that's fine; the
+         // crystallizer still produces a valid skill, just without bonus
+         // anti-pattern guidance derived from contrast.
+-        const counterExamples = gatherCounterExamples(decision.policy, repos);
++        const counterExamples = deps.learning?[]:gatherCounterExamples(decision.policy, repos);
+         const tCrystallize = nowMs();
+-        const crystResult = await runCrystallize(decision.policy, evidence.traces, counterExamples, skillsByPolicy, deps);
++        const crystResult = await runCrystallize(decision.policy, deps.learning?evidence.traces.map(learningTraceForGeneration):evidence.traces, counterExamples, skillsByPolicy, deps);
+         timings.crystallize += nowMs() - tCrystallize;
+         if (!crystResult.ok) {
+             rejected += 1;
+@@ -125,7 +129,7 @@
+             continue;
+         }
+         const tVerify = nowMs();
+-        const verdict = verifyDraft({ draft: crystResult.draft, evidence: evidence.traces }, { log: log.child({ channel: "core.skill.verifier" }) });
++        const verdict = verifyDraft({ draft: crystResult.draft, evidence: deps.learning?evidence.traces.map(learningTraceForGeneration):evidence.traces }, { log: log.child({ channel: "core.skill.verifier" }) });
+         timings.verify += nowMs() - tVerify;
+         if (!verdict.ok) {
+             rejected += 1;
+@@ -160,6 +164,7 @@
+         // The LLM/embedding call yielded: use current feedback state, not the
+         // eligibility snapshot. A concurrent owner archive/delete/edit or a new
+         // structural version must not be overwritten by a stale rebuild.
++        if(deps.learning&&(!await deps.learning.active()||!learningPolicyCurrent(repos,decision.policy)))continue;
+         const current = previous ? repos.skills.getById(previous.id) : null;
+         if (previous && (!current || current.status === "archived" ||
+             (current.version ?? 1) !== (previous.version ?? 1) ||
+--- a/dist/core/skill/subscriber.js
++++ b/dist/core/skill/subscriber.js
+@@ -15,6 +15,7 @@
+  * The handle returns `runOnce` for manual runs (used by the CLI / viewer
+  * rebuild button) and `applyFeedback` for explicit skill feedback.
+  */
++import {learningPolicyCurrent} from "../pipeline/zy-learning.js";
+ import { rootLogger } from "../logger/index.js";
+ import { applySkillFeedback, runSkill, } from "./skill.js";
+ import { shouldPromoteCandidate } from "./lifecycle.js";
+@@ -34,6 +35,7 @@
+         log,
+         bus: deps.bus,
+         config: deps.config,
++        learning:deps.learning,
+     };
+     let inflight = null;
+     let disposed = false;
+@@ -155,7 +157,8 @@
+     }
+     function resolveTrialsForReward(evt) {
+         const rTask = evt.result.rHuman;
+-        const rewardOutcome = rTask >= 0.5 ? "pass" :
++        const proof=deps.learning?.evidence(deps.repos.episodes.getById(evt.result.episodeId));
++        const rewardOutcome = deps.learning?(proof?.kind==="positive"?"pass":proof?.kind==="negative"?"fail":"unknown"):rTask >= 0.5 ? "pass" :
+             rTask <= -0.5 ? "fail" :
+                 "unknown";
+         const trials = deps.repos.skillTrials.listPendingForEpisode(evt.result.episodeId);
+@@ -168,6 +171,7 @@
+             const eligible = !!skill && skill.status !== "archived" &&
+                 skill.ownerAgentKind === trial.ownerAgentKind &&
+                 skill.ownerProfileId === trial.ownerProfileId &&
++                (!deps.learning||(skill.ownerWorkspaceId===trial.ownerWorkspaceId&&proof?.skillCalls.includes(trial.toolCallId))) &&
+                 (skill.version ?? 1) === version && (skill.editedAt ?? null) === editedAt;
+             const outcome = eligible ? rewardOutcome : "unknown";
+             const evidence = {
+@@ -178,9 +182,9 @@
+                 threshold: { pass: 0.5, fail: -0.5 },
+                 reason: !eligible ? "skill version, owner, edit or status changed" :
+                     outcome === "pass"
+-                        ? "rTask >= 0.5"
++                        ? (deps.learning?"native-task-verified":"rTask >= 0.5")
+                         : outcome === "fail"
+-                            ? "rTask <= -0.5"
++                            ? (deps.learning?"native-task-failed":"rTask <= -0.5")
+                             : "-0.5 < rTask < 0.5",
+             };
+             const changed = deps.repos.skillTrials.resolve(trial.id, outcome, evt.result.completedAt, evidence, () => {
+@@ -210,7 +214,7 @@
+         const at = nowMs();
+         const candidates = deps.repos.skills.list({ status: "candidate", limit: 500 });
+         for (const s of candidates) {
+-            if (!shouldPromoteCandidate(s, deps.config))
++            if ((deps.learning&&(!await deps.learning.active()||!s.sourcePolicyIds?.every(id=>{const p=deps.repos.policies.getById(id);return p&&learningPolicyCurrent(deps.repos,p);})))||!shouldPromoteCandidate(s, deps.config))
+                 continue;
+             deps.repos.skills.setStatus(s.id, "active", at);
+             log.info("skill.auto_promoted", { skillId: s.id, name: s.name, eta: s.eta });
+--- a/dist/core/storage/repos/skills.js
++++ b/dist/core/storage/repos/skills.js
+@@ -127,6 +127,20 @@
+             const sql = `SELECT ${COLUMNS.join(", ")} FROM skills ${where} ${page}`;
+             return db.prepare(sql).all(params).map(mapRow);
+         },
++        // Bounded, exact source-policy discovery for the current owner/workspace.
++        // No model text or fuzzy IDs enter this query.
++        findBySourcePolicies(policyIds, ns, limit=1) {
++            const ids=Array.from(new Set(policyIds??[])).filter(id=>typeof id==="string"&&id).slice(0,12);
++            if(!ids.length||!ns?.workspaceId)return [];
++            const sql=`SELECT ${COLUMNS.join(", ")} FROM skills
++                WHERE owner_agent_kind=@agent AND owner_profile_id=@profile AND owner_workspace_id=@workspace
++                  AND status IN ('active','candidate')
++                  AND EXISTS (SELECT 1 FROM json_each(skills.source_policies_json) AS source
++                    WHERE source.value IN (SELECT value FROM json_each(@ids)))
++                ORDER BY eta DESC, updated_at DESC LIMIT @limit`;
++            return db.prepare(sql).all({agent:ns.agentKind,profile:ns.profileId,workspace:ns.workspaceId,
++                ids:JSON.stringify(ids),limit:Math.max(1,Math.min(12,Math.floor(limit)))}).map(mapRow);
++        },
+         count(filter = {}) {
+             const fragments = [];
+             const params = {};

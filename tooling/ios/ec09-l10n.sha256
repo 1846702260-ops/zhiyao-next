@@ -1,0 +1,5 @@
+05e4470a7a04a4b60b45081e3a4176f399581ad2bda6ed829f5c2843cf116a09  app/lib/l10n/app_en.arb
+737ee88282b670c70f1b930d91de619cc6ba5f9d6fed948bb06aadc3e0403637  app/lib/l10n/app_zh.arb
+681d5d8e4c21ab4fe9a05f3480c2d4db4431a26f13932598091673469a389d27  app/lib/l10n/gen/app_localizations.dart
+caac57c206ff1f02f3636bed9f5bf030a89c27d5c337a45a47dd186a70330282  app/lib/l10n/gen/app_localizations_en.dart
+b516c5c13cbce47f3453b6da3aa71c370cb5e443c14cb4920df0656e71fa3283  app/lib/l10n/gen/app_localizations_zh.dart

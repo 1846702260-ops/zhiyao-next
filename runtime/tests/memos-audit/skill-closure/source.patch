@@ -1,0 +1,982 @@
+--- a/adapters/deepseek-harness/bridge.ts
++++ b/adapters/deepseek-harness/bridge.ts
+@@ -11,6 +11,7 @@
+   EpisodeId,
+   RuntimeNamespace,
+   SessionId,
++  SkillId,
+   ToolCallDTO,
+ } from "../../agent-contract/dto.js";
+ import type { MemoryCore } from "../../agent-contract/memory-core.js";
+@@ -135,6 +136,7 @@
+   assistantText: string[];
+   assistantThinking: string[];
+   toolCalls: MutableToolCall[];
++  skillSelections: Map<string, { id: SkillId; version: number; editedAt?: number }>;
+   promptResolved: boolean;
+   recallAttempted: boolean;
+   captureQueued: boolean;
+@@ -390,9 +392,19 @@
+     }
+   }
+ 
+-  currentEpisode(session: DshSessionLike): EpisodeId | undefined {
++  noteSkillSelection(
++    session: DshSessionLike,
++    callId: string,
++    selection: { id: SkillId; version: number; editedAt?: number },
++  ): void {
+     const turn = this.activeTurnBySession.get(session);
+-    return turn === undefined ? undefined : this.getTurn(session, turn)?.episodeId;
++    const state = turn === undefined ? undefined : this.getTurn(session, turn);
++    if (!this.captureEnabled || !state || state.captureQueued || !callId) return;
++    const tool = state.toolCalls.find((t) => t.callId === callId && t.name === "memos_skill_get");
++    if (!tool || state.skillSelections.has(callId)) return;
++    // This callback comes only from the real registered tool's successful getSkill;
++    // do not parse a model-generated identifier/result or a surface replacement.
++    state.skillSelections.set(callId, selection);
+   }
+ 
+   namespaceFor(session: DshSessionLike): RuntimeNamespace {
+@@ -492,6 +504,7 @@
+       assistantText: [],
+       assistantThinking: [],
+       toolCalls: [],
++      skillSelections: new Map(),
+       promptResolved: false,
+       recallAttempted: false,
+       captureQueued: false,
+@@ -580,11 +593,33 @@
+         episodeId = await this.core.openEpisode({
+           sessionId: memorySessionId,
+           userMessage: state.userText,
++          ts: state.startedAt,
+         });
+         state.episodeId = episodeId;
+       }
+ 
+       this.recordCompletedToolOutcomes(state, memorySessionId, episodeId);
++      // Record once against the episode selected by the native prepareTurn,
++      // before onTurnEnd may close it and asynchronously resolve reward.
++      for (const [callId, selection] of state.skillSelections) {
++        const tool = state.toolCalls.find((t) => t.callId === callId);
++        if (tool?.endedAt === undefined || tool.errorCode !== undefined) continue;
++        try {
++          await this.withLlmRoute(state, () => this.core.getSkill(selection.id, {
++            recordUse: false,
++            recordTrial: true,
++            sessionId: memorySessionId,
++            episodeId,
++            turnId: state.startedAt,
++            toolCallId: callId,
++            namespace: state.namespace,
++            skillVersion: selection.version,
++            skillEditedAt: selection.editedAt ?? null,
++          }));
++        } catch (error) {
++          this.warn("MemOS skill trial capture failed", error);
++        }
++      }
+ 
+       const result = await this.withLlmRoute(
+         state,
+--- a/adapters/deepseek-harness/index.ts
++++ b/adapters/deepseek-harness/index.ts
+@@ -437,7 +437,7 @@
+         profileId: config.profileId,
+         maxBodyChars: config.toolResultMaxChars,
+         searchTimeoutMs: foregroundSearchTimeoutMs,
+-        currentEpisode: (session) => bridge!.currentEpisode(session),
++        noteSkillSelection: (session, callId, selection) => bridge!.noteSkillSelection(session, callId, selection),
+         runWithLlmRoute: (route, operation) => routes.run(route, operation),
+       }));
+     }
+--- a/adapters/deepseek-harness/tools.ts
++++ b/adapters/deepseek-harness/tools.ts
+@@ -39,7 +39,9 @@
+   /** Shared foreground retrieval budget used by memos_search. */
+   searchTimeoutMs?: number;
+   now?: () => number;
+-  currentEpisode: (session: DshSessionLike) => string | undefined;
++  noteSkillSelection: (session: DshSessionLike, callId: string, selection: {
++    id: SkillId; version: number; editedAt?: number;
++  }) => void;
+   runWithLlmRoute: <T>(
+     route: DeepSeekHarnessLlmRoute,
+     operation: () => Promise<T>,
+@@ -392,14 +394,20 @@
+         exec.signal,
+         () => options.core.getSkill(id as SkillId, {
+           recordUse: true,
+-          recordTrial: true,
++          // DSH's actual memory episode is routed asynchronously after turn/end.
++          // Do not bind to the previous episode merely because a session is open.
++          recordTrial: false,
+           sessionId: sessionId as SessionId | undefined,
+-          episodeId: agent?.session ? options.currentEpisode(agent.session) : undefined,
+           toolCallId: String(exec.callId),
+           namespace,
+         }),
+       ));
+       if (!skill) return notFound("skill", id);
++      if (agent?.session && skill.status !== "archived") {
++        options.noteSkillSelection(agent.session, String(exec.callId), {
++          id: skill.id, version: skill.version, editedAt: skill.editedAt,
++        });
++      }
+       const guide = clip(skill.invocationGuide, bodyCap);
+       return {
+         text: `${skill.name}\n\n${guide}`.trim(),
+--- a/agent-contract/memory-core.ts
++++ b/agent-contract/memory-core.ts
+@@ -204,6 +204,7 @@
+     episodeId?: EpisodeId;
+     /** Optional initial user text (for adapters that know it). */
+     userMessage?: string;
++    ts?: EpochMs;
+   }): Promise<EpisodeId>;
+   closeEpisode(episodeId: EpisodeId): Promise<void>;
+ 
+@@ -480,6 +481,9 @@
+   getSkill(id: SkillId, opts?: {
+     recordUse?: boolean;
+     recordTrial?: boolean;
++    /** Version/edit identity actually selected by a deferred adapter tool call. */
++    skillVersion?: number;
++    skillEditedAt?: number | null;
+     sessionId?: SessionId;
+     episodeId?: EpisodeId;
+     traceId?: string;
+--- a/core/pipeline/memory-core.ts
++++ b/core/pipeline/memory-core.ts
+@@ -2202,12 +2202,26 @@
+      * invariant holds.
+      */
+     userMessage?: string;
++    ts?: number;
+   }): Promise<EpisodeId> {
+     ensureLive();
++    // The lazy adapter fallback must inherit the persisted session owner.
++    // Without this, episode-manager defaults to unknown/default and a trial
++    // could be wrongly denied or attached to another namespace.
++    const session = handle.repos.sessions.getById(input.sessionId);
++    const sessionNamespace = session ? {
++      agentKind: session.ownerAgentKind ?? session.agent,
++      profileId: session.ownerProfileId ?? "default",
++      workspaceId: session.ownerWorkspaceId ?? undefined,
++    } : undefined;
+     const snap = await handle.sessionManager.startEpisode({
+       sessionId: input.sessionId,
+       userMessage: input.userMessage?.trim() || "(adapter-initiated)",
+-      meta: input.episodeId ? { adapterSuppliedId: input.episodeId } : {},
++      ts: input.ts,
++      meta: {
++        ...(sessionNamespace ? namespaceMeta(sessionNamespace) : {}),
++        ...(input.episodeId ? { adapterSuppliedId: input.episodeId } : {}),
++      },
+     });
+     return snap.id as EpisodeId;
+   }
+@@ -4096,6 +4110,8 @@
+     opts?: {
+       recordUse?: boolean;
+       recordTrial?: boolean;
++      skillVersion?: number;
++      skillEditedAt?: number | null;
+       sessionId?: SessionId;
+       episodeId?: EpisodeId;
+       traceId?: string;
+@@ -4109,13 +4125,15 @@
+     if (opts?.namespace) activeNamespace = opts.namespace;
+     const row = resolveSkillRowForGet(id, opts);
+     if (!row || (!opts?.includeAllNamespaces && !visibleToCurrent(row))) return null;
+-    if (opts?.recordUse) {
+-      handle.repos.skills.recordUse(row.id, Date.now());
+-      if (opts.recordTrial) {
+-        recordSkillTrial(row.id, opts);
+-      }
+-      const updated = handle.repos.skills.getById(row.id);
+-      return updated ? skillRowToDTO(updated) : skillRowToDTO(row);
++    // Shared/read-only skill visibility is not permission to write its trial.
++    const ns = opts?.namespace ?? activeNamespace;
++    if (ownedByCurrent(row, ns)) {
++      if (opts?.recordUse) handle.repos.skills.recordUse(row.id, Date.now());
++      if (opts?.recordTrial) recordSkillTrial(row, opts, ns);
++      if (opts?.recordUse) {
++        const updated = handle.repos.skills.getById(row.id);
++        return updated ? skillRowToDTO(updated) : skillRowToDTO(row);
++      }
+     }
+     return skillRowToDTO(row);
+   }
+@@ -4139,15 +4157,23 @@
+   }
+ 
+   function recordSkillTrial(
+-    skillId: SkillId,
++    skill: SkillRow,
+     opts: {
+       sessionId?: SessionId;
+       episodeId?: EpisodeId;
+       traceId?: string;
+       turnId?: number;
+       toolCallId?: string;
++      skillVersion?: number;
++      skillEditedAt?: number | null;
+     },
++    ns: RuntimeNamespace,
+   ): void {
++    const skillId = skill.id;
++    const version = skill.version ?? 1;
++    if (skill.status === "archived" ||
++        (opts.skillVersion !== undefined && opts.skillVersion !== version) ||
++        (opts.skillEditedAt !== undefined && opts.skillEditedAt !== (skill.editedAt ?? null))) return;
+     const episode =
+       opts.episodeId
+         ? handle.repos.episodes.getById(opts.episodeId)
+@@ -4162,6 +4188,10 @@
+       });
+       return;
+     }
++    // An explicit routed episode must still be open and belong to the caller.
++    // Never credit the outcome of another owner or an earlier closed episode.
++    if (episode.status !== "open" || !ownedByCurrent(episode, ns) ||
++        (opts.sessionId !== undefined && episode.sessionId !== opts.sessionId)) return;
+     handle.repos.skillTrials.createPending({
+       id: `st_${randomUUID()}`,
+       ownerAgentKind: episode.ownerAgentKind,
+@@ -4178,6 +4208,8 @@
+       resolvedAt: null,
+       evidence: {
+         source: "memos_skill_get",
++        skillVersion: version,
++        skillEditedAt: skill.editedAt ?? null,
+       },
+     });
+   }
+--- a/core/skill/eligibility.ts
++++ b/core/skill/eligibility.ts
+@@ -99,7 +99,10 @@
+     };
+   }
+ 
+-  if (existing && existing.status !== "archived") {
++  if (existing?.status === "archived") {
++    return { policy, existingSkill: existing, action: "skip", reason: "skill archived; owner may reactivate" };
++  }
++  if (existing) {
+     if (existing.updatedAt >= policy.updatedAt) {
+       return {
+         policy,
+--- a/core/skill/lifecycle.ts
++++ b/core/skill/lifecycle.ts
+@@ -74,12 +74,12 @@
+   let transition: SkillLifecycleTransition | undefined;
+ 
+   if (status === "candidate" && trialsAttempted >= cfg.candidateTrials) {
+-    if (eta >= cfg.minEtaForRetrieval) {
++    if (eta < cfg.minEtaForRetrieval) {
++      status = "archived";
++      transition = "archived";
++    } else if (passed && trialsPassed > 0) {
+       status = "active";
+       transition = "promoted";
+-    } else {
+-      status = "archived";
+-      transition = "archived";
+     }
+   }
+ 
+@@ -215,6 +215,8 @@
+ ): boolean {
+   if (skill.status !== "candidate") return false;
+   if (hasDecisionGuidance(skill)) return false;
++  const procedure = skill.procedureJson as { _memosNeedsTrial?: boolean } | null;
++  if (procedure?._memosNeedsTrial) return false;
+   return skill.eta >= cfg.minEtaForRetrieval;
+ }
+ 
+--- a/core/skill/skill.ts
++++ b/core/skill/skill.ts
+@@ -21,6 +21,8 @@
+  * repo.upsert call that the transaction wrapper keeps atomic.
+  */
+ 
++import { createHash } from "node:crypto";
++import { isDeepStrictEqual } from "node:util";
+ import type { Embedder } from "../embedding/types.js";
+ import type { LlmClient } from "../llm/types.js";
+ import type { Logger } from "../logger/types.js";
+@@ -39,10 +41,7 @@
+ } from "./crystallize.js";
+ import { evaluateEligibility } from "./eligibility.js";
+ import { gatherEvidence } from "./evidence.js";
+-import {
+-  applyFeedback,
+-  recomputeEta,
+-} from "./lifecycle.js";
++import { applyFeedback } from "./lifecycle.js";
+ import { buildSkillRow } from "./packager.js";
+ import type {
+   RunSkillInput,
+@@ -98,6 +97,25 @@
+   for (const decision of eligibility.decisions) {
+     if (decision.action === "skip") continue;
+     evaluated += 1;
++    const policyFingerprint = sourceFingerprint(decision.policy);
++    const previous = decision.existingSkill;
++    const previousMeta = getProcedureMetadata(previous?.procedureJson);
++    // Statistics alone may touch policy.updatedAt every reward. If the source
++    // semantics and evidence identities are unchanged, keep the existing
++    // version, trial history, eta, owner edits and status without another LLM.
++    if (previous && previousMeta._memosPolicyContentHash === policyFingerprint) {
++      const current = repos.skills.getById(previous.id);
++      if (current && current.status !== "archived" &&
++          (current.version ?? 1) === (previous.version ?? 1)) {
++        repos.skills.upsert({
++          ...current,
++          support: decision.policy.support,
++          gain: decision.policy.gain,
++          updatedAt: Math.max(nowMs(), decision.policy.updatedAt, current.updatedAt),
++        });
++      }
++      continue;
++    }
+ 
+     const evidence = gatherEvidence(decision.policy, {
+       repos,
+@@ -198,16 +216,53 @@
+         config,
+       },
+     );
+-    // Candidate always — verifier ok is not enough to auto-promote.
+-    // Lifecycle transitions happen via feedback, never on insert.
+-    const row: SkillRow = { ...built.row, status: "candidate" };
+-
+-    // If rebuilding, start from the existing skill's trial counters but
+-    // reset η toward the recomputed value — existing practitioner skills
+-    // lose credibility when the underlying policy shifts materially.
+-    if (decision.action === "rebuild" && decision.existingSkill) {
+-      row.eta = recomputeEta(decision.existingSkill, decision.policy, config);
+-    }
++    // The LLM/embedding call yielded: use current feedback state, not the
++    // eligibility snapshot. A concurrent owner archive/delete/edit or a new
++    // structural version must not be overwritten by a stale rebuild.
++    const current = previous ? repos.skills.getById(previous.id) : null;
++    if (previous && (!current || current.status === "archived" ||
++        (current.version ?? 1) !== (previous.version ?? 1) ||
++        (current.editedAt ?? null) !== (previous.editedAt ?? null))) continue;
++    if (!previous && buildSkillIndex(repos).has(decision.policy.id)) continue;
++    const procedure = getProcedureMetadata(built.row.procedureJson);
++    const unchanged = current &&
++      current.name === built.row.name &&
++      current.invocationGuide === built.row.invocationGuide &&
++      isDeepStrictEqual(withoutLifecycleMetadata(current.procedureJson),
++        withoutLifecycleMetadata(built.row.procedureJson));
++    const row: SkillRow = {
++      ...built.row,
++      procedureJson: {
++        ...procedure,
++        _memosPolicyContentHash: policyFingerprint,
++        // A real structural revision needs a trial for that version even if
++        // the new draft happens not to contain decisionGuidance.
++        ...(current && (!unchanged || getProcedureMetadata(current.procedureJson)._memosNeedsTrial)
++          ? { _memosNeedsTrial: true } : {}),
++      },
++      share: current?.share ?? built.row.share,
++      editedAt: current?.editedAt ?? built.row.editedAt,
++      usageCount: current?.usageCount ?? built.row.usageCount,
++      lastUsedAt: current?.lastUsedAt ?? built.row.lastUsedAt,
++    };
++    if (unchanged && current) {
++      // The exact structure and visible guide were reverified; refresh only
++      // grounding/stats. Never erase trial evidence or silently undo approval.
++      row.status = current.status;
++      row.version = current.version ?? 1;
++      row.eta = current.eta;
++      row.trialsAttempted = current.trialsAttempted;
++      row.trialsPassed = current.trialsPassed;
++    } else if (current) {
++      row.status = "candidate";
++      row.version = (current.version ?? 1) + 1;
++      row.trialsAttempted = 0;
++      row.trialsPassed = 0;
++      row.eta = Math.max(config.minEtaForRetrieval,
++        0.5 * Math.max(0, Math.min(1, decision.policy.gain)) +
++        0.5 * Math.min(1, decision.policy.support / Math.max(1, config.minSupport)));
++    }
++    row.updatedAt = Math.max(nowMs(), decision.policy.updatedAt, current?.updatedAt ?? 0);
+ 
+     repos.skills.upsert(row);
+     if (!row.vec && deps.embedder) {
+@@ -226,6 +281,10 @@
+     }
+     timings.persist += nowMs() - tPersist;
+ 
++    if (unchanged) {
++      log.debug("skill.stats_refreshed", { skillId: row.id, policyId: decision.policy.id });
++      continue;
++    }
+     if (decision.action === "rebuild") rebuilt += 1;
+     else crystallized += 1;
+ 
+@@ -351,12 +410,38 @@
+   const out = new Map<string, SkillRow>();
+   const all = repos.skills.list({ limit: 500 });
+   for (const s of all) {
+-    if (s.status === "archived") continue;
+     for (const pid of s.sourcePolicyIds) {
+-      if (!out.has(pid)) out.set(pid, s);
++      const previous = out.get(pid);
++      // Preserve archived-only policy associations (owner revocation or
++      // negative feedback). Prefer an already existing non-archived version.
++      if (!previous || (previous.status === "archived" && s.status !== "archived")) out.set(pid, s);
+     }
+   }
+   return out;
++}
++
++function getProcedureMetadata(procedure: SkillRow["procedureJson"]): Record<string, unknown> {
++  return procedure && typeof procedure === "object" && !Array.isArray(procedure)
++    ? procedure as Record<string, unknown> : {};
++}
++
++function withoutLifecycleMetadata(procedure: SkillRow["procedureJson"]): unknown {
++  if (!procedure || typeof procedure !== "object" || Array.isArray(procedure)) return procedure;
++  const { _memosPolicyContentHash: _hash, _memosNeedsTrial: _trial, ...content } = getProcedureMetadata(procedure);
++  return content;
++}
++
++function sourceFingerprint(policy: PolicyRow): string {
++  // Only inputs capable of changing the learned content, not gain/support,
++  // updatedAt or vector recomputation. Keep provenance identities to allow
++  // genuinely new positive/negative evidence to be reflected.
++  return createHash("sha256").update(JSON.stringify([
++    policy.id, policy.title, policy.trigger, policy.procedure, policy.verification,
++    policy.boundary, policy.experienceType, policy.evidencePolarity, policy.skillEligible,
++    policy.decisionGuidance?.preference, policy.decisionGuidance?.antiPattern,
++    policy.sourceEpisodeIds, policy.sourceTraceIds, policy.sourceFeedbackIds,
++    policy.inducedBy,
++  ])).digest("hex");
+ }
+ 
+ async function runCrystallize(
+--- a/core/skill/subscriber.ts
++++ b/core/skill/subscriber.ts
+@@ -220,19 +220,29 @@
+ 
+   function resolveTrialsForReward(evt: Extract<RewardEvent, { kind: "reward.updated" }>): void {
+     const rTask = evt.result.rHuman;
+-    const outcome =
++    const rewardOutcome =
+       rTask >= 0.5 ? "pass" :
+       rTask <= -0.5 ? "fail" :
+       "unknown";
+     const trials = deps.repos.skillTrials.listPendingForEpisode(evt.result.episodeId);
+     if (trials.length === 0) return;
+     for (const trial of trials) {
++      const skill = deps.repos.skills.getById(trial.skillId);
++      const version = trial.evidence.skillVersion ?? 1;
++      const editedAt = trial.evidence.skillEditedAt ?? null;
++      const eligible = !!skill && skill.status !== "archived" &&
++        skill.ownerAgentKind === trial.ownerAgentKind &&
++        skill.ownerProfileId === trial.ownerProfileId &&
++        (skill.version ?? 1) === version && (skill.editedAt ?? null) === editedAt;
++      const outcome = eligible ? rewardOutcome : "unknown";
+       const evidence = {
++        ...trial.evidence,
+         source: "reward.updated",
+         episodeId: evt.result.episodeId,
+         rTask,
+         threshold: { pass: 0.5, fail: -0.5 },
+         reason:
++          !eligible ? "skill version, owner, edit or status changed" :
+           outcome === "pass"
+             ? "rTask >= 0.5"
+             : outcome === "fail"
+@@ -244,15 +254,17 @@
+         outcome,
+         evt.result.completedAt,
+         evidence,
++        () => {
++          if (outcome === "pass" || outcome === "fail") {
++            applySkillFeedback(
++              trial.skillId,
++              outcome === "pass" ? "trial.pass" : "trial.fail",
++              runDeps,
++            );
++          }
++        },
+       );
+       if (!changed) continue;
+-      if (outcome === "pass" || outcome === "fail") {
+-        applySkillFeedback(
+-          trial.skillId,
+-          outcome === "pass" ? "trial.pass" : "trial.fail",
+-          runDeps,
+-        );
+-      }
+       log.info("skill.trial.resolved", {
+         trialId: trial.id,
+         skillId: trial.skillId,
+--- a/core/storage/repos/skill_trials.ts
++++ b/core/storage/repos/skill_trials.ts
+@@ -22,14 +22,15 @@
+ 
+ export function makeSkillTrialsRepo(db: StorageDb) {
+   const insert = db.prepare(buildInsert({ table: "skill_trials", columns: COLUMNS }));
+-  const selectPendingForEpisodeSkill = db.prepare<
+-    { skill_id: string; episode_id: string },
++  const selectForEpisodeSkill = db.prepare<
++    { owner_agent_kind: string; owner_profile_id: string; skill_id: string; episode_id: string },
+     RawSkillTrialRow
+   >(
+     `SELECT ${COLUMNS.join(", ")}
+        FROM skill_trials
+-      WHERE skill_id=@skill_id AND episode_id=@episode_id AND status='pending'
+-      LIMIT 1`,
++      WHERE owner_agent_kind=@owner_agent_kind AND owner_profile_id=@owner_profile_id
++        AND skill_id=@skill_id AND episode_id=@episode_id
++      ORDER BY created_at ASC LIMIT 1`,
+   );
+   const selectPendingForEpisode = db.prepare<{ episode_id: string }, RawSkillTrialRow>(
+     `SELECT ${COLUMNS.join(", ")}
+@@ -52,13 +53,17 @@
+ 
+   return {
+     createPending(row: SkillTrialRow): SkillTrialRow {
+-      const existing = selectPendingForEpisodeSkill.get({
+-        skill_id: row.skillId,
+-        episode_id: row.episodeId,
++      return db.tx(() => {
++        const existing = selectForEpisodeSkill.get({
++          owner_agent_kind: row.ownerAgentKind ?? "unknown",
++          owner_profile_id: row.ownerProfileId ?? "default",
++          skill_id: row.skillId,
++          episode_id: row.episodeId,
++        });
++        if (existing) return mapRow(existing);
++        insert.run(rowToParams(row));
++        return row;
+       });
+-      if (existing) return mapRow(existing);
+-      insert.run(rowToParams(row));
+-      return row;
+     },
+ 
+     listPendingForEpisode(episodeId: EpisodeId): SkillTrialRow[] {
+@@ -72,14 +77,20 @@
+       status: Exclude<SkillTrialRow["status"], "pending">,
+       resolvedAt: number,
+       evidence: Record<string, unknown>,
++      onResolved?: () => void,
+     ): boolean {
+-      const res = resolve.run({
+-        id,
+-        status,
+-        resolved_at: resolvedAt,
+-        evidence_json: toJsonText(evidence),
++      // The trial outcome and native counters must commit or roll back together.
++      return db.tx(() => {
++        const res = resolve.run({
++          id,
++          status,
++          resolved_at: resolvedAt,
++          evidence_json: toJsonText(evidence),
++        });
++        if (res.changes === 0) return false;
++        onResolved?.();
++        return true;
+       });
+-      return res.changes > 0;
+     },
+   };
+ }
+--- a/core/storage/repos/skills.ts
++++ b/core/storage/repos/skills.ts
+@@ -60,8 +60,14 @@
+ 
+ export function makeSkillsRepo(db: StorageDb) {
+   const insert = db.prepare(buildInsert({ table: "skills", columns: COLUMNS }));
++  // REPLACE deletes the old parent row; with foreign_keys=ON this silently
++  // cascades every skill_trials row, including an outcome just resolved.
++  // Update by the real immutable id instead; a competing name must not
++  // replace another skill (or its evidence).
+   const upsert = db.prepare(
+-    buildInsert({ table: "skills", columns: COLUMNS, onConflict: "replace" }),
++    buildInsert({ table: "skills", columns: COLUMNS }) +
++    " ON CONFLICT(id) DO UPDATE SET " +
++    COLUMNS.filter((c) => c !== "id").map((c) => `${c}=excluded.${c}`).join(","),
+   );
+   const updateStatus = db.prepare(
+     buildUpdate({ table: "skills", columns: ["id", "status", "updated_at"] }),
+--- a/tests/unit/adapters/deepseek-harness-bridge.test.ts
++++ b/tests/unit/adapters/deepseek-harness-bridge.test.ts
+@@ -1507,6 +1507,7 @@
+     expect(core.openEpisode).toHaveBeenCalledWith({
+       sessionId: session.id,
+       userMessage: "Keep working even without memory",
++      ts: 200,
+     });
+     expect(core.onTurnEnd).toHaveBeenCalledWith(expect.objectContaining({
+       sessionId: session.id,
+@@ -1666,3 +1667,42 @@
+     expect(core.closeSession).toHaveBeenCalledWith("restored-id");
+   });
+ });
++
++describe("DSH skill trial binding regression", () => {
++  it.each([false, true])("binds once to the current prepared episode, not prior session; failure=%s", async (failed) => {
++    const getSkill = vi.fn(async () => null);
++    const prepareTurn = vi.fn(async () => ({ sessionId: "native-routed-session", episodeId: "actual-episode-2" }));
++    const core = makeCore({ getSkill, prepareTurn } as unknown as Partial<MemoryCore>);
++    const bridge = makeBridge(core);
++    const owner = { id: "actual-dsh-session", header: { cwd: "/workspace" } };
++    bridge.onSessionEvent(owner, { type: "turn/start", seq: 0, time: 100, data: { turn: 2 } });
++    bridge.onSessionEvent(owner, { type: "user/message", seq: 1, time: 101, data: userMessage("use skill") });
++    bridge.onSessionEvent(owner, { type: "tool/call", seq: 2, time: 102,
++      data: { turn: 2, callId: "real-call", name: "memos_skill_get", arguments: "{}" } });
++    const selection = { id: "selected-skill", version: 4, editedAt: 123 };
++    bridge.noteSkillSelection(owner, "real-call", selection);
++    bridge.noteSkillSelection(owner, "real-call", selection);
++    bridge.noteSkillSelection(owner, "invented-call", selection);
++    expect(prepareTurn).not.toHaveBeenCalled();
++    expect(getSkill).not.toHaveBeenCalled();
++    bridge.onSessionEvent(owner, { type: "tool/result", seq: 3, time: 103,
++      data: { turn: 2, error: failed ? { code: "FAILED" } : undefined,
++        message: { source: { kind: "tool", callId: "real-call" },
++          content: [{ type: "text", text: "native response" }] } } });
++    const terminal = { type: "turn/end", seq: 4, time: 104,
++      data: { turn: 2, reason: { kind: "completed" } } };
++    bridge.onSessionEvent(owner, terminal);
++    bridge.onSessionEvent(owner, terminal);
++    await bridge.flush(owner.id);
++    if (failed) expect(getSkill).not.toHaveBeenCalled();
++    else {
++      expect(getSkill).toHaveBeenCalledTimes(1);
++    expect(getSkill).toHaveBeenCalledWith("selected-skill", expect.objectContaining({
++        sessionId: "native-routed-session", episodeId: "actual-episode-2", turnId: 100, toolCallId: "real-call",
++        recordUse: false, recordTrial: true, skillVersion: 4, skillEditedAt: 123,
++      }));
++      expect(getSkill.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(core.onTurnEnd).mock.invocationCallOrder[0]!);
++    }
++    expect(core.onTurnEnd).toHaveBeenCalledTimes(1);
++  });
++});
+--- a/tests/unit/adapters/deepseek-harness-tools.test.ts
++++ b/tests/unit/adapters/deepseek-harness-tools.test.ts
+@@ -63,7 +63,7 @@
+       core,
+       profileId: "web",
+       maxBodyChars: 1_200,
+-      currentEpisode: () => undefined,
++      noteSkillSelection: () => undefined,
+       runWithLlmRoute: passThroughRoute,
+     });
+ 
+@@ -99,7 +99,7 @@
+       maxBodyChars: 1_200,
+       searchTimeoutMs: 3_000,
+       now: () => 10_000,
+-      currentEpisode: () => "episode-1",
++      noteSkillSelection: () => undefined,
+       runWithLlmRoute: (route, operation) => {
+         seenRoutes.push(route);
+         return operation();
+@@ -155,7 +155,7 @@
+       profileId: "web",
+       maxBodyChars: 1_200,
+       searchTimeoutMs: 5,
+-      currentEpisode: () => undefined,
++      noteSkillSelection: () => undefined,
+       runWithLlmRoute: passThroughRoute,
+     });
+ 
+@@ -177,7 +177,7 @@
+     });
+   });
+ 
+-  it("records skill use against the active routed episode", async () => {
++  it("records skill use once and queues the selected identity for the actual routed episode", async () => {
+     const { host, definitions } = makeHost();
+     const getSkill = vi.fn(async () => ({
+       id: "skill-1",
+@@ -188,13 +188,16 @@
+       eta: 0.5,
+       support: 3,
+       gain: 0.4,
++      version: 3,
++      editedAt: 100,
+     }));
+     const core = { getSkill } as unknown as MemoryCore;
++    const noteSkillSelection = vi.fn();
+     registerDeepSeekHarnessTools(host as never, {
+       core,
+       profileId: "web",
+       maxBodyChars: 1_200,
+-      currentEpisode: () => "episode-1",
++      noteSkillSelection,
+       runWithLlmRoute: passThroughRoute,
+     });
+ 
+@@ -203,12 +206,13 @@
+ 
+     expect(getSkill).toHaveBeenCalledWith("skill-1", expect.objectContaining({
+       recordUse: true,
+-      recordTrial: true,
++      recordTrial: false,
+       sessionId: "dsh-session-a",
+-      episodeId: "episode-1",
+       toolCallId: "tool-call-1",
+       namespace: expect.objectContaining({ profileId: "web" }),
+     }));
++    expect(noteSkillSelection).toHaveBeenCalledTimes(1);
++    expect(noteSkillSelection).toHaveBeenCalledWith(expect.objectContaining({ id: "dsh-session-a" }), "tool-call-1", { id: "skill-1", version: 3, editedAt: 100 });
+     expect(result).toMatchObject({
+       found: true,
+       id: "skill-1",
+@@ -223,7 +227,7 @@
+       core: { searchMemory } as unknown as MemoryCore,
+       profileId: "web",
+       maxBodyChars: 1_200,
+-      currentEpisode: () => undefined,
++      noteSkillSelection: () => undefined,
+       runWithLlmRoute: passThroughRoute,
+     });
+     const controller = new AbortController();
+@@ -252,7 +256,7 @@
+       core: {} as MemoryCore,
+       profileId: "web",
+       maxBodyChars: 1_200,
+-      currentEpisode: () => undefined,
++      noteSkillSelection: () => undefined,
+       runWithLlmRoute: passThroughRoute,
+     })).toThrow("duplicate tool");
+     expect(disposed).toEqual(["memos_timeline", "memos_get", "memos_search"]);
+--- a/tests/unit/adapters/deepseek-harness-viewer.test.ts
++++ b/tests/unit/adapters/deepseek-harness-viewer.test.ts
+@@ -124,7 +124,7 @@
+     onSessionEvent: vi.fn(),
+     flush: vi.fn(async () => undefined),
+     closeSession: vi.fn(async () => undefined),
+-    currentEpisode: vi.fn(),
++    noteSkillSelection: vi.fn(),
+     dispose: vi.fn(async () => {
+       lifecycle.push("bridge.dispose");
+       await core.shutdown();
+--- a/tests/unit/pipeline/memory-core.test.ts
++++ b/tests/unit/pipeline/memory-core.test.ts
+@@ -1547,6 +1547,52 @@
+       id: "skill-local-only",
+       name: "local skill",
+     });
++  });
++
++  it("keeps trial records idempotent and bound to the actual current owner/session/version", async () => {
++    pipeline = createPipeline(buildDeps(db!));
++    core = createMemoryCore(pipeline, resolveHome("openclaw", "/tmp/memos-mc-test"), "test");
++    await core.init();
++    seedCoreSkill("skill-binding", "trial binding");
++    const id = "skill-binding" as SkillId;
++    const main = { agentKind: "openclaw", profileId: "main" } as const;
++    const foreign = { agentKind: "openclaw", profileId: "other" } as const;
++    const sessionId = await core.openSession({ agent: "openclaw", sessionId: "owner-trial", namespace: main });
++    const episodeId = await core.openEpisode({ sessionId, userMessage: "first owner task" });
++    const otherSession = await core.openSession({ agent: "openclaw", sessionId: "foreign-trial", namespace: foreign });
++    const otherEpisode = await core.openEpisode({ sessionId: otherSession, userMessage: "other task" });
++    const opts = { recordUse: false, recordTrial: true, sessionId, episodeId,
++      namespace: main, toolCallId: "real-1", skillVersion: 1, skillEditedAt: null };
++    // Wrong routed session, foreign owner, stale version all rejected.
++    await core.getSkill(id, { ...opts, sessionId: otherSession });
++    await core.getSkill(id, { ...opts, sessionId: otherSession, episodeId: otherEpisode });
++    await core.getSkill(id, { ...opts, namespace: foreign });
++    await core.getSkill(id, { ...opts, skillVersion: 99 });
++    expect(db!.repos.skillTrials.listPendingForEpisode(episodeId)).toHaveLength(0);
++    expect(db!.repos.skillTrials.listPendingForEpisode(otherEpisode)).toHaveLength(0);
++    await core.getSkill(id, { ...opts, recordUse: true, recordTrial: false });
++    await core.getSkill(id, opts);
++    await core.getSkill(id, opts);
++    const [trial] = db!.repos.skillTrials.listPendingForEpisode(episodeId);
++    expect(trial).toMatchObject({ skillId: id, sessionId, episodeId, toolCallId: "real-1",
++      ownerProfileId: "main", evidence: { skillVersion: 1 } });
++    expect(db!.repos.skillTrials.listPendingForEpisode(episodeId)).toHaveLength(1);
++    expect(db!.repos.skills.getById(id)?.usageCount).toBe(1);
++    // Failed callback must roll back the outcome and counters together.
++    expect(() => db!.repos.skillTrials.resolve(trial!.id, "pass", Date.now(), trial!.evidence,
++      () => { throw new Error("simulated write failure"); })).toThrow("simulated write failure");
++    expect(db!.repos.skillTrials.listPendingForEpisode(episodeId)).toHaveLength(1);
++    expect(db!.repos.skillTrials.resolve(trial!.id, "pass", Date.now(), trial!.evidence, () => {
++      const row = db!.repos.skills.getById(id)!;
++      db!.repos.skills.upsert({ ...row, trialsAttempted: 1, trialsPassed: 1 });
++    })).toBe(true);
++    await core.getSkill(id, opts); // resolved replay must not recreate a pending trial
++    expect(db!.repos.skillTrials.listPendingForEpisode(episodeId)).toHaveLength(0);
++    expect(db!.db.prepare("SELECT count(*) AS n FROM skill_trials WHERE skill_id=@id").get({ id })).toEqual({ n: 1 });
++    expect(db!.repos.skills.getById(id)?.trialsPassed).toBe(1);
++    await core.archiveSkill(id, "manual");
++    await core.getSkill(id, opts);
++    expect(db!.repos.skillTrials.listPendingForEpisode(episodeId)).toHaveLength(0);
+   });
+ 
+   it("gives a manually reactivated skill a fresh idle-archive grace period", async () => {
+--- a/tests/unit/skill/eligibility.test.ts
++++ b/tests/unit/skill/eligibility.test.ts
+@@ -132,7 +132,7 @@
+     expect(r.decisions[0]!.action).toBe("skip");
+   });
+ 
+-  it("treats an archived existing skill the same as no skill — mints fresh", () => {
++  it("does not automatically mint another skill when the existing one is archived", () => {
+     const cfg = makeSkillConfig();
+     const policy = mkPolicy({ support: 5, gain: 0.4 });
+     const archived = mkSkill({ status: "archived", sourcePolicyIds: [policy.id] });
+@@ -143,7 +143,7 @@
+       },
+       cfg,
+     );
+-    expect(r.decisions[0]!.action).toBe("crystallize");
++    expect(r.decisions[0]!.action).toBe("skip");
+     expect(r.decisions[0]!.existingSkill?.status).toBe("archived");
+   });
+ });
+--- a/tests/unit/skill/lifecycle.test.ts
++++ b/tests/unit/skill/lifecycle.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, it, expect } from "vitest";
+ 
+-import { applyFeedback, recomputeEta, shouldArchiveIdle } from "../../../core/skill/lifecycle.js";
++import { applyFeedback, recomputeEta, shouldArchiveIdle, shouldPromoteCandidate } from "../../../core/skill/lifecycle.js";
+ import type { PolicyRow, SkillRow } from "../../../core/types.js";
+ import { makeSkillConfig, NOW } from "./_helpers.js";
+ 
+@@ -153,3 +153,12 @@
+     expect(shouldArchiveIdle(skill, 1_000, cfg, 10_000)).toBe(true);
+   });
+ });
++
++it("never promotes an unsuccessful candidate or a revised draft with no new trial", () => {
++  const cfg = makeSkillConfig({ candidateTrials: 1, minEtaForRetrieval: 0.1 });
++  const candidate = mkSkill({ eta: 0.8 });
++  expect(applyFeedback(candidate, "trial.fail", cfg).status).toBe("candidate");
++  const revised = { ...candidate, procedureJson: { _memosNeedsTrial: true } };
++  expect(shouldPromoteCandidate(revised, cfg)).toBe(false);
++  expect(applyFeedback(revised, "trial.pass", cfg).status).toBe("active");
++});
+--- a/tests/unit/skill/skill.integration.test.ts
++++ b/tests/unit/skill/skill.integration.test.ts
+@@ -240,13 +240,59 @@
+       updatedAt: (before.updatedAt + 1000) as typeof current.updatedAt,
+     });
+ 
+-    const run2 = makeDeps(h);
++    const run2 = makeDeps(h, { llm: fakeLlm({ completeJson: {
++      "skill.crystallize": makeDraft({ steps: [...makeDraft().steps, { title: "verify", body: "verify pip install success" }] }),
++    } }) });
+     const r = await runSkill({ trigger: "manual", policyId }, run2.deps);
+     expect(r.rebuilt).toBe(1);
+     expect(r.crystallized).toBe(0);
+     expect(run2.events.some((e) => e.kind === "skill.rebuilt")).toBe(true);
+     const after = h.repos.skills.getById(before.id)!;
+     expect(after.updatedAt).toBeGreaterThanOrEqual(before.updatedAt);
++  });
++
++
++  it("keeps active/outcomes/eta and skips the LLM on pure stats updates; re-tests truly changed content", async () => {
++    const h = open();
++    const { policyId } = seedFullCandidate(h);
++    const { deps } = makeDeps(h, { config: makeSkillConfig({ candidateTrials: 1 }) });
++    await runSkill({ trigger: "manual", policyId }, deps);
++    const first = h.repos.skills.list()[0]!;
++    applySkillFeedback(first.id, "trial.pass", deps);
++    const active = h.repos.skills.getById(first.id)!;
++    expect(active.status).toBe("active");
++    const policy = h.repos.policies.getById(policyId)!;
++    h.repos.policies.updateStats(policyId, { support: 4, gain: 0.4, status: "active", updatedAt: active.updatedAt + 1000 });
++    const statsOnly = await runSkill({ trigger: "reward.updated", policyId },
++      { ...deps, llm: null });
++    const after = h.repos.skills.getById(active.id)!;
++    expect(statsOnly.rebuilt).toBe(0);
++    expect(statsOnly.rejected).toBe(0);
++    expect(after).toMatchObject({ status: "active", version: active.version, trialsAttempted: 1, trialsPassed: 1, eta: active.eta, support: 4, gain: 0.4 });
++    // New evidence forces the native model to reverify; identical procedure remains active.
++    const updated = h.repos.policies.getById(policyId)!;
++    h.repos.policies.upsert({ ...updated, procedure: updated.procedure + "\nreverified",
++      updatedAt: after.updatedAt + 1000 });
++    await runSkill({ trigger: "manual", policyId }, deps);
++    const afterIdentical = h.repos.skills.getById(active.id)!;
++    expect(afterIdentical).toMatchObject({ status: "active", version: active.version, trialsAttempted: 1, trialsPassed: 1, eta: active.eta });
++    // A new content version needs its own native passing trial.
++    const newer = h.repos.policies.getById(policyId)!;
++    h.repos.policies.upsert({ ...newer, trigger: newer.trigger + " - new workflow", updatedAt: afterIdentical.updatedAt + 1000 });
++    let material = makeDeps(h, { config: makeSkillConfig({ candidateTrials: 1 }),
++      llm: fakeLlm({ completeJson: { "skill.crystallize": makeDraft({ steps: [...makeDraft().steps, { title: "verify", body: "verify pip install success" }] }) } }) });
++    expect((await runSkill({ trigger: "manual", policyId }, material.deps)).rebuilt).toBe(1);
++    const candidate = h.repos.skills.getById(active.id)!;
++    expect(candidate).toMatchObject({ status: "candidate", version: (active.version ?? 1) + 1, trialsAttempted: 0, trialsPassed: 0 });
++    expect(candidate.procedureJson).toMatchObject({ _memosNeedsTrial: true });
++    applySkillFeedback(candidate.id, "trial.pass", material.deps);
++    expect(h.repos.skills.getById(candidate.id)).toMatchObject({ status: "active", trialsAttempted: 1, trialsPassed: 1 });
++    h.repos.skills.setStatus(candidate.id, "archived", Date.now());
++    const finalPolicy = h.repos.policies.getById(policyId)!;
++    h.repos.policies.upsert({ ...finalPolicy, updatedAt: Date.now() + 1000 });
++    await runSkill({ trigger: "manual", policyId }, material.deps);
++    expect(h.repos.skills.list()).toHaveLength(1);
++    expect(h.repos.skills.getById(candidate.id)?.status).toBe("archived");
+   });
+ 
+   it("skips when LLM is disabled", async () => {
+@@ -389,8 +435,52 @@
+     expect(events.some((e) => e.kind === "skill.eta.updated" && e.reason === "trial.pass"))
+       .toBe(true);
+     expect(h.repos.skillTrials.listPendingForEpisode(episodeId)).toHaveLength(0);
+-  });
+-
++    expect(h.db.prepare("SELECT status FROM skill_trials WHERE id='st_trial'").get()).toEqual({ status: "pass" });
++  });
++
++  it.each(["new-version", "archived", "other-owner", "owner-edit"] as const)(
++    "settles a stale trial as unknown without promoting when %s", async (change) => {
++      const h = open();
++      const episodeId = "ep_stale_trial" as EpisodeId;
++      const sessionId = "s_stale_trial";
++      seedSessionOnly(h, sessionId);
++      seedTrace(h, { episodeId, sessionId, userText: "use a candidate", agentText: "completed", value: 0.8 });
++      const first = seedSkill(h, { id: "sk_stale_trial" as SkillId });
++      const skill = h.repos.skills.getById(first.id)!;
++      h.repos.skillTrials.createPending({
++        id: "st_stale_trial", skillId: skill.id, sessionId, episodeId,
++        ownerAgentKind: skill.ownerAgentKind, ownerProfileId: skill.ownerProfileId,
++        traceId: null, turnId: 1, toolCallId: "old-call", status: "pending",
++        createdAt: Date.now(), resolvedAt: null, evidence: { skillVersion: 1, skillEditedAt: null },
++      });
++      if (change === "new-version") h.repos.skills.upsert({ ...skill, version: 2 });
++      if (change === "archived") h.repos.skills.setStatus(skill.id, "archived", Date.now());
++      if (change === "other-owner") h.repos.skills.upsert({ ...skill, ownerProfileId: "other" });
++      if (change === "owner-edit") h.repos.skills.updateContent(skill.id, { invocationGuide: "owner corrected" });
++      const rewardBus = createRewardEventBus();
++      const sub = attachSkillSubscriber({
++        repos: h.repos, embedder: null, llm: null, log: rootLogger,
++        bus: createSkillEventBus(), l2Bus: createL2EventBus(), rewardBus,
++        config: makeSkillConfig({ candidateTrials: 1 }),
++      });
++      const event = {
++        kind: "reward.updated" as const,
++        result: { episodeId, sessionId, rHuman: 0.8,
++          humanScore: { rHuman: 0.8, axes: { goalAchievement: 1, processQuality: 1, userSatisfaction: 1 }, reason: "success", source: "heuristic" as const, model: null },
++          feedbackCount: 0, backprop: { updates: [], meanAbsValue: 0, maxPriority: 0,
++            echoParams: { gamma: 0.9, decayHalfLifeDays: 30, now: Date.now() } },
++          traceIds: [], timings: { summary: 0, score: 0, backprop: 0, persist: 0, total: 0 },
++          warnings: [], startedAt: Date.now(), completedAt: Date.now() },
++      };
++      rewardBus.emit(event);
++      rewardBus.emit(event);
++      await sub.flush();
++      sub.dispose();
++      expect(h.db.prepare("SELECT status FROM skill_trials WHERE id='st_stale_trial'").get()).toEqual({ status: "unknown" });
++      expect(h.repos.skills.getById(skill.id)?.trialsAttempted).toBe(0);
++      expect(h.repos.skills.getById(skill.id)?.status).not.toBe("active");
++    },
++  );
+   it("emits skill.failed when evidence is empty (e.g. redacted)", async () => {
+     const h = open();
+     const sessionId = "s_empty";

@@ -1,0 +1,43 @@
+use_default_settings: true
+general:
+  instance_name: "zy-life-eval-searxng"
+  debug: false
+server:
+  secret_key: "CHANGE_ME_GENERATE_RANDOM_ON_INSTALL"
+  bind_address: "127.0.0.1"
+  port: 8899
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+search:
+  formats:
+    - html
+    - json
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "zh-CN"
+engines:
+  - name: bing
+    disabled: false
+    base_url: https://cn.bing.com
+    timeout: 8.0
+  - name: bing news
+    disabled: false
+    base_url: https://cn.bing.com
+    timeout: 8.0
+  - name: baidu
+    disabled: false
+    timeout: 8.0
+  - name: sogou
+    disabled: false
+    timeout: 8.0
+  - name: 360search
+    disabled: false
+    timeout: 8.0
+  - name: duckduckgo
+    disabled: true
+  - name: google cse
+    disabled: true
+  - name: google news
+    disabled: true

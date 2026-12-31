@@ -1,0 +1,8 @@
+# Bundle patch for `dsh plugin --profile <name> add /absolute/path/to/zy-host-admin`.
+# The entry id is `zy-host-admin`; configure it through the profile patch:
+#   - id: zy-host-admin
+#     config:
+#       memosUrl: http://127.0.0.1:18816
+- insert:
+    - id: zy-host-admin
+      name: zy-host-admin

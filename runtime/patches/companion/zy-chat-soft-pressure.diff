@@ -1,0 +1,340 @@
+--- a/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
+@@ -49,6 +49,8 @@
+ /** Fields shared by top-level defaults and exact-target overrides. */
+ const POLICY_CONFIG_KEYS = [
+ 	"thresholdRatio",
++	"softThresholdTokens",
++	"softRetainTokens",
+ 	"headroomTokens",
+ 	"retainRatio",
+ 	"retainTokens",
+@@ -105,6 +107,8 @@
+ 	}
+ 	return deepFreeze({
+ 		thresholdRatio,
++		softThresholdTokens: config.softThresholdTokens,
++		softRetainTokens: config.softRetainTokens,
+ 		headroomTokens,
+ 		...retention,
+ 		summarizationProvider: config.summarizationProvider ?? "",
+@@ -131,6 +135,8 @@
+ 			model: target.model
+ 		},
+ 		thresholdRatio: override?.thresholdRatio ?? config.thresholdRatio,
++		softThresholdTokens: override?.softThresholdTokens ?? config.softThresholdTokens,
++		softRetainTokens: override?.softRetainTokens ?? config.softRetainTokens,
+ 		headroomTokens: override?.headroomTokens ?? config.headroomTokens,
+ 		...resolveRetention(override ?? {}, inheritedRetention),
+ 		summarizationProvider: override?.summarizationProvider ?? config.summarizationProvider,
+@@ -160,14 +166,24 @@
+ 	if (messageBudgetTokens <= 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens of its ${contextWindow}-token context window, leaving no message budget; configure the adapter model's contextWindow above the effective request maxTokens`);
+ 	const pressureBudgetTokens = messageBudgetTokens - policy.headroomTokens;
+ 	if (pressureBudgetTokens <= 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens and ${policy.headroomTokens} headroom tokens of its ${contextWindow}-token context window, leaving no pressure budget; reduce the effective request maxTokens or compaction headroomTokens, or configure a larger adapter model contextWindow`);
+-	const thresholdTokens = Math.floor(Math.min(contextWindow * policy.thresholdRatio, pressureBudgetTokens));
+-	const retainTokens = policy.retainTokens === void 0 ? Math.floor(messageBudgetTokens * policy.retainRatio) : policy.retainTokens;
++	// Earlier pressure is a soft trigger only: the ordinary durable
++	// compaction transaction decides whether a safe range can be summarized.
++	// Never reduce a model's actual capacity or discard original history.
++	const hardThreshold = Math.floor(Math.min(contextWindow * policy.thresholdRatio, pressureBudgetTokens));
++	// Soft budget follows genuine route capacity, capped for interactive latency.
++	// The ordinary hard threshold remains entirely independent.
++	const thresholdTokens = Math.min(hardThreshold, policy.softThresholdTokens === void 0
++		? Infinity : Math.min(policy.softThresholdTokens, Math.max(8192,Math.floor(messageBudgetTokens * .18))));
++	const nativeRetainTokens = policy.retainTokens === void 0 ? Math.floor(messageBudgetTokens * policy.retainRatio) : policy.retainTokens;
++	const retainTokens = policy.softThresholdTokens === void 0 ? nativeRetainTokens :
++		Math.max(0, Math.min(nativeRetainTokens, policy.softRetainTokens ?? Infinity, Math.floor(thresholdTokens * .6)));
+ 	if (retainTokens >= thresholdTokens) throw new TargetPressureConfigError(targetKey, `BasicCompactionConfig: ${policy.target.provider}/${policy.target.model} retainTokens (${retainTokens}) must be less than threshold tokens ${thresholdTokens}`);
+ 	return deepFreeze({
+ 		target: { ...policy.target },
+ 		contextWindow,
+ 		thresholdRatio: policy.thresholdRatio,
+ 		thresholdTokens,
++		hardThreshold,
+ 		retainTokens,
+ 		summarizationProvider: policy.summarizationProvider,
+ 		summarizationModel: policy.summarizationModel,
+@@ -217,6 +233,8 @@
+ 	const compactionRetries = config.compactionRetries;
+ 	const maxOverflowRetries = config.maxOverflowRetries;
+ 	if (thresholdRatio !== void 0) assertRatio(`${name}.thresholdRatio`, thresholdRatio);
++	if (config.softThresholdTokens !== void 0) assertPositiveInteger(`${name}.softThresholdTokens`, config.softThresholdTokens);
++	if (config.softRetainTokens !== void 0) assertPositiveInteger(`${name}.softRetainTokens`, config.softRetainTokens);
+ 	if (headroomTokens !== void 0) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens);
+ 	if (retainRatio !== void 0) assertRatio(`${name}.retainRatio`, retainRatio);
+ 	if (retainTokens !== void 0) assertNonNegativeInteger(`${name}.retainTokens`, retainTokens);
+@@ -276,7 +294,8 @@
+ 	"",
+ 	"Include:",
+ 	"- Current progress and key decisions made",
+-	"- Important context, constraints, or user preferences",
++	"- Important durable user context and explicitly expressed preferences; keep source and uncertainty, not current host snapshots or authority notices",
++	"- Preserve still-open promises, current task IDs, checkpoints and references to original Work evidence. Never replace task completion proof with a summary claim.",
+ 	"- What remains to be done (clear next steps)",
+ 	"- Any critical data, examples, or references needed to continue",
+ 	"",
+@@ -484,6 +503,7 @@
+ 		const summarized = await summarizeCompaction(dependencies, prepareCompaction(dependencies, session, selection), agent, compactionId, options.sourceCommandId, assertStable, signal);
+ 		if (options.owner === null) signal?.throwIfAborted();
+ 		assertStable(dependencies, session, summarized);
++		if (summarized.ownerForgetKey !== (dependencies.ownerForgetKey?.(session) ?? "")) throw new SurfaceChangedError("compaction: owner forget scope changed; discarded pending checkpoint");
+ 		stage = "commit";
+ 		const pending = commitCompactionBody(session, startEvent, summarized);
+ 		closing = true;
+@@ -576,13 +596,15 @@
+ 	const measurement = dependencies.meter.measure(session);
+ 	const selectedNodes = measurement.nodes.slice(selection.startIdx, selection.endIdx + 1);
+ 	if (selectedNodes.length !== selection.shadowedSeqs.length || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) throw new SurfaceChangedError("compaction: selected surface changed before summarization began");
++	const ownerForgetKey=dependencies.ownerForgetKey?.(session) ?? "";
+ 	return {
++		ownerForgetKey,
+ 		...selection,
+ 		measurement,
+ 		selectedNodes,
+ 		shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.heuristicTokens, 0),
+ 		shadowedRouteTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
+-		input: buildSummarizationInput(session, selection.shadowedSeqs)
++		input: buildSummarizationInput(session, selection.shadowedSeqs, ownerForgetKey)
+ 	};
+ }
+ /** Run the summarizer and frame its replacement checkpoint. */
+@@ -699,11 +721,48 @@
+ * @param shadowedSeqs - the surface-node seqs, in order, being compacted.
+ * @returns the replayed conversation prefix to condense.
+ */
+-function buildSummarizationInput(session, shadowedSeqs) {
++// Exclude the confirmed source turn and descendants of a prior checkpoint
++// which summarized it. No plaintext pattern matching or deletion of journal
++// records; independent, explicitly re-learned sources retain distinct IDs.
++function forgottenLineage(session,lastSeq,ownerForgetKey){
++  const blocked=new Set();
++  if(!ownerForgetKey)return blocked;
++  const ids=new Set(JSON.parse(ownerForgetKey));
++  let turnStart=null,tainted=false;
++  for(let seq=0;seq<=lastSeq;seq++){
++    const e=session.eventAt(SessionSeq(seq));
++    if(e.type==="turn/start"){turnStart=seq;tainted=false;}
++    if(e.type==="user/message"&&ids.has(e.data?.id)){
++      if(turnStart!==null){for(let i=turnStart;i<seq;i++)blocked.add(i);tainted=true;}
++      blocked.add(seq);
++    }
++    if(tainted||e.sourceEventSeqs?.some(i=>blocked.has(i)))blocked.add(seq);
++    if(e.type==="turn/end"){tainted=false;turnStart=null;}
++  }
++  return blocked;
++}
++function buildSummarizationInput(session, shadowedSeqs, ownerForgetKey) {
+ 	const header = session.requestHeader();
+ 	const head = systemHead(session, session.surface.nodes[0]);
+ 	const system = head === void 0 ? null : session.deriveEventMessage(head);
+-	const regionMessages = shadowedSeqs.map((seq) => session.deriveEventMessage(session.eventAt(seq))).filter((message) => message !== null);
++	const excluded=forgottenLineage(session,shadowedSeqs.at(-1),ownerForgetKey);
++	const regionMessages = shadowedSeqs.map((seq) => {
++		if(excluded.has(seq))return null;
++		const event = session.eventAt(seq);
++		const data = event?.data;
++		const source = data?.source;
++		// Chat host snapshots and automatic recall are replaceable pointers,
++		// not durable conversation facts. Never copy them into a summary,
++		// where old owner rules or forgotten facts could become permanent.
++		if (session.header?.agentPreset === "dsh-go-companion" && event?.type === "user/message") {
++			if (source?.kind === "runtime-context" && source.form === "snapshot") return null;
++			if (source?.kind === "plugin:memos-local-memory") return null;
++			if (source?.kind === "plugin:dsh-go-bridge" && source.form === "notice" &&
++				data.content?.length === 1 && data.content[0]?.type === "text" &&
++				/^(本轮来自宿主主人通道。|本轮未确认主人身份，|（历史宿主关系快照已失效；)/u.test(data.content[0].text)) return null;
++		}
++		return session.deriveEventMessage(event);
++	}).filter((message) => message !== null);
+ 	return {
+ 		...header?.tools === void 0 ? {} : { tools: header.tools },
+ 		messages: system === null ? regionMessages : [system, ...regionMessages]
+@@ -813,6 +872,8 @@
+ 	provider: z.string().required(),
+ 	model: z.string().required(),
+ 	thresholdRatio: thresholdRatioSchema,
++	softThresholdTokens: maxTokensSchema,
++	softRetainTokens: maxTokensSchema,
+ 	headroomTokens: headroomTokensSchema,
+ 	retainRatio: retainRatioSchema,
+ 	retainTokens: retainTokensSchema,
+@@ -839,6 +900,8 @@
+ 	];
+ 	static Config = z.object({
+ 		thresholdRatio: thresholdRatioSchema,
++		softThresholdTokens: maxTokensSchema,
++		softRetainTokens: maxTokensSchema,
+ 		headroomTokens: headroomTokensSchema,
+ 		retainRatio: retainRatioSchema,
+ 		retainTokens: retainTokensSchema,
+@@ -855,6 +918,10 @@
+ 	warnedPressureConfigTargets = /* @__PURE__ */ new Set();
+ 	overflowRetries = /* @__PURE__ */ new WeakMap();
+ 	overflowAgents = /* @__PURE__ */ new WeakMap();
++	deferredSoft = new WeakMap();
++	idleSoftAbort = new WeakMap();
++	softFailureUntil = new WeakMap();
++	softPressureTurns = /* @__PURE__ */ new WeakMap();
+ 	/** Registered at construction; `summarize()` awaits it, so no read precedes readiness. */
+ 	answeredRoute;
+ 	constructor(ctx, config = {}) {
+@@ -906,8 +973,21 @@
+ 			return next();
+ 		});
+ 		ctx.on("agent/status", ({ agent, status }) => {
+-			if (status === "idle") this.overflowRetries.delete(agent);
++			if (status === "idle") {
++        this.overflowRetries.delete(agent);
++        const request=this.deferredSoft.get(agent);
++        if(request){
++          this.deferredSoft.delete(agent);
++          // Yield to the native driver. No periodic job or cold-start scan.
++          queueMicrotask(()=>this._tryIdleSoft(agent,request));
++        }
++      }
+ 		});
++		ctx.on("agent/inbox/inserted",({agent})=>{
++      // Any submitted work takes priority; abort only this auxiliary call.
++      this.deferredSoft.delete(agent);
++      this.idleSoftAbort.get(agent)?.abort();
++    });
+ 		ctx.on("session/event", (session, event) => {
+ 			if (event.type !== "assistant/message") return;
+ 			const agent = this.overflowAgents.get(session);
+@@ -941,6 +1021,60 @@
+ 			return { kind: "retry" };
+ 		});
+ 	}
++  _tryIdleSoft(agent,request) {
++    if(agent.status!=="idle"||agent.inbox?.hasPending||this.idleSoftAbort.has(agent)||
++      Date.now()<(this.softFailureUntil.get(agent)??0))return;
++    const session=agent.session;
++    if(routedTarget(session)?.provider!==request.provider||
++      routedTarget(session)?.model!==request.model)return;
++    // A shared provider may have as few as two slots. Preserve the spare for
++    // the next owner request when any sibling is already running. This only
++    // skips optional maintenance; never throttle or cancel real Work.
++    if(this.ctx.agents?.list().some(other=>other!==agent&&other.status==="running"&&
++      routedTarget(other.session)?.provider===request.provider))return;
++    const controller=new AbortController();
++    this.idleSoftAbort.set(agent,controller);
++    let job;
++    try {
++      job=agent.runMaintenance(async maintenanceSignal=>{
++        const signal=AbortSignal.any([maintenanceSignal,controller.signal]);
++        signal.throwIfAborted();
++        const meter=this.ctx.tokenMeter;
++        const measurement=meter.measure(session);
++        if(measurement.totalTokens<request.threshold)return;
++        // Reprice the completed foreground turn, including its final provider
++        // usage. Static prompt/tools alone must not trigger repeated summaries.
++        const density=Math.max(1,measurement.totalTokens/Math.max(1,measurement.surfaceTokens));
++        const retain=Math.max(4096,Math.floor(request.retain/density));
++        const range=selectCompactableRange(session,measurement,retain);
++        if(!range)return;
++        const start=measurement.nodes.findIndex(n=>n.seq===range.start);
++        const end=measurement.nodes.findIndex(n=>n.seq===range.end);
++        if(start<0||end<start||measurement.nodes.slice(start,end+1).reduce((sum,n)=>sum+n.tokens,0)<4096)return;
++        const deps=this.regionDependencies();
++        const summarize=deps.summarize;
++        // Some transports cannot interrupt an in-flight request. Release the
++        // native maintenance lane promptly; ignore late model output (no CAS)
++        // and never resubmit a cancelled call in the same turn.
++        deps.summarize=(input,owner,abort)=>new Promise((resolve,reject)=>{
++          const cancel=()=>{cleanup();reject(abort.reason);};
++          const cleanup=()=>abort.removeEventListener("abort",cancel);
++          if(abort.aborted)return cancel();
++          abort.addEventListener("abort",cancel,{once:true});
++          Promise.resolve().then(()=>{abort.throwIfAborted();return summarize(input,owner,abort);})
++            .then(v=>{cleanup();resolve(v);},e=>{cleanup();reject(e);});
++        });
++        return compactSurfaceRegion(deps,session,range.start,range.end,agent,{
++          owner:null,stability:"selected-span",flush:()=>this.ctx.sessions.flush(session)
++        },signal);
++      });
++    }catch{this.idleSoftAbort.delete(agent);return;}
++    Promise.resolve(job).catch(()=>{
++      // Interrupting a slow provider can still cost money. Suppress flapping,
++      // never block the foreground and leave hard/overflow recovery untouched.
++      this.softFailureUntil.set(agent,Date.now()+30000);
++    }).finally(()=>{if(this.idleSoftAbort.get(agent)===controller)this.idleSoftAbort.delete(agent);});
++  }
+ 	/**
+ 	* Summarize the replayed conversation region through a direct one-shot
+ 	* `ctx.llm.stream()` call whose prefix reuses the conversation's own system
+@@ -996,7 +1130,17 @@
+ 		assertNoActiveCompaction(agent.session, "automatic pressure compaction");
+ 		const targetKey = `${target.provider}/${target.model}`;
+ 		if (info.context === void 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: no context capacity for ${targetKey}; configure contextWindow on that adapter model`);
+-		const spec = resolveCompactSpec(policy, info.context.contextWindow, reservedCompletionTokens(header, info.defaultMaxTokens));
++		// Model switches must respect actual capacity, not the Chat soft target.
++		const hardPolicy = requireBelowThreshold ? { ...policy, softThresholdTokens: void 0, softRetainTokens: void 0 } : policy;
++		const spec = resolveCompactSpec(hardPolicy, info.context.contextWindow, reservedCompletionTokens(header, info.defaultMaxTokens));
++		// Remember the actual route budget even below pressure, so a long final
++		// response can qualify after completion without needing another user turn.
++		if(!requireBelowThreshold && spec.thresholdTokens<spec.hardThreshold &&
++			agent.session.header?.agentPreset==="dsh-go-companion" && typeof agent.runMaintenance==="function" &&
++			Date.now()>=(this.softFailureUntil.get(agent)??0)){
++			this.deferredSoft.set(agent,{provider:target.provider,model:target.model,
++				threshold:spec.thresholdTokens,retain:spec.retainTokens});
++		}
+ 		if (measurement.totalTokens < spec.thresholdTokens) return null;
+ 		if (prune !== void 0) {
+ 			prune.pruneSession(agent.session);
+@@ -1004,15 +1148,39 @@
+ 		}
+ 		if (measurement.totalTokens < spec.thresholdTokens) return null;
+ 		let result = null;
+-		for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
+-			const range = selectCompactableRange(agent.session, measurement, spec.retainTokens);
++		// Actual provider input/cache usage often exceeds the engine's fixed
++		// four-characters/token estimate (especially multilingual Chat).
++		// Scale the retained tail to the observed route density and permit only
++		// one best-effort checkpoint at soft pressure, preventing summary loops.
++		// Real hard pressure/overflow keeps the native recovery behavior.
++		const softOnly = spec.thresholdTokens < spec.hardThreshold && measurement.totalTokens < spec.hardThreshold;
++		const observedDensity = softOnly ? Math.max(1, measurement.totalTokens / Math.max(1, measurement.surfaceTokens)) : 1;
++		const retainedTail = Math.floor(spec.retainTokens / observedDensity);
++		const softTurn = softOnly ? inspectCompactionEntryState(agent.session).openTurn : null;
++		if (softOnly && (softTurn === null || this.softPressureTurns.get(agent.session) === softTurn)) return null;
++    if(softOnly && agent.session.header?.agentPreset==="dsh-go-companion" && typeof agent.runMaintenance==="function"){
++      this.softPressureTurns.set(agent.session,softTurn);
++      // This replaces an already-eligible native soft attempt. There is no
++      // extra model route, proactive timer, retry loop, or increased authority.
++      if(Date.now()>=(this.softFailureUntil.get(agent)??0))this.deferredSoft.set(agent,{
++        provider:target.provider,model:target.model,
++        threshold:spec.thresholdTokens,retain:spec.retainTokens
++      });
++      return null;
++    }
++		if(!softOnly)this.deferredSoft.delete(agent);
++		for (let attempt = 0; attempt <= (softOnly ? 0 : spec.compactionRetries); attempt += 1) {
++			const range = selectCompactableRange(agent.session, measurement, retainedTail);
+ 			if (range === null) {
+ 				if (result === null && !requireBelowThreshold) return null;
+ 				throw new Error(`no safe compaction range can reduce context below threshold (${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`);
+ 			}
++			// Record before the auxiliary call: provider failure must not
++			// trigger a fresh soft compaction on every tool step in this turn.
++			if (softOnly) this.softPressureTurns.set(agent.session, softTurn);
+ 			result = await this.compactRegion(range.start, range.end, agent, signal);
+ 			measurement = meter.measure(agent.session, header);
+-			if (measurement.totalTokens < spec.thresholdTokens) return result;
++			if (softOnly || measurement.totalTokens < spec.thresholdTokens) return result;
+ 		}
+ 		throw new Error(`compaction still above threshold after ${spec.compactionRetries + 1} compaction attempts (${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`);
+ 	}
+@@ -1070,6 +1238,13 @@
+ 	regionDependencies() {
+ 		return {
+ 			meter: this.ctx.tokenMeter,
++			ownerForgetKey:session=>{
++				if(session.header?.agentPreset!=="dsh-go-companion")return "";
++				const rows=this.ctx.get?.("zyCuratedMemory")?.forgetTombstones?.()??[];
++				if(!Array.isArray(rows))throw Error("owner forget scope temporarily unavailable");
++				const ids=[...new Set(rows.map(w=>w.source_id).filter(id=>typeof id==="string"&&id))].sort();
++				return ids.length?JSON.stringify(ids):"";
++			},
+ 			summarize: (input, owner, abort) => this.summarize(input, owner, abort),
+ 			recover: (error, agent, sourceEventSeqs, signal) => this.ctx.waterfall("compaction/summary-error", {
+ 				session: agent.session,

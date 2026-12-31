@@ -1,0 +1,420 @@
+{
+  "schema": 1,
+  "id": "spark",
+  "name": "小星",
+  "author": "1846702260-ops",
+  "license": "本仓自有 · AGPL-3.0",
+  "source": "tool/make_spark_pet.py（纯程序绘制，无上游图形）",
+  "pixelArt": true,
+  "scale": 8,
+  "canvas": {
+    "w": 20,
+    "h": 20
+  },
+  "anchor": {
+    "x": 10.0,
+    "baseline": 18
+  },
+  "contentBox": {
+    "x": 2,
+    "y": 2,
+    "w": 16,
+    "h": 16
+  },
+  "hitBoxes": {
+    "default": {
+      "x": 4,
+      "y": 4,
+      "w": 13,
+      "h": 13
+    },
+    "wide": {
+      "x": 2,
+      "y": 2,
+      "w": 16,
+      "h": 16
+    },
+    "sleeping": {
+      "x": 4,
+      "y": 6,
+      "w": 13,
+      "h": 11
+    },
+    "byAnim": {
+      "thinking": {
+        "x": 3,
+        "y": 3,
+        "w": 15,
+        "h": 15
+      }
+    },
+    "wideAnims": [
+      "working",
+      "waking"
+    ],
+    "sleepingAnims": [
+      "sleeping"
+    ]
+  },
+  "animations": {
+    "idle": {
+      "sheet": "idle.png",
+      "frameW": 160,
+      "frameH": 160,
+      "cols": 8,
+      "box": {
+        "x": 2,
+        "y": 2,
+        "w": 16,
+        "h": 16
+      },
+      "loop": true,
+      "ms": 880,
+      "frames": [
+        {
+          "i": 0,
+          "ms": 110
+        },
+        {
+          "i": 1,
+          "ms": 110
+        },
+        {
+          "i": 2,
+          "ms": 110
+        },
+        {
+          "i": 3,
+          "ms": 110
+        },
+        {
+          "i": 4,
+          "ms": 110
+        },
+        {
+          "i": 5,
+          "ms": 110
+        },
+        {
+          "i": 6,
+          "ms": 110
+        },
+        {
+          "i": 7,
+          "ms": 110
+        }
+      ]
+    },
+    "idle-look": {
+      "sheet": "idle-look.png",
+      "frameW": 160,
+      "frameH": 160,
+      "cols": 8,
+      "box": {
+        "x": 2,
+        "y": 2,
+        "w": 16,
+        "h": 16
+      },
+      "loop": true,
+      "ms": 880,
+      "frames": [
+        {
+          "i": 0,
+          "ms": 110
+        },
+        {
+          "i": 1,
+          "ms": 110
+        },
+        {
+          "i": 2,
+          "ms": 110
+        },
+        {
+          "i": 3,
+          "ms": 110
+        },
+        {
+          "i": 4,
+          "ms": 110
+        },
+        {
+          "i": 5,
+          "ms": 110
+        },
+        {
+          "i": 6,
+          "ms": 110
+        },
+        {
+          "i": 7,
+          "ms": 110
+        }
+      ]
+    },
+    "thinking": {
+      "sheet": "thinking.png",
+      "frameW": 160,
+      "frameH": 160,
+      "cols": 8,
+      "box": {
+        "x": 2,
+        "y": 2,
+        "w": 16,
+        "h": 16
+      },
+      "loop": true,
+      "ms": 880,
+      "frames": [
+        {
+          "i": 0,
+          "ms": 110
+        },
+        {
+          "i": 1,
+          "ms": 110
+        },
+        {
+          "i": 2,
+          "ms": 110
+        },
+        {
+          "i": 3,
+          "ms": 110
+        },
+        {
+          "i": 4,
+          "ms": 110
+        },
+        {
+          "i": 5,
+          "ms": 110
+        },
+        {
+          "i": 6,
+          "ms": 110
+        },
+        {
+          "i": 7,
+          "ms": 110
+        }
+      ]
+    },
+    "working": {
+      "sheet": "working.png",
+      "frameW": 160,
+      "frameH": 160,
+      "cols": 8,
+      "box": {
+        "x": 2,
+        "y": 2,
+        "w": 16,
+        "h": 16
+      },
+      "loop": true,
+      "ms": 880,
+      "frames": [
+        {
+          "i": 0,
+          "ms": 110
+        },
+        {
+          "i": 1,
+          "ms": 110
+        },
+        {
+          "i": 2,
+          "ms": 110
+        },
+        {
+          "i": 3,
+          "ms": 110
+        },
+        {
+          "i": 4,
+          "ms": 110
+        },
+        {
+          "i": 5,
+          "ms": 110
+        },
+        {
+          "i": 6,
+          "ms": 110
+        },
+        {
+          "i": 7,
+          "ms": 110
+        }
+      ]
+    },
+    "sleeping": {
+      "sheet": "sleeping.png",
+      "frameW": 160,
+      "frameH": 160,
+      "cols": 8,
+      "box": {
+        "x": 2,
+        "y": 2,
+        "w": 16,
+        "h": 16
+      },
+      "loop": true,
+      "ms": 660,
+      "frames": [
+        {
+          "i": 0,
+          "ms": 110
+        },
+        {
+          "i": 1,
+          "ms": 110
+        },
+        {
+          "i": 2,
+          "ms": 110
+        },
+        {
+          "i": 3,
+          "ms": 110
+        },
+        {
+          "i": 4,
+          "ms": 110
+        },
+        {
+          "i": 5,
+          "ms": 110
+        }
+      ]
+    },
+    "waking": {
+      "sheet": "waking.png",
+      "frameW": 160,
+      "frameH": 160,
+      "cols": 8,
+      "box": {
+        "x": 2,
+        "y": 2,
+        "w": 16,
+        "h": 16
+      },
+      "loop": true,
+      "ms": 660,
+      "frames": [
+        {
+          "i": 0,
+          "ms": 110
+        },
+        {
+          "i": 1,
+          "ms": 110
+        },
+        {
+          "i": 2,
+          "ms": 110
+        },
+        {
+          "i": 3,
+          "ms": 110
+        },
+        {
+          "i": 4,
+          "ms": 110
+        },
+        {
+          "i": 5,
+          "ms": 110
+        }
+      ]
+    },
+    "content": {
+      "sheet": "content.png",
+      "frameW": 160,
+      "frameH": 160,
+      "cols": 8,
+      "box": {
+        "x": 2,
+        "y": 2,
+        "w": 16,
+        "h": 16
+      },
+      "loop": true,
+      "ms": 220,
+      "frames": [
+        {
+          "i": 0,
+          "ms": 110
+        },
+        {
+          "i": 1,
+          "ms": 110
+        }
+      ]
+    }
+  },
+  "states": {
+    "idle": [
+      "idle",
+      "idle-look"
+    ],
+    "thinking": [
+      "thinking"
+    ],
+    "working": [
+      "working"
+    ],
+    "juggling": [
+      "working"
+    ],
+    "sweeping": [
+      "working"
+    ],
+    "notification": [
+      "idle-look"
+    ],
+    "attention": [
+      "idle-look"
+    ],
+    "error": [
+      "idle"
+    ],
+    "carrying": [
+      "working"
+    ],
+    "sleeping": [
+      "sleeping"
+    ],
+    "waking": [
+      "waking"
+    ]
+  },
+  "idlePool": {
+    "anims": [
+      {
+        "anim": "idle-look",
+        "ms": 2400,
+        "weight": 0.35
+      }
+    ],
+    "everyMs": {
+      "mean": 90000,
+      "min": 40000,
+      "max": 180000
+    }
+  },
+  "timings": {
+    "minDisplay": 900,
+    "autoReturn": 2400,
+    "playMs": {
+      "content": 2400
+    }
+  },
+  "sleep": {
+    "afterMs": 90000
+  },
+  "roam": {
+    "flip": false
+  }
+}

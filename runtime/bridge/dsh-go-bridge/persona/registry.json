@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "note": "The baseline version is always the last-resort fallback if the active version is unavailable or not owner-confirmed.",
+  "active": "chen-zhiyao-v1.0",
+  "baseline": "chen-zhiyao-v1.0",
+  "versions": {
+    "chen-zhiyao-v1.0": {
+      "file": "chen-zhiyao-v1.0.json",
+      "sha256": "a4a195d02b698946105f795dbccf8776527def0ff10b69862f54f481d2762dea"
+    }
+  }
+}
