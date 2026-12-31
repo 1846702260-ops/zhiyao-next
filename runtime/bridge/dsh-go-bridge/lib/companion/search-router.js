@@ -34,6 +34,8 @@ export function searchReadiness(budget,policy){
  const active=routes.states.filter(s=>routes.selectedProviders.includes(s.provider));
  if(active.length&&active.every(s=>s.state==='rate-limited'))return {...routes,state:'unavailable',reason:'provider-rate-limited'};
  if(active.some(s=>s.state==='candidates-returned'))return {...routes,state:'available',reason:null,verification:'candidates-only'};
+ if(active.length&&active.every(s=>s.state==='unauthorized'))return {...routes,state:'unavailable',reason:'provider-access-restricted'};
+ if(active.length&&active.every(s=>['unauthorized','rate-limited','timeout','unavailable','invalid_response'].includes(s.state)))return {...routes,state:'unavailable',reason:'no-responsive-approved-provider'};
  if(active.some(s=>s.state==='unknown'))return {...routes,state:'unknown',reason:'provider-not-yet-verified'};
  return {...routes,state:'unknown',reason:'no-recent-relevant-candidates'};
 }
@@ -147,5 +149,6 @@ export async function routedPublicSearch({budget,policy,query,signal,requestId='
  if(observedUnmatched)return finish('irrelevant_results',[],{reason:'no-relevant-candidate'});
  if(observedEmpty)return finish('no_results',[],{reason:'provider-empty'});
  if(providerLimited)return finish('provider_rate_limited',[],{reason:'upstream-rate-limited'});
+ if(transport==='unauthorized')return finish('provider_access_restricted',[],{reason:'upstream-access-restricted'});
  return finish(transport??'unavailable');
 }

@@ -8,7 +8,7 @@ const MAX=6000;
 const normal=v=>String(v??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 const hash=v=>createHash('sha256').update(v).digest('hex').slice(0,16);
 const PRIVATE_REF=/(?:我的|我家|我住|我们家|主人(?:的)?|私人|私有|私密|秘密|个人资料|本机文件|记忆库)(?:[^，。！？\n]{0,24})(?:地址|笔记|记忆|文件|账号|资料|密码|证件|信息|电话|设备|偏好)|(?:私人|私密|隐私|保密|不可公开|内部资料)|\b(?:private|personal|confidential|secret)\b/i;
-const SENSITIVE=/(?:bearer\s+\S+|(?:password|secret|token|api[_-]?key|密码|令牌|密钥)\s*[:=：]\s*\S+|sk-[\w-]{12}|-----BEGIN .*PRIVATE KEY|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?<!\d)1[3-9]\d{9}(?!\d)|(?<!\d)\d{7,}(?!\d)|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:[A-Za-z]:[\\/]|\/(?:home|root|Users|etc)\/)|[a-z0-9_-]{32,})/i;
+const SENSITIVE=/(?:(?:\b(?:otp|verification code|one-time (?:code|password))\b|验证码|动态口令|口令码)[\s:=：#-]{0,8}\d(?:[ -]?\d){3,7}(?!\d)|bearer\s+\S+|(?:password|secret|token|api[_-]?key|密码|令牌|密钥)\s*[:=：]\s*\S+|sk-[\w-]{12}|-----BEGIN .*PRIVATE KEY|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?<!\d)1[3-9]\d{9}(?!\d)|(?<!\d)\d{7,}(?!\d)|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:[A-Za-z]:[\\/]|\/(?:home|root|Users|etc)\/)|[a-z0-9_-]{32,})/i;
 export const containsPrivateReference=v=>PRIVATE_REF.test(String(v??''));
 export const safePublicValue=v=>typeof v==='string'&&v.trim().length>0&&!SENSITIVE.test(v)&&!/[\u0000-\u001f]/.test(v);
 function pieces(input){

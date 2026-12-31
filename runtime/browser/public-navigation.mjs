@@ -25,3 +25,22 @@ export function previewNavigation(url){
   return !!safeNavigation(url)&&[...url.searchParams].every(([k,v])=>
     /^(page|lang|locale|sort|order|tab|view)$/i.test(k)&&/^[a-z0-9_-]{1,24}$/i.test(v));
 }
+
+// Public-reading sessions can follow a normal link without giving page scripts
+// a click gesture. Non-navigation controls with unclear effects go to the owner.
+export function publicLinkDestination(href,base){
+  if(typeof href!=='string'||!href.trim())return null;
+  let u;try{u=new URL(href,base);}catch{return null;}
+  if(u.protocol!=='https:')return null;
+  let path;try{path=decodeURIComponent(u.pathname);}catch{return null;}
+  if(/(?:^|[\/_-])(?:checkout|purchase|place[-_]?order|refund|pay(?:ment)?|delete|remove|unsubscribe|logout|send|publish|authorize|confirm[-_]?order)(?:[\/_-]|$)/iu.test(path))return null;
+  return safeNavigation(u);
+}
+
+// Common in-page reading controls stay operable. Opaque transaction buttons
+// are not part of an anonymous read grant; credentials and writes are never sent.
+export function publicReaderControl(role,expanded,hasPopup,label){
+  return ['tab','option','combobox'].includes(role)||['true','false'].includes(expanded)||
+    ['true','menu','listbox'].includes(hasPopup)||
+    /(?:\b(?:search|next page|previous page|show more|read more|expand|collapse|menu|zoom in|zoom out)\b|搜索|下一页|上一页|展开|收起|更多结果|目录|放大|缩小)/iu.test(label??'');
+}

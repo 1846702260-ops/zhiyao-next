@@ -50,6 +50,7 @@ export function trackWorkPublicOrigin(ctx,acceptAgent,{allowManual=true}={}){
   if(!origin)return denied('owner_origin_missing','未核实当前实际主人/已受理任务的公开目标，本次未联网。');
   const policy=ctx.get('zyOwnerPolicy');
   const live=()=>turns.get(exec.agent.session)===origin&&!exec.signal.aborted&&(origin.manualWork||!policy?.blocked?.(action));
+  origin.publicGrant=name=>!!policy&&turns.get(exec.agent.session)===origin&&!policy.blocked?.(name);
   if(!live())return denied('owner_disabled','主人权限已撤回或本轮结束，未继续联网。');
   let args={action,[action==='search'?'query':'url']:value,...(typeof hint==='string'?{purpose:hint}:{})};
   let refusal=authorize(origin,args);

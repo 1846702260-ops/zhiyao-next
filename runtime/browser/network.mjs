@@ -55,6 +55,7 @@ export async function network(context,origin,human,fixture,publicRead=false){
         !headers.cookie&&!headers.authorization&&!human()&&previewNavigation(url);
       if(resource==='document')recordDocument(url.href,false);
       for(const h of ['connection','proxy-authorization','authorization','accept-encoding','transfer-encoding'])delete headers[h];
+      if(publicRead&&!human())delete headers.cookie;
       if(external)for(const key of Object.keys(headers))if(!['accept','accept-language','user-agent'].includes(key))delete headers[key];
       headers.host=url.host;
       const address=test?'127.0.0.1':await publicAddress(url);
