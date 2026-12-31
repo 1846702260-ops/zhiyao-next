@@ -3,7 +3,7 @@ const max=4096,CHAT='dsh-go-companion';
 const unknown=(sessionId=null,extra={})=>({ok:true,v:1,sessionId,coverage:'unknown',items:[],...extra});
 /** Owner-only canonical Chat, bounded native live/cold history read. No agent
  * creation, no migrations and no private native arguments in the projection. */
-export async function readOwnerIntentSnapshot({ctx,mainChat,policy,signal}={}){
+export async function readOwnerIntentSnapshot({ctx,mainChat,policy,signal,admissionProjection}={}){
  let handle;
  try{
   const pointer=await mainChat.get({signal});
@@ -31,7 +31,23 @@ export async function readOwnerIntentSnapshot({ctx,mainChat,policy,signal}={}){
    events.push(...part);
   }
   if(!mainChat.isCurrent(pointer)||signal?.aborted)return unknown(id,{resetReason:'main-chat-changed'});
-  return {...projectOwnerIntents(events,id,{coverage:first===0?'complete':'bounded',policyRevision:policy?.snapshot?.()?.revision,active:ctx.get('agents')?.get?.(id)?.status==='running'}),throughSeq:end-1,scopeId:pointer.scopeId,mainRevision:pointer.revision};
+  const projected=projectOwnerIntents(events,id,{coverage:first===0?'complete':'bounded',policyRevision:policy?.snapshot?.()?.revision,active:ctx.get('agents')?.get?.(id)?.status==='running'});
+  if(typeof admissionProjection==='function'){
+    const work=projected.items.filter(r=>r.action.startsWith('work.'));
+    const states=await admissionProjection(id,work.map(r=>r.requestId));
+    if(!mainChat.isCurrent(pointer)||signal?.aborted)return unknown(id,{resetReason:'main-chat-changed'});
+    for(const r of work){
+      const actual=states?.[r.requestId];if(!actual)continue;
+      r.nativeTaskState=actual.nativeTaskState;r.reservationState=actual.reservationState;
+      // A pre-prompt terminal budget fence or exact durable native prompt
+      // can settle a crash between side effect and original intent finalize.
+      if(['submitting','unknown'].includes(r.phase)){
+        if(actual.nativeTaskState==='accepted'){r.phase='accepted';r.resultId=actual.taskId;r.code='native_admission_readback';r.projected=true;}
+        else if(actual.nativeTaskState==='not-submitted'){r.phase='rejected';r.code=actual.code;r.projected=true;}
+      }
+    }
+  }
+  return {...projected,throughSeq:end-1,scopeId:pointer.scopeId,mainRevision:pointer.revision};
  }catch{return unknown(null,{resetReason:'native-intents-unavailable'});}
  finally{try{await handle?.close?.();}catch{}}
 }

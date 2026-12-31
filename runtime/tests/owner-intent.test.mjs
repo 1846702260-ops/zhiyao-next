@@ -132,3 +132,38 @@ test('cancelled old proposal cannot be revived in read-only projection by later 
  assert.equal(project().items.find(x=>x.intentId===old.intentId)?.phase,'revoked');
  assert.equal(project().items.find(x=>x.intentId===replacement.intentId)?.phase,'completed');
 });
+
+import {workClaimMode} from '../bridge/dsh-go-bridge/lib/companion/owner-intent.js';
+test('native work claim separates status / old reference / new ordinary task without relying on a model-supplied quotation',()=>{
+ for(const q of ['现在进展怎么样？','还是没好吗','这个工具能不能正常用了？','为什么还没有结果','上一个任务完成没','继续看原来的进度'])
+   assert.equal(workClaimMode(q,{hasReference:true}),q==='这个工具能不能正常用了？'?'status':'status',q);
+ assert.equal(workClaimMode('那现在呢',{ownerObjective:'请测试所有公开工具，禁止修改设置'}),'reference');
+ assert.equal(workClaimMode('先测试全部公开工具，禁止修改设置和删除文件'), 'fresh');
+ assert.equal(workClaimMode('另开一个任务，读取 sample.txt 并整理一段摘要'), 'fresh');
+ assert.equal(workClaimMode('今年哪一天春节？'), 'query');
+ assert.equal(workClaimMode('我今天有点累'), 'proposal');
+ assert.equal(workClaimMode('算了，取消'), 'revoked');
+ assert.equal(workClaimMode('可以'), 'confirmation');
+});
+test('native owner task reference persists across hours, status remains read-only after expiry/policy/revocation and cannot relaunch',async()=>{
+ const f=fixture(),o=f.user('测试合成公开工具，禁止修改设置和删除文件');
+ const args={action:'standard-work',objective:'按要求做只读测试'};
+ const opts={payload:args,targetRefs:[{kind:'owner-work-scope',id:'sample'}],risk:'ordinary',toolName:'zy_read',direct:true};
+ const a=await f.authority(o,f.call(args,'zy_read')).authorize('work.standard-work',opts);
+ assert(a.ok&&a.valid());
+ assert((await f.authority(o,f.call(args,'zy_read')).finish(a,{state:'accepted',resultId:'muse-work-001'})).ok);
+ f.assistant('合成测试已安排。');
+ f.advance(5*60*60*1000);
+ let next=f.user('现在进度怎么样');
+ let auth=f.authority(next,f.call({action:'status'},'zy_read'));
+ let r=await auth.workReferences({intentId:a.intentId});
+ assert.equal(r.items[0].requestId,a.requestId);assert.equal(r.items[0].resultId,'muse-work-001');
+ assert.equal(r.items[0].referenceState,'expired');assert.equal(r.items[0].canStartNew,false);
+ assert.equal(f.session.events.filter(e=>e.type===OWNER_INTENT_EVENT).length,2);
+ f.revise();next=f.user('看看原任务现在状态');
+ auth=f.authority(next,f.call({action:'status'},'zy_read'));
+ r=await auth.workReferences({taskId:'muse-work-001'});assert.equal(r.items[0].referenceState,'policy-changed');
+ next=f.user('取消之前的工作');auth=f.authority(next,f.call({action:'status'},'zy_read'));
+ r=await auth.workReferences();assert.equal(r.items[0].referenceState,'revoked');assert.equal(r.items[0].canStartNew,false);
+ assert.equal((await auth.workReferences({intentId:'f'.repeat(64)})).items.length,0);
+});

@@ -246,6 +246,44 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
  });
  return {ok:true,v:1,sessionId,coverage,throughSeq:events.length?Math.max(...events.map(e=>e.seq).filter(Number.isSafeInteger)):-1,items:items.slice(0,24),pendingCount:items.filter(r=>r.phase==='proposed').length,pendingCountComplete:coverage==='complete'};
 }
+/** Side-effect safety classification, NOT a password or model intent
+ * classifier. The model may always propose a concrete new task; only a
+ * fresh owner instruction with an independent objective can bypass natural
+ * confirmation. A question about a prior execution never becomes a tool
+ * instruction merely because a model copies its wording into a new brief. */
+export function workClaimMode(value,{ownerObjective,hasReference=false}={}){
+ const t=normalized(value);
+ if(!t||isRevocationText(t))return 'revoked';
+ if(naturalOwnerConfirmation(t))return 'confirmation';
+ const citation=typeof ownerObjective==='string'?normalized(ownerObjective):null;
+ const foreignCitation=!!citation&&!t.includes(citation);
+ // Separate genuine, current imperative clauses from conversational
+ // questions and status descriptions. Negated clauses never provide new
+ // authority; model-authored destinations do not participate.
+ const clauses=t.split(/[。；;！？!?\n]+/u).map(x=>x.trim()).filter(Boolean);
+ const observation=/(?:进展|进度|状态|结果|怎么样|如何了|做得怎样|还在|完成(?:了)?[吗没么]|好(?:了)?[吗没么]|成功(?:了)?[吗没么]|有没(?:有)?(?:完成|结果|进展|进度)|为什(?:么|麽)(?:还|没有|没|不)|怎么(?:还|没有|没|不|样)|哪(?:一)?步|是否(?:已经|完成|在做|成功)|什么时候|多久|卡(?:住|了)|status|progress|how far|done yet|is .* finished)/iu;
+ const action=/(?:请|帮我|替我|给我|先|再|立即|现在就|麻烦|去|要你|让你)?\s*(?:查询|搜索|查阅|查找|查一下|查查|验证|测验|实测|测试|检查|整理|研究|分析|比较|对比|制作|生成|创建|新建|撰写|写|读取|阅读|打开|访问|浏览|点击|保存|下载|统计|计算|安排|交办|启动|执行|完成|修复|修改|操作|部署|安装|复制|列出|汇总|处理|search|research|test|check|create|read|open|run|write|compare|summarize|fix)\s*(.+)/iu;
+ const independent=clauses.some(c=>{
+   if(/^(?:不要|别|禁止|不许|不准|无需|不必|不想|never|don't|do not)/iu.test(c))return false;
+   // A question may genuinely request work ("能帮我查一下...吗") but a
+   // bare observation with a verb is not an instruction to act.
+   if(observation.test(c)&&!/(?:请|帮我|替我|麻烦|去查|去测|去做|重新|另[外开]|再次|现在就)/iu.test(c))return false;
+   const m=action.exec(c);if(!m)return false;
+   const target=m[1].trim();
+   if(!target||/^(?:了|了吗|了么|了吗?没有|没|吗|么|吧|一下|这(?:个|些)?|那(?:个|些)?|它|上面|之前|刚才|继续|下去|完了|好的|它们|原任务|原工作|它就行)(?:[，,。！？?! ]*)$/u.test(target))return false;
+   if(/^(?:这个|那个|它|刚才|上面|之前|原(?:任务|工作))(?:(?:的)?(?:状态|进展|进度|结果|情况|完成情况))?$/u.test(target))return false;
+   return true;
+ });
+ if(independent)return 'fresh';
+ if(foreignCitation)return 'reference';
+ if(observation.test(t)||hasReference||/^(?:继续|接着|这个|那个|刚才|上面|原来|之前|那项|还是|再来)(?:[\s，,。！？?!]*|(?:做|试|测|看看|吧|啊|一下|一下呢|如何))$/u.test(t))return 'status';
+ // A self-contained question is not inherently a status check. Trust the
+ // native owner event as the scope; the model may formulate an ordinary
+ // read-only brief without an imperative wording.
+ if(/[?？]$/.test(t)||/^(?:如何|什么|哪些|哪里|怎样|请问|能否|能不能|可不可以|有没有|how|what|where|when|can you)\s*.+/iu.test(t))return 'query';
+ return 'proposal';
+}
+
 export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevision,callId,now=Date.now,writer=appendNativeOwnerIntentRecord}={}){
  const sessionId=origin?.sessionId;
  const live=()=>{try{return !!origin&&origin.owner!=='unauthenticated'&&typeof origin.owner==='string'&&typeof origin.messageId==='string'&&typeof origin.rpcId==='string'&&!!origin.rpcId&&typeof sessionId==='string'&&session?.id===sessionId&&typeof valid==='function'&&valid()===true;}catch{return false;}};
@@ -259,6 +297,28 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
  const safeResult=(r,extra={})=>({...refFields(r),...extra});
  const verified=(r)=>({ok:true,...refFields(r),valid:()=>live()&&revision()===r.ownerPolicyRevision});
  return {
+  /** Read original owner Work records, not tool prose or a guessed task.
+   * Status is allowed after expiry/revocation; this grants no execution
+   * permission or automatic restart. Native accepted jobs continue their
+   * previously frozen own scope, not a later Chat remark. */
+  async workReferences({intentId,taskId}={}){
+   try{
+    const d=await state();if(!d)return {ok:false,coverage:'unknown',items:[]};
+    const stamp=now(),rev=revision(),records=[...d.records.values()].filter(r=>r.ownerId===origin.owner&&r.action.startsWith('work.')&&
+      (intentId===undefined||r.intentId===intentId)&&(taskId===undefined||r.resultId===taskId));
+    const items=records.sort((a,b)=>b.seq-a.seq).filter(r=>{
+      const source=d.ownerEvents.find(e=>e.data.id===r.ownerMessageId&&nativeOwnerId(e.data)===origin.owner);
+      return !!source&&digest(source.data.source.rpcId)===r.ownerEventRef;
+    }).slice(0,4).map(r=>{
+      const later=d.ownerEvents.some(e=>e.seq>r.seq&&nativeOwnerId(e.data)===origin.owner&&isRevocationText(text(e.data)));
+      const referenceState=later?'revoked':r.ownerPolicyRevision!==rev?'policy-changed':stamp>r.expiresAtMs?'expired':'original-scope';
+      const accepted=d.events.find(e=>e.seq>r.seq&&e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.chatSessionId===sessionId&&e.data.requestId===r.requestId&&e.data.status==='accepted'&&SAFE_ID.test(e.data.taskId??''));
+      return {intentId:r.intentId,requestId:r.requestId,action:r.action,phase:accepted?'accepted':r.phase,label:r.label,
+        ownerMessageId:r.ownerMessageId,resultId:r.resultId??accepted?.data.taskId??null,referenceState,canStartNew:false};
+    });
+    return {ok:true,coverage:d.events[0]?.seq===0?'complete':'bounded',items};
+   }catch{return {ok:false,coverage:'unknown',items:[]};}
+  },
   /** A read-only scope can continue the immediately adjacent authenticated
    * owner's goal, never an arbitrary history lookup or model-authored notice.
    * This returns raw source only to the native tool driver. */

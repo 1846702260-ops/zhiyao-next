@@ -1041,7 +1041,7 @@ export function apply(ctx, config) {
         if(requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner')return send(res,403,{error:'denied'});
         if(req.method!=='GET'&&req.method!=='HEAD')return send(res,405,{error:'method-not-allowed'});
         res.setHeader('Cache-Control','no-store');
-        return send(res,200,await readOwnerIntentSnapshot({ctx:webCtx,mainChat,policy:ownerSettings,signal:AbortSignal.timeout(5000)}));
+        return send(res,200,await readOwnerIntentSnapshot({ctx:webCtx,mainChat,policy:ownerSettings,admissionProjection:museTaskRoutes.admissionProjection,signal:AbortSignal.timeout(5000)}));
       }
       if(path==='/dsh-go/v1/zy/main-chat')return ownerMainChatRoute({req,res,url,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',service:mainChat,send,readBody});
       if(path==='/dsh-go/v1/zy/message-search')return ownerMessageSearchRoute({req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',service:messageSearch,send,readBody});

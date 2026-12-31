@@ -107,6 +107,9 @@ function validateState(raw, now, limits) {
     if (!HASH.test(key) || !obj(r) || !PURPOSES.has(r.purpose) || !counter(r.at) ||
         !(r.grantId === null || ids.has(r.grantId)) || !(r.selection === null || obj(r.selection))) throw fail('unavailable', '预算准入记录损坏');
     if (r.selection !== null) normalizeSelection(r.selection);
+    if(r.admissionToken!==undefined&&(!HASH.test(r.admissionToken)||!['reserved','native-possible','closed-unsubmitted'].includes(r.admissionStage)))
+      throw fail('unavailable','预算工作事务身份损坏');
+    if(r.admissionToken===undefined&&r.admissionStage!==undefined)throw fail('unavailable','预算工作事务阶段缺少身份');
     if (r.grantId !== null && (!r.selection || routeKey(r.selection, r.purpose) !== r.grantId)) throw fail('unavailable', '预算准入身份损坏');
     if (r.lateBound !== undefined && (r.lateBound !== true || r.purpose !== 'work' || !r.grantId ||
         typeof r.boundSessionId !== 'string' || !OPAQUE.test(r.boundSessionId) ||
@@ -415,6 +418,8 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     if (stopped()) return reject('stopped', '紧急停止或预算账本不可用，未委派');
     if (typeof requestId !== 'string' || !OPAQUE.test(requestId)) return reject('invalid', '无效的任务请求编号');
     let purpose, selection;
+    const token=options.admissionToken;
+    if(token!==undefined&&!HASH.test(token))return reject('invalid','无效工作准入身份');
     try { purpose = purposeOf(options); selection = options.selection == null ? null : normalizeSelection(options.selection); }
     catch { return reject('invalid', '无效的模型或用途选择'); }
     const t = checkedTime(now);
@@ -423,6 +428,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     const key = sha(requestId);
     const existing = state.reservations[key];
     if (existing) {
+      if(existing.admissionToken!==token||existing.admissionStage==='closed-unsubmitted')return reject('request-conflict','原工作准入事务已关闭或身份不匹配');
       // The bridge initially reserves standard Work before reading the actual
       // native session selection. Subsequent selection-less replay is the same
       // request, but must still be authorized against the now-fixed grant.
@@ -438,9 +444,47 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     next.taskTimes = prune(next.taskTimes, t, limits.taskWindow);
     if (t < next.legacyTaskGuardUntil || next.taskTimes.length >= limits.tasks) { audit('reserve', { ok: false, why: 'rate_limit' }); return reject('rate-limit', '触发自动委派频率保护，非模型额度耗尽'); }
     next.taskTimes.push(t); next.tasksTotal++;
-    next.reservations[key] = { at: t, purpose, selection, grantId: grant?.id ?? null };
+    next.reservations[key] = { at: t, purpose, selection, grantId: grant?.id ?? null, ...(token?{admissionToken:token,admissionStage:'reserved'}:{}) };
     try { commit(next); audit('reserve', { ok: true, requestHash: key, purpose, grantId: grant?.id ?? null }); return true; }
     catch { return reject('unavailable', '准入状态未确认，不重复委派'); }
+  }
+  // Only the trusted in-process task driver uses these three methods. No
+  // raw route/prompt text is accepted from a tool or a public HTTP caller.
+  function admissionState(requestId,admissionToken){
+    if(!available||typeof requestId!=='string'||!OPAQUE.test(requestId)||!HASH.test(admissionToken??''))return 'unverified';
+    const r=state.reservations[sha(requestId)];
+    if(!r)return 'absent';
+    return r.admissionToken===admissionToken?r.admissionStage:'unverified';
+  }
+  function workAdmissionReadback(requestId){
+    if(!available||typeof requestId!=='string'||!OPAQUE.test(requestId))return {state:'unverified'};
+    const key=sha(requestId),r=state.reservations[key];
+    if(!r)return {state:'absent'};
+    return {state:r.admissionStage??'legacy-unverified',bound:state.bindings.some(b=>b.requestKey===key),
+      exactSelection:!!r.selection};
+  }
+  function markNativeSubmission(requestId,admissionToken){
+    if(stopped()||admissionState(requestId,admissionToken)!=='reserved')return false;
+    const next=structuredClone(state);
+    next.reservations[sha(requestId)].admissionStage='native-possible';
+    try{commit(next);audit('work-native-possible',{requestHash:sha(requestId)});return true;}catch{return false;}
+  }
+  function closeUnsubmitted(requestId,admissionToken){
+    const stage=admissionState(requestId,admissionToken);
+    if(stage==='absent'||stage==='closed-unsubmitted')return true;
+    if(stage!=='reserved')return false;
+    const key=sha(requestId),r=state.reservations[key];
+    // A claimed native model request, even one later denied, is not a
+    // proven pre-submission failure. Never release it or a historical
+    // unjournaled request from an absence guess.
+    if(state.bindings.some(b=>b.requestKey===key&&b.turn!==null)||r.lastDenial)return false;
+    const next=structuredClone(state);
+    next.reservations[key].admissionStage='closed-unsubmitted';
+    next.bindings=next.bindings.filter(b=>b.requestKey!==key);
+    const at=next.taskTimes.indexOf(r.at);if(at>=0)next.taskTimes.splice(at,1);
+    // Keep the original immutable tombstone and historical attempt count.
+    // Only the unused rolling admission slot is returned, not model calls.
+    try{commit(next);audit('work-reservation-closed',{requestHash:key});return true;}catch{return false;}
   }
   function reviewIdentity(taskId, input, options) {
     if (!exactKeys(options, ['purpose','requestId','reviewId','sessionId']) ||
@@ -506,7 +550,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
     let selection, purpose; try { selection = normalizeSelection(input); purpose = purposeOf({ purpose: rawPurpose }); } catch { return false; }
     const t = checkedTime(now), requestKey = sha(requestId), r = state.reservations[requestKey];
     if (isLegacy(selection)) {
-      if (r?.lateBound) return false;
+      if (r?.lateBound||r?.admissionStage==='closed-unsubmitted') return false;
       // Preserve the legacy unbound stream behavior, but prevent a standard
       // Work reservation already sent to legacy from being reassigned later.
       if (purpose === 'work' && r?.purpose === purpose && r.selection === null && r.grantId === null && !r.legacyBound) {
@@ -516,7 +560,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
       return true;
     }
     const grant = activeGrant(selection, purpose, t);
-    if (!grantUsable(grant, t) || !r || r.purpose !== purpose) return false;
+    if (!grantUsable(grant, t) || !r || r.purpose !== purpose || r.admissionStage==='closed-unsubmitted') return false;
     const late = purpose === 'work' && r.selection === null && r.grantId === null && !r.legacyBound && !r.lateBound;
     if (!late && (r.grantId !== grant.id || !sameSelection(r.selection, selection))) return false;
     if (r.lateBound && (r.boundSessionId !== sessionId || r.boundPromptRequestId !== promptRequestId)) return false;
@@ -534,6 +578,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
   function claimSession(sessionId, turn) {
     if (!counter(turn) || !available) return false;
     const b = binding(sessionId); if (!b) return false;
+    const r=state.reservations[b.requestKey];if(r?.admissionToken&&r.admissionStage!=='native-possible')return false;
     if (b.turn === turn) return true;
     if (b.turn !== null && b.turn !== turn) return false;
     const next = structuredClone(state); next.bindings.find(row => row.sessionId === sessionId).turn = turn;
@@ -580,6 +625,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
   function authorizeCall({ selection: input, purpose: rawPurpose = 'work', callId, requestKey, sessionId, growthRunId } = {}) {
     if (stopped()) return false;
     let selection, purpose; try { selection = normalizeSelection(input); purpose = purposeOf({ purpose: rawPurpose }); } catch { return false; }
+    const r=requestKey&&state.reservations[requestKey];if(r?.admissionToken&&r.admissionStage!=='native-possible')return false;
     let batchKey=null,batch=null;
     if(growthRunId!==undefined){
       if(purpose!=='growth'||typeof growthRunId!=='string'||!OPAQUE.test(growthRunId)||typeof callId!=='string'||!OPAQUE.test(callId))return false;
@@ -621,7 +667,7 @@ export function createBudget({ env = process.env, now = Date.now, io = fs, dir: 
   if (available) audit('registered-v3', { provider, model, maxSearchesPerWindow: limits.searches, maxTasksPerWindow: limits.tasks });
   return { nativeReviewBudget:true, autoModel: false, searchProvider: searchDefaults[0]??null, searchProviders, searchDefaults, searchStatus, searchAdmission, observeSearch, chatRoutes: Object.freeze([legacy]),
     allowChat(_key, input) { let ok = false; try { ok = available && isLegacy(normalizeSelection(input)); } catch {} audit('allowChat', { ok }); return ok; },
-    snapshot, update, routes, costClass, isAuthorized, reserve, growthPreflight, reserveGrowthCalls, growthBatchStatus, releaseGrowthCalls, review, reviewAuthorized, search, bindSession, releaseSession, binding, claimSession, authorizeCall, denial, denialCode, recordDenial,
+    snapshot, update, routes, costClass, isAuthorized, reserve, admissionState, workAdmissionReadback, markNativeSubmission, closeUnsubmitted, growthPreflight, reserveGrowthCalls, growthBatchStatus, releaseGrowthCalls, review, reviewAuthorized, search, bindSession, releaseSession, binding, claimSession, authorizeCall, denial, denialCode, recordDenial,
     // Public snapshot contains no raw ledger, credential or local path.
     get available() { return available; } };
 }

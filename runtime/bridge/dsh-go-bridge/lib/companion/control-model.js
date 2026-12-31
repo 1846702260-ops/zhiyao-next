@@ -133,6 +133,27 @@ export async function resolveDispatchSelection(llm,routes,value) {
   return selection;
 }
 
+/** Resolve the native NEW-session default before any reservation, session or
+ * model call exists. An absent/default effort may be pinned to the single
+ * owner-approved exact effort on that very same model. An explicit native
+ * effort, ambiguity, another provider/model, or unresolved route is not
+ * silently changed. The returned selection is a per-worker execution choice. */
+export async function resolveWorkDefault(llm,routes,value) {
+  let current;
+  try{current=canonicalDispatchSelection(value);}catch{return {ok:false,reason:'work-default-unverified'};}
+  const attempt=async selection=>{
+    try{return await resolveDispatchSelection(llm,routes,selection);}catch{return null;}
+  };
+  const exact=await attempt(current);
+  if(exact)return {ok:true,selection:exact,source:'native-default'};
+  if(current.reasoningEffort!==undefined)return {ok:false,reason:'work-default-effort-not-approved'};
+  const candidates=[...new Set((Array.isArray(routes)?routes:[]).filter(r=>r?.provider===current.provider&&r?.model===current.model&&
+    (r.free===true||r.meteredGrant===true)).flatMap(r=>Array.isArray(r.efforts)?r.efforts:[]).filter(e=>e!=='default'))];
+  if(candidates.length!==1||!['off','low'].includes(candidates[0]))return {ok:false,reason:'work-selection-required'};
+  const selection=await attempt({...current,reasoningEffort:candidates[0]});
+  return selection?{ok:true,selection,source:'owner-approved-exact-effort'}:{ok:false,reason:'work-model-unavailable'};
+}
+
 export async function applyApprovedSelection(agent, routes, selection, {exact=false}={}) {
   const llm = (agent.loopCtx ?? agent.ctx).get('llm');
   if(exact){
