@@ -1,3 +1,4 @@
+import {publicLinkDestination,publicReaderControl} from './public-navigation.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {rm,stat,writeFile} from 'node:fs/promises';
@@ -6,7 +7,7 @@ import {display,capacity,effectiveMode,allowedModes,geometry} from './display.mj
 import {network,publicTarget,safeNavigation,previewNavigation} from './network.mjs';
 
 const sensitive='input[type=password],input[autocomplete*=password],input[autocomplete=one-time-code],input[autocomplete^="cc-"],input[type=file]';
-const danger=/password|otp|secret|token|credit card|login|sign in|purchase|submit|send|delete|支付|购买|提交|删除|密码|验证码|登录|发送|转账|上传|授权/i;
+const danger=/password|otp|secret|token|credit card|login|sign in|purchase|checkout|place\s+order|refund|captcha|verify\s+(?:you|human)|submit|send|delete|支付|购买|结[算账]|下单|退款|发帖|发布|提交|删除|密码|验证码|人机验证|登录|发送|转账|上传|授权/i;
 const terminal=new Set(['completed','failed','stopped']);
 export function profile(config,scope){
   const key=createHash('sha256').update(JSON.stringify([scope.hostId,scope.ownerId,scope.profileId,scope.origin])).digest('hex');
@@ -303,7 +304,16 @@ export class Session{
             return this.pause();
           if(args.action==='fill'&&!this.config.fixture&&!this.scope.allowedText?.includes(args.text))return this.pause();
           this.match(scope,epoch);
-          if(args.action==='click')await item.click({timeout:2000});
+          if(args.action==='click'&&this.config.publicRead&&!this.config.fixture){
+            const href=await item.getAttribute('href');
+            const destination=publicLinkDestination(href,page.url());
+            if(href&&!destination)return this.pause();
+            if(!destination&&!publicReaderControl(await item.getAttribute('role'),await item.getAttribute('aria-expanded'),await item.getAttribute('aria-haspopup'),ref.label))return this.pause();
+            this.match(scope,epoch);
+            // Follow the link itself, not its arbitrary page click handlers.
+            if(destination)await page.goto(destination,{waitUntil:'domcontentloaded',timeout:12000});
+            else await item.click({timeout:2000});
+          }else if(args.action==='click')await item.click({timeout:2000});
           else if(args.action==='fill'&&typeof args.text==='string'&&args.text.length<=160&&!danger.test(args.text))
             await item.fill(args.text);
           else if(args.action==='press'&&['ArrowDown','ArrowUp','Tab','Escape'].includes(args.key))await item.press(args.key);

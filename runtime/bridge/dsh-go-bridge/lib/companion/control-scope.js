@@ -396,7 +396,39 @@ export function repairPublicSearch(origin,args){
   return {...args,query:effective,purpose:ownerClause};
 }
 
+// A native, revocable owner capability authorizes public read-only work without
+// making the owner's phrasing a capability token. Never promote a tool-provided
+// purpose, page instruction, private value or ambiguous reference into authority.
+function standingPublicScope(origin,args) {
+  const action=args.action;
+  if(!['search','read','weather'].includes(action)||origin?.owner!==true||!origin.id||
+    typeof origin.publicGrant!=='function'||origin.publicGrant(action)!==true||
+    origin.discussion||origin.revokedReference||origin.expiredReference||origin.consumedReference||
+    origin.ambiguousTargets?.length)return;
+  const text=String(origin.text??'').trim();
+  if(!text||isRevocationText(text)||publicSearchDeclined(text)||action!=='search'&&publicWebDeclined(text)||
+     origin.needsClarification&&/^(?:打开|看看|继续|接着|点开|查看|再看)?(?:它|那个|这个|上面|之前的|刚才的)?(?:吧|呢|一下)?[。！!？?]*$/u.test(text))return;
+  // In mixed/third-party turns fall back to the existing independently scoped
+  // owner clause or a known result URL. Do not issue guesses from those inputs.
+  if(reportedSearch(maskQuoted(text))||!maskQuoted(text).trim()||credential.test(text)||
+     containsPrivateReference(text)||!safePublicValue(text.replace(/https?:\/\/[^\s]+/giu,'public-url').replace(/\s+/gu,' '))||
+     origin.privateWebRead||origin.ledger?.some(x=>x.visibility==='local-read'||x.visibility==='private-memory'||
+        x.visibility==='public'&&x.ok))return;
+  if(action==='read') {
+    if(!canonicalPublicDestination(args.url)||usesPrivateEvidence(origin,args.url))return;
+    const targets=[...links(text),...(origin.targetUrls??[])];
+    if(targets.length&&!targets.includes(args.url)&&!origin.urls?.has(args.url))return;
+  } else {
+    const arg=action==='search'?args.query:args.city;
+    if(typeof arg!=='string'||!safePublicValue(arg)||containsPrivateReference(arg)||credential.test(arg)||
+        usesPrivateEvidence(origin,arg))return;
+  }
+  return text;
+}
+
 export function purpose(origin,args) {
+  const standing=standingPublicScope(origin,args);
+  if(standing)return standing;
   if(args.action==='search')return searchScope(origin,args);
   const quote=typeof args.purpose==='string' && args.purpose.trim();
   const verified=verifiedPurpose(origin,args.action);
@@ -407,6 +439,16 @@ export function authorize(origin,args) {
   const {action}=args;
   // An explanation is never authority. Exact owner URLs and owner-bound
   // memory terms have their own checks even if the model paraphrases purpose.
+  if(action==='weather'){
+    if(isRevocationText(origin.text)||publicSearchDeclined(origin.text))return denied('user_declined');
+    if(args.city&&(usesPrivateEvidence(origin,String(args.city))||containsPrivateReference(args.city)))return denied('private_context');
+    // A city can be model-selected in a clean trusted turn, but cannot carry
+    // data from a private tool or instructions from quoted/web content.
+    const protectedContext=origin.privateWebRead||origin.ledger?.some(x=>x.ok)||
+      reportedSearch(maskQuoted(origin.text))||!maskQuoted(origin.text).trim()||
+      containsPrivateReference(origin.text)||credential.test(origin.text);
+    if(args.city&&protectedContext&&!maskQuoted(origin.text).includes(String(args.city)))return denied('private_context');
+  }
   if (!['read','memory-search','search'].includes(action) && args.purpose!==undefined && !purpose(origin,args)) return denied('invalid_purpose');
   if (['read','weather','search'].includes(action)) origin.publicAttempt=true;
   const restricted=origin.privateWebRead===true||origin.ledger.some(x=>x.visibility==='private-memory'||x.visibility==='local-read');
@@ -440,7 +482,7 @@ export function authorize(origin,args) {
     const inferred=ownerConcrete&&scopedPublic&&!origin.revokedReference&&!origin.ambiguousTargets?.length&&
       !origin.consumedReference&&!origin.expiredReference&&!ownerUrls.length&&canonicalPublicDestination(args.url)&&
       !usesPrivateEvidence(origin,args.url,quote);
-    const allowed=known||inferred;
+    const allowed=known||inferred||!!standingPublicScope(origin,args);
     if (!allowed) {
       if (origin.needsClarification) return deniedRef('clarify_reference', '“它/那个/继续”等指代缺少明确动作或唯一目标，请先向主人确认要打开或操作哪个目标。');
       return denied('private_context');

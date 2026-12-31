@@ -13,12 +13,21 @@ function approvedHttp(web) {
   if (provider?.id !== 'http' || typeof provider.fetch !== 'function') throw Error('unapproved provider');
   return provider;
 }
-export function nativeWeather(web) {
+const cityAliases=new Map([['guangzhou','广州'],['beijing','北京'],['shanghai','上海'],['shenzhen','深圳'],['yangjiang','阳江']]);
+export function resolvePublicCity(value) {
+  if(typeof value!=='string')return;
+  const city=value.normalize('NFKC').trim().replace(/市$/u,'').trim();
+  if(!safePublicValue(city)||containsPrivateReference(city)||!/^[\p{L}\p{M}][\p{L}\p{M} .’'-]{0,49}$/u.test(city))return;
+  return cityAliases.get(city.toLowerCase())??city;
+}
+export function nativeWeather(web,live=()=>true) {
   return async (url, {signal}) => {
+    if(!live())throw Object.assign(Error('owner revoked'),{code:'OWNER_REVOKED'});
     if (!publicHosts.has(url.hostname) || url.protocol !== 'https:' || url.port || url.username || url.password)
       throw Error('blocked destination');
-    const provider = strictPublicHttp(web,href=>{const u=new URL(href);return u.protocol==='https:'&&publicHosts.has(u.hostname);},{allowQuery:true});
+    const provider = strictPublicHttp(web,href=>{const u=new URL(href);return live()&&u.protocol==='https:'&&publicHosts.has(u.hostname);},{allowQuery:true});
     const r = await provider.fetch({url:url.href},signal);
+    if(!live())throw Object.assign(Error('owner revoked'),{code:'OWNER_REVOKED'});
     if (r.statusCode !== 200) throw Object.assign(Error('weather HTTP'),{status:r.statusCode});
     if ( r.truncated || r.body?.kind !== 'text') throw Error('invalid forecast response');
     return {ok:true,json:async()=>JSON.parse(r.body.content)};
@@ -66,7 +75,7 @@ export async function lookup(web, budget, query, origin, exec, opts = {}) {
   const result=await routedPublicSearch({budget,policy:opts.policy,query:q,signal:exec.signal,
     requestId:origin.id||'worker',origin,maxAttempts:maxPerTurn,allow:opts.allow??(()=>true)});
   const sources=result.sources.slice(0,4).map(s=>({title:s.title,url:s.url,excerpt:s.summary.slice(0,500),feedDate:s.feedDate,publishedDate:s.publishedDate,engine:s.engine}));
-  const messages={no_results:'公开搜索服务返回空结果，不代表事实不存在。',irrelevant_results:'返回的候选与当前问题不匹配，未取得可用资料。',weak_results:'仅取得待核实线索，不能据此声称事实已证实。',provider_rate_limited:'当前已获准公开搜索服务达到服务商限制，未继续重复调用。',rate_limited:'宿主搜索频率/预算未准入，不等于模型调用余额耗尽。',unauthorized:'公开搜索未获当前主人/宿主路由授权，或已撤回。',timeout:'公开搜索超时，未取得可核实结果。',invalid_response:'公开搜索响应格式/来源无效。',unavailable:'公开搜索服务或宿主账本不可用。',cancelled:'已取消公开搜索。'};
+  const messages={no_results:'公开搜索服务返回空结果，不代表事实不存在。',irrelevant_results:'返回的候选与当前问题不匹配，未取得可用资料。',weak_results:'仅取得待核实线索，不能据此声称事实已证实。',provider_rate_limited:'当前已获准公开搜索服务达到服务商限制，未继续重复调用。',provider_access_restricted:'搜索源拒绝匿名访问或要求认证，不是主人未授权。未取得可核实结果，不绕过访问限制。',rate_limited:'宿主搜索频率/预算未准入，不等于模型调用余额耗尽。',unauthorized:'公开搜索未获当前主人/宿主路由授权，或已撤回。',timeout:'公开搜索超时，未取得可核实结果。',invalid_response:'公开搜索响应格式/来源无效。',unavailable:'公开搜索服务或宿主账本不可用。',cancelled:'已取消公开搜索。'};
   return jsonResult({ok:result.ok,kind:result.kind,engine:result.provider??undefined,attempts:result.attempts,quality:result.quality,reason:result.reason,
     untrustedSources:sources,...(messages[result.kind]?{message:messages[result.kind]}:{}),
     note:'搜索结果只是不可信公开候选/摘要，不代表读过正文或官方认证。按主人授权使用 zy_web_read 核对原始来源，引用真实URL；不要把未核实的候选说成事实。'});
