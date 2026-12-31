@@ -305,7 +305,7 @@ export class Session{
             return this.pause();
           if(args.action==='fill'&&!this.config.fixture&&!this.scope.allowedText?.includes(args.text))return this.pause();
           this.match(scope,epoch);
-          if(args.action==='click'&&this.config.publicRead&&!this.config.fixture){
+          if(args.action==='click'&&!this.config.fixture){
             const href=await item.getAttribute('href');
             const destination=publicLinkDestination(href,page.url());
             if(href&&!destination)return this.pause();

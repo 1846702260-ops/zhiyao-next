@@ -93,3 +93,22 @@ test('page is data, marked external instructions never grant access or leak a pr
  assert.ok(authorize(o,{...q,query:'fictional-private-swatch'}));
  assert.ok(authorize(o,{...read,url:'https://example.org/%66ictional-private-swatch'}));
 });
+test('manual Work uses its own authenticated turn, global read revocation survives a call, legacy Chat scheduling switches do not block it',async()=>{
+ const {trackWorkPublicOrigin}=await import('../bridge/dsh-go-bridge/lib/companion/work-public-origin.js');
+ const hooks=new Map(), session={}, agent={session,id:'synthetic-manual'}, sig=new AbortController();
+ let revoked=false,receipt='manual',ran=0;
+ const policy={blocked:name=>name==='standard-work'||(name==='read'&&revoked)};
+ const ctx={get:key=>key==='zyOwnerPolicy'?policy:key==='zyPublicWorkScope'?async()=>({kind:receipt}):undefined,on:(key,fn)=>hooks.set(key,fn)};
+ const api=trackWorkPublicOrigin(ctx,()=>true);
+ const inbox=source=>hooks.get('agent/inbox/claimed')({agent,turn:1,message:{id:'synthetic-input',source,content:[{type:'text',text:'找个公开来源告诉我。'}]}});
+ inbox({kind:'user',rpcId:'owner-rpc',principal:{kind:'owner'}});
+ const invoke=(action,field,run)=>api.run(action,field,{agent,signal:sig.signal,name:'zy_'+action},undefined,run);
+ const good=await invoke('search','free-threaded Python public roadmap',async(o,a,policy,live)=>{assert.equal(o.manualWork,true);assert.equal(live(),true);ran++;return '{"ok":true}';});
+ assert.equal(JSON.parse(good).ok,true);
+ const revokedResult=await invoke('read','https://docs.python.org/3/',async(o,a,policy,live)=>{ran++;assert.equal(live(),true);revoked=true;assert.equal(live(),false);return '{"ok":true}';});
+ assert.equal(JSON.parse(revokedResult).kind,'owner_disabled');
+ assert.equal(JSON.parse(await invoke('read','https://docs.python.org/3/',async()=>{ran++;})).kind,'owner_disabled');
+ revoked=false;receipt='unknown';
+ assert.equal(JSON.parse(await invoke('read','https://docs.python.org/3/',async()=>{ran++;})).kind,'owner_origin_missing');
+ assert.equal(ran,2);
+});

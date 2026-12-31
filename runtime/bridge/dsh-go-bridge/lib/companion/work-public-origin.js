@@ -49,8 +49,13 @@ export function trackWorkPublicOrigin(ctx,acceptAgent,{allowManual=true}={}){
   const origin=await source(exec);
   if(!origin)return denied('owner_origin_missing','未核实当前实际主人/已受理任务的公开目标，本次未联网。');
   const policy=ctx.get('zyOwnerPolicy');
-  const live=()=>turns.get(exec.agent.session)===origin&&!exec.signal.aborted&&(origin.manualWork||!policy?.blocked?.(action));
-  origin.publicGrant=name=>!!policy&&turns.get(exec.agent.session)===origin&&!policy.blocked?.(name);
+  // A manual Work session has its own owner scope, not Chat's auto-dispatch
+  // switch. The explicit shared search/read revocation still binds all
+  // native public adapters, including in-flight calls and reused results.
+  const allowed=name=>typeof policy?.blocked==='function'&&policy.blocked(name)===false;
+  const current=()=>turns.get(exec.agent.session)===origin&&!exec.signal.aborted;
+  const live=()=>current()&&allowed(action);
+  origin.publicGrant=name=>current()&&allowed(name);
   if(!live())return denied('owner_disabled','主人权限已撤回或本轮结束，未继续联网。');
   let args={action,[action==='search'?'query':'url']:value,...(typeof hint==='string'?{purpose:hint}:{})};
   let refusal=authorize(origin,args);
@@ -63,7 +68,10 @@ export function trackWorkPublicOrigin(ctx,acceptAgent,{allowManual=true}={}){
   // dispatch adapter. Its result then comes from the shared public path,
   // not the potentially private/metered native provider.
   if(['web_search','web_fetch'].includes(exec.name))origin.privateCalls.delete(exec.callId);
-  return record(origin,args,()=>execute(origin,args,policy,live,purpose(origin,args)));
+  return record(origin,args,async()=>{
+   const result=await execute(origin,args,policy,live,purpose(origin,args));
+   return live()?result:denied('owner_disabled','主人权限已撤回或本轮结束，未交付此次联网结果。');
+  });
  }
  return {run};
 }
