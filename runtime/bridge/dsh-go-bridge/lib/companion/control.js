@@ -662,8 +662,13 @@ export function createControl(getRoutes, controlOptions = {}) {
       // Use the prior authenticated owner event + original request/task ID
       // even after a long gap/restart. The native authority never enlarges
       // an old goal or refreshes an expired permission from a status turn.
-      const claimMode=authority?workClaimMode(claimedOrigin.text,{ownerObjective:args.ownerObjective,
-        hasReference:args.intentId!==undefined||args.taskId!==undefined||origin.consumedReference||origin.expiredReference}):'fresh';
+      const claimContext={ownerObjective:args.ownerObjective,
+        hasReference:args.intentId!==undefined||args.taskId!==undefined||origin.consumedReference||origin.expiredReference};
+      let claimMode=authority?workClaimMode(claimedOrigin.text,claimContext):'fresh';
+      if(authority&&dispatchAction&&claimMode==='proposal'&&claimedOrigin.text.length<=100){
+        const prior=await authority.workReferences();
+        claimMode=workClaimMode(claimedOrigin.text,{...claimContext,pendingPrior:prior.items.some(r=>['submitting','unknown'].includes(r.phase))});
+      }
       const ownerWorkStatus=async()=>{
         const refs=await authority.workReferences({intentId:args.intentId,taskId:args.taskId});
         const r=getRoutes();

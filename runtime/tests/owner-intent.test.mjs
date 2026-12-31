@@ -5,7 +5,7 @@ import {createOwnerIntentAuthority,OWNER_INTENT_EVENT,naturalOwnerConfirmation,p
 function fixture(){
  const session={id:'session-00000000-1111-2222-3333-444444444444',events:[],get seq(){return this.events.length;},async readEvents(a,b){return this.events.slice(a,b);}};
  let rev=2,clock=1000,seq=0;
- const append=(type,data)=>{const e={type,data,seq:session.events.length,surfaceOp:'append'};session.events.push(e);return e.seq;};
+ const append=(type,data)=>{const e={type,data,seq:session.events.length,time:clock,surfaceOp:'append'};session.events.push(e);return e.seq;};
  const user=(text,principal={kind:'owner',id:'owner'})=>{let messageId='message-'+(++seq),rpcId='rpc-test-'+seq;append('user/message',{role:'user',id:messageId,source:{kind:'user',rpcId,principal},content:[{type:'text',text}]});return {owner:'owner',rpcId,messageId,text,sessionId:session.id};};
  const assistant=text=>append('assistant/message',{message:{role:'assistant',content:[{type:'text',text}]}});
  const call=(args,name='zy_space')=>{const callId='call-'+(++seq);append('tool/call',{callId,name,arguments:JSON.stringify(args),turn:1,step:1});return callId;};
@@ -136,7 +136,7 @@ test('cancelled old proposal cannot be revived in read-only projection by later 
 import {workClaimMode} from '../bridge/dsh-go-bridge/lib/companion/owner-intent.js';
 test('native work claim separates status / old reference / new ordinary task without relying on a model-supplied quotation',()=>{
  for(const q of ['现在进展怎么样？','还是没好吗','这个工具能不能正常用了？','为什么还没有结果','上一个任务完成没','继续看原来的进度'])
-   assert.equal(workClaimMode(q,{hasReference:true}),q==='这个工具能不能正常用了？'?'status':'status',q);
+   assert.equal(workClaimMode(q,{hasReference:true}),'status',q);
  assert.equal(workClaimMode('那现在呢',{ownerObjective:'请测试所有公开工具，禁止修改设置'}),'reference');
  assert.equal(workClaimMode('先测试全部公开工具，禁止修改设置和删除文件'), 'fresh');
  assert.equal(workClaimMode('另开一个任务，读取 sample.txt 并整理一段摘要'), 'fresh');
@@ -166,4 +166,17 @@ test('native owner task reference persists across hours, status remains read-onl
  next=f.user('取消之前的工作');auth=f.authority(next,f.call({action:'status'},'zy_read'));
  r=await auth.workReferences();assert.equal(r.items[0].referenceState,'revoked');assert.equal(r.items[0].canStartNew,false);
  assert.equal((await auth.workReferences({intentId:'f'.repeat(64)})).items.length,0);
+});
+
+test('actual four conversational progress turns stay read-only, independent new natural tasks still qualify',()=>{
+ for(const q of ['现在呢','浏览器视图还不能调？','我预设了，skill阿。','卡住了么'])
+  assert.equal(workClaimMode(q,{pendingPrior:true}),'status',q);
+ for(const q of ['在工作区内创建 background-note.txt 并核验','用浏览器打开一个公开的官方站点','只读核对知遥的能力','请调研公开市场资料','我需要一份完整测试报告','读取工作区 alpha.txt 并向我回报'])
+  assert.equal(workClaimMode(q,{pendingPrior:true}),'fresh',q);
+ assert.equal(workClaimMode('今年哪一天春节？',{pendingPrior:true}),'query');
+});
+test('adjacent direct-source confirmation cannot resurrect an expired prior owner goal',async()=>{
+ const f=fixture();f.user('读取合成公开资料并汇报');f.assistant('可以研究。');f.advance(31*60*1000);
+ const next=f.user('可以');const a=f.authority(next,f.call({action:'standard-work'},'zy_read'));
+ assert.equal(await a.previousOwnerEvidence(),null);
 });

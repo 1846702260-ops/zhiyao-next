@@ -111,3 +111,21 @@ test('cold restart between journal/reserve/create/row closes only known pre-nati
  assert.equal(f.budget.closeUnsubmitted('legacy-unknown-request',token),false);
  assert.equal(f.calls.created.length,0);
 });
+
+import * as fsp from 'node:fs/promises';
+import {createTaskIndex} from '../bridge/dsh-go-bridge/lib/muse-tasks.js';
+test('durable index never exposes a mutated cached document after a failed pre-rename commit',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'b30-index-fsync-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const filePath=join(root,'index.json');let fault=false;
+ const io={...fsp,rename:async(...args)=>{if(fault)throw Error('synthetic rename unavailable');return fsp.rename(...args);}};
+ const idx=createTaskIndex({filePath,io});
+ await idx.mutate(doc=>{doc.tasks.push({key:'original',createdAtMs:1});});
+ fault=true;
+ await assert.rejects(idx.mutate(doc=>{doc.tasks.push({key:'must-not-appear',createdAtMs:2});}));
+ assert.deepEqual((await idx.list()).map(x=>x.key),['original']);
+ assert.deepEqual(JSON.parse(await readFile(filePath,'utf8')).tasks.map(x=>x.key),['original']);
+ fault=false;
+ const result=await idx.mutate(doc=>{doc.tasks.push({key:'committed',createdAtMs:3});return doc.tasks.at(-1);});
+ result.key='later-caller-mutation';
+ assert.deepEqual((await idx.list()).map(x=>x.key),['original','committed']);
+});

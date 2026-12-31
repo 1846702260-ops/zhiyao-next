@@ -1,3 +1,4 @@
+import {installManagedDeleteApproval} from './companion/effect-approval.js';
 import {createHash} from 'node:crypto';
 import {links} from './companion/control-scope.js';
 import { ownerPolicy, nativeToolOwnerAction, companionPresetOwnsNativeTools, isNativePublicTool,nativePublicRouteRequired } from './companion/owner-policy.js';
@@ -384,6 +385,10 @@ export function apply(ctx, config) {
   const preparationCwd=agent=>isPreparationCwd(preparationIndexPath,agent?.session?.header?.cwd);
   ctx.provide('zyOwnerPolicy',ownerSettings);
   let nativeWorkTurnKind=()=> 'unknown';
+  const effectApproval=installManagedDeleteApproval(ctx,{
+    mustConfirm:async agent=>agent?.session&&typeof agent.id==='string'&&ctx.get('agents')?.get?.(agent.id)===agent?true:null,
+    policyRevision:()=>ownerSettings.snapshot().revision,
+  });
   // The owner settings are the single live policy for both legacy Chat
   // capabilities and their real native tools. Only companion presets are
   // narrowed; Work/analysis keep their native permissions and approvals.
@@ -1077,6 +1082,13 @@ export function apply(ctx, config) {
       if (rejection !== undefined) return send(res, rejection, rejection === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req)) || STATUS_CODES[rejection]);
       const url = new URL(req.url ?? "/", "http://dsh-go.invalid");
       const path = url.pathname;
+      if(path==='/dsh-go/v1/zy/owner-effect-confirm'){
+        if(requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner')return send(res,403,{error:'denied'});
+        if(req.method!=='POST')return send(res,405,{error:'method-not-allowed'});
+        res.setHeader('Cache-Control','no-store');
+        let input;try{input=JSON.parse((await readBody(req,4096)).toString('utf8'));}catch{return send(res,400,{error:'invalid-request'});}
+        const result=effectApproval.confirm(input);return send(res,result.status,result.body);
+      }
       if(path==='/dsh-go/v1/owner-budget')return ownerBudgetRoute({webCtx,req,res,isOwner:requestAdmission(webCtx,req,peer)?.peer?.principal?.kind==='owner',send,readBody});
       if(path==='/dsh-go/v1/zy/owner-intents'){
         if(requestAdmission(webCtx,req,peer)?.peer?.principal?.kind!=='owner')return send(res,403,{error:'denied'});

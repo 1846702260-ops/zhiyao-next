@@ -251,24 +251,27 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
  * fresh owner instruction with an independent objective can bypass natural
  * confirmation. A question about a prior execution never becomes a tool
  * instruction merely because a model copies its wording into a new brief. */
-export function workClaimMode(value,{ownerObjective,hasReference=false}={}){
+export function workClaimMode(value,{ownerObjective,hasReference=false,pendingPrior=false}={}){
  const t=normalized(value);
  if(!t||isRevocationText(t))return 'revoked';
  if(naturalOwnerConfirmation(t))return 'confirmation';
  const citation=typeof ownerObjective==='string'?normalized(ownerObjective):null;
  const foreignCitation=!!citation&&!t.includes(citation);
- // Separate genuine, current imperative clauses from conversational
- // questions and status descriptions. Negated clauses never provide new
- // authority; model-authored destinations do not participate.
- const clauses=t.split(/[。；;！？!?\n]+/u).map(x=>x.trim()).filter(Boolean);
+ // Positive evidence must be an independent requested action/object, not
+ // a verb substring buried in a name/description (e.g. 浏览器视图). This
+ // conservative fallback is NOT required wording: an unclear concrete
+ // model proposal may be naturally confirmed; an original status question
+ // must never create another Work by simply becoming its citation.
+ const clauses=t.split(/[。；;！？!?\n，,]+/u).map(x=>x.trim()).filter(Boolean);
  const observation=/(?:进展|进度|状态|结果|怎么样|如何了|做得怎样|还在|完成(?:了)?[吗没么]|好(?:了)?[吗没么]|成功(?:了)?[吗没么]|有没(?:有)?(?:完成|结果|进展|进度)|为什(?:么|麽)(?:还|没有|没|不)|怎么(?:还|没有|没|不|样)|哪(?:一)?步|是否(?:已经|完成|在做|成功)|什么时候|多久|卡(?:住|了)|status|progress|how far|done yet|is .* finished)/iu;
- const action=/(?:请|帮我|替我|给我|先|再|立即|现在就|麻烦|去|要你|让你)?\s*(?:查询|搜索|查阅|查找|查一下|查查|验证|测验|实测|测试|检查|整理|研究|分析|比较|对比|制作|生成|创建|新建|撰写|写|读取|阅读|打开|访问|浏览|点击|保存|下载|统计|计算|安排|交办|启动|执行|完成|修复|修改|操作|部署|安装|复制|列出|汇总|处理|search|research|test|check|create|read|open|run|write|compare|summarize|fix)\s*(.+)/iu;
+ const action=/^(?:(?:我想(?:请|让)?你|我需要你|请(?:你)?|帮我|替我|给我|能否|能不能|可以|麻烦(?:你)?|先|再|立即|现在就|现在|去|另外|另开|重新|要你|让你|你|做个|做一份|做一个|只读|公开|实际|独立|后台|(?:在|从|到|用|使用|通过|基于|针对)[^，。；！？\n]{1,38}?(?=(?:查询|搜索|验证|测试|检查|整理|调研|研究|分析|创建|写|读取|查看|打开|访问|操作|执行|生成|修复|复制)))\s*){0,4}(?:查询|搜索|查阅|查找|查一下|查查|验证|测验|实测|测试|检查|审核|审查|核对|校验|整理|调研|研究|分析|比较|对比|制作|生成|创建|新建|撰写|写|读取|阅读|查看|看一下|打开|访问|浏览(?!器)|点击|保存|下载|统计|计算|安排|交办|启动|执行|完成|修复|修改|操作|部署|安装|复制|列出|汇总|处理|search|research|test|check|create|read|open|run|write|compare|summarize|fix)\s*(.+)/iu;
  const independent=clauses.some(c=>{
    if(/^(?:不要|别|禁止|不许|不准|无需|不必|不想|never|don't|do not)/iu.test(c))return false;
-   // A question may genuinely request work ("能帮我查一下...吗") but a
-   // bare observation with a verb is not an instruction to act.
    if(observation.test(c)&&!/(?:请|帮我|替我|麻烦|去查|去测|去做|重新|另[外开]|再次|现在就)/iu.test(c))return false;
-   const m=action.exec(c);if(!m)return false;
+   const m=action.exec(c);if(!m){
+     // Explicitly requesting a deliverable need not contain an imperative.
+     return /^(?:我(?:想要|需要)|请给我|给我|能给我)(?!知道|看看|说说|看看进度)\s*\S{4,}$/u.test(c)&&!observation.test(c);
+   }
    const target=m[1].trim();
    if(!target||/^(?:了|了吗|了么|了吗?没有|没|吗|么|吧|一下|这(?:个|些)?|那(?:个|些)?|它|上面|之前|刚才|继续|下去|完了|好的|它们|原任务|原工作|它就行)(?:[，,。！？?! ]*)$/u.test(target))return false;
    if(/^(?:这个|那个|它|刚才|上面|之前|原(?:任务|工作))(?:(?:的)?(?:状态|进展|进度|结果|情况|完成情况))?$/u.test(target))return false;
@@ -276,11 +279,19 @@ export function workClaimMode(value,{ownerObjective,hasReference=false}={}){
  });
  if(independent)return 'fresh';
  if(foreignCitation)return 'reference';
- if(observation.test(t)||hasReference||/^(?:继续|接着|这个|那个|刚才|上面|原来|之前|那项|还是|再来)(?:[\s，,。！？?!]*|(?:做|试|测|看看|吧|啊|一下|一下呢|如何))$/u.test(t))return 'status';
- // A self-contained question is not inherently a status check. Trust the
- // native owner event as the scope; the model may formulate an ordinary
- // read-only brief without an imperative wording.
- if(/[?？]$/.test(t)||/^(?:如何|什么|哪些|哪里|怎样|请问|能否|能不能|可不可以|有没有|how|what|where|when|can you)\s*.+/iu.test(t))return 'query';
+ // A continuation/observation or a first-person account of what the owner
+ // already did is not a fresh delegated action, irrespective of how the
+ // model rephrases it. Pending prior work is actual native evidence, not
+ // the prompt's arbitrary historical snippets.
+ const dependent=/^(?:(?:那|现在|然后|目前|接着|刚才|上面|之前|原来|这个|那个|那项|它|还是|继续|再来)(?:呢|么|吗|吧|啊|一下|如何|怎么样)?[，,。？！?!\s]*)$/u.test(t)||
+   /(?:还|仍然|依旧|又)(?:是|没|不|不能|能否|能不|在)/u.test(t);
+ if(observation.test(t)||dependent||hasReference)return 'status';
+ const question=/[?？]$/.test(t)||/^(?:如何|什么|哪些|哪里|怎样|请问|能否|能不能|可不可以|有没有|how|what|where|when|can you)\s*.+/iu.test(t);
+ // A self-contained question may be answered/researched even if some old
+ // unrelated Work remains open. A mere conversational correction to an
+ // unresolved original task cannot create another proposal or authority.
+ if(question)return 'query';
+ if(pendingPrior&&t.length<=100||/^(?:我|主人|我们).{0,24}(?:已经|已|过了|了)[^?？]*$/u.test(t))return 'status';
  return 'proposal';
 }
 
@@ -330,10 +341,10 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
    try{
     if(!live()||!naturalOwnerConfirmation(origin.text,'__generic-only__')||isRevocationText(origin.text))return null;
     const d=await state(),p=d?.previous;
-    if(!p||nativeOwnerId(p.data)!==origin.owner||isRevocationText(text(p.data))||
+    if(!p||!Number.isFinite(p.time)||p.time>now()||now()-p.time>TTL||nativeOwnerId(p.data)!==origin.owner||isRevocationText(text(p.data))||
       !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))return null;
     return {messageId:p.data.id,text:normalized(text(p.data)),scopeText:text(p.data),ownerEventRef:digest(p.data.source.rpcId),
-      alreadyAdmitted:d.events.some(e=>e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.originChatMessageId===p.data.id)};
+      alreadyAdmitted:d.events.some(e=>e.type==='plugin:dsh-go-bridge/task-admission'&&e.data?.originChatMessageId===p.data.id)||[...d.records.values()].some(r=>r.ownerId===origin.owner&&r.action.startsWith('work.')&&r.phase!=='proposed'&&(r.ownerMessageId===p.data.id||r.proposalMessageId===p.data.id||r.scopeOwner?.messageId===p.data.id))};
    }catch{return null;}
   },
   /** Use frozen arguments only inside the called native tool adapter. */
@@ -370,7 +381,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
      let verifiedPrior=null;
      if(options.directFromPrior&&options.direct===true&&exact.risk!=='approval'&&naturalOwnerConfirmation(origin.text,'__generic-only__')){
        const p=d.previous,pr=options.directFromPrior;
-       if(!p||nativeOwnerId(p.data)!==origin.owner||p.data.id!==pr.messageId||
+       if(!p||!Number.isFinite(p.time)||p.time>stamp||stamp-p.time>TTL||nativeOwnerId(p.data)!==origin.owner||p.data.id!==pr.messageId||
          typeof pr.quote!=='string'||!normalized(text(p.data)).includes(normalized(pr.quote))||
          isRevocationText(text(p.data))||deniedAction(text(p.data),action)||
          !d.events.some(e=>visibleAssistant(e)&&e.seq>p.seq&&e.seq<d.current.seq))
