@@ -1,3 +1,4 @@
+import {installCommandIsolation} from './companion/command-effect-policy.js';
 import {installManagedDeleteApproval} from './companion/effect-approval.js';
 import {createHash} from 'node:crypto';
 import {links} from './companion/control-scope.js';
@@ -385,7 +386,14 @@ export function apply(ctx, config) {
   const preparationCwd=agent=>isPreparationCwd(preparationIndexPath,agent?.session?.header?.cwd);
   ctx.provide('zyOwnerPolicy',ownerSettings);
   let nativeWorkTurnKind=()=> 'unknown';
-  let commandIsolation=null;
+  const commandIsolation=installCommandIsolation(ctx,{
+    verifiedAgent:agent=>!!agent?.session&&typeof agent.id==='string'&&ctx.get('agents')?.get?.(agent.id)===agent,
+    policyRevision:()=>ownerSettings.snapshot().revision,
+    home:process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),
+    // The explicit native stage tool copies only a verified chosen input.
+    // No live owner workspace is automatically mounted into a command.
+    readRoot:()=>null,readInputs:()=>[],
+  });
   const effectApproval=installManagedDeleteApproval(ctx,{
     mustConfirm:async agent=>agent?.session&&typeof agent.id==='string'&&ctx.get('agents')?.get?.(agent.id)===agent?true:null,
     policyRevision:()=>ownerSettings.snapshot().revision,
