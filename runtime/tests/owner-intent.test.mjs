@@ -200,6 +200,13 @@ test('C review: owner action/object and existing execution reference are separat
  assert.equal(workClaimMode(raw,{ownerObjective:'另开一个任务整理今天新闻',objective:'查上次进度'}),'selection-required');
 });
 
+test('previous round completion question is status while standalone results stay fresh',()=>{
+ for(const q of ['帮我看看上一轮跑完了没有','帮我查看上一轮跑完了没有','帮我查看上一轮进度','上一轮跑完了没有'])
+  for(const context of [{},{pendingPrior:true}])assert.equal(workClaimMode(q,context),'status',q);
+ for(const q of ['查询今天的比赛结果','查看服务器状态','研究最新AI研究进展','帮我看看上一轮比赛结果'])
+  assert.equal(workClaimMode(q,{pendingPrior:true}),'fresh',q);
+});
+
 const workOpts=(goal,direct=true)=>({payload:{action:'standard-work',ownerObjective:goal,objective:goal},targetRefs:[{kind:'owner-work-scope',id:'same-selected-scope'}],direct,risk:'ordinary',toolName:'zy_read',label:goal});
 test('native authority rejects both direct/proposed status dispatch, permits only selected new clause and stable replay',async()=>{
  const oldPhrases=['请查一下上次任务的进度','帮我查看原任务的执行状态','帮我检查上次任务完成了吗'];
@@ -318,6 +325,22 @@ test('native owner literal identifier matches natural punctuation but never a lo
  const longer=a.taskId+'-unknown',o=f.user('查看任务：'+longer+'。');
  const r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences({taskId:b.taskId});
  assert.equal(r.total,0);assert.equal(r.selector.value,longer);assert.equal(r.items.length,0);assert(r.selectorConflict);
+});
+
+test('mixed known and unknown task identifiers require clarification without exposing the known task',async()=>{
+ const f=fixture(),known=await addWork(f,1),unknown='muse-work-missing-01';
+ let o=f.user('查看任务 '+known.taskId+' 的状态');
+ let r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences();
+ assert(!r.ambiguous);assert.equal(r.total,1);assert.equal(r.items[0].resultId,known.taskId);assert.equal(r.selector.value,known.taskId);
+ o=f.user('查看任务 '+unknown+' 的状态');
+ r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences();
+ assert(!r.ambiguous);assert.equal(r.total,0);assert.equal(r.items.length,0);assert.equal(r.selector.value,unknown);
+ for(const text of ['查看任务 '+known.taskId+' 和 '+unknown+' 的状态','查看任务 '+unknown+' 和 '+known.taskId+' 的状态']){
+  o=f.user(text);
+  r=await f.authority(o,f.call({action:'status'},'zy_read')).workReferences();
+  assert(r.ambiguous,text);assert.equal(r.total,0,text);assert.equal(r.items.length,0,text);assert.equal(r.selector,undefined,text);
+  assert(!JSON.stringify(r).includes(known.taskId),text);
+ }
 });
 
 import {createControl} from '../bridge/dsh-go-bridge/lib/companion/control.js';

@@ -256,15 +256,15 @@ export function projectOwnerIntents(events,sessionId,{coverage='bounded',now=Dat
  * Politeness and status nouns do not grant or revoke authority. */
 const priorNoun=/(?:任务|工作|派活|派单|后台工作|委派|\b(?:work|job|task)\b)/iu;
 const priorMarker=/(?:上(?:一?个|次|回)|前(?:一?个|次)|先前|此前|之前|刚才|刚刚|原(?:来|本|先)?|那(?:个|项|份)?|这(?:个|项|份)?|该|已有|现有|当前|previous|prior|last|existing|that|this)/iu;
-const observation=/(?:进展|进度|状态|结果|完成情况|运行情况|怎么样|如何了|做得怎样|还在|完成(?:了)?[吗没么]|好(?:了)?[吗没么]|成功(?:了)?[吗没么]|有没(?:有)?(?:完成|结果|进展|进度)|为什(?:么|麽)(?:还|没有|没|不)|怎么(?:还|没有|没|不|样)|哪(?:一)?步|是否(?:已经|完成|在做|成功)|什么时候|多久|卡(?:住|了)|status|progress|how far|done yet|is .* finished)/iu;
+const observation=/(?:进展|进度|状态|结果|完成情况|运行情况|怎么样|如何了|做得怎样|还在|完成(?:了)?[吗没么]|跑完(?:了)?[吗没么]|好(?:了)?[吗没么]|成功(?:了)?[吗没么]|有没(?:有)?(?:完成|结果|进展|进度)|为什(?:么|麽)(?:还|没有|没|不)|怎么(?:还|没有|没|不|样)|哪(?:一)?步|是否(?:已经|完成|在做|成功)|什么时候|多久|卡(?:住|了)|status|progress|how far|done yet|is .* finished)/iu;
 const readVerb=/^(?:查询|搜索|查阅|查找|查一下|查查|查|检查|核对|查看|看一下|看看|看|读取|阅读|列出|核验|check|search|read|show|look(?: up)?|find)\s*/iu;
-const action=/^(?:(?:我想(?:请|让)?你|我需要你|请(?:你)?|帮我|替我|给我|能否|能不能|可以|麻烦(?:你)?|先|再|立即|现在就|现在|去|另外|(?:另(?:开|起|建|安排)|再(?:开|起|建|安排)|新开)(?:一个|一项|个)?(?:独立|新的?)?(?:任务|工作|Work)(?:给我|来|去|用于)?|另开|重新|要你|让你|你|做个|做一份|做一个|只读|公开|实际|独立|后台|(?:在|从|到|用|使用|通过|基于|针对)[^，。；！？\n]{1,38}?(?=(?:查询|搜索|验证|测试|检查|整理|调研|研究|分析|创建|写|读取|查看|打开|访问|操作|执行|生成|修复|复制)))\s*){0,4}(查询|搜索|查阅|查找|查一下|查查|查|验证|测验|实测|测试|检查|审核|审查|核对|校验|核验|整理|调研|研究|分析|比较|对比|制作|生成|创建|新建|撰写|写|读取|阅读|查看|看一下|看看|打开|访问|浏览(?!器)|点击|保存|下载|统计|计算|安排|交办|启动|执行|完成|修复|修改|操作|部署|安装|复制|列出|汇总|处理|search|research|test|check|create|read|open|run|write|compare|summarize|fix)\s*(.+)/iu;
+const action=/^(?:(?:我想(?:请|让)?你|我需要你|请(?:你)?|帮我|替我|给我|能否|能不能|可以|麻烦(?:你)?|先|再|立即|现在就|现在|去|另外|(?:另(?:开|起|建|安排)|再(?:开|起|建|安排)|新开)(?:一个|一项|个)?(?:独立|新的?)?(?:任务|工作|Work)(?:给我|来|去|用于)?|另开|重新|要你|让你|你|做个|做一份|做一个|只读|公开|实际|独立|后台|(?:在|从|到|用|使用|通过|基于|针对)[^，。；！？\n]{1,38}?(?=(?:查询|搜索|验证|测试|检查|整理|调研|研究|分析|创建|写|读取|查看|打开|访问|操作|执行|生成|修复|复制)))\s*){0,4}(查询|搜索|查阅|查找|查一下|查查|查看|查|验证|测验|实测|测试|检查|审核|审查|核对|校验|核验|整理|调研|研究|分析|比较|对比|制作|生成|创建|新建|撰写|写|读取|阅读|看一下|看看|打开|访问|浏览(?!器)|点击|保存|下载|统计|计算|安排|交办|启动|执行|完成|修复|修改|操作|部署|安装|复制|列出|汇总|处理|search|research|test|check|create|read|open|run|write|compare|summarize|fix)\s*(.+)/iu;
 const negative=/^(?:不要|别|禁止|不许|不准|无需|不必|不想|不得|不可|勿|never\b|don't\b|do not\b)/iu;
 const dependent=/^(?:(?:那|现在|然后|目前|接着|刚才|上面|之前|原来|这个|那个|那项|它|还是|继续|再来)(?:呢|么|吗|吧|啊|一下|如何|怎么样)?[，,。？！?!\s]*)$/u;
 const ongoing=/(?:还|仍然|依旧|又)(?:是|没|不|不能|能否|能不|在)/u;
 const bareObject=/^(?:了|了吗|了么|了吗?没有|没|吗|么|吧|一下|这(?:个|些)?|那(?:个|些)?|它|上面|之前|刚才|继续|下去|完了|好的|它们|原任务|原工作|它就行|现在|目前|当前)(?:\s*)$/iu;
 const question=/[?？]$|^(?:如何|什么|哪些|哪里|怎样|请问|能否|能不能|可不可以|有没有|how|what|where|when|can you)\s*.+/iu;
-const genericSubject=/^(?:(?:目前|当前|现在|原来|之前|刚才|上一回|上次|那|这|你|它|还|已经|这个|那个|该|任务|工作|work|job|task|的|一下|请|帮我|替我|麻烦)\s*)*$/iu;
+const genericSubject=/^(?:(?:目前|当前|现在|原来|之前|刚才|上一回|上次|上一轮|那|这|你|它|还|已经|这个|那个|该|任务|工作|work|job|task|的|一下|请|帮我|替我|麻烦)\s*)*$/iu;
 const nativeTaskToken=/(?:\bmuse-[a-z0-9_-]{8,128}\b|\b(?:work|task)[-_][a-z0-9_-]{6,128}\b|\btaskId\s*[:=：]\s*[a-z0-9_-]{8,128}\b)/iu;
 function priorSubject(t){
  // Referent construction: a deictic/temporal qualifier attached to the
@@ -455,20 +455,25 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
     // A literal native identifier in the current authenticated owner message
     // is a stronger selector than a model guess. Multiple identifiers are a
     // read ambiguity, never a grant. Never choose a task just by recency.
+    const raw=normalized(origin.text);
+    const literalTasks=[...new Set([...raw.matchAll(/\bmuse-[A-Za-z0-9_-]{8,123}\b/gu)].map(x=>x[0]).concat(
+      [...raw.matchAll(/\btaskId\s*[:=：]\s*([A-Za-z0-9_-]{8,128})/giu)].map(x=>x[1])))];
+    const literalIntents=[...new Set([...raw.matchAll(/\bintentId\s*[:=：]\s*([a-f0-9]{64})/giu)].map(x=>x[1].toLowerCase()))];
+    const knownIds=new Set(verified.flatMap(r=>[r.intentId,r.resultId].filter(Boolean)));
+    // An unmatched identifier beside a known one is still a real selector:
+    // never silently return the known task's status from a mixed message.
+    const unknownLiteral=[...literalTasks,...literalIntents].some(id=>!knownIds.has(id));
     const explicit=verified.filter(r=>ownerIdMention(origin.text,r.intentId)||ownerIdMention(origin.text,r.resultId));
     const choices=[...new Set(explicit.map(r=>r.resultId??r.intentId))];
-    let selector=null,ambiguous=false,selectorConflict=false,temporalMatches=null;
-    if(choices.length>1){ambiguous=true;}
+    let selector=null,ambiguous=false,selectorConflict=false,temporalMatches=null,hideReferences=false;
+    if(explicit.length&&unknownLiteral){ambiguous=true;hideReferences=true;}
+    else if(choices.length>1){ambiguous=true;}
     else if(explicit.length){
       const r=explicit[0],byTask=ownerIdMention(origin.text,r.resultId);
       selector={kind:byTask?'task':'intent',value:byTask?r.resultId:r.intentId,source:'owner-event'};
       selectorConflict=(intentId!==undefined&&intentId!==r.intentId)||(taskId!==undefined&&taskId!==r.resultId);
       if(byTask){taskId=r.resultId;intentId=undefined;}else{intentId=r.intentId;taskId=undefined;}
     }else {
-      const raw=normalized(origin.text);
-      const literalTasks=[...new Set([...raw.matchAll(/\bmuse-[A-Za-z0-9_-]{8,123}\b/gu)].map(x=>x[0]).concat(
-        [...raw.matchAll(/\btaskId\s*[:=：]\s*([A-Za-z0-9_-]{8,128})/giu)].map(x=>x[1])))];
-      const literalIntents=[...new Set([...raw.matchAll(/\bintentId\s*[:=：]\s*([a-f0-9]{64})/giu)].map(x=>x[1].toLowerCase()))];
       if(literalTasks.length+literalIntents.length>1){ambiguous=true;}
       else if(literalTasks.length===1){selectorConflict=taskId!==undefined&&taskId!==literalTasks[0]||intentId!==undefined;taskId=literalTasks[0];intentId=undefined;selector={kind:'task',value:taskId,source:'owner-event'};}
       else if(literalIntents.length===1){selectorConflict=intentId!==undefined&&intentId!==literalIntents[0]||taskId!==undefined;intentId=literalIntents[0];taskId=undefined;selector={kind:'intent',value:intentId,source:'owner-event'};}
@@ -498,7 +503,7 @@ export function createOwnerIntentAuthority({ctx,session,origin,valid,policyRevis
         else if(intentId!==undefined)selector={kind:'intent',value:intentId,source:'tool-selector'};
       }
     }
-    const filtered=ambiguous?(temporalMatches??explicit):verified.filter(r=>(intentId===undefined||r.intentId===intentId)&&(taskId===undefined||r.resultId===taskId));
+    const filtered=ambiguous?(hideReferences?[]:(temporalMatches??explicit)):verified.filter(r=>(intentId===undefined||r.intentId===intentId)&&(taskId===undefined||r.resultId===taskId));
     const total=filtered.length,items=filtered.slice(0,4).map(({_sourceSeq,...r})=>r),hasMore=total>items.length;
     // Native events may have been bounded or incomplete independently of the
     // returned four reference rows. "complete" means BOTH are complete.
