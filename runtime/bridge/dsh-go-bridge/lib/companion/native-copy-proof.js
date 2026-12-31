@@ -28,13 +28,8 @@ export function copyIntent(plan,cwd,args) {
   if(operands.length!==2)return null;
   const [source,destination]=operands.map(p=>literalTarget(cwd,p));
   if(!source||!destination||source===destination)return null;
-  const pair={source,destination};
-  // The native producer/consumer relationship is part of the admitted
-  // checklist, not inferred from a coincidental basename or a shell output.
-  const destinationStep=plan.steps.findIndex(s=>s.proof==='artifact'&&!s.readbackOf&&s.file===destination);
-  const step=plan.steps[destinationStep];
-  const sourceStep=step?.dependsOn.find(i=>plan.steps[i-1]?.proof==='source'&&plan.steps[i-1]?.file===source);
-  if(!sameCopy(plan.copy,pair)&&(!sourceStep||destinationStep<0||step.copyFrom!==undefined&&step.copyFrom!==sourceStep))return null;
+  const pair=plannedCopyPair(plan,cwd,{source,destination});
+  if(!pair)return null;
   const allowed=groups.every(([exe,...a],i)=>{
     if(i===cpIndex)return true;
     const name=program(exe),before=i<cpIndex;
@@ -48,7 +43,23 @@ export function copyIntent(plan,cwd,args) {
     return paths.length>=1&&paths.length<=2&&new Set(paths).size===paths.length&&
       paths.every(p=>p===source||!before&&p===destination);
   });
-  return {...pair,...(sourceStep?{sourceStep,destinationStep:destinationStep+1}:{}),supported:allowed};
+  return {...pair,supported:allowed};
+}
+
+// Exact structured input shares the same admitted producer/consumer binding as
+// historical native Bash evidence, but never interprets shell text.
+export function plannedCopyPair(plan,cwd,args){
+  if(!plan||!isAbsolute(cwd??'')||!args||Object.keys(args).some(k=>!['source','destination'].includes(k)))return null;
+  const source=literalTarget(cwd,args.source),destination=literalTarget(cwd,args.destination);
+  if(!source||!destination||source===destination)return null;
+  const pair={source,destination};
+  // The native producer/consumer relationship is part of the admitted
+  // checklist, not inferred from a coincidental basename or a shell output.
+  const destinationStep=plan.steps.findIndex(s=>s.proof==='artifact'&&!s.readbackOf&&s.file===destination);
+  const step=plan.steps[destinationStep];
+  const sourceStep=step?.dependsOn.find(i=>plan.steps[i-1]?.proof==='source'&&plan.steps[i-1]?.file===source);
+  if(!sameCopy(plan.copy,pair)&&(!sourceStep||destinationStep<0||step.copyFrom!==undefined&&step.copyFrom!==sourceStep))return null;
+  return {...pair,...(sourceStep?{sourceStep,destinationStep:destinationStep+1}:{}),supported:true};
 }
 
 // Only named source→artifact relationships in this admitted plan qualify
@@ -92,16 +103,24 @@ export function copyWitness(before,source,destination,prior) {
   return {source,destination};
 }
 export function copiedNativeCall(plan,call,result,{events,sessionId,nativeBashTrusted,cwd}) {
-  if(!nativeBashTrusted||result?.data?.meta?.cwd!==cwd||result.sourceEventSeqs?.length!==1||
+  if(!['bash','zy_copy_file'].includes(call?.data?.name)||result?.sourceEventSeqs?.length!==1||
      result.sourceEventSeqs[0]!==call?.seq||call.data.step!==result.data.step||
      result.data.message?.isError!==false||result.data.error||result.data.message?.source?.kind!=='tool'||
      result.data.message?.source?.callId!==call.data.callId||result.data.message?.toolCallId!==call.data.callId)return null;
   let args;try{args=JSON.parse(call.data.arguments);}catch{return null;}
-  const pair=copyIntent(plan,cwd,args);
+  const pair=call.data.name==='zy_copy_file'?plannedCopyPair(plan,cwd,args):copyIntent(plan,cwd,args);
   if(!pair?.supported)return null;
   const record=plan.copyAttempts?.find(a=>a.callId===call.data.callId&&a.sessionId===sessionId&&sameCopy(a,pair));
   if(!record||!valid(record.sourceVersion)||!valid(record.destinationVersion)||!sameBytes(record.sourceVersion,record.destinationVersion)||
      !sameVersion(initialCopySource(plan,pair.source,sessionId),record.sourceVersion))return null;
+  if(call.data.name==='zy_copy_file'){
+    if(record.method!=='native-copy-bytes-v1')return null;
+    let receipt;try{receipt=JSON.parse(result.data.message.content?.filter(x=>x.type==='text').map(x=>x.text).join(''));}catch{return null;}
+    if(receipt?.ok!==true||receipt.kind!=='native-byte-copy'||!sameCopy(receipt,pair)||
+        receipt.bytes!==record.destinationVersion.bytes||receipt.sha256!==record.destinationVersion.sha256)return null;
+    return {source:pair.source,destination:pair.destination,sourceStep:pair.sourceStep,sourceVersion:record.sourceVersion,destinationVersion:record.destinationVersion};
+  }
+  if(!nativeBashTrusted||result.data.meta?.cwd!==cwd)return null;
   const committed=validateCommittedRunResult({source:{sessionId,turn:call.data.turn,step:call.data.step,callId:call.data.callId,seq:result.seq},
     metadata:result.data.meta?.[SIGNAL_META]});
   if(committed?.metadata.exitCode!==0||['failed','cancelled','not_run'].includes(committed.metadata.result))return null;

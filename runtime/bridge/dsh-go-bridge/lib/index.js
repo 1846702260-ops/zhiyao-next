@@ -849,7 +849,7 @@ export function apply(ctx, config) {
       };
     };
 
-    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody,getMainChat:()=>mainChat, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options), nativeWriteCapability:(agent,options)=>companionSignals.writeEvidence(agent,options) });
+    const museTaskRoutes = createMuseTaskRoutes(webCtx, { send, readBody,getMainChat:()=>mainChat, nativeCommandCapability:(agent,options)=>companionSignals.commandEvidence(agent,options), nativeWriteCapability:(agent,options)=>companionSignals.writeEvidence(agent,options),nativeManualCopyScope:agent=>!isCompanion(agent)&&nativeWorkTurnKind(agent)==='manual' });
     currentTasks = museTaskRoutes;
     museTaskRoutes.browser?.setPolicy?.(ownerSettings.snapshot());
     const browserViewer=()=>museTaskRoutes.browser?.viewer;

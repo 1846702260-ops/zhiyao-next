@@ -2,7 +2,8 @@ import {surfaceFormat} from './companion/surface-format.js';
 import {digest} from './companion/control-browser.js';
 import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
 import {subjectCandidates} from './companion/plan-subject.js';
-import {copyIntent,copyWitness,currentCopyProofs,requiredCopies,sameCopy,candidateCopyFile,copySubjects,initialCopySource,sameVersion} from './companion/native-copy-proof.js';
+import {plannedCopyPair,copyIntent,currentCopyProofs,requiredCopies,sameCopy,candidateCopyFile,copySubjects,initialCopySource,sameVersion} from './companion/native-copy-proof.js';
+import {nativeExactCopy,narrowNativeCopyRoot} from './companion/native-copy-operation.js';
 import {reviewReply} from './companion/control-work.js';
 import {collectWorkEvidence} from './companion/control-work-evidence.js';
 import {calibrationCurrent,calibrationForModel} from './companion/result-calibration.js';
@@ -595,7 +596,7 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
 /**
  * 创建 Muse 任务路由（挂在 dsh-go-bridge 的 /dsh-go 前缀 handler 内，已由宿主鉴权为 owner）。
  */
-export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, getMainChat,nativeCommandCapability,nativeWriteCapability } = {}) {
+export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, io = fsp, filePath, getMainChat,nativeCommandCapability,nativeWriteCapability,nativeManualCopyScope } = {}) {
   const index = createTaskIndex({ filePath, io, now });
   const inflight = new Map();
   const controller = () => {
@@ -843,44 +844,72 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     if(exec.name!=='bash')return next();
     const pair=copyIntent(row.plan,row.cwd,exec.arguments);
-    if(!pair)return next();
-    const active=()=>!exec.signal?.aborted&&hasPlan(exec.agent)&&!planStopped(exec)&&
-      row.permission.split(':').includes('workspace-write')&&webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')!==true;
+    if(!pair?.supported)return next();
+    const active=()=>copyActive(exec,row);
     if(!active()||!inScope(row,'read',{file_path:pair.source})||
        !inScope(row,'write',{file_path:pair.destination}))throw Error('copy_scope');
-    const attempt={source:pair.source,destination:pair.destination,sessionId:exec.agent.id,callId:exec.callId};
-    // Remember the observed byte-copy commitment even if the cp later fails,
-    // without changing the admitted checklist or awarding any evidence.
-    const recorded=await index.mutate(doc=>{
+    // New model shell commands MUST run under the isolated command executor.
+    // A historical exact literal-copy call is not given any host exception.
+    // Record one trusted correction (no actual program or file write).
+    const attempt={source:pair.source,destination:pair.destination,sessionId:exec.agent.id,callId:exec.callId,method:'structured-copy-required'};
+    if(!await recordCopyAttempt(row,attempt,active))throw Error('copy_scope');
+    const message='原样复制需要调用 zy_copy_file({source:'+JSON.stringify(pair.source)+',destination:'+JSON.stringify(pair.destination)+'})。此 bash 未运行；先用专用原生字节复制工具，再独立 read 核验。';
+    return {isError:true,error:{code:'ZY_STRUCTURED_COPY_REQUIRED',message},content:[{type:'text',text:message}]};
+  }
+  const copyActive=(exec,row)=>!exec.signal?.aborted&&hasPlan(exec.agent)&&!planStopped(exec)&&
+      nativePolicy(exec.agent.session)===row.permission&&exec.agent.session.header.cwd===row.cwd&&
+      row.permission.split(':').includes('workspace-write')&&webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')!==true;
+  async function recordCopyAttempt(row,attempt,active){
+    return index.mutate(doc=>{
       const target=doc.tasks.find(t=>t.key===row.key);
-      if(!active()||!target?.plan||target.review||target.work.sessionId!==exec.agent.id||
+      if(!active()||!target?.plan||target.review||target.work.sessionId!==attempt.sessionId||
          target.plan.copyAttempts?.some(a=>a.callId===attempt.callId))return false;
       (target.plan.copyAttempts??=[]).push(attempt);
       return true;
     });
-    if(!recorded)throw Error('copy_scope');
-    const [source,prior]=await Promise.all([taskFileMetadata(row,pair.source,true),taskFileMetadata(row,pair.destination,true)]);
-    if(source?.exists!==true||!source.version||
-       prior?.exists!==true&&prior?.reason!=='file-missing'||prior?.exists===true&&!prior.version||
-       !sameVersion(source,initialCopySource((await index.get(row.key))?.plan??{},pair.source,exec.agent.id)))
-      throw Error('copy_source_or_target_unverified');
-    let trusted=false;
-    if(pair.supported)try{
-      trusted=typeof nativeCommandCapability==='function'&&await nativeCommandCapability(exec.agent)===true;
-    }catch{}
-    if(!active())throw Error('copy_scope');
-    const output=await next();
-    if(trusted&&active()&&pair.supported&&inScope(row,'read',{file_path:pair.source})&&inScope(row,'write',{file_path:pair.destination})){
-      const after=await Promise.all([taskFileMetadata(row,pair.source,true),taskFileMetadata(row,pair.destination,true)]);
-      const proof=copyWitness(source,...after,prior);
-      if(proof)await index.mutate(doc=>{
-        const target=doc.tasks.find(t=>t.key===row.key),record=target?.plan?.copyAttempts?.find(a=>a.callId===attempt.callId&&a.sessionId===attempt.sessionId&&sameCopy(a,pair));
-        if(active()&&record&&!target.review){
-          record.sourceVersion=proof.source;record.destinationVersion=proof.destination;
-        }
-      });
+  }
+  function canCopy(agent){
+    const row=planned.get(agent?.session);
+    if(row)return hasPlan(agent)&&row.plan?.proofContract===2&&!row.plan.browserId&&!row.preparation&&
+      !!row.originChatMessageId&&copySubjects(row.plan).sources.size>0;
+    try{return nativeManualCopyScope?.(agent)===true&&!!narrowNativeCopyRoot(agent?.session?.header?.cwd);}catch{return false;}
+  }
+  async function structuredCopy(args,exec){
+    const agent=exec.agent;
+    if(!canCopy(agent)||exec.host!==undefined||exec.signal?.aborted)return {ok:false,kind:'copy-scope'};
+    const row=planned.get(agent.session);
+    const revision=webCtx.get('zyOwnerPolicy')?.snapshot?.()?.revision;
+    const samePolicy=()=>webCtx.get('zyOwnerPolicy')?.snapshot?.()?.revision===revision;
+    if(!row){
+      // Actual owner-native standard Work, not a Chat-dispatched or guest
+      // task. Its existing native workspace-write governs a new local file.
+      const root=narrowNativeCopyRoot(agent.session.header.cwd);
+      const active=()=>samePolicy()&&canCopy(agent)&&agent.session.header.cwd===root&&webCtx.get('agents')?.get(agent.id)===agent;
+      const result=await nativeExactCopy(exec,{root,source:args?.source,destination:args?.destination,active,
+        metadata:path=>deliverableMetadataReader.readMetadata({chatSessionId:agent.id,path,expectedCwd:root,strictVersion:true})});
+      return result.ok?{ok:true,kind:'native-byte-copy',source:args.source,destination:args.destination,
+        bytes:result.destinationVersion.bytes,sha256:result.destinationVersion.sha256}:result;
     }
-    return output;
+    const pair=plannedCopyPair(row.plan,row.cwd,args);
+    const active=()=>samePolicy()&&copyActive(exec,row);
+    if(!pair?.supported||!active()||!inScope(row,'read',{file_path:pair.source})||
+       !inScope(row,'write',{file_path:pair.destination}))return {ok:false,kind:'copy-scope'};
+    await initialCopyVersions(exec,row);
+    const attempt={source:pair.source,destination:pair.destination,sessionId:agent.id,callId:exec.callId,method:'native-copy-bytes-v1'};
+    if(!await recordCopyAttempt(row,attempt,active))return {ok:false,kind:'copy-scope'};
+    const source=initialCopySource((await index.get(row.key))?.plan??{},pair.source,agent.id);
+    if(!source)return {ok:false,kind:'copy-source-unverified'};
+    const result=await nativeExactCopy(exec,{root:row.cwd,source:pair.source,destination:pair.destination,active,
+      expectedSource:source,metadata:path=>taskFileMetadata(row,path,true)});
+    if(!result.ok)return result;
+    const recorded=await index.mutate(doc=>{
+      const target=doc.tasks.find(t=>t.key===row.key),record=target?.plan?.copyAttempts?.find(a=>a.callId===attempt.callId&&a.sessionId===attempt.sessionId&&sameCopy(a,pair));
+      if(!active()||!record||target.review)return false;
+      record.sourceVersion=result.sourceVersion;record.destinationVersion=result.destinationVersion;
+      return true;
+    });
+    return recorded?{ok:true,kind:'native-byte-copy',source:pair.source,destination:pair.destination,
+      bytes:result.destinationVersion.bytes,sha256:result.destinationVersion.sha256}:{ok:false,kind:'copy-readback-unverified'};
   }
   async function verify(args,exec) {
     const agent=exec.agent;
@@ -2948,5 +2977,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, admissionProjection, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve,structuredCopy,canCopy, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, admissionProjection, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

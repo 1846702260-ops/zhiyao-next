@@ -12,7 +12,7 @@ import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
 import {preparationArtifactPath} from './proactive-preparation.js';
 
 const MAX_FACTS=24,MAX_FILES=8,MAX_TEXT=300_000,MAX_WINDOW=2400;
-const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create','present','zy_verify']);
+const SAFE_TOOLS=new Set(['read','write','edit','bash','pwsh','glob','grep','web_fetch','zy_search','zy_web_read','zy_browser','terminal_send','terminal_read','terminal_create','present','zy_verify','zy_copy_file']);
 const SENSITIVE_PATH=/(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.git|\.ssh|\.aws|\.gnupg|\.config|[^\\/]*(?:credential|secret|password|token|id_rsa|id_ed25519)[^\\/]*|[^\\/]*\.(?:pem|key|p12|pfx|sqlite|db))(?:$|[\\/])/iu;
 const SHA=/^[a-f0-9]{64}$/;
 const CONTROLLED_PROMPT=/^muse-[A-Za-z0-9_-]{22}-p$/;
@@ -154,7 +154,15 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
     out.tools.paired++;
     let fact={tool,callSeq:call.seq,resultSeq:result.seq,kind:tool==='read'?'file-read':['write','edit'].includes(tool)?'file-write':'tool',
       status:message.isError===true||result.data.error?'failed':message.isError===false?'returned':'unknown'};
-    if(tool==='bash'||tool==='pwsh'){
+    if(tool==='zy_copy_file'){
+      const copied=row.plan?.proofContract>=2?copiedNativeCall(row.plan,call,result,
+        {events:range,sessionId:row.work.sessionId,nativeBashTrusted,cwd:row.cwd}):null;
+      if(copied&&!SENSITIVE_PATH.test(copied.destination)&&!SENSITIVE_PATH.test(copied.source)){
+        fact.kind='file-write';fact.status='returned';fact.fileRef=fileRef(copied.destination);
+        fact.nativeCopy='matched-source-bytes';
+        files.set(copied.destination,{lastWrite:{fact,resultSeq:result.seq,callSeq:call.seq,expectedHash:copied.destinationVersion.sha256,copyWitness:copied},lastRead:null});
+      }else{fact.status='unknown';add('structured-copy-unverified');}
+    }else if(tool==='bash'||tool==='pwsh'){
       fact.kind='process';
       const native=tool==='bash'&&nativeBashTrusted===true?validateCommittedRunResult({
         source:{sessionId:row.work.sessionId,turn:expectedTurn,step:d.step,callId:d.callId,seq:result.seq},
@@ -184,6 +192,8 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
           fact.nativeCopy='matched-source-bytes';
           files.set(copied.destination,{lastWrite:{fact,resultSeq:result.seq,callSeq:call.seq,expectedHash:copied.destinationVersion.sha256,copyWitness:copied},lastRead:null});
         }
+      }else if(tool==='bash'&&row.plan?.copyAttempts?.some(a=>a.callId===d.callId&&a.sessionId===row.work.sessionId&&a.method==='structured-copy-required')){
+        fact.status='not-run';fact.kind='tool';fact.nativeCopy='structured-tool-required';
       }else{
         fact.exitCode=null;
         if(fact.status!=='failed')fact.status='unknown';
