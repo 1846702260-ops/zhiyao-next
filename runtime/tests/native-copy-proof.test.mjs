@@ -34,7 +34,7 @@ function shell(command=cmd){
 }
 const history=(command=cmd)=>[...ev(2,'read',src),...shell(command),...ev(9,'read',dst)];
 const checks={decision:'accept',checks:[{step:1,refs:[3],finding:'实际读取原件'},{step:2,refs:[10],finding:'实际按字节复制'},{step:3,refs:[10],finding:'独立读回新文件'}]};
-const record=(p,override={})=>{p.copyAttempts=[{source:src,destination:dst,sessionId:'work',callId:'copy',sourceVersion:sv,destinationVersion:dv,...override}];return p;};
+const record=(p,override={})=>{p.copySourceReads=[{file:src,sessionId:'work',callId:'call2',version:sv}];p.copyAttempts=[{source:src,destination:dst,sessionId:'work',callId:'copy',sourceVersion:sv,destinationVersion:dv,...override}];return p;};
 const fold=(p,events=history(),trusted=true)=>{advance(p,events,{anchorSeq:1,turn:2},cwd,{nativeBashTrusted:trusted,sessionId:'work'});return p;};
 test('natural reference, explicit and inferred structural copy contract',()=>{
   for(const explicit of [true,false]){
@@ -63,6 +63,10 @@ test('explicit or actual copy cannot be replaced with last-write text, stale rea
  assert.equal(await currentCopyProofs(p,checks,path=>path===src?sv:dv),true);
  assert.equal(await currentCopyProofs(p,checks,path=>({...(path===src?sv:dv),version:'b'.repeat(64)})),false);
  assert.equal(await currentCopyProofs(p,checks,path=>path===src?{...sv,sha256:'b'.repeat(64)}:dv),false);
+ const staleSource=record(make());staleSource.copySourceReads[0].version={...sv,version:'9'.repeat(64)};
+ assert.equal(verdict(fold(staleSource),checks).ok,false);
+ const earlyRead=history();earlyRead[6].seq=4;earlyRead.sort((a,b)=>a.seq-b.seq);
+ assert.equal(verdict(fold(record(make()),earlyRead),checks).ok,false);
  const stale=structuredClone(checks);stale.checks[2].refs=[8];assert.equal(verdict(structuredClone(p),stale).ok,false);
  fold(p,[...history(),...ev(12,'write',dst),...ev(14,'read',dst)]);
  const latest=structuredClone(checks);latest.checks[1].refs=[15];latest.checks[2].refs=[15];

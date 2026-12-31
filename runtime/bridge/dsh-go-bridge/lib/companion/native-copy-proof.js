@@ -46,6 +46,20 @@ export function copyIntent(plan,cwd,args) {
   return {...pair,...(sourceStep?{sourceStep,destinationStep:destinationStep+1}:{}),supported:allowed};
 }
 
+export function candidateCopySource(plan,cwd,args){
+  if(!args||args.host!==undefined||args.sandbox_permissions!==undefined||args.offset||args.limit)return null;
+  const file=literalTarget(cwd,args.file_path);
+  return file&&plan.steps.some((s,i)=>s.proof==='source'&&s.file===file&&plan.steps.some(p=>
+    p.proof==='artifact'&&!p.readbackOf&&p.file&&p.dependsOn.includes(i+1)))?file:null;
+}
+export function sourceReadVersion(plan,call,result,file,sessionId){
+  if(result.sourceEventSeqs?.length!==1||result.sourceEventSeqs[0]!==call.seq||call.data.step!==result.data.step||
+    result.data.message?.isError!==false||result.data.message?.role!=='tool'||result.data.error||
+    result.data.message?.source?.kind!=='tool'||result.data.message.source.callId!==call.data.callId||
+    result.data.message.toolCallId!==call.data.callId)return null;
+  const rec=plan.copySourceReads?.find(r=>r.file===file&&r.callId===call.data.callId&&r.sessionId===sessionId);
+  return valid(rec?.version)?rec.version:null;
+}
 const valid=m=>m?.exists===true&&Number.isSafeInteger(m.bytes)&&m.bytes>=0&&
   /^[0-9a-f]{64}$/.test(m.sha256??'')&&/^[0-9a-f]{64}$/.test(m.version??'');
 export const sameBytes=(a,b)=>valid(a)&&valid(b)&&a.bytes===b.bytes&&a.sha256===b.sha256;
@@ -73,7 +87,7 @@ export function copiedNativeCall(plan,call,result,{events,sessionId,nativeBashTr
   if(registered.length!==1||settled.length!==1||registered[0].seq>=settled[0].seq||
      registered[0].data.jobId!==settled[0].data.jobId||settled[0].data.status!=='completed'||
      settled[0].data.cause!=='producer'||settled[0].data.producerReported!==true||settled[0].data.detail!=='exit code: 0')return null;
-  return {source:pair.source,destination:pair.destination,sourceVersion:record.sourceVersion,destinationVersion:record.destinationVersion};
+  return {source:pair.source,destination:pair.destination,sourceStep:pair.sourceStep,sourceVersion:record.sourceVersion,destinationVersion:record.destinationVersion};
 }
 
 // A native copy observed in the admitted source→artifact graph makes this
@@ -85,19 +99,24 @@ export function requiredCopies(plan) {
   for(const a of plan.copyAttempts??[])pairs.push({source:a.source,destination:a.destination});
   return [...new Map(pairs.map(p=>[pairKey(p),p])).values()];
 }
-export function selectedCopyProofs(plan,refs) {
+export function selectedCopyProofs(plan,refs,checks) {
   const selected=[];
   for(const pair of requiredCopies(plan)){
     const w=plan.evidence.findLast(e=>e.file===pair.destination&&(e.kind==='write'||e.readback==='native-write-readback'));
     if(!w?.copyWitness||!sameCopy(w.copyWitness,pair)||plan.opaqueFileEvent>w.seq||
-       !plan.evidence.some(e=>refs.has(e.seq)&&e.file===pair.destination&&e.kind==='artifact'&&e.tool==='read'&&e.seq>w.seq&&e.write===w.seq&&!e.lineageUnknown))return null;
+       !plan.evidence.some(e=>refs.has(e.seq)&&e.file===pair.destination&&e.kind==='artifact'&&e.tool==='read'&&e.callSeq>w.seq&&e.write===w.seq&&!e.lineageUnknown))return null;
+    if(w.copyWitness.sourceStep){
+      const sourceRefs=checks?.[w.copyWitness.sourceStep-1]?.refs??[];
+      if(!plan.evidence.some(e=>sourceRefs.includes(e.seq)&&e.kind==='source'&&e.file===pair.source&&e.tool==='read'&&
+        e.seq<w.callSeq&&sameVersion(e.sourceVersion,w.copyWitness.sourceVersion)))return null;
+    }
     selected.push(w.copyWitness);
   }
   return selected;
 }
 export async function currentCopyProofs(plan,args,metadata) {
   const refs=new Set(args.checks?.flatMap(c=>Array.isArray(c?.refs)?c.refs:[])??[]);
-  const proofs=selectedCopyProofs(plan,refs);
+  const proofs=selectedCopyProofs(plan,refs,args.checks);
   if(!proofs)return false;
   for(const p of proofs){
     if(!sameVersion(p.sourceVersion,await metadata(p.source))||

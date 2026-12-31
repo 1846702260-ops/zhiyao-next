@@ -48,7 +48,7 @@ export function subjectVerdict(step,refs,checked,evidence,opaque){
      !(e.kind===step.proof||(e.kind==='write'&&matching.some(a=>a.write===e.seq)))))return false;
   if(!step.readbackOf)return true;
   const parent=checked[step.readbackOf-1];
-  const independent=matching.filter(r=>r.tool==='read'&&r.seq>r.write);
+  const independent=matching.filter(r=>r.tool==='read'&&(r.callSeq??r.seq)>r.write);
   return !!parent&&independent.length>0&&independent.every(r=>
     parent.refs.some(n=>evidence.some(p=>p.seq===n&&p.file===r.file&&p.kind==='artifact'&&p.write===r.write))&&
     evidence.findLast(p=>p.file===r.file&&(p.kind==='write'||p.readback==='native-write-readback'))?.seq===r.write);

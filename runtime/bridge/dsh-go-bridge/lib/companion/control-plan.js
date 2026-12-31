@@ -1,5 +1,5 @@
 import {resolve,relative,isAbsolute} from 'node:path';
-import {copiedNativeCall,selectedCopyProofs,requiredCopies} from './native-copy-proof.js';
+import {copiedNativeCall,selectedCopyProofs,requiredCopies,sourceReadVersion} from './native-copy-proof.js';
 import {compileSubjects,subjectVerdict} from './plan-subject.js';
 import {lstatSync} from 'node:fs';
 // An optional sequence within ONE native task. No extra prompts, model routes or queues.
@@ -249,7 +249,7 @@ export function advance(plan,events,{anchorSeq,turn,end},cwd,{nativeWriteTrusted
       ?copiedNativeCall(plan,callEvent,event,{events,sessionId,nativeBashTrusted,cwd}):null;
     if(plan.proofContract>=1&&!copy&&!['read','write','edit','glob','grep','present','web_fetch',browserTool].includes(call.name))
       plan.opaqueFileEvent=seq;
-    const ref={seq,callId:call.callId,tool:call.name};
+    const ref={seq,callSeq:callEvent.seq,callId:call.callId,tool:call.name};
     if(call.name===browserTool){
       const proof=browserEvidence(plan,text);
       if(proof)plan.evidence.push({...ref,...proof});
@@ -277,7 +277,9 @@ export function advance(plan,events,{anchorSeq,turn,end},cwd,{nativeWriteTrusted
       const write=plan.evidence.findLast(e=>e.file===file&&isWriteEvidence(e));
       const kind=call.name!=='read'?'write':write?'artifact':'source';
       const verified=call.name==='write'&&!requiredCopies(plan).some(p=>p.destination===file)&&!plan.copy&&verifiedNativeWrite(callEvent,event,{trusted:nativeWriteTrusted});
-      plan.evidence.push({...ref,file,kind:verified?'artifact':kind,
+      const sourceVersion=kind==='source'&&plan.proofContract>=2?
+        sourceReadVersion(plan,callEvent,event,file,sessionId):null;
+      plan.evidence.push({...ref,file,kind:verified?'artifact':kind,...(sourceVersion?{sourceVersion}:{}),
         ...(call.name==='read'&&plan.opaqueFileEvent>(write?.seq??-1)?{lineageUnknown:true}:{}),
         ...(verified?{write:seq,readback:'native-write-readback'}:kind==='artifact'?{write:write.seq}:{})});
     } else if(call.name==='web_fetch') {
@@ -338,7 +340,7 @@ export function verdict(plan,args) {
       if(!actualRead&&!actualCopy)return fail('须引用本次主人原生附件本身的实际读取证据，或已授权按字节复制及完整回读证据，不可拿其他文件代替。');
     }
   }
-  if(plan.proofContract>=2&&!selectedCopyProofs(plan,used))return fail('原样复制须有同一原生文件操作的源/目标字节见证及最后版本独立目标读回；不能以文本写入代替。');
+  if(plan.proofContract>=2&&!selectedCopyProofs(plan,used,checked))return fail('原样复制须有同一原生文件操作的源/目标字节见证及最后版本独立目标读回；不能以文本写入代替。');
   if(plan.copy){
     const last=evidence.findLast(e=>e.file===plan.copy.destination && e.kind==='write');
     if(!last?.compared || !evidence.some(e=>e.kind==='artifact' && e.write===last.seq && used.has(e.seq)))

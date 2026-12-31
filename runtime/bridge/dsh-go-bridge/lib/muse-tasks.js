@@ -1,7 +1,7 @@
 import {surfaceFormat} from './companion/surface-format.js';
 import {digest} from './companion/control-browser.js';
 import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
-import {copyIntent,copyWitness,currentCopyProofs,requiredCopies,sameCopy} from './companion/native-copy-proof.js';
+import {copyIntent,copyWitness,currentCopyProofs,requiredCopies,sameCopy,candidateCopySource,sameVersion} from './companion/native-copy-proof.js';
 import {reviewReply} from './companion/control-work.js';
 import {collectWorkEvidence} from './companion/control-work-evidence.js';
 import {calibrationCurrent,calibrationForModel} from './companion/result-calibration.js';
@@ -769,9 +769,24 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
   // approval. Do not replace that execution or give arbitrary shell output
   // credit. The witness is private to this exact Work plan and native call.
   async function copyObserve(exec,next){
-    if(exec.name!=='bash'||!hasPlan(exec.agent)||planStopped(exec))return next();
+    if(!['read','bash'].includes(exec.name)||!hasPlan(exec.agent)||planStopped(exec))return next();
     const row=planned.get(exec.agent.session);
     if(row.plan?.proofContract!==2||row.plan.browserId||row.preparation||!row.originChatMessageId)return next();
+    if(exec.name==='read'){
+      const file=candidateCopySource(row.plan,row.cwd,exec.arguments);
+      if(!file||!inScope(row,'read',{file_path:file}))return next();
+      const before=await taskFileMetadata(row,file,true);
+      const output=await next();
+      if(before?.version&&!exec.signal?.aborted&&hasPlan(exec.agent)&&!planStopped(exec)&&
+         sameVersion(before,await taskFileMetadata(row,file,true))){
+        await index.mutate(doc=>{
+          const target=doc.tasks.find(t=>t.key===row.key);
+          if(target?.plan&&!target.review&&target.work.sessionId===exec.agent.id&&!exec.signal?.aborted&&hasPlan(exec.agent)&&!planStopped(exec))
+            (target.plan.copySourceReads??=[]).push({callId:exec.callId,sessionId:exec.agent.id,file,version:before});
+        });
+      }
+      return output;
+    }
     const pair=copyIntent(row.plan,row.cwd,exec.arguments);
     if(!pair)return next();
     const active=()=>!exec.signal?.aborted&&hasPlan(exec.agent)&&!planStopped(exec)&&
