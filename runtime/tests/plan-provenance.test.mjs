@@ -57,3 +57,11 @@ test('one repair can bind independent result branches without combining their ev
  assert.equal(accept(structuredClone(p),[[13],[13],[23],[13]]).ok,false);
  assert.equal(accept(structuredClone(p),[[13],[13],[23],[23]]).ok,true);
 });
+test('an opaque native operation cannot stand in for provenance of an input or carry an older write through it',()=>{
+ const a=fixed(),p=populate(make(a),[...local(2,'write','output.txt'),...local(4,'bash','not-file-evidence'),...local(6,'read','output.txt')]);
+ assert.equal(accept(p,[[7],[7]]).ok,false);
+ populate(p,[...local(10,'write','output.txt'),...local(12,'read','output.txt')]);assert.ok(accept(p,[[13],[13]]).ok);
+ const b=fixed();Object.assign(b.steps[1],{proof:'source',file:'input.txt'});delete b.steps[1].readbackOf;
+ const pp=populate(make(b),[...local(2,'bash','not-file-evidence'),...local(4,'write','output.txt'),...local(6,'read','output.txt'),...local(8,'read','input.txt')]);
+ assert.equal(accept(pp,[[7],[9]]).ok,false);
+});

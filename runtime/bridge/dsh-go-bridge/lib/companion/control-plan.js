@@ -241,6 +241,11 @@ export function advance(plan,events,{anchorSeq,turn,end},cwd,{nativeWriteTrusted
       if(plan.stopReason) return;
       continue;
     }
+    // A successful opaque execution can change the file tree without a native
+    // file producer event. It cannot establish a source or carry a previous
+    // file version through it. This only narrows explicitly typed contracts.
+    if(plan.proofContract===1&&!['read','write','edit','glob','grep','present','web_fetch',browserTool].includes(call.name))
+      plan.opaqueFileEvent=seq;
     const ref={seq,callId:call.callId,tool:call.name};
     if(call.name===browserTool){
       const proof=browserEvidence(plan,text);
@@ -268,6 +273,7 @@ export function advance(plan,events,{anchorSeq,turn,end},cwd,{nativeWriteTrusted
       const kind=call.name!=='read'?'write':write?'artifact':'source';
       const verified=call.name==='write'&&!plan.copy&&verifiedNativeWrite(callEvent,event,{trusted:nativeWriteTrusted});
       plan.evidence.push({...ref,file,kind:verified?'artifact':kind,
+        ...(call.name==='read'&&plan.opaqueFileEvent>(write?.seq??-1)?{lineageUnknown:true}:{}),
         ...(verified?{write:seq,readback:'native-write-readback'}:kind==='artifact'?{write:write.seq}:{})});
     } else if(call.name==='web_fetch') {
       let url;
@@ -306,7 +312,7 @@ export function verdict(plan,args) {
     // A native copy's comparison may accompany its matching read, never replace it.
     const unsupported=refs.some(r=>!r || (r.kind==='write' &&
       !(r.compared && refs.some(a=>a?.kind==='artifact' && a.write===r.seq))));
-    if(!subjectVerdict(s,refs,checked,evidence))return fail('第 '+(i+1)+' 项需要绑定文件的实际证据；独立回读必须是同一产出步骤最后写入版本之后的独立 read，不接受写入回执或别的文件。');
+    if(!subjectVerdict(s,refs,checked,evidence,plan.opaqueFileEvent))return fail('第 '+(i+1)+' 项需要绑定文件的实际证据；独立回读必须是同一产出步骤最后写入版本之后的独立 read，不接受写入回执或别的文件。');
     if(unsupported || !refs.some(r=>r.kind===s.proof ||
         (plan.copy && s.proof==='source' && r.kind==='artifact' && r.file===plan.copy.destination) ||
         (plan.copy && s.proof==='artifact' && r.kind==='source' && r.file===plan.copy.source && (s.goal.includes(plan.copy.source)||plan.ownerAttachments?.refs?.some(a=>s.goal.includes(a.name)&&plan.copy.source.endsWith('/'+a.name))) && !s.goal.includes(plan.copy.destination))))

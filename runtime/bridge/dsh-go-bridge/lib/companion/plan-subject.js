@@ -32,12 +32,12 @@ export function compileSubjects(steps,raw,{copy,ownerText}) {
   }
   if(issues.length)return {...issues[0],steps:issues.map(p=>p.step)};
 }
-export function subjectVerdict(step,refs,checked,evidence){
+export function subjectVerdict(step,refs,checked,evidence,opaque){
   if(!step.file)return true;
   const matching=refs.filter(e=>e?.kind===step.proof&&e.file===step.file);
   // Do not let unrelated (even higher seq) events satisfy ordering, version
   // or acceptance. Copied files follow the existing stronger cmp gate.
-  if(!matching.length||refs.some(e=>!e||e.file!==step.file||
+  if(!matching.length||matching.some(e=>e.lineageUnknown||step.proof==='artifact'&&opaque>e.write)||refs.some(e=>!e||e.file!==step.file||
      !(e.kind===step.proof||(e.kind==='write'&&matching.some(a=>a.write===e.seq)))))return false;
   if(!step.readbackOf)return true;
   const parent=checked[step.readbackOf-1];
