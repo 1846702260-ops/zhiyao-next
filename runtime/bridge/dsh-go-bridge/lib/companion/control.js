@@ -35,6 +35,14 @@ export function dispatchOutcome(raw){
     return {state:'repair',result};
   return {state:'rejected',result};
 }
+// A retry may bind proof objects but may not delete/rewrite requirements, swap scope,
+// routing, delivery, dependencies or the producer classification to escape a rejection.
+function proofRetryKey(args,step){
+  const {steps,...rest}=args;
+  if(!Array.isArray(steps))return null;
+  const shape=steps.map((s,i)=>{if(!s||typeof s!=='object')return null;const {file,readbackOf,proof,dependsOn,...other}=s;return {...other,dependsOn:dependsOn??(i?[i]:[]),proof:i===step-1&&['artifact','source'].includes(proof)?'file-role':proof};});
+  return JSON.stringify(canonicalJson({...rest,steps:shape}));
+}
 function canonicalJson(value) {
   if (Array.isArray(value)) return value.map(canonicalJson);
   if (value && typeof value === 'object')
@@ -704,6 +712,8 @@ export function createControl(getRoutes, controlOptions = {}) {
       const attempts=dispatchAction?(origin.dispatchAttempts??=new Map()):null;
       const previousAttempt=attempts?.get(key);
       const fingerprint=dispatchAction?JSON.stringify(canonicalJson(args)):null;
+      if(previousAttempt?.contractKey&&previousAttempt.contractKey!==proofRetryKey(args,previousAttempt.result.contractIssue.step))
+        return JSON.stringify({...previousAttempt.result,ok:false,canRepair:true,message:'仅可修正原提案的证据文件与来源；不得改变原目标、步骤、依赖、验收标准、模型或授权。尚未派发。'});
       if(previousAttempt?.state==='unknown')return JSON.stringify({...previousAttempt.result,ok:false,kind:'admission_unconfirmed',message:'同一目标上次受理未确认；请用 status 核对原任务，不要再提交。'});
       if(previousAttempt?.state==='rejected'&&previousAttempt.result.taskId)return JSON.stringify({...previousAttempt.result,ok:false,canRepair:false,duplicate:true,message:'同一目标已明确未受理；请告知主人原因，不重新提交或消耗预算。'});
       if(previousAttempt?.state==='repair'&&(previousAttempt.count>=2||previousAttempt.fingerprint===fingerprint))
@@ -888,12 +898,12 @@ export function createControl(getRoutes, controlOptions = {}) {
           const planOrigin=selected
             ? {...origin, targetUrls:[...(Array.isArray(origin.targetUrls)?origin.targetUrls:[]),selected]}
             : separateNonBrowser?{...origin,targetUrls:[]}:origin;
-          const {plan,error}=validatePlan(args,planOrigin,budget,routes.browser);
+          const {plan,error,contractIssue}=validatePlan(args,planOrigin,budget,routes.browser);
           // Native source evidence must be recorded in a scoped plan, rather
           // than inventing a path or widening a standard task's file access.
           if(attachment.scope&&!plan&&!error)return JSON.stringify({ok:false,kind:'invalid_plan',message:'附件任务需要提供 source/artifact 等实际验收步骤。'});
           if(attachment.scope&&plan)plan.ownerAttachments=attachment.scope;
-          if(error) return JSON.stringify({ok:false,kind:'invalid_plan',message:error});
+          if(error) return JSON.stringify({ok:false,kind:'invalid_plan',message:error,...(contractIssue?{contractIssue,canRepair:true}: {})});
           if(usingBrowser && plan && !routes.browser?.supports(plan.urls)){
             const reason=!routes.browser?'当前宿主未配置受控浏览器服务':
               routes.browser.enabled===false?'主人已关闭受控浏览器':'当前浏览器策略未允许此站点';
@@ -989,7 +999,8 @@ export function createControl(getRoutes, controlOptions = {}) {
         // failure. Completed/accepted identities remain native-idempotent.
         // Unknown is never repaired as if it were a rejection.
         if(outcome.state==='repair'||outcome.state==='unknown'||outcome.state==='rejected'&&outcome.result.taskId)attempts.set(key,{
-          state:outcome.state,result:outcome.result,count:(previousAttempt?.count??0)+1,fingerprint});
+          state:outcome.state,result:outcome.result,count:(previousAttempt?.count??0)+1,fingerprint,
+          ...(outcome.result.contractIssue?{contractKey:proofRetryKey(args,outcome.result.contractIssue.step)}:{})});
         else attempts.delete(key);
       }
       return raw;
@@ -1005,7 +1016,7 @@ export function controlTool(ctx) {
     parameters: {type:'object', additionalProperties:false, required:['action'], properties:{
       action:{type:'string', enum:['capabilities','calculate','weather','search','read','env','clock','applications','memory-search','history-search','standard-work','research','status','supplement','recover-work']},
       steps:{type:'array',minItems:1,maxItems:64,items:{type:'object',additionalProperties:false,
-        required:['goal','expect','proof'],properties:{goal:{type:'string'},expect:{type:'string'},proof:{type:'string',enum:['source','artifact','web','browser'],description:'source=只读原始文件或其他原生来源并核对内容；artifact=确需创建/修改的成果文件，必须有实际写入及最后版本的读回证据，不用于只读已有文件；web=公开只读检索/读取证据；browser=实际受控浏览器交互与帧证据。轻量独立Work可省略steps，不必为了派活增加计划。'},dependsOn:{type:'array',items:{type:'integer'},description:'可省略；引用此前步骤的序号，从1开始，首步为空数组，不是从0开始。'},url:{type:'string'}}}},
+        required:['goal','expect','proof'],properties:{file:{type:'string',description:'本步骤的工作区相对文件名，用于绑定实际验收对象（不授予权限）。'},readbackOf:{type:'integer',minimum:1,description:'独立读回前一步新文件：prod 步骤填 file/proof=artifact；本步骤也为 artifact，readbackOf 指向 prod 的1起算序号，列入 dependsOn。已有独立资料则 source+file，不能当作生成结果。'},goal:{type:'string'},expect:{type:'string'},proof:{type:'string',enum:['source','artifact','web','browser'],description:'source=只读原始文件或其他原生来源并核对内容；artifact=确需创建/修改的成果文件，必须有实际写入及最后版本的读回证据，不用于只读已有文件；web=公开只读检索/读取证据；browser=实际受控浏览器交互与帧证据。轻量独立Work可省略steps，不必为了派活增加计划。'},dependsOn:{type:'array',items:{type:'integer'},description:'可省略；引用此前步骤的序号，从1开始，首步为空数组，不是从0开始。'},url:{type:'string'}}}},
       browserMode:{type:'string',enum:['auto','mobile','desktop']},browserPresentation:{type:'string',enum:['show','available']},browserPresentationQuote:{type:'string',maxLength:240},purpose:{type:'string',maxLength:500},target:{type:'string',enum:['current']},operation:{type:'string',enum:['applications','workspace']},
       delivery:{type:'string',enum:['direct','synthesize']}, depth:{type:'string',enum:['normal','deep']}, city:{type:'string'}, query:{type:'string'}, beforeSeq:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:8},role:{type:'string',enum:['all','owner','assistant']},url:{type:'string'}, a:{type:'number'}, b:{type:'number'},
       op:{type:'string',enum:['+','-','*','/']}, ownerObjective:{type:'string',maxLength:800},intentId:{type:'string',pattern:'^[a-f0-9]{64}$',description:'仅引用已存在的具体主人拟议/受理意图标识。不得自造。'},foreground:{type:'string',enum:['yield','continue']},acknowledgement:{type:'string',maxLength:180},objective:{type:'string'}, context:{type:'string'}, criteria:{type:'string'},taskId:{type:'string',minLength:1,maxLength:128},scheduleId:{type:'string',maxLength:80},scheduleOccurrenceAt:{type:'string',maxLength:40},provider:{type:'string',maxLength:128},model:{type:'string',maxLength:128},reasoningEffort:{type:'string',maxLength:32},

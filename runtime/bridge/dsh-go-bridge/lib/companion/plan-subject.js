@@ -1,0 +1,47 @@
+// A proof describes evidence, not the verb used to obtain it.  A readback
+// consumes the named result of a particular producer in this same task.
+// These selectors narrow acceptance; they are never used to open a path,
+// add permission, or change an admitted checklist.
+const own=(o,k)=>Object.hasOwn(o,k);
+const bad=s=>!!s.match(/[\\:*?"<>|\x00-\x1f\x7f]/u)||s.split('/').some(p=>!p||p==='.'||p==='..'||p==='.zy-work-inputs');
+const escaped=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const named=(text,s)=>new RegExp('(?<![A-Za-z0-9._/\\-])'+escaped(s)+'(?![A-Za-z0-9._/\\-])','u').test(text);
+export function compileSubjects(steps,raw,{copy,ownerText}) {
+  const ancestors=[];
+  for(const [i,s] of steps.entries()){
+    const r=raw[i],from=r.readbackOf,file=r.file;
+    const deps=new Set(s.dependsOn.flatMap(k=>[k,...ancestors[k-1]]));ancestors.push(deps);
+    if(file!==undefined){
+      if(!['source','artifact'].includes(s.proof)||typeof file!=='string'||file.length>200||bad(file)||
+         ![s.goal,s.expect,ownerText].some(t=>typeof t==='string'&&named(t,file)))
+        return {error:'file 必须是该步骤或主人目标内可核对的工作区相对文件名，仅限 source/artifact。',step:i+1};
+      s.file=file;
+    }
+    if(own(r,'readbackOf')){
+      const p=steps[from-1];
+      if(!Number.isSafeInteger(from)||!s.dependsOn.includes(from)||p?.proof!=='artifact'||!p.file||
+         s.proof!=='artifact'||(file!==undefined&&file!==p.file)||p.readbackOf)
+        return {error:'独立回读须 proof=artifact、readbackOf 指向直接依赖的 artifact 产出步骤（产出步骤填 file），不得更改其对象。',step:i+1};
+      s.readbackOf=from;s.file=p.file;
+    }
+    if(['source','artifact'].includes(s.proof)&&!s.readbackOf&&[...deps].some(k=>steps[k-1].proof==='artifact')){
+      if(copy&&!own(r,'file')&&!own(r,'readbackOf'))continue; // exact native owner-scoped cp+cmp compatibility contract
+      if(!s.file||[...deps].some(k=>steps[k-1].file===s.file&&steps[k-1].proof==='artifact'))
+        return {error:'先区分读取对象，再派活：若为上一步生成的成果，给产出步骤补 file，当前步骤用 proof=artifact、readbackOf=产出步骤序号；若为另一份已有资料，用 proof=source 并填实际 file；另一份新成果用 artifact+file。保留各步 goal、expect 和依赖，不删验收项。',step:i+1};
+    }
+  }
+}
+export function subjectVerdict(step,refs,checked,evidence){
+  if(!step.file)return true;
+  const matching=refs.filter(e=>e?.kind===step.proof&&e.file===step.file);
+  // Do not let unrelated (even higher seq) events satisfy ordering, version
+  // or acceptance. Copied files follow the existing stronger cmp gate.
+  if(!matching.length||refs.some(e=>!e||e.file!==step.file||
+     !(e.kind===step.proof||(e.kind==='write'&&matching.some(a=>a.write===e.seq)))))return false;
+  if(!step.readbackOf)return true;
+  const parent=checked[step.readbackOf-1];
+  const independent=matching.filter(r=>r.tool==='read'&&r.seq>r.write);
+  return !!parent&&independent.length>0&&independent.every(r=>
+    parent.refs.some(n=>evidence.some(p=>p.seq===n&&p.file===r.file&&p.kind==='artifact'&&p.write===r.write))&&
+    evidence.findLast(p=>p.file===r.file&&(p.kind==='write'||p.readback==='native-write-readback'))?.seq===r.write);
+}
