@@ -437,7 +437,7 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
     if (typeof doc !== 'object' || doc === null || doc.v !== 1 || !Array.isArray(doc.tasks)) {
       throw new MuseTaskError(503, 'muse/index-corrupt', '本机任务索引格式不正确');
     }
-    if(doc.admissions!==undefined&&(!Array.isArray(doc.admissions)||doc.admissions.length>4096||
+    if(doc.admissions!==undefined&&(!Array.isArray(doc.admissions)||doc.admissions.length>4096||new Set(doc.admissions.map(a=>a?.key)).size!==doc.admissions.length||
       doc.admissions.some(a=>!a||typeof a.key!=='string'||typeof a.requestId!=='string'||typeof a.chatSessionId!=='string'||
        !/^[a-f0-9]{64}$/.test(a.token??'')||!['preparing','reserved','worker-created','native-possible','accepted','rejected','unknown'].includes(a.stage))))
       throw new MuseTaskError(503,'muse/index-corrupt','本机工作准入记录异常，已停止重复执行。');
@@ -470,11 +470,17 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
       await handle.close();
       handle = undefined;
       await io.rename(temporary, path);
+      // The admission journal is a write-ahead fence, including after
+      // power loss. Sync the containing directory before announcing it.
+      let parent;
+      try{parent=await io.open(directory,'r');await parent.sync();}
+      finally{if(parent)await parent.close();}
       const info = await io.stat(path).catch(() => null);
       cached = info === null ? null : { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc };
     } catch (error) {
       if (handle !== undefined) await handle.close?.().catch(() => {});
       await io.unlink?.(temporary).catch(() => {});
+      loaded=null;cached=null;
       throw error;
     }
   }
@@ -567,12 +573,16 @@ export function createTaskIndex({ filePath, io = fsp, now = Date.now } = {}) {
     mutate(fn) {
       const run = chain.then(async () => {
         loaded = null;
-        const doc = await ensure();
+        const doc = structuredClone(await ensure());
         const result = await fn(doc);
         prune(doc);
-        await write(doc);
-        loaded = doc;
-        return result;
+        // Do not mutate the previously cached durable object before the
+        // file and directory fsync succeed. Nor expose the new cached object
+        // to a caller that may later mutate an entry.
+        const persisted=structuredClone(doc);
+        await write(persisted);
+        loaded=persisted;
+        return structuredClone(result);
       });
       chain = run.then(() => undefined, () => undefined);
       return run;

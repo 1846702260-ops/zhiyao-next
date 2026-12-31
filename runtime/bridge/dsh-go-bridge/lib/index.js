@@ -383,6 +383,7 @@ export function apply(ctx, config) {
   const preparationIndexPath=join(process.env.DSH_HOME?.trim()||join(homedir(),'.dsh'),'dsh-go','muse-tasks.json');
   const preparationCwd=agent=>isPreparationCwd(preparationIndexPath,agent?.session?.header?.cwd);
   ctx.provide('zyOwnerPolicy',ownerSettings);
+  let nativeWorkTurnKind=()=> 'unknown';
   // The owner settings are the single live policy for both legacy Chat
   // capabilities and their real native tools. Only companion presets are
   // narrowed; Work/analysis keep their native permissions and approvals.
@@ -405,7 +406,17 @@ export function apply(ctx, config) {
     const preset=ctx.get('agentPresets')?.presetForSession(exec.agent?.session);
     let managed;
     if(preset==='standard'){
-      try{const index=currentTasks?.index;managed=index?((await index.byWorkSession(exec.agent.id)).length>0):undefined;}catch{managed=undefined;}
+      // A real current owner claim is independent of old managed rows and
+      // of the availability of the Chat task index. A derived or unknown
+      // claim must not borrow the manual route merely because an index row
+      // is absent. The owner's explicit global public switches still apply.
+      const kind=nativeWorkTurnKind(exec.agent);
+      if(kind==='manual'){
+        const action=nativeToolOwnerAction(exec.name);
+        if(action&&ownerSettings.blocked(action))return nativePublicCompatibility(exec,async()=>JSON.stringify({ok:false,kind:'owner_disabled',message:'主人已关闭该全局公开联网能力。'}));
+        return next();
+      }
+      managed=kind==='derived'?true:undefined;
     }
     if(!nativePublicRouteRequired({name:exec.name,preset,chatPreset:CHAT_PRESET,fullPreset:FULL_PRESET,controlled:true,managed}))return next();
     const reg=ctx.get('tools');
@@ -671,7 +682,9 @@ export function apply(ctx, config) {
   ctx.provide('zyControl', control);
   ctx.inject(['tools'],scope=>includeChatControl(scope));
   ctx.inject(['tools'],scope=>includeHandbook(scope));
-  ctx.inject(['tools'],scope=>includeNativePublicTools(scope,{isPreparation:preparationCwd}));
+  ctx.inject(['tools'],scope=>{
+    nativeWorkTurnKind=includeNativePublicTools(scope,{isPreparation:preparationCwd})??(()=> 'unknown');
+  });
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (ctx.get('agentPresets')?.presetForSession(agent.session) === 'dsh-go-companion')
       control.claim(agent, message, turn);
