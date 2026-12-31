@@ -16,6 +16,7 @@ import 'package:dsh_app/ui/shell/drawer/folder_header.dart';
 import 'package:dsh_app/ui/shell/drawer/selection_bars.dart';
 import 'package:dsh_app/ui/shell/drawer/session_tile.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_app/ui/spaces/spaces_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,6 +67,14 @@ Future<(DrawerHost, ProviderContainer)> _start(
 Finder _tile(String title) => find.widgetWithText(SessionTile, title);
 
 void main() {
+  testWidgets('spaces segment opens the owner spaces page', (tester) async {
+    await _start(tester);
+    await tester.tap(find.byKey(const ValueKey('drawer-owner-spaces')));
+    await _settle(tester);
+    expect(find.byType(OwnerSpacesPage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a folder can start a new chat without creating an empty engine session', (tester) async {
     final (host, container) = await _start(
       tester,
@@ -180,7 +189,10 @@ void main() {
   testWidgets('running filters and all retains pending/session attention without a separate filter', (tester) async {
     final (_, container) = await _start(tester, pending: {'s3': PendingKind.approval});
     expect(find.descendant(of: _tile('proot 入门'), matching: find.text('待确认')), findsOneWidget);
-    await tester.tap(find.widgetWithText(CapsuleChoiceChip, '运行中'));
+    final filters = [for (final text in ['全部', '运行', '工作', '空间']) find.widgetWithText(CapsuleChoiceChip, text)];
+    expect(filters.map((f) => tester.getCenter(f).dy).toSet(), hasLength(1));
+    expect(tester.getCenter(find.text('资料库')).dy, lessThan(tester.getCenter(filters.first).dy));
+    await tester.tap(find.widgetWithText(CapsuleChoiceChip, '运行'));
     await _settle(tester);
     expect(_tile('修复登录按钮'), findsOneWidget);
     expect(_tile('深色模式'), findsNothing);

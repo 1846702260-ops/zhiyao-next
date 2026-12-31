@@ -266,10 +266,11 @@ void main() {
   group('empty', () {
     // No folders either: since #230 a folder keeps the list (its long press
     // starts a chat in it) even with no conversations.
-    testWidgets('no conversations: no filters, the empty view centred in the drawer', (tester) async {
+    testWidgets('no conversations: keep Spaces accessible and the empty view centred', (tester) async {
       await _pump(tester, sessions: const [], view: const DrawerView(loaded: true));
       final drawer = _rect(tester, find.byType(SessionsDrawer));
-      expect(find.byType(CapsuleChoiceChip), findsNothing);
+      expect(find.byType(CapsuleChoiceChip), findsNWidgets(4));
+      expect(find.widgetWithText(CapsuleChoiceChip, '空间'), findsOneWidget);
       final empty = _rect(tester, find.byType(EmptyView));
       expect(empty.center.dx, _near(drawer.center.dx));
     });

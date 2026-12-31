@@ -292,6 +292,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
   bool _previewMain = false;
   Object? _mainGeneration;
   Future<bool>? _mainRead;
+  int _resumeTicket = 0;
   StreamSubscription<DshConnectionState>? _mainMuxSub;
   DshClient? _mainMuxClient;
   bool _mainPreviouslySupported = false;
@@ -583,7 +584,8 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
     if (!refresh && _mainKnown && !_mainFailed && identical(_mainGeneration, generation)) return true;
     final completer = Completer<bool>();
     _mainRead = completer.future;
-    setState(() { _mainLoading = true; _mainFailed = false; });
+    final visibleLoading = !_mainKnown || _mainPointer == null || _mainFailed;
+    if (visibleLoading) setState(() { _mainLoading = true; _mainFailed = false; });
     var ok = false;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -593,19 +595,25 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       final pointer = await MuseMainChatApi(connection.client).read(previouslySupported: _mainPreviouslySupported || _mainPointer != null);
       if (pointer != null && _mainOwns(connection, generation)) {
         _mainPreviouslySupported = true;
-        await prefs.setBool('$chatStorageKey.mainPointer', true);
+        if (prefs.getBool('$chatStorageKey.mainPointer') != true) {
+          await prefs.setBool('$chatStorageKey.mainPointer', true);
+        }
       }
       if (!_mainOwns(connection, generation)) return false;
       // A modern Host owns the binding, regardless of device address, app
       // reinstall, saved phone id or recent session order.
       if (_mainPointer != null && pointer == null) throw StateError('main chat endpoint disappeared');
       final oldPointer = _mainPointer;
+      final previousChat = _chatSessionId;
+      final wasPreview = _previewMain;
+      final wasMissing = _restoreMissing;
       if (pointer != null && oldPointer != null && pointer.scopeId != oldPointer.scopeId) {
         throw StateError('main chat owner scope changed');
       }
       if (pointer?.status == MuseMainChatStatus.bound) {
         // Local id is only a migration hint/cache; the server remains true.
-        await prefs.setString(chatStorageKey, pointer!.sessionId!);
+        final boundId = pointer!.sessionId!;
+        if (prefs.getString(chatStorageKey) != boundId) await prefs.setString(chatStorageKey, boundId);
         if (!_mainOwns(connection, generation)) return false;
         if (!_previewMain || _chatSessionId == pointer.sessionId) {
           if (_chatSessionId != pointer.sessionId) _attachChatSession(pointer.sessionId!);
@@ -618,12 +626,18 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         // Never promote or silently create when an owner must decide.
         if (!_previewMain && _chatSessionId != null) _previewMain = true;
       }
-      setState(() {
-        _mainPointer = pointer;
-        _mainKnown = true;
-        _mainGeneration = generation;
-        _mainFailed = false;
-      });
+      final unchanged = !visibleLoading && oldPointer?.status == MuseMainChatStatus.bound &&
+          pointer?.status == MuseMainChatStatus.bound && oldPointer?.sessionId == pointer?.sessionId &&
+          oldPointer?.revision == pointer?.revision && identical(_mainGeneration, generation) &&
+          !wasPreview && !wasMissing && previousChat == _chatSessionId;
+      if (!unchanged) {
+        setState(() {
+          _mainPointer = pointer;
+          _mainKnown = true;
+          _mainGeneration = generation;
+          _mainFailed = false;
+        });
+      }
       if (pointer != null) _publishNativeChatSurface();
       if (_chatSessionId case final session?) unawaited(_reconcileSendJournal(session));
       ok = true;
@@ -633,7 +647,7 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       return false;
     } finally {
       if (identical(_mainRead, completer.future)) _mainRead = null;
-      if (_mainOwns(connection, generation)) setState(() => _mainLoading = false);
+      if (_mainLoading && _mainOwns(connection, generation)) setState(() => _mainLoading = false);
       completer.complete(ok);
     }
   }
@@ -1082,18 +1096,39 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final ticket = ++_resumeTicket;
     if (state != AppLifecycleState.resumed || !mounted) return;
-    if (_recent != null) {
-      setState(() => _recent.clear());
-      unawaited(_recent.warmUp(context));
-    }
+    _recent?.invalidateAlbum();
+    if (_plus && _recent != null) setState(() {});
+    // Let the first interactive frame and transport recovery go first.
+    unawaited(_resumeChat(ticket));
+  }
+
+  Future<void> _resumeChat(int ticket) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || ticket != _resumeTicket) return;
     final connection = ref.read(activeConnectionProvider).asData?.value;
     if (connection == null) return;
     _restoreAttempts = 0;
-    _nextPreparedPoll=null;
-    _controlCatchUpUntil = DateTime.now().add(const Duration(seconds: 20));
-    unawaited(_resolveMain(connection, refresh: true).then((_) => _restorePendingChat(connection)));
-    unawaited(_refreshTasks(connection));
+    final generation = connection.client.mux.generation;
+    final pending = _mainRead;
+    if (pending != null) await pending;
+    if (!mounted || ticket != _resumeTicket || !_mainOwns(connection, generation)) return;
+    if (pending == null || !_mainKnown || !identical(_mainGeneration, generation)) {
+      if (!await _resolveMain(connection, refresh: true)) {
+        if (mounted && ticket == _resumeTicket && _mainOwns(connection, generation)) {
+          _scheduleRestoreRetry();
+        }
+        return;
+      }
+    }
+    if (!mounted || ticket != _resumeTicket || !_mainOwns(connection, generation)) return;
+    await _restorePendingChat(connection, refreshAfter: false);
+    if (!mounted || ticket != _resumeTicket || !_mainOwns(connection, generation)) return;
+    _controlCatchUpUntil = null;
+    // One snapshot for an idle chat. Running tasks and newly dispatched work
+    // keep their own discovery window and live updates.
+    await _refreshTasks(connection);
   }
 
   void _clearControlPresentation() {
@@ -1157,7 +1192,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       // a delivered review, or the server's stateSeq (which covers native
       // live state, terminal state and delivery, not only browser frames).
       if (previousTask.isTerminal && !task.isTerminal &&
-          !(task.isNativeWorkflow && task.outcome=='unavailable')) return false;
+          !(task.isNativeWorkflow && task.outcome=='unavailable')) {
+        return false;
+      }
       if (previousTask.stateSeq != null && (task.stateSeq ?? -1) < previousTask.stateSeq!) {
         return false;
       }
@@ -1265,7 +1302,9 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
       final marks = <MuseTask>[];
       for (final task in tasks) {
         if (task.chatSessionId != chatId ||
-            task.chatScope=='zy-life' && const {'verified','unverified','revoked'}.contains(task.preparationDeliveryState)) continue;
+              task.chatScope=='zy-life' && const {'verified','unverified','revoked'}.contains(task.preparationDeliveryState)) {
+          continue;
+        }
         final link = 'T${task.taskId}';
         updates[link] = task;
         final key = '${widget.hostKey}|$chatId|${task.taskId}';
@@ -1288,13 +1327,15 @@ class _ConversationState extends ConsumerState<_Conversation> with WidgetsBindin
         final changedWorkflow=_workflowCoverage!=null &&
             (_workflowCoverage!='unknown' || _latestWorkflowIds.isNotEmpty);
         _nextPreparedPoll=DateTime.now().add(const Duration(seconds:20));
-        if(changedPrepared || changedWorkflow)setState((){
-          _preparedTasks=const [];
-          if(changedWorkflow){
-            _workflowCoverage='unknown';
-            _latestWorkflowIds=const {};
-          }
-        });
+        if(changedPrepared || changedWorkflow) {
+          setState((){
+            _preparedTasks=const [];
+            if(changedWorkflow){
+              _workflowCoverage='unknown';
+              _latestWorkflowIds=const {};
+            }
+          });
+        }
       }
     } finally {
       _controlRefreshInFlight = false;

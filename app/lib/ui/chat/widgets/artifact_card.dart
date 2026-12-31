@@ -112,7 +112,8 @@ enum _Busy { fetching, opening, saving }
 /// 动作的进度和结果写在说明那一行:成功的提示停 5 秒后恢复(官方同款),
 /// 失败的留到下一次尝试。
 class ArtifactTile extends ConsumerStatefulWidget {
-  const ArtifactTile({super.key, required this.sessionId, required this.artifact, this.dense = false, this.scoped = false});
+  const ArtifactTile({super.key, required this.sessionId, required this.artifact, this.dense = false, this.scoped = false, this.cover});
+  final Widget? cover;
   final bool scoped;
 
   final String sessionId;
@@ -234,7 +235,9 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
         await current.materialize(session, artifact, onProgress: _onProgress);
       }
       if (!mounted || !identical(ref.read(artifactFilesProvider).connection,connection) ||
-          !identical(connection.client.mux.generation,generation)) return null;
+          !identical(connection.client.mux.generation,generation)) {
+        return null;
+      }
       await openPreview(context, Consumer(builder: (ctx, reader, _) {
         final selected = reader.watch(artifactFilesProvider).connection;
         if (!identical(selected, connection) || !identical(connection.client.mux.generation, generation)) {
@@ -314,7 +317,19 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
         onLongPress: busy ? null : feelPress(_menu),
         // The long press is felt above; InkWell's own would buzz a second time.
         enableFeedback: busy,
-        child: Padding(
+        child: widget.cover != null
+            ? Stack(fit: StackFit.expand, children: [
+                widget.cover!,
+                if (busy) Center(child: CircularProgressIndicator(value: _progress)),
+                if (_note != null)
+                  Align(alignment: Alignment.bottomCenter, child: ColoredBox(
+                    color: Colors.black87, child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Text(_note!, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white)),
+                    ),
+                  )),
+              ])
+            : Padding(
           // 右 6:⋯ 的 40 点按格里图标居中,字形右缘正好落在 16。
           padding: EdgeInsets.fromLTRB(widget.dense ? 12 : 16, 8, 6, 8),
           child: Row(

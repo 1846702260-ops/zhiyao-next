@@ -13,6 +13,7 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/artifact_preview.dart';
+import 'package:dsh_app/ui/spaces/library_page.dart';
 import 'package:dsh_app/ui/chat/widgets/artifact_card.dart';
 import 'package:dsh_app/ui/companion/muse_chat.dart';
 import 'package:dsh_app/ui/companion/muse_main_chat_api.dart';
@@ -59,11 +60,11 @@ void main(){
     final capture=GlobalKey();
     final action=ValueNotifier((CompanionDrawerAction.newChat,0));
     var client=await DshClient.connect(launchUrl:launch.toString());
-    Widget page(DshClient c){
+    Widget page(DshClient c, {bool library=false}){
       // Native remote file transport, never an Android filesystem mock.
       final host=HostConnection(client:c,isLocal:false);
       return RepaintBoundary(key:capture,child:testApp(Scaffold(
-        body:MuseChat(onOpenLeft:(){},onOpenRight:(){},drawerAction:action),
+        body:library ? const LibraryPage() : MuseChat(onOpenLeft:(){},onOpenRight:(){},drawerAction:action),
       ),overrides:[
         activeConnectionProvider.overrideWithValue(AsyncData(host)),
         settingsProvider.overrideWith(()=>TestSettings(const AppSettings(loaded:true))),
@@ -134,6 +135,18 @@ void main(){
       client=await DshClient.connect(launchUrl:launch.toString());
       await showFiles();
       debugPrint('B29 PASS full Chat remount + native reconnect recovers the same real files without duplicates');
+      // No visible Chat, local Work selection, or saved list. The Library must
+      // read the authenticated main pointer and the host's native task index.
+      await t.pumpWidget(const SizedBox()); await t.pump();
+      await t.pumpWidget(page(client,library:true));
+      final fileRows=expected.where((x)=>(x['name'] as String).endsWith('.html'));
+      await _wait(t,()=>fileRows.every(has),'cold Library restores direct and delegated files');
+      final mediaTab=find.byWidgetPredicate((w)=>w is Text && ['影音内容','Media'].contains(w.data));
+      await t.tap(mediaTab); await t.pump();
+      final mediaRows=expected.where((x)=>!(x['name'] as String).endsWith('.html'));
+      await _wait(t,()=>mediaRows.every(has),'real image/video deliveries visible in media grid');
+      expect(fileRows.any(has),isFalse);
+      debugPrint('PASS cold Library reads direct Chat and delegated Work artifacts, separates files and media');
       final policyRoute='/dsh-go/v1/owner-policy';
       final before=await client.connection.get(policyRoute);
       expect(before.statusCode,200);

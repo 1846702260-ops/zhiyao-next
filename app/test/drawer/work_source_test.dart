@@ -122,7 +122,7 @@ void main() {
     expect(find.descendant(of: _row('s3'), matching: find.text('来源未知')), findsOneWidget);
 
     // The original running-status filter still works next to the new bar.
-    await tester.tap(find.text('运行中'));
+    await tester.tap(find.text('运行'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(_row('s1'), findsOneWidget);
