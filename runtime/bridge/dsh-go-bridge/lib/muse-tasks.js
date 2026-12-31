@@ -1,6 +1,7 @@
 import {surfaceFormat} from './companion/surface-format.js';
 import {digest} from './companion/control-browser.js';
 import {acceptedArtifactPaths,bindPlan,advance,guidance,operationKey,verdict,planTools,inScope} from './companion/control-plan.js';
+import {copyIntent,copyWitness,currentCopyProofs,requiredCopies,sameCopy} from './companion/native-copy-proof.js';
 import {reviewReply} from './companion/control-work.js';
 import {collectWorkEvidence} from './companion/control-work-evidence.js';
 import {calibrationCurrent,calibrationForModel} from './companion/result-calibration.js';
@@ -764,6 +765,51 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     const row=planned.get(agent?.session);
     return !!row && row.work.sessionId===agent.id && webCtx.get('agents')?.get(agent.id)===agent;
   }
+  // Around-dispatch comes AFTER the existing native tool's permission and
+  // approval. Do not replace that execution or give arbitrary shell output
+  // credit. The witness is private to this exact Work plan and native call.
+  async function copyObserve(exec,next){
+    if(exec.name!=='bash'||!hasPlan(exec.agent)||planStopped(exec))return next();
+    const row=planned.get(exec.agent.session);
+    if(row.plan?.proofContract!==2||row.plan.browserId||row.preparation||!row.originChatMessageId)return next();
+    const pair=copyIntent(row.plan,row.cwd,exec.arguments);
+    if(!pair)return next();
+    const active=()=>!exec.signal?.aborted&&hasPlan(exec.agent)&&!planStopped(exec)&&
+      row.permission.split(':').includes('workspace-write')&&webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')!==true;
+    if(!active()||!inScope(row,'read',{file_path:pair.source})||
+       !inScope(row,'write',{file_path:pair.destination}))throw Error('copy_scope');
+    const attempt={source:pair.source,destination:pair.destination,sessionId:exec.agent.id,callId:exec.callId};
+    // Remember the observed byte-copy commitment even if the cp later fails,
+    // without changing the admitted checklist or awarding any evidence.
+    const recorded=await index.mutate(doc=>{
+      const target=doc.tasks.find(t=>t.key===row.key);
+      if(!active()||!target?.plan||target.review||target.work.sessionId!==exec.agent.id||
+         target.plan.copyAttempts?.some(a=>a.callId===attempt.callId))return false;
+      (target.plan.copyAttempts??=[]).push(attempt);
+      return true;
+    });
+    if(!recorded)throw Error('copy_scope');
+    const [source,prior]=await Promise.all([taskFileMetadata(row,pair.source,true),taskFileMetadata(row,pair.destination,true)]);
+    if(source?.exists!==true||!source.version||
+       prior?.exists!==true&&prior?.reason!=='file-missing'||prior?.exists===true&&!prior.version)throw Error('copy_source_or_target_unverified');
+    let trusted=false;
+    if(pair.supported)try{
+      trusted=typeof nativeCommandCapability==='function'&&await nativeCommandCapability(exec.agent)===true;
+    }catch{}
+    if(!active())throw Error('copy_scope');
+    const output=await next();
+    if(trusted&&active()&&pair.supported&&inScope(row,'read',{file_path:pair.source})&&inScope(row,'write',{file_path:pair.destination})){
+      const after=await Promise.all([taskFileMetadata(row,pair.source,true),taskFileMetadata(row,pair.destination,true)]);
+      const proof=copyWitness(source,...after,prior);
+      if(proof)await index.mutate(doc=>{
+        const target=doc.tasks.find(t=>t.key===row.key),record=target?.plan?.copyAttempts?.find(a=>a.callId===attempt.callId&&a.sessionId===attempt.sessionId&&sameCopy(a,pair));
+        if(active()&&record&&!target.review){
+          record.sourceVersion=proof.source;record.destinationVersion=proof.destination;
+        }
+      });
+    }
+    return output;
+  }
   async function verify(args,exec) {
     const agent=exec.agent;
     if(!hasPlan(agent)||exec.signal.aborted) return {ok:false};
@@ -771,7 +817,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     if(nativePolicy(agent.session)!==row.permission || agent.session.header.cwd!==row.cwd) return {ok:false};
     if(args.decision==='accept'&&row.plan?.ownerAttachments&&!await intactAttachmentInputs(row))
       return {ok:false,message:'本次任务的只读附件输入已变化或无法核实，不能验收为原附件的结果。'};
-    return index.mutate(doc=>{
+    return index.mutate(async doc=>{
       const target=doc.tasks.find(t=>t.key===row.key);
       if(!target?.plan || target.review || exec.signal.aborted || !hasPlan(agent) ||
           target.work.sessionId!==agent.id) return {ok:false};
@@ -781,6 +827,11 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
             live.view.controlEpoch!==browserEpoch.get(agent.session))return {ok:false,message:'页面已交接，先重新观察。'};
         if(args.decision==='accept'&&!target.plan.evidence.some(e=>e.epoch===live.view.controlEpoch&&
             args.checks?.some(c=>c.refs?.includes(e.seq))))return {ok:false,message:'须引用最近交还控制后的页面证据。'};
+      }
+      if(args.decision==='accept'&&target.plan.proofContract>=2&&requiredCopies(target.plan).length){
+        if(!await currentCopyProofs(target.plan,args,path=>taskFileMetadata(target,path,true))||
+           exec.signal.aborted||!hasPlan(agent)||nativePolicy(agent.session)!==target.permission||agent.session.header.cwd!==target.cwd)
+          return {ok:false,message:'原样复制缺少该次原生复制、最后版本独立读取或当前源/目标字节与版本核验；请保留原文件，按相同授权范围重新核对，不要改为文本写入。'};
       }
       const result=verdict(target.plan,args);
       if(result?.ok) bumpStateSeq(target);
@@ -802,7 +853,8 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     }
     const events=await readEvents(row.work.sessionId);
     const location=locateTaskTurn(events,row.work.promptRequestId);
-    let nativeWriteTrusted=false;
+    let nativeWriteTrusted=false,nativeBashTrusted=false;
+    try{if(row.plan?.proofContract>=2)nativeBashTrusted=typeof nativeCommandCapability==='function'&&await nativeCommandCapability(webCtx.get('agents')?.get(row.work.sessionId),{historical:!enter})===true;}catch{}
     try{nativeWriteTrusted=typeof nativeWriteCapability==='function'&&await nativeWriteCapability(webCtx.get('agents')?.get(row.work.sessionId),{historical:!enter})===true;}catch{}
     return index.mutate(doc=>{
       const target=doc.tasks.find(t=>t.key===row.key);
@@ -811,7 +863,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       // Review recovery must be able to read it even after the model review
       // failed. Do not re-fold later manual Work or spend its plan rounds.
       if(target.review)return enter?undefined:{...target.plan,supplement:target.supplement};
-      advance(target.plan,events,location,row.cwd,{nativeWriteTrusted});
+      advance(target.plan,events,location,row.cwd,{nativeWriteTrusted,nativeBashTrusted,sessionId:row.work.sessionId});
       if(enter && !target.plan.stopReason && target.plan.cursor<target.plan.steps.length){
         if(target.plan.remaining<=0) target.plan.stopReason='budget';
         else target.plan.remaining--;
@@ -2304,17 +2356,17 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     return readNativeHistoryWindow(sessionId,anchor);
   }
   const deliverableMetadataReader=createWorkspaceDeliverableReader({webCtx});
-  async function taskFileMetadata(row,relativePath) {
+  async function taskFileMetadata(row,relativePath,strictVersion=false) {
     // Same witnessed workspace path and existing owner gates; no new file access.
     if(row.preparation){
       if(!await preparationAuthorized(row.preparation,'report')||!await safePreparationFile(index.path,row,relativePath))return {exists:false,reason:'preparation-unverified'};
-      return deliverableMetadataReader.readMetadata({chatSessionId:row.work.sessionId,path:relativePath,expectedCwd:row.cwd});
+      return deliverableMetadataReader.readMetadata({chatSessionId:row.work.sessionId,path:relativePath,expectedCwd:row.cwd,strictVersion});
     }
     const owner=webCtx.get('agents')?.get(row.chat.sessionId);
     if(!row.cwd||owner?.session?.header?.cwd!==row.cwd)return {exists:false,reason:'workspace-changed'};
     if(webCtx.get('zyOwnerPolicy')?.blocked?.('standard-work')||
       webCtx.get('zyResearchBudget')?.snapshot?.()?.stopped===true)return {exists:false,reason:'owner-stopped'};
-    return deliverableMetadataReader.readMetadata({chatSessionId:row.chat.sessionId,path:relativePath,expectedCwd:row.cwd});
+    return deliverableMetadataReader.readMetadata({chatSessionId:row.chat.sessionId,path:relativePath,expectedCwd:row.cwd,strictVersion});
   }
   async function numericOwnerSource(row){
     if(!row.originChatMessageId||!Array.isArray(row.ownerEventIds)||!row.ownerEventIds.includes(row.originChatMessageId))return null;
@@ -2339,7 +2391,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
       window.cursor>=location.end.seq&&Number.isSafeInteger(window.earliest)&&window.earliest<=location.anchorSeq;
     let nativeBashTrusted=false;
     try{
-      if(row.nativeCommandEvidenceVersion===1&&typeof nativeCommandCapability==='function'){
+      if((row.nativeCommandEvidenceVersion===1||row.plan?.proofContract>=2)&&typeof nativeCommandCapability==='function'){
         const agent=webCtx.get('agents')?.get(row.work.sessionId);
         nativeBashTrusted=await nativeCommandCapability(agent,{historical:true})===true;
       }
@@ -2347,7 +2399,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     let nativeWriteTrusted=false;
     try{nativeWriteTrusted=typeof nativeWriteCapability==='function'&&await nativeWriteCapability(webCtx.get('agents')?.get(row.work.sessionId),{historical:true})===true;}catch{}
     return collectWorkEvidence({row,events:window.events,coverage:{covered},location,nativeBashTrusted,nativeWriteTrusted,
-      verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),
+      verifyFile:({relativePath,strictVersion})=>taskFileMetadata(row,relativePath,strictVersion),
       readOwnerSource:()=>numericOwnerSource(row)});
   }
   async function learningOwnerSource(row){
@@ -2406,7 +2458,7 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     let nativeWriteTrusted=false;
     try{nativeWriteTrusted=typeof nativeWriteCapability==='function'&&await nativeWriteCapability(actual,{historical:true})===true;}catch{}
     const evidence=await collectWorkEvidence({row,events:window.events,coverage:{covered:true},location,nativeBashTrusted,nativeWriteTrusted,
-      verifyFile:({relativePath})=>taskFileMetadata(row,relativePath),onVerifiedArtifact:p=>verifiedArtifacts.push(p)});
+      verifyFile:({relativePath,strictVersion})=>taskFileMetadata(row,relativePath,strictVersion),onVerifiedArtifact:p=>verifiedArtifacts.push(p)});
     if(evidence.coverage!=='complete'||evidence.turn!==turn||evidence.endSeq!==location.end.seq)
       return unknown('native-evidence-incomplete');
     const scope=createHash('sha256').update(cwd).digest('hex');
@@ -2645,5 +2697,5 @@ export function createMuseTaskRoutes(webCtx, { send, readBody, now = Date.now, i
     } catch { /* index unavailable */ }
     return { checked: retried, reconciled };
   }
-  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
+  return { handle, browserTasks, index,learningEvidence,setPreparationAuthority,preparationToolGate,preparationReportGate, get browser(){return getBrowser();},browse,browserPlan,copyObserve, verify, hasPlan, prepareWork, finishPlan, planStopped, standardWork, research, recoverWork, progress, supplement, onEnd: reviewEnd, retryReviews, reconcileChatReviews };
 }

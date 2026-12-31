@@ -10,7 +10,7 @@ const unavailable=reason=>({exists:false,reason});
 const errorReason=error=>error?.code==='ENOENT'?'file-missing':String(error?.code??'read-error').slice(0,80);
 
 export function createWorkspaceDeliverableReader({ webCtx, maxBytes = 262144 } = {}) {
-  async function resolveFile({chatSessionId,path:relPath,expectedCwd}={}) {
+  async function resolveFile({chatSessionId,path:relPath,expectedCwd,strictVersion=false}={}) {
     if(typeof relPath!=='string'||!relPath.length)return unavailable('invalid-path');
     const ctl=webCtx?.get?.('sessionController');
     if(typeof ctl?.resolveAgent!=='function')return unavailable('session-controller-unavailable');
@@ -24,10 +24,17 @@ export function createWorkspaceDeliverableReader({ webCtx, maxBytes = 262144 } =
     if(!rel||rel.startsWith('..')||path.isAbsolute(rel))return unavailable('path-outside-workspace');
     try{
       const [realRoot,realTarget]=await Promise.all([fs.realpath(root),fs.realpath(target)]);
+      if(strictVersion){
+        let current=root;
+        for(const part of rel.split(path.sep)){
+          current=path.join(current,part);
+          if((await fs.lstat(current)).isSymbolicLink())return unavailable('symbolic-link');
+        }
+      }
       const relReal=path.relative(realRoot,realTarget);
       if(!relReal||relReal.startsWith('..')||path.isAbsolute(relReal))return unavailable('path-outside-workspace');
       const stat=await fs.stat(realTarget);
-      return stat.isFile()?{exists:true,realTarget,stat}:unavailable('not-a-file');
+      return stat.isFile()&&(!strictVersion||stat.nlink===1)?{exists:true,realTarget,stat}:unavailable('not-a-unique-file');
     }catch(error){return unavailable(errorReason(error));}
   }
   return {
@@ -59,9 +66,16 @@ export function createWorkspaceDeliverableReader({ webCtx, maxBytes = 262144 } =
           length+=bytesRead;
         }
         const end=await handle.stat();
+        if(input.strictVersion){
+          const current=await resolveFile(input);
+          if(!current.exists||current.stat.dev!==end.dev||current.stat.ino!==end.ino||
+             current.stat.ctimeMs!==end.ctimeMs||current.stat.mtimeMs!==end.mtimeMs||current.stat.size!==end.size||
+             current.stat.nlink!==1||start.nlink!==1)return unavailable('file-changed');
+        }
         if(length!==start.size||end.size!==start.size||end.mtimeMs!==start.mtimeMs||end.ctimeMs!==start.ctimeMs)
           return {exists:true,bytes:end.size,reason:'file-changed'};
-        return {exists:true,bytes:length,sha256:createHash('sha256').update(buffer.subarray(0,length)).digest('hex')};
+        return {exists:true,bytes:length,sha256:createHash('sha256').update(buffer.subarray(0,length)).digest('hex'),
+          ...(input.strictVersion?{version:createHash('sha256').update(JSON.stringify([end.dev,end.ino,end.size,end.ctimeMs,end.mtimeMs])).digest('hex')}:{})};
       }catch(error){return unavailable(errorReason(error));}
       finally{if(handle)await handle.close().catch(()=>{});}
     },

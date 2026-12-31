@@ -81,7 +81,7 @@ export function deriveReceiptState(row, result) {
     // file that has disappeared/changed before delivery.
     const facts=row?.executionEvidence;
     const artifactUnverified=plan.steps?.some(s=>s.proof==='artifact')&&facts&&
-      (facts.coverage!=='complete'||facts.limitations?.some(x=>['durable-file-mismatch','durable-file-unverified','native-present-readback-incomplete','native-present-version-changed','file-readback-limit'].includes(x)));
+      (facts.coverage!=='complete'||facts.limitations?.some(x=>['durable-file-mismatch','durable-file-unverified','native-present-readback-incomplete','native-present-version-changed','native-present-copy-unverified','file-readback-limit'].includes(x)));
     const planVerified = plan.stopReason === 'verified'&&!artifactUnverified;
     if (summary && complex) {
       // Plan verification is evidence, not the user's answer: complex/calculation results
@@ -138,6 +138,8 @@ function evidenceReport(row){
   if(writes)parts.push(writes+' 次最终文件写入已独立核对字节');
   if(files)parts.push(files+' 个实际成果文件可查看，字节已核对');
   if(partial)parts.push(partial+' 个已定位文件仅核对元数据');
+  if(evidence?.deliveryObservations?.withheld>0)
+    parts.push('执行侧已请求交付 '+evidence.deliveryObservations.withheld+' 个文件，但当前版本或读取证据尚不能核实，未附入原对话');
   if(verifiedSteps)parts.push('原生计划 '+verifiedSteps+'/'+planSteps.length+' 项验收通过');
   if(evidence?.tools?.failed>0)parts.push(evidence.tools.failed+' 次工具执行失败');
   if(!parts.length)return '';
@@ -710,7 +712,7 @@ export function createReview(ctx, index, liveView, observe, readEvents, inspectR
         const {sha256:_privateDigest,...readback}=f.readback;return {...f,readback};
       })}:executionEvidence;
       const evidenceGuide=executionEvidence?
-        '执行者的文字只是报告，原生回合 completed 只表示回合结束，不代表外部成果已完成。独立 executionEvidence 只提供同一真实任务的实际工具事实、执行结果及当前文件元数据。按主人目标判断：若需写/修改/读取/命令等真实操作，不得依据自述把未有证据或失败动作称为成功；部分或未知证据如实说明，不能据当前文件存在断言由该任务创建。原生退出码0不等于目标或测试断言全部通过；已观测非零、失败或未完整回读需区分，并结合后续真实成功判断。没有工具的知识/文字型回答可以正常给出，不需强制外部操作。不要把证据JSON或内部技术信息当成回复，使用自然语言，只给与主人任务有关的结论。\n':'';
+        '执行者的文字只是报告，原生回合 completed 只表示回合结束，不代表外部成果已完成。独立 executionEvidence 只提供同一真实任务的实际工具事实、执行结果及当前文件元数据。按主人目标判断：若需写/修改/读取/命令等真实操作，不得依据自述把未有证据或失败动作称为成功；部分或未知证据如实说明，不能据当前文件存在断言由该任务创建。原生退出码0不等于目标或测试断言全部通过；已观测非零、失败或未完整回读需区分，并结合后续真实成功判断。没有工具的知识/文字型回答可以正常给出，不需强制外部操作。deliveryObservations.requested/withheld表示执行侧真实请求过交付、但宿主未附入原对话的文件数量，不能说执行侧未生成或未请求交付；已交付文件并不代表整项任务验收通过。不要把证据JSON或内部技术信息当成回复，使用自然语言，只给与主人任务有关的结论。\n':'';
       const selection = agent.model.current();
       const budget = ctx.get('zyResearchBudget');
       // A Work fallback grant pays for the recovery worker, not the main

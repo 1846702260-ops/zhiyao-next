@@ -396,10 +396,10 @@ test('Feed context is a scoped notice, never owner authority',async()=>{
   assert.doesNotMatch(JSON.stringify(next),/请提交订单/);
 });
 
-test('literal file copies require native comparison and a later destination read',()=>{
+test('historical literal file copies retain their original native comparison interpretation',()=>{
   const origin={id:'copy',text:'复制 a.txt 为 b.txt，再回读',ledger:[]};
   const args={steps:[{goal:'复制文件',expect:'内容一致',proof:'artifact'},{goal:'回读',expect:'内容'}]};
-  const make=()=>bindPlan(validatePlan(args,origin).plan,'task');
+  const make=()=>bindPlan({...validatePlan(args,origin).plan,proofContract:1},'task');
   const result=(seq,name,params,text,cwd='/tmp')=>[
     {seq,type:'tool/call',data:{turn:1,name,arguments:JSON.stringify(params),callId:String(seq)}},
     {seq:seq+1,type:'tool/result',data:{turn:1,meta:{cwd},message:{toolCallId:String(seq),content:[{type:'text',text}]}}}];

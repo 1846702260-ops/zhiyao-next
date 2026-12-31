@@ -1,0 +1,107 @@
+// Observe an approved native cp; never execute a shell or grant permission.
+// The copy's identity is a committed native call plus independent workspace
+// byte witnesses before/after. A copy proposal is not an authorization.
+import {isAbsolute,resolve,relative} from 'node:path';
+import {literalCommandGroups} from './native-file-readback.js';
+import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
+
+const program=p=>p.startsWith('/usr/bin/')?p.slice(9):p;
+const literalTarget=(cwd,p)=>{
+  if(typeof p!=='string'||!p||p.startsWith('-')||p.split('/').includes('..')||p.length>400)return null;
+  const rel=relative(cwd,resolve(cwd,p));
+  return !rel||rel==='..'||rel.startsWith('../')||isAbsolute(rel)?null:rel;
+};
+const pairKey=({source,destination})=>JSON.stringify([source,destination]);
+export const sameCopy=(a,b)=>!!a&&!!b&&pairKey(a)===pairKey(b);
+
+export function copyIntent(plan,cwd,args) {
+  if(!plan||!isAbsolute(cwd??'')||!args||args.host!==undefined||args.sandbox_permissions!==undefined||
+      [args.cwd,args.workdir].some(d=>d!==undefined&&(typeof d!=='string'||resolve(cwd,d)!==cwd)))return null;
+  const groups=literalCommandGroups(args.command);if(!groups?.length)return null;
+  if(program(groups[0][0])==='cd'){
+    const a=groups.shift().slice(1);if(a[0]==='--')a.shift();
+    if(a.length!==1||resolve(cwd,a[0])!==cwd)return null;
+  }
+  const first=groups.shift();if(!first||program(first[0])!=='cp')return null;
+  const operands=first.slice(1);if(operands[0]==='--')operands.shift();
+  if(operands.length!==2)return null;
+  const [source,destination]=operands.map(p=>literalTarget(cwd,p));
+  if(!source||!destination||source===destination)return null;
+  const pair={source,destination};
+  // The native producer/consumer relationship is part of the admitted
+  // checklist, not inferred from a coincidental basename or a shell output.
+  const destinationStep=plan.steps.findIndex(s=>s.proof==='artifact'&&!s.readbackOf&&s.file===destination);
+  const step=plan.steps[destinationStep];
+  const sourceStep=step?.dependsOn.find(i=>plan.steps[i-1]?.proof==='source'&&plan.steps[i-1]?.file===source);
+  if(!sameCopy(plan.copy,pair)&&(!sourceStep||destinationStep<0||step.copyFrom!==undefined&&step.copyFrom!==sourceStep))return null;
+  const allowed=groups.every(([exe,...a])=>{
+    const name=program(exe);
+    if(name==='echo')return a.length===1&&/^[\w.-]+$/u.test(a[0]);
+    if(name==='wc'){if(a.shift()!=='-c')return false;}
+    else if(name==='ls'){if(['-l','-la'].includes(a[0]))a.shift();}
+    else if(!['cmp','sha256sum'].includes(name))return false;
+    if(a[0]==='--')a.shift();
+    return a.length===2&&a.map(p=>literalTarget(cwd,p)).join('\0')===[source,destination].join('\0');
+  });
+  return {...pair,...(sourceStep?{sourceStep,destinationStep:destinationStep+1}:{}),supported:allowed};
+}
+
+const valid=m=>m?.exists===true&&Number.isSafeInteger(m.bytes)&&m.bytes>=0&&
+  /^[0-9a-f]{64}$/.test(m.sha256??'')&&/^[0-9a-f]{64}$/.test(m.version??'');
+export const sameBytes=(a,b)=>valid(a)&&valid(b)&&a.bytes===b.bytes&&a.sha256===b.sha256;
+export const sameVersion=(a,b)=>sameBytes(a,b)&&a.version===b.version;
+export function copyWitness(before,source,destination,prior) {
+  if(!sameVersion(before,source)||!sameBytes(source,destination)||sameVersion(prior,destination))return null;
+  return {source,destination};
+}
+export function copiedNativeCall(plan,call,result,{events,sessionId,nativeBashTrusted,cwd}) {
+  if(!nativeBashTrusted||result?.data?.meta?.cwd!==cwd||result.sourceEventSeqs?.length!==1||
+     result.sourceEventSeqs[0]!==call?.seq||call.data.step!==result.data.step||
+     result.data.message?.isError!==false||result.data.error||result.data.message?.source?.kind!=='tool'||
+     result.data.message?.source?.callId!==call.data.callId||result.data.message?.toolCallId!==call.data.callId)return null;
+  let args;try{args=JSON.parse(call.data.arguments);}catch{return null;}
+  const pair=copyIntent(plan,cwd,args);
+  if(!pair?.supported)return null;
+  const record=plan.copyAttempts?.find(a=>a.callId===call.data.callId&&a.sessionId===sessionId&&sameCopy(a,pair));
+  if(!record||!valid(record.sourceVersion)||!valid(record.destinationVersion)||!sameBytes(record.sourceVersion,record.destinationVersion))return null;
+  const committed=validateCommittedRunResult({source:{sessionId,turn:call.data.turn,step:call.data.step,callId:call.data.callId,seq:result.seq},
+    metadata:result.data.meta?.[SIGNAL_META]});
+  if(committed?.metadata.exitCode!==0||['failed','cancelled','not_run'].includes(committed.metadata.result))return null;
+  const same=e=>e.data?.owner===sessionId&&e.data.kind==='bash'&&e.data.toolCall?.callId===call.data.callId&&
+    e.data.toolCall.rootCallId===call.data.callId&&e.data.label===args.command&&e.seq>call.seq&&e.seq<result.seq;
+  const registered=events.filter(e=>e.type==='job/registered'&&same(e)),settled=events.filter(e=>e.type==='job/settled'&&same(e));
+  if(registered.length!==1||settled.length!==1||registered[0].seq>=settled[0].seq||
+     registered[0].data.jobId!==settled[0].data.jobId||settled[0].data.status!=='completed'||
+     settled[0].data.cause!=='producer'||settled[0].data.producerReported!==true||settled[0].data.detail!=='exit code: 0')return null;
+  return {source:pair.source,destination:pair.destination,sourceVersion:record.sourceVersion,destinationVersion:record.destinationVersion};
+}
+
+// A native copy observed in the admitted source→artifact graph makes this
+// output a byte-copy obligation, even if the model omitted copyFrom. Merely
+// choosing write/edit later cannot replace the original copied bytes.
+export function requiredCopies(plan) {
+  const pairs=(plan.steps??[]).flatMap(s=>s.copyFrom?[{source:plan.steps[s.copyFrom-1].file,destination:s.file}]:[]);
+  if(plan.copy&&plan.proofContract>=2)pairs.push(plan.copy);
+  for(const a of plan.copyAttempts??[])pairs.push({source:a.source,destination:a.destination});
+  return [...new Map(pairs.map(p=>[pairKey(p),p])).values()];
+}
+export function selectedCopyProofs(plan,refs) {
+  const selected=[];
+  for(const pair of requiredCopies(plan)){
+    const w=plan.evidence.findLast(e=>e.file===pair.destination&&(e.kind==='write'||e.readback==='native-write-readback'));
+    if(!w?.copyWitness||!sameCopy(w.copyWitness,pair)||plan.opaqueFileEvent>w.seq||
+       !plan.evidence.some(e=>refs.has(e.seq)&&e.file===pair.destination&&e.kind==='artifact'&&e.tool==='read'&&e.seq>w.seq&&e.write===w.seq&&!e.lineageUnknown))return null;
+    selected.push(w.copyWitness);
+  }
+  return selected;
+}
+export async function currentCopyProofs(plan,args,metadata) {
+  const refs=new Set(args.checks?.flatMap(c=>Array.isArray(c?.refs)?c.refs:[])??[]);
+  const proofs=selectedCopyProofs(plan,refs);
+  if(!proofs)return false;
+  for(const p of proofs){
+    if(!sameVersion(p.sourceVersion,await metadata(p.source))||
+       !sameVersion(p.destinationVersion,await metadata(p.destination)))return false;
+  }
+  return true;
+}

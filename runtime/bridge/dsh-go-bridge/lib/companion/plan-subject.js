@@ -17,6 +17,13 @@ export function compileSubjects(steps,raw,{copy,ownerText}) {
         {issues.push({error:'file 必须是该步骤或主人目标内可核对的工作区相对文件名，仅限 source/artifact。',step:i+1});continue;}
       s.file=file;
     }
+    if(own(r,'copyFrom')){
+      const n=r.copyFrom, p=steps[n-1];
+      if(!Number.isSafeInteger(n)||!s.dependsOn.includes(n)||p?.proof!=='source'||!p.file||!s.file||
+        s.proof!=='artifact'||s.file===p.file||own(r,'readbackOf'))
+        {issues.push({error:'原样复制的产出须 artifact+file，copyFrom 指向直接依赖的 source+file 步骤，源与目标文件不同。',step:i+1});continue;}
+      s.copyFrom=n;
+    }
     if(own(r,'readbackOf')){
       const p=steps[from-1];
       if(!Number.isSafeInteger(from)||!s.dependsOn.includes(from)||p?.proof!=='artifact'||!p.file||
@@ -57,14 +64,15 @@ export function applySubjectRepair(draft,repair){
   const targets=new Set(draft.steps??[draft.step]);
   const out=structuredClone(draft.args),seen=new Set();
   for(const b of edits){
-    if(!b||typeof b!=='object'||Object.keys(b).some(k=>!['step','file','readbackOf','proof'].includes(k))||
+    if(!b||typeof b!=='object'||Object.keys(b).some(k=>!['step','file','readbackOf','copyFrom','proof'].includes(k))||
        !Number.isSafeInteger(b.step)||b.step<1||b.step>Math.max(...targets)||seen.has(b.step))return bad();
     seen.add(b.step);
     const s=out.steps[b.step-1];
     if(!['source','artifact'].includes(s.proof??'source')||s.file!==undefined&&b.file!==undefined&&b.file!==s.file||
        s.readbackOf!==undefined&&b.readbackOf!==undefined&&s.readbackOf!==b.readbackOf||
+       s.copyFrom!==undefined&&b.copyFrom!==undefined&&s.copyFrom!==b.copyFrom||
        b.proof!==undefined&&(!targets.has(b.step)||!['source','artifact'].includes(b.proof)))return bad();
-    for(const k of ['proof','readbackOf','file'])if(own(b,k))s[k]=b[k];
+    for(const k of ['proof','readbackOf','file','copyFrom'])if(own(b,k))s[k]=b[k];
   }
   return [...targets].every(i=>seen.has(i))?out:bad();
 }

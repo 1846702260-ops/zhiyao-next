@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {isAbsolute,relative,resolve} from 'node:path';
 import {fileEvidence} from './control-plan.js';
 import {nativeDigestReadback} from './native-file-readback.js';
+import {copiedNativeCall,requiredCopies,sameVersion} from './native-copy-proof.js';
 import {verifiedNativeWrite} from './native-write-readback.js';
 import {calibrateDeliveredResult} from './result-calibration.js';
 import {SIGNAL_META,validateCommittedRunResult} from './signals-schema.js';
@@ -176,6 +177,13 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
           if(f?.lastWrite?.expectedHash===digest.sha256&&f.lastWrite.resultSeq<call.seq)
             f.lastRead={fact,resultSeq:result.seq,callSeq:call.seq,kind:'native-digest-read'};
         }
+        const copied=row.plan?.proofContract>=2?copiedNativeCall(row.plan,call,result,
+          {events:range,sessionId:row.work.sessionId,nativeBashTrusted,cwd:row.cwd}):null;
+        if(copied&&!SENSITIVE_PATH.test(copied.destination)&&!SENSITIVE_PATH.test(copied.source)){
+          fact.kind='file-write';fact.status='returned';fact.fileRef=fileRef(copied.destination);
+          fact.nativeCopy='matched-source-bytes';
+          files.set(copied.destination,{lastWrite:{fact,resultSeq:result.seq,callSeq:call.seq,expectedHash:copied.destinationVersion.sha256,copyWitness:copied},lastRead:null});
+        }
       }else{
         fact.exitCode=null;
         if(fact.status!=='failed')fact.status='unknown';
@@ -229,12 +237,16 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       const readAfterWrite=f.lastRead&&f.lastRead.callSeq>w.resultSeq;
       let metadata;
       try{metadata=await verifyFile({row,relativePath,callSeq:w.callSeq,resultSeq:w.resultSeq,kind:'file-write',
-        readAfterWrite:Boolean(readAfterWrite),readResultSeq:readAfterWrite?f.lastRead.resultSeq:null});}catch{/* unavailable */}
+        readAfterWrite:Boolean(readAfterWrite),readResultSeq:readAfterWrite?f.lastRead.resultSeq:null,strictVersion:!!w.copyWitness});}catch{/* unavailable */}
       if(!obj(metadata)||metadata.exists!==true||!idx(metadata.bytes)){
         w.fact.readback={status:metadata?.exists===false?'missing-or-unavailable':'unavailable'};
         add('durable-file-unverified');continue;
       }
-      const match=w.expectedHash&&typeof metadata.sha256==='string'&&SHA.test(metadata.sha256)?metadata.sha256===w.expectedHash:null;
+      let match=w.expectedHash&&typeof metadata.sha256==='string'&&SHA.test(metadata.sha256)?metadata.sha256===w.expectedHash:null;
+      if(w.copyWitness){
+        let source;try{source=await verifyFile({relativePath:w.copyWitness.source,strictVersion:true});}catch{}
+        match=!!match&&sameVersion(w.copyWitness.destinationVersion,metadata)&&sameVersion(w.copyWitness.sourceVersion,source);
+      }
       w.fact.readback={status:match===true?'matches-write':match===false?'differs-from-write':'exists-now',bytes:metadata.bytes,
         ...(!row.preparation && row.standardWork && out.coverage==='complete' && match===true &&
           /^[\p{L}\p{N}_-]{1,80}\.zysurface$/u.test(relativePath)
@@ -272,19 +284,24 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
     }
     const deliverables=[];
     for(const item of [...presented.values()].slice(0,MAX_FILES)){
-      let m;try{m=await verifyFile({row,relativePath:item.path,kind:'native-present'});}catch{/* unavailable */}
+      const required=requiredCopies(row.plan??{}).filter(p=>p.destination===item.path);
+      const f=files.get(item.path),w=f?.lastWrite,r=f?.lastRead;
+      if(required.length&&(!w?.copyWitness||w.fact.readback?.status!=='matches-write'||
+          !r||r.callSeq<=w.resultSeq||r.resultSeq>=item.seq||required.some(p=>p.source!==w.copyWitness.source))){
+        add('native-present-copy-unverified');continue;
+      }
+      let m;try{m=await verifyFile({row,relativePath:item.path,kind:'native-present',strictVersion:!!w?.copyWitness});}catch{/* unavailable */}
       if(m?.exists!==true||!idx(m.bytes))continue;
       const verified=typeof m.sha256==='string'&&SHA.test(m.sha256);
       // If a native write bound the exact bytes, don't attach a later
       // replacement at the same path as if it were this task's result.
       const expected=files.get(item.path)?.lastWrite?.expectedHash;
-      if(expected&&m.sha256!==expected){add('native-present-version-changed');continue;}
+      if(expected&&m.sha256!==expected||w?.copyWitness&&!sameVersion(w.copyWitness.destinationVersion,m)){add('native-present-version-changed');continue;}
       if(!verified&&m.reason!=='file-too-large')continue;
       deliverables.push({...item,bytes:m.bytes,...(verified?{sha256:m.sha256}:{}),readback:verified?'verified':'metadata-only'});
       // An internal consumer may use the same independently verified write,
       // read-after-write and native presentation chain. Never add raw path or
       // extra SHA to the public/model receipt just to learn a procedure.
-      const f=files.get(item.path),w=f?.lastWrite,r=f?.lastRead;
       if(verified&&expected===m.sha256&&w?.fact?.readback?.status==='matches-write'){
         const separate=r?.callSeq>w.resultSeq&&r.resultSeq<item.seq;
         const native=w.nativeReadback?.sha256===m.sha256&&w.nativeReadback.bytes===m.bytes&&w.resultSeq<item.seq;
@@ -294,6 +311,7 @@ export async function collectWorkEvidence({row,events,coverage,location,nativeBa
       }
 
     }
+    if(presented.size)out.deliveryObservations={requested:presented.size,delivered:deliverables.length,withheld:presented.size-deliverables.length};
     if(deliverables.length)out.deliverables=deliverables;
     const calibration=await calibrateDeliveredResult({row,evidence:out,presented,files,facts,readOwnerSource});
     if(calibration)out.resultCalibration=calibration;

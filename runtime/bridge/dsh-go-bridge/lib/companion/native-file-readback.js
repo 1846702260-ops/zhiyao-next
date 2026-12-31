@@ -5,7 +5,7 @@
 import {isAbsolute,relative,resolve} from 'node:path';
 const HEX=/^[a-f0-9]{64}$/;
 const legalWord=/^[\p{L}\p{N}_.\/-]+$/u;
-function readOnlyArgs(input){
+export function literalCommandGroups(input){
   if(typeof input!=='string'||!input.trim()||input.length>4096||/[\r\n\0\x01-\x1f$\x60\\|;<>*?\[\]{}]/u.test(input))return null;
   const groups=[[]];let i=0;let needsWord=true;
   while(i<input.length){
@@ -39,7 +39,7 @@ export function nativeDigestReadback({row,call,result,range,committedRun,output,
       typeof output!=='string'||output.length>300000||!Array.isArray(range))return null;
   let args;try{args=JSON.parse(call.data.arguments);}catch{return null;}
   if(!args||typeof args!=='object'||['host','sandbox_permissions','cwd','workdir'].some(k=>Object.hasOwn(args,k)))return null;
-  const command=args.command,groups=readOnlyArgs(command);
+  const command=args.command,groups=literalCommandGroups(command);
   if(!groups?.length)return null;
   if(groups[0][0]==='cd'){
     const a=groups.shift().slice(1);if(a[0]==='--')a.shift();
